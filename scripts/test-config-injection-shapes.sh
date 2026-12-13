@@ -155,6 +155,11 @@ if grep -q 'cfg.setdefault("bindings"' "$REPO_ROOT/scripts/configure-operator-te
   ok "configure-operator-telegram.sh writes top-level bindings"
 else nope "configure-operator-telegram.sh does not write top-level bindings"; fi
 
+echo "== 7. G1 reasoning guard: catalog regeneration + ollama 4-level exception =="
+if python3 -I "$REPO_ROOT/tests/unit/test_g1_reasoning_guard.py" >/dev/null 2>&1; then
+  ok "G1 reasoning guard tests pass (regen, ollama exception, idempotency)"
+else nope "G1 reasoning guard tests pass"; fi
+
 echo ""
 echo "================ config-injection-shapes guard: $PASS passed, $FAIL failed ================"
 [ "$FAIL" -eq 0 ] || exit 1
