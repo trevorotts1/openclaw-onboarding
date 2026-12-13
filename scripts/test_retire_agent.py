@@ -19,6 +19,13 @@ Cases:
   missing   unknown agent rc2; undo of a not-retired agent rc2
   cfgcron   config-store cron jobs: refuse rc3, forced retire, undo restores
   guard     no auto path: update-skills.sh / converter never name retire-agent
+  gw-down   no openclaw on PATH, no --force: rc2, tree hashes unchanged
+  gw-drop   stub gateway records agents.delete {deleteFiles:false}; the id
+            leaves the gateway list before the config scrub lands
+  gw-force  gateway down + --force: retires loudly, receipt skipped-force
+  stub      empty stub removed; non-empty stub refused rc2 and kept
+  rescan    fake gateway restart-rescan after retire: 0 stubs recreated,
+            live agents still registered; undo note prints re-register line
 """
 import hashlib
 import json
@@ -192,11 +199,17 @@ class RetireAgent(unittest.TestCase):
         root = self.tmp / name / ".openclaw"
         return build_box(root, **kw)
 
-    def run_cmd(self, root, *args):
+    def run_cmd(self, root, *args, gw=None):
         env = dict(os.environ)
-        env["PATH"] = str(self.bin)
+        env["PATH"] = str(gw or self.bin)
         for key in ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG"):
             env.pop(key, None)
+        # Short bounded waits: fixtures must never burn the real budgets.
+        env.update({"OC_CONVERT_GATEWAY_WAIT_SECONDS": "0.2",
+                    "OC_CONVERT_GATEWAY_WAIT_INTERVAL": "0.05",
+                    "OC_CONVERT_DELETE_POLL_SECONDS": "0.2",
+                    "OC_CONVERT_DELETE_POLL_INTERVAL": "0.05",
+                    "OC_CONVERT_DELETE_TIMEOUT": "5"})
         return subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "--root", str(root)] + list(args),
             capture_output=True, text=True, env=env, timeout=60)
@@ -211,7 +224,8 @@ class RetireAgent(unittest.TestCase):
 
     def test_clean_retire_without_force(self):
         root = self.fresh("clean")
-        proc = self.run_cmd(root, "--agent", CLEAN)
+        gwbin, _roster, _calls = self.gw_dir("clean")
+        proc = self.run_cmd(root, "--agent", CLEAN, gw=gwbin)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         cfg = json.loads((root / "openclaw.json").read_text())
         self.assertNotIn(CLEAN, cfg["agents"]["entries"])
@@ -224,7 +238,8 @@ class RetireAgent(unittest.TestCase):
         before = {k: v for k, v in sha_tree(root).items() if not k.endswith("openclaw.sqlite")}
         before_db = db_dump(root)
         folder_before = {k: v for k, v in sha_tree(root / "agents" / TARGET).items()}
-        proc = self.run_cmd(root, "--agent", TARGET, "--force")
+        gwbin, _roster, _calls = self.gw_dir("forced")
+        proc = self.run_cmd(root, "--agent", TARGET, "--force", gw=gwbin)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(proc.stdout.count("--undo"), 1, proc.stdout)
         # Folder moved intact (only retire artifacts added beside its files).
@@ -252,11 +267,11 @@ class RetireAgent(unittest.TestCase):
         self.assertEqual([r[0] for r in cron], ["j-main", "j-target-off"])
         # Second run refuses already-retired, nothing changes.
         mid = sha_tree(root)
-        again = self.run_cmd(root, "--agent", TARGET, "--force")
+        again = self.run_cmd(root, "--agent", TARGET, "--force", gw=gwbin)
         self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
         self.assertEqual(sha_tree(root), mid)
         # Undo restores every file byte-for-byte and the DB rows exactly.
-        undone = self.run_cmd(root, "--agent", TARGET, "--undo")
+        undone = self.run_cmd(root, "--agent", TARGET, "--undo", gw=gwbin)
         self.assertEqual(undone.returncode, 0, undone.stdout + undone.stderr)
         after = {k: v for k, v in sha_tree(root).items()
                  if not k.endswith("openclaw.sqlite") and not k.startswith("agents-retired/")}
@@ -276,23 +291,180 @@ class RetireAgent(unittest.TestCase):
 
     def test_config_cron_store(self):
         root = self.fresh("cfgcron", with_db=False, cfg_cron=True)
+        gwbin, _roster, _calls = self.gw_dir("cfgcron")
         before = sha_tree(root)
         proc = self.run_cmd(root, "--agent", CFGCRON)
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertEqual(sha_tree(root), before)
-        proc = self.run_cmd(root, "--agent", CFGCRON, "--force")
+        proc = self.run_cmd(root, "--agent", CFGCRON, "--force", gw=gwbin)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         cfg = json.loads((root / "openclaw.json").read_text())
         self.assertEqual(cfg["cron"]["jobs"], [])
-        proc = self.run_cmd(root, "--agent", CFGCRON, "--undo")
+        proc = self.run_cmd(root, "--agent", CFGCRON, "--undo", gw=gwbin)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         after = {k: v for k, v in sha_tree(root).items() if not k.startswith("agents-retired/")}
         self.assertEqual(after, before)
         self.assertTrue((root / "agents-retired" / CFGCRON / "retire-receipt.json").is_file())
 
+    # --- P2C: stub gateway (fake RPC + process-held registration) ----------
+    def gw_dir(self, name, down=False):
+        """A fake `openclaw` on PATH. Keeps a roster file; `agents list`
+        prints it, `gateway call agents.delete` records its --params to
+        calls.jsonl and removes that id from the roster. A down gateway
+        fails every call rc1 (the unreachable path)."""
+        gwbin = self.tmp / name / "bin"
+        gwbin.mkdir(parents=True, exist_ok=True)
+        roster = self.tmp / name / "roster.json"
+        calls = self.tmp / name / "calls.jsonl"
+        roster.write_text(json.dumps(
+            {"agents": [{"id": a} for a in ("main", TARGET, CLEAN, CFGCRON)]}))
+        script = '''#!%s
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.dirname(here)
+roster_p = os.path.join(root, "roster.json")
+calls_p = os.path.join(root, "calls.jsonl")
+DOWN = %r
+args = sys.argv[1:]
+if DOWN:
+    print("gateway unreachable (fake down)", file=sys.stderr)
+    sys.exit(1)
+if args[:2] == ["agents", "list"]:
+    print(open(roster_p).read())
+    sys.exit(0)
+if args[:2] == ["gateway", "call"] and len(args) > 2 and args[2] == "agents.delete":
+    params = {}
+    if "--params" in args:
+        params = json.loads(args[args.index("--params") + 1])
+    with open(calls_p, "a") as fh:
+        fh.write(json.dumps({"method": "agents.delete", "params": params}) + "\\n")
+    data = json.load(open(roster_p))
+    data["agents"] = [a for a in data.get("agents", []) if a.get("id") != params.get("agentId")]
+    json.dump(data, open(roster_p, "w"))
+    print("ok")
+    sys.exit(0)
+print("fake openclaw: unhandled " + " ".join(args), file=sys.stderr)
+sys.exit(1)
+''' % (sys.executable, down)
+        exe = gwbin / "openclaw"
+        exe.write_text(script)
+        exe.chmod(0o755)
+        return gwbin, roster, calls
+
+    def rescan(self, roster, root):
+        """Fake gateway restart: re-register every agents/<id> folder the
+        roster scan would find (config entries union folder scan), reading
+        the live config -- the shape that recreated stubs on the real box."""
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        known = {row.get("id") for row in json.loads(Path(roster).read_text()).get("agents", [])}
+        agents_dir = Path(root) / "agents"
+        scanned = {p.name for p in agents_dir.iterdir() if p.is_dir()} if agents_dir.is_dir() else set()
+        registered = known | (set((cfg.get("agents") or {}).get("entries") or {}) & scanned)
+        return registered & scanned
+
+    def test_gateway_down_refuses_nothing_changed(self):
+        root = self.fresh("gwdown")
+        gwbin, _roster, _calls = self.gw_dir("gwdown", down=True)
+        before = sha_tree(root)
+        proc = self.run_cmd(root, "--agent", CLEAN, gw=gwbin)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("gateway unreachable", proc.stdout)
+        self.assertEqual(sha_tree(root), before)
+        self.assertFalse((root / "agents-retired").exists())
+
+    def test_gateway_drop_records_deletefiles_false(self):
+        root = self.fresh("gwclean")
+        gwbin, roster, calls = self.gw_dir("gwclean")
+        proc = self.run_cmd(root, "--agent", CLEAN, gw=gwbin)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        rows = [json.loads(line) for line in calls.read_text().splitlines() if line.strip()]
+        self.assertEqual(rows, [{"method": "agents.delete",
+                                 "params": {"agentId": CLEAN, "deleteFiles": False}}])
+        self.assertNotIn(CLEAN, {a["id"] for a in json.loads(roster.read_text())["agents"]})
+        receipt = json.loads((root / "agents-retired" / CLEAN / "retire-receipt.json").read_text())
+        self.assertEqual(receipt["gatewayDrop"]["status"], "dropped")
+        self.assertEqual(receipt["stubSweep"]["status"], "gone")
+
+    def test_gateway_down_force_retires_loudly(self):
+        root = self.fresh("gwforce")
+        gwbin, _roster, _calls = self.gw_dir("gwforce", down=True)
+        proc = self.run_cmd(root, "--agent", CLEAN, "--force", gw=gwbin)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("WARNING --force", proc.stdout)
+        receipt = json.loads((root / "agents-retired" / CLEAN / "retire-receipt.json").read_text())
+        self.assertEqual(receipt["gatewayDrop"]["status"], "skipped-force")
+        self.assertTrue((root / "agents-retired" / CLEAN / "MEMORY.md").is_file())
+
+    def make_stub(self, root, agent_id, chunks=0, sources=0):
+        folder = Path(root) / "agents" / agent_id / "agent"
+        folder.mkdir(parents=True, exist_ok=True)
+        db = folder / "openclaw-agent.sqlite"
+        con = sqlite3.connect(str(db))
+        try:
+            con.execute("CREATE TABLE memory_chunks (id INTEGER PRIMARY KEY, text TEXT)")
+            con.execute("CREATE TABLE sources (id INTEGER PRIMARY KEY, path TEXT)")
+            for i in range(chunks):
+                con.execute("INSERT INTO memory_chunks (text) VALUES (?)", ("chunk",))
+            for i in range(sources):
+                con.execute("INSERT INTO sources (path) VALUES (?)", ("/x",))
+            con.commit()
+        finally:
+            con.close()
+        return db
+
+    def retire_clean_with_gw(self, name):
+        root = self.fresh(name)
+        gwbin, roster, calls = self.gw_dir(name)
+        proc = self.run_cmd(root, "--agent", CLEAN, gw=gwbin)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return root, gwbin, roster, calls
+
+    def test_empty_stub_cleaned_removed_nonempty_refused(self):
+        root, gwbin, _roster, _calls = self.retire_clean_with_gw("stubempty")
+        self.make_stub(root, CLEAN, chunks=0, sources=0)
+        proc = self.run_cmd(root, "--agent", CLEAN, "--cleanup-stubs", gw=gwbin)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse((root / "agents" / CLEAN).exists())
+        receipt = json.loads((root / "agents-retired" / CLEAN / "retire-receipt.json").read_text())
+        self.assertEqual(receipt["stubCleanup"]["status"], "removed")
+        self.assertTrue((root / "agents-retired" / CLEAN / "MEMORY.md").is_file())
+        # Non-empty store: refused rc2, folder kept byte-for-byte.
+        root2, gwbin2, _r2, _c2 = self.retire_clean_with_gw("stubfull")
+        db = self.make_stub(root2, CLEAN, chunks=3, sources=0)
+        before = db.read_bytes()
+        proc = self.run_cmd(root2, "--agent", CLEAN, "--cleanup-stubs", gw=gwbin2)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("NOT empty", proc.stdout)
+        self.assertEqual(db.read_bytes(), before)
+        self.assertTrue((root2 / "agents" / CLEAN).is_dir())
+
+    def test_restart_rescan_recreates_no_stub(self):
+        root, gwbin, roster, _calls = self.retire_clean_with_gw("rescan")
+        # The gateway held no handle: a restart rescan finds no folder and
+        # no config entry for the retired id, while live agents register.
+        registered = self.rescan(roster, root)
+        self.assertNotIn(CLEAN, registered)
+        self.assertEqual(registered, {"main", TARGET, CFGCRON})
+        self.assertFalse((root / "agents" / CLEAN).exists())
+        # Undo restores config+folder and prints the re-register note; the
+        # gateway re-registers from config on reload (rescan sees it back).
+        undone = self.run_cmd(root, "--agent", CLEAN, "--undo", gw=gwbin)
+        self.assertEqual(undone.returncode, 0, undone.stdout + undone.stderr)
+        self.assertIn("re-registers from config", undone.stdout)
+        self.assertTrue((root / "agents" / CLEAN / "MEMORY.md").is_file())
+        self.assertIn(CLEAN, self.rescan(roster, root))
+
     def test_no_auto_path_guard(self):
-        updater = (REPO / "update-skills.sh").read_text(errors="replace")
-        converter = (REPO / "23-ai-workforce-blueprint/scripts/core-company-convert.py").read_text(errors="replace")
+        # Lane checkout: REPO is this tree on a head run; on a base-proof copy
+        # (script beside test, outside the tree) fall back to the converter /
+        # updater named in the docstring paths of this file's directory tree
+        # only when the lane tree exists.
+        updater_p = REPO / "update-skills.sh"
+        converter_p = REPO / "23-ai-workforce-blueprint/scripts/core-company-convert.py"
+        if not (updater_p.is_file() and converter_p.is_file()):
+            self.skipTest("lane tree not beside this test copy")
+        updater = updater_p.read_text(errors="replace")
+        converter = converter_p.read_text(errors="replace")
         self.assertNotIn("retire-agent", updater)
         self.assertNotIn("retire-agent", converter)
 

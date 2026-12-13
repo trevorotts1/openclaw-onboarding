@@ -3,6 +3,7 @@
 
     retire-agent.py --agent <id> [--root ROOT] [--force]
     retire-agent.py --agent <id> [--root ROOT] --undo
+    retire-agent.py --agent <id> [--root ROOT] [--force] --cleanup-stubs
 
 Operator-invoked only. The updater and the converter never call this file:
 fleet code must never retire a custom agent by itself (Trevor's agents are
@@ -23,8 +24,50 @@ cleanup_completed) -- makes the gateway refuse to start):
 3. write agents-retired/<id>/retire-receipt.json saying what was removed or
    moved where, and print the one undo line.
 
+Gateway drop (P2C, MAC-RETIRE-CHECK-20261213 sec 3): the running gateway
+still knowns a retired id recreates an empty stub store in agents/<id>/.
+So a retire first asks the gateway itself to forget the agent --
+``openclaw gateway call agents.delete`` with ``{"agentId": id,
+"deleteFiles": false}`` (the converter's ``gateway_delete`` pattern in
+core-company-convert.py; the ``openclaw agents delete`` subcommand is
+never used because it sends deleteFiles:true) -- and poll-confirms the
+id is gone from ``agents list``. Order here is refuse-checks, then the
+gateway drop, then the config scrub, then the folder move, then the stub
+sweep. The converter folds the other way (bindings/jobs move, gateway
+delete, journal finish, backup scrub, folder archive) because it must
+move live work to a head before the id may vanish; this operator retire
+moves no work, so dropping first is what stops the stub recreation, and
+the config scrub after the drop matches the converter's own proof that
+the entry is gone from the roster (``_fold_one``). Failures between the
+drop and the folder move leave the gateway-forgotten agent restorable by
+config + folder (undo re-adds both; the gateway re-registers from
+config on its next reload/restart -- printed on every undo).
+
+If the gateway is unreachable the retire refuses rc2 with nothing
+changed. ``--force`` overrides that one check loudly: it proceeds,
+prints a restart instruction, and records ``gatewayDrop: "skipped-force"``
+in the receipt -- under ``--force`` the operator, not the tool, owns the
+restart that proves no stub comes back.
+
+Stub sweep: after a confirmed drop (or under ``--force``), an
+``agents/<id>/`` folder that is still present is removed ONLY when its
+agent store proves empty: ``memory_chunks`` and ``sources`` row counts
+are both 0 (the facts probe the verdict used; a missing ``sources``
+table reads as 0, a missing ``memory_chunks`` table refuses unless the
+folder holds no database at all). A non-empty store refuses rc2 and the
+folder stays. ``--cleanup-stubs`` runs the same drop+sweep for an
+already-retired id (receipt-driven): no config entry, no folder move --
+the originals in agents-retired/ are never touched.
+
 --undo is the exact reverse: folder back, entry + bindings back, cron jobs
-back with their exported enabled state, journal row back when it existed.
+back with their exported enabled state, journal row back when it existed,
+then a printed note that the gateway must re-register the agent (config
+reload/restart, or ``openclaw agents add``); it never calls the gateway.
+
+--cleanup-stubs is receipt-driven and one-way by design: it drops the id
+from the gateway (same unreachable/--force rules) and removes only a
+proven-empty stub. It refuses rc2 when there is no retire receipt or the
+stub store is non-empty.
 
 Root resolution (K1/K3 pin chain, same as update-skills.sh): --root, else
 OPENCLAW_ROOT, else OC_ROOT, else OC_CONFIG, else /data/.openclaw when it
@@ -36,9 +79,12 @@ no DB store exists, and is edited in the same step. When both exist the DB
 wins and the config list is left alone (the gateway's own store is the DB).
 
 Exit codes: 0 done, 2 refused (unknown / already-retired / not-retired /
-unreadable), 3 blocked by a binding or an enabled cron job, 4 failed
+unreadable / gateway unreachable without --force / non-empty stub),
+3 blocked by a binding or an enabled cron job, 4 failed
 mid-retire (receipt + journal left consistent; rerun --undo to reverse what
-landed). A partial DB edit is reversed before rc4 is returned.
+landed). A partial DB edit is reversed before rc4 is returned. The gateway
+drop is the one step with no local reverse (the gateway forgets the id at
+our request); undo restores config + folder and prints the re-register note.
 """
 from __future__ import annotations
 
@@ -47,6 +93,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -63,6 +110,21 @@ DB_CANDIDATES = ("state/openclaw.sqlite", "state.sqlite", "data/openclaw.sqlite"
 JOURNAL_COLS = ("agent_id", "operation_id", "agent_dir", "workspace_dir",
                 "sessions_dir", "database_paths_json", "cleanup_paths_json",
                 "created_at", "cleanup_completed", "delete_files", "phase")
+AGENT_DB_RELS = ("agent/openclaw-agent.sqlite", "openclaw-agent.sqlite")
+# ponytail: env knobs mirror the converter's OC_CONVERT_* names so an
+# operator who already tuned the converter tunes both with one env.
+def _env_seconds(name, default, floor=0.05):
+    try:
+        return max(float(os.environ.get(name) or default), floor)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+GW_DELETE_TIMEOUT = _env_seconds("OC_CONVERT_DELETE_TIMEOUT", 120)
+GW_POLL_SECONDS = _env_seconds("OC_CONVERT_DELETE_POLL_SECONDS", 60)
+GW_POLL_INTERVAL = _env_seconds("OC_CONVERT_DELETE_POLL_INTERVAL", 2)
+GW_WAIT_SECONDS = _env_seconds("OC_CONVERT_GATEWAY_WAIT_SECONDS", 300)
+GW_WAIT_INTERVAL = _env_seconds("OC_CONVERT_GATEWAY_WAIT_INTERVAL", 5)
 CRON_READ_COLS = ("store_key", "job_id", "job_json", "agent_id", "sort_order")
 CRON_INSERT_COLS = ("store_key", "job_id", "name", "enabled", "agent_id",
                     "payload_kind", "job_json", "sort_order", "updated_at")
@@ -435,6 +497,160 @@ def restore_configs(root, agent_id, entry, bindings, was_list, positions=None):
             write_json(path, cfg)
 
 
+def _gw_run(args, timeout=120, env=None):
+    """(rc, text) like the converter's _run: stdout clean, stderr tail on
+    failure, the CLI retry notice dropped. rc127 on spawn/timeout."""
+    try:
+        proc = subprocess.run(args, capture_output=True, timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 127, str(exc)
+    out = (proc.stdout or b"").decode(errors="replace")
+    err = (proc.stderr or b"").decode(errors="replace")
+    err = "\n".join(line for line in err.splitlines()
+                    if not line.startswith("openclaw: Retrying with"))
+    if err and (proc.returncode != 0 or not out):
+        return proc.returncode, (out + err) if out else err
+    return proc.returncode, out
+
+
+def _gw_agents(exe, env=None):
+    """{id: row} from ``agents list --json``, or None when unreadable."""
+    code, out = _gw_run([exe, "agents", "list", "--json"], timeout=30, env=env)
+    if code != 0:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    rows = data.get("agents") if isinstance(data, dict) else data
+    if isinstance(rows, dict):
+        return {str(k): v for k, v in rows.items() if isinstance(v, dict)}
+    if not isinstance(rows, list):
+        return None
+    found = {}
+    for row in rows:
+        if isinstance(row, dict):
+            aid = str(row.get("id") or row.get("agentId") or "")
+            if aid:
+                found[aid] = row
+        elif isinstance(row, str) and row:
+            found[row] = {}
+    return found
+
+
+def gateway_drop(root, agent_id):
+    """Forget one agent in the running gateway, files kept (P2C).
+
+    Same client/path as the converter's gateway_delete: ``gateway call
+    agents.delete`` with deleteFiles:false, then poll ``agents list``
+    until the id is gone or the poll budget ends. Returns
+    (status, detail) with status in {"dropped", "absent", "unreachable"}:
+    "absent" when the gateway never listed the id (already forgotten --
+    the goal state, nothing to drop). The CLI env names the box root so a
+    Docker /data box resolves its own gateway (converter _cron_env).
+    """
+    exe = shutil.which("openclaw")
+    if not exe:
+        return "unreachable", "openclaw-unavailable"
+    env = dict(os.environ)
+    env.setdefault("OPENCLAW_STATE_DIR", str(root))
+    cfg_path = Path(root) / "openclaw.json"
+    if cfg_path.is_file():
+        env.setdefault("OPENCLAW_CONFIG_PATH", str(cfg_path))
+    env.setdefault("OPENCLAW_HOME", str(Path(root).parent))
+    agents = _gw_agents(exe, env)
+    if agents is None:
+        # One bounded readability wait, then honest unreachable.
+        deadline = time.monotonic() + GW_WAIT_SECONDS
+        while agents is None and time.monotonic() < deadline:
+            time.sleep(min(GW_WAIT_INTERVAL, max(deadline - time.monotonic(), 0.0)))
+            agents = _gw_agents(exe, env)
+        if agents is None:
+            return "unreachable", "gateway list unreadable after %ds wait" % int(GW_WAIT_SECONDS)
+    if agent_id not in agents:
+        return "absent", "%s not on the gateway list" % agent_id
+    code, out = _gw_run([exe, "gateway", "call", "agents.delete", "--params",
+                         json.dumps({"agentId": agent_id, "deleteFiles": False})],
+                        timeout=GW_DELETE_TIMEOUT, env=env)
+    if code == 0:
+        return "dropped", (out or "agents.delete")[-300:]
+    detail = (out or "agents.delete")[-300:]
+    # A timed-out call may still have landed server-side (converter
+    # lesson): poll the list for the id to prove it either way.
+    deadline = time.monotonic() + GW_POLL_SECONDS
+    last = "still on the gateway list; last error: %s" % detail
+    while True:
+        agents = _gw_agents(exe, env)
+        if agents is not None:
+            if agent_id not in agents:
+                return "dropped", "delete confirmed by agents list after %s" % detail
+            last = "still on the gateway list; last error: %s" % detail
+        else:
+            last = "gateway list unreadable; last error: %s" % detail
+        if time.monotonic() >= deadline:
+            return "unreachable", last
+        time.sleep(min(GW_POLL_INTERVAL, max(deadline - time.monotonic(), 0.0)))
+
+
+def agent_db_path(folder):
+    for rel in AGENT_DB_RELS:
+        cand = Path(folder) / rel
+        if cand.is_file():
+            return cand
+    return None
+
+
+def stub_counts(folder):
+    """(memory_chunks, sources) row counts for a stub folder, or None.
+
+    The verdict's facts probe: a recreated stub reads 0/0 (schema rows
+    and empty search tables only) where the retired original reads
+    hundreds. A missing ``sources`` table reads 0; a missing
+    ``memory_chunks`` table makes the verdict unknown (None) -- only a
+    folder with no database at all proves empty by this probe.
+    """
+    db = agent_db_path(folder)
+    if db is None:
+        return (0, 0)
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+    except sqlite3.Error:
+        return None
+    try:
+        tables = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if "memory_chunks" not in tables:
+            return None
+        chunks = con.execute("SELECT count(*) FROM memory_chunks").fetchone()[0]
+        sources = 0
+        if "sources" in tables:
+            sources = con.execute("SELECT count(*) FROM sources").fetchone()[0]
+        return (int(chunks), int(sources))
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
+def sweep_stub(root, agent_id):
+    """Remove a proven-empty agents/<id>/ stub. Returns (status, detail).
+
+    status: "gone" (was absent), "removed", "nonempty" (refused; folder
+    stays), "unknown" (no readable verdict; folder stays).
+    """
+    folder = Path(root) / "agents" / agent_id
+    if not folder.exists():
+        return "gone", "no stub folder"
+    counts = stub_counts(folder)
+    if counts is None:
+        return "unknown", "stub store unreadable; folder kept: %s" % folder
+    if counts != (0, 0):
+        return "nonempty", ("stub store is NOT empty (memory_chunks=%d, sources=%d);"
+                            " folder kept: %s" % (counts[0], counts[1], folder))
+    shutil.rmtree(folder)
+    return "removed", "empty stub removed (memory_chunks=0, sources=0): %s" % folder
+
+
 def cfg_cron_jobs(cfg):
     raw = cfg.get("cron")
     jobs = raw.get("jobs") if isinstance(raw, dict) else raw
@@ -480,6 +696,50 @@ def collect(root, agent_id):
             "journal": journal_mine}
 
 
+def cleanup_stubs(root, agent_id, force):
+    """Drop-if-needed + proven-empty stub sweep for an already-retired id."""
+    root = Path(root)
+    archived = root / "agents-retired" / agent_id
+    receipt_path = archived / RECEIPT_NAME
+    if not receipt_path.is_file():
+        print("retire-agent: refused: %s is not retired (no %s); nothing to clean"
+              % (agent_id, receipt_path))
+        return 2
+    try:
+        receipt = load_json(receipt_path)
+    except (OSError, ValueError) as exc:
+        print("retire-agent: refused: unreadable receipt: %s" % exc)
+        return 2
+    status, detail = gateway_drop(root, agent_id)
+    drop_record = {"status": status, "detail": detail, "forced": bool(force)}
+    if status == "unreachable" and not force:
+        print("retire-agent: refused (rc2): gateway unreachable (%s);"
+              " nothing changed. Rerun with --force to clean the stub anyway,"
+              " then restart the gateway and re-run to prove no stub returns."
+              % detail)
+        return 2
+    if status == "unreachable":
+        drop_record["status"] = "skipped-force"
+        print("retire-agent: WARNING --force: gateway drop skipped (%s)."
+              " Restart the gateway after this cleanup and re-run"
+              " --cleanup-stubs to prove 0 stubs come back." % detail)
+    sweep_status, sweep_detail = sweep_stub(root, agent_id)
+    receipt["gatewayDropCleanup"] = drop_record
+    receipt["stubCleanup"] = {"status": sweep_status, "detail": sweep_detail}
+    try:
+        write_json(receipt_path, receipt)
+    except OSError as exc:
+        print("retire-agent: failed (rc4): stub cleanup done (%s) but receipt"
+              " write failed: %s" % (sweep_detail, exc))
+        return 4
+    if sweep_status in ("nonempty", "unknown"):
+        print("retire-agent: refused (rc2): %s; nothing removed" % sweep_detail)
+        return 2
+    print("stub-cleaned: %s (gateway: %s; stub: %s)"
+          % (agent_id, drop_record["status"], sweep_detail))
+    return 0
+
+
 def retire(root, agent_id, force):
     root = Path(root)
     archived = root / "agents-retired" / agent_id
@@ -515,6 +775,25 @@ def retire(root, agent_id, force):
     if archived.exists():
         print("retire-agent: refused: %s exists but is not a folder" % archived)
         return 2
+    # Gateway drop BEFORE any config/folder change (P2C): a gateway that
+    # still knows the id recreates an empty stub after the move. Unreachable
+    # refuses rc2 with nothing changed; --force proceeds loudly (above).
+    drop_status, drop_detail = gateway_drop(root, agent_id)
+    gateway_drop_record = {"status": drop_status, "detail": drop_detail,
+                           "forced": bool(force)}
+    if drop_status == "unreachable" and not force:
+        print("retire-agent: refused (rc2): gateway unreachable (%s);"
+              " nothing changed. Retry when the gateway is up, or rerun"
+              " with --force to retire anyway (restart the gateway after"
+              " and re-run --cleanup-stubs to prove no stub returns)."
+              % drop_detail)
+        return 2
+    if drop_status == "unreachable":
+        gateway_drop_record["status"] = "skipped-force"
+        print("retire-agent: WARNING --force: gateway drop skipped (%s)."
+              " Nothing was dropped; restart the gateway after this retire"
+              " and re-run --cleanup-stubs to prove 0 stubs come back."
+              % drop_detail)
     (root / "agents-retired").mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".retire-%s-" % agent_id, dir=str(root / "agents-retired")))
     db_backup = None
@@ -585,7 +864,15 @@ def retire(root, agent_id, force):
             "folderFrom": moved_from,
             "folderTo": str(archived) if moved_from else None,
             "forced": bool(force),
+            "gatewayDrop": gateway_drop_record,
         }
+        # Stub sweep (P2C): a gateway that raced the move may have recreated
+        # agents/<id>/. Remove it only when the store proves empty; a
+        # non-empty store was never a stub this retire may delete, so it is
+        # recorded and left for --cleanup-stubs instead of failing rc4 here
+        # (the retire itself already landed safely in agents-retired/).
+        stub_status, stub_detail = sweep_stub(root, agent_id)
+        receipt["stubSweep"] = {"status": stub_status, "detail": stub_detail}
         write_json(archived / RECEIPT_NAME, receipt)
     except (OSError, ValueError, sqlite3.Error) as exc:
         _reverse_partial(root, agent_id, db_done, db_backup, staging)
@@ -593,8 +880,15 @@ def retire(root, agent_id, force):
             shutil.rmtree(staging, ignore_errors=True)
         print("retire-agent: failed (rc4): %s; partial work reversed where safe" % exc)
         return 4
-    print("retired: %s (folder: %s; cron exported: %d; bindings removed: %d)"
-          % (agent_id, receipt["folderTo"] or "none", len(exported), len(snap["bindings"])))
+    print("retired: %s (folder: %s; cron exported: %d; bindings removed: %d;"
+          " gateway drop: %s; stub: %s)"
+          % (agent_id, receipt["folderTo"] or "none", len(exported),
+             len(snap["bindings"]), gateway_drop_record["status"],
+             receipt["stubSweep"]["status"]))
+    if gateway_drop_record["status"] == "skipped-force":
+        print("next: restart the gateway, then prove no stub returns:"
+              " python3 retire-agent.py --agent %s --root %s --cleanup-stubs --force"
+              % (agent_id, root))
     print("python3 retire-agent.py --agent %s --root %s --undo" % (agent_id, root))
     return 0
 
@@ -713,6 +1007,11 @@ def undo(root, agent_id):
         return 4
     print("restored: %s (folder: %s; cron restored: %d; bindings restored: %d)"
           % (agent_id, folder, len(exported), len(receipt.get("bindingsRemoved") or [])))
+    if isinstance(receipt.get("gatewayDrop"), dict):
+        print("note: the gateway was asked to forget %s at retire time; config +"
+              " folder are back, but the gateway re-registers from config on"
+              " its next reload/restart (or run: openclaw agents add --agent %s)"
+              % (agent_id, agent_id))
     return 0
 
 
@@ -723,6 +1022,9 @@ def main(argv=None):
     parser.add_argument("--force", action="store_true",
                         help="retire despite a channel binding / enabled cron job")
     parser.add_argument("--undo", action="store_true", help="reverse a previous retire")
+    parser.add_argument("--cleanup-stubs", action="store_true",
+                        help="for an already-retired id: drop it from the gateway"
+                             " (if needed) and remove a proven-empty agents/<id>/ stub")
     args = parser.parse_args(argv)
     agent_id = (args.agent or "").strip()
     if not agent_id or "/" in agent_id or "\\" in agent_id or agent_id in (".", ".."):
@@ -732,7 +1034,11 @@ def main(argv=None):
     if args.undo:
         if args.force:
             print("retire-agent: --force has no meaning with --undo; ignored")
+        if args.cleanup_stubs:
+            print("retire-agent: --cleanup-stubs has no meaning with --undo; ignored")
         return undo(root, agent_id)
+    if args.cleanup_stubs:
+        return cleanup_stubs(root, agent_id, args.force)
     return retire(root, agent_id, args.force)
 
 
