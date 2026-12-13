@@ -268,6 +268,13 @@ fi
 SELF_SYNC_ARGS=("$@")
 self_sync_guard
 
+# Z23 copy-run confinement: an alternate root must pass guard BEFORE platform
+# bootstrap (first writes / child processes). Live runs (no pin) inert.
+if ! oc_copy_run_guard "update-skills.sh" "pre-bootstrap"; then
+  echo "update-skills.sh: REFUSED [copy-run] unsafe alternate root (see above). Nothing was changed." >&2
+  exit 78
+fi
+
 # DEFECT 3 (v13.1.3) — PLATFORM unbound-variable guard.
 # A stale/dirty checkout of this script (pre-fix) referenced a bare $PLATFORM in
 # the stale-artifact detection block (~line 1431 of that version) that was never

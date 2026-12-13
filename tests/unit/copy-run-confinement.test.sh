@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# tests/unit/copy-run-confinement.test.sh
+# ---------------------------------------------------------------------------
+# Z23 (ZH-023): CONFINE COPIED WORKSPACES TO THEIR OWN RESOURCES.
+#
+# THE DEFECT. An "alternate root" run -- a copy of a box, a test copy, an
+# operator rehearsal -- is started by naming a root in OPENCLAW_ROOT / OC_ROOT /
+# OC_CONFIG that is not the live root. Every path this repo resolves from an
+# unset variable still falls back to $HOME/.openclaw, /data/.openclaw or
+# $HOME/Downloads: the LIVE homes. So a copy run could write the live hooks/
+# library, rewrite the live scheduled updater, message the live client,
+# re-wire or restart the live gateway, and read/write the live company tree.
+# Same shape as the historical 17-link incident (N29, 2026-07-31): 17 agent
+# workspaces held AGENTS.md/TOOLS.md/USER.md symlinks the runtime's workspace
+# boundary guard rejected, so 17 agents silently ran on a 107-char [MISSING]
+# stub while every link "existed". A path that points home looks present and
+# acts on the wrong tree.
+#
+# WHAT THIS PROVES (the checks must be DISCRIMINATING, both directions):
+#   T1  live run (no pin): every primitive is INERT -- nothing changes for the
+#       regular updater, and no live destination is denied.
+#   T2  a distinct copy root: copy mode is ACTIVE, children get a bounded
+#       environment pointing at the copy (not $HOME), and a live credential
+#       path, a live hooks path, a live state/jobs path and a shared home path
+#       are each DENIED with their own category.
+#   T3  AN ESCAPING SYMLINK: a root spelling that resolves into a live root is
+#       REFUSED before any write, naming category + caller + action.
+#   T4  A NEW PATH: a root that does not exist yet is judged by its nearest
+#       existing parent, so a new dir under a symlinked-to-live parent is
+#       refused too.
+#   T5  a relative root and the filesystem root are refused.
+#   T6  the refusal never echoes a credential VALUE (only categories).
+#   T7  a destination inside the copy root stays ALLOWED (the guard confines,
+#       it does not blanket-deny).
+#   T8  THE CONVERTER: departments_root under a copy root never returns a path
+#       outside that root (the live company tree), and a live path that was
+#       configured in the copy's config is remapped or dropped, never followed.
+#
+# Hermetic: mktemp sandbox, no network, no real box, nothing under the real
+# $HOME or /data/.openclaw is read or written.
+# ---------------------------------------------------------------------------
+set -uo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+COMMON="$REPO_ROOT/platform/common.sh"
+CONVERT="$REPO_ROOT/23-ai-workforce-blueprint/scripts/core-company-convert.py"
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); printf '  PASS: %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf '  FAIL: %s\n' "$1"; }
+
+echo "=== copy-run-confinement.test.sh ==="
+
+[ -f "$COMMON" ] || { echo "FATAL: $COMMON missing"; exit 2; }
+bash -n "$COMMON" || { echo "FATAL: platform/common.sh has a syntax error"; exit 2; }
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/copy-run-confinement.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+# A sandbox home that LOOKS like a live box: .openclaw with secrets, hooks,
+# state, workspace, plus the shared home paths a copy must never touch.
+H="$WORK/home"
+mkdir -p "$H/.openclaw/secrets" "$H/.openclaw/hooks" "$H/.openclaw/state" \
+         "$H/.openclaw/workspace/departments" "$H/Downloads" "$H/Documents" "$H/.claude"
+: > "$H/.openclaw/openclaw.json"
+: > "$H/.openclaw/secrets/.env"
+: > "$H/.openclaw/hooks/lib.sh"
+COPY="$WORK/copy/root"
+mkdir -p "$COPY/workspace/departments"
+
+# run_in <pin> <shell body> -- source common.sh with a fixed HOME and pin.
+run_in() {
+  local pin="$1" body="$2"
+  HOME="$H" OPENCLAW_ROOT="$pin" bash -c "source '$COMMON'; $body" 2>&1
+}
+
+# ---------------------------------------------------------------------------
+# T1 -- live run: inert.
+# ---------------------------------------------------------------------------
+out="$(HOME="$H" bash -c "source '$COMMON'; oc_copy_run_active && echo ACTIVE || echo INERT")"
+[ "$out" = "INERT" ] && ok "T1 no pin: copy mode INERT (regular updater unchanged)" \
+  || bad "T1 no pin should be INERT, got '$out'"
+
+out="$(HOME="$H" bash -c "source '$COMMON'; oc_copy_run_guard t preflight && echo PASS || echo REFUSED")"
+[ "$out" = "PASS" ] && ok "T1 no pin: guard PASSES (never blocks a live run)" \
+  || bad "T1 no pin guard should PASS, got '$out'"
+
+out="$(HOME="$H" bash -c "source '$COMMON'; oc_copy_run_deny '$H/.openclaw/secrets/.env' C && echo DENY || echo ALLOW")"
+[ "$out" = "ALLOW" ] && ok "T1 no pin: a live credential path is NOT denied on a live run" \
+  || bad "T1 no pin should ALLOW, got '$out'"
+
+# ---------------------------------------------------------------------------
+# T2 -- a distinct copy root: active, bounded env, every live class denied.
+# ---------------------------------------------------------------------------
+out="$(run_in "$COPY" 'oc_copy_run_active && echo ACTIVE || echo INERT')"
+[ "$out" = "ACTIVE" ] && ok "T2 distinct copy root: copy mode ACTIVE" \
+  || bad "T2 distinct root should be ACTIVE, got '$out'"
+
+out="$(run_in "$COPY" 'oc_copy_run_guard z23 preflight && echo PASS || echo REFUSED')"
+[ "$out" = "PASS" ] && ok "T2 distinct copy root: guard PASSES" \
+  || bad "T2 distinct root guard should PASS, got '$out'"
+
+out="$(run_in "$COPY" 'eval "$(oc_copy_run_env)"; printf "%s|%s|%s" "${OPENCLAW_STATE_DIR:-}" "${OPENCLAW_CONFIG_PATH:-}" "${OC_COPY_RUN:-}"')"
+case "$out" in
+  "$COPY|$COPY/openclaw.json|1") ok "T2 bounded env points children at the copy root, not \$HOME" ;;
+  *) bad "T2 bounded env wrong: '$out'" ;;
+esac
+
+out="$(run_in "$COPY" 'eval "$(oc_copy_run_env)"; printf "%s%s" "${OPENCLAW_GATEWAY_TOKEN:+SET}" "${OPERATOR_ESCALATION_CHAT_ID:+SET}"')"
+[ -z "$out" ] && ok "T2 bounded env drops live gateway/credential variables" \
+  || bad "T2 bounded env leaked a live variable: '$out'"
+
+deny_case() {  # deny_case <label> <path> <expected-category>
+  local label="$1" path="$2" want="$3" got
+  got="$(run_in "$COPY" "oc_copy_run_deny '$path' C && printf '%s' \"\$C\" || printf 'ALLOWED'")"
+  [ "$got" = "$want" ] && ok "T2 deny $label -> $want" \
+    || bad "T2 deny $label: want '$want', got '$got'"
+}
+deny_case "live credentials"  "$H/.openclaw/secrets/.env"                 live-credentials
+deny_case "live hooks"        "$H/.openclaw/hooks/lib.sh"                 live-sockets-hooks
+deny_case "live state/jobs"   "$H/.openclaw/state/openclaw.sqlite"        live-jobs
+deny_case "live home (other)" "$H/.openclaw/workspace/departments/x/SOUL.md" live-home
+deny_case "shared home"       "$H/Downloads/openclaw-backups"             shared-home
+
+out="$(run_in "$COPY" "oc_copy_run_deny '$COPY/workspace/departments/x' C && echo DENY || echo ALLOW")"
+[ "$out" = "ALLOW" ] && ok "T7 a destination inside the copy root stays ALLOWED" \
+  || bad "T7 copy-root destination should be ALLOWED, got '$out'"
+
+# ---------------------------------------------------------------------------
+# T3 -- the escaping symlink: a copy root that resolves into a live root.
+# ---------------------------------------------------------------------------
+ln -s "$H/.openclaw" "$WORK/escape-link"
+out="$(run_in "$WORK/escape-link" 'oc_copy_run_guard z23 preflight && echo PASS || echo REFUSED')"
+case "$out" in
+  *REFUSED*) ok "T3 a root symlinked into a live root is REFUSED" ;;
+  *) bad "T3 escaping symlink should be REFUSED, got '$out'" ;;
+esac
+case "$out" in
+  *"root-symlink-to-live"*"caller=z23"*"action=preflight"*)
+    ok "T3 refusal names the CATEGORY, the CALLER and the ACTION" ;;
+  *) bad "T3 refusal does not name category/caller/action: '$out'" ;;
+esac
+
+# The same spelling WITHOUT the symlink passes, so the check is discriminating.
+mkdir -p "$WORK/real-copy"
+out="$(run_in "$WORK/real-copy" 'oc_copy_run_guard z23 preflight && echo PASS || echo REFUSED')"
+[ "$out" = "PASS" ] && ok "T3 control: the same path without the symlink PASSES" \
+  || bad "T3 control should PASS, got '$out'"
+
+# ---------------------------------------------------------------------------
+# T4 -- a new path is judged by its nearest EXISTING parent.
+# ---------------------------------------------------------------------------
+out="$(run_in "$WORK/escape-link/brand-new/deeper" 'oc_copy_run_guard z23 preflight && echo PASS || echo REFUSED')"
+case "$out" in
+  *REFUSED*root-parent-in-live*|*REFUSED*root-symlink-to-live*) ok "T4 a new root under a symlinked-to-live parent is REFUSED" ;;
+  *) bad "T4 new-path-under-live should be REFUSED (parent/symlink category), got '$out'" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# T5 -- relative root, filesystem root, and $HOME itself.
+# ---------------------------------------------------------------------------
+out="$(HOME="$H" OPENCLAW_ROOT="relative/root" bash -c "source '$COMMON'; oc_copy_run_guard z23 preflight 2>&1 && echo PASS || echo REFUSED")"
+case "$out" in
+  *REFUSED*root-relative*) ok "T5 a relative root is REFUSED" ;;
+  *) bad "T5 relative root should be REFUSED, got '$out'" ;;
+esac
+
+out="$(run_in "/" 'oc_copy_run_guard z23 preflight && echo PASS || echo REFUSED')"
+case "$out" in
+  *REFUSED*root-filesystem-root*) ok "T5 the filesystem root is REFUSED" ;;
+  *) bad "T5 '/' should be REFUSED, got '$out'" ;;
+esac
+
+out="$(run_in "$H" 'oc_copy_run_guard z23 preflight && echo PASS || echo REFUSED')"
+case "$out" in
+  *REFUSED*root-is-home*) ok "T5 \$HOME itself is REFUSED as a copy root" ;;
+  *) bad "T5 \$HOME should be REFUSED, got '$out'" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# T6 -- the refusal is REDACTED: a secret VALUE never reaches the message.
+# ---------------------------------------------------------------------------
+SECRET="sk-Z23-do-not-print-this-value"
+printf 'OPENCLAW_GATEWAY_TOKEN=%s\n' "$SECRET" > "$H/.openclaw/secrets/.env"
+out="$(run_in "$WORK/escape-link" 'oc_copy_run_guard z23 preflight 2>&1 || true')"
+case "$out" in
+  *"$SECRET"*) bad "T6 the refusal echoed a credential VALUE" ;;
+  *) ok "T6 the refusal carries categories only, never a credential value" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# T8 -- the converter never walks out of a copy root.
+# ---------------------------------------------------------------------------
+if [ -f "$CONVERT" ]; then
+  mkdir -p "$COPY/workspace/.workforce-build-state.json.d"
+  cat > "$COPY/workspace/.workforce-build-state.json" <<J
+{"interviewComplete": true, "status": "complete",
+ "companyRoot": "$H/Documents/openclaw-master-files/zero-human-company",
+ "companySlug": "z23box"}
+J
+  mkdir -p "$H/Documents/openclaw-master-files/zero-human-company/z23box/departments"
+  out="$(cd "$CONVERT" >/dev/null 2>&1; HOME="$H" python3 -I - "$CONVERT" "$COPY" <<'PY' 2>&1
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("z23_cc", sys.argv[1])
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+box = mod.Box(sys.argv[2])
+state = box.st()
+got = Path(mod.departments_root(box, state))
+root = Path(sys.argv[2]).resolve()
+print("INSIDE" if (got.resolve() == root or root in got.resolve().parents) else "ESCAPED:" + str(got.resolve()))
+PY
+)"
+  case "$out" in
+    INSIDE) ok "T8 departments_root under a copy root stays inside that root" ;;
+    ESCAPED*) bad "T8 departments_root ESCAPED the copy root: $out" ;;
+    *) bad "T8 converter probe failed: $out" ;;
+  esac
+else
+  bad "T8 core-company-convert.py missing at $CONVERT"
+fi
+
+printf 'RESULT: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]
