@@ -1009,6 +1009,38 @@ if [ "$OC_ROOT" = "/data/.openclaw" ]; then
   fi
 fi
 
+# ─── 3b2. Reasoning-level guard (G1/G2) ──────────────────────────────────
+# Every model entry keeps reasoning ON + five thinking levels + its real
+# context window. Runs AFTER the Section-2 merge write and BEFORE the
+# Section-4 validate gate, so a stripped entry can never validate green.
+# Split: openclaw.json entries merge-preserved (ensure step 1); per-agent
+# catalogs REGENERATED to the exact global provider/id set (levels step) --
+# re-asserted here so this path cannot degrade to merge-only.
+# Fail-open: a missing helper (older bundle) leaves cfg untouched.
+_ER_HELPER=""
+for _er_c in "$(dirname "$0")/ensure-reasoning.py" "$OC_ROOT/scripts/ensure-reasoning.py" "$HOME/.openclaw/scripts/ensure-reasoning.py"; do
+  [ -f "$_er_c" ] && _ER_HELPER="$_er_c" && break
+done
+if [ -n "$_ER_HELPER" ]; then
+  python3 -I "$_ER_HELPER" --root "$OC_ROOT" || echo "[apply-fleet-standards] WARNING: ensure-reasoning reported gaps (see ENSURE-REASONING lines above)" >&2
+fi
+_ERL_HELPER=""
+for _erl_c in "$(dirname "$0")/ensure-reasoning-levels.py" "$OC_ROOT/scripts/ensure-reasoning-levels.py" "$HOME/.openclaw/scripts/ensure-reasoning-levels.py"; do
+  [ -f "$_erl_c" ] && _ERL_HELPER="$_erl_c" && break
+done
+if [ -n "$_ERL_HELPER" ]; then
+  python3 -I "$_ERL_HELPER" --config "$OC_CONFIG" --agents-root "$OC_ROOT/agents" || echo "[apply-fleet-standards] WARNING: ensure-reasoning-levels reported gaps (see lines above)" >&2
+fi
+unset _ER_HELPER _ERL_HELPER _er_c _erl_c
+# Chown-back (G1 QC): the guard writes above may run as root on the VPS path;
+# restore config + per-agent catalogs to the runtime user captured before the
+# guard ($OC_USER: "node" on VPS, whoami on Mac). Mode is preserved by the
+# helpers themselves; chown never alters mode. Mirrors section 3/4a-SOVEREIGNTY.
+if [ "$OC_ROOT" = "/data/.openclaw" ]; then
+  chown "$OC_USER:$OC_USER" "$OC_CONFIG" 2>/dev/null || true
+  find "$OC_ROOT/agents" -name 'models.json' -exec chown "$OC_USER:$OC_USER" {} + 2>/dev/null || true
+fi
+
 # ─── 3c. WhatsApp env-ban QC guard (hard-fail if still active) ───────────────
 # After the above neutralization, assert that the plugin is truly disabled.
 python3 - "$OC_CONFIG" <<'WAQCEOF'

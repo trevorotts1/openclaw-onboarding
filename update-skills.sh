@@ -15951,9 +15951,14 @@ LEPY
       _GMS_CUR="$(openclaw config get models.providers.google.models 2>/dev/null || true)"
       if printf '%s' "$_GMS_CUR" | grep -q '"gemini-embedding-2"' 2>/dev/null; then
         echo "  ✓ models.providers.google.models already includes gemini-embedding-2 — no change"
-      elif openclaw config set models.providers.google.models \
-          '[{"id":"gemini-embedding-2","name":"Gemini Embedding 2","input":["text"],"contextWindow":2048}]' \
+      elif python3 -I - "$_GMS_CUR" "$OC_JSON" <<'GMSPY' 2>/dev/null && openclaw config set models.providers.google.models \
+          "$(python3 -I -c 'import json,os,sys; cur=json.loads(sys.argv[1]) if sys.argv[1].strip() else []; cur=[m for m in cur if isinstance(m,dict)]; print(json.dumps(cur+[{"id":"gemini-embedding-2","name":"Gemini Embedding 2","input":["text"],"contextWindow":2048}]))' "$_GMS_CUR")" \
           --strict-json >>"$LOG_FILE" 2>&1; then
+import json,sys
+try: cur=json.loads(sys.argv[1]) if sys.argv[1].strip() else []
+except Exception: cur=[]
+sys.exit(0 if isinstance(cur,list) else 1)
+GMSPY
         echo "  ✓ models.providers.google.models now includes gemini-embedding-2 (Gemini Embedding 2, text, 2048 ctx)"
       else
         echo "  ℹ Could not write models.providers.google.models — older build may reject the key; update continues."
@@ -16153,7 +16158,12 @@ print(1 if (not p.exists() or os.stat(p).st_uid == 0) else 0)' "$SKILLS_DIR/60-z
     else
       python3 - <<'PY'
 import json, os, shutil, time
-cfg_path = os.path.expanduser("~/.openclaw/openclaw.json")
+_pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+if _pin:
+    _pin = _pin.rstrip("/")
+    cfg_path = _pin + "/openclaw.json" if os.path.isfile(_pin + "/openclaw.json") else (_pin + "/.openclaw/openclaw.json" if os.path.isfile(_pin + "/.openclaw/openclaw.json") else _pin + "/openclaw.json")
+else:
+    cfg_path = os.environ.get("OC_JSON") or os.path.expanduser("~/.openclaw/openclaw.json")
 if os.path.isfile(cfg_path):
     with open(cfg_path) as _f:
         cfg = json.load(_f)
@@ -16251,7 +16261,12 @@ PY
     else
       python3 - <<'PY'
 import json, os, shutil, time
-cfg_path = os.path.expanduser("~/.openclaw/openclaw.json")
+_pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+if _pin:
+    _pin = _pin.rstrip("/")
+    cfg_path = _pin + "/openclaw.json" if os.path.isfile(_pin + "/openclaw.json") else (_pin + "/.openclaw/openclaw.json" if os.path.isfile(_pin + "/.openclaw/openclaw.json") else _pin + "/openclaw.json")
+else:
+    cfg_path = os.environ.get("OC_JSON") or os.path.expanduser("~/.openclaw/openclaw.json")
 if os.path.isfile(cfg_path):
     with open(cfg_path) as _f:
         cfg = json.load(_f)
@@ -17236,7 +17251,21 @@ except Exception:
     # while the registry-parity refusal marker is present -- recreating
     # into a known-bad registry resurrects stale .bak entries and crashes
     # the gateway on boot. Defer with the named reason instead.
-    if _oc_parity_refused_marker "$OC_JSON"; then
+    # K11: a GIVEN pin whose root is not the live home root is a copy run:
+    # hash gates above ran on the COPY config, so restarting here would
+    # command the LIVE gateway from a copy's change. Skip loud + defer.
+    # Unpinned (no given pin captured at load): unchanged live behaviour.
+    _k11_pin="${_OC_GIVEN_BOX_PIN:-${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}}"
+    _k11_skip=0
+    if [ -n "$_k11_pin" ]; then
+      _k11_pin_canon="$(oc_canonical_path "$_k11_pin" 2>/dev/null || printf '%s' "$_k11_pin")"
+      _k11_live_canon="$(oc_canonical_path "$HOME/.openclaw" 2>/dev/null || printf '%s' "$HOME/.openclaw")"
+      [ "$_k11_pin_canon" != "$_k11_live_canon" ] && _k11_skip=1
+    fi
+    if [ "$_k11_skip" = "1" ]; then
+      echo "  ⏸ [K11 pin] pinned root $_k11_pin != live root $HOME/.openclaw — SKIPPING live gateway restart (copy runs never restart the live gateway)"
+      _gw_defer_restart "K11 pinned copy != live home root — live gateway restart skipped"
+    elif _oc_parity_refused_marker "$OC_JSON"; then
       echo "  ⏸ [registry-parity] Docker recreate/restart proof SKIPPED: registry-parity refusal marker present ($(dirname "$OC_JSON")/.openclaw-registry-parity-refused) — refusing to restart into a known-bad registry (G4 rerun3 items 4+7)"
       _gw_defer_restart "registry-parity refusal marker present — Docker recreate/restart proof skipped (G4)"
     elif [ -f /.dockerenv ] || [ -d /data/.openclaw ]; then
@@ -18223,6 +18252,61 @@ BACKUP_BLOCK
   # into the normal return-code decision tree.
   # CAN006: re-judge a failed pre-install front-door verdict now that the new
   # tree and stamp are in place; folded into the final return code below.
+  # G1/G2 reasoning guard (END of updater). Split, stated plainly:
+  #   openclaw.json entries are MERGE-preserved (ensure-reasoning.py step 1:
+  #   missing reasoning/levels/window added, existing entries verbatim);
+  #   per-agent catalogs are REGENERATED to the exact surviving global
+  #   provider/id set (ensure-reasoning-levels.py step 2, run by step 1's
+  #   helper and re-asserted here so a stale helper copy cannot silently
+  #   degrade this to merge-only: stale providers/ids such as
+  #   alibaba-token-plan / agnes-2.5 are dropped, chain providers added).
+  # Catalog paths resolve per entry agentDir (see both helpers).
+  _REASONING_GUARD_RC=0
+  _ERG="${OC_PERSISTENT_SCRIPTS_DIR:-}/ensure-reasoning.py"
+  [ -f "$_ERG" ] || _ERG="$ONBOARDING_DIR/scripts/ensure-reasoning.py"
+  [ -f "$_ERG" ] || _ERG="$HOME/.openclaw/scripts/ensure-reasoning.py"
+  _ERG_ROOT="${OPENCLAW_ROOT:-}"
+  [ -n "$_ERG_ROOT" ] || _ERG_ROOT="${OC_ROOT:-}"
+  [ -n "$_ERG_ROOT" ] || _ERG_ROOT="$HOME/.openclaw"
+  [ -d "/data/.openclaw" ] && [ -z "${OPENCLAW_ROOT:-}" ] && _ERG_ROOT="/data/.openclaw"
+  # Chown-back capture (G1 QC): runtime owner of the config BEFORE the guard
+  # writes below, which may run as root on the VPS path. Restored after both
+  # helpers (config + per-agent catalogs); helpers preserve mode themselves.
+  _ERG_OWNER=""
+  if [ -f "$_ERG_ROOT/openclaw.json" ]; then
+    _ERG_OWNER="$(stat -c '%u:%g' "$_ERG_ROOT/openclaw.json" 2>/dev/null || stat -f '%u:%g' "$_ERG_ROOT/openclaw.json" 2>/dev/null || true)"
+    case "$_ERG_OWNER" in *[!0-9:]*) _ERG_OWNER="" ;; esac
+  fi
+  if [ -f "$_ERG" ]; then
+    python3 -I "$_ERG" --root "$_ERG_ROOT" >> "$LOG_FILE" 2>&1 || _REASONING_GUARD_RC=$?
+  fi
+  # Regeneration re-asserted on every update path (runs after the merge
+  # above, which wrote any restored windows into openclaw.json first).
+  _ERL_DIR="$(dirname "$_ERG")"
+  _ERL="$_ERL_DIR/ensure-reasoning-levels.py"
+  [ -f "$_ERL" ] || _ERL="$ONBOARDING_DIR/scripts/ensure-reasoning-levels.py"
+  [ -f "$_ERL" ] || _ERL="$HOME/.openclaw/scripts/ensure-reasoning-levels.py"
+  if [ -f "$_ERL" ]; then
+    _ERL_RC=0
+    python3 -I "$_ERL" --config "$_ERG_ROOT/openclaw.json" --agents-root "$_ERG_ROOT/agents" >> "$LOG_FILE" 2>&1 || _ERL_RC=$?
+    [ "$_ERL_RC" -ne 0 ] && [ "$_REASONING_GUARD_RC" -eq 0 ] && _REASONING_GUARD_RC=$_ERL_RC
+  else
+    echo "  reasoning guard: ensure-reasoning-levels.py not found -- per-agent catalog regeneration skipped (older bundle?)" >&2
+  fi
+  # Chown-back restore: config + catalogs to the pre-guard runtime owner.
+  if [ -n "${_ERG_OWNER:-}" ]; then
+    chown "$_ERG_OWNER" "$_ERG_ROOT/openclaw.json" 2>/dev/null || true
+    find "$_ERG_ROOT/agents" -name 'models.json' -exec chown "$_ERG_OWNER" {} + 2>/dev/null || true
+  fi
+  unset _ERG_OWNER
+  if [ -f "$_ERG" ] || [ -f "$_ERL" ]; then
+    if [ "$_REASONING_GUARD_RC" -eq 1 ]; then
+      echo "  reasoning guard: gaps remain (see LOG_FILE ENSURE-REASONING lines); box is NOT reasoning-ready" >&2
+    elif [ "$_REASONING_GUARD_RC" -eq 0 ]; then
+      echo "  reasoning guard: every model has reasoning, five levels, real context window (catalogs regenerated)"
+    fi
+  fi
+
   _FD_FINAL_RC=0
   frontdoor_final_verdict || _FD_FINAL_RC=$?
   _REGISTRY_PARITY_POST_RC=0
@@ -18345,6 +18429,9 @@ BACKUP_BLOCK
       echo "  ============================================================"
       echo ""
     } >&2
+    return 2
+  fi
+  if [ "${_REASONING_GUARD_RC:-0}" -eq 1 ]; then
     return 2
   fi
   return "${_FD_FINAL_RC:-0}"

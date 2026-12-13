@@ -1,0 +1,43 @@
+{
+ "name": "g1-reasoning-guard",
+ "was": "g1-reasoning-guard",
+ "script": "scripts/ci/fast-guards.d/g1-reasoning-guard.sh",
+ "python311": true,
+ "suite": "installer-and-pins",
+ "events": {
+  "push": {
+   "branches": [
+    "main"
+   ],
+   "paths": [
+    "scripts/ensure-reasoning.py",
+    "scripts/ensure-reasoning-levels.py",
+    "scripts/ready-check.py",
+    "scripts/apply-fleet-standards.sh",
+    "update-skills.sh",
+    "tests/unit/g1-reasoning-guard.test.py",
+    "tests/unit/test_g1_reasoning_guard.py",
+    "tests/unit/test_g1_agentdir_shipping.py",
+    "scripts/ci/fast-guards.d/g1-reasoning-guard.sh",
+    "scripts/ci/fast-guards.d/g1-reasoning-guard.json"
+   ]
+  },
+  "pull_request": {
+   "branches": [
+    "main"
+   ],
+   "paths": [
+    "scripts/ensure-reasoning.py",
+    "scripts/ensure-reasoning-levels.py",
+    "scripts/ready-check.py",
+    "scripts/apply-fleet-standards.sh",
+    "update-skills.sh",
+    "tests/unit/g1-reasoning-guard.test.py",
+    "tests/unit/test_g1_reasoning_guard.py",
+    "tests/unit/test_g1_agentdir_shipping.py",
+    "scripts/ci/fast-guards.d/g1-reasoning-guard.sh",
+    "scripts/ci/fast-guards.d/g1-reasoning-guard.json"
+   ]
+  }
+ }
+}

@@ -10944,7 +10944,12 @@ if [ -d "$_RD_SRC" ]; then
     else
         python3 - <<'PY'
 import json, os, shutil, time
-cfg_path = os.path.expanduser("~/.openclaw/openclaw.json")
+_pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+if _pin:
+    _pin = _pin.rstrip("/")
+    cfg_path = _pin + "/openclaw.json" if os.path.isfile(_pin + "/openclaw.json") else (_pin + "/.openclaw/openclaw.json" if os.path.isfile(_pin + "/.openclaw/openclaw.json") else _pin + "/openclaw.json")
+else:
+    cfg_path = os.environ.get("OC_JSON") or os.path.expanduser("~/.openclaw/openclaw.json")
 if os.path.isfile(cfg_path):
     with open(cfg_path) as _f:
         cfg = json.load(_f)
@@ -11043,7 +11048,12 @@ if [ -d "$_TE_SRC" ]; then
     else
         python3 - <<'PY'
 import json, os, shutil, time
-cfg_path = os.path.expanduser("~/.openclaw/openclaw.json")
+_pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+if _pin:
+    _pin = _pin.rstrip("/")
+    cfg_path = _pin + "/openclaw.json" if os.path.isfile(_pin + "/openclaw.json") else (_pin + "/.openclaw/openclaw.json" if os.path.isfile(_pin + "/.openclaw/openclaw.json") else _pin + "/openclaw.json")
+else:
+    cfg_path = os.environ.get("OC_JSON") or os.path.expanduser("~/.openclaw/openclaw.json")
 if os.path.isfile(cfg_path):
     with open(cfg_path) as _f:
         cfg = json.load(_f)
