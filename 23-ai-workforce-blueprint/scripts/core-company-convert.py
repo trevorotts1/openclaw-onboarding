@@ -2139,6 +2139,92 @@ def _receipt_retired_ids(box, receipt=None):
     return ids
 
 
+PARITY_MARKER_NAME = ".openclaw-registry-parity-refused"
+
+def _parity_lost_ids(marker_path):
+    """Lost ids from a parity-refusal marker, or None when unparseable.
+
+    _registry_parity_refuse writes ``detail=`` lines carrying ``pre ids=[...]``
+    / ``post ids=[...]`` and/or ``IDENTITY LOSS: ... [$missing]``. Lost =
+    pre minus post when both parse, else the IDENTITY LOSS bracket. A marker
+    with no parseable lost set returns None (fail-closed, never stale).
+    """
+    try:
+        text = Path(marker_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    def _ids(token):
+        return {x.strip().lower() for x in token.split(",") if x.strip() and x.strip() != "<none>"}
+    pre = _re.search(r"pre ids=\[([^\]]*)\]", text)
+    post = _re.search(r"post ids=\[([^\]]*)\]", text)
+    if pre and post:
+        return _ids(pre.group(1)) - _ids(post.group(1))
+    loss = _re.search(r"IDENTITY LOSS:[^\[]*\[([^\]]*)\]", text)
+    if loss and loss.group(1).strip():
+        return _ids(loss.group(1))
+    return None
+
+def _archive_stale_parity_marker(box, consolidated=False):
+    """Archive a stale registry-parity marker; print the outcome line.
+
+    N5 (Monique B1): the Dec 11 marker lost only dept-graphics, a
+    receipt-retired id -- intended consolidation, not identity loss -- yet
+    nothing ever cleared it, so the updater skipped the Docker restart
+    proof forever. Stale when every lost id is receipt-retired, or when the
+    caller just proved the box consolidated (consolidated_now / STATUS
+    consolidated) and live == expected. Archive = MOVE to
+    .retired/<name>.stale-archived-<stamp>; content is never deleted.
+    Any unexplained or unparseable lost id: marker stands (fail-closed).
+    Returns True when no marker blocks anymore (absent or archived).
+    """
+    marker = Path(box.root) / PARITY_MARKER_NAME
+    if not marker.exists():
+        print("%s parity-marker: none present" % P)
+        return True
+    lost = _parity_lost_ids(marker)
+    if lost is None:
+        print("%s parity-marker warn: marker lost ids unparseable (malformed) -- marker stands, proof skipped" % P)
+        return False
+    if not lost:
+        print("%s parity-marker warn: marker lists no lost ids -- marker stands, proof skipped" % P)
+        return False
+    retired = {str(x).lower() for x in _receipt_retired_ids(box)}
+    unexplained = sorted(lost - retired)
+    if unexplained and not consolidated:
+        print("%s parity-marker: marker stands -- lost id(s) not receipt-retired: [%s]"
+              % (P, ",".join(unexplained)))
+        return False
+    if unexplained and consolidated:
+        try:
+            plan = _plan_for(box)
+            live_ok = bool(plan) and len(_live_ids(box.maybe_cfg())) == len(plan.get("expected_agents") or []) \
+                and set(_live_ids(box.maybe_cfg())) == set(plan.get("expected_agents") or [])
+        except Exception:  # noqa: BLE001 - planner degraded: fail closed
+            live_ok = False
+        if not live_ok:
+            print("%s parity-marker: marker stands -- lost id(s) unexplained [%s] and live != expected"
+                  % (P, ",".join(unexplained)))
+            return False
+    dest_dir = Path(box.root) / ".retired"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    dest = dest_dir / ("%s.stale-archived-%s" % (PARITY_MARKER_NAME, stamp))
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = dest_dir / ("%s.stale-archived-%s-%d" % (PARITY_MARKER_NAME, stamp, n))
+    try:
+        os.rename(str(marker), str(dest))
+    except OSError:
+        shutil.move(str(marker), str(dest))
+    print("%s parity-marker stale-archived: lost [%s] receipt-retired/consolidated -- marker moved to %s"
+          % (P, ",".join(sorted(lost)), dest))
+    return True
+
+def do_archive_stale_parity_marker(box):
+    print("%s parity-marker stale check: consolidated=%s" % (P, consolidated_now(box)))
+    return 0 if _archive_stale_parity_marker(box, consolidated=consolidated_now(box)) else 3
+
 def _move_folder(src, dst):
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -4512,6 +4598,7 @@ def do_convert(box):
             return _emit(box, "failed",
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan)
+        _archive_stale_parity_marker(box, consolidated=True)  # N5: stale marker never blocks proof forever
         return _emit(box, "consolidated", plan=plan)
     if not jobs_ok:
         # Item 6: an unreadable job list folds NOBODY; heads may still go in.
@@ -4906,6 +4993,7 @@ def do_convert(box):
         flush_receipt(box, receipt)
         print("%s converted: added %d head(s), folded %d, peak_live=%d"
               % (P, added, folded, peak))
+        _archive_stale_parity_marker(box, consolidated=True)  # N5
         return _emit(box, "consolidated", plan=plan2)
     receipt["completed"] = False
     if failure or not ok_memory or not ok_verdict:
@@ -5252,6 +5340,8 @@ def do_catchup_retired(box):
     except Refused as exc:
         return _emit(box, "failed", reason="retired-folder catch-up refused: %s" % exc)
     _mig = (_json(Path(box.retired_receipt)).get("migrated_carry_this_run") or [])
+    if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box):
+        _archive_stale_parity_marker(box, consolidated=True)  # N5 catch-up success
     return _emit(box, "consolidated" if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box) else "work",
                  reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
 
@@ -5267,6 +5357,7 @@ def main(argv=None):
     parser.add_argument("--remove-heads", action="store_true",
                         help="with --rollback: also take the added heads off (their files stay)")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--archive-stale-parity-marker", action="store_true", help="archive a stale registry-parity refusal marker (N5); rc0 when clear, rc3 when stands")
     parser.add_argument("--unarchive-retired-folders", action="store_true",
                         help="undo R1 folder moves (folders back; config untouched)")
     parser.add_argument("--json", action="store_true")
@@ -5286,6 +5377,8 @@ def main(argv=None):
     try:
         if args.rollback:
             return do_rollback(box, args.remove_heads, args.only)
+        if args.archive_stale_parity_marker:
+            return do_archive_stale_parity_marker(box)
         if args.unarchive_retired_folders:
             return do_unarchive_retired(box)
         if args.status:

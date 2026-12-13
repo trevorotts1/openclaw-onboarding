@@ -5587,11 +5587,33 @@ PYEOF
 
 # _oc_parity_refused_marker <openclaw.json>: true when the registry-parity
 # refusal marker written by _registry_parity_refuse is present next to the
-# config. G4 (rerun3 items 4+7): the updater must not run the
-# Docker recreate/restart proof into a known-bad registry.
+# config AND still blocks. N5: before honoring it, delegate the stale check
+# to the converter (sole owner of receipt-retired / consolidated semantics):
+# `core-company-convert.py --archive-stale-parity-marker` archives a stale
+# marker (every lost id receipt-retired, or consolidated + live==expected)
+# by MOVE to .retired/<name>.stale-archived-<stamp>, never deleting content.
+# Unexplained/unparseable lost ids: marker stands, proof stays skipped
+# (fail-closed). No converter python found: marker stands (no shell re-parse).
+# G4 (rerun3 items 4+7): the updater must not run the Docker
+# recreate/restart proof into a known-bad registry.
 _oc_parity_refused_marker() {
-  local _cfg="$1"
-  [ -n "$_cfg" ] && [ -f "$(dirname "$_cfg")/.openclaw-registry-parity-refused" ]
+  local _cfg="$1" _root _py _cand
+  [ -n "$_cfg" ] || return 1
+  [ -f "$(dirname "$_cfg")/.openclaw-registry-parity-refused" ] || return 1
+  _root="$(dirname "$_cfg")"
+  _py=""
+  for _cand in \
+    "${SKILLS_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${EXTRACTED_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${_root}/skills/23-ai-workforce-blueprint/scripts/core-company-convert.py" \
+    "${_root}/23-ai-workforce-blueprint/scripts/core-company-convert.py"; do
+    [ -n "$_cand" ] && [ -f "$_cand" ] && { _py="$_cand"; break; }
+  done
+  if [ -n "$_py" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$_py" --root "$_root" --archive-stale-parity-marker >/dev/null 2>&1 || true
+  fi
+  [ -f "${_root}/.openclaw-registry-parity-refused" ]
 }
 
 # _oc_guard_before_registration: C2 (b) guard run immediately BEFORE any step
