@@ -2173,10 +2173,18 @@ def _head_workspace(box, head_id):
 
 
 def _head_covered_hashes(box, head_id, receipt=None):
-    """sha256 set of files head-visible: head workspace tree + extraPaths files,
-    plus receipt memory hashes (moved_hashes values, memory_hashes_before/after).
-    ponytail: receipt hash values are the converter own record; workspace walk
-    is authoritative for live tree. Upgrade: resolve extraPaths symlinks."""
+    """sha256 set of files head-visible: head workspace tree + extraPaths files.
+
+    Cover = real files only. A receipt hash (moved_hashes /
+    memory_hashes_before/after) is a proof record that a file existed at
+    receipt time, NOT proof the file is head-visible now -- unioning receipt
+    hashes here made _carry_retired_memory skip every file (receipt contains
+    all before-hashes), leaving receipt-only files with no head copy.
+    Proof paths such as _moved_digests_ok legitimately use receipt hashes as
+    proof records and are unchanged; only carry-cover semantics exclude them.
+    ``receipt`` kept for caller compatibility, deliberately unused.
+    ponytail: workspace walk is authoritative for live tree.
+    Upgrade: resolve extraPaths symlinks."""
     hashes = set()
     ws = _head_workspace(box, head_id)
     if ws is not None:
@@ -2205,27 +2213,6 @@ def _head_covered_hashes(box, head_id, receipt=None):
                                 pass
             except OSError:
                 pass
-    srcs = []
-    if isinstance(receipt, dict):
-        srcs.append(receipt)
-    try:
-        rc = box.rc()
-        if isinstance(rc, dict):
-            srcs.append(rc)
-    except Exception:  # noqa: BLE001
-        pass
-    for src in srcs:
-        for key in ("moved_hashes", "memory_hashes_before", "memory_hashes_after",
-                    "memory_hashes"):
-            table = src.get(key)
-            if isinstance(table, dict):
-                for v in table.values():
-                    if isinstance(v, str) and len(v) == 64:
-                        try:
-                            int(v, 16)
-                            hashes.add(v.lower())
-                        except ValueError:
-                            pass
     return hashes
 
 
