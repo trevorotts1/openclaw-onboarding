@@ -5255,6 +5255,42 @@ PYEOF
   return 0
 }
 
+# _oc_retired_catchup_due: "yes" when receipt-retired shaped folders still
+# sit in <root>/agents/ (R1 catch-up pending). Read-only cheap probe for the
+# already-converted skip gates below: pending catch-up must NOT skip, so the
+# converter runs and its catch-up archives the folders. Authority is the
+# converter's own _pending_retired_folders (receipt retired ids, shaped =
+# agent/ subdir or agent sqlite, protected/live excluded) -- imported, never
+# duplicated here, so the probe can never disagree with the mover. Any
+# failure (converter missing/unimportable) reads "no": the skip stays and
+# the box is no worse than before this probe existed.
+_oc_retired_catchup_due() {
+  local py out rc root
+  command -v python3 >/dev/null 2>&1 || { printf 'no'; return 0; }
+  root="$(_oc_root_dir)"
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-retired-catchup-due.XXXXXX")" || { printf 'no'; return 0; }
+  cat > "$py" <<'PYEOF'
+import importlib.util, os, sys
+root = sys.argv[1]
+conv = os.environ.get("OC_CONVERTER_PY") or ""
+try:
+    spec = importlib.util.spec_from_file_location("core_company_convert", conv)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    pending = mod._pending_retired_folders(mod.Box(root))
+except Exception:
+    print("no")
+    raise SystemExit(0)
+print("yes" if pending else "no")
+PYEOF
+  rc=0
+  out="$(_OC_ROOT_DIR="$root" OC_CONVERTER_PY="${OC_CONVERTER_PY:-}" python3 "$py" "$root" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then printf 'no'; return 0; fi
+  printf '%s' "$out"
+  return 0
+}
+
 # _oc_strip_journal_deleted <openclaw.json>: remove any agents.entries key /
 # agents.list id the deletion journal marks deleted (C2 (b)). NEVER re-adds.
 # Atomic same-dir write, mode preserved, backup kept next to the config.
@@ -7192,10 +7228,15 @@ oc_dec8_core_company_step() {
   # R1 retention exception: a due agents-retired sweep (>48h stamps) must
   # still run, so the skip yields and the plan/apply below reaches the
   # converter, whose --apply retention sweep deletes. Quick scan only.
+  # R1 catch-up exception (k6): receipt-retired shaped folders still in
+  # agents/ are pending too -- probe (converter's own pending list) must
+  # yield the same way, or the catch-up below never runs.
   if declare -F _oc_already_converted >/dev/null 2>&1 \
      && [ "$(_oc_already_converted)" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
-          || [ "$(_oc_retired_sweep_due)" != "yes" ]; }; then
+          || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
+     && { ! declare -F _oc_retired_catchup_due >/dev/null 2>&1 \
+          || [ "$(OC_CONVERTER_PY="$_py" _oc_retired_catchup_due)" != "yes" ]; }; then
     _OC_CC_STATUS="consolidated"
     oc_dec8_step core-company consolidated "already converted (marker core-v1/retired + receipt completed); skipped"
     oc_dec8_core_company_notice_once
@@ -8114,10 +8155,19 @@ oc_convert_core_company() {
   # plan run, no snapshot, no convert. The marker is the converter's own
   # (core-v1/retired + receipt completed). check mode still plans, so a
   # human asking for the plan gets the plan.
+  # k6: probe pending retired-folder catch-up ONCE (only on an already-
+  # converted box); the skip gate and the catch-up branch share the answer.
+  _cc_catchup_due="no"
+  if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
+     && [ "$(_oc_already_converted)" = "yes" ] \
+     && declare -F _oc_retired_catchup_due >/dev/null 2>&1; then
+    _cc_catchup_due="$(OC_CONVERTER_PY="$py" _oc_retired_catchup_due)"
+  fi
   if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
      && [ "$(_oc_already_converted)" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
-          || [ "$(_oc_retired_sweep_due)" != "yes" ]; }; then
+          || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
+     && [ "$_cc_catchup_due" != "yes" ]; then
     _OC_CC_STATUS="consolidated"
     echo "  [core-company] already consolidated (converter marker + completed receipt) -- consolidation skipped"
     return 0
@@ -8125,6 +8175,37 @@ oc_convert_core_company() {
   # R1 retention: already-converted + due sweep falls through: the plan
   # below reads work (consolidated_now counts a due sweep), so --apply
   # runs and the converter sweep deletes >48h stamped folders.
+  # R1 catch-up (k6): already-converted + pending shaped retired folders
+  # falls through the same way (consolidated_now refuses while pending, so
+  # the plan reads work). The catch-up branch below then runs ONLY the
+  # retired-folder catch-up -- never a re-convert -- and records its word.
+  if [ "$mode" != "check" ] && [ "$_cc_catchup_due" = "yes" ]; then
+    rc=0
+    out="$(python3 "$py" --apply --phase catchup-retired 2>&1)" || rc=$?
+    word="$(_oc_cc_field "$out" word)"
+    [ -n "$word" ] || word="failed"
+    _OC_CC_STATUS="$word"
+    _OC_CC_LIVE="$(_oc_cc_field "$out" live)"
+    _OC_CC_EXPECTED="$(_oc_cc_field "$out" expected)"
+    printf '%s\n' "$out" | sed 's/^/    /' >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
+    case "$word" in
+      consolidated)
+        if [ "$rc" -ne 0 ]; then
+          oc_run_warn core-company "failed" "catchup-retired STATUS=$word but exit rc=$rc (expects 0): $(printf '%s\n' "$out" | tail -1)"
+          echo "  ⚠ [core-company] catchup-retired reported STATUS=$word with rc=$rc -- recorded failed; roll continues" >&2
+          printf '%s\n' "$out" | sed 's/^/    /' >&2
+          _OC_CC_STATUS="failed"
+          return 0
+        fi
+        echo "  [core-company] catchup-retired: consolidated (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?})" ;;
+      *)
+        oc_run_warn core-company "failed" "catchup-retired STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
+        echo "  ⚠ [core-company] catchup-retired reported STATUS=$word rc=$rc -- roll continues" >&2
+        printf '%s\n' "$out" | sed 's/^/    /' >&2
+        _OC_CC_STATUS="failed" ;;
+    esac
+    return 0
+  fi
 
   # The plan: no flag. Read the contract line's STATUS= word (see _oc_cc_field);
   # a line the tool does not print is "failed" (a missing word is never a pass).
@@ -11562,12 +11643,27 @@ PYEOF
     fi
     local _content_sha256
     _content_sha256="$(python3 -c "import hashlib; print(hashlib.sha256(open('$_manifest_dest','rb').read()).hexdigest())" 2>/dev/null || true)"
-    {
-      printf 'source_path=%s\n' "$_manifest_src"
-      printf 'git_sha=%s\n' "$_git_sha"
-      printf 'content_sha256=%s\n' "$_content_sha256"
-      printf 'installed_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    } > "$_source_txt"
+    # k6: identical source+sha already recorded -> skip the rewrite. The
+    # old shape re-stamped installed_at=$(date) every pass, flipping the
+    # file (hash + mtime) on boxes where nothing changed. installed_at is
+    # preserved from the existing file, so it stays the truthful first-
+    # install time for this exact content.
+    local _prev_source="" _prev_sha=""
+    if [ -f "$_source_txt" ]; then
+      _prev_source="$(sed -n 's/^source_path=//p' "$_source_txt" 2>/dev/null | head -1)"
+      _prev_sha="$(sed -n 's/^content_sha256=//p' "$_source_txt" 2>/dev/null | head -1)"
+    fi
+    if [ -n "$_prev_sha" ] && [ "$_prev_source" = "$_manifest_src" ] \
+       && [ "$_prev_sha" = "$_content_sha256" ]; then
+      echo "  ✓ U001: MANIFEST-SOURCE.txt unchanged at $_sops_dir (source + content_sha256 identical; installed_at preserved)"
+    else
+      {
+        printf 'source_path=%s\n' "$_manifest_src"
+        printf 'git_sha=%s\n' "$_git_sha"
+        printf 'content_sha256=%s\n' "$_content_sha256"
+        printf 'installed_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      } > "$_source_txt"
+    fi
     echo "  ✓ U001: PIPELINE-MANIFEST.json + MASTER-QC-AUTOFAIL-RULESET.md placed at $_sops_dir"
   }
   _u001_presentations_manifest_placement
