@@ -319,8 +319,9 @@ def outstanding_archive(root, obligations=None):
         if not isinstance(row, dict) or row.get("files") is None:
             legacy.append(n); continue
         if str(row.get("state") or "") in OBLIGATION_RESOLVED: continue
-        out.append((n, str(row.get("state") or "unresolved"),
-                    str(row.get("held_reason") or "")))
+        _st = str(row.get("state") or "unresolved")
+        out.append((n, _st,
+                    str(row.get("held_reason") or ("not yet classified" if _st == "archive" else ""))))
     return out, legacy
 def digests(root, trees):
     counts, seen = {}, set()

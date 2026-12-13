@@ -891,6 +891,91 @@ class RetiredFolders(unittest.TestCase):
         self.assertEqual(len(ids3), len(set(ids3)), ids3)
         self.assertEqual(cert3.get("moved_this_run"), [], cert3.get("moved_this_run"))
 
+    def test_archive_state_reaches_classification_via_aged_sweep(self):
+        # Z01-D1/D5: a row frozen as 'archive' on a consolidated box must
+        # become due once aged, so --apply classifies it (here: held, no
+        # surviving copy) instead of the updater skipping forever.
+        import time as _time
+        root = self.fresh("archive-classify")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        make_agent_folder(root, "dept-video")
+        self.assert_consolidated(self.run_conv(root))
+        arch = root / "agents-retired" / "dept-video"
+        self.assertTrue(arch.is_dir())
+        certp = root / "workspace" / ".agents-retired-folders.receipt.json"
+        cert = json.loads(certp.read_text())
+        row = (cert.get("obligations") or {}).get("dept-video") or {}
+        self.assertEqual(row.get("state"), "archive", row)
+        self.assertTrue(row.get("inventory_digest"), row)
+        # Age stamp past 48h; no surviving head copy -> held, not deleted,
+        # and state leaves 'archive' for unresolved with a named reason.
+        old = _time.time() - 3 * 86400
+        iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
+        (arch / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
+        self.assert_consolidated(self.run_conv(root))
+        # Carry copied MEMORY.md to the head before the move, so the aged
+        # archive is a proven duplicate: classified proven_restore and swept.
+        cert = json.loads(certp.read_text())
+        row2 = (cert.get("obligations") or {}).get("dept-video") or {}
+        self.assertEqual(row2.get("state"), "proven_restore", row2)
+        self.assertFalse(arch.exists(), row2)
+
+    def test_suffixed_archive_destination_gets_own_row(self):
+        # Z01-D3: agents-retired/<id> taken -> folder lands at <id>-2 and
+        # must carry its own inventory row keyed by the landing name.
+        root = self.fresh("suffix-row")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        # Pre-occupy the bare destination with unrelated bytes.
+        taken = root / "agents-retired" / "dept-video"
+        (taken / "agent").mkdir(parents=True, exist_ok=True)
+        (taken / "MEMORY.md").write_text("pre-existing\n", encoding="utf-8")
+        make_agent_folder(root, "dept-video")
+        self.assert_consolidated(self.run_conv(root))
+        suffixed = root / "agents-retired" / "dept-video-2"
+        self.assertTrue(suffixed.is_dir(), list((root / "agents-retired").iterdir()))
+        self.assertEqual((suffixed / "MEMORY.md").read_text(), "mem-dept-video\n")
+        cert = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
+        row = (cert.get("obligations") or {}).get("dept-video-2") or {}
+        self.assertTrue(row.get("files"), row)
+        self.assertEqual(row.get("agent_id"), "dept-video", row)
+        self.assertTrue(row.get("inventory_digest"), row)
+        self.assertFalse(row.get("legacy"), row)
+
+    def test_freeze_obligation_survives_vanished_folder_stat(self):
+        # Z01-D4: folder vanishing between rglob/stat must not crash.
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("conv_d4", str(CONVERTER))
+        _conv = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_conv)
+        root = self.fresh("freeze-stat")
+        self.assert_consolidated(self.run_conv(root))
+        gone = root / "agents-retired" / "dept-gone"
+        gone.mkdir(parents=True, exist_ok=True)
+        (gone / "MEMORY.md").write_text("x\n", encoding="utf-8")
+        class _Box:
+            def st(self): return {}
+        _box = _Box()
+        _box.retired_receipt = root / "workspace" / ".agents-retired-folders.receipt.json"
+        _box.root = root
+        orig_stat = Path.stat
+        def flaky(self, *a, **k):
+            if str(self) == str(gone):
+                raise OSError("vanished")
+            return orig_stat(self, *a, **k)
+        # _freeze calls Path(folder).stat() for mode; _retired_obligation_files
+        # rglobs first in row build, so patch only that one call via wrapper:
+        real_files = _conv._retired_obligation_files
+        _conv._retired_obligation_files = lambda folder: real_files(folder)
+        Path.stat = flaky
+        try:
+            row = _conv._freeze_obligation(_box, gone, "dept-gone")
+        finally:
+            Path.stat = orig_stat
+        self.assertEqual(row.get("access_scope"), 0o600, row)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

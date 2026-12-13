@@ -2829,7 +2829,7 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     # Z01 B1: freeze the original owner/company/path/bytes/digest/type/
     # access scope/head BEFORE the first move, so the first inventory is
     # the loss evidence and no later run can replace it with less.
-    _obligation = _persist_obligation(box, aid, _freeze_obligation(box, src, aid))
+    _obligation = _persist_obligation(box, dest.name, _freeze_obligation(box, src, dest.name, head_id=head, agent_id=aid))
     _move_folder(src, dest)
     # R1 retention stamp: written into the folder that just landed in
     # agents-retired/, atomically (temp file + os.replace in same dir),
@@ -3007,7 +3007,7 @@ def _retired_obligation_files(folder):
     return rows
 
 
-def _freeze_obligation(box, folder, name, prev_row=None, legacy=False):
+def _freeze_obligation(box, folder, name, prev_row=None, legacy=False, head_id=None, agent_id=None):
     """Z01 B1: the immutable inventory row for one archived folder.
 
     Frozen on first observation (owner, company, relative path, bytes,
@@ -3019,11 +3019,12 @@ def _freeze_obligation(box, folder, name, prev_row=None, legacy=False):
     """
     if isinstance(prev_row, dict) and prev_row.get("files") is not None:
         return prev_row
-    head = ""
-    try:
-        head = str(_head_id_for_retired(box, name) or "")
-    except Exception:  # noqa: BLE001 - no head is a real state, not an error
-        head = ""
+    head = str(head_id or "")
+    if not head:
+        try:
+            head = str(_head_id_for_retired(box, agent_id or name) or "")
+        except Exception:  # noqa: BLE001 - no head is a real state, not an error
+            head = ""
     state = {}
     try:
         state = box.st()
@@ -3033,10 +3034,8 @@ def _freeze_obligation(box, folder, name, prev_row=None, legacy=False):
         st = Path(folder).stat()
     except OSError:
         st = None
-    try:
-        mode = st.st_mode & 0o7777
-    except OSError:
-        mode = 0o600
+    mode = 0o600 if st is None else st.st_mode & 0o7777
+    _files = _retired_obligation_files(folder)
     row = {
         "version": 1,
         "id": str(name),
@@ -3047,7 +3046,10 @@ def _freeze_obligation(box, folder, name, prev_row=None, legacy=False):
         "frozen_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "retention_seconds": RETIRED_RETENTION_SECONDS,
         "folder": str(folder),
-        "files": _retired_obligation_files(folder),
+        "agent_id": str(agent_id or name),
+        "files": _files,
+        "inventory_digest": hashlib.sha256(
+            "".join((f.get("sha256") or "") for f in _files).encode()).hexdigest(),
         "legacy": bool(legacy),
     }
     if legacy:
@@ -3219,7 +3221,8 @@ def _classify_obligation(box, folder, name, row, now):
 def _pending_retention_sweep(box):
     """Read-only: [(id, epoch, age_seconds)] for agents-retired/ folders
     whose valid .moved-at stamp is >48h old AND whose frozen obligation is
-    already classified resolved. Containment is rechecked in
+    already resolved or still 'archive' (unclassified; the converter
+    classifies it at the sweep boundary). Containment is rechecked in
     _sweep_retired_folders before any delete; this only sizes the work so
     consolidated_now / do_check can report it (never deletes, never writes).
     A held folder (legacy, no copy, no restore) is outstanding, not work:
@@ -3244,7 +3247,7 @@ def _pending_retention_sweep(box):
         row = obligations.get(path.name) if isinstance(obligations, dict) else None
         if not (isinstance(row, dict) and row.get("files") is not None):
             continue  # legacy: no evidence, held, not work
-        if str(row.get("state") or "") in OBLIGATION_RESOLVED_STATES:
+        if str(row.get("state") or "") in OBLIGATION_RESOLVED_STATES + ("archive",):
             due.append((path.name, epoch, age))
     return due
 

@@ -339,5 +339,22 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(rc, 0, out); self.assertIn("R2-RETIRED accepted: 1", out)
         self.assertNotIn("ARCHIVE-OBLIGATION-OUTSTANDING", out)
         self.assertIn("ARCHIVE-OBLIGATION-LEGACY: 1", out)
+    def test_archive_state_reports_not_yet_classified(self):
+        # Z01-D2: state 'archive' alone must surface a non-empty reason,
+        # never a bare state=archive held= line.
+        before = self.snap("before.json")
+        self.retire_live("custom-retired-one", "r1")
+        receipt = self.root / "workspace" / ".agents-retired-folders.receipt.json"
+        rec = json.loads(receipt.read_text())
+        rec["obligations"] = {"custom-retired-one": {
+            "id": "custom-retired-one", "frozen_at": "2026-12-01T00:00:00Z",
+            "files": [{"rel": "MEMORY.md", "type": "file", "bytes": 3,
+                       "sha256": "0" * 64}],
+            "state": "archive"}}
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("state=archive held=not yet classified", out)
+
 
 if __name__ == "__main__": unittest.main(verbosity=2)

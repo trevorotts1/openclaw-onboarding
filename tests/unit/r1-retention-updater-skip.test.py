@@ -10,6 +10,8 @@ them against fixture roots. Cases:
            INVOKES the converter (scripted-converter log non-empty).
   held     converted box + 3-day .moved-at + an unresolved obligation ->
            "no", converter never invoked (bytes are held, not work).
+  archive  converted box + 3-day .moved-at + state 'archive' (unclassified)
+           -> "yes", converter invoked (D1: classify before holding).
   fresh    converted box + 1h stamp -> gate "no", converter never invoked.
   nostamp  converted box + folder without stamp -> "no", never invoked.
   malformed converted box + garbage stamp -> "no", never invoked.
@@ -67,6 +69,13 @@ class SweepDueGate(unittest.TestCase):
         if kind == "due":
             _stamp(root / "agents-retired" / "dept-old", now - 3 * 86400)
             _obligations(root, {"dept-old": _resolved()})
+        elif kind == "archive":
+            _stamp(root / "agents-retired" / "dept-archive", now - 3 * 86400)
+            _obligations(root, {"dept-archive": {"id": "dept-archive",
+                                              "frozen_at": "2026-12-01T00:00:00Z",
+                                              "files": [{"rel": "MEMORY.md", "type": "file",
+                                                         "bytes": 3, "sha256": "0" * 64}],
+                                              "state": "archive"}})
         elif kind == "held":
             # Z01: aged + parseable but the obligation is unresolved -> held,
             # so the converter has nothing to sweep and the skip must hold.
@@ -108,7 +117,7 @@ class SweepDueGate(unittest.TestCase):
         return r
 
     def test_due_yes_fresh_no_nostamp_no_malformed_no_symlink_no(self):
-        for kind, want in (("due", "yes"), ("held", "no"), ("fresh", "no"),
+        for kind, want in (("due", "yes"), ("archive", "yes"), ("held", "no"), ("fresh", "no"),
                            ("nostamp", "no"), ("malformed", "no"), ("symlink", "no")):
             with tempfile.TemporaryDirectory() as td_s:
                 td = Path(td_s)
@@ -117,7 +126,7 @@ class SweepDueGate(unittest.TestCase):
                                  "%s rc=%s err=%s" % (kind, r.returncode, r.stderr[-400:]))
 
     def test_converted_box_invokes_converter_only_when_due(self):
-        for kind, invoked in (("due", True), ("held", False), ("fresh", False)):
+        for kind, invoked in (("due", True), ("archive", True), ("held", False), ("fresh", False)):
             with tempfile.TemporaryDirectory() as td_s:
                 td = Path(td_s)
                 root = td / "box"
@@ -151,6 +160,15 @@ class SweepDueGate(unittest.TestCase):
                 if kind == "due":
                     _stamp(root / "agents-retired" / "dept-old", now - 3 * 86400)
                     _obligations(root, {"dept-old": _resolved()})
+                elif kind == "archive":
+                    _stamp(root / "agents-retired" / "dept-archive", now - 3 * 86400)
+                    _obligations(root, {"dept-archive": {"id": "dept-archive",
+                                                      "frozen_at": "2026-12-01T00:00:00Z",
+                                                      "files": [{"rel": "MEMORY.md",
+                                                                 "type": "file",
+                                                                 "bytes": 3,
+                                                                 "sha256": "0" * 64}],
+                                                      "state": "archive"}})
                 elif kind == "held":
                     _stamp(root / "agents-retired" / "dept-held", now - 3 * 86400)
                     _obligations(root, {"dept-held": {"id": "dept-held",

@@ -5194,7 +5194,7 @@ PYEOF
 
 # _oc_retired_sweep_due: "yes" when <root>/agents-retired/ holds a folder
 # whose .moved-at stamp is parseable and >48h old AND whose Z01 obligation
-# is already resolved (frozen inventory + surviving copy + proven restore).
+# is resolved, or still 'archive' (unclassified: converter classifies at sweep boundary).
 # Read-only cheap scan for the already-converted skip gates below: a due
 # sweep must NOT skip, so the converter --apply runs and its retention
 # sweep deletes. Containment/parse authority is the converter's
@@ -5209,7 +5209,7 @@ _oc_retired_sweep_due() {
 import json, os, sys, time
 root = sys.argv[1]
 base = os.path.join(root, "agents-retired")
-RESOLVED = ("durable_copy", "proven_restore")
+RESOLVED = ("durable_copy", "proven_restore", "archive")
 due = "no"
 try:
     with open(os.path.join(root, "workspace",
