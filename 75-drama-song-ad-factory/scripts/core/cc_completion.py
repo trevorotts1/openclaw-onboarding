@@ -243,8 +243,15 @@ def _storyboard_approval(run_dir):
 
 
 def _review(run_dir):
-    """The independent review: a PASS final-qc (or delivery) record whose
-    reviewer identity differs from the recorded maker of that check."""
+    """The independent review: a schema-valid PASS final-qc (or delivery)
+    record whose reviewer identity differs from the recorded maker of that
+    check.
+
+    Z19 B4: the record must be one the run's own QC gate would accept
+    (``qc_gate.validate_record``): a typed check, a real reviewer identity,
+    the reviewer's session and the authority it acted under. A row that merely
+    says "PASS" -- a bare dict a producer wrote -- is not independent review.
+    """
     records = _need(_read_json(os.path.join(run_dir, "qc", "records.json")),
                     "final quality-control records (qc/records.json)")
     if not isinstance(records, list):
@@ -258,7 +265,13 @@ def _review(run_dir):
     if not passed:
         raise CompletionEvidenceMissing(
             "independent final quality-control PASS record (qc/records.json)")
+    import qc_gate  # noqa: PLC0415 - core/ is this module's own package
     record = passed[-1]
+    defect = qc_gate.validate_record(record)
+    if defect:
+        raise CompletionEvidenceMissing(
+            "schema-valid final quality-control PASS record (qc/records.json: %s)"
+            % (defect,))
     reviewer = record.get("reviewer") if isinstance(record.get("reviewer"), dict) else {}
     check_id = str(record.get("check_id") or "").strip()
     actor = _text(makers.get(check_id), "final quality-control maker (qc/makers.json)", 200)

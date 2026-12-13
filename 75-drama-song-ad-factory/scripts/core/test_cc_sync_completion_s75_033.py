@@ -270,6 +270,21 @@ class CompletionEvidence(unittest.TestCase):
                 "approval": result["approval"], "review": result["review"]}
         assert_patch_body(body)
 
+    def test_bare_pass_row_is_not_independent_review_evidence(self):
+        """Z19 B4: a PASS row that fails the run's own QC record schema never
+        stands as the independent review. The record the run writes carries a
+        typed check, a reviewer identity, its session and its authority."""
+        run = fixture_run(self.root)
+        _write(run / "qc" / "records.json", [
+            {"schema_version": "1.0.0", "check_id": "final_edit", "run_id": JOB,
+             "stage": "final-qc", "check": "NOT_A_REAL_CHECK", "verdict": "PASS",
+             "evidence": {"summary": "typed claim"},
+             "checker_version": "1.0.0",
+             "reviewer": {"identity": "reviewer-bot"}}])
+        with self.assertRaises(CC.CompletionEvidenceMissing) as caught:
+            CC.build(str(run))
+        self.assertIn("schema-valid final quality-control", str(caught.exception))
+
     def test_missing_storyboard_approval_raises(self):
         run = fixture_run(self.root, with_storyboard=False)
         with self.assertRaises(CC.CompletionEvidenceMissing) as caught:
