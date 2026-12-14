@@ -4171,6 +4171,11 @@ def _cap_check(box, agents):
     version); the cap itself is applied by that tool's own step, so the note is
     recorded and the conversion proceeds.
     """
+    # Boundary (Z21-D2): unaffected boxes (peak need 2n+32 <= stock 64, i.e.
+    # n <= 16) need no cap proof at all -- never refuse them for a missing
+    # helper. Fail closed only when affected and the helper cannot prove it.
+    if 2 * agents + 32 <= 64:
+        return True, "not affected (peak %d <= 64)" % (2 * agents + 32)
     # Only the copy delivered TO the box is run: the checkout's own copy probes
     # the live build (npm prefix, gateway process) and must never be invoked
     # against a test box or from a test. A box without the tool records that
@@ -4179,12 +4184,10 @@ def _cap_check(box, agents):
         if cand.is_file():
             code, out = _run([sys.executable, "-I", str(cand), "--check", "--json",
                               "--agents", str(agents)], timeout=180)
-            if code == 10:
-                return False, "database limit"
             if code == 0:
                 return True, "cap covers %d" % agents
-            return True, "cap unread (code %d)" % code
-    return True, "cap check not bundled"
+            return False, "database limit (cap check code %d)" % code
+    return False, "database limit (cap check not bundled)"
 
 
 # ─── status reporting (spec 3.0) ───────────────────────────────────────────
@@ -5483,7 +5486,7 @@ def do_convert(box):
         return _emit(box, "refused", reason="openclaw-unavailable", plan=plan)
     live_start = _depth(cfg)
     limit = max(live_start, len(expected)) + 1
-    ok, detail = _cap_check(box, live_start + 1)
+    ok, detail = _cap_check(box, limit)
     if not ok:
         return _emit(box, "refused", reason=detail, plan=plan)
 
