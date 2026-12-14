@@ -404,18 +404,55 @@ class Z06(unittest.TestCase):
         ok2, why2 = self.m._bindings_prove(self.box(), "dept-creative-media", moved)
         self.assertTrue(ok2, why2)
 
-    def test_d1_two_agents_sharing_key_fold_sequentially(self):
+    def test_d1_head_twin_after_agent_row_moves_only_agent_row(self):
+        # Z06-D1r: a pre-existing head twin sorting AFTER the moved row.
         twin = {"channel": "telegram", "accountId": "shared", "peer": "5"}
-        rows = [{"agentId": "a1", "match": dict(twin)},
-                {"agentId": "a2", "match": dict(twin)}]
+        rows = [{"agentId": "dept-video", "match": dict(twin)},
+                {"agentId": "dept-creative-media", "match": dict(twin)}]
         (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
-        ok1, d1, _ = self.m._move_bindings(self.box(), "a1", "dept-creative-media")
-        self.assertTrue(ok1, d1)
-        ok2, d2, _ = self.m._move_bindings(self.box(), "a2", "dept-creative-media")
-        self.assertTrue(ok2, d2)
+        ok, detail, moved = self.m._move_bindings(
+            self.box(), "dept-video", "dept-creative-media")
+        self.assertTrue(ok, detail)
         after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
         self.assertEqual([b["agentId"] for b in after],
                          ["dept-creative-media", "dept-creative-media"])
+
+    def test_d1_two_agents_sharing_key_fold_sequentially(self):
+        twin = {"channel": "telegram", "accountId": "shared", "peer": "5"}
+        # Both fold orders: the later fold's row may sort before the earlier's.
+        orders = ((["a1", "a2"]), (["a2", "a1"]))
+        for order in orders:
+            for first in (True, False):
+                with self.subTest(order=order, later_row_first=first):
+                    rows = [{"agentId": a, "match": dict(twin)} for a in order]
+                    if not first:
+                        rows.reverse()
+                    (self.root / "openclaw.json").write_text(
+                        json.dumps({"bindings": rows}))
+                    for agent in order:
+                        ok, d, _ = self.m._move_bindings(
+                            self.box(), agent, "dept-creative-media")
+                        self.assertTrue(ok, d)
+                    after = json.loads(
+                        (self.root / "openclaw.json").read_text())["bindings"]
+                    self.assertEqual([b["agentId"] for b in after],
+                                     ["dept-creative-media"] * 2)
+
+    def test_d1p_prove_requires_the_recorded_key_at_the_index(self):
+        # A head twin sliding into a vacated index is not proof.
+        twin = {"channel": "telegram", "accountId": "shared", "peer": "5"}
+        rows = [{"agentId": "dept-creative-media", "match": dict(twin)}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        gone = self.m._binding_key({"match": {"channel": "telegram", "peer": "gone"}})
+        ok, why = self.m._bindings_prove(
+            self.box(), "dept-creative-media",
+            [{"index": 0, "key": gone, "occurrence": 0, "head_before": 0}])
+        self.assertFalse(ok, why)
+        here = self.m._binding_key({"match": dict(twin)})
+        ok2, why2 = self.m._bindings_prove(
+            self.box(), "dept-creative-media",
+            [{"index": 0, "key": here, "occurrence": 0, "head_before": 0}])
+        self.assertTrue(ok2, why2)
 
     def test_d1_undo_with_head_twin_never_rewrites_unrelated_row(self):
         twin = {"channel": "telegram", "accountId": "shared", "peer": "9"}

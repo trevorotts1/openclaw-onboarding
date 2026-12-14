@@ -4797,8 +4797,10 @@ def _move_bindings(box, agent_id, head_id, journal=None):
     except ValueError as exc:
         return False, "settings unreadable after the binding move: %s" % exc, rows
     bindings = fresh.get("bindings") or []
-    # Z06-D1 verify: per-key head count grew by exactly the planned rows, and
-    # every planned row now sits at its head_before + occurrence position.
+    # Z06-D1r verify: per-key head count grew by exactly the planned rows,
+    # and every planned row now names the head with its recorded key.
+    # (Positional head_before+occurrence equality assumed pre-existing head
+    # rows sort before moved rows; a twin after the moved row broke that.)
     planned_by_key = {}
     for r in rows:
         planned_by_key[r["key"]] = planned_by_key.get(r["key"], 0) + 1
@@ -4808,13 +4810,14 @@ def _move_bindings(box, agent_id, head_id, journal=None):
         if have != have_before + n:
             return False, "binding %s head count %d, expected %d" % (
                 key[:80], have, have_before + n), rows
-        head_positions = _binding_positions(bindings, key, owners={head_id})
-        for r in rows:
-            if r["key"] != key:
-                continue
-            pos = r.get("head_before", 0) + r["occurrence"]
-            if pos >= len(head_positions) or head_positions[pos] != r["index"]:
-                return False, "binding %d does not name %s" % (r["index"], head_id), rows
+    for r in rows:
+        idx = r.get("index")
+        if not (isinstance(idx, int) and 0 <= idx < len(bindings)):
+            return False, "binding %d does not name %s" % (idx, head_id), rows
+        row = bindings[idx]
+        if _binding_key(row) != r["key"] or \
+                str(row.get("agentId") or "") != head_id:
+            return False, "binding %d does not name %s" % (idx, head_id), rows
     if journal is not None:
         journal(rows)
     return True, "", rows
@@ -4832,7 +4835,8 @@ def _bindings_prove(box, head_id, moved):
         # Z06-D1: verify by exact index when the journal recorded one, else
         # by head_before + occurrence position (receipts predating head_before).
         idx = r.get("index")
-        if isinstance(idx, int) and 0 <= idx < len(bindings):
+        if isinstance(idx, int) and 0 <= idx < len(bindings) and \
+                _binding_key(bindings[idx]) == str(r.get("key") or ""):
             if str(bindings[idx].get("agentId") or "") != head_id:
                 return False, "binding lost"
             continue
