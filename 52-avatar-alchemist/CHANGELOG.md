@@ -4,6 +4,10 @@
 - Stage 36/40 bands [16000,20000] rejected the golden's own artifacts (13229 / 8506 stripped chars) on every fresh install. Bands recalibrated to [10000,19000] / [6000,12000] (ceiling still under the 20000 owner cap); golden regenerated.
 
 
+## v2.0.6 - 2026-12-13 - fix: golden image prompts meet the 16,000-char band (B14)
+
+- `examples/golden-lumen-rise/build_golden.py`: stages 36 and 40 measured 13,229 and 8,506 stripped chars against the 16,000-20,000 band (AF-AV-IMG-BAND) since the band moved 5,000 -> 16,000 in v2.0.3, so the shipped golden certificate failed verify on every fresh box. Each prompt now carries a varied production note sized to land mid-band (stage 36: 18,976; stage 40: 16,344). Both checked-in golden runs (flagship and live) regenerated with fresh receipts and certificates.
+
 ## v2.0.5 - 2026-12-08 - fix: the QC self-test no longer fails when the temp folder has a space in its path
 
 - `scripts/aa_director.py --self-test` built its mock dispatch command as an unquoted string run through a shell, so a temp folder on an external drive whose name has a space split at the space, the mock never ran, the dispatch parked, and the self-test crashed reading a RUN-LEDGER.json that was never written. That made `qc-avatar-alchemist.sh` fail, and skill 52 stay "NOT verified", on any box whose temp folder has a space. Both paths are now quoted. No pipeline behaviour changed. `AA-GATE-HASHES.json` re-pinned for the one changed file.

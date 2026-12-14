@@ -1,43 +1,10 @@
 {
-  "agency_isolation_ok": true,
-  "all_gates_pass": true,
+  "schema": "social-media-process-certificate-v1",
+  "skill": "social-media-in-a-box",
+  "skill_number": 57,
   "brand_slug": "northwind-bakehouse",
-  "certificate_sha": "5bbbc38bcbe2e9382eb4c87696d01687ccd5285520784dc8f5ba82400007306f",
-  "client_copy_verbatim_ok": true,
-  "config_hash": "1018fa0cd312367e81577527600ec37e6bb8c18dc185e9953ce134470d4e31df",
-  "creative": {
-    "arc_template": "tv-season",
-    "brief_sha": null,
-    "client_copy_shas": [],
-    "em_dash_policy": "ban-all",
-    "mode": null,
-    "overrides": {},
-    "persona_source": "config",
-    "series_length": 7,
-    "style_pick": null,
-    "theme_source": null
-  },
-  "deliverable_dest_root": null,
-  "deploy_mode": "publish-on-cert",
-  "failures": [],
-  "gates": {
-    "P0-PREFLIGHT": {
-      "passed": true
-    },
-    "P10-BLOG": {
-      "passed": true
-    },
-    "P5-SCRUB": {
-      "passed": true
-    }
-  },
   "mode": "single-brand",
-  "models_used": [
-    "google/gemini-2.0-flash-001",
-    "meta-llama/llama-3.1-70b-instruct"
-  ],
-  "overrides_logged_ok": true,
-  "pass": true,
+  "config_hash": "1018fa0cd312367e81577527600ec37e6bb8c18dc185e9953ce134470d4e31df",
   "prompt_hashes": {
     "01-content-generator-multiplatform.md": "7d854c00c2931ff16de5bc6ddea60bc3be75222b7286a7013d6975f47d819f63",
     "02-core-concept-agent.md": "d2883c2ac65a200e33e969d885b3023a6f94acddad4b6e21a80ffac851d48f19",
@@ -60,8 +27,41 @@
     "19-blog-writer.md": "4e7f6efab072183fe92e52452b8b7a77205838730c57eefbe8616e201ea2f8a8"
   },
   "prompt_hashes_ok": true,
-  "schema": "social-media-process-certificate-v1",
+  "gates": {
+    "P0-PREFLIGHT": {
+      "passed": true
+    },
+    "P10-BLOG": {
+      "passed": true
+    },
+    "P5-SCRUB": {
+      "passed": true
+    }
+  },
+  "models_used": [
+    "google/gemini-2.0-flash-001",
+    "meta-llama/llama-3.1-70b-instruct"
+  ],
+  "agency_isolation_ok": true,
+  "all_gates_pass": true,
+  "creative": {
+    "mode": null,
+    "theme_source": null,
+    "brief_sha": null,
+    "overrides": {},
+    "client_copy_shas": [],
+    "persona_source": "config",
+    "em_dash_policy": "ban-all",
+    "series_length": 7,
+    "arc_template": "tv-season",
+    "style_pick": null
+  },
+  "overrides_logged_ok": true,
+  "client_copy_verbatim_ok": true,
+  "deliverable_dest_root": null,
   "signer": "social-media-in-a-box",
-  "skill": "social-media-in-a-box",
-  "skill_number": 57
+  "deploy_mode": "publish-on-cert",
+  "failures": [],
+  "pass": true,
+  "certificate_sha": "5bbbc38bcbe2e9382eb4c87696d01687ccd5285520784dc8f5ba82400007306f"
 }

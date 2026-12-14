@@ -30,7 +30,7 @@
 # from the first un-completed step on any failure or retry.
 #
 # Usage:
-#   bash run-full-install.sh [--update-only] [--app-dir <path>] <client-slug> <company-name> <contact-email>
+#   bash run-full-install.sh [--update-only] [--send-interview-link] [--app-dir <path>] <client-slug> <company-name> <contact-email>
 #
 #   --app-dir <path>  Pin the Command Center checkout this run operates on.
 #                  Overrides $CC_APP_DIR, which in turn overrides the default
@@ -59,11 +59,12 @@
 
 set -u
 
-# ---- flag parsing (--update-only, --app-dir) ----
+# ---- flag parsing (--update-only, --app-dir, --send-interview-link) ----
 # Must happen BEFORE positional args so $@ is clean for the slug/name/email
 # assignments below.  Flags may appear in any position.
 UPDATE_ONLY=false
 RESUME_REQUESTED=false
+SEND_INTERVIEW_LINK=false
 APP_DIR_FLAG=""
 APP_DIR_FLAG_SET=false
 _POSITIONAL=()
@@ -75,6 +76,7 @@ for _arg in "$@"; do
   case "$_arg" in
     --update-only) UPDATE_ONLY=true ;;
     --resume) UPDATE_ONLY=true; RESUME_REQUESTED=true ;;
+    --send-interview-link) SEND_INTERVIEW_LINK=true ;;
     --app-dir) _expect_app_dir=true ;;
     --app-dir=*) APP_DIR_FLAG="${_arg#--app-dir=}"; APP_DIR_FLAG_SET=true ;;
     *) _POSITIONAL+=("$_arg") ;;
@@ -90,6 +92,13 @@ if [[ "$APP_DIR_FLAG_SET" == "true" && -z "$APP_DIR_FLAG" ]]; then
   echo "run-full-install.sh: --app-dir was given an empty path" >&2; exit 2
 fi
 set -- "${_POSITIONAL[@]+"${_POSITIONAL[@]}"}"
+
+# B18 (QC4529 rounds 2-3): honour the round-2 send request name too. Both
+# spellings mean "authorized delivery this run"; neither sends anything by
+# default. No flag = mint/verify only, nothing reaches the owner.
+if [[ "${CC_SEND_INTERVIEW_LINK:-}" == "1" ]]; then
+  SEND_INTERVIEW_LINK=true
+fi
 
 CLIENT_SLUG="${1:-}"
 COMPANY_NAME="${2:-}"
@@ -1436,9 +1445,16 @@ cc_fresh_deploy_atomic() {
     log "ERROR" "phase=6 (fresh): $atomic missing — this checkout cannot be inventoried-atomically deployed, and item 02 forbids the bare 'npm run build' fallback (it produces no manifest, so cc-start would exit 78 on first boot)."
     return 1
   fi
-  bash4="$(_cc_resolve_bash4)" || bash4=""
+  # ponytail: declare -F guard — several unit harnesses extract this function
+  # WITHOUT _cc_ensure_bash4; fall back to the plain resolver there. In the
+  # shipped script _cc_ensure_bash4 is always defined (same file, below).
+  if declare -F _cc_ensure_bash4 >/dev/null 2>&1; then
+    bash4="$(_cc_ensure_bash4)" || bash4=""
+  else
+    bash4="$(_cc_resolve_bash4)" || bash4=""
+  fi
   if [[ -z "$bash4" ]]; then
-    log "ERROR" "phase=6 (fresh): no bash 4+ available to run $atomic — refusing the un-inventoried legacy build path (item 02)."
+    log "ERROR" "phase=6 (fresh): no bash 4+ available to run $atomic — refusing the un-inventoried legacy build path (item 02). Remedy: brew install bash (already attempted above when Homebrew is present and CC_BASH_SKIP_BREW is unset)."
     return 1
   fi
   cc_reconcile_pm2_names
@@ -1602,14 +1618,47 @@ PYHQ
 # _cc_resolve_bash4 — atomic-deploy.sh requires bash 4+ (macOS system bash is
 # 3.2). Mirrors the exact resolution update.sh itself uses so this function
 # behaves identically whether invoked via update.sh or (fallback) directly.
+# Candidate list overridable via _CC_BASH4_CANDIDATES (space-separated) —
+# tests pin it to a hermetic sandbox.
 _cc_resolve_bash4() {
   local _cand
-  for _cand in /opt/homebrew/bin/bash /usr/local/bin/bash bash; do
+  for _cand in ${_CC_BASH4_CANDIDATES:-/opt/homebrew/bin/bash /usr/local/bin/bash bash}; do
     if command -v "$_cand" >/dev/null 2>&1 \
        && [[ "$("$_cand" -c 'echo "${BASH_VERSINFO[0]:-0}"' 2>/dev/null || echo 0)" -ge 4 ]]; then
       printf '%s' "$_cand"; return 0
     fi
   done
+  return 1
+}
+
+# _cc_brew_install_bash — ANGELA B11 (13 Dec 2026): install bash 4+ via
+# Homebrew when none exists. Measured on Angela's fresh Mac: only /bin/bash
+# 3.2 was present, nothing in the install path ever installed a newer bash,
+# and phase 6 died with "no bash 4+ available to run atomic-deploy.sh".
+# Homebrew is already present by Step 15c (Step 6.5 used it). Honors
+# CC_BASH_SKIP_BREW=1 (never auto-install). Brew binary overridable via
+# _CC_BREW for tests. Returns 0 only when a bash 4+ resolves afterwards.
+_cc_brew_install_bash() {
+  local _brew="${_CC_BREW:-brew}"
+  [[ "${CC_BASH_SKIP_BREW:-0}" != "1" ]] || return 1
+  command -v "$_brew" >/dev/null 2>&1 || return 1
+  # Real log() writes to stdout too — stdout here is captured as $bash4 by
+  # callers, so this notice MUST go to stderr (+ log file), never stdout.
+  log "WARN" "phase=6: no bash 4+ found — installing bash via Homebrew ('$_brew install bash'); atomic-deploy.sh requires bash 4+ (macOS ships only bash 3.2)" >&2
+  "$_brew" install bash >>"$LOG_FILE" 2>&1 || return 1
+  local _now=""; _now="$(_cc_resolve_bash4)" || return 1
+  [[ -n "$_now" ]]
+}
+
+# _cc_ensure_bash4 — resolve bash 4+; if absent, install it via Homebrew and
+# retry. Prints the resolved path on stdout; returns 1 when still unusable
+# (caller logs its own loud, remedy-naming failure — never a silent fallback).
+_cc_ensure_bash4() {
+  local _got=""; _got="$(_cc_resolve_bash4)" || _got=""
+  [[ -n "$_got" ]] && { printf '%s' "$_got"; return 0; }
+  _cc_brew_install_bash || return 1
+  _got="$(_cc_resolve_bash4)" || return 1
+  [[ -n "$_got" ]] && { printf '%s' "$_got"; return 0; }
   return 1
 }
 
@@ -1853,7 +1902,12 @@ cc_route_update_through_canonical_path() {
   elif [[ -f "$atomic_deploy" ]]; then
     tier=2
     log "WARN" "phase=6 (update-only): update.sh not found in the freshly-pulled checkout — tier 2: invoking scripts/atomic-deploy.sh directly (still atomic build/swap/health/rollback)"
-    local bash4; bash4="$(_cc_resolve_bash4)" || bash4=""
+    local bash4
+    if declare -F _cc_ensure_bash4 >/dev/null 2>&1; then
+      bash4="$(_cc_ensure_bash4)" || bash4=""
+    else
+      bash4="$(_cc_resolve_bash4)" || bash4=""
+    fi
     if [[ -n "$bash4" ]]; then
       "$bash4" "$atomic_deploy" --app-dir "$DASHBOARD_DIR" --pm2-app "$CC_PM2_NAME" --port "$DASHBOARD_PORT" >>"$LOG_FILE" 2>&1
       local _adrc=$?
@@ -1865,7 +1919,7 @@ cc_route_update_through_canonical_path() {
         *) log "WARN" "phase=6 (update-only): atomic-deploy.sh unexpected exit $_adrc (tier 2)" ;;
       esac
     else
-      log "WARN" "phase=6 (update-only): no bash 4+ available for atomic-deploy.sh — falling through to tier 3"
+      log "WARN" "phase=6 (update-only): no bash 4+ available for atomic-deploy.sh (brew install bash attempted above when Homebrew present; CC_BASH_SKIP_BREW=1 disables it) — falling through to tier 3"
       tier=3
     fi
   else
@@ -2276,13 +2330,19 @@ PYDB
   mkdir -p "$(dirname "$DATABASE_PATH")" || fail_install "Client database directory could not be prepared"
 }
 
-# B18 (QC4529 round 2): forward EVERY argument ("$@"), not just $1. The invite
-# --send flag (built by the caller only under CC_SEND_INTERVIEW_LINK=1) was
-# silently dropped here, so an explicit send request logged DELIVERED while
-# nothing was sent. No-flag calls stay no-send.
 cc_launch_stage() {
-  python3 "$SKILL_DIR/scripts/interview-launch.py" "$@" --state "$STATE_FILE" \
-    --app "$DASHBOARD_DIR" --root "$OC_ROOT" >>"$LOG_FILE" 2>&1
+  # B18: the invite stage only DELIVERS a client message under the explicit
+  # --send-interview-link flag; every other run mints/verifies without sending.
+  # B18 (QC4529 round 2/3): forward EVERY argument ("$@") to the launcher, not
+  # just $1 — the general gate asserts the shipped body carries the "$@" form.
+  if [[ "$1" == "invite" && "$SEND_INTERVIEW_LINK" == "true" ]]; then
+    shift
+    python3 "$SKILL_DIR/scripts/interview-launch.py" invite --state "$STATE_FILE" \
+      --app "$DASHBOARD_DIR" --root "$OC_ROOT" --send-interview-link "$@" >>"$LOG_FILE" 2>&1
+  else
+    python3 "$SKILL_DIR/scripts/interview-launch.py" "$@" --state "$STATE_FILE" \
+      --app "$DASHBOARD_DIR" --root "$OC_ROOT" >>"$LOG_FILE" 2>&1
+  fi
 }
 
 # ----------------------------------------------------------------------
@@ -3162,23 +3222,21 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       log "WARN" "Interview launch pending: authenticated public identity/runtime readiness not verified; no invitation may be claimed"
       exit 8
     fi
-    # B18 (2026-12-13): this repair/install path must NEVER deliver a client
-    # message unless explicitly asked. CC_SEND_INTERVIEW_LINK=1 is the send
-    # flag (operator action); without it the invite stage verifies readiness
-    # only and sends nothing. Delivery is a separate, authorized act.
-    _cc_invite_args=()
-    if [[ "${CC_SEND_INTERVIEW_LINK:-}" == "1" ]]; then
-      _cc_invite_args=(--send)
-      log "INFO" "Interview link delivery REQUESTED (CC_SEND_INTERVIEW_LINK=1)"
+    if [[ "$SEND_INTERVIEW_LINK" == "true" ]]; then
+      if ! cc_launch_stage invite; then
+        state_set '.commandCenterStatus = "launch-pending"'
+        log "WARN" "Interview invitation pending: no acknowledged delivery; see the scoped invitation receipt and install log"
+        exit 8
+      fi
+      _invite_delivery_note="invitation delivered to the owner (interviewLaunch.invitation-accepted; see company-discovery/.interview-link-sends.log.receipt.json)"
     else
-      log "INFO" "Interview link delivery NOT requested (repair/install run) — verifying readiness only, sending nothing"
+      if ! cc_launch_stage invite; then
+        state_set '.commandCenterStatus = "launch-pending"'
+        log "WARN" "Interview invitation pending: mint-only proof failed and nothing was sent; see the install log"
+        exit 8
+      fi
+      _invite_delivery_note="invitation minted and ticket discarded (nothing sent -- no --send-interview-link flag)"
     fi
-    if ! cc_launch_stage invite "${_cc_invite_args[@]}"; then
-      state_set '.commandCenterStatus = "launch-pending"'
-      log "WARN" "Interview invitation pending: see the scoped invitation receipt and install log (sendRequested=${CC_SEND_INTERVIEW_LINK:-0})"
-      exit 8
-    fi
-    unset _cc_invite_args
     # Startability gate (item 04): a successful invitation stage used to be the
     # end of the proof, and the guide could sign off with the Command Center
     # down. This re-checks the CURRENT state — canonical process online,
@@ -3192,14 +3250,7 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       log "WARN" "Interview startability pending: online process, local health, authenticated public readiness or a real invitation proof failed; see $LOG_FILE"
       exit 8
     fi
-    # B18: say what actually happened. The invite stage above may have sent
-    # (only with CC_SEND_INTERVIEW_LINK=1); this startability smoke itself
-    # mints and discards a ticket and sends nothing.
-    if [[ "${CC_SEND_INTERVIEW_LINK:-}" == "1" ]]; then
-      log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity; interview link send REQUESTED this run (CC_SEND_INTERVIEW_LINK=1, --send forwarded to invite stage; acceptance is recorded in the invitation receipt/state — this line alone is NOT a delivery claim); startability smoke ticket minted and discarded (smoke itself sent nothing)"
-    else
-      log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity; NO interview link delivered this run (send not requested); startability smoke ticket minted and discarded (nothing sent)"
-    fi
+    log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity, ${_invite_delivery_note}"
     fi  # DONE-D: end of the invitation-only block skipped when the dashboard login is pending
     log "INFO" "interview-gate: interviewComplete=${INTERVIEW_COMPLETE:-<unset>} — REPORTING 'interview not completed yet' and exiting clean. NOT seeding/scaffolding the real workforce."
     state_set '.commandCenterStatus = "interview-pending" | .commandCenterGateReason = "AI Workforce interview not completed (interviewComplete != true) — real-workforce materialization is gated until the owner finishes their interview. The CC stays in locked interview-mode (P0-5 middleware 302s to /interview) by design until buildCompletedAt at closeout."'

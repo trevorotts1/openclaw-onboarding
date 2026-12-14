@@ -5479,16 +5479,13 @@ ensure_presentation_venv() {
         fi
         # venv pip is self-contained (no PEP 668 external-management marker) —
         # a bare install works, no --break-system-packages, ever.
-        # B17 (2026-12-13): reportlab 5.x needs Python 3.10+; a 3.9 venv (the
-        # fresh-Mac /usr/bin/python3 default on older macOS) resolves a
-        # reportlab that will not import. Pin reportlab<5 for <3.10 venvs.
-        local _rl_pin="reportlab"
-        local _rl_ver="$("$VENV_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
-        case "$_rl_ver" in
-            0.*|1.*|2.*|3.0|3.1|3.2|3.3|3.4|3.5|3.6|3.7|3.8|3.9) _rl_pin="reportlab<5" ;;
-        esac
-        unset _rl_ver
-        local _pkgs="$_rl_pin python-pptx pypdf pytesseract Pillow"
+        # B17: reportlab 5.x drops Python 3.9 (needs 3.10+). A venv built on a
+        # 3.9 interpreter (for example the CommandLineTools python3) must get
+        # reportlab<5 or the import check below fails on every fresh Mac.
+        local _pkgs="reportlab python-pptx pypdf pytesseract Pillow"
+        if [ "$("$VENV_PY" -c 'import sys; print(sys.version_info[:2] < (3, 10))' 2>/dev/null || true)" = "True" ]; then
+            _pkgs="reportlab<5 python-pptx pypdf pytesseract Pillow"
+        fi
         note "FIX 71: installing $_pkgs into $VENV_DIR ..."
         if "$VENV_PY" -m pip install --quiet --upgrade pip >> "$LOG_FILE" 2>&1            && "$VENV_PY" -m pip install --quiet $_pkgs >> "$LOG_FILE" 2>&1; then
             # B6 (2026-12-13): probe each module by name so a failure says WHICH
@@ -10106,6 +10103,41 @@ unset _bash_ver _hb_bash _c
 
 step "Step 15c: Bootstrapping the locked Command Center shell (OQ-1 shell-first)"
 
+# _bccs_ensure_bash4 — ANGELA B11 (13 Dec 2026): guarantee a bash 4+ before
+# Step 15c invokes run-full-install.sh. Measured on Angela's fresh Mac:
+# only /bin/bash 3.2 existed, nothing in the install path ever installed a
+# newer bash, and phase 6 of run-full-install.sh died with "no bash 4+
+# available to run atomic-deploy.sh". Homebrew is already present by now
+# (Step 6.5 used it), so `brew install bash` closes the gap. Best-effort:
+# run-full-install.sh re-checks (and retries the same install) itself, so a
+# failure here is a loud WARN, never a silent skip. CC_BASH_SKIP_BREW=1 opts
+# out entirely.
+_bccs_ensure_bash4() {
+    local _cand _ver
+    for _cand in /opt/homebrew/bin/bash /usr/local/bin/bash bash; do
+        if command -v "$_cand" >/dev/null 2>&1; then
+            _ver="$("$_cand" -c 'echo "${BASH_VERSINFO[0]:-0}"' 2>/dev/null || echo 0)"
+            if [ "${_ver:-0}" -ge 4 ] 2>/dev/null; then
+                return 0
+            fi
+        fi
+    done
+    if [ "${CC_BASH_SKIP_BREW:-0}" = "1" ]; then
+        warn "No bash 4+ found and CC_BASH_SKIP_BREW=1 — Command Center atomic deploy will fail loudly. Remedy: brew install bash"
+        return 1
+    fi
+    if ! command -v brew >/dev/null 2>&1; then
+        warn "No bash 4+ found and Homebrew is absent — Command Center atomic deploy will fail loudly. Remedy: brew install bash"
+        return 1
+    fi
+    note "Installing bash 4+ via Homebrew (fresh Macs ship only bash 3.2; the Command Center atomic deploy requires bash 4+)..."
+    if brew install bash >>"$LOG_FILE" 2>&1; then
+        return 0
+    fi
+    warn "brew install bash failed — Command Center atomic deploy will fail loudly. Remedy: brew install bash"
+    return 1
+}
+
 bootstrap_command_center_shell() {
     local RUN_INSTALL="$SKILLS_DIR/32-command-center-setup/scripts/run-full-install.sh"
     if [ ! -x "$RUN_INSTALL" ]; then
@@ -10219,6 +10251,7 @@ bootstrap_command_center_shell() {
     local _bccs_args=("$RUN_INSTALL")
     [ -n "$_bccs_email" ] && _bccs_args+=("$_bccs_slug" "$_bccs_company" "$_bccs_email")                            || _bccs_args+=("$_bccs_slug" "$_bccs_company")
     _bccs_args+=(--app-dir "$CC_DIR")
+    _bccs_ensure_bash4 || true
     _bccs_rc=0
     bash "${_bccs_args[@]}" >>"$LOG_FILE" 2>&1 || _bccs_rc=$?
     case "$_bccs_rc" in
@@ -10252,6 +10285,7 @@ _bccs_resume() {
         warn "run-full-install.sh not installed — cannot resume the existing Command Center; launch stays PENDING"
         return 8
     fi
+    _bccs_ensure_bash4 || true
     _bccs_rc=0
     bash "$RUN_INSTALL" --resume --app-dir "$CC_DIR" >>"$LOG_FILE" 2>&1 || _bccs_rc=$?
     return "$_bccs_rc"

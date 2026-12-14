@@ -593,22 +593,18 @@ def check_dry_run(root: Path):
         sequence = list(spec["sequence"])
         ms = tmp / "copy" / "internal-manuscript.md"
         ms.parent.mkdir(parents=True, exist_ok=True)
-        # B20 (2026-12-13): the dry-run manuscript must obey the same CTA law
-        # it exercises. standard-v6 forbids buttons in sections 6-9/11-12
-        # (standalone="forbidden"); stamping "[CTA BUTTON: Continue]" into
-        # EVERY section made build_production_request refuse section 6, so
-        # this preflight GAP'd on a healthy tree. Stamp the button only
-        # where the spec requires/allows one; forbidden sections carry copy
-        # only. A genuinely broken rule still refuses and still GAPs.
-        _cta_forbidden = {
-            str(s.get("id"))
+        # The dry-run manuscript must follow the spec's own CTA map (standard-v6
+        # sections 6, 7, 8, 9, 11, 12 are cta.standalone=forbidden). A blanket
+        # button per section made the builder refuse section 6 on every fresh
+        # install, so the dry run GAPed before it could prove the runtime.
+        cta_by_sid = {
+            str(s.get("id")): (s.get("cta") or {}).get("standalone")
             for s in spec.get("sections", [])
-            if isinstance(s.get("cta"), dict) and s["cta"].get("standalone") == "forbidden"
         }
         lines = []
         for sid in sequence:
             lines.append(f"## Section {sid}: Preflight section {sid}\n")
-            if str(sid) not in _cta_forbidden:
+            if cta_by_sid.get(str(sid)) != "forbidden":
                 lines.append("[CTA BUTTON: Continue]\n")
             lines.append("Word " * 160 + "\n")
         ms.write_text("\n".join(lines), encoding="utf-8")

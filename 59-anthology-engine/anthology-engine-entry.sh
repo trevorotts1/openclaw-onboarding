@@ -102,6 +102,27 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS="$SELF_DIR/scripts"
 [ -d "$SCRIPTS" ] || die "scripts/ not found at $SCRIPTS"
 
+# B17: prepend the shared pydeps folder (<root>/pydeps/py<X.Y>/, PEP 668) to
+# PYTHONPATH so this entry and every stage runner it spawns can import
+# pytest and the other pydeps packages on a fresh Mac without a
+# hand-exported PYTHONPATH.
+_oc_pydeps_root="${OPENCLAW_ROOT:-}"
+[ -n "$_oc_pydeps_root" ] || { [ -d /data/.openclaw ] && _oc_pydeps_root=/data/.openclaw; }
+[ -n "$_oc_pydeps_root" ] || _oc_pydeps_root="$HOME/.openclaw"
+_oc_pydeps_tag="$(python3 -c 'import sys; print("py%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+_pydeps_dir=""
+[ -n "$_oc_pydeps_tag" ] && _pydeps_dir="$_oc_pydeps_root/pydeps/$_oc_pydeps_tag"
+if [ -n "${OC_PYDEPS_DIR:-}" ] && [ -d "${OC_PYDEPS_DIR}" ]; then
+  _pydeps_dir="$OC_PYDEPS_DIR"
+fi
+if [ -n "$_pydeps_dir" ] && [ -d "$_pydeps_dir" ]; then
+  case ":${PYTHONPATH:-}:" in
+    *":$_pydeps_dir:"*) ;;
+    *) export PYTHONPATH="$_pydeps_dir${PYTHONPATH:+:$PYTHONPATH}" ;;
+  esac
+fi
+unset _oc_pydeps_root _oc_pydeps_tag _pydeps_dir
+
 if [ -n "$RUN_DIR" ]; then
     [ -d "$RUN_DIR" ] || die "--run-dir not found: $RUN_DIR"
     RUN_DIR="$(cd "$RUN_DIR" && pwd)"

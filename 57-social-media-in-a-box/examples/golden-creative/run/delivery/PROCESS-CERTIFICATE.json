@@ -1,78 +1,10 @@
 {
-  "agency_isolation_ok": true,
-  "all_gates_pass": true,
+  "schema": "social-media-process-certificate-v1",
+  "skill": "social-media-in-a-box",
+  "skill_number": 57,
   "brand_slug": "northwind-bakehouse",
-  "certificate_sha": "05249565dedce888b388129d22094a75f9fd97b1774c1b98ea51fe38ca346e5f",
-  "client_copy_verbatim_ok": true,
-  "config_hash": "52fed7bd0705339c1912f22a59011d227006f1d798ce7354ddb188a2d59e2300",
-  "creative": {
-    "arc_template": "custom",
-    "brief_sha": "dbc3f6a85b03e5419337332c1f39a8b504a0dc856b95f9826d770ddd63f99f5e",
-    "client_copy_shas": [
-      "f2974eb6d2d1904282c68acb408becc8654cab21a991f2b6e1364c682ca0c462"
-    ],
-    "em_dash_policy": "allow-content",
-    "mode": "brief",
-    "overrides": {
-      "caption_fb_ig": {
-        "applied": [
-          2000,
-          2400
-        ],
-        "asked_by": "owner",
-        "scope": "run",
-        "verbatim": "make the caption run long this week, about 2,200 characters, like a real letter"
-      },
-      "carousel_slides_fb_ig": {
-        "applied": {
-          "exact": 3
-        },
-        "asked_by": "owner",
-        "scope": "run",
-        "verbatim": "just a short 3-slide teaser carousel this week"
-      }
-    },
-    "persona_source": "config",
-    "series_length": 5,
-    "style_pick": "editorial-mono",
-    "theme_source": "wildcard"
-  },
-  "deliverable_dest_root": "~/Downloads/Social-Media-in-a-Box/northwind-bakehouse/2026-W28",
-  "deploy_mode": "publish-on-cert",
-  "failures": [],
-  "gates": {
-    "P0-PREFLIGHT": {
-      "passed": true
-    },
-    "P1-PLAN": {
-      "passed": true
-    },
-    "P13-DELIVER": {
-      "passed": true
-    },
-    "P2-BRIEF": {
-      "passed": true
-    },
-    "P3-CONTRACT": {
-      "passed": true
-    },
-    "P4-MEDIA": {
-      "passed": true
-    },
-    "P5-SCRUB": {
-      "passed": true
-    }
-  },
   "mode": "single-brand",
-  "models_used": [
-    "google/gemini-2.0-flash-001",
-    "meta-llama/llama-3.1-70b-instruct",
-    "google/gemini-2.0-flash-001",
-    "gemini-2.0-flash",
-    "gpt-image-2-5-sunburst-text-to-image"
-  ],
-  "overrides_logged_ok": true,
-  "pass": true,
+  "config_hash": "52fed7bd0705339c1912f22a59011d227006f1d798ce7354ddb188a2d59e2300",
   "prompt_hashes": {
     "01-content-generator-multiplatform.md": "7d854c00c2931ff16de5bc6ddea60bc3be75222b7286a7013d6975f47d819f63",
     "02-core-concept-agent.md": "d2883c2ac65a200e33e969d885b3023a6f94acddad4b6e21a80ffac851d48f19",
@@ -95,8 +27,76 @@
     "19-blog-writer.md": "4e7f6efab072183fe92e52452b8b7a77205838730c57eefbe8616e201ea2f8a8"
   },
   "prompt_hashes_ok": true,
-  "schema": "social-media-process-certificate-v1",
+  "gates": {
+    "P0-PREFLIGHT": {
+      "passed": true
+    },
+    "P1-PLAN": {
+      "passed": true
+    },
+    "P2-BRIEF": {
+      "passed": true
+    },
+    "P3-CONTRACT": {
+      "passed": true
+    },
+    "P4-MEDIA": {
+      "passed": true
+    },
+    "P5-SCRUB": {
+      "passed": true
+    },
+    "P13-DELIVER": {
+      "passed": true
+    }
+  },
+  "models_used": [
+    "google/gemini-2.0-flash-001",
+    "meta-llama/llama-3.1-70b-instruct",
+    "google/gemini-2.0-flash-001",
+    "gemini-2.0-flash",
+    "gpt-image-2-5-sunburst-text-to-image"
+  ],
+  "agency_isolation_ok": true,
+  "all_gates_pass": true,
+  "creative": {
+    "mode": "brief",
+    "theme_source": "wildcard",
+    "brief_sha": "dbc3f6a85b03e5419337332c1f39a8b504a0dc856b95f9826d770ddd63f99f5e",
+    "overrides": {
+      "caption_fb_ig": {
+        "applied": [
+          2000,
+          2400
+        ],
+        "scope": "run",
+        "asked_by": "owner",
+        "verbatim": "make the caption run long this week, about 2,200 characters, like a real letter"
+      },
+      "carousel_slides_fb_ig": {
+        "applied": {
+          "exact": 3
+        },
+        "scope": "run",
+        "asked_by": "owner",
+        "verbatim": "just a short 3-slide teaser carousel this week"
+      }
+    },
+    "client_copy_shas": [
+      "f2974eb6d2d1904282c68acb408becc8654cab21a991f2b6e1364c682ca0c462"
+    ],
+    "persona_source": "config",
+    "em_dash_policy": "allow-content",
+    "series_length": 5,
+    "arc_template": "custom",
+    "style_pick": "editorial-mono"
+  },
+  "overrides_logged_ok": true,
+  "client_copy_verbatim_ok": true,
+  "deliverable_dest_root": "~/Downloads/Social-Media-in-a-Box/northwind-bakehouse/2026-W28",
   "signer": "social-media-in-a-box",
-  "skill": "social-media-in-a-box",
-  "skill_number": 57
+  "deploy_mode": "publish-on-cert",
+  "failures": [],
+  "pass": true,
+  "certificate_sha": "05249565dedce888b388129d22094a75f9fd97b1774c1b98ea51fe38ca346e5f"
 }

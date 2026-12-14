@@ -1,7 +1,9 @@
 # Changelog — Social Media in a Box (Skill 57)
-## v1.8.8 - 2026-12-13 - prompt pin re-cut (B4)
+## v1.8.8 - 2026-12-13 - re-pin drifted prompt hashes (B16)
 
-- PROMPT-HASHES.json re-pinned to the shipped prompt bytes (5 prompts had drifted since the last pin, so every golden run failed AF-SM-PROMPT-HASH); golden certificates re-minted. No prompt content changed by this fix.
+- Defect: `PROMPT-HASHES.json` still carried the pre-fold hashes for prompts 05, 11, 12 and 14 (GPT Image 2.6 Sunburst edits in the Nov 9 fold, commit 5263f7967) and prompt 17 (Drama-3 default edit, commit 130de13cd). `build_manifest.py` rejected every certifying run at P6 with `AF-SM-PROMPT-HASH`, so `verify.sh` failed golden-week, newsletter, blog, podcast and twitter through the entry, the golden-creative brief never certified, and the prompt-pin check failed — 7 failures on every fresh install.
+- Fix: `PROMPT-HASHES.json` re-recorded for those five prompts against the shipped bytes (the re-pin the fold omitted). No prompt text changed, no engine file touched, `ENGINE-PIN.sha256` unchanged. The six committed golden certificates were re-minted from real test-posture runs, because `certificate_sha` binds the shipped prompt hashes, so the old certificates could not reproduce.
+- Verified: `bash verify.sh` ALL GREEN.
 
 ## v1.8.7 - 2026-12-06 - plain stop message wired into preflight (DEC6 E9)
 

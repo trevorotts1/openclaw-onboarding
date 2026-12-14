@@ -17730,12 +17730,13 @@ PY
           echo "    reportlab + python-pptx + pypdf + pytesseract already importable in the department venv"
         else
           echo "    Installing reportlab + python-pptx + pypdf + pytesseract INTO the department venv (venv-local pip only)..."
-          # B17 (2026-12-13): reportlab 5.x needs Python 3.10+; pin <5 on older venvs.
-          _pres_rl="reportlab"
-          _pres_rl_ver="$("$_PRES_VENV_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
-          case "$_pres_rl_ver" in 0.*|1.*|2.*|3.0|3.1|3.2|3.3|3.4|3.5|3.6|3.7|3.8|3.9) _pres_rl="reportlab<5" ;; esac
-          unset _pres_rl_ver
-          if "$_PRES_VENV_PY" -m pip install --quiet --disable-pip-version-check "$_pres_rl" python-pptx pypdf pytesseract >/dev/null 2>&1 \
+          # B17: reportlab 5.x needs Python 3.10+; pin reportlab<5 on a 3.9 venv
+          # or the import check fails on every fresh Mac.
+          _pres_reportlab="reportlab"
+          if [ "$("$_PRES_VENV_PY" -c 'import sys; print(sys.version_info[:2] < (3, 10))' 2>/dev/null || true)" = "True" ]; then
+            _pres_reportlab="reportlab<5"
+          fi
+          if "$_PRES_VENV_PY" -m pip install --quiet --disable-pip-version-check "$_pres_reportlab" python-pptx pypdf pytesseract >/dev/null 2>&1 \
              && "$_PRES_VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
             echo "    ✓ reportlab + python-pptx + pypdf + pytesseract installed in the venv"
           else

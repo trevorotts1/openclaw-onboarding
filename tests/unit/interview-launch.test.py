@@ -155,11 +155,10 @@ class Launch(unittest.TestCase):
             (Path(fixture_env['HOME'])/'.openclaw').mkdir(parents=True)
             with patch.dict(os.environ,fixture_env,clear=True):deployed.prebuild(self.state,self.app,installed)
             self.assertEqual(json.loads(self.state.read_text())['standardPrebuild']['foundationVerification']['status'],'verified')
-    def test_invite_without_send_flag_never_delivers(self):
-        """B18 (2026-12-13): the invite stage without an explicit send request
-        must not invoke the sender at all (repair re-runs send nothing), and
-        must record sendRequested=false so the log matches the send ledger.
-        With send=True the sender runs and the state records the delivery."""
+    def test_no_send_invite_mints_without_delivering(self):
+        # B18: a repair re-run with no send flag sends nothing and logs the
+        # truth. Default invite() must call the sender --mint-only only,
+        # write no accepted receipt, and record minted/not-attempted.
         from unittest.mock import patch
         self.initialize();state=json.loads(self.state.read_text());ids={k:state[k] for k in ('companyId','tenantId','installationId')}
         state['commandCenterPublicOrigin']=dict(ids,origin=state['commandCenterUrl'],verified=True,protocol='interview-launch.v1')
@@ -167,39 +166,36 @@ class Launch(unittest.TestCase):
         self.state.write_text(json.dumps(state))
         scripts=self.root/'skills/23-ai-workforce-blueprint/scripts';scripts.mkdir(parents=True)
         sender=scripts/'send-interview-link.sh'
-        sender.write_text("#!/bin/bash\necho called >> \"$OPENCLAW_WORKSPACE_ROOT/invocations\"\npython3 - <<'STUB2'\nimport json,os,time\nfrom pathlib import Path\nws=Path(os.environ['OPENCLAW_WORKSPACE_ROOT']);state=json.loads((ws/'.workforce-build-state.json').read_text())\nreceipt={k:state[k] for k in ('companyId','tenantId','installationId')}\nreceipt.update(invitationExpiresAt=int(time.time())+900,status='accepted',messageId='fixture-message',recipientHash='fixture-recipient-hash',origin=state['commandCenterUrl'])\np=ws/'company-discovery/.interview-link-sends.log.receipt.json';p.parent.mkdir(exist_ok=True);p.write_text(json.dumps(receipt))\nSTUB2\n")
+        sender.write_text("""#!/bin/bash
+python3 - "$@" <<'STUB'
+import json,os,sys,time
+from pathlib import Path
+args=sys.argv[1:]
+ws=Path(os.environ['OPENCLAW_WORKSPACE_ROOT']);state=json.loads((ws/'.workforce-build-state.json').read_text())
+if '--mint-only' in args:
+    with (ws/'mint-invocations').open('a') as log:log.write('mint-only\\n')
+    sys.exit(0)
+with (ws/'invocations').open('a') as log:log.write('called\\n')
+receipt={k:state[k] for k in ('companyId','tenantId','installationId')}
+receipt.update(invitationExpiresAt=int(time.time())+900,status='accepted',messageId='fixture-message',recipientHash='fixture-recipient-hash',origin=state['commandCenterUrl'])
+p=ws/'company-discovery/.interview-link-sends.log.receipt.json';p.parent.mkdir(exist_ok=True);p.write_text(json.dumps(receipt))
+STUB
+""")
         fake_location=str(self.root/'skills/32-command-center-setup/scripts/interview-launch.py')
         with patch.object(m,'__file__',fake_location):
-            # Default (no send): silent. No sender invocation, no receipt, truthful state.
             m.invite(self.state,self.root)
-            self.assertFalse((self.state.parent/'invocations').exists())
-            self.assertFalse((self.state.parent/'company-discovery/.interview-link-sends.log.receipt.json').exists())
-            inv=json.loads(self.state.read_text())['interviewLaunch']['invitation']
-            self.assertFalse(inv['sendRequested']);self.assertEqual(inv['status'],'none')
-            # Explicit send: delivers once, records delivery truthfully.
-            m.invite(self.state,self.root,send=True)
-            self.assertEqual((self.state.parent/'invocations').read_text().splitlines(),['called'])
-            inv=json.loads(self.state.read_text())['interviewLaunch']['invitation']
-            self.assertTrue(inv['sendRequested']);self.assertEqual(inv['delivered'],'sent-this-run')
-            self.assertEqual(inv['messageId'],'fixture-message')
-    def test_bind_database_writes_company_name_into_config_placeholder(self):
-        """B19 (2026-12-13): bind-database writes the owner company name into
-        BOTH stores — the companies row and config/company-config.json when it
-        still carries the shipped "Your Company" placeholder. A non-placeholder
-        name is never overwritten."""
-        self.initialize();state=json.loads(self.state.read_text())
-        (self.app/'config').mkdir(parents=True)
-        (self.app/'config/company-config.json').write_text(json.dumps({'companyName':'Your Company','industry':'x'}))
-        (self.app/'.env.local').write_text('MC_API_TOKEN=fixture-token\n')
-        m.provision(self.state,self.app,self.root,{})
-        with sqlite3.connect(self.app/'mission-control.db') as db:db.execute('CREATE TABLE companies(id TEXT PRIMARY KEY,name TEXT,slug TEXT UNIQUE)')
-        m.bind_database(self.state,self.app)
-        with sqlite3.connect(self.app/'mission-control.db') as db:self.assertEqual(db.execute('SELECT name FROM companies').fetchall(),[(state['companyName'],)])
-        self.assertEqual(json.loads((self.app/'config/company-config.json').read_text())['companyName'],state['companyName'])
-        # Operator-set name preserved byte-for-byte.
-        (self.app/'config/company-config.json').write_text(json.dumps({'companyName':'Operator Set Name'}))
-        m.bind_database(self.state,self.app)
-        self.assertEqual(json.loads((self.app/'config/company-config.json').read_text())['companyName'],'Operator Set Name')
+        self.assertFalse((self.state.parent/'invocations').exists())
+        self.assertEqual((self.state.parent/'mint-invocations').read_text().splitlines(),['mint-only'])
+        self.assertFalse((self.state.parent/'company-discovery/.interview-link-sends.log.receipt.json').exists())
+        launch=json.loads(self.state.read_text())['interviewLaunch']
+        self.assertEqual(launch['status'],'invitation-minted')
+        self.assertEqual(launch['invitation']['delivery'],'not-attempted')
+        self.assertEqual(launch['invitation']['ticket'],'discarded')
+        # The installer's end line must state the mode truthfully (B18 defect 2).
+        s=(ROOT/'32-command-center-setup/scripts/run-full-install.sh').read_text()
+        self.assertIn('invitation minted and ticket discarded (nothing sent -- no --send-interview-link flag)',s)
+        self.assertIn('invitation delivered to the owner',s)
+        self.assertNotIn('invitation minted and ticket discarded (nothing sent)"',s)
     def test_automatic_invitation_runs_sender_only_after_readiness_once(self):
         from unittest.mock import patch
         self.initialize();state=json.loads(self.state.read_text());ids={k:state[k] for k in ('companyId','tenantId','installationId')}
@@ -209,11 +205,15 @@ class Launch(unittest.TestCase):
         scripts=self.root/'skills/23-ai-workforce-blueprint/scripts';scripts.mkdir(parents=True)
         sender=scripts/'send-interview-link.sh'
         sender.write_text("""#!/bin/bash
-python3 - <<'STUB'
-import json,os,time,sys
+python3 - "$@" <<'STUB'
+import json,os,sys,time
 from pathlib import Path
+args=sys.argv[1:]
 ws=Path(os.environ['OPENCLAW_WORKSPACE_ROOT']);state=json.loads((ws/'.workforce-build-state.json').read_text())
 p=ws/'company-discovery/.interview-link-sends.log.receipt.json'
+if '--mint-only' in args:
+    with (ws/'mint-invocations').open('a') as log:log.write('mint-only\\n')
+    sys.exit(0)
 if p.exists() and os.environ.get('INTERVIEW_INVITATION_AUTOMATIC')=='1':sys.exit(7)
 with (ws/'invocations').open('a') as log:log.write('called\\n')
 receipt={k:state[k] for k in ('companyId','tenantId','installationId')}

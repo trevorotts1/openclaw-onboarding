@@ -321,10 +321,27 @@ fi
 # ─── G3b: plugin routing doctrine heading ───────────────────────────────────
 # v25.2.22 fix 3: the installed plugin dist must be on the (V4.3) heading too,
 # else it keeps prepending an old preamble even when SOUL.md/AGENTS.md are current.
+# B12 (fresh-install order): install.sh/update-skills.sh install this plugin
+# AFTER the first verify-routing run, so on a fresh box the dist cannot exist
+# yet and the plugin is not enabled in openclaw.json. That state is
+# NOT-YET-APPLICABLE (INFO), not FATAL. Once the plugin is enabled in config,
+# a missing or stale dist is a real defect again and FATALs.
 PLUGIN_DIST="$OC_ROOT/extensions/ceo-routing-doctrine/dist/index.js"
 _info "G3b: checking (V4.3) heading in $PLUGIN_DIST"
 if [ -f "$PLUGIN_DIST" ] && grep -qF "(V4.3)" "$PLUGIN_DIST" 2>/dev/null; then
   _pass "G3b: (V4.3) heading present in $PLUGIN_DIST"
+elif [ ! -e "$OC_ROOT/extensions/ceo-routing-doctrine" ] && ! python3 - "$OC_CONFIG" <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    cfg = json.load(open(sys.argv[1]))
+    e = (cfg.get("plugins", {}) or {}).get("entries", {}) or {}
+    v = e.get("ceo-routing-doctrine")
+    sys.exit(0 if isinstance(v, dict) and v.get("enabled") is True else 1)
+except Exception:
+    sys.exit(1)
+PYEOF
+then
+  _info "G3b: NOT-YET-APPLICABLE — ceo-routing-doctrine plugin not installed yet (no $OC_ROOT/extensions/ceo-routing-doctrine and not enabled in openclaw.json); install.sh/update-skills.sh install it after this verify on a fresh box"
 else
   _fail "G3b: (V4.3) heading MISSING from $PLUGIN_DIST — reinstall the plugin (install.sh / update-skills.sh)"
   FAILURES=$((FAILURES + 1))
@@ -762,6 +779,15 @@ _info "G6: checking department workspace rows in mission-control.db"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ONBOARDING_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
+# B12: find_dashboard_db() returns Path("") when no DB exists, and
+# Path("").exists() is True (it resolves as ".") — the old `if p.exists()`
+# guard printed "." and sqlite then failed with "unable to open database
+# file" as a FATAL on every fresh box. Use is_db_found() (the sentinel-safe
+# guard resolve_db.py documents) and treat "no DB yet" / "DB exists but no
+# workspaces table yet (unmigrated)" as NOT-YET-APPLICABLE: on a fresh install
+# the Command Center (Skill 32) runs later, so there are no departments to
+# count. A migrated DB with zero department rows still FATALs — Layer 4
+# seeding genuinely did not run there.
 DB_PATH=$(python3 - <<PYEOF
 import sys
 from pathlib import Path
@@ -771,15 +797,16 @@ HOME = Path.home()
 try:
     _SHARED_UTILS = Path("$ONBOARDING_DIR/shared-utils")
     sys.path.insert(0, str(_SHARED_UTILS))
-    from resolve_db import find_dashboard_db
+    from resolve_db import find_dashboard_db, is_db_found
     p = find_dashboard_db()
-    if p.exists():
+    if is_db_found(p):
         print(str(p))
         sys.exit(0)
 except Exception:
     pass
 
 candidates = [
+    HOME / "data/mission-control.db",
     HOME / "projects/command-center/mission-control.db",
     HOME / "projects/mission-control/mission-control.db",
     Path("/data/projects/command-center/mission-control.db"),
@@ -787,7 +814,7 @@ candidates = [
     Path("/app/mission-control.db"),
 ]
 for c in candidates:
-    if c.exists():
+    if c.is_file() and c.stat().st_size > 0:
         print(str(c))
         sys.exit(0)
 sys.exit(1)
@@ -795,32 +822,40 @@ PYEOF
 ) || DB_PATH=""
 
 if [ -z "$DB_PATH" ] || [ "$DB_PATH" = "." ]; then
-  # B12 (2026-12-13): Path("") sentinel resolves to "." on some systems; never
-  # report "." as a DB path. On a fresh box with no CC yet, G6 is not applicable.
-  _pass "G6: NOT-YET-APPLICABLE — no mission-control.db on this box yet (fresh install; departments not built)"
+  _info "G6: NOT-YET-APPLICABLE — mission-control.db not found (Command Center/Skill 32 not installed yet); re-run verify-routing.sh after CC install"
   DB_PATH=""
 else
+  # Read-only URI connect: never creates a DB file as a side effect of gating.
   DEPT_COUNT=$(python3 - "$DB_PATH" <<'PYEOF'
 import sqlite3, sys
+from pathlib import Path
 try:
-    conn = sqlite3.connect(sys.argv[1])
+    uri = Path(sys.argv[1]).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
     cur = conn.cursor()
-    cur.execute("SELECT COUNT(*) FROM workspaces WHERE id != 'default' AND id != 'ceo'")
-    count = cur.fetchone()[0]
+    has_ws = cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspaces'").fetchone()
+    if not has_ws:
+        print("UNMIGRATED")
+    else:
+        count = cur.execute("SELECT COUNT(*) FROM workspaces WHERE id != 'default' AND id != 'ceo'").fetchone()[0]
+        print(str(count))
     conn.close()
-    print(str(count))
 except Exception as e:
     print(f"ERROR:{e}")
 PYEOF
 ) || DEPT_COUNT="ERROR:python3_failed"
 
   case "$DEPT_COUNT" in
+    UNMIGRATED)
+      _info "G6: NOT-YET-APPLICABLE — $DB_PATH has no workspaces table yet (Command Center not migrated on this fresh box); re-run verify-routing.sh after CC install"
+      ;;
     ERROR:*)
       _fail "G6: could not query mission-control.db: ${DEPT_COUNT#ERROR:}"
       FAILURES=$((FAILURES + 1))
       ;;
     0)
-      _pass "G6: NOT-YET-APPLICABLE — zero department rows in $DB_PATH (fresh box; departments not built yet)"
+      _fail "G6: zero department workspace rows in $DB_PATH — run apply-routing-fix.sh (Layer 4)"
+      FAILURES=$((FAILURES + 1))
       ;;
     *)
       _pass "G6: $DEPT_COUNT department workspace rows found in $DB_PATH"
