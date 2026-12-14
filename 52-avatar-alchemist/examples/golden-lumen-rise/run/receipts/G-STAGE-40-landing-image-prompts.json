@@ -1,7 +1,7 @@
 {
   "stage": "40-landing-image-prompts",
-  "sha256": "91150c72b87135eda13ab6182a60b1919feedd7d146f62440247760ebb799245",
+  "sha256": "6a317b455a1499653aa77e20d50579ae1159f86ff8a57a4d091322b8c110c437",
   "attested_by": "foreman",
   "model": "openrouter/deepseek-chat-v3-0324",
-  "words": 2567
+  "words": 1735
 }

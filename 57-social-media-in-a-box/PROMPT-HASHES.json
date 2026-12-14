@@ -1,7 +1,7 @@
 {
   "$note": "Canonical sha256 of the 19 baked prompt files. build_manifest.py verifies shipped prompts/ against this pin (AF-SM-PROMPT-HASH). Any byte-level prompt change = regenerate this pin + version bump. v0.2.0 adds prompts 17 (podcast script), 18 (newsletter), 19 (blog) and version-bumps 01/15/16 with the creative-layer dynamic-input slots (the sanctioned widening path).",
-  "generated_against": "source/prompts (verbatim bake) + v0.2.0 creative-layer slot bump",
   "count": 19,
+  "generated_against": "source/prompts (verbatim bake) + v0.2.0 creative-layer slot bump; re-pinned 2026-12-13 to shipped prompt bytes (B4)",
   "hashes": {
     "01-content-generator-multiplatform.md": "7d854c00c2931ff16de5bc6ddea60bc3be75222b7286a7013d6975f47d819f63",
     "02-core-concept-agent.md": "d2883c2ac65a200e33e969d885b3023a6f94acddad4b6e21a80ffac851d48f19",

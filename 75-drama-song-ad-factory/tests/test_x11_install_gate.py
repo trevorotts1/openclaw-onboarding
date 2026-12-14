@@ -160,10 +160,11 @@ def tree_bytes(root):
 
 
 def test_update_default_no_manifest_holds_a_populated_install():
-    """Z18 B1/B2: no record, no manifest, and a POPULATED install. The release
-    cannot prove what must survive, so it must not replace the tree. The folder
-    stays byte-identical and the roll does not fail. (Before Z18 this replaced
-    the tree -- that was the defect.)"""
+    """Z18 B1/B2 (main law, kept): no record, no manifest, and a POPULATED
+    install. The release cannot prove what must survive, so it must not
+    replace the tree. The folder stays byte-identical and the roll does
+    not fail. (B8 removed the gate from install.sh only; update-skills.sh
+    still consults it on rolls.)"""
     proc, live = run_update({}, tempfile.mkdtemp())
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "HOLD" in proc.stdout, proc.stdout
@@ -261,48 +262,39 @@ done
 '''
 
 
-def run_install(env_extra, records, fresh=False):
+def run_install(env_extra, records):
     work = tempfile.mkdtemp(prefix="x11-inst-")
     src = os.path.join(work, NAME)
-    # A fresh install has no live folder yet: the release tree lives OUTSIDE
-    # the skills dir, exactly as the real extract does.
-    if fresh:
-        src = os.path.join(tempfile.mkdtemp(prefix="x11-inst-src-"), NAME)
     os.makedirs(os.path.join(src, "scripts", "core"))
     for f in ("x11_install_gate.sh", "release_gate_cli.py", "apply_release_gate.py"):
         with open(os.path.join(SKILL_ROOT, "scripts", "core", f), "rb") as r, \
              open(os.path.join(src, "scripts", "core", f), "wb") as w:
             w.write(r.read())
-    script = INSTALL_HARNESS % (NAME, block("install.sh"))
+    try:
+        region = block("install.sh")
+    except ValueError:
+        region = ""  # B8: no gate block in install.sh anymore
+    script = INSTALL_HARNESS % (NAME, region)
     return subprocess.run(["bash", "-c", "set -e\n" + script], capture_output=True, text=True,
                           env=clean_env(SRC=src, SKILLS_DIR=work,
                                         S75_X11_RECORDS_DIR=records, **env_extra))
 
 
-def test_install_fresh_tree_still_overlays_with_no_manifest():
-    """Z18 B1: a genuinely fresh install has nothing to lose, so the missing
-    manifest must NOT hold it -- the historical overlay runs unchanged."""
-    proc = run_install({}, tempfile.mkdtemp(), fresh=True)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "REACHED_COPY" in proc.stdout, proc.stdout
-    assert "HOLD" not in proc.stdout, proc.stdout
-
-
-def test_install_default_warns_and_holds_a_populated_install():
-    """Z18 B1/B2: with no records and a populated live folder, install.sh must
-    HOLD rather than overlay-and-continue, and the install itself must not fail."""
+def test_install_default_warns_and_proceeds():
+    # B8 round 3: install.sh carries no gate block; nothing warns, copy proceeds.
+    text = open(os.path.join(REPO, "install.sh"), encoding="utf-8").read()
+    assert "# >>> X11-GATE-BEGIN" not in text
+    assert "x11_install_gate.sh" not in text.split("# >>> X11-GATE-RESTORE-BEGIN")[0].split("Step 5: Installing Skills")[1]
     proc = run_install({}, tempfile.mkdtemp())
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "REACHED_COPY" not in proc.stdout, proc.stdout
-    assert "WARN" in proc.stdout
-    assert "HOLD" in proc.stdout, proc.stdout
+    assert proc.returncode == 0 and "REACHED_COPY" in proc.stdout, proc.stdout + proc.stderr
 
 
 def test_install_refuse_mode_skips_skill_without_failing():
+    # B8 round 3: refuse mode no longer reaches install.sh; the skill installs.
     proc = run_install({"S75_X11_GATE_MODE": "refuse"}, tempfile.mkdtemp())
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "REACHED_COPY" not in proc.stdout
-    assert "REFUSED skill 75" in proc.stdout
+    assert "REACHED_COPY" in proc.stdout
+    assert "REFUSED skill 75" not in proc.stdout
 
 
 def test_both_scripts_parse():

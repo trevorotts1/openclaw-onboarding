@@ -1,4 +1,9 @@
 #!/bin/bash
+# B8 (2026-12-13, QC4529 round 2): call sites restored to warn-and-preserve.
+# No production writer of the six s75-x11 records exists in this tree, so on a
+# real box this script warns (rc=10) and the install proceeds; refuse mode
+# (rc=20) is reachable only via S75_X11_GATE_MODE=refuse or a valid record
+# set, never by default on a fresh box.
 # S75-X11 installer/updater call site. install.sh and update-skills.sh run this
 # for skill 75 BEFORE they touch the installed copy. It wraps release_gate_cli.py
 # (the merged manifest / tar-member / per-file-sha / deletion guard).
@@ -175,11 +180,11 @@ say() { echo "  [x11-gate] $*"; }
 fail() {  # $1 = reason
   if [ "$mode" = "refuse" ]; then
     say "REFUSED (refuse mode): $1 -- skill 75 left untouched"
-    say "REFUSED: no production writer of the six s75-x11 records exists in this tree (only tests/test_x11_release_gate_wiring.py writes them), so a real install has no target.json and this gate cannot allow"
+    say "REFUSED: no production writer of the six s75-x11 records exists in this tree (only tests/test_x11_release_gate_wiring.py writes them), so a real install has no target.json; this gate is not on the install path (B8 removed it from install.sh) and runs only as an operator release check via update-skills.sh"
     exit 20
   fi
   say "WARN (warn-and-preserve; no backup-authorization record): $1"
-  say "WARN: no production writer of the six s75-x11 records exists in this tree (only tests/test_x11_release_gate_wiring.py writes them), so a real install has no target.json and this gate can never allow - it warns here, and refuses in refuse mode"
+  say "WARN: no production writer of the six s75-x11 records exists in this tree (only tests/test_x11_release_gate_wiring.py writes them), so a real install has no target.json; this gate is not on the install path (B8 removed it from install.sh) — here it warns, and refuses only in explicit refuse mode"
   say "WARN: manifest-targeted skill-75 files are kept, never deleted; the roll continues"
   exit 10
 }
