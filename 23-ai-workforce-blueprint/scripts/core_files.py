@@ -35,11 +35,55 @@ Counters, defined once so nobody has to guess:
                  Measured-only agents do not count: their gaps are the client's.
 * ``not_shared`` shared-file pairs (agent x AGENTS.md/TOOLS.md/USER.md) that are
                  not byte-identical to the box's canonical copy.
+* ``over_total`` agent payloads over the gateway's real AGGREGATE truncation
+                 limit for the six bootstrap files together
+                 (``agents.defaults.bootstrapTotalMaxChars``, else 400,000).
+                 These DO fail ``--check``: the set would be cut unseen, even
+                 when every single file is under the per-file cap. The
+                 ``PAYLOAD`` row names each file's share, so the budget is
+                 attributed rather than guessed. Measured by ``payload_rows``,
+                 the same six files and the same counting unit (characters)
+                 as ``scripts/bootstrap-payload.py``.
+
+Z31 B4 -- intended load order and budget, one line per file (source: the six
+``BOOTSTRAP_FILES`` OpenClaw loads before an agent's first turn, the order
+``scripts/bootstrap-payload.py`` L53 names; caps from the box's
+``openclaw.json`` ``agents.defaults``, never invented here)::
+
+    #  file         hard cap (source below)                     soft (this tool)
+    1  AGENTS.md    bootstrapMaxChars, else 20,000              keep byte-identical
+    2  TOOLS.md     bootstrapMaxChars, else 20,000              keep byte-identical
+    3  USER.md      bootstrapMaxChars, else 20,000              keep byte-identical
+    4  MEMORY.md    bootstrapMaxChars, else 20,000              1,500 (new head)
+    5  SOUL.md      bootstrapMaxChars, else 20,000              1,800 head / 3,000 CEO
+    6  IDENTITY.md  bootstrapMaxChars, else 20,000              1,200
+       ALL SIX      bootstrapTotalMaxChars, else 400,000        no soft line
+
+Per-row source (every row above): ``bootstrapMaxChars`` /
+``bootstrapTotalMaxChars`` read from ``openclaw.json`` ``agents.defaults``
+(``gateway_bootstrap_limit`` / ``gateway_bootstrap_total_limit`` below);
+this tool's fallbacks are 20,000 / 400,000 (``GATEWAY_BOOTSTRAP_DEFAULT``
+L139, ``GATEWAY_BOOTSTRAP_TOTAL_DEFAULT`` L148). Fleet installs set
+200,000 / 400,000 instead (``install.sh`` L3962-3963), which is also
+``scripts/bootstrap-payload.py`` L54-58 ``DEFAULT_PER_FILE`` /
+``DEFAULT_TOTAL``. Soft limits are this tool's constants below (L129-132).
+Note ``docs/COMPACT-CORE-SOP.md`` L24-33 lists a different lean-target
+order (MEMORY.md before USER.md); the table order follows
+``scripts/bootstrap-payload.py`` L53 / ``BOOTSTRAP_FILES`` L149.
+
+No size above is a measurement of any live box: the caps are read from config
+or the upstream default, and nothing here claims a runtime load figure. The
+requirements that must never be dropped to fit: the CEO (head of every agent),
+a head's own IDENTITY and SOUL, the seven subagent tools, and MEMORY.md's
+accessible index -- all four are budgeted above, and client text is never
+trimmed to satisfy any row; an over-budget agent is reported with its per-file
+shares and a retrieval path (the archive), not shortened.
 
 Exit: 0 clean (a soft-limit overage alone is a warning, still 0), 1 ``--check``
-found work (missing/not_shared, or a file over the gateway limit), 2 refused
-(a safety proof failed, nothing written), 4 failed (a write could not be
-verified; bytes put back where possible).
+found work (missing/not_shared, a file over the gateway per-file limit, or an
+agent over the aggregate limit), 2 refused (a safety proof failed, nothing
+written), 4 failed (a write could not be verified; bytes put back where
+possible).
 
 Shrinking a bloated IDENTITY.md (requirement 2), and nothing else::
 
@@ -94,6 +138,16 @@ MEMORY_LIMIT = 1500
 # config, else the upstream default 20,000 (fleet installs set 200,000).
 GATEWAY_BOOTSTRAP_DEFAULT = 20000
 
+# Z31 B1: the SAME config has a second hard line, the aggregate one. Six files
+# each under bootstrapMaxChars still get truncated as a set past
+# bootstrapTotalMaxChars (install.sh writes 200000/400000; OpenClaw's own
+# default, scripts/bootstrap-payload.py DEFAULT_TOTAL, is 400000). Nothing in
+# this tool chain read it, so a short generated card could coexist with a long
+# shared file and the set was cut with no row naming the file that consumed it.
+# Same rule as the per-file line: report and fail, never trim client text.
+GATEWAY_BOOTSTRAP_TOTAL_DEFAULT = 400000
+BOOTSTRAP_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "SOUL.md", "IDENTITY.md")
+
 
 def gateway_bootstrap_limit(config=None):
     """The gateway's real per-file truncation limit, in characters."""
@@ -104,6 +158,65 @@ def gateway_bootstrap_limit(config=None):
         if isinstance(value, int) and not isinstance(value, bool) and value > 0:
             return value
     return GATEWAY_BOOTSTRAP_DEFAULT
+
+
+def gateway_bootstrap_total_limit(config=None):
+    """The gateway's real per-agent truncation limit for the six files together."""
+    if isinstance(config, dict):
+        agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
+        defaults = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+        value = defaults.get("bootstrapTotalMaxChars")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return GATEWAY_BOOTSTRAP_TOTAL_DEFAULT
+
+
+def payload_rows(config, live):
+    """(rows, over_total) for every agent whose six bootstrap files exceed the set cap.
+
+    Read-only, same counting unit as the gateway and bootstrap-payload.py:
+    characters (``len(text)``) of the six files an agent loads before its first
+    turn. A workspace several agents share is measured once. ``breakdown``
+    names each file's share so the row says WHICH file consumed the budget --
+    the per-file line cannot answer that. Never writes, never guesses: an
+    unreadable file is left out of the sum and named in ``unread``.
+    """
+    if not isinstance(config, dict):
+        return [], 0
+    cap = gateway_bootstrap_total_limit(config)
+    by_real, rows, over_total = {}, [], 0
+    for agent_id, entry in live:
+        ws = workspace_of(entry)
+        if ws is None:
+            continue
+        try:
+            real = ws.resolve()
+        except OSError:
+            real = ws
+        key = str(real)
+        if key not in by_real:
+            sizes, unread, total = [], [], 0
+            for name in BOOTSTRAP_FILES:
+                path = real / name
+                if not path.is_file():
+                    sizes.append({"file": name, "chars": 0})
+                    continue
+                text = read_text(path)
+                if text is None:
+                    sizes.append({"file": name, "chars": None})
+                    unread.append(str(path))
+                    continue
+                sizes.append({"file": name, "chars": len(text)})
+                total += len(text)
+            by_real[key] = (sizes, unread, total)
+        sizes, unread, total = by_real[key]
+        row = {"agent": agent_id, "workspace": key, "chars": total,
+               "breakdown": sizes, "unread": unread}
+        if total > cap:
+            row["over_total"] = True
+            over_total += 1
+        rows.append(row)
+    return rows, over_total
 
 # The seven subagent tools every head (and General) must be able to use. The
 # same list build-workforce.py's CORE-08 writes; a hard per-agent allow list
@@ -1051,10 +1164,17 @@ def run_check(args):
     hard_limit = gateway_bootstrap_limit(config)
     over_hard = sum(1 for row in rows
                     if row.get("size") is not None and row["size"] > hard_limit)
+    # Z31 B1/B2: the aggregate line. Six files under the per-file cap still get
+    # cut as a set, so it is measured and reported per agent, with each file's
+    # share named -- the per-file rows cannot say which file ate the budget.
+    payload, over_total = payload_rows(config, _roster().read_live_roster(config))
+    total_limit = gateway_bootstrap_total_limit(config)
     result = {
         "mode": "check", "root": str(root) if root else None,
         "rows": rows, "shared_rows": shared_rows,
         "over": over, "over_hard": over_hard, "gateway_limit": hard_limit,
+        "payload": payload, "over_total": over_total,
+        "gateway_total_limit": total_limit,
         "missing": missing, "not_shared": not_shared,
         "cause": CAUSE,
         "ceo_control": ceo_control_state(config),
@@ -1123,12 +1243,24 @@ def run_check(args):
                                       "missing=" + ",".join(block_missing)))
         print("CEO-BLOCK-ON-BOX %s %s" % (
             block_state, block_path if block_path else "(no CEO workspace)"))
+        for row in payload:
+            if row.get("over_total"):
+                share = ", ".join("%s %d" % (s["file"], s["chars"])
+                                  for s in row["breakdown"]
+                                  if s.get("chars"))
+                print("PAYLOAD %-28s %d > total-%d  (per file: %s)"
+                      % (row["agent"], row["chars"], total_limit, share))
+            for item in row["unread"]:
+                print("PAYLOAD UNREAD %s" % item)
     print("CORE-FILES: chain_gen=%d chain_own=%d" % (chain_gen, chain_own))
     print("CORE-FILES: over=%d over_hard=%d gateway_limit=%d missing=%d not_shared=%d"
           % (over, over_hard, hard_limit, missing, not_shared))
+    print("CORE-FILES: over_total=%d gateway_total_limit=%d"
+          % (over_total, total_limit))
     # Fable item 8: `over` (soft 1,200/1,800) alone never fails --check.
-    return 1 if (over_hard or missing or not_shared or chain_gen or chain_own
-                 or not ok_card) else 0
+    # Z31: over the AGGREGATE cap fails too -- the set would be cut unseen.
+    return 1 if (over_hard or over_total or missing or not_shared or chain_gen
+                 or chain_own or not ok_card) else 0
 
 
 def ceo_control_state(config):
@@ -1755,6 +1887,16 @@ def _final_counters(args):
                 not_shared += 1
     print("CORE-FILES: over=%d over_hard=%d gateway_limit=%d missing=%d not_shared=%d"
           % (over, over_hard, hard_limit, missing, not_shared))
+    payload, over_total = payload_rows(config, _roster().read_live_roster(config))
+    for row in payload:
+        if row.get("over_total"):
+            share = ", ".join("%s %d" % (s["file"], s["chars"])
+                              for s in row["breakdown"] if s.get("chars"))
+            print("PAYLOAD %-28s %d > total-%d  (per file: %s)"
+                  % (row["agent"], row["chars"],
+                     gateway_bootstrap_total_limit(config), share))
+    print("CORE-FILES: over_total=%d gateway_total_limit=%d"
+          % (over_total, gateway_bootstrap_total_limit(config)))
     return 0
 
 
