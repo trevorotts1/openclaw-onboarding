@@ -147,7 +147,7 @@ _oc_copy_mode() {
 # 0 = safe (or live run), 1 = refused. Refusal prints ONE redacted line.
 oc_copy_run_guard() {
   local _caller="${1:-unknown}" _action="${2:-resolve}"
-  local _g _abs _real _lr _lr_real _parent
+  local _g _real _lr _lr_real _parent
   _g="$(oc_copy_run_given)"
   [ -n "$_g" ] || return 0     # live run: every default below is intended
   case "$_g" in
@@ -155,14 +155,22 @@ oc_copy_run_guard() {
     *) echo "  [copy-run] REFUSED root-relative: caller=$_caller action=$_action root=$_g (an alternate root must be an absolute path)" >&2
        return 1 ;;
   esac
-  _abs="$(cd -P -- "$(dirname "$_g")" 2>/dev/null && pwd -P)/$(basename "$_g")" 2>/dev/null \
-    || _abs="$_g"
   _real="$(oc_copy_run_realish "$_g")"
   [ -n "$_real" ] || { echo "  [copy-run] REFUSED root-unresolvable: caller=$_caller action=$_action root=$_g" >&2; return 1; }
   case "$_real" in
     /) echo "  [copy-run] REFUSED root-filesystem-root: caller=$_caller action=$_action root=$_g" >&2; return 1 ;;
     "$(oc_copy_run_realish "$HOME")") echo "  [copy-run] REFUSED root-is-home: caller=$_caller action=$_action root=$_g" >&2; return 1 ;;
   esac
+  # LIVE-PIN EXEMPTION (D1): a GIVEN pin naming the live root itself is a live
+  # run, not a copy -- operator/docker paths pass OPENCLAW_ROOT=<live root>
+  # routinely (vps bootstrap, fleet-refresh, detect-platform exports). Refuse
+  # only spellings that land UNDER a live root, never the live root itself.
+  while IFS= read -r _lr; do
+    [ -n "$_lr" ] || continue
+    [ "$(oc_copy_run_realish "$_lr")" = "$_real" ] && { export OC_COPY_RUN=0; return 0; }
+  done <<EOF
+$(oc_copy_run_live_roots)
+EOF
   # THE ESCAPING SYMLINK (QC Z23.1). A spelling that differs from its own
   # resolution is a symlink in play; when that resolution lands on (or under) a
   # live root, the "copy" would write the LIVE tree. Bind mounts and hard

@@ -19,6 +19,9 @@
 # WHAT THIS PROVES (the checks must be DISCRIMINATING, both directions):
 #   T1  live run (no pin): every primitive is INERT -- nothing changes for the
 #       regular updater, and no live destination is denied.
+#   T1b LIVE-ROOT PIN (D1): OPENCLAW_ROOT=$HOME/.openclaw is a live run too --
+#       guard PASSES and copy mode stays INERT (docker/fleet-refresh pins).
+#       A symlink into a live SUBdir stays REFUSED (T3).
 #   T2  a distinct copy root: copy mode is ACTIVE, children get a bounded
 #       environment pointing at the copy (not $HOME), and a live credential
 #       path, a live hooks path, a live state/jobs path and a shared home path
@@ -91,6 +94,17 @@ out="$(HOME="$H" bash -c "source '$COMMON'; oc_copy_run_deny '$H/.openclaw/secre
   || bad "T1 no pin should ALLOW, got '$out'"
 
 # ---------------------------------------------------------------------------
+# T1b (D1) -- explicit LIVE-root pin: a live run, guard passes, inert.
+# ---------------------------------------------------------------------------
+out="$(run_in "$H/.openclaw" 'oc_copy_run_guard z23 preflight && echo PASS || echo REFUSED')"
+[ "$out" = "PASS" ] && ok "T1b live-root pin: guard PASSES (regular updater pin intact)" \
+  || bad "T1b live-root pin guard should PASS, got '$out'"
+
+out="$(run_in "$H/.openclaw" 'oc_copy_run_active && echo ACTIVE || echo INERT')"
+[ "$out" = "INERT" ] && ok "T1b live-root pin: copy mode INERT" \
+  || bad "T1b live-root pin should be INERT, got '$out'"
+
+# ---------------------------------------------------------------------------
 # T2 -- a distinct copy root: active, bounded env, every live class denied.
 # ---------------------------------------------------------------------------
 out="$(run_in "$COPY" 'oc_copy_run_active && echo ACTIVE || echo INERT')"
@@ -130,7 +144,7 @@ out="$(run_in "$COPY" "oc_copy_run_deny '$COPY/workspace/departments/x' C && ech
 # ---------------------------------------------------------------------------
 # T3 -- the escaping symlink: a copy root that resolves into a live root.
 # ---------------------------------------------------------------------------
-ln -s "$H/.openclaw" "$WORK/escape-link"
+ln -s "$H/.openclaw/workspace" "$WORK/escape-link"  # D1: exact live-root spelling is a live run; under-live stays refused
 out="$(run_in "$WORK/escape-link" 'oc_copy_run_guard z23 preflight && echo PASS || echo REFUSED')"
 case "$out" in
   *REFUSED*) ok "T3 a root symlinked into a live root is REFUSED" ;;
@@ -220,6 +234,32 @@ PY
 else
   bad "T8 core-company-convert.py missing at $CONVERT"
 fi
+
+# ---------------------------------------------------------------------------
+# T9 (D2) -- deny/env/revalidate have PRODUCTION callers in update-skills.sh,
+# and the live scheduler + telegram sends are copy-gated there.
+# ---------------------------------------------------------------------------
+US="$REPO_ROOT/update-skills.sh"
+for fn in oc_copy_run_deny oc_copy_run_env oc_copy_run_revalidate; do
+  if grep -q "$fn" "$US"; then ok "T9 $fn has a production caller in update-skills.sh"; else bad "T9 $fn still dead code (no caller in update-skills.sh)"; fi
+done
+tg_gate="$(python3 - "$US" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+i = src.index('send_telegram_progress()')
+print('GATED' if '_oc_copy_mode' in src[i:i+600] else 'OPEN')
+PYEOF
+)"
+[ "$tg_gate" = "GATED" ] && ok "T9 send_telegram_progress is copy-gated at its head" || bad "T9 send_telegram_progress lacks a copy-mode gate"
+cron_gate="$(python3 - "$US" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+i = src.index('register-weekly-cron')
+seg = src[max(0, i-400):i+400]
+print('GATED' if ('_oc_copy_mode' in seg and 'oc_copy_run_deny' in seg and 'weekly-onboarding-update' in src[i:i+3000]) else 'OPEN')
+PYEOF
+)"
+[ "$cron_gate" = "GATED" ] && ok "T9 weekly cron registration is copy-gated before the live branch" || bad "T9 weekly cron branch lacks a copy-mode gate"
 
 printf 'RESULT: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -306,6 +306,16 @@ fi
 source "$_PLATFORM_BOOTSTRAP" || exit 1
 [ -z "$_PLATFORM_BOOTSTRAP_TEMP" ] || rm -f "$_PLATFORM_BOOTSTRAP_TEMP"
 
+# Z23 D2: in copy mode, children get the bounded env and the root is
+# revalidated before writes begin (primitives were dead code otherwise).
+if _oc_copy_mode; then
+  eval "$(oc_copy_run_env)"
+  oc_copy_run_revalidate "update-skills.sh" "pre-write" || {
+    echo "update-skills.sh: REFUSED [copy-run] alternate root changed since guard. Nothing was changed." >&2
+    exit 78
+  }
+fi
+
 set -euo pipefail
 
 # ----------------------------------------------------------
@@ -1116,6 +1126,11 @@ _oc_under_roll() {
 }
 
 send_telegram_progress() {
+  # Z23 D2: a copy run never messages the live operator/client.
+  if _oc_copy_mode; then
+    TELEGRAM_LAST_RESULT="skipped-copy-run"
+    return 0
+  fi
   local message="$1"
   local OCJSON="$HOME/.openclaw/openclaw.json"
   [ -d "/data/.openclaw" ] && OCJSON="/data/.openclaw/openclaw.json"
@@ -15297,7 +15312,19 @@ PYEOF
   # used automatically when the shared lib IS found.
   command -v oc_cron_tombstoned >/dev/null 2>&1 || oc_cron_tombstoned() { return 1; }
 
-  if command -v openclaw >/dev/null 2>&1 && oc_cron_tombstoned "weekly-onboarding-update"; then
+  # Z23 D2: a copy run never registers/refreshes the LIVE weekly updater job.
+  if _oc_copy_mode; then
+    if ! oc_copy_run_revalidate "update-skills.sh" "register-weekly-cron"; then
+      echo "  [copy-run] REFUSED register-weekly-cron: alternate root unsafe; live scheduler untouched"
+    else
+      _cr_cat=""
+      if oc_copy_run_deny "$HOME/.openclaw/cron" _cr_cat; then
+        echo "  [copy-run] REFUSED register-weekly-cron: live destination denied ($_cr_cat); live scheduler untouched"
+      else
+        echo "  [copy-run] SKIP register-weekly-cron: copy runs never write the live scheduler"
+      fi
+    fi
+  elif command -v openclaw >/dev/null 2>&1 && oc_cron_tombstoned "weekly-onboarding-update"; then
     echo "  weekly-onboarding-update is TOMBSTONED (deliberately removed) — NOT re-registering. Un-tombstone: bash scripts/tombstone-cron.sh --remove weekly-onboarding-update"
   elif command -v openclaw >/dev/null 2>&1; then
     #=== BEGIN WEEKLY-CRON-FULL-REGISTRATION-V1 ===

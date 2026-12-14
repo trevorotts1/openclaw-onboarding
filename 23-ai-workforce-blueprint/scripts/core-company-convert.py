@@ -689,7 +689,10 @@ def _inside_copy(cand, box):
     live = {(Path.home() / ".openclaw").resolve(), Path("/data/.openclaw")}
     root = Path(box.root).expanduser().resolve()
     if root in live and pin not in live:
-        pass  # explicit pin is the copy; box.root already equals pin normally
+        #Box root IS a live root while pin names a copy: only candidates under
+        #the pin pass (line below); live-tree candidates are dropped, never
+        #remapped. (Was a no-op branch implying a remap that never happened.)
+        pass
     cand_r = Path(cand).expanduser()
     # resolve existing parent for new paths
     try:
