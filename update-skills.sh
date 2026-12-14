@@ -10773,6 +10773,16 @@ PYEOF
   # verdict is a broken box reporting success — so this errs toward syncing.
   _RC_UNCHANGED_SKILLS=" "
   _RC_COPIED_COUNT=0
+  # Z18-D1: skills the x11 gate HELD (left at the old release). A2.5/A3 must
+  # skip them: DEST still holds the old bytes while SRC describes the new
+  # release, so comparing would abort the whole roll after the tree was
+  # deliberately spared. Space-padded list, same shape as _RC_UNCHANGED_SKILLS.
+  _X11_CONTENT_GATE_SKIP=" "
+  # Z18-D1 residual: own-name paths the preserve swap restored into DEST.
+  # Newline list of skill-75 rels the release does not ship; passed to
+  # skill-content-hash.sh at A2.5/A3 (DEST side) so a correctly preserved
+  # client addition is not hashed as drift against SRC.
+  _X11_PRESERVE_EXCLUDE=""
   _RC_SENTINEL_ONLY=0
   # ONB-FASTUPDATE: true only when <dest> carries exactly the shipped files the content hash
   # EXCLUDES (so the digest cannot see them), byte for byte, and no extra ones.
@@ -11440,10 +11450,31 @@ PYEOF
     # This block only sets _x11_skip; the `continue` that skips this skill's
     # remaining steps sits on the first line after the end marker below, so the
     # marked text stays runnable on its own and the test can prove the skip.
+    #
+    # Z18 (ZH-018). The old shape had three ways to lose client files on a
+    # POPULATED install: (a) preserve-list exit 0 covered "no manifest" too, so
+    # an absent keep list read as "nothing to keep" and the wholesale replace
+    # went ahead; (b) a keep folder that could not be created only warned; (c)
+    # only manifest-named files were protected, so client additions and edited
+    # shipped files went with the tree. Now:
+    #   fresh (no live folder, or an empty one) -> replace, exactly as before
+    #   populated + no readable manifest         -> HOLD, folder untouched
+    #   populated + unreadable/escaping/hash-drift -> HOLD
+    #   populated + proven inventory             -> stash, stage beside the
+    #     destination, swap the trees; the old one stays recoverable
+    # A HOLD is a `continue` below: skill 75 is untouched, the roll carries on.
+    _x11_sha256() {  # $1 = file; prints its sha256, empty when it cannot be read
+      if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+      elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
+      fi
+    }
     _x11_rc=0
     _x11_keep=""
     _x11_keep_list=""
     _x11_skip=0
+    _x11_live="$SKILLS_DIR/$SKILL_NAME"
+    _x11_populated=0
+    [ -n "$(ls -A "$_x11_live" 2>/dev/null)" ] && _x11_populated=1
     if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
       _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
       echo "$_x11_out"
@@ -11451,28 +11482,111 @@ PYEOF
     if [ "$_x11_rc" = "20" ]; then
       echo "  ✗ [x11-gate] skill $SKILL_NAME NOT updated (refuse mode); existing copy left intact"
       _x11_skip=1
-    elif [ "$_x11_rc" != "0" ]; then
-      _x11_keep_list="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null || true)"
-      if [ -n "$_x11_keep_list" ]; then
+    elif [ "$_x11_rc" != "0" ] && [ "$_x11_populated" = "1" ]; then
+      # B1/B2. There IS a tree to lose, so the release must prove what survives.
+      # preserve-list rc 3 = the manifest could not be read = no proof = HOLD.
+      _x11_keep_list="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null)" \
+        || _x11_skip=1
+      _x11_plan="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan \
+                     "$_x11_live" "$SKILL_DIR" 2>/dev/null)" || _x11_skip=1
+      # Z18-D1 residual: rows the release does not ship are restored at
+      # their own name (client additions, manifest files, links). Record
+      # those rels so A2.5/A3 exclude exactly them on the DEST hash;
+      # edited-shipped rows ship in the release and land as .x11-kept.
+      if [ "$_x11_skip" = "0" ] && [ -n "$_x11_plan" ]; then
+        _x11_plan_tab="$(printf '\t')"
+        while IFS="$_x11_plan_tab" read -r _x11_prel _x11_psha _x11_pmode _x11_pwhy; do
+          [ -n "$_x11_prel" ] || continue
+          [ "$_x11_pmode" = "dir" ] && continue
+          { [ -e "$SKILL_DIR/$_x11_prel" ] || [ -L "$SKILL_DIR/$_x11_prel" ]; } && continue
+          _X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE}${_x11_prel}
+"
+        done <<X11PLANEOF
+$_x11_plan
+X11PLANEOF
+      fi
+      if [ "$_x11_skip" = "1" ]; then
+        echo "  ✗ [x11-gate] HOLD: $SKILL_NAME is an existing install and this release cannot prove which of its files must survive (no readable reviewed manifest, or an unreadable path, link escape or hash drift). Folder left exactly as it is; roll continues."
+        echo "  ✗ [x11-gate] the reason, verbatim: $(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan "$_x11_live" "$SKILL_DIR" 2>&1 >/dev/null | tail -1)"
+      else
         _x11_keep="$(mktemp -d "${TMPDIR:-/tmp}/oc-x11-keep.XXXXXX" 2>/dev/null || true)"
         if [ -z "$_x11_keep" ]; then
           echo "  ✗ [x11-gate] could not make a keep folder - skill 75 left untouched this roll"
           _x11_skip=1
         else
-          while IFS= read -r _x11_rel; do
+          _x11_tab="$(printf '\t')"
+          while IFS="$_x11_tab" read -r _x11_rel _x11_sha _x11_mode _x11_why; do
             [ -n "$_x11_rel" ] || continue
-            [ -f "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || continue
-            mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" \
-              && cp -p "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" \
-              || echo "  ⚠ [x11-gate] could not set aside $_x11_rel"
+            [ -f "$_x11_live/$_x11_rel" ] || [ -L "$_x11_live/$_x11_rel" ] || continue
+            mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" 2>/dev/null || true
+            # -R/-P: copy the LINK, never what it points at, or a stash follows
+            # an escape the inventory already bounded.
+            cp -RPp "$_x11_live/$_x11_rel" "$_x11_keep/$_x11_rel" 2>/dev/null \
+              || { echo "  ✗ [x11-gate] could not set aside $_x11_rel - skill 75 left untouched this roll"; _x11_skip=1; break; }
+            if [ -z "$_x11_sha" ] || [ "$_x11_sha" = "-" ]; then
+              [ -L "$_x11_keep/$_x11_rel" ] && [ "$(readlink "$_x11_keep/$_x11_rel")" = "$(readlink "$_x11_live/$_x11_rel")" ] \
+                || { echo "  ✗ [x11-gate] link $_x11_rel did not survive the stash - skill 75 left untouched this roll"; _x11_skip=1; break; }
+            else
+              [ "$(_x11_sha256 "$_x11_keep/$_x11_rel")" = "$_x11_sha" ] \
+                || { echo "  ✗ [x11-gate] $_x11_rel changed while being set aside - skill 75 left untouched this roll"; _x11_skip=1; break; }
+            fi
           done <<X11EOF
-$_x11_keep_list
+$_x11_plan
 X11EOF
         fi
       fi
     fi
+    # B3: a populated install with a proven inventory is handed off by STAGING
+    # the incoming tree beside the destination (same volume) and swapping, so a
+    # full disk, an interrupted copy or a failed overlay leaves the old tree
+    # whole. Any other case keeps the historical remove+copy.
+    _x11_stage=""
+    if [ "$_x11_skip" = "0" ] && [ "$_x11_populated" = "1" ] && [ -n "$_x11_keep" ]; then
+      _x11_stage="$(mktemp -d "$(dirname "$SKILLS_DIR")/oc-x11-stage.XXXXXX" 2>/dev/null || true)"
+      if [ -z "$_x11_stage" ]; then
+        echo "  ✗ [x11-gate] could not stage beside $SKILLS_DIR (no space or no write permission) - skill 75 left untouched this roll"
+        _x11_skip=1
+      elif ! cp -R "${SKILL_DIR%/}" "$_x11_stage/" 2>/dev/null; then
+        echo "  ✗ [x11-gate] staging copy failed - skill 75 left untouched this roll"
+        rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
+      elif ! ( cd "$_x11_keep" && find . \( -type f -o -type l \) -print0 ) \
+             | ( cd "$_x11_stage/$SKILL_NAME" && while IFS= read -r -d '' _x11_rel; do
+                   _x11_rel="${_x11_rel#./}"
+                   if [ -e "$_x11_rel" ] || [ -L "$_x11_rel" ]; then
+                     # Custom/shipped collision: the release file stays the one
+                     # that is used, and the client's own bytes are PRESERVED
+                     # beside it rather than lost. Both survive.
+                     cp -RPp "$_x11_keep/$_x11_rel" "$_x11_rel.x11-kept" 2>/dev/null \
+                       || exit 1
+                     continue
+                   fi
+                   mkdir -p "$(dirname "$_x11_rel")" 2>/dev/null
+                   cp -RPp "$_x11_keep/$_x11_rel" "$_x11_rel" 2>/dev/null || exit 1
+                 done ); then
+        echo "  ✗ [x11-gate] could not overlay the protected files onto the staged tree - skill 75 left untouched this roll"
+        rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
+      fi
+    fi
     if [ "$_x11_skip" = "0" ]; then
     oc_skill_box_state_save "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true
+    if [ -n "$_x11_stage" ]; then
+      # B4: the old tree is MOVED (one rename, same volume), never copied and
+      # never deleted, so it is recoverable until the handoff is proven. A
+      # failed second rename puts it back.
+      _x11_old="$SKILLS_DIR/.$SKILL_NAME.x11-old-$(date +%Y%m%d-%H%M%S)"
+      if mv "$_x11_live" "$_x11_old" 2>/dev/null \
+         && mv "$_x11_stage/$SKILL_NAME" "$_x11_live" 2>/dev/null; then
+        rm -rf "$_x11_stage"
+        echo "    [x11-gate] swapped in the staged tree; previous version kept at $_x11_old"
+        command -v oc_backup_prune >/dev/null 2>&1 \
+          && oc_backup_prune "$SKILLS_DIR" ".$SKILL_NAME.x11-old-" "$_x11_old"
+      else
+        [ -e "$_x11_live" ] || mv "$_x11_old" "$_x11_live" 2>/dev/null
+        rm -rf "$_x11_stage"
+        echo "  ✗ [x11-gate] swap failed - skill 75 left as it was; roll continues"
+        _x11_skip=1
+      fi
+    else
     oc_remove_tree_guarded "$SKILLS_DIR/$SKILL_NAME" "skill"
 
     # Copy new version.
@@ -11485,20 +11599,35 @@ X11EOF
     # named subdirectory, producing dest/01-skill/ as intended.
     # Skill 23 department-groups.json and department-groups.d/ ship inside this wholesale per-skill copy.
     cp -R "${SKILL_DIR%/}" "$SKILLS_DIR/"
+    fi
     _RC_COPIED_COUNT=$((${_RC_COPIED_COUNT:-0} + 1))
     oc_skill_box_state_restore "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true
+      # The stash is already overlaid on the staged tree and verified there; on
+      # the historical remove+copy path it goes back where the release does not
+      # ship the path. Nothing is ever copied in unverified.
       if [ -n "$_x11_keep" ]; then
-        (cd "$_x11_keep" && find . -type f) | while IFS= read -r _x11_rel; do
-          if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
+        (cd "$_x11_keep" && find . \( -type f -o -type l \) | sed 's|^\./||') | while IFS= read -r _x11_rel; do
+          [ -n "$_x11_rel" ] || continue
+          if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
           mkdir -p "$SKILLS_DIR/$SKILL_NAME/$(dirname "$_x11_rel")" \
-            && cp -p "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" \
-            && echo "  [x11-gate] kept manifest-targeted file the release does not ship: $_x11_rel"
+            && cp -RPp "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" 2>/dev/null \
+            && echo "  [x11-gate] kept protected file the release does not ship: $_x11_rel" \
+            || echo "  ⚠ [x11-gate] could not put back $_x11_rel -- saved copy kept at $_x11_keep/$_x11_rel"
         done
         rm -rf "$_x11_keep"
       fi
     fi
     # <<< X11-GATE-END
-    [ "${_x11_skip:-0}" = 1 ] && continue
+    if [ "${_x11_skip:-0}" = 1 ]; then
+      # Z18-D1: remember the held skill so A2.5/A3 skip it (see
+      # _X11_CONTENT_GATE_SKIP above). The release bytes did not land by
+      # design; the other skills still complete and the stamp still writes.
+      case "${_X11_CONTENT_GATE_SKIP:- }" in
+        *" $SKILL_NAME "*) ;;
+        *) _X11_CONTENT_GATE_SKIP="${_X11_CONTENT_GATE_SKIP:- }${SKILL_NAME} " ;;
+      esac
+      continue
+    fi
 
     # >>> X11-GATE-TAIL-BEGIN (S75-X11 gate tail: pin, verify, Updated; extracted verbatim by tests/test_x11_install_gate.py)
     # ENGINE-PIN RE-STAMP (2026-10-13). Skill 59's `verify.sh stamp-pin`
@@ -11817,7 +11946,7 @@ X11EOF
       echo "  [A2.5] no skill was copied this run -- reusing the destination manifest the content recheck just measured."
       _EARLY_DEST_MANIFEST="$_RC_DEST_MANIFEST"
     else
-      _EARLY_DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
+      _EARLY_DEST_MANIFEST=$(OC_X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}" bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
     fi
     _EARLY_FAIL=0
     _EARLY_DETAIL=""
@@ -11843,6 +11972,13 @@ X11EOF
           IFS=$_e_oifs
           [ "$_e_want" -eq 1 ] || continue
         fi
+
+        # Z18-D1: a held skill (x11 HOLD / refuse) still carries the old
+        # release by design. Never fail the roll over it here; its skip is
+        # echoed once below, not as a mismatch.
+        case "${_X11_CONTENT_GATE_SKIP:- }" in
+          *" $_e_skill "*) continue ;;
+        esac
 
         _e_dest=$(printf '%s\n' "$_EARLY_DEST_MANIFEST" | grep "^${_e_skill}|" | cut -d'|' -f2 | head -1)
         if [ -z "$_e_dest" ]; then
@@ -11872,6 +12008,9 @@ X11EOF
       exit 1
     fi
     echo "  [A2.5] Early content-gate PASSED — copy verified at the copy site."
+    if [ -n "${_X11_CONTENT_GATE_SKIP:-}" ] && [ "${_X11_CONTENT_GATE_SKIP}" != " " ]; then
+      echo "  [A2.5] skipped held skill(s) (left at the previous release by design):${_X11_CONTENT_GATE_SKIP}"
+    fi
   fi
 
   # SK1-63 (fleet-installer wiring, update path): mirror the same runtime-dir
@@ -14495,7 +14634,7 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
   if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
     echo ""
     echo "  [A3] Running content-gate: verifying destination matches source..."
-    DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
+    DEST_MANIFEST=$(OC_X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}" bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
 
     # Compare per-skill digests for skills that were installed this run.
     # We skip skills that were not in scope (ARCHIVED, or not updated by --only).
@@ -14522,6 +14661,11 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
           continue
         fi
       fi
+
+      # Z18-D1: same held-skill skip as A2.5. One rule, both gates.
+      case "${_X11_CONTENT_GATE_SKIP:- }" in
+        *" $skill_name "*) continue ;;
+      esac
 
       dest_digest=$(echo "$DEST_MANIFEST" | grep "^${skill_name}|" | cut -d'|' -f2 | head -1 || true)
       if [ -z "$dest_digest" ]; then
@@ -14552,6 +14696,9 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
       exit 1
     fi
     echo "  [A3] Content-gate PASSED — all installed skills match source."
+    if [ -n "${_X11_CONTENT_GATE_SKIP:-}" ] && [ "${_X11_CONTENT_GATE_SKIP}" != " " ]; then
+      echo "  [A3] skipped held skill(s) (left at the previous release by design):${_X11_CONTENT_GATE_SKIP}"
+    fi
   else
     echo "  [A3] skill-content-hash.sh unavailable — skipping content verification (legacy path)"
   fi
