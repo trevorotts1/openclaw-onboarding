@@ -118,7 +118,11 @@ _obs_retarget_workspace() {
   printf '%s' "$_best"
 }
 _obs_pin_retarget() {
-  local _resolved="$1" _given _bound _home_c _bound_c _ws_c _ret
+  local _resolved="$1" _explicit="${2:-}" _given _bound _home_c _bound_c _ws_c _ret
+  # Explicit OPENCLAW_WORKSPACE_PATH/ROOT pin: caller intent, preserved
+  # verbatim (same authority as the root pin). K3 below scopes to
+  # config-derived paths escaping a foreign pin only.
+  [ -z "$_explicit" ] || { printf '%s' "$_resolved"; return 0; }
   _given="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
   [ -n "$_given" ] || { printf '%s' "$_resolved"; return 0; }
   _given="${_given%/}"
@@ -135,6 +139,9 @@ _obs_pin_retarget() {
       [ "$_bound_c" = "$_home_c" ] && { printf '%s' "$_resolved"; return 0; }
       ;;
   esac
+  # Live box (bound home == $HOME): the configured workspace is honoured
+  # even outside the root -- K3 retarget/refusal is for foreign copy pins.
+  [ "$_bound_c" = "$_home_c" ] && { printf '%s' "$_resolved"; return 0; }
   if _ret="$(_obs_retarget_workspace "$_resolved" "$_given" 2>/dev/null)"; then
     echo "  [workspace] pinned workspace retarget: $_resolved -> $_ret (box root pin $_given; bound home $_bound differs from HOME $HOME)" >&2
     printf '%s' "$_ret"; return 0
@@ -149,7 +156,7 @@ obs_resolve_workspace() {
   if [[ -n "${OPENCLAW_WORKSPACE_PATH:-${OPENCLAW_WORKSPACE_ROOT:-}}" ]]; then
     local pinned="${OPENCLAW_WORKSPACE_PATH:-$OPENCLAW_WORKSPACE_ROOT}"
     case "$pinned" in /*) ;; *) echo "Client workspace pin must be absolute" >&2; return 1 ;; esac
-    _obs_pin_retarget "${pinned%/}"
+    _obs_pin_retarget "${pinned%/}" explicit
     return $?
   fi
   local ws=""
