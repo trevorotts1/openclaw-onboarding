@@ -727,6 +727,66 @@ class Converter(unittest.TestCase):
         self.assertIn("dept-video",
                       restored["agents"]["entries"]["main"]["subagents"]["allowAgents"])
 
+    def test_z11d1r_archive_refused_after_delete_keeps_retarget_and_rollback(self):
+        """Z11-D1R: archive Refused post-delete must not strand a dead id.
+
+        A live lease row makes _archive_precondition refuse AFTER the
+        gateway delete succeeded. The fold must still: (a) have retargeted
+        the allow lists to the successor and recorded it, (b) leave
+        row done=True, (c) complete the folder on rerun once the lease
+        clears, (d) still roll back to the original ids afterwards.
+        """
+        import sqlite3
+        root = self.copy_tree("z11d1r")
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        main = cfg["agents"]["entries"]["main"]
+        main["subagents"] = {"allowAgents": ["dept-video", "dept-marketing"],
+                             "model": "client-choice"}
+        cfg["tools"] = {"agentToAgent": {"enabled": True,
+                                         "allow": ["dept-video", "dept-marketing"]}}
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        # Shaped folder so the archive actually attempts the move.
+        folder = root / "agents" / "dept-video"
+        (folder / "agent").mkdir(parents=True)
+        (folder / "agent" / "state").write_text("x\n", encoding="utf-8")
+        db = root / "state" / "openclaw.sqlite"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE agent_database_leases (agent_id TEXT)")
+        con.execute("INSERT INTO agent_database_leases VALUES ('dept-video')")
+        con.commit()
+        con.close()
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = json.loads(cfg_path.read_text())
+        self.assertNotIn("dept-video", after["agents"]["entries"])
+        self.assertNotIn("dept-video", after["tools"]["agentToAgent"]["allow"],
+                         "dead id still in a2a allow after archive refusal")
+        self.assertNotIn("dept-video",
+                         after["agents"]["entries"]["main"]["subagents"]["allowAgents"])
+        receipt = json.loads((root / "workspace"
+                              / ".core-company-convert.receipt.json").read_text())
+        row = next(r for r in receipt["retired"] if r.get("id") == "dept-video")
+        self.assertTrue(row.get("done"), row)
+        self.assertTrue(row.get("delegation_retargeted"), row)
+        self.assertIn("archive", str(row.get("archive_refused") or ""), row)
+        # Clear the lease: rerun must finish the fold (folder archived).
+        con = sqlite3.connect(str(db))
+        con.execute("DELETE FROM agent_database_leases")
+        con.commit()
+        con.close()
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((root / "agents-retired" / "dept-video").is_dir())
+        # Rollback restores the original ids exactly.
+        proc = self.run_conv(root, "--rollback", "--remove-heads")
+        self.assertIn(proc.returncode, (0, 1, 3, 4), proc.stdout + proc.stderr)
+        restored = json.loads(cfg_path.read_text())
+        self.assertIn("dept-video", restored["tools"]["agentToAgent"]["allow"])
+        self.assertIn("dept-video",
+                      restored["agents"]["entries"]["main"]["subagents"]["allowAgents"])
+
     # ── c13 ─────────────────────────────────────────────────────────────────
     def test_c13_rerun_keeps_head_settings_and_never_doubles_added(self):
         """A second convert must not rebuild a live head's entry.

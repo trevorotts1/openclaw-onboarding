@@ -4790,6 +4790,23 @@ def _fold_one(box, receipt, agent_id, head_id):
     cfg = box.cfg()
     entry = _entry(cfg, agent_id)
     if not isinstance(entry, dict):
+        # Z11-D1R resume sweep: a prior run deleted this agent but died (or
+        # its archive refused) before the delegation retarget was recorded.
+        # The entry is gone, so the fold below can never run; finish the
+        # delegation part here from the receipt row instead of stranding
+        # live allow lists naming a dead id forever. Idempotent: rows that
+        # already recorded the retarget (or never had one to record) no-op.
+        row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
+        head = str((row or {}).get("head") or head_id or "")
+        if row is not None and head and row.get("done") is not True \
+                and not row.get("delegation_retargeted"):
+            moved_ref = []
+            _config_write(box, lambda c: bool(moved_ref.extend(
+                _retarget_delegation(c, {agent_id: head}, record=True))) or True)
+            if moved_ref:
+                row["delegation_retargeted"] = moved_ref
+            row["done"] = True
+            flush_receipt(box, receipt)
         return "ok", "already gone"
     row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
     if row is None:
@@ -4850,6 +4867,21 @@ def _fold_one(box, receipt, agent_id, head_id):
         # failed — the agent's entry comes back, its bindings come back.
         _restore_fold(box, row, agent_id, moved_b, moved_j)
         return "failed", "%s %s (restored)" % (agent_id, detail)
+    # Z11-D1R: the agent is deleted and proved gone. Retarget NOW, before the
+    # F1/G4/R1 steps below: those steps can refuse (archive precondition,
+    # stamp write) after the delete, and a Refused return must not strand
+    # live allow lists naming a dead id with no resume or rollback path.
+    # The write is recorded on this row, so --rollback restores the exact
+    # before lists whether or not the archive later lands; a rerun that
+    # finds the entry gone still completes the remaining fold steps via
+    # the already-gone sweep, and the catch-up archives the folder.
+    moved_ref = []
+    _config_write(box, lambda c: bool(moved_ref.extend(
+        _retarget_delegation(c, {agent_id: head_id}, record=True))) or True)
+    if moved_ref:
+        row["delegation_retargeted"] = moved_ref
+    row["done"] = True
+    flush_receipt(box, receipt)
     # F1 (rerun2 item 1): a successful delete leaves a 'retiring' journal row.
     # The gateway refuses to start while that row exists for a configured id;
     # the config entry is already gone, so finish the retirement by clearing
@@ -4863,7 +4895,12 @@ def _fold_one(box, receipt, agent_id, head_id):
     try:
         _arc = _archive_agent_folder(box, agent_id, head_id=head_id, receipt=receipt)
     except Refused as exc:
-        row["done"] = False
+        # Z11-D1R: the fold is done (delete proved, delegation retargeted +
+        # recorded above); only the folder move refused. Keep done=True so
+        # --rollback can restore, and leave the shaped folder for the
+        # _pending_retired_folders catch-up on the next apply. Never flip
+        # done back: a done=False row whose entry is gone is unreachable by
+        # resume ("already gone") and by _restore_fold, stranding the ids.
         row["archive_refused"] = str(exc)
         flush_receipt(box, receipt)
         return "failed", "%s archive refused: %s" % (agent_id, exc)
@@ -4878,19 +4915,6 @@ def _fold_one(box, receipt, agent_id, head_id):
             row["archived_carried"] = _arc["carried"]
         print("%s archived retired folder %s -> %s (%d carried)"
               % (P, _arc["from"], _arc["to"], len(_arc.get("carried") or ())))
-    # Z11-D1: the agent is deleted and proved gone (_bindings_prove passed;
-    # the F1/G4/R1 steps above are the same atomic fold step). Only NOW may
-    # a delegation list drop this id for its approved successor — together
-    # with row["done"]=True, so --rollback can always put the original ids
-    # back. A Refused archive above returned before this write, and its
-    # row["done"]=False leaves the live ids untouched.
-    moved_ref = []
-    _config_write(box, lambda c: bool(moved_ref.extend(
-        _retarget_delegation(c, {agent_id: head_id}, record=True))) or True)
-    if moved_ref:
-        row["delegation_retargeted"] = moved_ref
-    row["done"] = True
-    flush_receipt(box, receipt)
     return "ok", ""
 
 
@@ -5561,6 +5585,14 @@ def do_retire(box, only=None):
             receipt["retired"].append(row)
         entry = _entry(box.cfg(), agent_id)
         if not isinstance(entry, dict):
+            # Z11-D1R: gone but not done (archive refused / killed between
+            # delete and retarget): route through _fold_one so its
+            # already-gone sweep completes the delegation retarget.
+            head_id = str(row.get("head") or _head_for(
+                agent_id[5:] if agent_id.startswith("dept-") else agent_id) or "")
+            if head_id:
+                row["head"] = head_id
+                _fold_one(box, receipt, agent_id, head_id)
             continue
         row["entry"] = json.loads(json.dumps(entry))
         row["old_model"] = entry.get("model")
