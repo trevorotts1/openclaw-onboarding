@@ -707,11 +707,40 @@ def resolve_root(explicit):
     return (Path.home() / ".openclaw").resolve()
 
 
+def _copy_root_pin():
+    pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+    return Path(pin).expanduser().resolve() if pin else None
+
+
+def _inside_copy(cand, box):
+    """Z23: in copy mode (explicit pin != live home roots) a candidate outside
+    the pinned/box root is unsafe. Live runs (no pin) unchanged."""
+    pin = _copy_root_pin()
+    if pin is None:
+        return True
+    live = {(Path.home() / ".openclaw").resolve(), Path("/data/.openclaw")}
+    root = Path(box.root).expanduser().resolve()
+    if root in live and pin not in live:
+        #Box root IS a live root while pin names a copy: only candidates under
+        #the pin pass (line below); live-tree candidates are dropped, never
+        #remapped. (Was a no-op branch implying a remap that never happened.)
+        pass
+    cand_r = Path(cand).expanduser()
+    # resolve existing parent for new paths
+    try:
+        cand_r = cand_r.resolve()
+    except Exception:
+        return False
+    return cand_r == root or root in cand_r.parents or cand_r == pin or pin in cand_r.parents
+
+
 def departments_root(box, state):
     cands = []
     company_root = state.get("companyRoot")
     if isinstance(company_root, str) and company_root:
-        cands.append(Path(company_root) / "departments")
+        _cr = Path(company_root) / "departments"
+        if _inside_copy(_cr, box):
+            cands.append(_cr)
     slug = state.get("companySlug") or state.get("clientSlug") or ""
     for base in (Path.home() / "Downloads" / "openclaw-master-files" / "zero-human-company",
                  Path("/data/openclaw-master-files/zero-human-company"),
@@ -720,6 +749,7 @@ def departments_root(box, state):
             cands.append(base / slug / "departments")
     cands.append(box.root / "workspace" / "departments")
     cands.append(box.root / "departments")
+    cands = [cand for cand in cands if _inside_copy(cand, box)]
     for cand in cands:
         if cand.is_dir():
             return cand

@@ -268,6 +268,13 @@ fi
 SELF_SYNC_ARGS=("$@")
 self_sync_guard
 
+# Z23 copy-run confinement: an alternate root must pass guard BEFORE platform
+# bootstrap (first writes / child processes). Live runs (no pin) inert.
+if ! oc_copy_run_guard "update-skills.sh" "pre-bootstrap"; then
+  echo "update-skills.sh: REFUSED [copy-run] unsafe alternate root (see above). Nothing was changed." >&2
+  exit 78
+fi
+
 # DEFECT 3 (v13.1.3) — PLATFORM unbound-variable guard.
 # A stale/dirty checkout of this script (pre-fix) referenced a bare $PLATFORM in
 # the stale-artifact detection block (~line 1431 of that version) that was never
@@ -298,6 +305,16 @@ if [ "$_oc_bstrap_rc" -ne 0 ] || [ -z "$_PLATFORM_BOOTSTRAP" ]; then
 fi
 source "$_PLATFORM_BOOTSTRAP" || exit 1
 [ -z "$_PLATFORM_BOOTSTRAP_TEMP" ] || rm -f "$_PLATFORM_BOOTSTRAP_TEMP"
+
+# Z23 D2: in copy mode, children get the bounded env and the root is
+# revalidated before writes begin (primitives were dead code otherwise).
+if _oc_copy_mode; then
+  eval "$(oc_copy_run_env)"
+  oc_copy_run_revalidate "update-skills.sh" "pre-write" || {
+    echo "update-skills.sh: REFUSED [copy-run] alternate root changed since guard. Nothing was changed." >&2
+    exit 78
+  }
+fi
 
 set -euo pipefail
 
@@ -1109,6 +1126,11 @@ _oc_under_roll() {
 }
 
 send_telegram_progress() {
+  # Z23 D2: a copy run never messages the live operator/client.
+  if _oc_copy_mode; then
+    TELEGRAM_LAST_RESULT="skipped-copy-run"
+    return 0
+  fi
   local message="$1"
   local OCJSON="$HOME/.openclaw/openclaw.json"
   [ -d "/data/.openclaw" ] && OCJSON="/data/.openclaw/openclaw.json"
@@ -2729,6 +2751,7 @@ get_current_version() {
 # load-bearing, and are never touched.
 # ----------------------------------------------------------
 reap_dead_skill_manifest() {
+  if _oc_copy_mode; then return 0; fi
   local _rdsm_count=0
   local _rdsm_path
 
@@ -8093,6 +8116,7 @@ detect_legacy_sunday_crontab() {
 # owner notification. The OpenClaw cron (America/New_York) remains the
 # sole Sunday update mechanism.
 retire_legacy_sunday_crontab() {
+  if _oc_copy_mode; then return 0; fi
   if ! command -v crontab >/dev/null 2>&1; then
     return 0
   fi
@@ -11170,10 +11194,14 @@ EOF
   # D04: on Contabo $HOME is the throwaway container layer; the backups live on the volume.
   if _SKILLS_BACKUP_ROOT="$(oc_persist_root 2>/dev/null)"; then
     _SKILLS_BACKUP_ROOT="$_SKILLS_BACKUP_ROOT/backups"
+  elif _oc_copy_mode; then
+    _SKILLS_BACKUP_ROOT="$(oc_copy_run_given)/backups"
   else
     _SKILLS_BACKUP_ROOT="$HOME/Downloads/openclaw-backups"
   fi
-  if [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
+  _sb_skip=0
+  if oc_copy_run_deny "$_SKILLS_BACKUP_ROOT" _oc_cat; then _sb_skip=1; fi
+  if [ "$_sb_skip" = 0 ] && [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
     ROLLBACK_DIR="$_SKILLS_BACKUP_ROOT/skills-rollback-$(date +%Y%m%d-%H%M%S)"
     _RB_GITDIR=""; [ -d "$EXTRACTED_DIR/.git" ] && _RB_GITDIR="$EXTRACTED_DIR/.git"
     _rb_rc=0
@@ -14807,7 +14835,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   # R6: the same legacy master-files dir also holds a CHANGELOG.md copy that no
   # roll ever refreshed (boxes froze at v11.18.3). Refresh it WHEN the dir
   # exists (never create the dir); the bundle is still on disk at this point.
-  if [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
+  if ! _oc_copy_mode && [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
     cp -p "$ONBOARDING_DIR/CHANGELOG.md" "$HOME/Downloads/openclaw-master-files/CHANGELOG.md" 2>/dev/null \
       && echo "  ✓ CHANGELOG.md refreshed in openclaw-master-files" || true
   fi
@@ -14884,6 +14912,10 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   # those two stale files from already-wired boxes.
   _OC_HOOKS_DEST="$HOME/.openclaw/hooks"
   [ -d "/data/.openclaw" ] && _OC_HOOKS_DEST="/data/.openclaw/hooks"
+  _oc_hooks_skip=0
+  if _oc_copy_mode; then _OC_HOOKS_DEST="$(oc_copy_run_given)/hooks"; fi
+  if oc_copy_run_deny "$_OC_HOOKS_DEST" _oc_cat; then _oc_hooks_skip=1; fi
+  if [ "$_oc_hooks_skip" = 0 ]; then
   mkdir -p "$_OC_HOOKS_DEST" 2>/dev/null || true
   if [ -d "$EXTRACTED_DIR/hooks" ]; then
     # Bug F: the old top-level `hooks/*.sh` glob was non-recursive (silently
@@ -14898,6 +14930,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
     else
       echo "  ✗ hooks/ library copy FAILED (source: $EXTRACTED_DIR/hooks, dest: $_OC_HOOKS_DEST) — advisory, does not fail the roll"
     fi
+  fi
   fi
 
   # cc-compat.json: the Command Center release this onboarding pins. Skill 32's
@@ -15426,7 +15459,19 @@ PYEOF
   # used automatically when the shared lib IS found.
   command -v oc_cron_tombstoned >/dev/null 2>&1 || oc_cron_tombstoned() { return 1; }
 
-  if command -v openclaw >/dev/null 2>&1 && oc_cron_tombstoned "weekly-onboarding-update"; then
+  # Z23 D2: a copy run never registers/refreshes the LIVE weekly updater job.
+  if _oc_copy_mode; then
+    if ! oc_copy_run_revalidate "update-skills.sh" "register-weekly-cron"; then
+      echo "  [copy-run] REFUSED register-weekly-cron: alternate root unsafe; live scheduler untouched"
+    else
+      _cr_cat=""
+      if oc_copy_run_deny "$HOME/.openclaw/cron" _cr_cat; then
+        echo "  [copy-run] REFUSED register-weekly-cron: live destination denied ($_cr_cat); live scheduler untouched"
+      else
+        echo "  [copy-run] SKIP register-weekly-cron: copy runs never write the live scheduler"
+      fi
+    fi
+  elif command -v openclaw >/dev/null 2>&1 && oc_cron_tombstoned "weekly-onboarding-update"; then
     echo "  weekly-onboarding-update is TOMBSTONED (deliberately removed) — NOT re-registering. Un-tombstone: bash scripts/tombstone-cron.sh --remove weekly-onboarding-update"
   elif command -v openclaw >/dev/null 2>&1; then
     #=== BEGIN WEEKLY-CRON-FULL-REGISTRATION-V1 ===
@@ -18222,7 +18267,7 @@ PY
       echo "  ============================================================"
     } >&2
     rm -f "$SKILLS_DIR/.onboarding-version" 2>/dev/null || true
-    if [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
+    if ! _oc_copy_mode && [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
       rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" 2>/dev/null || true
     fi
   fi
