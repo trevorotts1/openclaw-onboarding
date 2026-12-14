@@ -65,6 +65,25 @@ SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 SCRIPTS_DIR="$SKILL_DIR/scripts"
 PIN_FILE="$SCRIPTS_DIR/SF-PROVER-PIN.sha256"
 PY="${PYTHON:-python3}"
+# B17: prepend the shared pydeps folder (<root>/pydeps/py<X.Y>/, PEP 668) to
+# PYTHONPATH so this entry and every child python can import jsonschema,
+# Pillow and pytest on a fresh Mac without a hand-exported PYTHONPATH.
+_oc_pydeps_root="${OPENCLAW_ROOT:-}"
+[ -n "$_oc_pydeps_root" ] || { [ -d /data/.openclaw ] && _oc_pydeps_root=/data/.openclaw; }
+[ -n "$_oc_pydeps_root" ] || _oc_pydeps_root="$HOME/.openclaw"
+_oc_pydeps_tag="$("$PY" -c 'import sys; print("py%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+_pydeps_dir=""
+[ -n "$_oc_pydeps_tag" ] && _pydeps_dir="$_oc_pydeps_root/pydeps/$_oc_pydeps_tag"
+if [ -n "${OC_PYDEPS_DIR:-}" ] && [ -d "${OC_PYDEPS_DIR}" ]; then
+  _pydeps_dir="$OC_PYDEPS_DIR"
+fi
+if [ -n "$_pydeps_dir" ] && [ -d "$_pydeps_dir" ]; then
+  case ":${PYTHONPATH:-}:" in
+    *":$_pydeps_dir:"*) ;;
+    *) export PYTHONPATH="$_pydeps_dir${PYTHONPATH:+:$PYTHONPATH}" ;;
+  esac
+fi
+unset _oc_pydeps_root _oc_pydeps_tag _pydeps_dir
 # Current contract: skill-version.txt is "vMAJOR.MINOR.PATCH" (see scripts/qc-assert-skill-version-newline.sh)
 # and this skill is on major 2 (SKILL.md frontmatter version: v2.x). Bump only on a breaking 3.0.0 release.
 EXPECTED_MAJOR="2"
