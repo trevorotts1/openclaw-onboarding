@@ -608,6 +608,31 @@ DEPT_DOMAIN_TAGS = {
 # returns {} so every lookup falls back to [] — never a crash, never a write.
 _DEPT_HOME_INDEX = None
 
+# Z16 (2026-12-13): the same bytes also ship EMBEDDED under a presentation
+# package, where "one folder up from scripts/" is <resources>/ — a directory
+# that package has never carried the map in. The selector then lost every
+# department lookup (index 0 entries) while the canonical copy answered 103,
+# so the department and the dashboard picked different coaching pools from the
+# same selector. The map ships beside the selector in every embed, so the walk
+# is: the historical parent, then each ancestor up to three (the package keeps
+# it at resources/department-groups.json). First hit wins, so the canonical
+# install resolves exactly as before; a missing map still returns {}.
+_DEPT_GROUPS_DIRS_UP = (2, 1, 3)
+
+
+def _dept_groups_path() -> Path:
+    """The nearest department-groups.json above this file (see _DEPT_GROUPS_DIRS_UP).
+
+    Returns the historical parent path when none exists, so the caller's
+    is_file() test stays the single "is there a map" answer.
+    """
+    here = Path(__file__).resolve()
+    for up in _DEPT_GROUPS_DIRS_UP:
+        candidate = here.parents[up - 1] / "department-groups.json"
+        if candidate.is_file():
+            return candidate
+    return here.parent.parent / "department-groups.json"
+
 
 def _dept_home_index() -> dict:
     """identity -> home department id, from department-groups.json.
@@ -622,7 +647,7 @@ def _dept_home_index() -> dict:
         return _DEPT_HOME_INDEX
     index: dict = {}
     try:
-        groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
+        groups_path = _dept_groups_path()
         data = json.loads(groups_path.read_text(encoding="utf-8"))
         for dept_id, group in (data.get("departments") or {}).items():
             if not isinstance(group, dict):
@@ -643,13 +668,17 @@ def _dept_physical_home() -> dict:
     department (General Task: owned by `general`, folder under `operations-delivery`).
 
     Read from department_groups.PHYSICAL_HOME when that loader is importable beside this
-    file, so there is ONE definition; an absent loader returns {} (the answer is then
-    exactly the specialties' own union, which is what a partial install can know)."""
+    file (the loader value wins when present). The packaged embed has no loader beside
+    it, so it carries an inline fallback of the same one-entry value
+    {'general-task': 'operations-delivery'} — PHYSICAL_HOME appears twice in the file
+    (definition site + inline fallback) and the text says so."""
     try:
         import department_groups  # type: ignore  # local module, same folder
         return dict(getattr(department_groups, "PHYSICAL_HOME", {}) or {})
     except Exception:
-        return {}
+        # ponytail: package embed has no department_groups.py; inline fallback keeps
+        # union parity. Upgrade: ship loader beside embed selector in vendoring pass.
+        return {"general-task": "operations-delivery"}
 
 def _dept_union_from_groups(department: str) -> list:
     """WS13 (Dec 8): the ordered UNION of everything a department SERVES, generated from
@@ -668,7 +697,7 @@ def _dept_union_from_groups(department: str) -> list:
     if not department:
         return []
     try:
-        groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
+        groups_path = _dept_groups_path()
         data = json.loads(groups_path.read_text(encoding="utf-8"))
         groups = data.get("departments") or {}
     except Exception:
@@ -904,6 +933,15 @@ PERSPECTIVE_BONUS_PER_TAG = 0.025 # per overlapping lens, summed then capped
 # pool either way.
 SHORTLIST_FAVOR_BONUS = 0.02
 HOME_DEPT_FAVOR_BONUS = 0.03  # D-05: favor-only nudge for the team's own domains
+# Z27: a specialty (custom-tag) match names the TOPIC; on a craft task the CRAFT
+# decides who does the work. Without this factor a finance persona whose
+# 'cash-flow' tag matched an SEO blog request out-scored every copywriter (C07),
+# and a launch-marketing persona beat the film editor on a montage request (C16)
+# — the topic bonus (cap 0.40) swamped the craft-domain bonus (cap 0.18) for a
+# persona whose domains are disjoint from the task's craft. 0.25 leaves an
+# off-craft topic match at most 0.10, below a full craft match (0.18). Still
+# additive-only and never-to-zero: the persona stays in the pool and still scores.
+CRAFT_OFFDOMAIN_SPECIALTY_FACTOR = 0.25
 
 # Maps each perspectiveTags vocab entry → task-text trigger phrases. Only the lens
 # a task EXPLICITLY invokes earns a bonus; no match → 0.0 for everyone.
@@ -2797,6 +2835,14 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
     # persona can win a craft task on a near-tie. Nudge personas whose domains
     # overlap the team's home-department tags up by a small, CAPPED amount.
     # It FAVORS, it never limits: no persona is removed, filtered or zero-scored.
+    #
+    # Z27: GRADED by the share of the team's own domains the persona carries
+    # (cap * |overlap| / |home tags|), the same shape as craft_domain_bonus().
+    # A FLAT bonus treated one accidental tag overlap the same as a persona that
+    # lives in the team's whole domain set, so on "Plan the logistics for the
+    # live workshop event" a marketing persona (strategy-innovation only) tied
+    # the operations personas it should have lost to (C60). The cap is
+    # unchanged, so this re-ranks ties and never inflates scores.
     _home_tags = {_norm_tag(t) for t in _dept_tags(department)}
     _pc_home = paths.get("persona_categories")
     if _home_tags and _pc_home and Path(_pc_home).exists():
@@ -2807,10 +2853,13 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
         for s in scored:
             _info = _home_meta.get(s["persona_id"], {}) or {}
             _ptags = {_norm_tag(t) for t in (_info.get("domain") or [])}
-            if _ptags & _home_tags:
-                s["home_dept_favor_bonus"] = HOME_DEPT_FAVOR_BONUS
-                s["base_score"] = round(s["base_score"] + HOME_DEPT_FAVOR_BONUS, 4)
-                s["score"] = round(s["score"] + HOME_DEPT_FAVOR_BONUS, 4)
+            _overlap = _ptags & _home_tags
+            if _overlap:
+                _favor = round(HOME_DEPT_FAVOR_BONUS * len(_overlap) / len(_home_tags), 4)
+                if _favor > 0.0:
+                    s["home_dept_favor_bonus"] = _favor
+                    s["base_score"] = round(s["base_score"] + _favor, 4)
+                    s["score"] = round(s["score"] + _favor, 4)
 
     # ── Specialty (custom-tag) specialist bonus — DEPARTMENT-AGNOSTIC, additive-only ──
     # Reward the persona whose DISTINCTIVE custom[] specialty tags the task explicitly
@@ -2819,6 +2868,13 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
     # true specialist beats a generic on-brand persona REGARDLESS of department. A task
     # that names no custom tag yields an empty hit set -> +0.0 for everyone (inert on
     # ordinary tasks). Never reduces, eliminates, or zero-scores any persona.
+    #
+    # Z27: on a CRAFT task (CRAFT_PRIMARY_DOMAINS has this category) a specialty
+    # match on a persona whose OWN domains are disjoint from that craft is a TOPIC
+    # signal, not a craft claim — it is scaled by CRAFT_OFFDOMAIN_SPECIALTY_FACTOR
+    # and the reason is recorded, so the craft specialist wins the craft task while
+    # the off-craft expert still scores, stays in the pool and is still reported.
+    # Craft tasks only: on a strategy/sales/finance task the factor never applies.
     pc_file_sp = paths.get("persona_categories")
     personas_meta_sp: dict = {}
     if pc_file_sp and Path(pc_file_sp).exists():
@@ -2834,10 +2890,16 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
             if hits:
                 sbonus = specialty_domain_bonus(len(hits), s["layers"]["task_fit"])
                 if sbonus > 0.0:
-                    s["specialty_tag_bonus"] = round(sbonus, 4)
-                    s["specialty_tags_matched"] = sorted(hits)
-                    s["base_score"] = round(s["base_score"] + sbonus, 4)
-                    s["score"] = round(s["score"] + sbonus, 4)
+                    _pdom = {_norm_tag(t) for t in (pinfo.get("domain") or [])}
+                    _off = bool(craft_primary) and not (_pdom & craft_primary)
+                    if _off:
+                        sbonus = round(sbonus * CRAFT_OFFDOMAIN_SPECIALTY_FACTOR, 4)
+                        s["specialty_craft_offdomain"] = True
+                    if sbonus > 0.0:
+                        s["specialty_tag_bonus"] = round(sbonus, 4)
+                        s["specialty_tags_matched"] = sorted(hits)
+                        s["base_score"] = round(s["base_score"] + sbonus, 4)
+                        s["score"] = round(s["score"] + sbonus, 4)
 
     # ── SOP persona-hint bonus (F3.4 / F4.2) — additive-only, never-to-zero ────
     # Reward a persona the governing SOP explicitly hinted (sops.persona_hints).
@@ -2974,6 +3036,36 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
             "variety_factor": top.get("variety_factor", 1.0),
         },
         "breakdown": {"top_3": scored[:3]},
+    }
+    # Z27 B3: the compact selection reason + the visible fallback. Every bonus that
+    # moved this pick is named with its value, so a reader can see WHY the persona
+    # won without re-deriving the ranking. `fallback` appears only when a real
+    # signal was absent (off-craft topic match downgraded, or no meaning ranking),
+    # never as a silent substitution — the chosen persona is always the scored one.
+    _reasons = []
+    for _k, _label in (("craft_domain_bonus", "craft-domain match"),
+                       ("specialty_tag_bonus", "named specialty"),
+                       ("home_dept_favor_bonus", "team-domain overlap"),
+                       ("shortlist_favor_bonus", "department shortlist"),
+                       ("sop_hint_bonus", "SOP persona hint"),
+                       ("perspective_bonus", "audience perspective"),
+                       ("appendix_completeness_bonus", "complete playbook appendix")):
+        _v = top.get(_k)
+        if _v:
+            _reasons.append("%s (+%.3f)" % (_label, _v))
+    result["selection_reason"] = ("picked on " + ", ".join(_reasons)) if _reasons else (
+        "picked on task fit and company fit — no craft, specialty, shortlist or SOP signal")
+    if top.get("specialty_craft_offdomain"):
+        result["selection_reason"] += (
+            "; named-specialty match was off this task's craft and was down-weighted")
+    # `fallback_state`, never `fallback` — that key is the F3.2 degradation signal
+    # _selection_is_degraded() reads, and reporting a healthy pick as degraded would
+    # turn every --strict consumer non-zero.
+    result["fallback_state"] = {
+        "meaning_ranking": not have_semantic_rank,
+        "off_craft_specialty": bool(top.get("specialty_craft_offdomain")),
+        "pool": funnel.get("pool", len(all_personas)),
+        "candidates": len(personas),
     }
     # P-05: the tie is reported on the selection itself (not only in the warning),
     # so a caller can treat an honest tie differently from a confident pick even

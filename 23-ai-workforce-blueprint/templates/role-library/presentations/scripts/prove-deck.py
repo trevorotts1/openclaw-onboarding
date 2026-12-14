@@ -123,6 +123,66 @@ def _load_client_reports(run_dir: Path) -> list:
     return obj if isinstance(obj, list) else []
 
 
+def _persona_decision_state(run_dir: Path) -> Dict[str, Any]:
+    """Z17 — compare every recorded persona decision to the bundle in force.
+
+    Reads state.json's phases[].persona_bundle + .persona_decision (written by
+    the engine's per-phase persona resolution). Returns
+    {contradictions: [...], degraded: [...], recorded: <count>, unrecorded: <count>}.
+
+    Contradictions (digest or input revision changed after the phase recorded
+    it) FAIL the proof in the caller — the artifact was written under a
+    different voice than the run now claims, so the certificate would be
+    false. An ABSENT record is not a contradiction (legacy runs predate it);
+    it is counted as unrecorded and named in the certificate, never read as
+    approval.
+    """
+    out: Dict[str, Any] = {"contradictions": [], "degraded": [],
+                           "recorded": 0, "unrecorded": 0}
+    state_path = run_dir / "state.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return out
+    if not isinstance(state, dict):
+        return out
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from presentation_job import persona_decision as _pd  # type: ignore
+    except Exception:  # noqa: BLE001 — an unimportable module reports unrecorded
+        return out
+    for ps in state.get("phases", []) or []:
+        if not isinstance(ps, dict):
+            continue
+        decision = ps.get("persona_decision")
+        bundle = ps.get("persona_bundle")
+        if not isinstance(decision, dict):
+            out["unrecorded"] += 1
+            continue
+        out["recorded"] += 1
+        # The revision half must be recomputed from the CURRENT sealed intake —
+        # comparing two fields copied from the same old bundle proves only that
+        # the copy is self-consistent, not that the audience did not move.
+        live_revision = ""
+        try:
+            from presentation_job import persona_context as _pc  # type: ignore
+            live_revision = str(
+                _pc.build_persona_context(run_dir, str(ps.get("id") or ""))
+                .get("context_hash") or "")
+        except Exception:  # noqa: BLE001 — unrebuilt context stays undetermined
+            live_revision = ""
+        for problem in _pd.compare(decision,
+                                   bundle if isinstance(bundle, dict) else {},
+                                   live_revision=live_revision):
+            out["contradictions"].append(f"{ps.get('id')}: {problem}")
+        if _pd.is_degraded(decision):
+            out["degraded"].append(
+                f"{ps.get('id')}: persona decision "
+                f"{decision.get('decision_id') or 'unrecorded'} is DEGRADED "
+                f"(source={decision.get('source') or 'unrecorded'}, "
+                f"voice={decision.get('voice') or 'none'})")
+    return out
+
 def _delivery_phase_id(declared_steps: List[dict]) -> Optional[str]:
     """Return the id of the delivery phase being proven — the LAST declared step
     (highest order; the manifest's order-9 P9-DELIVER). Its attestation and
@@ -555,6 +615,7 @@ def write_certificate(
     deck_slug: str,
     declared_at: str,
     step_results: List[StepResult],
+    persona_decisions: Optional[Dict[str, Any]] = None,
 ) -> Path:
     """Write PROCESS-CERTIFICATE.json + .md under delivery/<DECK_SLUG>-FINAL/.
 
@@ -583,6 +644,17 @@ def write_certificate(
         "all_steps_pass": all(s.ok for s in step_results),
         "steps": [s.to_dict() for s in step_results],
     }
+    # Z17 — the executed voice, inside the sha-covered body: which decision
+    # governed the words, and every phase whose decision is degraded or
+    # unrecorded. A certificate that cannot name the voice is not proof the
+    # approved voice reached the deliverable.
+    if isinstance(persona_decisions, dict):
+        body["persona_decisions"] = {
+            "schema": "persona-decision-v1",
+            "recorded_phases": persona_decisions.get("recorded", 0),
+            "unrecorded_phases": persona_decisions.get("unrecorded", 0),
+            "degraded": list(persona_decisions.get("degraded") or []),
+        }
     sha = _cert_sha(body)
     body["certificate_sha"] = sha  # Add AFTER computing sha.
 
@@ -1170,6 +1242,23 @@ def main() -> int:
     )
     failures = [sr for sr in step_results if not sr.ok]
 
+    # Z17 — the approved voice must still be the voice the artifact was
+    # written under. A recorded decision whose digest or input revision no
+    # longer matches the bundle in force is a CONTRADICTION: the proof fails
+    # (this certificate would attest to words produced under a different
+    # voice than the run claims). Degraded decisions and unrecorded (legacy)
+    # phases are surfaced, never silently passed off as approval.
+    decision_state = _persona_decision_state(run_dir)
+    if decision_state["contradictions"]:
+        print(
+            f"AF-PERSONA-DECISION: {len(decision_state['contradictions'])} "
+            "recorded persona decision(s) no longer match the bundle in force.",
+            file=sys.stderr,
+        )
+        for problem in decision_state["contradictions"]:
+            print(f"  {problem}", file=sys.stderr)
+        return 9
+
     if failures:
         print(
             f"AF-PROCESS-INTEGRITY: {len(failures)} of {len(step_results)} declared "
@@ -1185,7 +1274,8 @@ def main() -> int:
     # All steps pass — write certificate.
     in_flight = sum(1 for s in step_results if s.disposition == "in-flight")
     attested_or_skipped = len(step_results) - in_flight
-    cert_path = write_certificate(run_dir, deck_slug, declared_at, step_results)
+    cert_path = write_certificate(run_dir, deck_slug, declared_at, step_results,
+                                  persona_decisions=decision_state)
     cert_data = json.loads(cert_path.read_text(encoding="utf-8"))
     sha = cert_data.get("certificate_sha", "?")
 

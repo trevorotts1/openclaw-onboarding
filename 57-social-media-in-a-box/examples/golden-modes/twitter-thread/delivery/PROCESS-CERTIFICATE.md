@@ -12,6 +12,6 @@
 - **Creative (frame proven, picture free):** mode=None theme_source=None persona=config em_dash=ban-all series_len=7 arc=tv-season
 - **Models used:** google/gemini-2.0-flash-001, meta-llama/llama-3.1-70b-instruct
 - **Labeled deliverables dest root:** `~/Downloads/Social-Media-in-a-Box/northwind-bakehouse/2026-W28`
-- **Certificate SHA:** `8e357fdfce042f42a3b338fe0db1d369504008129064518c47dc6f39daa0f8a8`
+- **Certificate SHA:** `2ef9eb8e9cda652a0c9658d902ba7dc78af34ac7d7e0efee6166a5a2ec792ce8`
 
 Issued by `build_manifest.py`. The publisher (P7) refuses to run without this certificate. Client runtime uses the client's OWN provider chain. `done` is claimed only from this certificate plus a live GHL post-listing verify.

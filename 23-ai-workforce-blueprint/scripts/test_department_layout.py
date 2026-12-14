@@ -125,6 +125,40 @@ class TestDepartmentLayout(unittest.TestCase):
         self.assertEqual(pathlib.Path(rows[0]["real_path"]),
                          (self.root / "marketing").resolve())
 
+    def _general_tree(self, kind):
+        _write(self.root / "operations-delivery" / "general-task" / "task.md")
+        _write(self.root / "operations-delivery" / ".department-container", "")
+        _write(self.root / "general" / ".department-container", "")
+        if kind == "canonical":
+            (self.root / "general" / "general-task").symlink_to(
+                "../operations-delivery/general-task")
+        elif kind == "occupied":
+            _write(self.root / "general" / "general-task" / "note.md", "client\n")
+        elif kind == "foreign":
+            (self.root / "general" / "general-task").symlink_to("../my-own-stuff")
+            _write(self.root / "my-own-stuff" / "note.md", "client\n")
+        elif kind == "alias":
+            (self.root / "general" / "general-task").symlink_to(
+                "../operations-delivery/general-task")
+            (self.root / "ana-notes").symlink_to("operations-delivery/general-task")
+
+    def test_general_states_keep_physical_home(self):
+        # Z30 D1 closure: canonical/occupied/foreign/alias must not drop or
+        # misattribute the General Task row regardless of walk order.
+        for kind in ("canonical", "occupied", "foreign", "alias"):
+            with self.subTest(kind=kind):
+                import shutil
+                shutil.rmtree(self.root)
+                self.root.mkdir()
+                self._general_tree(kind)
+                rows = self._rows()
+                expected_general = ("operations-delivery", "general-task",
+                                    (self.root / "operations-delivery" / "general-task").resolve())
+                self.assertIn(expected_general, rows, rows)
+                if kind == "alias":
+                    self.assertIn(("custom", "ana-notes",
+                                   (self.root / "operations-delivery" / "general-task").resolve()), rows)
+
     def test_cli_missing_directory_fails(self):
         script = str(HERE / "department_layout.py")
         missing = subprocess.run([sys.executable, script, "--list",

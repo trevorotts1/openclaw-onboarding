@@ -1000,11 +1000,22 @@ def resolve_cc_paths(
         Path.home() / "blackceo-command-center",
     ]
     cc_dir: Optional[Path] = None
-    for cand in ([Path(state["dir"])] if state.get("dir") else []) + \
-                ([Path(cc_dir_hint)] if cc_dir_hint else []) + legacy:
-        if cand.is_dir():
-            cc_dir = cand
-            break
+    # Z22 D5: a state file naming a gone checkout (or state=absent) is authoritative;
+    # never silently fall back to a legacy copy.
+    _state_names_gone = (state.get("state") == "absent" and not str(state.get("dir") or ""))
+    _stated_dir = str(state.get("dir") or "").strip()
+    if _stated_dir and not Path(_stated_dir).is_dir():
+        _state_names_gone = True
+    if not _state_names_gone:
+        for cand in ([Path(state["dir"])] if state.get("dir") else []) + \
+                    ([Path(cc_dir_hint)] if cc_dir_hint and not state else []) + legacy:
+            if cand.is_dir():
+                cc_dir = cand
+                break
+    elif cc_dir_hint and not state:
+        # legacy path taken only when no state file names anything (see above guard)
+        if Path(cc_dir_hint).is_dir():
+            cc_dir = Path(cc_dir_hint)
 
     db_candidates: list[Path] = []
     explicit = str(db_path_override or "").strip()
@@ -1129,6 +1140,7 @@ def _read_cc_sop_row_counts(
     openclaw_json: Optional[dict] = None,
     active_model: Optional[str] = None,
     openclaw_root: Optional[Path] = None,
+    active_dims: Optional[int] = None,
 ) -> Optional[dict]:
     """P4-03 reconciliation — read REAL row counts from the CC SOP database.
 
@@ -1184,12 +1196,27 @@ def _read_cc_sop_row_counts(
                 if active_model
                 else sop_embeddings_count
             )
+            # Z28 B1: a row on the active MODEL but a different WIDTH is still
+            # incompatible — rankSOPsBySemantic filters on model AND dims, so
+            # such a row is invisible to semantic routing. Count it separately
+            # from absent (no row) and stale (wrong content/model).
+            active_model_dim_mismatch = 0
+            has_dims = cur.execute(
+                "SELECT name FROM pragma_table_info('sop_embeddings') WHERE name='embedding_dims'"
+            ).fetchone()
+            if active_model and has_dims and active_dims:
+                active_model_dim_mismatch = _count(
+                    "sop_embeddings",
+                    "embedding_model = ? AND embedding_dims IS NOT NULL AND embedding_dims != ?",
+                    (active_model, int(active_dims)),
+                )
             con.close()
             return {
                 "db_file": str(db_file),
                 "sops_total": sops_total,
                 "sop_embeddings_count": sop_embeddings_count,
                 "active_model_count": active_model_count,
+                "active_model_dim_mismatch": active_model_dim_mismatch,
                 "live_sops_total": live_sops_total,
                 "live_sops_without_vector": live_sops_without_vector,
             }
@@ -1800,14 +1827,19 @@ def check_cc_sop_index(
     # already-False verdict from the stamp check above, only tightens a
     # None/True verdict the stamp check could not see.
     active_model_hint = None
+    active_dims_hint = None
     if capable_provider == "google":
         active_model_hint = GEMINI_EMBED_MODEL
+        active_dims_hint = GEMINI_EMBED_DIMS
     elif capable_provider == "openai":
         active_model_hint = OPENAI_EMBED_MODEL
+        active_dims_hint = OPENAI_EMBED_DIMS
     elif local:
         active_model_hint = local[1]
+        active_dims_hint = int(local[2] or 0) or None
     counts = _read_cc_sop_row_counts(cc_dir, db_path_override, openclaw_json,
-                                     active_model_hint, openclaw_root)
+                                     active_model_hint, openclaw_root,
+                                     active_dims_hint)
     if stale_state:
         pass  # UNREAD: row counts from a stale database prove nothing (item 1)
     elif counts is not None:
@@ -1847,6 +1879,27 @@ def check_cc_sop_index(
             res["leg_b_detail"] = (
                 f"sops_total={sops_total} sop_embeddings_count={emb_total} "
                 f"active_model_count=0 (db={counts['db_file']})"
+            )
+            _err(msg)
+        elif counts.get("active_model_dim_mismatch", 0) > 0:
+            # Z28 B1: same model name, incompatible width. rankSOPsBySemantic
+            # matches on model AND dims, so these rows are INVISIBLE to semantic
+            # routing while every count above says the index is covered.
+            dim_mismatch = counts["active_model_dim_mismatch"]
+            res["needs_reindex"] = True
+            res["leg_b_stamp_match"] = False
+            res["active_model_dim_mismatch"] = dim_mismatch
+            msg = (
+                f"{LBL} leg-b FAIL (dimension reconciliation): {dim_mismatch} sop_embeddings row(s) "
+                f"carry model '{active_model_hint}' but a width other than {active_dims_hint} — "
+                f"semantic routing filters on model AND dims, so those rows are invisible to search. "
+                f"Re-embed them at {active_dims_hint} dimensions."
+            )
+            res["errors"].append(msg)
+            res["leg_b_detail"] = (
+                f"sops_total={sops_total} sop_embeddings_count={emb_total} "
+                f"active_model_count={active_count} active_model_dim_mismatch={dim_mismatch} "
+                f"(expected dims={active_dims_hint}) (db={counts['db_file']})"
             )
             _err(msg)
         elif res["leg_b_stamp_match"] is None:

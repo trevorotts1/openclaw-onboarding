@@ -3195,6 +3195,53 @@ def _run_sp_claim_gate(run_dir: Path,
 SP_EIGHT_QUESTIONS_SPEC: Optional[Dict[str, Any]] = None
 
 
+def _skill51_helper_candidates(mod_name: str) -> List[Path]:
+    """The ONE helper search (Z15/B3), shared by _import_skill51_module and
+    _run_prove_sp_intake. Order: the same scripts package, then a declared
+    sibling source (51-signature-presentation/scripts) at each ancestor of
+    SCRIPTS_DIR — the supported development layout where both trees are siblings
+    at the repo root — then the bound installation's skills dir.
+
+    Never Path.home()/.openclaw unconditionally: an unbound home directory is
+    another client's installation, which this process has no permission to read.
+    The bound root is $OPENCLAW_ROOT/$OC_ROOT/$OC_CONFIG when pinned, else
+    /data/.openclaw for a real container, else $HOME/.openclaw — the same rule
+    presentation-resolve-scripts.sh and oc_paths.root() use."""
+    cands = [SCRIPTS_DIR / (mod_name + ".py")]
+    cands += [anc / "51-signature-presentation" / "scripts" / (mod_name + ".py")
+              for anc in SCRIPTS_DIR.parents]
+    for _base in _bound_roots():
+        cands.append(_base / "skills" / "51-signature-presentation" / "scripts" / (mod_name + ".py"))
+        cands.append(_base / "workspace" / "skills" / "51-signature-presentation" / "scripts" / (mod_name + ".py"))
+    return cands
+
+
+def _bound_roots() -> List[Path]:
+    """The bound client root(s) this process may read, in one place. Explicit
+    pins first; a real /data/.openclaw is the container/VPS marker; the home
+    root is the native install. A pinned root REPLACES the home root rather
+    than adding to it — a pin is a statement about which installation is ours."""
+    roots: List[Path] = []
+    for _name in ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG"):
+        _v = os.environ.get(_name, "")
+        if not _v:
+            continue
+        _p = Path(os.path.expanduser(_v))
+        # A pin may name the root or the .openclaw dir inside its parent.
+        if (_p / "openclaw.json").is_file() or (_p / "workspace").is_dir():
+            roots.append(_p)
+        elif (_p / ".openclaw" / "openclaw.json").is_file():
+            roots.append(_p / ".openclaw")
+        else:
+            roots.append(_p)
+        break
+    if roots:
+        return roots
+    if Path("/data/.openclaw").is_dir():
+        return [Path("/data/.openclaw")]
+    return [Path.home() / ".openclaw"]
+
+
 def _import_skill51_module(mod_name: str):
     """Lazily import a Skill-51 module (prove_sp_intake / intake_trace_check) by
     file, same candidate-path search _run_prove_sp_intake already uses below.
@@ -3213,13 +3260,7 @@ def _import_skill51_module(mod_name: str):
     fixed-depth candidates never resolved it, silently falling through to
     "module not found" outside a materialized/installed layout."""
     from importlib import util as importlib_util
-    cands = [SCRIPTS_DIR / (mod_name + ".py")]
-    cands += [anc / "51-signature-presentation" / "scripts" / (mod_name + ".py")
-              for anc in SCRIPTS_DIR.parents]
-    cands += [anc / "skills" / "51-signature-presentation" / "scripts" / (mod_name + ".py")
-              for anc in SCRIPTS_DIR.parents]
-    for _base in ("/data/.openclaw/skills", str(Path.home() / ".openclaw" / "skills")):
-        cands.append(Path(_base) / "51-signature-presentation" / "scripts" / (mod_name + ".py"))
+    cands = _skill51_helper_candidates(mod_name)
     for cand in cands:
         if cand.is_file():
             try:
@@ -4186,14 +4227,10 @@ def _run_prove_sp_intake(run_dir: Path) -> Tuple[bool, List[Tuple[str, str]]]:
         return True, [("AF-SP-8Q-MISSING",
                        "working/copy/sp_intake.json was not written")]
 
-    # Try importing prove_sp_intake
+    # Try importing prove_sp_intake from the SAME search the signer uses (Z15/B3
+    # — one helper search, not two that can disagree on which copy runs).
     from importlib import util as importlib_util
-    cands = [
-        SCRIPTS_DIR / "prove_sp_intake.py",
-        SCRIPTS_DIR.parent / "51-signature-presentation" / "scripts" / "prove_sp_intake.py",
-        SCRIPTS_DIR.parent.parent / "51-signature-presentation" / "scripts" / "prove_sp_intake.py",
-        Path.home() / ".openclaw" / "skills" / "51-signature-presentation" / "scripts" / "prove_sp_intake.py",
-    ]
+    cands = _skill51_helper_candidates("prove_sp_intake")
     for cand in cands:
         if cand.is_file():
             try:

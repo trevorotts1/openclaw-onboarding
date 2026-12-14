@@ -8,9 +8,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TMPF="$(mktemp)"; EMB="$(mktemp)"; trap 'rm -f "$TMPF" "$EMB"' EXIT
 # Extract the EMBEDDED python twin from install.sh: PROVIDER_REGEX .. looks_like_real_key (stops before def emit).
 { echo "import os, re, sys"; awk '/^PROVIDER_REGEX = \{/{f=1} /^def emit\(/{f=0} f{print}' "$ROOT/install.sh"; \
-  echo 'print(1 if looks_like_real_key(os.environ["VAL"], "KIE_API_KEY") else 0)'; } > "$EMB"
+  echo 'print(1 if looks_like_real_key(os.environ["VAL"], os.environ.get("VAL_KEY", "KIE_API_KEY")) else 0)'; } > "$EMB"
 [ "$(wc -l < "$EMB")" -gt 20 ] || { echo "FAIL: could not extract the embedded python twin from install.sh"; exit 1; }
-emb() { PYTHONDONTWRITEBYTECODE=1 VAL="$1" python3 "$EMB"; }
+emb() { PYTHONDONTWRITEBYTECODE=1 VAL="$1" VAL_KEY="${2:-KIE_API_KEY}" python3 "$EMB"; }
 # Extract the bash function body verbatim from install.sh (function start to its closing brace).
 awk '/^looks_like_real_key\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$ROOT/install.sh" > "$TMPF"
 [ -s "$TMPF" ] || { echo "FAIL: could not extract looks_like_real_key from install.sh"; exit 1; }
@@ -55,5 +55,24 @@ done
 # Expected: only the synthetic real-shaped key is accepted.
 looks_like_real_key "YOUR_CLIENT_KIE_API_KEY_HERE" KIE_API_KEY && { echo "FAIL: installer placeholder accepted (bash)"; FAIL=1; }
 looks_like_real_key "$REAL" KIE_API_KEY || { echo "FAIL: real-shaped key rejected (bash)"; FAIL=1; }
-[ "$FAIL" = 0 ] && echo "looks-like-real-key parity: PASS (${#VALUES[@]} values)"
+# B13 OLLAMA parity: a 52-char value containing -/_ must be ACCEPTED by bash,
+# secret_helper.py and the embedded python for OLLAMA_API_KEY and
+# OLLAMA_CLOUD_API_KEY (the log line came from the bash twin). Pure-alnum
+# is accepted too; placeholders and short/low-entropy stay rejected.
+OLLAMA_DASH="${REAL:0:20}-${REAL:20:12}_${REAL:12:8}-Ab3"  # 52 chars, - and _
+OLLAMA_ALNUM="${REAL}${REAL:0:20}"                           # 52 chars, alnum only
+for ok in "$OLLAMA_DASH" "$OLLAMA_ALNUM"; do
+  for canon in OLLAMA_API_KEY OLLAMA_CLOUD_API_KEY; do
+    looks_like_real_key "$ok" "$canon" || { echo "FAIL: OLLAMA $canon dash/alnum key rejected (bash): len=${#ok}"; FAIL=1; }
+    p="$(cd "$ROOT/shared-utils" && PYTHONDONTWRITEBYTECODE=1 VAL="$ok" VAL_KEY="$canon" python3 -c 'import os,secret_helper as s; print(1 if s.looks_like_real_key(os.environ["VAL"], os.environ["VAL_KEY"]) else 0)')"
+    [ "$p" = 1 ] || { echo "FAIL: OLLAMA $canon key rejected (python secret_helper)"; FAIL=1; }
+    [ "$(emb "$ok" "$canon")" = 1 ] || { echo "FAIL: OLLAMA $canon key rejected (embedded python)"; FAIL=1; }
+  done
+done
+for bad in "YOUR_OLLAMA_KEY_HERE_please99" "short" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; do
+  for canon in OLLAMA_API_KEY OLLAMA_CLOUD_API_KEY; do
+    looks_like_real_key "$bad" "$canon" && { echo "FAIL: OLLAMA $canon bad value accepted (bash)"; FAIL=1; }
+  done
+done
+[ "$FAIL" = 0 ] && echo "looks-like-real-key parity: PASS (${#VALUES[@]} values + OLLAMA dash/alnum)"
 exit "$FAIL"

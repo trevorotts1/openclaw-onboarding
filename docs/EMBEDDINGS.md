@@ -472,6 +472,131 @@ duplicate no model strings.
   stripped: `ollama/deepseek-v4.1-flash:cloud` → `deepseek/deepseek-v4.1-flash`).
   Never hand `openrouter/…`-prefixed ids to the OpenRouter API.
 
+## Reconciliation query plan — persona, SOP and memory indexes (Z28 B4)
+
+Read-only. Every query below reports ROWS, never vectors: no client vector is
+selected, no backfill runs, and nothing here promises a coverage number it did
+not measure. Run each one against the file named in its "canonical source"
+row and copy the result columns verbatim into the review ticket.
+
+### Inventory — canonical source, company, DB, row id, hash, provider, model, dims
+
+| Index | Canonical source of text | Active company / DB | Stable row ID | Content hash | Provider / model / dims |
+|---|---|---|---|---|---|
+| Persona | `workspace/data/coaching-personas/personas/<slug>/persona-blueprint.md` | the box's own `workspace/data/coaching-personas/gemini-index.sqlite` (`detect_platform paths["gemini_index"]`) | `embeddings.persona_id` (section rows) or the `<slug>` path segment (legacy chunk rows) | `embeddings.content_hash` (md5, `gemini-section-indexer.py`) | `embeddings.provider` / `model` / `dim` |
+| SOP | `sops` (id/name/description/task_keywords/steps) in the box's Command Center DB | `resolve_cc_paths()` → the DB the running Command Center opens | `sops.id`, mirrored as `sop_embeddings.sop_id` (`sopEmbeddingRowKey`) | `sop_embeddings.content_sha` (sha256 of `buildSOPEmbedText()`) | `sop_embeddings.embedding_model` / `embedding_dims` |
+| Memory | the agent's own workspace paths recorded by OpenClaw | `agents/<id>/[agent/]openclaw-agent.sqlite`, owner agent `main` first | `memory_index_sources.path` per agent store | none — OpenClaw keeps a hash per source row, not per chunk embed text | `memory_index_meta.value` (`memory_index_meta_v1` JSON: `provider`, `model`, `vectorDims`) |
+
+### Persona index — buckets mirror the SOP four (absent / wrong_model / wrong_dims / corrupt)
+
+The declared set is not a table. Build it outside SQL from the keys of
+`.personas` in this box's `persona-categories.json` — the same denominators
+`_read_persona_categories_keys()` returns (`shared-utils/embedding_health.py`) —
+then load those slugs into a temp table `declared(slug)` in the index DB
+(or pass them as a bound list). Bind `:active_model = 'gemini-embedding-2'`
+(`GEMINI_EMBED_MODEL` / `GEMINI_MODEL`) and `:active_dims = 3072`
+(`GEMINI_EMBED_DIMS`). `stale_text` is n/a here: persona rows carry no
+per-row text hash comparable across runs in this plan.
+
+'incompatible' means `wrong_dims` **or** `corrupt`, never blob-vs-own-dim
+only: a blob that is internally consistent at the wrong width, or on a
+retired model (`gemini-embedding-001` in `STALE_GEMINI_MODELS`), is dead to
+search exactly like a wrong-width SOP row, even though
+`length(vector) = dim * 4` holds.
+
+```sql
+-- absent: declared slug with no row in this index
+-- wrong_model: row present, embedding model != active (retired slugs land here)
+-- wrong_dims: model = active AND dim NOT IN (NULL, :active_dims)
+-- corrupt: dim present AND length(vector) != dim * 4
+-- Result columns: bucket, slug, provider, model, dim, stored_bytes
+SELECT 'absent' AS bucket, d.slug, NULL, NULL, NULL, NULL
+  FROM declared d WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.persona_id = d.slug);
+SELECT 'wrong_model' AS bucket, persona_id, provider, model, dim, length(vector)
+  FROM embeddings WHERE COALESCE(model,'') != :active_model;
+SELECT 'wrong_dims' AS bucket, persona_id, provider, model, dim, length(vector)
+  FROM embeddings WHERE model = :active_model AND dim IS NOT NULL AND dim != :active_dims;
+SELECT 'corrupt' AS bucket, persona_id, provider, model, dim, length(vector)
+  FROM embeddings WHERE dim IS NOT NULL AND length(vector) != dim * 4;
+```
+
+Fixture proof: `tests/unit/embedding-persona-buckets-fixture.test.py`.
+
+A persona counts as covered only when its OWN logical slug is present —
+`_persona_ids_in_index()` unions `persona_id` and the legacy `file_path`
+`<slug>` segment for exactly that reason. A row in `gemini-fallback-index.sqlite`
+is a FOREIGN index and cannot satisfy this obligation.
+
+### SOP index — four buckets, never summed into one number
+
+```sql
+-- absent: live procedure with no sop_embeddings row
+-- wrong model: row on a model other than the active one
+-- wrong dims: row on the ACTIVE model but a different width (invisible to search)
+-- stale text: content_sha recorded and different from today's embed text
+-- Result columns: bucket, sop_id, embedding_model, embedding_dims, embedded_at
+SELECT 'absent' AS bucket, s.id, NULL, NULL, NULL
+  FROM sops s WHERE s.deleted_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM sop_embeddings e WHERE e.sop_id = s.id);
+SELECT 'wrong_model', sop_id, embedding_model, embedding_dims, embedded_at
+  FROM sop_embeddings WHERE embedding_model != :active_model;
+SELECT 'wrong_dims', sop_id, embedding_model, embedding_dims, embedded_at
+  FROM sop_embeddings
+ WHERE embedding_model = :active_model AND embedding_dims IS NOT NULL
+   AND embedding_dims != :active_dims;
+```
+
+`stale_text` is **per-SOP, not one bindable scalar**: the stored hash is
+`sha256(buildSOPEmbedText(sop))` for that procedure's own
+name/description/keywords/steps (`computeSOPContentSha`), so a single
+`:today_sha` bound for the whole table would report the whole corpus or
+none. Do not run it as SQL. Run the script that computes each row's hash:
+
+```bash
+tsx scripts/backfill-sop-embeddings.ts --check-stale
+# fields: missing, wrongModel, wrongDims, contentChanged (stale_text),
+# unverifiedDirty, unverifiedSafe, needsEmbed
+```
+
+Map those fields onto the buckets above: `contentChanged` is `stale_text`,
+`wrongDims` is `wrong_dims`, `wrongModel` is `wrong_model`, `missing` is
+`absent`.
+
+`rankSOPsBySemantic()` filters on model **and** dims (`r.embedding_dims ===
+activeProvider.dims`), so a `wrong_dims` row is dead weight to search while
+every model-only count reports the procedure covered. That is why the health
+surface keeps it in its own bucket instead of folding it into absent or stale.
+
+### Memory index — per agent store, not per box
+
+```sql
+-- Result columns: agent, provider, model, vector_dims, sources, last_chunk_at
+SELECT value FROM memory_index_meta WHERE key = 'memory_index_meta_v1';      -- JSON stamp
+SELECT path FROM memory_index_sources;                                       -- covered sources
+SELECT MAX(updated_at) FROM memory_index_chunks;                             -- freshness, ms epoch
+```
+
+A stamp proves which vector space the store was built in; it never proves the
+store covers the paths the agent is configured with. `_report_heads()` compares
+those two lists per head and flags any configured path no source covers.
+
+### Checkpoint and backlog semantics (applies to all three)
+
+- A run is **resumable** because eligibility is derived: absence, wrong model,
+  wrong dims and changed text are recomputed from the tables on every run, so a
+  re-run touches only what is still wrong. There is no cursor to corrupt — but
+  there is also no progress file, so a stopped run's backlog is the `absent +
+  wrong_model + wrong_dims + stale_text` count re-read from the DB, never a
+  number carried over from the interrupted process.
+- **Attempted ≠ completed.** `embedded` is the only counter that reflects work
+  persisted (each row is written in its own autocommit statement). `Total` is
+  what the run attempted. After a quota hit or deadline stop the reported true
+  backlog is `total - embedded`.
+- **A department-only move is not stale.** `buildSOPEmbedText()` hashes name,
+  description, keywords and the first 8 step names; `department` is not in
+  that text, so a WS6/migration-188 move updates routing metadata and must
+  never trigger an embed.
+
 ## Quick reference — commands
 
 ```bash

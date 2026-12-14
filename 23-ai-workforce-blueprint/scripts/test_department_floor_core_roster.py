@@ -267,7 +267,15 @@ class RepairRoster(unittest.TestCase):
             home, oc = _home(td)
             entries = {
                 "dept-web-development": {
-                    "name": "Client Chose This Name",
+                    # Z30/B4: the fixture used a name the owner chose and expected
+                    # it replaced. That expectation predates FIX-A16 (9823085c8,
+                    # 2026-12-09), which made the name guard UNCONDITIONAL: only an
+                    # absent or shipped-default name is written. The card's B3
+                    # ("Preserve Client Chose This Name ... across repair") names
+                    # this fixture. The case's own subject is the folder that IS
+                    # registered, so the name here is a shipped default: it
+                    # refreshes to today's title, and the keep is test_H.
+                    "name": "Head of Web Development",
                     "workspace": str(oc / "workspace" / "departments" / "web-development"),
                     "agentDir": str(oc / "agents" / "dept-web-development"),
                     "memory": {"search": {"extraPaths": [],
@@ -284,9 +292,53 @@ class RepairRoster(unittest.TestCase):
             cfg = json.loads((oc / "openclaw.json").read_text(encoding="utf-8"))
             # Today: a non-roster folder IS registered...
             self.assertIn("dept-rescue-rangers", cfg["agents"]["entries"])
-            # ...and an existing name IS replaced by the shipped title.
+            # ...and a shipped default name IS replaced by today's title (Z30/B4:
+            # FIX-A16 refreshes a shipped default only; web-development homes to
+            # Technology & Automation, so that is the head's title).
             self.assertEqual(cfg["agents"]["entries"]["dept-web-development"]["name"],
-                             "Head of Web Development")
+                             "Head Of Technology & Automation")
+
+    def test_H_no_marker_keeps_a_name_the_owner_personalised(self):
+        """Z30: the "no marker" path is where the owner's suffix was being lost.
+
+        Z30.2: a shipped default the owner personalised is still shipped-shaped,
+        so the title moves forward -- carrying " - Ana", which is the owner's.
+        The bare title still refreshes, and a name that is not a shipped default
+        at all is never touched.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            home, oc = _home(td)
+            entries = {
+                "dept-web-development": {
+                    "name": "Client Chose This Name",
+                    "workspace": str(oc / "workspace" / "departments" / "web-development"),
+                    "agentDir": str(oc / "agents" / "dept-web-development"),
+                    "memory": {"search": {"extraPaths": [],
+                                          "multimodal": {"enabled": False, "modalities": []},
+                                          "fallback": "openai"}},
+                },
+                "dept-sales-partnerships": {
+                    "name": "Head Of Sales & Partnerships - Ana",
+                    "workspace": str(oc / "workspace" / "departments" / "sales-partnerships"),
+                    "agentDir": str(oc / "agents" / "dept-sales-partnerships"),
+                    "memory": {"search": {"extraPaths": [],
+                                          "multimodal": {"enabled": False, "modalities": []},
+                                          "fallback": "openai"}},
+                },
+            }
+            _fixture(oc, entries, None)
+            _write(oc / "workspace" / "departments" / "sales-partnerships" / "roles" / "role.md")
+            _write(oc / "workspace" / "departments" / "web-development" / "roles" / "role.md")
+
+            r = _run_repair(home)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            cfg = json.loads((oc / "openclaw.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg["agents"]["entries"]["dept-sales-partnerships"]["name"],
+                             "Head Of Sales & Partnerships - Ana",
+                             "the owner's given name survives the repair pass")
+            self.assertEqual(cfg["agents"]["entries"]["dept-web-development"]["name"],
+                             "Client Chose This Name",
+                             "a name that is not a shipped default is never touched")
 
 
 if __name__ == "__main__":

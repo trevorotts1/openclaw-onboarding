@@ -63,6 +63,7 @@ def _load(name, path):
 groups = _load("core02_department_groups", HERE / "department_groups.py")
 layout = _load("core02_department_layout", LAYOUT_PY)
 wc = _load("core02_workforce_completion", COMPLETION)
+migrate = _load("core02_migrate_module", MIGRATE)
 
 COMMITTED = json.loads(GROUPS_JSON.read_text(encoding="utf-8"))["departments"]
 FRAGMENT_IDS = sorted(
@@ -194,11 +195,14 @@ class TestElevenDepartments(unittest.TestCase):
             departments.mkdir()
             # One real folder per committed specialty, inside its PHYSICAL
             # department (so General Task lands under operations-delivery), plus
-            # the relative old-path link every migrated box carries. There is NO
-            # departments/general/ folder: the General department's one folder is
-            # General Task's, and it does not move (7D.2, "Its folder does not
-            # move on an existing box"). The repo-side department-groups/general/
-            # is the skill tree, a different tree, checked by case A.
+            # the relative old-path link every migrated box carries.
+            #
+            # Z30/B4: WS4B (fe7855fbc, 2026-12-08) made General a REAL folder that
+            # holds the link to General Task, so "the ten-department layout" of
+            # this case is incomplete without it: a tree that lacks General is a
+            # tree --check must still report (test_migrate_departments_to_ten's
+            # test_check_last_line... pins real<expected when it is missing).
+            # The built tree therefore carries it, exactly as --apply leaves a box.
             for dept_id, card in COMMITTED.items():
                 for specialty in card.get("specialties") or []:
                     home = groups.department_of(specialty)
@@ -213,19 +217,37 @@ class TestElevenDepartments(unittest.TestCase):
                     if not old.is_symlink() and not old.is_dir():
                         old.symlink_to(Path(home) / specialty,
                                        target_is_directory=True)
+            # The General folder WS4B's --apply creates: a real, marked container
+            # holding a relative link to General Task's one physical folder.
+            general = departments / "general"
+            general.mkdir()
+            (general / ".department-container").write_text("", encoding="utf-8")
+            (general / "general-task").symlink_to(
+                Path("..") / "operations-delivery" / "general-task",
+                target_is_directory=True)
             # A specialty whose physical home IS its own name sits at that path
             # directly and needs no link; either way every old path resolves.
             general_task = departments / "operations-delivery" / "general-task"
             self.assertTrue(general_task.is_dir(),
                             "General Task's real folder must stay under "
                             "operations-delivery")
-            self.assertFalse((departments / "general").exists(),
-                             "CORE-02 creates no departments/general/ folder on a box")
+            self.assertTrue((general / "general-task").is_symlink(),
+                            "the General folder holds the link WS4B creates")
+            self.assertEqual((general / "general-task").resolve(),
+                             general_task.resolve(),
+                             "the General link resolves to General Task's real folder")
             old_general_task = departments / "general-task"
             self.assertTrue(old_general_task.is_symlink(),
                             "the old General Task path must still resolve")
             self.assertEqual(old_general_task.resolve(), general_task.resolve(),
                              "the old General Task path must point at its real folder")
+
+            # Z30/B3: the link is the same head's files, never a second
+            # department or a second requirement.
+            rows = [(d, s) for d, s, _real in layout.iter_specialties(departments)]
+            self.assertEqual([r for r in rows if r[1] == "general-task"],
+                             [("operations-delivery", "general-task")],
+                             "the General link is not a second department")
 
             moves = migrate.plan_moves(departments)
             repairs = migrate.plan_repairs(departments)
@@ -338,6 +360,72 @@ class TestElevenDepartments(unittest.TestCase):
             self.assertIn("DEPARTMENT-SOUL",
                           " ".join(str(f) for f in (verdict.get("failures") or [])),
                           "the missing-soul failure must be reported")
+
+
+class TestGeneralLinkIsStable(unittest.TestCase):
+    """Z30: one home, one row, and every destination state kept as found.
+
+    The General link the migration writes is the same head's files two ways.
+    Z30.1/Z30.3: it must resolve to one row (never an extra department), the
+    planner is a no-op once it is correct, and a dangling, foreign or occupied
+    destination is left exactly as the box had it.
+    """
+
+    def _tree(self, base):
+        root = base / "departments"
+        (root / "operations-delivery" / "general-task" / "sops").mkdir(parents=True)
+        (root / "operations-delivery" / "general-task" / "sops" / "task.md").write_text("client\n")
+        (root / "operations-delivery" / ".department-container").write_text("")
+        (root / "marketing-growth" / "marketing").mkdir(parents=True)
+        (root / "marketing-growth" / ".department-container").write_text("")
+        return root
+
+    def test_the_link_is_not_a_second_department_or_a_second_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(Path(tmp))
+            (root / "general").mkdir()
+            (root / "general" / ".department-container").write_text("")
+            (root / "general" / "general-task").symlink_to(
+                "../operations-delivery/general-task", target_is_directory=True)
+            rows = [(d, s) for d, s, _real in layout.iter_specialties(root)]
+            self.assertEqual([r for r in rows if r[1] == "general-task"],
+                             [("operations-delivery", "general-task")],
+                             "the General link is the same folder, not a second department")
+            self.assertEqual(len(rows), len(set(rows)))
+            self.assertEqual(migrate.general_links(root), [],
+                             "an already correct link is a no-op")
+            self.assertEqual(groups.owner_of("general-task"), "general",
+                             "the WORK still belongs to the General department")
+
+    def test_dangling_and_foreign_destinations_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(Path(tmp))
+            (root / "general").mkdir()
+            os.symlink("../nowhere/general-task", root / "general" / "general-task")
+            self.assertEqual(migrate.general_links(root), [],
+                             "a dangling link is never overwritten")
+            self.assertEqual(os.readlink(str(root / "general" / "general-task")),
+                             "../nowhere/general-task")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(Path(tmp))
+            (root / "general").mkdir()
+            (root / "my-own-stuff").mkdir()
+            os.symlink("../my-own-stuff", root / "general" / "general-task")
+            self.assertEqual(migrate.general_links(root), [],
+                             "a foreign link is never overwritten")
+            self.assertEqual(os.readlink(str(root / "general" / "general-task")),
+                             "../my-own-stuff")
+
+    def test_an_occupied_destination_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(Path(tmp))
+            (root / "general" / "general-task").mkdir(parents=True)
+            (root / "general" / "general-task" / "note.md").write_text("client\n")
+            self.assertEqual(migrate.general_links(root), [],
+                             "a real folder the owner made is never replaced by a link")
+            self.assertEqual((root / "general" / "general-task" / "note.md").read_text(),
+                             "client\n")
 
 
 if __name__ == "__main__":
