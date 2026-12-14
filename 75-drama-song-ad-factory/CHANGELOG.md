@@ -4,6 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.232 - 2026-12-13 - stage-machine fixture stamps copied review records to consumer run (Z19-D4R)
+
+- `intake_preflight/test_stage_machine_w02u1.py`: `_studio_evidence_run` stamps copied `qc/records.json` rows to the consumer run resolved id before sealing, so the run-bound review refuses foreign records (`WRONG_RUN`) without refusing this fixture. No production change.
+
 ## v2.9.231 - 2026-12-13 - per-shot video keys, run-bound review, distinct redo stills (Z19 corrections)
 
 - `stage_commands.json`, `references/stage-runbook.md`, `intake_preflight/factory.py`: the KIE `video-generation` command now passes `--logical-key video-{SHOT}` (one job per shot) instead of the literal `video` shared by every clip. Under one shared key the spend ledger classified clip two onward as creative retakes (`MISSING_AUTH_REF`, then `REPAIR_CAP`), so no multi-clip run could complete and a lost response on a later shot was not reconcilable as its own job. `{SHOT}` joins the allowed stage-command placeholders; each distinct key plans as its own `initial` attempt with no auth reference and no repair-cap charge.
