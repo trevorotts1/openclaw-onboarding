@@ -341,8 +341,7 @@ def trees_of(root):
     for base in (Path.home() / "Downloads" / "openclaw-master-files" / "zero-human-company",
                  Path("/data/openclaw-master-files/zero-human-company"),
                  root / "workspace" / "zero-human-company",
-                 # clawd layout (~/clawd, /data/clawd) and Docker in-root master-files.
-                 Path.home() / "clawd" / "zero-human-company",
+                 # clawd layout (~/clawd, /data/clawd: sibling of root) and Docker in-root master-files.
                  root.parent / "clawd" / "zero-human-company",
                  root / "openclaw-master-files" / "zero-human-company"):
         if isinstance(slug, str) and slug: cands.append(base / slug / "departments")

@@ -738,6 +738,7 @@ class ReadyCheck(unittest.TestCase):
         self.assertIn(str(depts), trees)
 
     def test_clawd_home_layout_resolves(self):
+        # ~/clawd on Macs: root is ~/.openclaw, so clawd is its sibling.
         self._layout_tree(Path(self.env["HOME"]) / "clawd/zero-human-company/fixture-co/departments")
 
     def test_clawd_beside_root_layout_resolves(self):
