@@ -370,6 +370,13 @@ class PersonaService:
 
         # QC independence: reviewer must differ from producer voice.
         if policy["kind"] == "qc-independent":
+            reviewer_roles = policy.get("reviewer_roles") or []
+            if reviewer_roles and ctx.role and ctx.role not in reviewer_roles:
+                raise PersonaServiceError(
+                    f"qc-independent phase {ctx.phase}: reviewer role "
+                    f"{ctx.role!r} is not qualified (allowed: "
+                    f"{', '.join(reviewer_roles)}); producer "
+                    f"{policy.get('producer_role', '')!r} may not approve")
             bundle = self._enforce_qc_independence(ctx, policy, paths, bundle)
 
         receipt = self._to_receipt(ctx, policy, bundle, per_part, audience_override)

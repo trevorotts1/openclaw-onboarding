@@ -177,6 +177,42 @@ def test_missing_phase_returns_diagnostic_not_a_fabricated_owner():
     assert policy_for_phase("")["kind"] == "execution-only"
 
 
+def test_policy_table_without_manifest_is_not_empty_success(monkeypatch):
+    """Z14-D1: no manifest reachable must still evaluate packaged universe."""
+    from presentation_job.persona_service import policy as _pol
+    monkeypatch.setattr(_pol, "_manifest_path", lambda: None)
+    table = _pol.policy_table()
+    assert table, "empty success forbidden"
+    assert set(all_policy_phases()) <= set(table)
+
+
+def test_motion_reviewer_role_gate_refuses_producer(service):
+    """Z14-D5: producer role on P8.15-MOTION is refused."""
+    from presentation_job.persona_service.service import PersonaServiceError
+    with pytest.raises(PersonaServiceError):
+        service.resolve(_ctx(phase="P8.15-MOTION",
+                             role="pptx-assembly-specialist"))
+
+
+def test_audience_topic_source_names_actual_container():
+    """Z14-D2: provenance labels name the container that yielded the value."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "page_brief_z14", str(_SCRIPTS / "page_brief.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    block = mod._audience_topic_block({
+        "pre_presentation_capture": {"AUDIENCE": "founders"},
+        "deck_brief": {"topic": "offers"},
+    })
+    assert block["audience_source"] == "pre_presentation_capture"
+    assert block["topic_source"] == "deck_brief"
+    block2 = mod._audience_topic_block({
+        "deck_brief": {"AUDIENCE": "pastors"}, "topic": "stewardship"})
+    assert block2["audience_source"] == "deck_brief.AUDIENCE"
+    assert block2["topic_source"] == "intake.topic"
+
+
 def test_brief_phases_bind_the_audited_owner_and_carry_approved_bytes():
     """B2: both page-brief seam phases bind the manifest's
     media-librarian-ghl-updater and transport approved bytes verbatim."""

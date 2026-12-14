@@ -223,6 +223,12 @@ def policy_table() -> Dict[str, dict]:
     missing-policy row, so drift is visible instead of silent."""
     rows: Dict[str, dict] = {}
     phases = _manifest_phases()
+    if not phases:
+        # No manifest reachable: evaluate the packaged universe so coverage
+        # is never an empty success (Z14-D1).
+        for phase_id in all_policy_phases():
+            rows[phase_id] = dict(policy_for_phase(phase_id))
+        return rows
     for phase_id, row in phases.items():
         policy = dict(policy_for_phase(phase_id))
         policy["owning_role"] = row.get("owning_role", "")

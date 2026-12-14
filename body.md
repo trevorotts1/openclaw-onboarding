@@ -1,30 +1,17 @@
-## Z14 — Give every presentation phase an explicit owner and voice rule
+Batch release v26.4.8 (one onboarding bump from v26.4.7, one skill 75 bump v2.8.0 to v2.8.1, one combined CHANGELOG entry, README updated).
 
-**Base:** e2641e650e2c4aa54e22f4721263306609bbb9f4 · **Unit:** Z14 (W5-D008, Muse lane) · Adopted quarantined draft from W5/Z14, verified.
+Units included (merged in PR-number order, no force):
+- #1654 LPC001 lip-sync close-up in every reference set
+- #1655 BND001 sung share judged only by the 5/10 point band, no 55 percent floor
+- #1656 W-G-003 (G3) calibrated sung detector
+- #1657 W3-B-U1 Social Media Planner v3.7.0
+- #1658 INF002 installers install with a note instead of failing (skills 05/29/32/36/47/48/59/70/74)
+- #1659 SPK001 spoken share cut to 20-25 percent, singing judged against voice time
 
-### B1 — Join manifest to policy on exact phase ID
-- `policy.py`: added `policy_table()` joining live `PIPELINE-MANIFEST.json` on exact phase id, attaching manifest `owning_role` + `sop_refs`; preserved `NARRATIVE_PHASE_FOR` verbatim.
-- `missing_policy_phases()` surfaces drift instead of empty fallback.
+Excluded: #1639 (conflicting; cc-compat pin is not yet v7.6.112), #1637 (superseded by #1655), #1623 (old v26.4.6 mint PR), drafts, #1653 (no batch-train label).
 
-### B2 — Brief phases bind media-librarian-ghl-updater, transport approved bytes
-- `P-U-BRIEF-SALES` / `P-U-BRIEF-VSL`: `kind=approved-transport`, execution specialist = manifest `media-librarian-ghl-updater`; voice rule = verify digest, never rewrite.
-- `page_brief.py`: `audience_topic` block carries run audience/topic verbatim (source named, absent stays absent); `validate_brief` requires the block.
+Conflict notes: skill 75 CHANGELOG sections kept side by side; skill 35 kept v3.7.0 from #1657 (older 3.6.16 from #1658 dropped); README top banners collapsed to one v26.4.8 banner.
 
-### B3 — Motion audit independent reviewer
-- `P8.15-MOTION`: retains manifest `pptx-assembly-specialist` execution owner; `independent_of=P8-ASSEMBLE`, `producer_role` resolved from manifest, `reviewer_roles=(qc-specialist-presentations, qc-specialist-image-presentations)` — producer excluded. Existing `_enforce_qc_independence` in `service.py` already enforces voice differ from producer receipt.
-
-### B4 — Cover all phases exactly once, missing-policy diagnostic, source revision
-- Unknown future phase id returns `kind=missing-policy` with named diagnostic, empty specialist (no fabricated owner, no silent voice-off). Empty phase id stays bare-context execution-only.
-- `policy_source()` records module + manifest path + sha256 revision over packaged tables for Z16 packaging.
-- Human gates stay human (`P-STYLE-PICK` manifest human; `P0A-INTAKE` interview_confirmed gate). No hard-coded 56 total — manifest derives count.
-- `service.py` doctor check now fails on missing policies with named phases.
-- Fixed `P9-DELIVER` specialist to manifest `audio-demonstration-specialist` (was `delivery-concierge`).
-
-### Tests
-- `test_pres053_persona_service.py` + `test_item20_page_brief.py`: 35 passed.
-- `test_item21_brief_consumer.py`, `test_pres031_persona_context.py`, `test_pres054_persona_deadline.py`: passed.
-- `test_b30_brief_registration.py::test_registration_is_version_neutral` fails on base too (manifest_version 76 vs MIN_MANIFEST_VERSION 75) — pre-existing, unrelated.
-
-No new dependencies. No neighbor-unit files touched (Z16 generated copies remain Z16-owned).
+Local checks (empty HOME): skill 75 scripts/core 66 test files all pass; operator-path-leak clean; qc-assert-repo-consistency PASS; bump-version --check 10 markers agree; qc-skill35-installed-layout 6 passed; tests/social-planner 527 passed, 7 failed (5 test_f38_video_evidence fail identically on origin/main, 2 test_n8n_compat need node_modules, same as #1657 note).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

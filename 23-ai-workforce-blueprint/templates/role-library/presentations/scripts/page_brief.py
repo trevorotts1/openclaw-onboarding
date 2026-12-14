@@ -386,13 +386,21 @@ def _audience_topic_block(intake: dict) -> dict:
                 return val.strip()
         return ""
 
-    audience = _first(brief, AUDIENCE_KEYS) or _first(cap, AUDIENCE_KEYS)
-    topic = _first(intake, TOPIC_KEYS) or _first(brief, TOPIC_KEYS)
+    audience = _first(brief, AUDIENCE_KEYS)
+    audience_source = "deck_brief.AUDIENCE" if audience else ""
+    if not audience:
+        audience = _first(cap, AUDIENCE_KEYS)
+        audience_source = "pre_presentation_capture" if audience else ""
+    topic = _first(intake, TOPIC_KEYS)
+    topic_source = "intake.topic" if topic else ""
+    if not topic:
+        topic = _first(brief, TOPIC_KEYS)
+        topic_source = "deck_brief" if topic else ""
     return {
         "audience": audience,
-        "audience_source": ("deck_brief.AUDIENCE" if audience else ""),
+        "audience_source": audience_source,
         "topic": topic,
-        "topic_source": ("intake.topic" if topic else ""),
+        "topic_source": topic_source,
         "rule": "the brief carries the run's audience and topic decision "
                 "verbatim; a page builder never re-decides either, and an "
                 "absent answer stays absent (it is never invented here)",
