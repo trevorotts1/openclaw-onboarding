@@ -559,5 +559,57 @@ D="$(digest_of "$BOXF/skills" "$SKILL")"
 [ "$D" = "$SRC_D" ] && ok "control file restored, gate passes again" \
                     || bad "control file restore failed: expected=$SRC_D found=$D"
 
+hdr "Z24-D03/D04: journal keyed by attempt; reconcile survives a started-only row under set -u"
+# Two successive runs with different BFR_ROLL_TAG values leave distinguishable
+# journal rows/files, and a started-only journal reconciles without aborting
+# the caller (bash >=4.4 unbound _rel regression, D-04).
+# Z24-D10: resolve bash >= 4.4 portably; ubuntu-latest has no /opt/homebrew.
+BASH5=""
+for _cand in $(command -v bash5 2>/dev/null) $(command -v /opt/homebrew/bin/bash 2>/dev/null) $(command -v bash 2>/dev/null); do
+  [ -n "$_cand" ] && [ -x "$_cand" ] || continue
+  _ver=$("$_cand" -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null)
+  case "$_ver" in ''|*[!0-9]*) continue;; esac
+  if [ "$_ver" -ge 4 ]; then BASH5="$_cand"; break; fi
+done
+if [ -z "$BASH5" ]; then
+  bad "D03/D04: no bash >= 4.4 found (bash5/homebrew/bash); regression not proven"
+  printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+  exit 1
+fi
+Z24_TMP="$WORK/z24tmp"; mkdir -p "$Z24_TMP"
+Z24_OUT="$(TMPDIR="$Z24_TMP" "$BASH5" -c '
+  set -euo pipefail
+  . "$1"
+  unset OC_BOXSTATE_JOURNAL OC_BOXSTATE_ATTEMPT
+  BFR_ROLL_TAG=roll-a1 oc_skill_box_state_journal save started 59-anthology-engine /live
+  BFR_ROLL_TAG=roll-a2 oc_skill_box_state_journal save started 59-anthology-engine /live
+  ls "$TMPDIR"/oc-skill-phase.*.journal 2>/dev/null | wc -l | tr -d " "
+  grep -h "|roll-a1|" "$TMPDIR"/oc-skill-phase.*.journal | wc -l | tr -d " "
+  grep -h "|roll-a2|" "$TMPDIR"/oc-skill-phase.*.journal | wc -l | tr -d " "
+' _ "$LIB" 2>&1)"
+Z24_N="$(printf '%s' "$Z24_OUT" | sed -n 1p)"
+Z24_A1="$(printf '%s' "$Z24_OUT" | sed -n 2p)"
+Z24_A2="$(printf '%s' "$Z24_OUT" | sed -n 3p)"
+if [ "$Z24_N" = 2 ] && [ "$Z24_A1" = 1 ] && [ "$Z24_A2" = 1 ]; then
+  ok "D03: distinct BFR_ROLL_TAG attempts write distinct journals/rows"
+else
+  bad "D03: expected 2 journals + 1 row each for roll-a1/roll-a2 (got n=$Z24_N a1=$Z24_A1 a2=$Z24_A2 out=$Z24_OUT)"
+fi
+Z24_RC_OK=0
+TMPDIR="$Z24_TMP" "$BASH5" -c '
+  set -euo pipefail
+  . "$1"
+  export OC_BOXSTATE_JOURNAL="$TMPDIR/started-only.journal"
+  printf "save|started|roll-a1|59-anthology-engine|/live||2026-01-01T00:00:00Z\n" > "$OC_BOXSTATE_JOURNAL"
+  OC_BOXSTATE_ATTEMPT=roll-a1 oc_skill_box_state_reconcile 59-anthology-engine /live
+  echo RECONCILE-ALIVE
+' _ "$LIB" >/dev/null 2>&1 && Z24_RC_OK=1
+if [ "$Z24_RC_OK" = 1 ]; then
+  ok "D04: reconcile on a started-only journal returns cleanly under set -u (bash 5)"
+else
+  bad "D04: reconcile aborted on a started-only journal under set -u"
+fi
+
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
