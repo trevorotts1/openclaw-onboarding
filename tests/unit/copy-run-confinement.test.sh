@@ -68,6 +68,7 @@ mkdir -p "$H/.openclaw/secrets" "$H/.openclaw/hooks" "$H/.openclaw/state" \
          "$H/.openclaw/workspace/departments" "$H/Downloads" "$H/Documents" "$H/.claude"
 : > "$H/.openclaw/openclaw.json"
 : > "$H/.openclaw/secrets/.env"
+chmod 600 "$H/.openclaw/secrets/.env"   # secrets/.env hygiene (QC static gate)
 : > "$H/.openclaw/hooks/lib.sh"
 COPY="$WORK/copy/root"
 mkdir -p "$COPY/workspace/departments"
@@ -197,6 +198,7 @@ esac
 # ---------------------------------------------------------------------------
 SECRET="sk-Z23-do-not-print-this-value"
 printf 'OPENCLAW_GATEWAY_TOKEN=%s\n' "$SECRET" > "$H/.openclaw/secrets/.env"
+chmod 600 "$H/.openclaw/secrets/.env"   # secrets/.env hygiene (QC static gate)
 out="$(run_in "$WORK/escape-link" 'oc_copy_run_guard z23 preflight 2>&1 || true')"
 case "$out" in
   *"$SECRET"*) bad "T6 the refusal echoed a credential VALUE" ;;
