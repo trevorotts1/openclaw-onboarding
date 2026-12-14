@@ -197,7 +197,14 @@ PY
   # K3: a GIVEN root pins the workspace too. The configured path normally
   # names the live home's clawd; under a pin whose home differs from $HOME
   # it must retarget to the copy equivalent or fail loud (never follow live).
-  if [[ -n "${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}" ]]; then
+  if [[ -n "${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}" && -z "${OPENCLAW_WORKSPACE_PATH:-${OPENCLAW_WORKSPACE_ROOT:-}}" ]]; then
+    # K3 fires only for a config/derived workspace under a GIVEN root whose
+    # bound home differs from $HOME. An explicit OPENCLAW_WORKSPACE_PATH /
+    # OPENCLAW_WORKSPACE_ROOT pin is caller intent (same authority as the
+    # root pin itself) and is preserved verbatim; on a live box (bound home
+    # == $HOME) the configured workspace is honoured as before. Retarget or
+    # refusal below therefore stays scoped to copied-config paths escaping
+    # a foreign pin -- never to explicit pins or live-box configs.
     local _given_root="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
     _given_root="${_given_root%/}"
     local _ws_canon _root_canon
@@ -208,15 +215,14 @@ PY
       *)
         local _bound_home="$_given_root"
         case "$_given_root" in */.openclaw) _bound_home="${_given_root%/.openclaw}" ;; esac
-        local _bound_canon
+        local _bound_canon _home_canon
         _bound_canon="$(oc_canonical_path "$_bound_home")"
+        _home_canon="$(oc_canonical_path "$HOME")"
         case "$_ws_canon" in
           "$_bound_canon"|"$_bound_canon"/*)
             # Inside the bound home but outside the root: legit company-tree
             # layout (~/clawd beside ~/.openclaw). Only retarget when that
             # home is NOT the process HOME (a foreign copy pin).
-            local _home_canon
-            _home_canon="$(oc_canonical_path "$HOME")"
             if [ "$_bound_canon" != "$_home_canon" ]; then
               local _retargeted
               if _retargeted="$(oc_retarget_workspace "$workspace" "$_given_root")"; then
