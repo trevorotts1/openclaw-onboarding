@@ -54,6 +54,10 @@ STILL_MISSING = "STORYBOARD_STILL_MISSING"
 #: Trevor 2026-12-01: every image-to-video clip has an approved START and END
 #: picture; a shot whose model takes an end picture and has none is refused.
 END_STILL_MISSING = "END_STILL_MISSING"
+#: Z19 B2: a two-picture clip needs TWO pictures. The end picture must be a
+#: different picture from the start, not the start file under a second name:
+#: the same bytes are one picture and the provider would make a still frame.
+END_STILL_SAME_AS_START = "END_STILL_SAME_AS_START"
 CARD_INCOMPLETE = SM.CARD_INCOMPLETE
 FOOTER = ('Say GO if you like them, or tell me which shot to change, '
           'like "shot 2: make her smile".')
@@ -286,6 +290,20 @@ def build(shots, contracts, stills, method=False, lock_token=None,
         if lacking:
             raise ApprovalError(END_STILL_MISSING,
                                 "no end picture for: " + ", ".join(lacking))
+        # Z19 B2: two pictures means two DIFFERENT pictures. A start file
+        # copied, hard-linked or re-saved as the end picture is one picture:
+        # the provider would build a still frame and the approval would claim
+        # an end image the client never chose.
+        same = [s["shot_id"] for s in ordered
+                if s["shot_id"] not in start_only
+                and _file_sha(stills[s["shot_id"]])
+                and _file_sha(stills[s["shot_id"]])
+                == _file_sha(end_stills.get(s["shot_id"]) or "")]
+        if same:
+            raise ApprovalError(
+                END_STILL_SAME_AS_START,
+                "the end picture is the start picture itself for: "
+                + ", ".join(same))
     items = [_entry(i, s, contracts.get(s["shot_id"]), stills[s["shot_id"]],
                     (end_stills or {}).get(s["shot_id"])
                     if end_stills is not None and s["shot_id"] not in start_only
