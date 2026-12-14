@@ -356,5 +356,42 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("state=archive held=not yet classified", out)
 
+    def test_suffixed_archive_row_blocks_retired_credit(self):
+        # Z01-D6: row keyed by suffixed dest folder <id>-2 with agent_id=<id>;
+        # moved id=<id> to=<id>-2 must earn no credit until proven_restore.
+        before = self.snap("before.json")
+        aid, dest_name = "custom-retired-one", "custom-retired-one-2"
+        self.retire_live(aid, "r1")
+        dest = self.root / "agents-retired" / aid
+        sdest = self.root / "agents-retired" / dest_name
+        dest.rename(sdest)
+        receipt = self.root / "workspace" / ".agents-retired-folders.receipt.json"
+        rec = json.loads(receipt.read_text())
+        rec["moved"] = [{"id": aid, "to": str(sdest)}]
+        rec["obligations"] = {dest_name: {
+            "id": dest_name, "agent_id": aid, "frozen_at": "2026-12-01T00:00:00Z",
+            "files": [{"rel": "MEMORY.md", "type": "file", "bytes": 3,
+                       "sha256": "0" * 64}],
+            "state": "archive"}}
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL 3 counts", out)
+        self.assertNotIn("R2-RETIRED accepted", out)
+        self.assertIn(dest_name, out)
+        self.assertIn("state=archive held=not yet classified", out)
+        # Unresolved variant also blocks.
+        rec["obligations"][dest_name].update({"state": "unresolved", "held_reason": "no-surviving-copy"})
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertNotIn("R2-RETIRED accepted", out)
+        self.assertIn("no-surviving-copy", out)
+        # Flips to credit only at proven_restore.
+        rec["obligations"][dest_name].update({"state": "proven_restore", "held_reason": ""})
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("R2-RETIRED accepted: 1", out)
+        self.assertIn("READY-CHECK: READY", out)
+
 
 if __name__ == "__main__": unittest.main(verbosity=2)

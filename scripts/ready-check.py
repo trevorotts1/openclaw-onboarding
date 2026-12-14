@@ -119,8 +119,15 @@ def r2_retired_of(root):
     obligations = obligations_of(root)
     try: names = [e.name for e in os.scandir(base) if e.is_dir(follow_symlinks=False)]
     except OSError: names = []
-    def settled(aid):
-        row = obligations.get(str(aid))
+    # Z01-D6: obligation rows key by destination folder (may be suffixed
+    # <aid>-2) with agent_id=aid; join on dest name first, agent_id fallback.
+    by_agent = {str(v.get("agent_id")): v for v in obligations.values()
+                if isinstance(v, dict) and v.get("agent_id")}
+    def settled(aid, dest_name=None):
+        row = None
+        if dest_name: row = obligations.get(str(dest_name))
+        if not isinstance(row, dict): row = obligations.get(str(aid))
+        if not isinstance(row, dict): row = by_agent.get(str(aid))
         if not isinstance(row, dict): return True   # legacy: no row, unchanged rule
         return str(row.get("state") or "") in OBLIGATION_RESOLVED
     for n in names:
@@ -129,7 +136,7 @@ def r2_retired_of(root):
     except (OSError, ValueError): d = {}
     for r in (d.get("moved") or []) if isinstance(d, dict) else []:
         if not isinstance(r, dict) or not r.get("id"): continue
-        if not settled(r["id"]): continue
+        if not settled(r["id"], Path(str(r["to"])).name if r.get("to") else None): continue
         dests = [Path(str(r["to"]))] if r.get("to") else []
         dests.append(base / str(r["id"]))
         if any(p.is_dir() for p in dests): out.add(str(r["id"]).lower())
