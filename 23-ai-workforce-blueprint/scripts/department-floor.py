@@ -779,6 +779,7 @@ def _cron_jobs():
 
     flags = []
     help_proc = run([exe, "cron", "list", "--help"])
+    probed_no_switch = False
     if help_proc is not None and help_proc.returncode == 0:
         tokens = (help_proc.stdout or b"").decode("utf-8", "replace").split()
         for cand in ("--all", "--include-disabled", "--show-disabled"):
@@ -788,6 +789,10 @@ def _cron_jobs():
         else:
             if "--status" in tokens:
                 flags = ["--status", "all"]
+            else:
+                probed_no_switch = True
+    if probed_no_switch:
+        return None  # help proves no switch: the visible set is ambiguous (D2)
     jobs, seen, offset = [], set(), 0
     for _page in range(200):
         argv = [exe, "cron", "list", "--json"] + flags

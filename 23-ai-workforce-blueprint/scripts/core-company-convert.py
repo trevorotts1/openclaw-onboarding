@@ -1153,13 +1153,19 @@ def _cron_jobs_from_db(root):
         except sqlite3.Error:
             continue
         jobs = []
+        skipped = 0
         for (blob,) in rows:
             try:
                 job = json.loads(blob)
             except ValueError:
+                skipped += 1
                 continue
             if isinstance(job, dict):
                 jobs.append(job)
+            else:
+                skipped += 1
+        if rows and not jobs:
+            return [], False  # every selected row failed: unreadable, never zero
         return jobs, True
     return [], False
 
@@ -1262,6 +1268,10 @@ def _cron_inventory(box=None):
         return [], False, "cron store unreadable"
     store_jobs, store_ok = _cron_list_from_db(box)
     if not store_ok:
+        exe = _openclaw()
+        flagged = bool(exe and _cron_full_visibility_flag(exe, _cron_env(box)))
+        if not flagged:
+            return [], False, "no full-visibility switch and no readable store"
         return jobs, True, ""
     diffs = _cron_discrepancies(jobs, store_jobs)
     if diffs:
@@ -3701,16 +3711,24 @@ def _binding_key(binding):
                       sort_keys=True, separators=(",", ":"))
 
 
-def _binding_positions(bindings, key, wanted_occurrence=None):
+def _binding_owner(row):
+    return str(row.get("agentId") or "") if isinstance(row, dict) else ""
+
+
+def _binding_positions(bindings, key, wanted_occurrence=None, owners=None):
     """Indexes of the rows carrying ``key``, in precedence order.
 
     Multiplicity is explicit: two identical match keys are two rows, and the
-    ``n``-th planned move addresses the ``n``-th live row with that key.
+    ``n``-th planned move addresses the ``n``-th row with that key among the
+    rows a plan can own (``owners``, when given) — a shared or default row
+    carrying the same match key never shifts the count (Z06-D1).
     """
     found = []
     seen = 0
     for index, row in enumerate(bindings or []):
         if _binding_key(row) != key:
+            continue
+        if owners is not None and _binding_owner(row) not in owners:
             continue
         if wanted_occurrence is None or seen == wanted_occurrence:
             found.append(index)
@@ -3718,16 +3736,18 @@ def _binding_positions(bindings, key, wanted_occurrence=None):
     return found
 
 
-def _binding_locate(bindings, record):
+def _binding_locate(bindings, record, owners=None):
     """(index, row) for one journal record, by key+occurrence, index as fallback.
 
     A receipt written before this build carries only ``index``; it is honoured
-    as the old locator so an in-flight run still resumes.
+    as the old locator so an in-flight run still resumes. ``owners`` scopes the
+    occurrence count to rows the plan can own; without it every row counts.
     """
     key = str(record.get("key") or "")
     if key:
         occurrence = record.get("occurrence")
-        hits = _binding_positions(bindings, key, occurrence if isinstance(occurrence, int) else None)
+        hits = _binding_positions(bindings, key, occurrence if isinstance(occurrence, int) else None,
+                                   owners=owners)
         if hits:
             index = hits[0]
             return index, bindings[index]
@@ -3749,6 +3769,7 @@ def _binding_plan(box, agent_id, head_id):
         occurrence = occurrences.get(key, 0)
         occurrences[key] = occurrence + 1
         rows.append({"index": index, "key": key, "occurrence": occurrence,
+                     "from": agent_id,
                      "match": json.loads(json.dumps(b.get("match"))),
                      "binding": json.loads(json.dumps(b)), "to": head_id})
     return rows
@@ -4712,7 +4733,15 @@ def _depth(cfg):
     return len(_live_ids(cfg))
 
 
-def _move_bindings(box, agent_id, head_id):
+def _binding_owners(record, *extra):
+    """Owner ids a journal record's occurrence count may address (Z06-D1)."""
+    owners = {str(record.get("from") or record.get("agentId") or ""),
+              str(record.get("to") or "")}
+    owners.update(str(o) for o in extra if o)
+    return owners
+
+
+def _move_bindings(box, agent_id, head_id, journal=None):
     """Item 5: each binding names the head, written, then re-read and proven.
 
     Z06 B3: rows are located by their stable key (match + non-owner body) with
@@ -4720,15 +4749,22 @@ def _move_bindings(box, agent_id, head_id):
     cannot make a move rewrite somebody else's binding. Only the rows the plan
     owns are rewritten — a shared account or an unrelated default keeps its
     own ``agentId`` — and array order is preserved (precedence is positional).
+
+    Z06-D4: ``journal`` (a callable taking the planned rows) flushes the plan
+    to the receipt BEFORE the settings write, so a kill between the write and
+    the post-move flush still leaves every moved row rollbackable.
     """
     rows = _binding_plan(box, agent_id, head_id)
     if not rows:
         return True, "", []
+    if journal is not None:
+        journal(rows)
+    owners = {agent_id, head_id}
 
     def mutate(c):
         live = c.get("bindings") or []
         for r in rows:
-            index, row = _binding_locate(live, r)
+            index, row = _binding_locate(live, r, owners=owners)
             if index is None:
                 raise Failed("binding %s vanished before the move" % r["key"][:80])
             if str(row.get("agentId") or "") not in ("", agent_id):
@@ -4745,9 +4781,11 @@ def _move_bindings(box, agent_id, head_id):
         return False, "settings unreadable after the binding move: %s" % exc, rows
     bindings = fresh.get("bindings") or []
     for r in rows:
-        index, row = _binding_locate(bindings, r)
+        index, row = _binding_locate(bindings, r, owners=owners)
         if index is None or str(row.get("agentId") or "") != head_id:
             return False, "binding %d does not name %s" % (r["index"], head_id), rows
+    if journal is not None:
+        journal(rows)
     return True, "", rows
 
 
@@ -4758,7 +4796,7 @@ def _bindings_prove(box, head_id, moved):
         return False, str(exc)
     bindings = fresh.get("bindings") or []
     for r in moved:
-        index, row = _binding_locate(bindings, r)
+        index, row = _binding_locate(bindings, r, owners=_binding_owners(r, head_id))
         if index is None or str(row.get("agentId") or "") != head_id:
             return False, "binding lost"
     return True, ""
@@ -4774,7 +4812,11 @@ def _bindings_undo(box, agent_id, moved):
     def back(c):
         live = c.get("bindings") or []
         for r in moved:
-            index, row = _binding_locate(live, r)
+            if not isinstance(r, dict):
+                continue
+            index, row = _binding_locate(live, r, owners=_binding_owners(r, agent_id))
+            if index is None:
+                index, row = _binding_locate(live, r)  # divergence probe only; never written below
             if index is None:
                 r["undo"] = "row gone; left as found"
                 continue
@@ -4841,7 +4883,13 @@ def _fold_one(box, receipt, agent_id, head_id):
     row["entry"] = json.loads(json.dumps(entry))
     row["old_model"] = entry.get("model")
     row["head"] = head_id
-    ok, detail, moved_b = _move_bindings(box, agent_id, head_id)
+
+    def _journal_bindings(planned):
+        # Z06-D4: the planned rows hit the disk before the settings write.
+        row["bindings_moved"] = planned
+        flush_receipt(box, receipt)
+
+    ok, detail, moved_b = _move_bindings(box, agent_id, head_id, journal=_journal_bindings)
     row["bindings_moved"] = moved_b
     flush_receipt(box, receipt)  # receipt on disk BEFORE anything is removed
     if not ok:
@@ -5764,7 +5812,8 @@ def _prove_rollback(box, receipt, only=None):
             if moved.get("undo") in ("row gone; left as found",) or \
                     str(moved.get("undo") or "").startswith("re-pointed by a later edit"):
                 continue  # an undo that correctly held a newer edit is not a loss
-            index, live_row = _binding_locate(bindings, moved)
+            index, live_row = _binding_locate(bindings, moved,
+                                              owners=_binding_owners(moved, agent_id))
             if index is None or str(live_row.get("agentId") or "") != agent_id:
                 return False, "binding not restored: %s" % agent_id
         for moved in row.get("jobs_moved") or []:

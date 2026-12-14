@@ -304,6 +304,92 @@ class Z06(unittest.TestCase):
                          {"channel": " Telegram ", "accountId": "Shared"},
                          "the match is never rewritten from its normalised key")
 
+    # ── RETURN fixes D1-D4 ────────────────────────────────────────────────
+    def test_d1_client_row_before_and_between_agent_rows(self):
+        twin = {"channel": "telegram", "accountId": "shared", "peer": "5"}
+        orders = (
+            [{"agentId": "client", "match": dict(twin)},
+             {"agentId": "dept-video", "match": dict(twin)}],
+            [{"agentId": "dept-video", "match": dict(twin)},
+             {"agentId": "client", "match": dict(twin)},
+             {"agentId": "dept-video", "match": dict(twin)}],
+        )
+        for rows in orders:
+            with self.subTest(first=rows[0]["agentId"]):
+                (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+                ok, detail, moved = self.m._move_bindings(
+                    self.box(), "dept-video", "dept-creative-media")
+                self.assertTrue(ok, detail)
+                after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+                for before, now in zip(rows, after):
+                    want = ("dept-creative-media" if before["agentId"] == "dept-video"
+                            else "client")
+                    self.assertEqual(now["agentId"], want)
+
+    def test_d1_ownerless_default_before_agent_row_stays_untouched(self):
+        twin = {"channel": "telegram", "accountId": "shared", "peer": "5"}
+        rows = [{"match": dict(twin)},
+                {"agentId": "dept-video", "match": dict(twin)}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        plan = self.m._binding_plan(self.box(), "dept-video", "dept-creative-media")
+        ok, detail, moved = self.m._move_bindings(
+            self.box(), "dept-video", "dept-creative-media")
+        self.assertTrue(ok, detail)
+        self.m._bindings_undo(self.box(), "dept-video", plan)
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertNotIn("agentId", after[0], "the default keeps no owner")
+        self.assertEqual(after[1]["agentId"], "dept-video")
+
+    def test_d2_no_switch_no_store_refuses_the_inventory(self):
+        self.m._CRON_FLAG_CACHE.clear()
+        os.environ["STUB_HELP"] = "--agent <id>  --json"
+        os.environ["STUB_JOBS"] = json.dumps([job(0)])
+        os.environ["STUB_MODE"] = "pages"
+        jobs, ok, why = self.m._cron_inventory(self.box())
+        self.assertFalse(ok)
+        self.assertIn("no full-visibility switch and no readable store", why)
+        self.seed_db([job(0), job(1, enabled=False)])
+        _, ok2, why2 = self.m._cron_inventory(self.box())
+        self.assertFalse(ok2)
+        self.assertIn("only in the store", why2)
+        self.m._CRON_FLAG_CACHE.clear()
+        os.environ.pop("STUB_HELP", None)
+
+    def test_d3_all_unparseable_store_rows_are_unread_not_zero(self):
+        db = self.root / "state" / "openclaw.sqlite"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db))
+        con.execute("create table if not exists cron_jobs (job_id text, job_json text, sort_order integer)")
+        con.execute("delete from cron_jobs")
+        con.execute("insert into cron_jobs values (?,?,?)", ("j00", "{truncated", 0))
+        con.execute("insert into cron_jobs values (?,?,?)", ("j01", "null", 1))
+        con.commit()
+        con.close()
+        jobs, ok = self.m._cron_list_from_db(self.box())
+        self.assertEqual(jobs, [])
+        self.assertFalse(ok)
+        self.seed_db([json.loads(json.dumps(job(0)))])
+        jobs2, ok2 = self.m._cron_list_from_db(self.box())
+        self.assertTrue(ok2)
+        self.assertEqual([j["id"] for j in jobs2], ["j00"])
+
+    def test_d4_plan_is_journaled_before_the_settings_write(self):
+        rows = [{"agentId": "dept-video", "match": {"channel": "telegram", "peer": "9"}}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        seen = []
+
+        def journal(planned):
+            live = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+            seen.append(([dict(r) for r in planned], live[0]["agentId"]))
+
+        ok, detail, moved = self.m._move_bindings(
+            self.box(), "dept-video", "dept-creative-media", journal=journal)
+        self.assertTrue(ok, detail)
+        self.assertTrue(seen, "journal fired")
+        self.assertEqual(seen[0][1], "dept-video",
+                         "the plan was on disk while the row still named the agent")
+        self.assertEqual(seen[0][0][0]["to"], "dept-creative-media")
+
     # ── B4 worksheet ──────────────────────────────────────────────────────
     def test_b4_worksheet_is_written_from_the_receipt_and_carries_no_payload(self):
         receipt = {"retired": [{"id": "dept-video", "done": True,
