@@ -1096,6 +1096,12 @@ def _rename_ceo(cfg, state):
     if not isinstance(names, dict):
         names = state.get("agentNames")
     new = roster.ceo_display_name((names or {}).get("ceo") if isinstance(names, dict) else None)
+    # Z30/D2: a personalised shipped default keeps its owner suffix, mirroring
+    # core_roster._effective_name; never invent one when none was carried.
+    given_fn = getattr(roster, "owner_given_name", None)
+    given = given_fn(old, CEO_ID) if given_fn else ""
+    if given and new and not str(new).endswith(" - " + given):
+        new = "%s - %s" % (str(new).split(" - ")[0], given)
     if not new or old == new:
         return ""
     entry["name"] = new
