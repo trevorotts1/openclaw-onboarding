@@ -26,6 +26,7 @@ from test_only_readback import paid_image_plan, patch_paid_budget  # noqa: E402
 from hermetic_child_env import hermetic_env  # noqa: E402
 from launcher_core import cli, dependencies, intake  # noqa: E402
 sys.path.insert(0, str(SKILL_ROOT / "tests"))
+from price_cache_fixture import seed_price_cache  # noqa: E402
 from test_assemble_binding import COUNCIL, DispatchedRun, plan_hash  # noqa: E402
 from test_page_designs_real import recorded_design_approval  # noqa: E402
 from launcher_core.constants import resolve_ref, resolve_skill_dir  # noqa: E402
@@ -80,6 +81,7 @@ class _Tmp(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
+        seed_price_cache(self)  # never the machine's own price cache (B21 QC: AF-LAUNCH-IMAGE-PLAN-CAP)
         patch_paid_budget(self)
 
     def write(self, name, doc):
