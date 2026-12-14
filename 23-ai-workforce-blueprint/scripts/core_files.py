@@ -47,17 +47,29 @@ Counters, defined once so nobody has to guess:
 
 Z31 B4 -- intended load order and budget, one line per file (source: the six
 ``BOOTSTRAP_FILES`` OpenClaw loads before an agent's first turn, the order
-``scripts/bootstrap-payload.py`` and ``docs/COMPACT-CORE-SOP.md`` name; caps
-from the box's ``openclaw.json``, never invented here)::
+``scripts/bootstrap-payload.py`` L53 names; caps from the box's
+``openclaw.json`` ``agents.defaults``, never invented here)::
 
-    #  file         hard cap                                   soft (this tool)
-    1  AGENTS.md    bootstrapMaxChars, else 200,000             keep byte-identical
-    2  TOOLS.md     bootstrapMaxChars, else 200,000             keep byte-identical
-    3  USER.md      bootstrapMaxChars, else 200,000             keep byte-identical
-    4  MEMORY.md    bootstrapMaxChars, else 200,000             1,500 (new head)
-    5  SOUL.md      bootstrapMaxChars, else 200,000             1,800 head / 3,000 CEO
-    6  IDENTITY.md  bootstrapMaxChars, else 200,000             1,200
+    #  file         hard cap (source below)                     soft (this tool)
+    1  AGENTS.md    bootstrapMaxChars, else 20,000              keep byte-identical
+    2  TOOLS.md     bootstrapMaxChars, else 20,000              keep byte-identical
+    3  USER.md      bootstrapMaxChars, else 20,000              keep byte-identical
+    4  MEMORY.md    bootstrapMaxChars, else 20,000              1,500 (new head)
+    5  SOUL.md      bootstrapMaxChars, else 20,000              1,800 head / 3,000 CEO
+    6  IDENTITY.md  bootstrapMaxChars, else 20,000              1,200
        ALL SIX      bootstrapTotalMaxChars, else 400,000        no soft line
+
+Per-row source (every row above): ``bootstrapMaxChars`` /
+``bootstrapTotalMaxChars`` read from ``openclaw.json`` ``agents.defaults``
+(``gateway_bootstrap_limit`` / ``gateway_bootstrap_total_limit`` below);
+this tool's fallbacks are 20,000 / 400,000 (``GATEWAY_BOOTSTRAP_DEFAULT``
+L139, ``GATEWAY_BOOTSTRAP_TOTAL_DEFAULT`` L148). Fleet installs set
+200,000 / 400,000 instead (``install.sh`` L3962-3963), which is also
+``scripts/bootstrap-payload.py`` L54-58 ``DEFAULT_PER_FILE`` /
+``DEFAULT_TOTAL``. Soft limits are this tool's constants below (L129-132).
+Note ``docs/COMPACT-CORE-SOP.md`` L24-33 lists a different lean-target
+order (MEMORY.md before USER.md); the table order follows
+``scripts/bootstrap-payload.py`` L53 / ``BOOTSTRAP_FILES`` L149.
 
 No size above is a measurement of any live box: the caps are read from config
 or the upstream default, and nothing here claims a runtime load figure. The
