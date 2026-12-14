@@ -93,6 +93,13 @@ if [[ "$APP_DIR_FLAG_SET" == "true" && -z "$APP_DIR_FLAG" ]]; then
 fi
 set -- "${_POSITIONAL[@]+"${_POSITIONAL[@]}"}"
 
+# B18 (QC4529 rounds 2-3): honour the round-2 send request name too. Both
+# spellings mean "authorized delivery this run"; neither sends anything by
+# default. No flag = mint/verify only, nothing reaches the owner.
+if [[ "${CC_SEND_INTERVIEW_LINK:-}" == "1" ]]; then
+  SEND_INTERVIEW_LINK=true
+fi
+
 CLIENT_SLUG="${1:-}"
 COMPANY_NAME="${2:-}"
 CONTACT_EMAIL="${3:-}"
@@ -2326,11 +2333,14 @@ PYDB
 cc_launch_stage() {
   # B18: the invite stage only DELIVERS a client message under the explicit
   # --send-interview-link flag; every other run mints/verifies without sending.
+  # B18 (QC4529 round 2/3): forward EVERY argument ("$@") to the launcher, not
+  # just $1 — the general gate asserts the shipped body carries the "$@" form.
   if [[ "$1" == "invite" && "$SEND_INTERVIEW_LINK" == "true" ]]; then
+    shift
     python3 "$SKILL_DIR/scripts/interview-launch.py" invite --state "$STATE_FILE" \
-      --app "$DASHBOARD_DIR" --root "$OC_ROOT" --send-interview-link >>"$LOG_FILE" 2>&1
+      --app "$DASHBOARD_DIR" --root "$OC_ROOT" --send-interview-link "$@" >>"$LOG_FILE" 2>&1
   else
-    python3 "$SKILL_DIR/scripts/interview-launch.py" "$1" --state "$STATE_FILE" \
+    python3 "$SKILL_DIR/scripts/interview-launch.py" "$@" --state "$STATE_FILE" \
       --app "$DASHBOARD_DIR" --root "$OC_ROOT" >>"$LOG_FILE" 2>&1
   fi
 }
@@ -2728,6 +2738,43 @@ else
 fi
 
 # ----------------------------------------------------------------------
+# PHASE 6e0 -- CC runtime branding (B19): write the known company identity
+# into config/company-config.json so the config name matches the DB owner
+# name bound in BLOCK A (cc_launch_stage bind-database). Without this, a
+# fresh install ships the CC template placeholder "Your Company" while
+# companies.name already holds the real owner name, and cc-health-check
+# reports company_branding DEGRADED. Must run in BLOCK A, BEFORE the
+# interview gate (~:3184 exit 0): fresh installs have interviewComplete
+# != true, so a BLOCK B (phase 6e1) call alone never runs on that path.
+# The reconciler replaces ONLY the exact placeholder and treats
+# unresolved departments as rc=2 (advisory): identity still applies.
+# Runs unconditionally (idempotent): healthy boxes get a no-op rc=0.
+cc_apply_company_branding() {
+  log "INFO" "phase=6e0 cc-runtime-branding: reconciling company-config identity"
+  local _cc_reconcile_py=""
+  local _cc_cand
+  for _cc_cand in \
+    "$(dirname "$SKILL_DIR")/shared-utils/reconcile_command_center_runtime.py" \
+    "$OC_ROOT/skills/shared-utils/reconcile_command_center_runtime.py" \
+    "$HOME/.openclaw/skills/shared-utils/reconcile_command_center_runtime.py"; do
+    if [[ -f "$_cc_cand" ]]; then _cc_reconcile_py="$_cc_cand"; break; fi
+  done
+  if [[ -n "$_cc_reconcile_py" ]] && command -v python3 >/dev/null 2>&1; then
+    local _cc_rc=0
+    python3 "$_cc_reconcile_py" --workspace "$(dirname "$STATE_FILE")" --command-center-dir "$DASHBOARD_DIR" >>"$LOG_FILE" 2>&1 || _cc_rc=$?
+    if [[ "$_cc_rc" -eq 0 || "$_cc_rc" -eq 2 ]]; then
+      log "INFO" "phase=6e0 cc-runtime-branding: reconciler exit $_cc_rc (0=reconciled, 2=departments unprovisioned; identity applied either way)"
+      if [[ -f "$STATE_FILE" ]]; then state_set '.commandCenterBranding = true'; fi
+    else
+      log "WARN" "phase=6e0 cc-runtime-branding: reconciler exited $_cc_rc — see $LOG_FILE"
+      if [[ -f "$STATE_FILE" ]]; then state_set '.commandCenterBranding = false'; fi
+    fi
+  else
+    log "WARN" "phase=6e0 cc-runtime-branding: reconciler not found — company-config branding stays at template (see update-skills U6d)"
+    if [[ -f "$STATE_FILE" ]]; then state_set '.commandCenterBranding = "script-missing"'; fi
+  fi
+}
+
 # PHASE 6 — Dashboard deploy / update
 # ----------------------------------------------------------------------
 log "INFO" "phase=6 dashboard-deploy: starting"
@@ -2820,6 +2867,7 @@ if [[ "$UPDATE_ONLY" == "true" ]]; then
   # canonical process, so it is never fighting a duplicate alias for :4000.
   if [[ -n "$(state_get '.launchBootstrap')" ]]; then
     cc_launch_stage bind-database || fail_install "client company binding failed; refusing service startup"
+    cc_apply_company_branding
   fi
   cc_reconcile_pm2_names
   # (1) P1-07: build + restart now route through CC's OWN canonical update
@@ -2917,6 +2965,7 @@ else
   log "INFO" "phase=6: starting dashboard via pm2 as '$CC_PM2_NAME' on CC_PORT=$DASHBOARD_PORT"
   if [[ -n "$(state_get '.launchBootstrap')" ]]; then
     cc_launch_stage bind-database || fail_install "client company binding failed; refusing service startup"
+    cc_apply_company_branding
   fi
   cc_reconcile_pm2_names
   pm2 delete "$CC_PM2_NAME" >/dev/null 2>&1 || true
@@ -3650,6 +3699,14 @@ else
   log "WARN" "phase=6e seed-dashboard-content: $SEED_DASH not found (or python3 missing) -- skipping (board may be empty)"
   if [[ -f "$STATE_FILE" ]]; then state_set '.commandCenterDashboardContentSeeded = "script-missing"'; fi
 fi
+
+# ----------------------------------------------------------------------
+# PHASE 6e1 -- CC runtime branding (B19): BLOCK A (phase 6e0) already ran
+# cc_apply_company_branding right after bind-database, before the
+# interview gate. Repeat here as belt-and-braces for the full lane
+# (idempotent; reconciler replaces only the exact placeholder).
+# ----------------------------------------------------------------------
+cc_apply_company_branding
 
 # ----------------------------------------------------------------------
 # PHASE 6e2 -- Department runtime parity guard (per-department reconciliation)

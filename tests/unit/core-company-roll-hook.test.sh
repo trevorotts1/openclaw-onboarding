@@ -53,6 +53,10 @@ cat > "$T/bin/openclaw" <<'EOF'
 #!/usr/bin/env bash
 # The only stand-in in this test: OpenClaw's CLI, backed by OC_FAKE_BOX.
 box="${OC_FAKE_BOX:?}"
+if [ "${1:-}" = "cron" ] && [ "${2:-}" = "list" ] && { [ "${3:-}" = "--help" ] || [ "${3:-}" = "-h" ]; }; then
+  echo "usage: openclaw cron list [--json] [--agent <id>] --all"
+  exit 0
+fi
 if [ "${1:-}" = "gateway" ] && [ "${2:-}" = "call" ] && [ "${3:-}" = "--help" ]; then
   echo "Usage: openclaw gateway call [options] <method>"
   echo "Arguments:"

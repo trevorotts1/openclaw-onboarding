@@ -334,6 +334,24 @@ def bind_database(path, app):
         if any(r!=(s['companyId'],s['companySlug']) for r in row): raise ValueError('company database identity conflict')
         db.execute('INSERT OR IGNORE INTO companies(id,name,slug) VALUES(?,?,?)',(s['companyId'],s['companyName'],s['companySlug']))
     db.close()
+    # B19 (2026-12-13): branding must agree in BOTH stores. The database row
+    # above carries companyName; the CC runtime config (config/company-config
+    # .json) shipped with the template placeholder "Your Company" and the
+    # fresh-install path never wrote the owner name into it, so cc-health-check
+    # reported company_branding DEGRADED (config vs database mismatch).
+    # Replace ONLY the exact shipped placeholder — never an operator-set or
+    # reconciled name — and never invent a name when state carries none.
+    config_path=app/'config'/'company-config.json'
+    if config_path.is_file() and s.get('companyName'):
+        try:
+            config=json.loads(config_path.read_text(encoding='utf-8'))
+        except (ValueError,OSError):
+            config=None
+        if isinstance(config,dict) and config.get('companyName')=='Your Company':
+            config['companyName']=s['companyName']
+            tmp=config_path.with_suffix('.json.tmp')
+            tmp.write_text(json.dumps(config,indent=2)+'\n',encoding='utf-8')
+            os.replace(tmp,config_path)
     update(path,lambda current: current['launchBootstrap'].update(status='company-bound',databasePath=str(dbpath)))
 
 

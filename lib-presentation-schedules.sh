@@ -1303,8 +1303,16 @@ _fix61_resolve_scripts_src() {
     # function only adapts its answer to the schedule lib's contract. The
     # repo-checkout candidate the old shape probed first is tier 3/4 today, and
     # the materialized department is tier 2/4 — same order, one implementation.
+    # B7 (2026-12-13): on the documented curl-to-file first run, _SCRIPT_DIR is
+    # the download dir ($HOME), never the checkout. The materialized package at
+    # $ONBOARDING_DIR and this lib's own tree are the homes Step 4 populated.
+    local _lib_root=""
+    _lib_root="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)" || _lib_root=""
     for _c in "$_SCRIPT_DIR/23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
-              "$_SCRIPT_DIR/../23-ai-workforce-blueprint/templates/role-library/presentations/scripts"; do
+              "$_SCRIPT_DIR/../23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
+              "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
+              "${_lib_root:+$_lib_root/23-ai-workforce-blueprint/templates/role-library/presentations/scripts}"; do
+        [ -n "$_c" ] || continue
         [ -f "$_c/presentation-resolve-scripts.sh" ] && { _lib="$_c/presentation-resolve-scripts.sh"; break; }
     done
     if [ -n "$_lib" ]; then

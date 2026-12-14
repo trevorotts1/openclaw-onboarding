@@ -138,6 +138,9 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
 if args[:2] == ["sessions", "list"]:
     print("[]")
     raise SystemExit(0)
+if args[:2] == ["cron", "list"] and "--help" in args:
+    print("usage: openclaw cron list --json --all")
+    raise SystemExit(0)
 if args[:2] == ["cron", "list"]:
     print('{"jobs": [], "hasMore": false}')
     raise SystemExit(0)

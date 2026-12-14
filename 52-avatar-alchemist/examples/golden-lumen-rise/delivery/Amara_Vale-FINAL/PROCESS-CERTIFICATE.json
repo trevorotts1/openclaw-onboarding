@@ -3,16 +3,16 @@
   "skill": "52-avatar-alchemist",
   "run_id": "golden-lumen-rise",
   "manifest_version": "1.0.0",
-  "manifest_sha256": "2406c82e7b02429b8e69caf868eafce3d0df036eaabb5b23f5725788171e6b9b",
+  "manifest_sha256": "1a65606cd91832312ee23e45586fc16e9de3175af2e3c133473bf1926dbba0fe",
   "stages_attested": 40,
   "content_gate": "PASS",
   "qc_score": 10.0,
   "qc_floor": 8.5,
   "qc_semantic_score": 9.0,
   "qc_semantic_floor": 8.5,
-  "qc_semantic_signature": "4c849e80ecfdc7832c5e84f1679257d9e53edd857e683454c9d6e0c7dea987ba",
-  "qc_cert_signature": "f4bb0c4d5a68a9bb626ae596be0141fd1a42608f6973e9584b82e12ef052cb5b",
-  "provenance_chain_sha256": "661a4e4f8da5b5333d1e0c8cc45a83ce4c0165522b262d281fbdecba33c0ec4c",
+  "qc_semantic_signature": "6107e6da64742c43fcdba29d474e2023752884099245fd5d850f301b88c89ff1",
+  "qc_cert_signature": "a0999297fcec046e1593d467c76f61c08654217d6ece3dfeb9a21b4068ec72f0",
+  "provenance_chain_sha256": "8261e0a5128bba0e5a210219ecae65d5c4516135c46224f33ba03f2dd41cfbfb",
   "chain": [
     {
       "stage": "01-avatar-questions-1-30",
@@ -172,12 +172,12 @@
     },
     {
       "stage": "40-landing-image-prompts",
-      "sha256": "91150c72b87135eda13ab6182a60b1919feedd7d146f62440247760ebb799245"
+      "sha256": "6a317b455a1499653aa77e20d50579ae1159f86ff8a57a4d091322b8c110c437"
     }
   ],
-  "front_door_nonce_sha256": "3d03d5dc7167575c740559b56047b13e2530fe9c7d60e58785401fd6fcf29124",
-  "delivery_manifest_sha256": "6dfc5cb84c97ca46587fd0656f31a4204a44cccfd15acaad4785e1eb85569f35",
+  "front_door_nonce_sha256": "766d9d300c8735098838f83f6ac2daee14236dace59f0d4e5cd646b61d73a067",
+  "delivery_manifest_sha256": "3e095a6b7a5488dbbfbd27f01dff4b768206a39b427a994ca6cefd0df8c6e54e",
   "delivery_file_count": 18,
-  "issued_utc": "2026-12-13T20:40:20Z",
-  "signature": "76e3e0ef0ececf42168b3e00628649aa9848e41e404b4a9f48202e0e6b0a8836"
+  "issued_utc": "2026-12-14T07:02:25Z",
+  "signature": "7166b39348d95db22f3074c61a24ca7bd33486e2d0845a1062534347b59e5dcb"
 }

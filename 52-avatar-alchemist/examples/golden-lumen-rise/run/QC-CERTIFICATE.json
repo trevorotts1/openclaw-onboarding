@@ -1,7 +1,7 @@
 {
   "certificate": "avatar-alchemist-qc-cert",
   "run_id": "golden-lumen-rise",
-  "issued_utc": "2026-12-13T20:40:20Z",
+  "issued_utc": "2026-12-14T07:02:25Z",
   "qc_score": 10.0,
   "content_gate_pass": true,
   "content_gate_violation_count": 0,
@@ -20,5 +20,5 @@
   "notes": [],
   "qc_methodology": "deterministic 10-category structural/provenance composite computed by aa_qc_cert.py (a separate program from the generator and the delivery gate) over the on-disk run; NOT a human or LLM semantic prose-quality grade.",
   "verifier": "aa_qc_cert.py",
-  "signature": "f4bb0c4d5a68a9bb626ae596be0141fd1a42608f6973e9584b82e12ef052cb5b"
+  "signature": "a0999297fcec046e1593d467c76f61c08654217d6ece3dfeb9a21b4068ec72f0"
 }
