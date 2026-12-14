@@ -1310,12 +1310,20 @@ _fix61_resolve_scripts_src() {
     if [ -n "$_lib" ]; then
         # shellcheck disable=SC1090
         . "$_lib"
-        _c="$(presentation_resolve_scripts_dir 2>/dev/null)" || _c=""
+        local _rc=0 _err
+        _err="$(_pres_tmp).err" 2>/dev/null || _err="${TMPDIR:-/tmp}/pres-sched.$$.err"
+        _c="$(presentation_resolve_scripts_dir 2>"$_err")" || _rc=$?
+        if [ "$_rc" -eq 2 ] || [ "$_rc" -eq 4 ]; then
+            warn "FIX 61: presentation scripts resolver refused (rc=$_rc): ${PRESENTATION_SCRIPTS_REASON:-$(cat "$_err" 2>/dev/null)} — refusing legacy fallback." >&2
+            rm -f "$_err"
+            return 1
+        fi
+        rm -f "$_err"
         if [ -n "$_c" ] && [ -f "$_c/presentation-intake-poll.sh" ]; then
             printf '%s\n' "$_c"
             return 0
         fi
-        [ -n "$_c" ] || true   # fall through to the legacy probe below
+        # rc 0/1/3 with no usable poller: fall through to the legacy probe below.
     fi
     _c="$_SCRIPT_DIR/23-ai-workforce-blueprint/templates/role-library/presentations/scripts"
     if [ -f "$_c/presentation-intake-poll.sh" ]; then

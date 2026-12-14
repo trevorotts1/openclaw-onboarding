@@ -377,11 +377,13 @@ _pres_tmp() {
     printf '%s/pres-scripts.$$.%s' "${TMPDIR:-/tmp}" "$RANDOM"
 }
 
-# presentation_resolve_helper <module-name>
-# B3: prove_sp_intake / intake_trace_check. Same scripts package first, then a
-# declared sibling source (51-signature-presentation/scripts) in the supported
-# development layout — the repo checkout where both trees are siblings, and the
-# bound installation's skills dir. NEVER an unbound home directory.
+# presentation_resolve_helper <module-name> <scripts-dir> — shell mirror of
+# deck-intake-driver.py _skill51_helper_candidates (the live Python owner of
+# B3 helper search). Kept for shell callers that source this lib; no in-repo
+# shell caller yet. Same package first, then a declared sibling source
+# (51-signature-presentation/scripts) in the supported development layout —
+# the repo checkout where both trees are siblings, and the bound
+# installation's skills dir. NEVER an unbound home directory.
 # Prints the absolute helper path; returns 0 found, 1 not found.
 # PRESENTATION_HELPER_REASON carries the reason and the relative attempts.
 presentation_resolve_helper() {

@@ -364,3 +364,35 @@ def test_intake_driver_uses_one_helper_search():
     # Both helper consumers go through the one search.
     assert src.count("_skill51_helper_candidates(") >= 2
     assert "def _bound_roots(" in src
+
+
+def test_schedule_lib_refuses_legacy_fallback_on_resolver_conflict(tmp_path):
+    """D-Z15-1 closure: two registered engines -> resolver rc2. The schedule
+    lib must return 1 and warn with the reason, never silently pick the
+    legacy repo-checkout scripts dir."""
+    root = tmp_path / "root"
+    a = _make_engine(tmp_path / "ws-a" / "departments" / "Presentations" / "scripts").parents[2]
+    b = _make_engine(tmp_path / "ws-b" / "departments" / "Presentations" / "scripts").parents[2]
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "openclaw.json").write_text(
+        '{"agents": {"entries": {"dept-presentations": {"workspace": "%s"}},'
+        ' "list": [{"id": "main", "workspace": "%s"}]}}' % (a, b)
+    )
+    repo_root = _SCRIPTS_DIR.parents[4]
+    # _SCRIPT_DIR inside lib-presentation-schedules.sh points at the scripts
+    # dir's repo; here it must resolve to this checkout so _lib is found.
+    sched = repo_root / "lib-presentation-schedules.sh"
+    assert sched.is_file(), f"schedule lib not found at {sched}"
+    script = (
+        f'_SCRIPT_DIR="{repo_root}"\n'
+        'warn() { echo "WARN: $*" >&2; }\n'
+        '_fix61_selected_workspace() { echo "should-not-be-called"; return 1; }\n'
+        f'. "{sched}"\n'
+        '_fix61_resolve_scripts_src; echo "RC=$?"\n'
+    )
+    env = {"HOME": str(tmp_path), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+           "OPENCLAW_ROOT": str(root), "TMPDIR": str(tmp_path)}
+    result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    assert "RC=1" in result.stdout, result.stdout + result.stderr
+    assert "presentation-resolve-scripts" not in result.stdout, result.stdout
+    assert "conflicting authoritative roots" in result.stderr, result.stdout + result.stderr
