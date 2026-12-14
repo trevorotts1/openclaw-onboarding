@@ -60,6 +60,7 @@ sys.path.insert(0, str(HERE.parent))  # scripts/ holds create_role_workspaces
 import create_role_workspaces as crw  # noqa: E402
 
 MIN_BYTES = 3072  # same substance floor the installer enforces
+CARRY_STORE_NAMES = {"r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"}  # Z10 D1: retired-memory store, never a department
 CEO_DEPT = "ai-ceo"
 CEO_NAME_KEYS = ("aiCeoName", "ai_ceo_name", "aiCEOName", "agentName")
 PLACEHOLDER_MARKERS = (
@@ -342,7 +343,7 @@ def run(a):
 
     for dept in sorted(depts.iterdir(), key=lambda p: p.name.lower()):
         if (not dept.is_dir() or dept.is_symlink() or dept.name.startswith((".", "_"))
-                or ".bak" in dept.name):
+                or ".bak" in dept.name or dept.name.lower() in CARRY_STORE_NAMES):
             continue
         rep["departments_scanned"] += 1
         try:

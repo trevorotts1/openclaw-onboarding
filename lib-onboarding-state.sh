@@ -1116,6 +1116,30 @@ oc_pydeps_lookup() {   # oc_pydeps_lookup <python>  -> every EXISTING pydeps fol
   return 0
 }
 
+# oc_pydeps_export <python>  (B17) -> echo the PYTHONPATH value the installer
+# must publish so every python the agent or a verify script spawns can import
+# the pydeps packages. The pydeps contract above covers importers that put the
+# folder on sys.path themselves; skills 49 and 59 spawn bare python3
+# subprocesses that do not, so on a fresh Mac (PEP 668: packages land only in
+# <root>/pydeps/py<X.Y>/) their verify runs failed unless the caller exported
+# PYTHONPATH by hand. Publishing the path in the box env (secrets/.env +
+# openclaw.json env.vars, via _shared_write_env/_shared_write_ocjson when the
+# caller has them) puts it where agents and verify scripts run. Value: the
+# install folder first, then any existing PYTHONPATH entries, colon-joined,
+# no trailing colon. Empty stdout when no folder exists yet.
+oc_pydeps_export() {
+  local _dir _prev="" _out=""
+  _dir="$(oc_pydeps_dir "$1")" || return 1
+  [ -d "$_dir" ] || return 0
+  _prev="${PYTHONPATH:-}"
+  if [ -n "$_prev" ]; then
+    case ":$_prev:" in *":$_dir:"*) _out="$_prev" ;; *) _out="$_dir:$_prev" ;; esac
+  else
+    _out="$_dir"
+  fi
+  printf '%s\n' "$_out"
+}
+
 # ------------------------------------------------------------
 # oc_ensure_jsonschema [--check|--apply]       (CON-13)
 #   Skills 49, 71, 78-83, 44 and 38 import `jsonschema` (Skill 79's checkout
@@ -1235,6 +1259,17 @@ RECEOF
   if _why="$(_oc_jsonschema_probe)"; then
     echo "  jsonschema-prereq: OK: $_spec importable in $_py"
     _oc_jsonschema_receipt READY "already importable"
+    # B17: publish the pydeps folder for bare-python consumers (skills 49/59
+    # verify + agent shell). Best-effort: the _shared_write_* helpers exist in
+    # install.sh/update-skills.sh; a bare --check caller may not have them.
+    if [ "$_mode" = "apply" ]; then
+      local _pp; _pp="$(oc_pydeps_export "$_py" 2>/dev/null || true)"
+      [ -n "$_pp" ] && export PYTHONPATH="$_pp"
+      if [ -n "$_pp" ]; then
+        command -v _shared_write_env >/dev/null 2>&1 && _shared_write_env "PYTHONPATH" "$_pp" || true
+        command -v _shared_write_ocjson >/dev/null 2>&1 && _shared_write_ocjson "PYTHONPATH" "$_pp" || true
+      fi
+    fi
     return 0
   fi
   if [ "$_mode" = "check" ]; then
@@ -1254,6 +1289,12 @@ RECEOF
   if _why="$(_oc_jsonschema_probe)"; then
     echo "  jsonschema-prereq: OK: installed $_spec into $_dir and verified the import"
     _oc_jsonschema_receipt READY "installed into $_dir by oc_ensure_jsonschema"
+    local _pp2; _pp2="$(oc_pydeps_export "$_py" 2>/dev/null || true)"
+    [ -n "$_pp2" ] && export PYTHONPATH="$_pp2"
+    if [ -n "$_pp2" ]; then
+      command -v _shared_write_env >/dev/null 2>&1 && _shared_write_env "PYTHONPATH" "$_pp2" || true
+      command -v _shared_write_ocjson >/dev/null 2>&1 && _shared_write_ocjson "PYTHONPATH" "$_pp2" || true
+    fi
     return 0
   fi
   _oc_jsonschema_receipt NOT_READY "$_spec still not importable in $_py after install into $_dir: $_why"

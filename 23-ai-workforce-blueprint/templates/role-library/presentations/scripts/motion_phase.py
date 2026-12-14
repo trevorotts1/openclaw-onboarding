@@ -220,8 +220,19 @@ def run(run_dir: Path) -> int:
                       f"{_motion.MOTION_MAX_PIECES_PER_DECK}"})
 
     record["slides"] = entries
+    # Z14-D5: name the qualified reviewer (policy, not the producer role).
+    try:
+        from presentation_job.persona_service.policy import policy_for_phase
+        _pol = policy_for_phase(_motion.MOTION_PHASE_ID)
+        reviewer_roles = list(_pol.get("reviewer_roles") or [])
+        producer_role = _pol.get("producer_role", "")
+    except Exception:  # noqa: BLE001
+        reviewer_roles, producer_role = [], ""
     record["phase_audit"] = {
         "phase": _motion.MOTION_PHASE_ID,
+        "reviewer_roles": reviewer_roles,
+        "reviewer_role": reviewer_roles[0] if reviewer_roles else "",
+        "producer_role": producer_role,
         "audited_at": _now_iso(),
         "record_rebuilt": rebuilt,
         "election": election,

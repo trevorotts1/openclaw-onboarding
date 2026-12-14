@@ -61,17 +61,44 @@ def complete(outbox, job_id, stage_slug, actor, reviewer, evidence, **kw):
                  reviewer=reviewer, evidence=evidence, **kw)
 
 
-def ensure(outbox, job_id, title, stages):
+def ensure(outbox, job_id, title, stages, run_dir=None):
     """F11: make sure this run HAS a campaign card before one is parked.
 
     `enqueue_create` dedupes on the campaign identity key, so a run whose card
     already exists enqueues nothing. This is what makes every run — chat or
     studio — carry the cards, without a second creation site.
+
+    Z19 B4: `run_dir` binds the campaign's ORIGINAL requester — the run's
+    canonical origin record (channel + conversation the work was asked in,
+    `control/origin.json`), read through the origin reader chat and cards
+    already share. The board's create schema carries these fields so report-back
+    returns to the conversation that asked for the work; a None run_dir keeps
+    today's shape (no fields, no reading).
     """
+    requester = _requester_fields(run_dir)
     return _row(outbox, outbox.enqueue_create(
         job_id, (str(title or "Drama Song Ad"))[:500], stages or [],
         workspace=outbox.workspace, department="video",
-        title_prefix="Drama Song Ad"))
+        title_prefix="Drama Song Ad", **requester))
+
+
+def _requester_fields(run_dir):
+    """The create schema's requester fields from the run's origin record:
+    {"requester_channel": ..., "requester_chat_id": ...} or {} — never a guess
+    and never a second origin source."""
+    if not run_dir:
+        return {}
+    try:
+        from choice_card.intake_card import delivery_outbox as DO  # noqa: PLC0415
+        origin = DO.resolve_origin(str(run_dir))
+    except Exception:                        # noqa: BLE001 - no origin: no fields
+        return {}
+    if not isinstance(origin, dict):
+        return {}
+    channel, chat = str(origin.get("channel") or "").strip(), \
+        str(origin.get("conversation_id") or "").strip()
+    return {"requester_channel": channel, "requester_chat_id": chat} \
+        if channel and chat else {}
 
 
 def park(outbox, job_id, stage_slug, actor, ask, **kw):

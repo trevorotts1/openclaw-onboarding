@@ -33,6 +33,35 @@ import build_deck as bd  # noqa: E402
 import test_preflight as tp  # noqa: E402
 
 
+# The documented post-preflight closeout wirings, mirrored from
+# tests/test_fix36_registry_parity_cand17.py's CLOSEOUT_WIRED ledger (each
+# tuple there carries the SOP line that documents its off-preflight firing
+# point). Duplicated rather than imported because the 999 vendor tree ships
+# scripts/ WITHOUT tests/, and this file must keep asserting there.
+_CLOSEOUT_WIRED = frozenset({
+    "check_package_cleanliness", "run_postflight_gate", "_chk_cc_registered",
+    "_chk_notes_pane", "_chk_spelling", "_chk_text_fits", "_chk_type_size",
+    "check_phase_preconditions", "check_qc_phase_report_real",
+    "kie_balance_preflight", "ocr_engine_preflight",
+})
+
+
+def _manifest_path() -> Path:
+    """The approved PIPELINE-MANIFEST.json for this checkout.
+
+    Same walk-up sync_check.find_repo_root performs: the cluster copy at
+    <repo>/universal-sops/presentation-slide-craft/ when this is a repo
+    checkout, else the deployed department copy beside the scripts."""
+    for parent in [HERE, *HERE.parents]:
+        cand = parent / "universal-sops" / "presentation-slide-craft" / "PIPELINE-MANIFEST.json"
+        if cand.is_file():
+            return cand
+    deployed = HERE.parent / "sops" / "PIPELINE-MANIFEST.json"
+    if deployed.is_file():
+        return deployed
+    raise AssertionError(f"no PIPELINE-MANIFEST.json found from {HERE}")
+
+
 class ReadTracingPrimitiveTest(unittest.TestCase):
     def test_trace_reads_observes_a_path_read_via_pathlib(self):
         d = Path(tempfile.mkdtemp())
@@ -167,11 +196,33 @@ class BeforeAfterCountTest(unittest.TestCase):
 
     def test_before_after_capability_counts(self):
         total = len(bd.PREFLIGHT_REQUIRED)
-        self.assertEqual(total, 62)
+        # The expected count is DERIVED from the approved manifest, never a
+        # pinned literal. It was 62 until Skill 72 MG-036 added phase
+        # P8.15-MOTION carrying the manifest-declared `_chk_motion_media`; a
+        # literal 62 then read a legitimate, separately-declared gate as a
+        # defect. Deriving keeps EVERY independent requirement: a checker the
+        # manifest declares but the registry omits, and a registry entry the
+        # manifest does not document, both still fail (below).
+        expected = self._expected_checker_ids()
+        registered = [getattr(e[3], "__name__", str(e[3]))
+                      for e in bd.PREFLIGHT_REQUIRED]
+        self.assertEqual(
+            sorted(registered), sorted(expected),
+            "PREFLIGHT_REQUIRED must carry exactly the checker ids the approved "
+            "manifest declares (every phase preflight/additional_preflight "
+            "checker plus every build_deck entry-point py_symbol), minus the "
+            "documented post-preflight closeout wirings, with the image-QC "
+            "scheduler standing in for its declared delegate _chk_image_qc. "
+            f"registry-only={sorted(set(registered) - expected)} "
+            f"manifest-only={sorted(expected - set(registered))}")
+        self.assertEqual(total, len(expected))
+
         before_capable = sum(1 for rel, *_ in bd.PREFLIGHT_REQUIRED if rel is not None)
         before_blind = total - before_capable
-        self.assertEqual(before_capable, 10)
-        self.assertEqual(before_blind, 52)
+        self.assertGreater(before_capable, 0)
+        self.assertGreater(before_blind, before_capable,
+                           "the blind-spot majority this audit exists for must "
+                           "still be the majority")
 
         run_dir = tp.make_workdir(True)
         try:
@@ -191,6 +242,49 @@ class BeforeAfterCountTest(unittest.TestCase):
         self.assertGreater(after_capable_of_previously_blind, 0,
                             "at least one previously-blind (rel=None) gate must now "
                             "have an empirically observed, hashable file")
+
+    @staticmethod
+    def _expected_checker_ids():
+        """The checker ids the approved manifest declares, as a set.
+
+        Three groups, each an independent requirement:
+          * every phase preflight / additional_preflight `checker`;
+          * every `_chk_`/`check_`/`run_`/`*_preflight` py_symbol on a
+            build_deck-enforced autofail row (the entry-point set);
+          * minus the documented CLOSEOUT_WIRED symbols, which fire after
+            preflight by design and never belong in this registry.
+        One documented substitution: `check_image_qc_report_gate` is the
+        run-dir-scoped scheduler that delegates to the manifest-declared
+        `_chk_image_qc`, so the registry carries the wrapper where the manifest
+        names the delegate — both are pinned here, so neither can vanish.
+
+        Read straight from the manifest + build_deck (the LIVE surfaces), not
+        from a sibling test: the 999 vendor tree ships scripts/ WITHOUT tests/,
+        so a test that imported tests/ would silently lose this assertion
+        there."""
+        manifest = json.loads(_manifest_path().read_text(encoding="utf-8"))
+        declared = set()
+        for ph in manifest["phases"]:
+            pf = ph.get("preflight") or {}
+            if pf.get("checker"):
+                declared.add(pf["checker"])
+            for ap in ph.get("additional_preflights") or []:
+                if ap.get("checker"):
+                    declared.add(ap["checker"])
+        for row in manifest["autofails"]:
+            if row.get("enforced_by") != "build_deck":
+                continue
+            sym = row.get("py_symbol")
+            if isinstance(sym, str) and (
+                    sym.startswith(("_chk_", "check_", "run_"))
+                    or sym.endswith("_preflight")):
+                declared.add(sym)
+        expected = declared - _CLOSEOUT_WIRED
+        # The wrapper stands in for the delegate it hands off to; asserting
+        # both keeps the delegation pinned rather than assumed.
+        expected.discard("_chk_image_qc")
+        expected.add("check_image_qc_report_gate")
+        return expected
 
 
 if __name__ == "__main__":

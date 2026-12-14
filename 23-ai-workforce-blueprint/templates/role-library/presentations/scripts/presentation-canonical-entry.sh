@@ -442,27 +442,51 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OC_WORKSPACE="${OPENCLAW_WORKSPACE:-$HOME/.openclaw/workspace}"
 DEPT_SCRIPTS_DEFAULT="$OC_WORKSPACE/departments/Presentations/scripts"
 
-resolve_scripts_dir() {
+# Z15: the ONE scripts-dir decision lives in presentation-resolve-scripts.sh.
+# It resolves the LIBRARY itself from this script's own dir, then the
+# role-library tree (the repo checkout's byte-identical copy of this script
+# lives one level above templates/). A missing library is a refusal, never a
+# silent fall-back to a local guess.
+_pres_resolver_lib() {
     local c
-    for c in "$SCRIPTS_DIR" "$DEPT_SCRIPTS_DEFAULT"; do
-        [ -n "$c" ] || continue
-        if [ -f "$c/build_deck.py" ] && [ -f "$c/run_signature_deck.py" ]; then
-            (cd "$c" && pwd); return 0
-        fi
-        [ -n "$SCRIPTS_DIR" ] && [ "$c" = "$SCRIPTS_DIR" ] && return 2   # stated but wrong
+    for c in "$SELF_DIR/presentation-resolve-scripts.sh" \
+             "$SELF_DIR/../templates/role-library/presentations/scripts/presentation-resolve-scripts.sh"; do
+        [ -f "$c" ] && { printf '%s' "$c"; return 0; }
     done
     return 1
+}
+PRES_RESOLVER_LIB="$(_pres_resolver_lib)" || PRES_RESOLVER_LIB=""
+if [ -n "$PRES_RESOLVER_LIB" ]; then
+    # shellcheck disable=SC1090
+    . "$PRES_RESOLVER_LIB"
+fi
+
+resolve_scripts_dir() {
+    # Thin caller. Order, conflict detection, symlink containment and the
+    # expected-engine-file set are all decided in presentation_resolve_scripts_dir
+    # (B2); this function only maps its exit status onto this script's contract.
+    if ! command -v presentation_resolve_scripts_dir >/dev/null 2>&1; then
+        echo "PRESENTATION_SCRIPTS_RESOLVER_MISSING: presentation-resolve-scripts.sh not found beside $SELF_DIR or in the role-library tree" >&2
+        return 1
+    fi
+    presentation_resolve_scripts_dir
 }
 SCRIPTS_DIR_RC=0
 SCRIPTS_DIR="$(resolve_scripts_dir)" || SCRIPTS_DIR_RC=$?
 if [ "$SCRIPTS_DIR_RC" -eq 2 ]; then
-    die "--scripts-dir / $SCRIPTS_DIR was set but does not hold both build_deck.py and \
-run_signature_deck.py. Refusing to autodetect — a wrong scripts directory silently \
+    die "conflicting authoritative roots — ${PRESENTATION_SCRIPTS_REASON:-two engine homes claim this box}. \
+Refusing to autodetect — a wrong scripts directory silently invalidates GATE 1b, GATE 3 \
+and every phase attestation. Point it at the materialized department: --scripts-dir DIR"
+elif [ "$SCRIPTS_DIR_RC" -ne 0 ]; then
+    if [ -n "${SCRIPTS_DIR_STATED:-}" ]; then
+        die "--scripts-dir / $SCRIPTS_DIR was set but does not hold both build_deck.py and \
+run_signature_deck.py (${PRESENTATION_SCRIPTS_REASON:-missing expected engine files}). Refusing to autodetect — a wrong scripts directory silently \
 invalidates GATE 1b, GATE 3 and every phase attestation. Point it at the materialized \
 department: --scripts-dir $DEPT_SCRIPTS_DEFAULT"
-elif [ "$SCRIPTS_DIR_RC" -ne 0 ]; then
+    fi
     die "canonical scripts (build_deck.py + run_signature_deck.py) not found at the \
-materialized department ($DEPT_SCRIPTS_DEFAULT). Refusing to autodetect. Either \
+materialized department ($DEPT_SCRIPTS_DEFAULT), and no other engine home resolved \
+(${PRESENTATION_SCRIPTS_REASON:-nothing tried}). Refusing to autodetect. Either \
 materialize the Presentations department, or state the directory explicitly: \
 --scripts-dir DIR"
 fi
@@ -474,13 +498,27 @@ else
     note "canonical scripts: $SCRIPTS_DIR  (source: materialized department default)"
 fi
 
-# Refuse the skills-template directory by name, even when it is stated.
-case "$SCRIPTS_DIR" in
-    */templates/role-library/presentations/scripts)
-        die "refusing to run against the skills-TEMPLATE copy ($SCRIPTS_DIR). That tree \
+# Refuse the skills-TEMPLATE directory by name when the CALLER stated it. A
+# template copy carried on PATH is not the governed department, so it is never
+# accepted as an explicit choice — but the resolver may still FIND the mapped
+# creative-media group home (also under templates/) at its own tier, which is
+# the one supported grouped-company layout (Z15). Only the stated path is
+# refused here; an autodetected tier is the resolver's decision, not a guess by
+# this script.
+#
+# The group home is the ONE templates/ path a stated dir may name: it is the
+# only copy an install can actually run from, and refusing it by name is how a
+# grouped company with a working engine was told to install again.
+if [ -n "${SCRIPTS_DIR_STATED:-}" ]; then
+    case "$SCRIPTS_DIR" in
+        */department-groups/creative-media/*/templates/role-library/presentations/scripts)
+            : ;;
+        */templates/role-library/presentations/scripts)
+            die "refusing to run against the skills-TEMPLATE copy ($SCRIPTS_DIR). That tree \
 carries its own manifest and is not the governed department. Use \
 --scripts-dir $DEPT_SCRIPTS_DEFAULT" ;;
-esac
+    esac
+fi
 
 # ---------------------------------------------------------------------------
 # PD-009 — PRES-035 interpreter resolution runs HERE, immediately after argument

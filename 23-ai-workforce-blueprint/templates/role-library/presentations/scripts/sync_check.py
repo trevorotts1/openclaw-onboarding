@@ -425,18 +425,43 @@ _NON_ROLE_DOCS = {"BUILDER-PROMPT", "IDENTITY", "SOUL", "TOOLS",
                   "DECISION-2026-10-14-KIE-COMPLETION-POLLING"}
 
 
-def scan_roles_and_sops():
+# Package metadata that ships FLAT at a department root beside the roles: a
+# CHANGELOG/MASTERDOC/SKILL/VENDORED page describes the package, it is not an
+# agent role, so A5 must not read one as an undeclared role. The MANIFEST stays
+# the authority: a stem here is excluded only when PIPELINE-MANIFEST.roles does
+# not declare it (package_metadata_stems below), so a manifest that genuinely
+# promotes one of these to a role keeps it in the inventory and keeps validating
+# it. Listing it here unconditionally would let one real role fall out of A5.
+PACKAGE_METADATA_STEMS = frozenset({"CHANGELOG", "MASTERDOC", "SKILL", "VENDORED"})
+
+
+def package_metadata_stems(manifest=None):
+    """The PACKAGE_METADATA_STEMS this manifest does NOT declare as roles.
+
+    Package metadata by classification only — the manifest confirms it by
+    omission. `manifest=None` (a caller that has not loaded one) excludes
+    nothing: the manifest is the only authority, so a caller without one
+    must not silently hide a manifest-promoted role."""
+    if manifest is None:
+        return frozenset()
+    declared = {str(r.get("id", "")) for r in (manifest.get("roles") or [])
+                if isinstance(r, dict)}
+    return PACKAGE_METADATA_STEMS - declared
+
+
+def scan_roles_and_sops(manifest=None):
     if not PRES_DIR.is_dir():
         _fatal(f"presentations role-library dir not found: {PRES_DIR}")
     # Role file stems, layout-agnostic. The repo library ships each role as a flat
     # <slug>.md; the deployed department ships each role as <NN->?<slug>/how-to.md.
     # Both are accepted so the same checker is honest in both layouts.
+    pkg_stems = package_metadata_stems(manifest)
     role_stems = set()
     for p in PRES_DIR.glob("*.md"):
         name = p.stem
         if name.startswith("00-") or name.upper().startswith("00-START"):
             continue
-        if name in _NON_ROLE_DOCS:
+        if name in _NON_ROLE_DOCS or name in pkg_stems:
             continue
         role_stems.add(name)
     for d in PRES_DIR.iterdir():
@@ -1343,7 +1368,7 @@ def main():
         refuse(f"Section-5 registry at {MASTER_RULESET} declares {len(ruleset_codes)} codes; "
                f"the canonical cluster registry declares {RULESET_MIN_SECTION5_CODES}. "
                f"provenance={RULESET_PROVENANCE}. Refusing to check drift against a truncated registry.")
-    role_stems, sop_files = scan_roles_and_sops()
+    role_stems, sop_files = scan_roles_and_sops(manifest)
 
     drift = run_checks(manifest, bd, ruleset_codes, role_stems, sop_files)
     # (V) value-level drift — the cited NUMBER must equal the code constant.

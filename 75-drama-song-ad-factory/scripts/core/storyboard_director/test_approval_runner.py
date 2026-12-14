@@ -192,10 +192,13 @@ def test_yes_sends_card_and_three_anchor_pairs_before_any_video():
     AR.run(run, w.send)
     check("resume does not duplicate", len(w.events) == n, w.events[n:])
     check("still blocked while pending", nxt(run)["outcome"] == "waiting")
-    # edit one shot
+    # edit one shot; each call makes ONE picture, the way the shipped
+    # _redo_still does (start, then end) -- never one file for both roles.
+    made = [0]
     def make_still(sid, card):
-        p = os.path.join(run, "storyboard", sid + ".v2.png")
-        open(p, "wb").write(b"png2")
+        made[0] += 1
+        p = os.path.join(run, "storyboard", "%s.v2-%d.png" % (sid, made[0]))
+        open(p, "wb").write(b"png2-%d" % made[0])
         return p
     n = len(w.events)
     r = AR.run(run, w.send, reply="shot 2: change standing at the sink", make_still=make_still)

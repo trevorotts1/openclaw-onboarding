@@ -161,6 +161,10 @@ def iter_specialties(departments_dir):
     ids = set(department_ids())
     rows = {}   # (department, specialty) -> real path; new layout wins
     seen = set()  # (department, specialty, real) emitted once
+    # Z30/B3: a specialty yields ONE row. General's general-task link and its
+    # physical folder both remap to operations-delivery, so they land on one
+    # key; the surviving real path is the canonical home (see rank below),
+    # not whichever link walk order offered first.
 
     def offer(department, specialty, target):
         # F-01: a client's own folder is yielded under its real name, never as a
@@ -168,13 +172,21 @@ def iter_specialties(departments_dir):
         # specialty and must never be emitted.
         if department == "custom" and specialty == "custom":
             return
+        # Z30/B3: the row names the PHYSICAL department, so the General link and
+        # the real folder land on ONE key whichever is walked first.
+        department = department_groups.PHYSICAL_HOME.get(specialty, department)
         real = target.resolve()
         key = (department, specialty)
         if (department, specialty, real) in seen:
             return
         seen.add((department, specialty, real))
+        canonical = (root / department / specialty).resolve()
+
+        def rank(path):
+            return (1 if path == canonical else 0, _depth(root, path))
+
         previous = rows.get(key)
-        if previous is None or _depth(root, real) > _depth(root, previous):
+        if previous is None or rank(real) > rank(previous):
             rows[key] = real
 
     for entry in sorted(root.iterdir(), key=lambda p: p.name):

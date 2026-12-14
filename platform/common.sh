@@ -43,6 +43,243 @@ oc_canonical_path() {
   printf '%s\n' "$resolved"
 }
 
+# >>> COPY-RUN-GUARD BEGIN (Z23, ZH-023) >>>
+# CONFINE A COPIED WORKSPACE TO ITS OWN RESOURCES.
+#
+# WHY. An "alternate root" run (a copy of a box, a test copy, an operator
+# rehearsal) is started by naming a root in OPENCLAW_ROOT / OC_ROOT / OC_CONFIG
+# that is not this process's live root. Every path this repo resolves from an
+# unset variable still falls back to $HOME/.openclaw, /data/.openclaw or
+# $HOME/Downloads -- the LIVE homes. So without a guard a copy run can: write
+# the live hooks/ library, rewrite the live scheduled updater, message the live
+# client, restart or re-wire the live gateway, and (the converter) read and
+# write the live company tree. That is the same class as the historical
+# 17-link incident (N29, 2026-07-31): 17 agent workspaces carried
+# AGENTS.md/TOOLS.md/USER.md symlinks that the runtime's workspace-root
+# boundary guard rejected, so 17 agents silently ran on a 107-char [MISSING]
+# stub while every link "existed". Links and absolute paths that point home are
+# the same failure shape: they look present and act on the wrong tree.
+#
+# WHAT THIS BLOCK IS. Four small primitives, all read-only, all Bash 3.2 safe:
+#   oc_copy_run_active     true when a GIVEN root differs from the live root
+#   oc_copy_run_guard      refuse an unsafe alternate root, BEFORE the first
+#                          write or child process; sets OC_COPY_RUN=1 on pass
+#   oc_copy_run_revalidate re-prove it immediately before writes
+#   oc_copy_run_deny       true when a destination must not be touched
+#   oc_copy_run_env        the bounded environment handed to children
+#
+# The refusal reason names the category, the caller and the action. It never
+# echoes a credential value: only path categories travel in the message.
+
+# Every root this box could call live. Existing paths only.
+oc_copy_run_live_roots() {
+  local _l seen=""
+  for _l in "$HOME/.openclaw" /data/.openclaw /home/node/.openclaw /root/.openclaw; do
+    [ -n "$_l" ] || continue
+    [ -d "$_l" ] || continue
+    case " $seen " in *" $_l "*) continue ;; esac
+    seen="$seen $_l"
+    printf '%s\n' "$(oc_copy_run_realish "$_l" 2>/dev/null || printf '%s' "$_l")"
+  done
+}
+
+# The GIVEN root, or empty. Empty means a live run and every function here is
+# inert, so unpinned behaviour is unchanged.
+oc_copy_run_given() {
+  printf '%s' "${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
+}
+
+# Real path of a path that may not exist yet: resolve the deepest EXISTING
+# ancestor and append the rest (B2: "the nearest existing parent of a new
+# path"). Always resolves through symlinks in the ancestor, so both sides of a
+# comparison agree even when $TMPDIR itself is a symlink (macOS /var ->
+# /private/var) -- a half-resolved comparison is how a live path slips a guard.
+oc_copy_run_realish() {
+  local _p="$1" _tail=""
+  [ -n "$_p" ] || return 1
+  while [ ! -e "$_p" ] && [ "$_p" != "/" ]; do
+    _tail="/$(basename "$_p")$_tail"
+    _p="$(dirname "$_p")"
+  done
+  local _base=""
+  if [ -e "$_p" ]; then
+    if [ -d "$_p" ]; then
+      _base="$( ( cd -P -- "$_p" 2>/dev/null && pwd -P ) 2>/dev/null || printf '%s' "$_p")"
+    else
+      local _d _b
+      _d="$(dirname "$_p")"; _b="$(basename "$_p")"
+      _base="$(printf '%s/%s' "$( ( cd -P -- "$_d" 2>/dev/null && pwd -P ) 2>/dev/null || printf '%s' "$_d")" "$_b")"
+    fi
+  else
+    _base="$_p"
+  fi
+  printf '%s%s' "$_base" "$_tail"
+}
+
+# True when a given root is in play AND it is not the live root it resolves to.
+oc_copy_run_active() {
+  local _g _gr _lr
+  _g="$(oc_copy_run_given)"
+  [ -n "$_g" ] || return 1
+  _gr="$(oc_copy_run_realish "$_g")" || return 1
+  case "$_gr" in
+    "$(oc_copy_run_realish "$HOME")"|/|"") return 1 ;;   # a live-root spelling; unchanged behaviour
+  esac
+  while IFS= read -r _lr; do
+    [ -n "$_lr" ] || continue
+    [ "$(oc_copy_run_realish "$_lr")" = "$_gr" ] && return 1
+  done <<EOF
+$(oc_copy_run_live_roots)
+EOF
+  export OC_COPY_RUN=1
+  return 0
+}
+
+# True when copy-mode rules apply: either a guard already passed this run, or
+# a given root is in play right now. Never trusts only the cached variable --
+# an operator can export a pin after load.
+_oc_copy_mode() {
+  [ "${OC_COPY_RUN:-0}" = "1" ] && return 0
+  oc_copy_run_active
+}
+
+# oc_copy_run_guard <caller> <action>
+# 0 = safe (or live run), 1 = refused. Refusal prints ONE redacted line.
+oc_copy_run_guard() {
+  local _caller="${1:-unknown}" _action="${2:-resolve}"
+  local _g _real _lr _lr_real _parent
+  _g="$(oc_copy_run_given)"
+  [ -n "$_g" ] || return 0     # live run: every default below is intended
+  case "$_g" in
+    /*) ;;
+    *) echo "  [copy-run] REFUSED root-relative: caller=$_caller action=$_action root=$_g (an alternate root must be an absolute path)" >&2
+       return 1 ;;
+  esac
+  _real="$(oc_copy_run_realish "$_g")"
+  [ -n "$_real" ] || { echo "  [copy-run] REFUSED root-unresolvable: caller=$_caller action=$_action root=$_g" >&2; return 1; }
+  case "$_real" in
+    /) echo "  [copy-run] REFUSED root-filesystem-root: caller=$_caller action=$_action root=$_g" >&2; return 1 ;;
+    "$(oc_copy_run_realish "$HOME")") echo "  [copy-run] REFUSED root-is-home: caller=$_caller action=$_action root=$_g" >&2; return 1 ;;
+  esac
+  # LIVE-PIN EXEMPTION (D1): a GIVEN pin naming the live root itself is a live
+  # run, not a copy -- operator/docker paths pass OPENCLAW_ROOT=<live root>
+  # routinely (vps bootstrap, fleet-refresh, detect-platform exports). Refuse
+  # only spellings that land UNDER a live root, never the live root itself.
+  while IFS= read -r _lr; do
+    [ -n "$_lr" ] || continue
+    [ "$(oc_copy_run_realish "$_lr")" = "$_real" ] && { export OC_COPY_RUN=0; return 0; }
+  done <<EOF
+$(oc_copy_run_live_roots)
+EOF
+  # THE ESCAPING SYMLINK (QC Z23.1). A spelling that differs from its own
+  # resolution is a symlink in play; when that resolution lands on (or under) a
+  # live root, the "copy" would write the LIVE tree. Bind mounts and hard
+  # spellings of one directory keep realpath == abspath and are left alone.
+  if true; then
+    while IFS= read -r _lr; do
+      [ -n "$_lr" ] || continue
+      _lr_real="$(oc_copy_run_realish "$_lr")"
+      case "$_real" in
+        "$_lr_real"|"$_lr_real"/*)
+          echo "  [copy-run] REFUSED root-symlink-to-live: caller=$_caller action=$_action root=$_g -> live root category (a copy root must not resolve into a live installation)" >&2
+          return 1 ;;
+      esac
+    done <<EOF
+$(oc_copy_run_live_roots)
+EOF
+  fi
+  # A NON-EXISTENT root is judged by its nearest existing parent for the same
+  # escape (a new dir created under a symlinked-to-live parent is the same bug).
+  if [ ! -d "$_g" ]; then
+    _parent="$(oc_copy_run_realish "$(dirname "$_g")")"
+    while IFS= read -r _lr; do
+      [ -n "$_lr" ] || continue
+      _lr_real="$(oc_copy_run_realish "$_lr")"
+      case "$_parent" in
+        "$_lr_real"|"$_lr_real"/*)
+          echo "  [copy-run] REFUSED root-parent-in-live: caller=$_caller action=$_action root=$_g (nearest existing parent is inside a live root)" >&2
+          return 1 ;;
+      esac
+    done <<EOF
+$(oc_copy_run_live_roots)
+EOF
+  fi
+  export OC_COPY_RUN=1
+  return 0
+}
+
+# Re-prove the root right before a write. A symlink repointed mid-run is the
+# one thing the startup check cannot see.
+oc_copy_run_revalidate() {
+  local _caller="${1:-unknown}" _action="${2:-write}"
+  _oc_copy_mode || return 0
+  oc_copy_run_guard "$_caller" "$_action"
+}
+
+# oc_copy_run_deny <path> [category-out]
+# 0 = this destination must NOT be written in copy mode; 1 = allowed.
+oc_copy_run_deny() {
+  local _p="${1:-}" _lr_real _p_real _home_real
+  _oc_copy_mode || return 1
+  [ -n "$_p" ] || return 1
+  _p_real="$(oc_copy_run_realish "$_p")"
+  _home_real="$(oc_copy_run_realish "$HOME")"
+  # shared home paths, live credentials, live jobs/sockets, live provider state
+  case "$_p_real" in
+    "$_home_real/.claude"|"$_home_real/.claude"/*|"$_home_real/Downloads"|"$_home_real/Downloads"/*|"$_home_real/Documents"|"$_home_real/Documents"/*)
+      [ -n "${2:-}" ] && eval "$2='shared-home'"; return 0 ;;
+  esac
+  while IFS= read -r _lr_real; do
+    _lr_real="$(oc_copy_run_realish "$_lr_real")"
+    [ -n "$_lr_real" ] || continue
+    case "$_p_real" in
+      "$_lr_real"|"$_lr_real"/*)
+        case "$_p_real" in
+          "$_lr_real"/secrets|"$_lr_real"/secrets/*|"$_lr_real"/credentials|"$_lr_real"/credentials/*)
+            [ -n "${2:-}" ] && eval "$2='live-credentials'" ;;
+          "$_lr_real"/state|"$_lr_real"/state/*|"$_lr_real"/*.sqlite|"$_lr_real"/cron*|"$_lr_real"/workspace/.cron-tombstones*)
+            [ -n "${2:-}" ] && eval "$2='live-jobs'" ;;
+          "$_lr_real"/hooks|"$_lr_real"/hooks/*|"$_lr_real"/sockets|"$_lr_real"/sockets/*|"$_lr_real"/run|"$_lr_real"/run/*)
+            [ -n "${2:-}" ] && eval "$2='live-sockets-hooks'" ;;
+          *)
+            [ -n "${2:-}" ] && eval "$2='live-home'" ;;
+        esac
+        return 0 ;;
+    esac
+  done <<EOF
+$(oc_copy_run_live_roots)
+EOF
+  case "$_p_real" in /tmp/openclaw|/tmp/openclaw/*)
+    [ -n "${2:-}" ] && eval "$2='live-sockets'" ; return 0 ;;
+  esac
+  return 1
+}
+
+# The bounded environment for children in copy mode: every live-home and
+# live-credential pointer is re-pointed at the copy root, and the variables that
+# would let a child reach the live gateway are dropped. Nothing is ever
+# invented: a variable the caller set explicitly to a copy path is kept.
+# Usage:  eval "$(oc_copy_run_env)";  before a child call.
+oc_copy_run_env() {
+  _oc_copy_mode || return 0
+  local _root="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}" _v
+  [ -n "$_root" ] || return 0
+  printf "export OC_COPY_RUN=1 OC_CONFIG=%q OC_ROOT=%q OPENCLAW_ROOT=%q\n" "$_root" "$_root" "$_root"
+  printf "export OPENCLAW_STATE_DIR=%q\n" "$_root"
+  printf "export OPENCLAW_CONFIG_PATH=%q\n" "$_root/openclaw.json"
+  printf "export OPENCLAW_WORKSPACE_PATH=%q\n" "${OC_WORKSPACE_DEFAULT:-$_root/workspace}"
+  # Variables that name a live service or live credential are never inherited.
+  for _v in OPENCLAW_GATEWAY_TOKEN OPENCLAW_GATEWAY_URL OPENCLAW_HOME \
+            ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY \
+            TELEGRAM_BOT_TOKEN OPERATOR_ESCALATION_CHAT_ID; do
+    printf "unset %s\n" "$_v"
+  done
+  # Log/backup destinations follow the copy, never the live Downloads.
+  printf "export OPENCLAW_LOG_DIR=%q\n" "$_root/logs"
+  printf "export OC_BACKUPS=%q OC_INSTALL_LOG_DIR=%q\n" "$_root/backups" "$_root/logs/install"
+}
+# <<< COPY-RUN-GUARD END <<<
+
 # True when <dir> is a mount point. Needs util-linux `mountpoint` (absent on
 # macOS, where it simply answers false).
 oc_is_mount() {
@@ -320,6 +557,10 @@ PY
     OC_DOWNLOADS="$HOME/Downloads"
     OC_BACKUPS="$HOME/Downloads/openclaw-backups"
     OC_INSTALL_LOG_DIR="$OC_BACKUPS/install-logs"
+    if _oc_copy_mode; then
+      OC_BACKUPS="$root/backups"
+      OC_INSTALL_LOG_DIR="$root/logs/install"
+    fi
   else
     OC_DOWNLOADS="${root%/*}/Downloads"
     # Contabo: the volume is the OpenClaw root, not $HOME (D04), so the master
@@ -329,7 +570,7 @@ PY
     OC_INSTALL_LOG_DIR="$root/logs/install"
   fi
   export OPENCLAW_PLATFORM OPENCLAW_RUNTIME_TOPOLOGY OPENCLAW_ROOT
-  export OC_CONFIG OC_ROOT OC_SKILLS_DIR OC_WORKSPACE_DEFAULT OC_JSON
+  export OC_CONFIG OC_ROOT OC_SKILLS_DIR OC_WORKSPACE_DEFAULT OC_JSON OC_BACKUPS OC_INSTALL_LOG_DIR OC_DOWNLOADS
   export OPENCLAW_WORKSPACE_PATH OPENCLAW_WORKSPACE_ROOT
 }
 

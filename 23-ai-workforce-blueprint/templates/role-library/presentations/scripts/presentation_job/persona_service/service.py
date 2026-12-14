@@ -370,6 +370,13 @@ class PersonaService:
 
         # QC independence: reviewer must differ from producer voice.
         if policy["kind"] == "qc-independent":
+            reviewer_roles = policy.get("reviewer_roles") or []
+            if reviewer_roles and ctx.role and ctx.role not in reviewer_roles:
+                raise PersonaServiceError(
+                    f"qc-independent phase {ctx.phase}: reviewer role "
+                    f"{ctx.role!r} is not qualified (allowed: "
+                    f"{', '.join(reviewer_roles)}); producer "
+                    f"{policy.get('producer_role', '')!r} may not approve")
             bundle = self._enforce_qc_independence(ctx, policy, paths, bundle)
 
         receipt = self._to_receipt(ctx, policy, bundle, per_part, audience_override)
@@ -538,6 +545,39 @@ class PersonaService:
         )
         if bundle.get("warning"):
             receipt.warnings.append(str(bundle["warning"]))
+        # Z17 — the decision record. Additive: every name below is an existing
+        # field of THIS resolution (policy specialist, context role, resolved
+        # audience + its source, topic/task personas, the receipt's own revision
+        # halves) plus the bundle digest. A human-gate receipt never reaches
+        # here; a bundle that resolved nothing records source="absent" so the
+        # card and the certificate can show DEGRADED instead of looking approved.
+        try:
+            from .. import persona_decision as _pd
+            # Digest the bundle AS STORED on the receipt (the persisted subset),
+            # not the wider live bundle: the record must verify against the
+            # bytes that actually travel with the artifact.
+            receipt.bundle.setdefault(
+                _pd.DECISION_KEY,
+                _pd.build(
+                    receipt.bundle,
+                    phase=ctx.phase,
+                    executor=policy.get("execution_specialist", "") or ctx.role,
+                    executor_source=("policy.execution_specialist"
+                                     if policy.get("execution_specialist")
+                                     else "context.role"),
+                    audience=audience_override or "",
+                    audience_source=("explicit-context"
+                                     if audience_override else ""),
+                    override=(ctx.client_persona_id
+                              if ctx.client_persona_source else ""),
+                    override_source=ctx.client_persona_source or "",
+                    revision=receipt.context_hash,
+                    revision_source=receipt.content_version,
+                    source=("local" if bundle.get("persona_id") or
+                            voice.get("collapsed") else "absent"),
+                ))
+        except Exception:  # noqa: BLE001 — an additive record never blocks a receipt
+            pass
         return receipt
 
     def _record(self, ctx, receipt: PersonaReceipt) -> None:
@@ -634,9 +674,20 @@ class PersonaService:
                     f"root {marker} — package must be self-contained")
         checks["no_operator_root"] = {
             "ok": all(not str(self.resource_root).startswith(m) for m in live_markers)}
-        # Policy coverage: every manifest phase has an execution specialist.
-        from .policy import EXECUTION_SPECIALIST_FOR
-        checks["policy_phases"] = {"count": len(EXECUTION_SPECIALIST_FOR)}
+        # Policy coverage: every active manifest phase has a policy and a
+        # pinned execution specialist. A missing row is drift and fails the
+        # doctor (never a silent count that reports green while a phase has
+        # no owner).
+        from .policy import (EXECUTION_SPECIALIST_FOR,
+                             missing_policy_phases, policy_source)
+        missing = missing_policy_phases()
+        checks["policy_phases"] = {"count": len(EXECUTION_SPECIALIST_FOR),
+                                   "missing": missing,
+                                   "source": policy_source()}
+        if missing:
+            problems.append(
+                f"{len(missing)} active phase(s) have no persona policy: "
+                + ", ".join(missing[:5]))
         return {"ok": not problems, "problems": problems, "checks": checks}
 
     # -- consumption verify ---------------------------------------------------

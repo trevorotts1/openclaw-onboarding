@@ -4537,9 +4537,34 @@ X11EOF
     # file used to sit inside `|| true`, so a skill that landed incomplete was
     # silent. Warn (never fail) on the same "continuing" rule update-skills.sh
     # uses — an install must not stop over one skill's own check.
+    # B21/B9: every verify runs under a hard timeout so one slow suite (skill 83
+    # measured 2344s) can never stall the whole installer. Timeout is a warning,
+    # never a block. A fresh Mac has neither gtimeout nor timeout, so install
+    # coreutils via Homebrew when available; if still absent, fall back to perl
+    # alarm (ships with macOS) so the bound exists on every fresh Mac. The bound
+    # exceeds the slowest measured suite (2344s), so a healthy skill can pass.
     if [ -f "$SKILLS_DIR/$SKILL_NAME/verify.sh" ]; then
-        bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
-            || warn "Skill $SKILL_NAME failed its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        _verify_timeout=""
+        if command -v gtimeout >/dev/null 2>&1; then
+            _verify_timeout="gtimeout 3600"
+        elif command -v timeout >/dev/null 2>&1; then
+            _verify_timeout="timeout 3600"
+        elif command -v brew >/dev/null 2>&1; then
+            brew install coreutils >/dev/null 2>&1 || true
+            if command -v gtimeout >/dev/null 2>&1; then
+                _verify_timeout="gtimeout 3600"
+            fi
+        fi
+        if [ -n "$_verify_timeout" ]; then
+            $_verify_timeout bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
+                || warn "Skill $SKILL_NAME failed or timed out (3600s) its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        elif command -v perl >/dev/null 2>&1; then
+            perl -e '$t=shift; alarm $t; exec @ARGV' 3600 bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
+                || warn "Skill $SKILL_NAME failed or timed out (3600s) its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        else
+            bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
+                || warn "Skill $SKILL_NAME failed its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        fi
     fi
 
     add_to_list "installed" "$SKILL_NAME"
@@ -5380,7 +5405,13 @@ ensure_presentation_venv() {
         fi
         # venv pip is self-contained (no PEP 668 external-management marker) —
         # a bare install works, no --break-system-packages, ever.
+        # B17: reportlab 5.x drops Python 3.9 (needs 3.10+). A venv built on a
+        # 3.9 interpreter (for example the CommandLineTools python3) must get
+        # reportlab<5 or the import check below fails on every fresh Mac.
         local _pkgs="reportlab python-pptx pypdf pytesseract Pillow"
+        if [ "$("$VENV_PY" -c 'import sys; print(sys.version_info[:2] < (3, 10))' 2>/dev/null || true)" = "True" ]; then
+            _pkgs="reportlab<5 python-pptx pypdf pytesseract Pillow"
+        fi
         note "FIX 71: installing $_pkgs into $VENV_DIR ..."
         if "$VENV_PY" -m pip install --quiet --upgrade pip >> "$LOG_FILE" 2>&1            && "$VENV_PY" -m pip install --quiet $_pkgs >> "$LOG_FILE" 2>&1; then
             if "$VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
@@ -9905,6 +9936,41 @@ install_run_full_install_sh
 # ----------------------------------------------------------
 step "Step 15c: Bootstrapping the locked Command Center shell (OQ-1 shell-first)"
 
+# _bccs_ensure_bash4 — ANGELA B11 (13 Dec 2026): guarantee a bash 4+ before
+# Step 15c invokes run-full-install.sh. Measured on Angela's fresh Mac:
+# only /bin/bash 3.2 existed, nothing in the install path ever installed a
+# newer bash, and phase 6 of run-full-install.sh died with "no bash 4+
+# available to run atomic-deploy.sh". Homebrew is already present by now
+# (Step 6.5 used it), so `brew install bash` closes the gap. Best-effort:
+# run-full-install.sh re-checks (and retries the same install) itself, so a
+# failure here is a loud WARN, never a silent skip. CC_BASH_SKIP_BREW=1 opts
+# out entirely.
+_bccs_ensure_bash4() {
+    local _cand _ver
+    for _cand in /opt/homebrew/bin/bash /usr/local/bin/bash bash; do
+        if command -v "$_cand" >/dev/null 2>&1; then
+            _ver="$("$_cand" -c 'echo "${BASH_VERSINFO[0]:-0}"' 2>/dev/null || echo 0)"
+            if [ "${_ver:-0}" -ge 4 ] 2>/dev/null; then
+                return 0
+            fi
+        fi
+    done
+    if [ "${CC_BASH_SKIP_BREW:-0}" = "1" ]; then
+        warn "No bash 4+ found and CC_BASH_SKIP_BREW=1 — Command Center atomic deploy will fail loudly. Remedy: brew install bash"
+        return 1
+    fi
+    if ! command -v brew >/dev/null 2>&1; then
+        warn "No bash 4+ found and Homebrew is absent — Command Center atomic deploy will fail loudly. Remedy: brew install bash"
+        return 1
+    fi
+    note "Installing bash 4+ via Homebrew (fresh Macs ship only bash 3.2; the Command Center atomic deploy requires bash 4+)..."
+    if brew install bash >>"$LOG_FILE" 2>&1; then
+        return 0
+    fi
+    warn "brew install bash failed — Command Center atomic deploy will fail loudly. Remedy: brew install bash"
+    return 1
+}
+
 bootstrap_command_center_shell() {
     local RUN_INSTALL="$SKILLS_DIR/32-command-center-setup/scripts/run-full-install.sh"
     if [ ! -x "$RUN_INSTALL" ]; then
@@ -10018,6 +10084,7 @@ bootstrap_command_center_shell() {
     local _bccs_args=("$RUN_INSTALL")
     [ -n "$_bccs_email" ] && _bccs_args+=("$_bccs_slug" "$_bccs_company" "$_bccs_email")                            || _bccs_args+=("$_bccs_slug" "$_bccs_company")
     _bccs_args+=(--app-dir "$CC_DIR")
+    _bccs_ensure_bash4 || true
     _bccs_rc=0
     bash "${_bccs_args[@]}" >>"$LOG_FILE" 2>&1 || _bccs_rc=$?
     case "$_bccs_rc" in
@@ -10051,6 +10118,7 @@ _bccs_resume() {
         warn "run-full-install.sh not installed — cannot resume the existing Command Center; launch stays PENDING"
         return 8
     fi
+    _bccs_ensure_bash4 || true
     _bccs_rc=0
     bash "$RUN_INSTALL" --resume --app-dir "$CC_DIR" >>"$LOG_FILE" 2>&1 || _bccs_rc=$?
     return "$_bccs_rc"
