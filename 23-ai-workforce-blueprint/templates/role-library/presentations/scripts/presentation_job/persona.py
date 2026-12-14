@@ -105,11 +105,16 @@ def _state_store_exists(run_dir: Path) -> bool:
 
 
 def _try_record_legacy(run_dir: Path, phase_id: str) -> None:
-    """Record legacy-intake-tone marker if state.json exists."""
+    """Emit the persona_resolved event only (Z17/D1).
+
+    The bundle/decision record now travels back as resolve_for_phase's
+    return value and is stamped by the Engine on its authoritative
+    in-memory state. Writing state.json here from a private load() copy
+    was erased by the engine's next checkpoint — never write it again."""
     if not _state_store_exists(run_dir):
         return
     from .report import Reporter
-    from .state import StateStore, utcnow
+    from .state import StateStore
     store = StateStore(run_dir)
     state = store.load()
     rep = Reporter(state, store)
@@ -117,34 +122,49 @@ def _try_record_legacy(run_dir: Path, phase_id: str) -> None:
               f"{phase_id} -> legacy-intake-tone",
               phase_id=phase_id,
               persona_governance="legacy-intake-tone")
-    result = {"persona_governance": "legacy-intake-tone",
-              "phase_id": phase_id, "at": utcnow()}
-    for ps in state.setdefault("phases", []):
-        if ps.get("id") == phase_id:
-            ps["persona_bundle"] = result
-            break
-    store.save(state)
 
 
 def _try_record_bundle(run_dir: Path, phase_id: str,
-                        narrative: str, bundle: Dict[str, Any]) -> None:
-    """Record the resolved persona bundle if state.json exists."""
+                        narrative: str, bundle: Dict[str, Any],
+                        persona_context: Optional[Dict[str, Any]] = None) -> None:
+    """Record the resolved persona bundle if state.json exists.
+
+    Z17: alongside it, ONE additive ``persona_decision`` record (see
+    presentation_job.persona_decision) naming the decision id, the input
+    revision, the executor (craft specialist — never the client voice), the
+    audience and its source, the topic/task experts, any owner override, the
+    acquisition source and the bundle digest. A bundle that resolved nothing
+    records source="absent", which every consumer must render as DEGRADED.
+    The bundle itself is NOT mutated — existing shapes are preserved.
+    Z17/D1: emits the event only; the Engine stamps bundle+decision on
+    its authoritative state from resolve_for_phase's return value."""
     if not _state_store_exists(run_dir):
         return
     from .report import Reporter
     from .state import StateStore
     store = StateStore(run_dir)
     state = store.load()
-    for ps in state.setdefault("phases", []):
-        if ps.get("id") == phase_id:
-            ps["persona_bundle"] = bundle
-            break
     rep = Reporter(state, store)
     rep.event("persona_resolved",
               f"{phase_id} -> {narrative} governed by blend directive",
               phase_id=phase_id, narrative_phase=narrative,
               persona_id=bundle.get("persona_id"))
-    store.save(state)
+
+def _text_value(value: Any) -> str:
+    return str(value or "").strip()
+
+def _decision_source(bundle: Dict[str, Any]) -> str:
+    """The acquisition value an in-process resolution can honestly claim:
+    "local" when a voice actually resolved, "absent" when none did. A
+    governed_phase_voice legacy marker carries no voice — that is "absent"
+    (a fallback that must stay visible), never "local"."""
+    if not isinstance(bundle, dict):
+        return "absent"
+    voice = bundle.get("voice") if isinstance(bundle.get("voice"), dict) else {}
+    if (bundle.get("persona_id") or voice.get("collapsed")
+            or isinstance(voice.get("audience_persona"), dict)):
+        return "local"
+    return "absent"
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +208,8 @@ def resolve_for_phase(run_dir: Path, phase_id: str,
     if persona_context is not None:
         cached_bundle = _pc.lookup_bundle(run_dir, persona_context)
         if cached_bundle is not None:
-            _try_record_bundle(run_dir, phase_id, narrative, cached_bundle)
+            _try_record_bundle(run_dir, phase_id, narrative, cached_bundle,
+                               persona_context)
             return cached_bundle
         if not avatar_context:
             avatar_context = _avatar_text_from_context(persona_context)
@@ -259,8 +280,8 @@ def resolve_for_phase(run_dir: Path, phase_id: str,
                      phase_id=phase_id, proof=exc.proof)
         raise RuntimeError(str(exc)) from None
 
-    # Write the bundle to state.json and record the event.
-    _try_record_bundle(run_dir, phase_id, narrative, bundle)
+    # Record the event; the Engine stamps the bundle from the return value.
+    _try_record_bundle(run_dir, phase_id, narrative, bundle, persona_context)
     # PRES-031: cache the COMPLETE bundle under the scoped key (no-op when
     # no context was built). The owner-selected voice is asserted intact
     # before caching: a bundle that dropped it is a seam fault, not a cache

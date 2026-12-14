@@ -545,6 +545,39 @@ class PersonaService:
         )
         if bundle.get("warning"):
             receipt.warnings.append(str(bundle["warning"]))
+        # Z17 — the decision record. Additive: every name below is an existing
+        # field of THIS resolution (policy specialist, context role, resolved
+        # audience + its source, topic/task personas, the receipt's own revision
+        # halves) plus the bundle digest. A human-gate receipt never reaches
+        # here; a bundle that resolved nothing records source="absent" so the
+        # card and the certificate can show DEGRADED instead of looking approved.
+        try:
+            from .. import persona_decision as _pd
+            # Digest the bundle AS STORED on the receipt (the persisted subset),
+            # not the wider live bundle: the record must verify against the
+            # bytes that actually travel with the artifact.
+            receipt.bundle.setdefault(
+                _pd.DECISION_KEY,
+                _pd.build(
+                    receipt.bundle,
+                    phase=ctx.phase,
+                    executor=policy.get("execution_specialist", "") or ctx.role,
+                    executor_source=("policy.execution_specialist"
+                                     if policy.get("execution_specialist")
+                                     else "context.role"),
+                    audience=audience_override or "",
+                    audience_source=("explicit-context"
+                                     if audience_override else ""),
+                    override=(ctx.client_persona_id
+                              if ctx.client_persona_source else ""),
+                    override_source=ctx.client_persona_source or "",
+                    revision=receipt.context_hash,
+                    revision_source=receipt.content_version,
+                    source=("local" if bundle.get("persona_id") or
+                            voice.get("collapsed") else "absent"),
+                ))
+        except Exception:  # noqa: BLE001 — an additive record never blocks a receipt
+            pass
         return receipt
 
     def _record(self, ctx, receipt: PersonaReceipt) -> None:
