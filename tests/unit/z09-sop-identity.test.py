@@ -176,7 +176,7 @@ class Z09(unittest.TestCase):
     def test_valid_path_only_move_preserves_digest_and_passes(self):
         f = proc_file(self.dept, "marketing-growth/old/plan.md", "### SOP Plan\nbody\n")
         before = self.snap_with([{"id": "s1", "home_department": "marketing-growth", "specialty": "marketing",
-                                  "department_original": "marketing", "file_path": str(f)}])
+                                  "department_original": "marketing", "file_path": str(f), "indexed": True}])
         new = self.dept / "marketing-growth" / "new" / "plan.md"; new.parent.mkdir(parents=True)
         shutil.move(str(f), str(new))
         (self.dept / ".sop-files-move.receipt.json").write_text(json.dumps({"moved": [
