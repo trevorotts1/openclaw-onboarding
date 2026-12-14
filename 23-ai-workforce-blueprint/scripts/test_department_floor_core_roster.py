@@ -153,9 +153,18 @@ class FloorRoster(unittest.TestCase):
             stub_dir = home / "bin"
             stub_dir.mkdir()
             stub = stub_dir / "openclaw"
+            # Item 7b evidence: Z06 (171e06375/3fab9b57e) made _cron_jobs
+            # fail-closed -- `cron list --help` must advertise a full-
+            # visibility switch or jobs=None and the planner folds nobody
+            # by design. This stub exited 2 on --help, so dept-marketing
+            # stayed expected. Stale fixture, not a planner regression:
+            # advertise --all like every neighbour stub (Z06 return fixes).
             stub.write_text(
                 "#!%s\nimport json,sys\n"
-                "if sys.argv[1:4] == ['cron','list','--json']:\n"
+                "if sys.argv[1:3] == ['cron','list'] and '--help' in sys.argv:\n"
+                "    print('usage: openclaw cron list --all --json')\n"
+                "    raise SystemExit(0)\n"
+                "if sys.argv[1:3] == ['cron','list'] and '--json' in sys.argv:\n"
                 "    print(json.dumps({'jobs':[{'id':'j1','name':'digest',"
                 "'agent':'dept-marketing'}]}))\n"
                 "    raise SystemExit(0)\n"

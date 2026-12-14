@@ -1032,6 +1032,71 @@ class RetiredFolders(unittest.TestCase):
             Path.stat = orig_stat
         self.assertEqual(row.get("access_scope"), 0o600, row)
 
+    def test_sweep_archives_whole_folder_before_delete_and_proof_fail_keeps(self):
+        # Item 6: sweep archives the ENTIRE folder (sessions, sqlite, extra
+        # files) with hash-manifest + reopen verify BEFORE deleting; the
+        # receipt row carries count+digest ("Nothing was deleted" true).
+        # Proof-fail keeps the folder, deletes nothing.
+        import time as _time, importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("conv_item6", str(CONVERTER))
+        _conv = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_conv)
+        root = self.fresh("retention-whole")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        make_agent_folder(root, "dept-video")
+        self.assert_consolidated(self.run_conv(root))
+        arch = root / "agents-retired" / "dept-video"
+        self.assertTrue((arch / ".moved-at").is_file())
+        body = (arch / "MEMORY.md").read_bytes()
+        head_ws = root / "agents" / "dept-marketing" / "workspace"
+        head_ws.mkdir(parents=True, exist_ok=True)
+        (head_ws / "MEMORY.md").write_bytes(body)
+        # Extra bytes outside MEMORY scope must survive in the archive.
+        (arch / "sessions" / "extra.log").write_text("extra-session\n", encoding="utf-8")
+        (arch / "agent" / "extra.bin").write_bytes(b"\x00\x01extra")
+        old = _time.time() - 3 * 86400
+        iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
+        (arch / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
+        before = manifest(arch)
+        proc = self.run_conv(root)
+        self.assert_consolidated(proc)
+        self.assertFalse(arch.exists(), "proven duplicate may expire: %s" % proc.stdout)
+        adir = root / "workspace" / ".retired-folder-archives" / "dept-video"
+        self.assertTrue((adir / "archive-manifest.json").is_file(), "hash manifest written")
+        man = json.loads((adir / "archive-manifest.json").read_text())
+        self.assertEqual(man.get("file_count"), len(before), man)
+        got = manifest(adir); got.pop("archive-manifest.json", None)
+        self.assertEqual(got, before, "whole folder archived byte-identical")
+        catch = json.loads((root / "workspace"
+                            / ".agents-retired-folders.receipt.json").read_text())
+        swept = {d["id"]: d for d in (catch.get("sweep") or {}).get("deleted") or []}
+        self.assertIn("dept-video", swept)
+        self.assertEqual(swept["dept-video"].get("archive_file_count"), man.get("file_count"))
+        self.assertEqual(swept["dept-video"].get("archive_digest"), man.get("manifest_digest"))
+        # Proof-fail: monkeypatch archive to fail -> folder kept intact.
+        root2 = self.fresh("retention-whole-fail")
+        self.assert_consolidated(self.run_conv(root2))
+        for aid in set(self.entries(root2)):
+            make_agent_folder(root2, aid)
+        make_agent_folder(root2, "dept-video")
+        self.assert_consolidated(self.run_conv(root2))
+        arch2 = root2 / "agents-retired" / "dept-video"
+        head2 = root2 / "agents" / "dept-marketing" / "workspace"
+        head2.mkdir(parents=True, exist_ok=True)
+        (head2 / "MEMORY.md").write_bytes((arch2 / "MEMORY.md").read_bytes())
+        (arch2 / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
+        _real = _conv._whole_folder_archive
+        _conv._whole_folder_archive = lambda box, folder, aid: (None, "proof-fail fixture")
+        try:
+            _b = _conv.Box(root2)
+            deleted = _conv._sweep_retired_folders(_b, {}, now=_time.time())
+        finally:
+            _conv._whole_folder_archive = _real
+        self.assertEqual(deleted, [])
+        self.assertTrue((arch2 / "MEMORY.md").is_file(), "proof-fail keeps folder")
+        self.assertTrue((arch2 / "sessions" / "sessions.jsonl").is_file())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
