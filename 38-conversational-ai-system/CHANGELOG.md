@@ -1,6 +1,6 @@
 ## [2.0.227] - 2026-12-14 - changelog backfill only
 
-Changelog backfill only: adds the missing 2.0.223 to 2.0.226 entries above. Version stamp only (skill-version.txt and SKILL.md frontmatter), as the G3 version-bump gate requires when a skill folder file changes. No skill 38 code changed.
+Changelog backfill only: adds the missing 2.0.223 to 2.0.226 entries below. Version stamp only (skill-version.txt and SKILL.md frontmatter), as the G3 version-bump gate requires when a skill folder file changes. No skill 38 code changed.
 
 ## [2.0.226] - 2026-12-07 - FLEETFIX ONB-UNIFYORDER: unify department AGENTS.md copies once, after the canonical file is final
 
@@ -16,7 +16,7 @@ Commit b0970ac59. `scripts/13-create-cloudflare-tunnel.sh` now calls the new sha
 
 ## [2.0.223] - 2026-10-29 - fix(no-anthropic-rule): clear the CI reds the rule removal left behind
 
-Commit 5ca3edf75. Version stamp only for skill 38 (v2.0.222 -> v2.0.223) in `skill-version.txt` and the SKILL.md frontmatter, as the G3 version-bump gate requires after the no-anthropic-rule cleanup touched 19 skills. No skill 38 code changed.
+Version stamp 5ca3edf75 (v2.0.222 -> v2.0.223) records skill 38 code changes shipped by commit 865a16465 (2026-10-29, no-anthropic-rule removal). `scripts/15-configure-hooks-mappings.sh` no longer defines or calls `reject_anthropic()`, the hard `exit 7` refusal of Anthropic-family model ids, and a comment in `scripts/19-configure-dreaming-embeddings.sh` was reworded. The stamp itself touched only `skill-version.txt` and the SKILL.md frontmatter, as the G3 version-bump gate requires.
 
 ## [2.0.222] - 2026-10-28
 
