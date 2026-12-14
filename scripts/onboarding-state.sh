@@ -94,22 +94,32 @@ OBS_OC_JSON="$OBS_OC_ROOT/openclaw.json"
 # The helper is inlined here because this shim is sourced standalone (copied
 # beside scripts/) and must not depend on common.sh having been sourced.
 _obs_retarget_workspace() {
-  local _p="${1%/}" _r="${2:-}" _b _base _cand _best="" _bs=-1 _s
+  local _p="${1%/}" _r="${2:-}" _b _base _cand _best="" _bs=-1 _s _rc _bc _pc _hc _cc
   [ -n "$_r" ] || { printf '%s' "$_p"; return 0; }
   _b="$_r"; case "$_r" in */.openclaw) _b="${_r%/.openclaw}" ;; esac
-  case "$_p" in "$_r"|"$_r"/*) printf '%s' "$_p"; return 0 ;; esac
-  if [ -n "$_b" ]; then case "$_p" in "$_b"|"$_b"/*) printf '%s' "$_p"; return 0 ;; esac; fi
+  _rc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_r" 2>/dev/null)" || _rc="$_r"
+  _bc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_b" 2>/dev/null)" || _bc="$_b"
+  _pc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_p" 2>/dev/null)" || _pc="$_p"
+  _hc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" || _hc="$HOME"
+  case "$_pc" in "$_rc"|"$_rc"/*) printf '%s' "$_p"; return 0 ;; esac
+  if [ -n "$_b" ]; then case "$_pc" in "$_bc"|"$_bc"/*) printf '%s' "$_p"; return 0 ;; esac; fi
   _base="$(basename "$_p")"
   local _tail=""
   case "$_p" in */departments/*) _tail="departments/${_p##*/departments/}" ;; esac
   for _cand in "$_r/$_base" "$_b/$_base" "$_r/workspace" "$_b/.openclaw/workspace"; do
     [ -d "$_cand" ] || continue
+    _cc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_cand" 2>/dev/null)" || _cc="$_cand"
+    case "$_cc" in "$_bc"|"$_bc"/*) ;; *) continue ;; esac
+    case "$_cc" in "$_hc"|"$_hc"/*) continue ;; esac
     _s=0; [ -f "$_cand/AGENTS.md" ] && _s=1
     if [ "$_s" -gt "$_bs" ]; then _best="$_cand"; _bs="$_s"; fi
   done
   if [ -n "$_tail" ]; then
     for _cand in "$_r/$_tail" "$_b/$_tail" "$_r/clawd/$_tail" "$_b/clawd/$_tail"; do
       [ -d "$_cand" ] || continue
+      _cc="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_cand" 2>/dev/null)" || _cc="$_cand"
+      case "$_cc" in "$_bc"|"$_bc"/*) ;; *) continue ;; esac
+      case "$_cc" in "$_hc"|"$_hc"/*) continue ;; esac
       _s=0; [ -f "$_cand/AGENTS.md" ] && _s=1
       if [ "$_s" -gt "$_bs" ]; then _best="$_cand"; _bs="$_s"; fi
     done
@@ -118,23 +128,42 @@ _obs_retarget_workspace() {
   printf '%s' "$_best"
 }
 _obs_pin_retarget() {
-  local _resolved="$1" _given _bound _home_c _bound_c _ws_c _ret
+  local _resolved="$1" _explicit="${2:-}" _given _bound _home_c _bound_c _ws_c _ret
   _given="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
   [ -n "$_given" ] || { printf '%s' "$_resolved"; return 0; }
   _given="${_given%/}"
   _bound="$_given"; case "$_given" in */.openclaw) _bound="${_given%/.openclaw}" ;; esac
-  # String containment first (fast path, no canonicalisation needed).
-  case "$_resolved" in
-    "$_given"|"$_given"/*) printf '%s' "$_resolved"; return 0 ;;
-  esac
   _home_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HOME" 2>/dev/null)" || _home_c="$HOME"
   _bound_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_bound" 2>/dev/null)" || _bound_c="$_bound"
   _ws_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_resolved" 2>/dev/null)" || _ws_c="$_resolved"
+  # Canonical containment only: a string-inside-root spelling can symlink
+  # out to live $HOME; it must still retarget/refuse under a foreign pin.
+  local _given_c
+  _given_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_given" 2>/dev/null)" || _given_c="$_given"
   case "$_ws_c" in
-    "$_bound_c"|"$_bound_c"/*)
-      [ "$_bound_c" = "$_home_c" ] && { printf '%s' "$_resolved"; return 0; }
-      ;;
+    "$_given_c"|"$_given_c"/*) printf '%s' "$_resolved"; return 0 ;;
   esac
+  if [ -n "$_explicit" ]; then
+    # Explicit OPENCLAW_WORKSPACE_PATH/ROOT pin: caller intent (same
+    # authority as the root pin), preserved verbatim -- except the
+    # foreign-pin live-home shape: under a pin whose bound home differs
+    # from $HOME, a pin canonically inside the live $HOME is the mac3
+    # seeded-live shape and retargets or refuses below. External pins
+    # (outside live $HOME) stay caller intent on every box.
+    case "$_ws_c" in
+      "$_home_c"|"$_home_c"/*) [ "$_bound_c" != "$_home_c" ] || { printf '%s' "$_resolved"; return 0; } ;;
+      *) printf '%s' "$_resolved"; return 0 ;;
+    esac
+  else
+    case "$_ws_c" in
+      "$_bound_c"|"$_bound_c"/*)
+        [ "$_bound_c" = "$_home_c" ] && { printf '%s' "$_resolved"; return 0; }
+        ;;
+    esac
+    # Live box (bound home == $HOME): the configured workspace is honoured
+    # even outside the root -- K3 retarget/refusal is for foreign copy pins.
+    [ "$_bound_c" = "$_home_c" ] && { printf '%s' "$_resolved"; return 0; }
+  fi
   if _ret="$(_obs_retarget_workspace "$_resolved" "$_given" 2>/dev/null)"; then
     echo "  [workspace] pinned workspace retarget: $_resolved -> $_ret (box root pin $_given; bound home $_bound differs from HOME $HOME)" >&2
     printf '%s' "$_ret"; return 0
@@ -149,7 +178,7 @@ obs_resolve_workspace() {
   if [[ -n "${OPENCLAW_WORKSPACE_PATH:-${OPENCLAW_WORKSPACE_ROOT:-}}" ]]; then
     local pinned="${OPENCLAW_WORKSPACE_PATH:-$OPENCLAW_WORKSPACE_ROOT}"
     case "$pinned" in /*) ;; *) echo "Client workspace pin must be absolute" >&2; return 1 ;; esac
-    _obs_pin_retarget "${pinned%/}"
+    _obs_pin_retarget "${pinned%/}" explicit
     return $?
   fi
   local ws=""
