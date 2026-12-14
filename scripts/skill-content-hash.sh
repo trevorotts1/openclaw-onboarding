@@ -361,7 +361,31 @@ _should_exclude() {
     */75-drama-song-ad-factory/.checkpoint-pending) return 0 ;;
     */75-drama-song-ad-factory/scripts/core/state_store.py.part) return 0 ;;
     */75-drama-song-ad-factory/assets/face_landmarker.task) return 0 ;;
+    # Z18-D1: collision copies written by the preserve swap/overlay
+    # (<rel>.x11-kept beside the release file that won the name). Pure
+    # preserved client bytes, absent from the clean release by construction;
+    # hashing them made DEST != SRC on every box that kept a collision and
+    # withheld the version stamp. Excluded on BOTH sides like the paths
+    # above; <rel> itself stays fully hashed, so a tampered shipped file
+    # still fails. Scoped to skill 75 only -- no other skill writes this
+    # suffix, and a same-named file elsewhere stays in scope.
+    */75-drama-song-ad-factory/*.x11-kept) return 0 ;;
   esac
+  # Z18-D1 residual: caller-named preserved paths. OC_X11_PRESERVE_EXCLUDE is
+  # a newline list of skill-75 relative paths the x11 preserve swap restored
+  # at their OWN name (client additions / manifest files the release does
+  # not ship). They are absent from SRC by construction, so hashing them on
+  # DEST alone made DEST != SRC and aborted a correctly-preserved roll at
+  # A2.5/A3. Exact rels only, skill 75 only, both hash passes: a shipped
+  # file at the same rel is never in this list (collisions land as
+  # .x11-kept above), so tamper detection on shipped content is unchanged.
+  if [ -n "${OC_X11_PRESERVE_EXCLUDE:-}" ]; then
+    local _x11_rel
+    while IFS= read -r _x11_rel; do
+      [ -n "$_x11_rel" ] || continue
+      case "$f" in */75-drama-song-ad-factory/"$_x11_rel") return 0 ;; esac
+    done <<< "$OC_X11_PRESERVE_EXCLUDE"
+  fi
   case "$base" in
     # Python compiled/optimised bytecode files — same rationale as __pycache__
     # above; may appear outside the __pycache__ dir on older toolchains.

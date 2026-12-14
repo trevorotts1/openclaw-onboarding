@@ -159,15 +159,16 @@ def tree_bytes(root):
     return out
 
 
-def test_update_default_no_manifest_is_unchanged_behaviour_and_never_fails():
-    """No record, no manifest: warn only. Update replaces the tree exactly as it
-    always did (stale file gone, new file in) so existing installs and the
-    tree-hash content gate are not disturbed."""
+def test_update_default_no_manifest_holds_a_populated_install():
+    """Z18 B1/B2: no record, no manifest, and a POPULATED install. The release
+    cannot prove what must survive, so it must not replace the tree. The folder
+    stays byte-identical and the roll does not fail. (Before Z18 this replaced
+    the tree -- that was the defect.)"""
     proc, live = run_update({}, tempfile.mkdtemp())
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "WARN" in proc.stdout, proc.stdout
-    assert os.path.exists(os.path.join(live, "new.txt"))
-    assert not os.path.exists(os.path.join(live, "stale-local.txt"))
+    assert "HOLD" in proc.stdout, proc.stdout
+    assert "REMOVED_TREE" not in proc.stdout, proc.stdout
+    assert tree_bytes(live) == {"stale-local.txt": b"keep me"}, tree_bytes(live)
 
 
 def test_update_default_keeps_manifest_targeted_file_release_does_not_ship():
@@ -260,9 +261,13 @@ done
 '''
 
 
-def run_install(env_extra, records):
+def run_install(env_extra, records, fresh=False):
     work = tempfile.mkdtemp(prefix="x11-inst-")
     src = os.path.join(work, NAME)
+    # A fresh install has no live folder yet: the release tree lives OUTSIDE
+    # the skills dir, exactly as the real extract does.
+    if fresh:
+        src = os.path.join(tempfile.mkdtemp(prefix="x11-inst-src-"), NAME)
     os.makedirs(os.path.join(src, "scripts", "core"))
     for f in ("x11_install_gate.sh", "release_gate_cli.py", "apply_release_gate.py"):
         with open(os.path.join(SKILL_ROOT, "scripts", "core", f), "rb") as r, \
@@ -274,10 +279,23 @@ def run_install(env_extra, records):
                                         S75_X11_RECORDS_DIR=records, **env_extra))
 
 
-def test_install_default_warns_and_proceeds():
+def test_install_fresh_tree_still_overlays_with_no_manifest():
+    """Z18 B1: a genuinely fresh install has nothing to lose, so the missing
+    manifest must NOT hold it -- the historical overlay runs unchanged."""
+    proc = run_install({}, tempfile.mkdtemp(), fresh=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "REACHED_COPY" in proc.stdout, proc.stdout
+    assert "HOLD" not in proc.stdout, proc.stdout
+
+
+def test_install_default_warns_and_holds_a_populated_install():
+    """Z18 B1/B2: with no records and a populated live folder, install.sh must
+    HOLD rather than overlay-and-continue, and the install itself must not fail."""
     proc = run_install({}, tempfile.mkdtemp())
-    assert proc.returncode == 0 and "REACHED_COPY" in proc.stdout, proc.stdout + proc.stderr
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "REACHED_COPY" not in proc.stdout, proc.stdout
     assert "WARN" in proc.stdout
+    assert "HOLD" in proc.stdout, proc.stdout
 
 
 def test_install_refuse_mode_skips_skill_without_failing():
