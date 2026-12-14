@@ -190,6 +190,39 @@ class TestZ053SecondPassAndNames(unittest.TestCase):
         # shipped skip is now guarded (not a bare continue on shipped alone)
         self.assertIn('row["id"] not in (result.get("client_owned") or [])', src)
 
+    def _load_build_workforce(self):
+        spec = importlib.util.spec_from_file_location(
+            "build_workforce_z05", str(HERE / "build-workforce.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_fresh_build_declared_video_gets_a_head_row(self):
+        # Z05-D4 (correction 3): on a fresh build there is no live config, so
+        # roster() alone never yields dept-video. core_roster_entries must
+        # carry the explicit declaration onto the build path.
+        bw = self._load_build_workforce()
+        state = {"company": {"agentNames": {}},
+                 "canonicalReconciliation": {
+                     "decisions": {},
+                     "customDepartments": [{"name": "Video"}]},
+                 "departments": []}
+        rows = bw.core_roster_entries(build_state=state)
+        heads = [r["id"] for r in rows if r["kind"] == "head"]
+        self.assertIn("dept-video", heads)
+
+    def test_fresh_build_legacy_floor_slug_still_folds(self):
+        # CORE-08 guard: a legacy floor slug in state.departments with NO
+        # explicit declaration must still fold -- no 37-agent build.
+        bw = self._load_build_workforce()
+        state = {"company": {"agentNames": {}},
+                 "canonicalReconciliation": {"decisions": {}},
+                 "departments": [{"slug": "marketing", "name": "Marketing"}]}
+        rows = bw.core_roster_entries(build_state=state)
+        heads = [r["id"] for r in rows if r["kind"] == "head"]
+        self.assertNotIn("dept-marketing", heads)
+        self.assertEqual(len(heads), 11)
+
     def test_second_pass_over_the_persisted_plan_is_stable(self):
         state = _state(canonicalReconciliation={
             "decisions": {}, "customDepartments": [{"name": "Video"}]})
