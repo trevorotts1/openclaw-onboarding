@@ -313,5 +313,42 @@ mkdir -p "$H/.openclaw/workspace"
 out="$(HOME="$H" COMMON="$COMMON" bash "$WORK/r4live.sh" 2>&1)"
 [ "$out" = "$H/Downloads/openclaw-backups|$H/Downloads/openclaw-backups/install-logs" ] && ok "T10-R4 live control: no pin keeps mac defaults" || bad "T10-R4 live defaults changed: '$out'"
 
+# R5: skills backup root must not fall back to live Downloads under copy pin.
+seg="$(python3 - "$US" <<'PYEOF'
+import sys
+src=open(sys.argv[1]).read(); i=src.index('_SKILLS_BACKUP_ROOT="$(oc_persist_root')
+print('OK' if '_oc_copy_mode' in src[i:i+600] and 'oc_copy_run_given' in src[i:i+600] and 'oc_copy_run_deny' in src[i:i+800] else 'OPEN')
+PYEOF
+)"
+[ "$seg" = "OK" ] && ok "T10-R5 skills backup root copy-gated (repoint+deny)" || bad "T10-R5 skills backup root lacks copy gate"
+mkdir -p "$H/Downloads/openclaw-backups/skills-backup-keep" "$COPY/skills"
+printf 'keep\n' > "$H/Downloads/openclaw-backups/skills-backup-keep/marker"; printf 's\n' > "$COPY/skills/x"
+printf '%s\n' 'source "$COMMON"' 'oc_persist_root(){ return 1; }' 'oc_backup_prune(){ echo "PRUNE $1"; }' 'oc_backup_size_kb(){ echo 1; }' 'oc_backup_precheck_disk(){ return 0; }' 'SKILLS_DIR="$COPY/skills"' 'EXTRACTED_DIR="$WORK/bundle"' \
+  'if _SKILLS_BACKUP_ROOT="$(oc_persist_root 2>/dev/null)"; then _SKILLS_BACKUP_ROOT="$_SKILLS_BACKUP_ROOT/backups"; elif _oc_copy_mode; then _SKILLS_BACKUP_ROOT="$(oc_copy_run_given)/backups"; else _SKILLS_BACKUP_ROOT="$HOME/Downloads/openclaw-backups"; fi' \
+  '_sb_skip=0; if oc_copy_run_deny "$_SKILLS_BACKUP_ROOT" _oc_cat; then _sb_skip=1; fi' \
+  'printf "root=%s skip=%s\n" "$_SKILLS_BACKUP_ROOT" "$_sb_skip"' 'mkdir -p "$_SKILLS_BACKUP_ROOT/skills-backup-probe"' > "$WORK/r5.sh"
+out="$(HOME="$H" OPENCLAW_ROOT="$COPY" COMMON="$COMMON" COPY="$COPY" WORK="$WORK" bash "$WORK/r5.sh" 2>&1)"
+case "$out" in *"root=$COPY/backups skip=0"*) ok "T10-R5 copy backup root under copy, deny allows" ;; *) bad "T10-R5 behavior wrong: '$out'" ;; esac
+[ -f "$H/Downloads/openclaw-backups/skills-backup-keep/marker" ] && [ ! -d "$H/Downloads/openclaw-backups/skills-backup-probe" ] && ok "T10-R5 live Downloads backup untouched under copy pin" || bad "T10-R5 live Downloads backup mutated"
+# R6: reap must be gated; live files survive under copy pin.
+[ "$(probe reap 'reap_dead_skill_manifest()' '_oc_copy_mode')" = "OK" ] && ok "T10-R6 reap head gated" || bad "T10-R6 reap lacks head gate"
+mkdir -p "$H/.openclaw/skills" "$H/Downloads/openclaw-master-files" "$H/.openclaw/scripts"
+printf 'x\n' > "$H/.openclaw/skills/.skill-manifest.json"; printf 'x\n' > "$H/Downloads/openclaw-master-files/.skill-manifest.json"; printf 'x\n' > "$H/.openclaw/scripts/generate-manifest.sh"
+{ printf '%s\n' 'source "$COMMON"'; sed -n '/^reap_dead_skill_manifest()/,/^}/p' "$US"; printf '%s\n' 'reap_dead_skill_manifest; echo DONE'; } > "$WORK/r6.sh"
+HOME="$H" OPENCLAW_ROOT="$COPY" COMMON="$COMMON" SKILLS_DIR="$COPY/skills" bash "$WORK/r6.sh" >/dev/null 2>&1
+[ -f "$H/.openclaw/skills/.skill-manifest.json" ] && [ -f "$H/Downloads/openclaw-master-files/.skill-manifest.json" ] && [ -f "$H/.openclaw/scripts/generate-manifest.sh" ] && ok "T10-R6 live reap targets survive under copy pin" || bad "T10-R6 copy run reaped live home"
+# R7: version-stamp rm must be gated.
+seg="$(python3 - "$US" <<'PYEOF'
+import sys
+src=open(sys.argv[1]).read(); i=src.index('rm -f "$SKILLS_DIR/.onboarding-version"')
+print('OK' if '! _oc_copy_mode' in src[i:i+400] else 'OPEN')
+PYEOF
+)"
+[ "$seg" = "OK" ] && ok "T10-R7 live version-stamp delete copy-gated" || bad "T10-R7 version-stamp delete lacks copy gate"
+mkdir -p "$H/Downloads/openclaw-master-files"; printf 'v\n' > "$H/Downloads/openclaw-master-files/.onboarding-version"
+printf '%s\n' 'source "$COMMON"' 'if ! _oc_copy_mode && [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version"; fi' > "$WORK/r7.sh"
+HOME="$H" OPENCLAW_ROOT="$COPY" COMMON="$COMMON" bash "$WORK/r7.sh"
+[ -f "$H/Downloads/openclaw-master-files/.onboarding-version" ] && ok "T10-R7 live version stamp survives under copy pin" || bad "T10-R7 copy run deleted live version stamp"
+
 printf 'RESULT: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

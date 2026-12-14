@@ -2751,6 +2751,7 @@ get_current_version() {
 # load-bearing, and are never touched.
 # ----------------------------------------------------------
 reap_dead_skill_manifest() {
+  if _oc_copy_mode; then return 0; fi
   local _rdsm_count=0
   local _rdsm_path
 
@@ -11062,10 +11063,14 @@ EOF
   # D04: on Contabo $HOME is the throwaway container layer; the backups live on the volume.
   if _SKILLS_BACKUP_ROOT="$(oc_persist_root 2>/dev/null)"; then
     _SKILLS_BACKUP_ROOT="$_SKILLS_BACKUP_ROOT/backups"
+  elif _oc_copy_mode; then
+    _SKILLS_BACKUP_ROOT="$(oc_copy_run_given)/backups"
   else
     _SKILLS_BACKUP_ROOT="$HOME/Downloads/openclaw-backups"
   fi
-  if [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
+  _sb_skip=0
+  if oc_copy_run_deny "$_SKILLS_BACKUP_ROOT" _oc_cat; then _sb_skip=1; fi
+  if [ "$_sb_skip" = 0 ] && [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
     ROLLBACK_DIR="$_SKILLS_BACKUP_ROOT/skills-rollback-$(date +%Y%m%d-%H%M%S)"
     _RB_GITDIR=""; [ -d "$EXTRACTED_DIR/.git" ] && _RB_GITDIR="$EXTRACTED_DIR/.git"
     _rb_rc=0
@@ -18126,7 +18131,7 @@ PY
       echo "  ============================================================"
     } >&2
     rm -f "$SKILLS_DIR/.onboarding-version" 2>/dev/null || true
-    if [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
+    if ! _oc_copy_mode && [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
       rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" 2>/dev/null || true
     fi
   fi
