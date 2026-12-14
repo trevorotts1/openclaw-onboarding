@@ -192,6 +192,31 @@ for carry_name in r1-carry .r1-carry .r1-carry-orphan r1-carry-orphan; do
 done
 unset WORKFORCE_DEPARTMENT_GROUPS
 
+# 14j. Z10 (ZH-010): a REAL top-level departments/r1-carry DIRECTORY is the
+#      retired-memory carry store, not a department -- it must never demand a
+#      director. (The dot spelling is already hidden from this gate; only the
+#      visible spelling regressed.)
+gt_stub 0; export WORKFORCE_DEPARTMENT_GROUPS="$MAP"
+B="$T/realcarry"; build_ten_box "$B"
+mkdir -p "$B/departments/r1-carry/dept-product-development"
+body > "$B/departments/r1-carry/dept-product-development/how-to.md"
+echo "roster" > "$B/departments/r1-carry/ROSTER.md"
+run "$B"
+expect "[r1-carry] a real top-level carry dir is not a department" 0 'RESULT: PASS'
+printf '%s' "$OUT" | grep -E 'directors: FAIL.*r1-carry' && bad "[r1-carry] carry dir demanded a director"
+unset WORKFORCE_DEPARTMENT_GROUPS
+
+# 14k. Z10 control: the guard is exact-name only -- a client's own
+#      r1-carry-projects folder is a real department and still needs a director.
+gt_stub 0; export WORKFORCE_DEPARTMENT_GROUPS="$MAP"
+B="$T/clientcarry"; build_ten_box "$B"
+mkdir -p "$B/departments/r1-carry-projects"
+echo "howto" > "$B/departments/r1-carry-projects/how-to.md"
+run "$B"
+printf '%s' "$OUT" | grep -q 'r1-carry-projects' && ok "client r1-carry-projects folder still counted" \
+  || bad "client r1-carry-projects folder silently dropped"
+unset WORKFORCE_DEPARTMENT_GROUPS
+
 # 15. general-task item: pass line present on a good box
 gt_stub 0; B="$T/gt-pass"; build_box "$B"; run "$B"
 expect "general-task check exit 0 passes the item" 0 'general-task: PASS'

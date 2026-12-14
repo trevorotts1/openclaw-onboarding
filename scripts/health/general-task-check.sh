@@ -91,6 +91,10 @@ try:
         if dd.is_dir() else []
 except OSError:
     entries = []
+# Z10: the top-level retired-memory carry store is not a department; counting it
+# made this line disagree with library-gate-check on the same tree.
+CARRY_STORE_NAMES = ("r1-carry", "r1-carry-orphan")
+entries = [d for d in entries if d.name.lower() not in CARRY_STORE_NAMES]
 if not entries:
     print("[general-task-check] UNDETERMINED: no departments found under %s -- cannot check (exit 5)" % dd, file=sys.stderr)
     sys.exit(5)

@@ -186,6 +186,32 @@ class TestRepairPlaceholderSops(_Box):
                            capture_output=True, text=True, env=self.env, timeout=60)
         self.assertEqual(r.returncode, 2)
 
+    def test_z10_nested_carry_store_is_never_entered(self):
+        """D5: a carry store nested under a real department is converter-owned at any depth.
+        --apply must not rebuild its empty SOP index, and the real role beside it rebuilds."""
+        for sop_dir in ("creative-media/r1-carry/dept-x/SOP", "creative-media/R1-Carry/dept-y/SOP",
+                        "r1-carry/dept-x/SOP"):
+            d = self.depts / sop_dir
+            d.mkdir(parents=True)
+            (d / "thing.md").write_text("# thing\n")
+            (d / "00-INDEX.md").write_bytes(b"")
+        real = self.depts / "creative-media" / "01-real-role" / "SOP"
+        real.mkdir(parents=True)
+        (real / "thing.md").write_text("# thing\n")
+        (real / "00-INDEX.md").write_bytes(b"")
+        extra = "creative-media/r1-carry-projects/01-role/SOP"
+        ctrl = self.depts / extra
+        ctrl.mkdir(parents=True)
+        (ctrl / "thing.md").write_text("# thing\n")
+        (ctrl / "00-INDEX.md").write_bytes(b"")
+        r = self.run_repair("--apply")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for sop_dir in ("creative-media/r1-carry/dept-x/SOP", "creative-media/R1-Carry/dept-y/SOP",
+                        "r1-carry/dept-x/SOP"):
+            self.assertEqual((self.depts / sop_dir / "00-INDEX.md").stat().st_size, 0, sop_dir)
+        self.assertGreater((real / "00-INDEX.md").stat().st_size, 0)
+        self.assertGreater((ctrl / "00-INDEX.md").stat().st_size, 0)
+
 class TestRolesFromContainers(_Box):
     """roles--from-<old-department> folders are containers of role documents: nothing moves."""
 
