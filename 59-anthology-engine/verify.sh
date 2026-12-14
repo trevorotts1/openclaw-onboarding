@@ -270,6 +270,12 @@ if not cli_missing:
                 _err = (_r.stderr or b"").decode("utf-8", "replace").strip()
             except Exception as _e:
                 _rc, _err = -1, "%s: %s" % (type(_e).__name__, _e)
+            # B4 (2026-12-13): several tooling CLIs import their bundled pytest
+            # suites at --self-test time. pytest is a dev dependency, not a box
+            # runtime dep, so its absence is a named SKIP, never a DRIFT fail.
+            if _rc != 0 and "No module named 'pytest'" in _err:
+                print("SKIP (pytest absent, dev-only): %s --self-test" % f)
+                continue
             if _rc != 0:
                 _lines = [l for l in _err.splitlines() if l.strip()]
                 _tail = _lines[-1] if _lines else "(no stderr captured)"

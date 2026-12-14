@@ -7,9 +7,9 @@
 - Stages attested: **40/40** (receipts + artifacts loaded independently from disk)
 - Content gate: **PASS** (re-run by the delivery gate itself against the on-disk run)
 - Independent QC: **10.0** (floor 8.5; verifier != author — aa_qc_cert.py is a separate program from this generator; see its own 'deterministic 10-category structural/provenance composite co...' methodology note)
-- Front-door nonce (sha256): `2eb34fa9f1ee39127e591d4e7eb657cf926ab66565360fcd4bd99e4858fd2f5c`
-- Delivery-folder manifest sha256: `6dfc5cb84c97ca46587fd0656f31a4204a44cccfd15acaad4785e1eb85569f35` (18 files bound)
-- Provenance chain sha256: `661a4e4f8da5b5333d1e0c8cc45a83ce4c0165522b262d281fbdecba33c0ec4c`
-- Manifest sha256: `2406c82e7b02429b8e69caf868eafce3d0df036eaabb5b23f5725788171e6b9b`
-- Signature (HMAC-SHA256, keyed by the per-run foreman key — verify with `aa_delivery_gate.py --verify-cert`): `c7625c1b25ff938d8e81da611beeba040cb9394d88ae43bbc2715b74e4ff177d`
-- Issued (UTC): 2026-12-13T20:40:22Z
+- Front-door nonce (sha256): `05c1e306586c0d846d63109a2099696757a2b88935252bbf1518667d9679beda`
+- Delivery-folder manifest sha256: `3e095a6b7a5488dbbfbd27f01dff4b768206a39b427a994ca6cefd0df8c6e54e` (18 files bound)
+- Provenance chain sha256: `8261e0a5128bba0e5a210219ecae65d5c4516135c46224f33ba03f2dd41cfbfb`
+- Manifest sha256: `1a65606cd91832312ee23e45586fc16e9de3175af2e3c133473bf1926dbba0fe`
+- Signature (HMAC-SHA256, keyed by the per-run foreman key — verify with `aa_delivery_gate.py --verify-cert`): `26f9a6ed9546a549e5ab328c5758a8b7a34cb309cc7bd09da0452223bfa87216`
+- Issued (UTC): 2026-12-14T07:02:25Z

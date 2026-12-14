@@ -93,6 +93,13 @@ if [[ "$APP_DIR_FLAG_SET" == "true" && -z "$APP_DIR_FLAG" ]]; then
 fi
 set -- "${_POSITIONAL[@]+"${_POSITIONAL[@]}"}"
 
+# B18 (QC4529 rounds 2-3): honour the round-2 send request name too. Both
+# spellings mean "authorized delivery this run"; neither sends anything by
+# default. No flag = mint/verify only, nothing reaches the owner.
+if [[ "${CC_SEND_INTERVIEW_LINK:-}" == "1" ]]; then
+  SEND_INTERVIEW_LINK=true
+fi
+
 CLIENT_SLUG="${1:-}"
 COMPANY_NAME="${2:-}"
 CONTACT_EMAIL="${3:-}"
@@ -2326,11 +2333,14 @@ PYDB
 cc_launch_stage() {
   # B18: the invite stage only DELIVERS a client message under the explicit
   # --send-interview-link flag; every other run mints/verifies without sending.
+  # B18 (QC4529 round 2/3): forward EVERY argument ("$@") to the launcher, not
+  # just $1 — the general gate asserts the shipped body carries the "$@" form.
   if [[ "$1" == "invite" && "$SEND_INTERVIEW_LINK" == "true" ]]; then
+    shift
     python3 "$SKILL_DIR/scripts/interview-launch.py" invite --state "$STATE_FILE" \
-      --app "$DASHBOARD_DIR" --root "$OC_ROOT" --send-interview-link >>"$LOG_FILE" 2>&1
+      --app "$DASHBOARD_DIR" --root "$OC_ROOT" --send-interview-link "$@" >>"$LOG_FILE" 2>&1
   else
-    python3 "$SKILL_DIR/scripts/interview-launch.py" "$1" --state "$STATE_FILE" \
+    python3 "$SKILL_DIR/scripts/interview-launch.py" "$@" --state "$STATE_FILE" \
       --app "$DASHBOARD_DIR" --root "$OC_ROOT" >>"$LOG_FILE" 2>&1
   fi
 }
