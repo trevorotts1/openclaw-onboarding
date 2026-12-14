@@ -1,5 +1,11 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.107 - 2026-12-13 - fix(32): B18 — invite stage no longer delivers on a repair re-run; log states what happened
+
+- Cause (Angela Tennison Mac, 12:19 PM Eastern): run-full-install invite stage ran sender unconditionally, delivered interview link to owner Telegram (accepted receipt, messageId recorded), then startability log claimed invitation minted and ticket discarded (nothing sent).
+- Fix: interview-launch invite defaults send=False (mint-only proof, ticket discarded, no ledger line, no delivery); delivery requires explicit --send-interview-link flag plumbed interview-launch.py --send-interview-link <- cc_launch_stage <- run-full-install.sh --send-interview-link. Already-accepted receipts honoured without re-sending; expired still renewal-required. Installer end line now names the mode actually taken and matches send log/receipt.
+- Test: tests/unit/interview-launch.test.py test_no_send_invite_mints_without_delivering (stub sender proves mint-only only, no receipt, minted/not-attempted) + existing delivery path kept under send=True.
+
 ## v13.1.102 - 2026-12-12 - fix(32): blocker B7 — reload live MC_API_TOKEN from .env.local so tenantReadiness passes on healthy boxes
 
 - Cause (final2 Mac, both passes): state fresh-stamped v28.0.2 with 6d/6e2 true and `commandCenterTenantReady=false`; receipt `live Command Center token mismatch (loopback HTTP 401)`; `/api/health` 200. Hash proof (values never printed): pm2 token hash != `.env.local` token hash; `verify()` with the `.env.local` token fails loopback 401, with the pm2 token passes exact identity (`ready=true`). `pm2 restart --update-env` merges the caller shell env and keeps the persisted token, and the at-pin update-only path skips the deploy restart entirely, so a rotated `.env.local` token never reached the running process.
