@@ -209,6 +209,19 @@ def test_both_scripts_parse():
         subprocess.run(["bash", "-n", os.path.join(REPO, f)], check=True)
 
 
+
+def test_install_edited_shipped_file_keeps_both_copies():
+    """Z18-D3: install.sh's overlay overwrites an edited shipped file; the
+    restore must keep the client's bytes at <rel>.x11-kept (same rule as the
+    update-skills.sh stage), never silently delete them with the stash."""
+    rec = tempfile.mkdtemp(prefix="x11-parity-rec-")
+    json.dump({"files": []}, open(os.path.join(rec, "reviewed-manifest.json"), "w"))
+    proc, live = run_install({}, rec, live_files={"new.txt": "client edit"})
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert open(os.path.join(live, "new.txt")).read() == "new", out
+    assert open(os.path.join(live, "new.txt.x11-kept")).read() == "client edit", out
+
 if __name__ == "__main__":
     fails = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

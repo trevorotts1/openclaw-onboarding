@@ -10618,6 +10618,11 @@ PYEOF
   # verdict is a broken box reporting success — so this errs toward syncing.
   _RC_UNCHANGED_SKILLS=" "
   _RC_COPIED_COUNT=0
+  # Z18-D1: skills the x11 gate HELD (left at the old release). A2.5/A3 must
+  # skip them: DEST still holds the old bytes while SRC describes the new
+  # release, so comparing would abort the whole roll after the tree was
+  # deliberately spared. Space-padded list, same shape as _RC_UNCHANGED_SKILLS.
+  _X11_CONTENT_GATE_SKIP=" "
   _RC_SENTINEL_ONLY=0
   # ONB-FASTUPDATE: true only when <dest> carries exactly the shipped files the content hash
   # EXCLUDES (so the digest cannot see them), byte for byte, and no extra ones.
@@ -11338,7 +11343,7 @@ PYEOF
             # an escape the inventory already bounded.
             cp -RPp "$_x11_live/$_x11_rel" "$_x11_keep/$_x11_rel" 2>/dev/null \
               || { echo "  ✗ [x11-gate] could not set aside $_x11_rel - skill 75 left untouched this roll"; _x11_skip=1; break; }
-            if [ -z "$_x11_sha" ]; then
+            if [ -z "$_x11_sha" ] || [ "$_x11_sha" = "-" ]; then
               [ -L "$_x11_keep/$_x11_rel" ] && [ "$(readlink "$_x11_keep/$_x11_rel")" = "$(readlink "$_x11_live/$_x11_rel")" ] \
                 || { echo "  ✗ [x11-gate] link $_x11_rel did not survive the stash - skill 75 left untouched this roll"; _x11_skip=1; break; }
             else
@@ -11433,7 +11438,16 @@ X11EOF
       fi
     fi
     # <<< X11-GATE-END
-    [ "${_x11_skip:-0}" = 1 ] && continue
+    if [ "${_x11_skip:-0}" = 1 ]; then
+      # Z18-D1: remember the held skill so A2.5/A3 skip it (see
+      # _X11_CONTENT_GATE_SKIP above). The release bytes did not land by
+      # design; the other skills still complete and the stamp still writes.
+      case "${_X11_CONTENT_GATE_SKIP:- }" in
+        *" $SKILL_NAME "*) ;;
+        *) _X11_CONTENT_GATE_SKIP="${_X11_CONTENT_GATE_SKIP:- }${SKILL_NAME} " ;;
+      esac
+      continue
+    fi
 
     # >>> X11-GATE-TAIL-BEGIN (S75-X11 gate tail: pin, verify, Updated; extracted verbatim by tests/test_x11_install_gate.py)
     # ENGINE-PIN RE-STAMP (2026-10-13). Skill 59's `verify.sh stamp-pin`
@@ -11779,6 +11793,13 @@ X11EOF
           [ "$_e_want" -eq 1 ] || continue
         fi
 
+        # Z18-D1: a held skill (x11 HOLD / refuse) still carries the old
+        # release by design. Never fail the roll over it here; its skip is
+        # echoed once below, not as a mismatch.
+        case "${_X11_CONTENT_GATE_SKIP:- }" in
+          *" $_e_skill "*) continue ;;
+        esac
+
         _e_dest=$(printf '%s\n' "$_EARLY_DEST_MANIFEST" | grep "^${_e_skill}|" | cut -d'|' -f2 | head -1)
         if [ -z "$_e_dest" ]; then
           _EARLY_DETAIL="${_EARLY_DETAIL}  ${_e_skill}: expected=${_e_src} found=<missing>\n"
@@ -11807,6 +11828,9 @@ X11EOF
       exit 1
     fi
     echo "  [A2.5] Early content-gate PASSED — copy verified at the copy site."
+    if [ -n "${_X11_CONTENT_GATE_SKIP:-}" ] && [ "${_X11_CONTENT_GATE_SKIP}" != " " ]; then
+      echo "  [A2.5] skipped held skill(s) (left at the previous release by design):${_X11_CONTENT_GATE_SKIP}"
+    fi
   fi
 
   # SK1-63 (fleet-installer wiring, update path): mirror the same runtime-dir
@@ -14458,6 +14482,11 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
         fi
       fi
 
+      # Z18-D1: same held-skill skip as A2.5. One rule, both gates.
+      case "${_X11_CONTENT_GATE_SKIP:- }" in
+        *" $skill_name "*) continue ;;
+      esac
+
       dest_digest=$(echo "$DEST_MANIFEST" | grep "^${skill_name}|" | cut -d'|' -f2 | head -1 || true)
       if [ -z "$dest_digest" ]; then
         echo "    [A3] MISMATCH: $skill_name — present in source but NOT in destination" >&2
@@ -14487,6 +14516,9 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
       exit 1
     fi
     echo "  [A3] Content-gate PASSED — all installed skills match source."
+    if [ -n "${_X11_CONTENT_GATE_SKIP:-}" ] && [ "${_X11_CONTENT_GATE_SKIP}" != " " ]; then
+      echo "  [A3] skipped held skill(s) (left at the previous release by design):${_X11_CONTENT_GATE_SKIP}"
+    fi
   else
     echo "  [A3] skill-content-hash.sh unavailable — skipping content verification (legacy path)"
   fi

@@ -361,6 +361,15 @@ _should_exclude() {
     */75-drama-song-ad-factory/.checkpoint-pending) return 0 ;;
     */75-drama-song-ad-factory/scripts/core/state_store.py.part) return 0 ;;
     */75-drama-song-ad-factory/assets/face_landmarker.task) return 0 ;;
+    # Z18-D1: collision copies written by the preserve swap/overlay
+    # (<rel>.x11-kept beside the release file that won the name). Pure
+    # preserved client bytes, absent from the clean release by construction;
+    # hashing them made DEST != SRC on every box that kept a collision and
+    # withheld the version stamp. Excluded on BOTH sides like the paths
+    # above; <rel> itself stays fully hashed, so a tampered shipped file
+    # still fails. Scoped to skill 75 only -- no other skill writes this
+    # suffix, and a same-named file elsewhere stays in scope.
+    */75-drama-song-ad-factory/*.x11-kept) return 0 ;;
   esac
   case "$base" in
     # Python compiled/optimised bytecode files — same rationale as __pycache__

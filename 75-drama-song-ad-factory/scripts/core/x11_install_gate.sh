@@ -18,8 +18,17 @@
 #                                       byte-for-byte (why = manifest,
 #                                       client-add, edited-shipped). Exit 3 when
 #                                       it cannot prove the set: unreadable
-#                                       path, link escape, or manifest-targeted
-#                                       file whose hash no longer matches.
+#                                       path, link escape, or a manifest record
+#                                       that is unreadable / not a list. A
+#                                       manifest-targeted file whose live hash
+#                                       drifted since review is still protected
+#                                       (its live digest is printed), per the
+#                                       note at the manifest branch below.
+#                                       Non-file rows (link/dir) carry `-` in
+#                                       the digest field, never an empty field:
+#                                       a single-char IFS collapses adjacent
+#                                       tabs, so an empty digest would shift
+#                                       every later field left (Z18-D4).
 #
 # Exit codes (the only ones this script emits):
 #   0   gate ALLOWED the apply (authorized, targeted backup verified)
@@ -96,9 +105,17 @@ def sha(path):
 manifest = {}
 try:
     doc = json.load(open(rec))
-    for item in doc.get("files", []) if isinstance(doc, dict) else []:
+    # Z18-D2: a present but wrong-shaped document is a FAILED keep list, not
+    # an empty proof. `files` as an object would iterate its keys (strings)
+    # and silently yield an empty plan at exit 0; preserve-list exits 3 on
+    # the same bytes. Same contract here.
+    if not isinstance(doc, dict) or not isinstance(doc.get("files", []), list):
+        die("reviewed manifest at %s is not a list-shaped files document" % rec)
+    for item in doc.get("files", []):
         if isinstance(item, dict) and isinstance(item.get("path"), str):
             manifest[item["path"]] = item.get("sha256")
+except SystemExit:
+    raise
 except Exception:
     # No readable manifest = nothing is proven = the caller must hold. This is
     # the exit 3 the callers branch on, never a silent empty plan.
@@ -127,11 +144,11 @@ for base, dirs, files in os.walk(live, topdown=True, followlinks=False):
             # link itself; its exact target is what the caller copies back.
             if not os.path.islink(shipped):
                 print("%s\t%s\t%s\t%s" % (
-                    relpath, "", "link", "manifest" if relpath in manifest else "client-add"))
+                    relpath, "-", "link", "manifest" if relpath in manifest else "client-add"))
             continue
         if os.path.isdir(full):
             if relpath in manifest and not os.path.exists(shipped):
-                print("%s\t%s\t%s\tmanifest" % (relpath, "", "dir"))
+                print("%s\t%s\t%s\tmanifest" % (relpath, "-", "dir"))
             continue
         digest = sha(full)
         mode = "%04o" % stat.S_IMODE(os.lstat(full).st_mode)

@@ -290,6 +290,178 @@ def test_windows_overlay_helper_is_supplied_by_the_real_script():
         assert "HOLD" in region, label
 
 
+
+
+# ---- Z18 correction (W6-Z18-QC): D2 manifest shape, D4 dash digest ----
+def test_preserve_plan_rejects_object_and_string_files():
+    """Z18-D2: a wrong-shaped manifest is a failed keep list (rc 3), never an
+    empty plan at rc 0. Same document shapes preserve-list already refuses."""
+    for doc in ({"files": {"a.txt": "deadbeef"}}, {"files": "a.txt"}, ["not", "a", "dict"]):
+        work = tempfile.mkdtemp(prefix="x11-inv-shape-")
+        live = os.path.join(work, "live"); rel = os.path.join(work, "rel")
+        os.makedirs(live); os.makedirs(rel)
+        open(os.path.join(live, "a.txt"), "w").write("a")
+        rec = tempfile.mkdtemp(prefix="x11-inv-shape-rec-")
+        json.dump(doc, open(os.path.join(rec, "reviewed-manifest.json"), "w"))
+        rc, _rows, out = plan(live, rel, rec)
+        assert rc == 3 and "HOLD" in out, (doc, rc, out)
+
+
+def test_in_tree_link_and_missing_dir_rows_carry_a_dash_digest():
+    """Z18-D4: non-file rows must not emit an empty digest field (a lone-tab
+    IFS collapses it and shifts every later field). The plan now carries `-`
+    and every row splits into exactly four fields."""
+    live, rel, rec = fixture(
+        live_files={"a.txt": "a"},
+        release_files={"a.txt": "a"},
+        manifest=[{"path": "gone-dir", "sha256": "0" * 64}],
+        links={"inside": "a.txt"})
+    os.makedirs(os.path.join(live, "gone-dir"))
+    rc, rows, out = plan(live, rel, rec)
+    assert rc == 0, out
+    for row in rows:
+        assert len(row) == 4, row
+    link = [r for r in rows if r[0] == "inside"]
+    assert link and link[0][1] == "-" and link[0][2] == "link", rows
+    dirs = [r for r in rows if r[0] == "gone-dir"]
+    assert dirs and dirs[0][1] == "-" and dirs[0][2] == "dir", rows
+
+
+def _gate_blocks(text, begin, end):
+    """Yield each (start,end) span of a marked block, markers included in end search."""
+    out = []
+    i = 0
+    while True:
+        try:
+            a = text.index(begin, i)
+        except ValueError:
+            break
+        b = text.index(end, a) + len(end)
+        out.append(text[a:b])
+        i = b
+    return out
+
+
+def test_a25_block_skips_a_held_skill():
+    """Z18-D1 closure (A2.5): the real extracted early-gate block must pass
+    (rc 0, PASSED line) when skill 75 was HELD at the old release, and must
+    still fail on a genuine mismatch in a skill nobody held."""
+    text = open(os.path.join(REPO, "update-skills.sh"), encoding="utf-8").read()
+    a25_line = text.index('[A2.5] Early content-gate:')
+    a = text.rindex('  if [ -n "$SRC_MANIFEST" ]', 0, a25_line)
+    b = text.index("copy verified at the copy site.", a25_line)
+    b = text.index("\n", b) + 1
+    nxt = text.index("skipped held skill", b)
+    b = text.index("\n", nxt) + 1
+    b = text.index("\n  fi\n", b) + len("\n  fi\n")
+    block = text[a:b]
+    assert "_X11_CONTENT_GATE_SKIP" in block, "A2.5 block carries no held-skill skip"
+    harness = (
+        'SRC_MANIFEST=%s\n'
+        '_CONTENT_HASH_SCRIPT=%s\n'
+        'SKILLS_DIR=%s\n'
+        '_RC_COPIED_COUNT=1\n'
+        '_X11_CONTENT_GATE_SKIP=%s\n'
+        '_c8_convert_before_gate_exit() { :; }\n'
+        'TEMP_EXTRACT=/dev/null; TEMP_ZIP=/dev/null\n'
+        '%s\n'
+        'echo A25_REACHED_END\n'
+    )
+    def run(skip, dest_manifest):
+        dm = tempfile.mktemp(prefix="x11-dest-manifest-")
+        open(dm, "w").write(dest_manifest)
+        hashsh = os.path.join(tempfile.mkdtemp(prefix="x11-hash-"), "hash.sh")
+        open(hashsh, "w").write('#!/bin/bash\ncat "%s"\n' % dm)
+        src_manifest = "75-drama-song-ad-factory|src75\n01-other|src01"
+        script = harness % (
+            repr(src_manifest),
+            repr(hashsh),
+            repr("/nonexistent-skills"),
+            repr(skip),
+            block)
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    # Held: 75 differs (old release) but is skipped; 01 matches -> PASSED, rc 0.
+    proc = run(" 75-drama-song-ad-factory ", "75-drama-song-ad-factory|old75\n01-other|src01\n__TREE_SHA__|t")
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "A2.5] Early content-gate PASSED" in out, out
+    assert "skipped held skill" in out, out
+    assert "A25_REACHED_END" in out, out
+    # Not held: the same mismatch must still fail the gate (exit 1).
+    proc2 = run(" ", "75-drama-song-ad-factory|old75\n01-other|src01\n__TREE_SHA__|t")
+    out2 = proc2.stdout + proc2.stderr
+    assert proc2.returncode == 1, out2
+    assert "A2.5 EARLY CONTENT-GATE FAILED" in out2, out2
+
+
+def test_a3_block_skips_a_held_skill():
+    """Z18-D1 closure (A3): same skip, same discrimination, at the A3 gate."""
+    text = open(os.path.join(REPO, "update-skills.sh"), encoding="utf-8").read()
+    a = text.index('  _A3_GATE_PASS=1')
+    b = text.index("all installed skills match source.", a)
+    b = text.index("\n", b) + 1
+    # include the held-skip echo lines that follow the PASSED line
+    nxt = text.index("skipped held skill", b)
+    b = text.index("\n", nxt) + 1
+    for _ in range(4):  # skip-echo fi, else, legacy echo, outer fi
+        b = text.index("\n", b) + 1
+    block = text[a:b]
+    assert "_X11_CONTENT_GATE_SKIP" in block, "A3 block carries no held-skill skip"
+    def run(skip, dest):
+        dm = tempfile.mktemp(prefix="x11-dest-manifest-")
+        open(dm, "w").write(dest)
+        hashsh = os.path.join(tempfile.mkdtemp(prefix="x11-hash-"), "hash.sh")
+        open(hashsh, "w").write('#!/bin/bash\ncat "%s"\n' % dm)
+        script = (
+            'SRC_MANIFEST=%s\n_CONTENT_HASH_SCRIPT=%s\nSKILLS_DIR=%s\nONLY_SKILLS=\n'
+            '_X11_CONTENT_GATE_SKIP=%s\n'
+            '_c8_convert_before_gate_exit() { :; }\nTEMP_EXTRACT=/dev/null; TEMP_ZIP=/dev/null\n'
+            '%s\necho A3_REACHED_END\n'
+        ) % (repr("75-drama-song-ad-factory|src75\n01-other|src01"), repr(hashsh),
+             repr("/nonexistent-skills"), repr(skip), block)
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    proc = run(" 75-drama-song-ad-factory ", "75-drama-song-ad-factory|old75\n01-other|src01\n__TREE_SHA__|t")
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "A3] Content-gate PASSED" in out, out
+    assert "skipped held skill" in out, out
+    proc2 = run(" ", "75-drama-song-ad-factory|old75\n01-other|src01\n__TREE_SHA__|t")
+    out2 = proc2.stdout + proc2.stderr
+    assert proc2.returncode == 1, out2
+    assert "A3 CONTENT-GATE FAILED" in out2, out2
+
+
+def test_hash_excludes_skill75_x11_kept_collisions_only():
+    """Z18-D1 closure (hash): a <rel>.x11-kept under skill 75 no longer
+    diverges DEST from SRC, while the same suffix under another skill and a
+    tampered shipped file still hash (tamper detection unchanged)."""
+    hashsh = os.path.join(REPO, "scripts", "skill-content-hash.sh")
+    def digest(files):
+        root = tempfile.mkdtemp(prefix="x11-hash-tree-")
+        skills = os.path.join(root, "skills")
+        for skill, relfiles in files.items():
+            os.makedirs(os.path.join(skills, skill))
+            for rel, body in relfiles.items():
+                full = os.path.join(skills, skill, rel)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                open(full, "w").write(body)
+        proc = subprocess.run(["bash", hashsh, skills], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        out = {}
+        for line in proc.stdout.splitlines():
+            if "|" in line:
+                k, v = line.split("|", 1)
+                out[k] = v
+        return out
+    base = {"75-drama-song-ad-factory": {"ship.txt": "shipped"}}
+    with_kept = {"75-drama-song-ad-factory": {"ship.txt": "shipped", "ship.txt.x11-kept": "client edit"}}
+    assert digest(base)["75-drama-song-ad-factory"] == digest(with_kept)["75-drama-song-ad-factory"]
+    other_base = {"01-other": {"ship.txt": "shipped"}}
+    other_kept = {"01-other": {"ship.txt": "shipped", "ship.txt.x11-kept": "client edit"}}
+    assert digest(other_base)["01-other"] != digest(other_kept)["01-other"]
+    tampered = {"75-drama-song-ad-factory": {"ship.txt": "tampered"}}
+    assert digest(base)["75-drama-song-ad-factory"] != digest(tampered)["75-drama-song-ad-factory"]
+
 if __name__ == "__main__":
     fails = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

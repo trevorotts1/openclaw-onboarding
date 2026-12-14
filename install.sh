@@ -4504,7 +4504,7 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
                 # already bounded every link, this must not follow one out.
                 cp -RPp "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" 2>/dev/null \
                   || { warn "X11 gate could not set aside $_x11_rel; $SKILLS_DIR/$SKILL_NAME left untouched"; rm -rf "$_x11_keep"; _x11_keep=""; _x11_hold=1; break; }
-                if [ -z "$_x11_sha" ]; then
+                if [ -z "$_x11_sha" ] || [ "$_x11_sha" = "-" ]; then
                     [ -L "$_x11_keep/$_x11_rel" ] && [ "$(readlink "$_x11_keep/$_x11_rel")" = "$(readlink "$SKILLS_DIR/$SKILL_NAME/$_x11_rel")" ] \
                       || { warn "X11 gate link $_x11_rel did not survive the stash; $SKILLS_DIR/$SKILL_NAME left untouched"; rm -rf "$_x11_keep"; _x11_keep=""; _x11_hold=1; break; }
                 else
@@ -4544,10 +4544,29 @@ X11EOF
     # client addition or edited shipped file). The overlay copy above is a merge
     # and already keeps most of them; this is the explicit half of the contract
     # and repairs a copy that dropped one. Symlinks come back as symlinks.
+    # Z18-D3: the overlay copy OVERWRITES an edited shipped file, so when the
+    # stashed path exists now and its bytes differ from the client's, the
+    # client's bytes go to <rel>.x11-kept (the same collision rule as the
+    # update-skills.sh stage) instead of being silently skipped and deleted
+    # with the stash. Identical bytes, or a stashed symlink whose target the
+    # live path already has, need nothing.
     if [ -n "${_x11_keep:-}" ]; then
         (cd "$_x11_keep" && find . \( -type f -o -type l \) | sed 's|^\./||') | while IFS= read -r _x11_rel; do
             [ -n "$_x11_rel" ] || continue
-            if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
+            if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then
+                if [ -L "$_x11_keep/$_x11_rel" ]; then
+                    [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] \
+                      && [ "$(readlink "$_x11_keep/$_x11_rel")" = "$(readlink "$SKILLS_DIR/$SKILL_NAME/$_x11_rel")" ] \
+                      && continue
+                elif [ ! -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] \
+                     && [ "$(_x11_sha256 "$_x11_keep/$_x11_rel")" = "$(_x11_sha256 "$SKILLS_DIR/$SKILL_NAME/$_x11_rel")" ]; then
+                    continue
+                fi
+                cp -RPp "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel.x11-kept" 2>/dev/null \
+                  && note "X11 gate kept edited shipped file beside the release copy: $_x11_rel.x11-kept" \
+                  || warn "X11 gate could not set aside edited $_x11_rel -- saved copy kept at $_x11_keep/$_x11_rel"
+                continue
+            fi
             mkdir -p "$SKILLS_DIR/$SKILL_NAME/$(dirname "$_x11_rel")" \
               && cp -RPp "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" 2>/dev/null \
               && note "X11 gate kept protected file the release does not ship: $_x11_rel" \
