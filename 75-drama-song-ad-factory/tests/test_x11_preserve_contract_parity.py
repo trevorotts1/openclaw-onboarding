@@ -65,23 +65,50 @@ def install_gate_region():
 
 
 def test_both_callers_consult_preserve_list():
+    """Z18: both callers ask the gate what must survive and treat its exit 3
+    (no readable manifest) as a HOLD on a populated install, never a pass.
+    install.sh reads the same document through `preserve-plan`, which is the
+    richer inventory; update-skills.sh reads `preserve-list` and the plan."""
     for label, region in (("update-skills.sh", update_region()),
                           ("install.sh", install_region())):
-        assert "x11_install_gate.sh\" preserve-list" in region, label
+        assert ("x11_install_gate.sh\" preserve-list" in region
+                or "x11_install_gate.sh\" preserve-plan" in region), label
+        assert "HOLD" in region, label
 
 
 def test_both_callers_put_the_listed_files_back():
+    """Z18: the stash is real in both callers (a file the release does not ship
+    is copied back), and the copy-in step is present at each site."""
     for label, region in (("update-skills.sh", update_region()),
                           ("install.sh", install_region())):
         assert "_x11_keep" in region, label
-        assert "-e \"$SKILLS_DIR/$SKILL_NAME/$_x11_rel\"" in region, label
-        assert "cp -p \"$_x11_keep/$_x11_rel\"" in region, label
+        assert 'cp -RPp "$_x11_keep/' in region, label
+        assert '"$SKILLS_DIR/$SKILL_NAME/$_x11_rel"' in region, label
 
 
 INSTALL_HARNESS = r'''
 warn() { echo "WARN: $*"; }
 note() { echo "NOTE: $*"; }
 LOG_FILE=/dev/null
+# Z18 B4: the real install.sh defines this helper earlier in the same script;
+# the extracted region calls it, so the harness must supply it or the shipped
+# copy step is never reached. Copied from install.sh, not stubbed away.
+_oc_prepare_overlay_links() {
+    local _src="$1" _dst="$2" _rel _tgt
+    if [ -L "$_src" ]; then
+        [ -e "$_dst" ] || [ -L "$_dst" ] || return 0
+        [ -L "$_dst" ] && return 0
+        rm -rf "$_dst"
+        return 0
+    fi
+    [ -d "$_src" ] || return 0
+    ( cd "$_src" && find . -type l -print0 ) 2>/dev/null | while IFS= read -r -d '' _rel; do
+        _rel="${_rel#./}"
+        [ -e "$_dst/$_rel" ] || [ -L "$_dst/$_rel" ] || continue
+        [ -L "$_dst/$_rel" ] && continue
+        rm -rf "$_dst/$_rel"
+    done
+}
 SKILL_DIR="$SRC/"
 SKILL_NAME="%s"
 for _once in 1; do
@@ -181,6 +208,19 @@ def test_both_scripts_parse():
     for f in ("install.sh", "update-skills.sh"):
         subprocess.run(["bash", "-n", os.path.join(REPO, f)], check=True)
 
+
+
+def test_install_edited_shipped_file_keeps_both_copies():
+    """Z18-D3: install.sh's overlay overwrites an edited shipped file; the
+    restore must keep the client's bytes at <rel>.x11-kept (same rule as the
+    update-skills.sh stage), never silently delete them with the stash."""
+    rec = tempfile.mkdtemp(prefix="x11-parity-rec-")
+    json.dump({"files": []}, open(os.path.join(rec, "reviewed-manifest.json"), "w"))
+    proc, live = run_install({}, rec, live_files={"new.txt": "client edit"})
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert open(os.path.join(live, "new.txt")).read() == "new", out
+    assert open(os.path.join(live, "new.txt.x11-kept")).read() == "client edit", out
 
 if __name__ == "__main__":
     fails = 0

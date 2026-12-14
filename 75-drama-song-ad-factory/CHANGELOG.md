@@ -4,6 +4,15 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.233 - 2026-12-13 - Z18: an install that cannot prove preservation holds instead of replacing
+
+- `scripts/core/x11_install_gate.sh`: `preserve-list` now exits **3**, never 0, when no reviewed manifest could be read, so "no keep list" and "nothing to keep" are finally different answers. A readable manifest with an empty `files` list still exits 0 — that is a proof, not a bypass.
+- `scripts/core/x11_install_gate.sh`: new read-only `preserve-plan <live> <release>` prints one `<rel>\t<sha256>\t<mode>\t<why>` line per installed path the release does not own (`manifest`, `client-add`, `edited-shipped`, `link`). It refuses a link whose target escapes the tree, refuses unreadable data, and exits 3 rather than guessing.
+- `install.sh` and `update-skills.sh`: a **populated** Skill 75 install now holds when the release cannot prove what must survive. The old shape let an absent keep list read as "nothing to keep" and replaced the tree anyway; a keep folder that could not be created only warned. Both are now holds, and the folder is left byte-identical.
+- `update-skills.sh`: a populated install with a proven inventory is handed off by staging the incoming tree beside the destination on the same volume, overlaying the verified protected files, then swapping. A failed `mktemp`, staging copy or overlay leaves the old tree whole. A custom/shipped collision keeps both copies (`<rel>` from the release, `<rel>.x11-kept` from the client). The old tree is moved, never deleted, to `.$SKILL_NAME.x11-old-<ts>` and is pruned on the existing `oc_backup_prune` policy.
+- Tests: `tests/test_x11_preserve_inventory.py` (new, 12 legs) covers the exit codes, the inventory reasons/hashes/modes, the unreadable-manifest hold, link escape, the stage-and-swap, the staging failure, the edited-shipped collision and the overlay-helper ordering. `test_x11_install_gate.py` and `test_x11_preserve_contract_parity.py` now assert the hold contract and prove a genuinely fresh install still copies unchanged. 50 passed under pytest; the fixture gap that hid `_oc_prepare_overlay_links` is fixed as source.
+- Behaviour to know: on a box with no `reviewed-manifest.json`, Skill 75 is left as-is on the next roll instead of being replaced. That is the point of the change; the records still have no production writer, so a real install can only warn or hold.
+
 ## v2.9.232 - 2026-12-13 - stage-machine fixture stamps copied review records to consumer run (Z19-D4R)
 
 - `intake_preflight/test_stage_machine_w02u1.py`: `_studio_evidence_run` stamps copied `qc/records.json` rows to the consumer run resolved id before sealing, so the run-bound review refuses foreign records (`WRONG_RUN`) without refusing this fixture. No production change.

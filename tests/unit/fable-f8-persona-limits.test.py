@@ -203,5 +203,85 @@ class F8Tests(unittest.TestCase):
             self.assertTrue(blocking, "25,000 > gateway 20,000 must fail")
 
 
+class Z31AggregateBudget(unittest.TestCase):
+    """Z31 B1: the SECOND hard line, bootstrapTotalMaxChars, is measured.
+
+    Six files each under bootstrapMaxChars still get truncated as a set past
+    bootstrapTotalMaxChars (install.sh writes 200000/400000). Before Z31
+    nothing in the own-file tool chain read it, so a short generated card could
+    sit beside a long shared file and the set was cut with no row naming the
+    file that consumed the budget.
+    """
+
+    def _box(self, td, caps):
+        box = Box(Path(td) / "box")
+        data = json.loads(box.config.read_text(encoding="utf-8"))
+        data["agents"]["defaults"] = caps
+        box.config.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        ws = box.root / "departments" / "marketing-growth"
+        ws.mkdir(parents=True)
+        (ws / "IDENTITY.md").write_text("small card\n", encoding="utf-8")
+        # Six files, every one under the per-file cap (200,000), together over
+        # the set cap: 3 x 120,000 + 2 x 40,000 + 11 = 440,011 > 400,000.
+        for name in ("AGENTS.md", "TOOLS.md", "USER.md"):
+            (ws / name).write_text("a" * 120000, encoding="utf-8")
+        (ws / "MEMORY.md").write_text("m" * 40000, encoding="utf-8")
+        (ws / "SOUL.md").write_text("s" * 40000, encoding="utf-8")
+        box.add("dept-marketing-growth", ws)
+        return box, ws
+
+    def test_over_total_fails_and_names_the_file(self):
+        caps = {"bootstrapMaxChars": 200000, "bootstrapTotalMaxChars": 400000}
+        with tempfile.TemporaryDirectory() as td:
+            box, _ws = self._box(td, caps)
+            r = box.run("--check")
+            self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+            self.assertIn("over_total=1 gateway_total_limit=400000", r.stdout)
+            self.assertIn("PAYLOAD", r.stdout)
+            self.assertIn("AGENTS.md 120000", r.stdout,
+                          "the row names WHICH file consumed the budget")
+            self.assertIn("over_hard=0", r.stdout,
+                          "no single file is over the per-file cap")
+
+    def test_under_total_passes(self):
+        caps = {"bootstrapMaxChars": 200000, "bootstrapTotalMaxChars": 4000000}
+        with tempfile.TemporaryDirectory() as td:
+            box, _ws = self._box(td, caps)
+            r = box.run("--check", "--json")
+            data = json.loads(r.stdout[r.stdout.index("{"):
+                                       r.stdout.rindex("}") + 1])
+            self.assertEqual(data["over_total"], 0)
+            self.assertEqual(data["gateway_total_limit"], 4000000)
+            self.assertNotIn("PAYLOAD", r.stdout)
+
+    def test_absent_config_key_falls_back_to_the_upstream_default(self):
+        self.assertEqual(cp_default({}), 400000)
+        self.assertEqual(cp_default(
+            {"agents": {"defaults": {"bootstrapTotalMaxChars": 900000}}}), 900000)
+        self.assertEqual(cp_default(
+            {"agents": {"defaults": {"bootstrapTotalMaxChars": True}}}), 400000,
+            "a bool is not a limit")
+
+    def test_client_text_is_never_trimmed_to_fit_the_set(self):
+        caps = {"bootstrapMaxChars": 200000, "bootstrapTotalMaxChars": 400000}
+        with tempfile.TemporaryDirectory() as td:
+            box, ws = self._box(td, caps)
+            own = "The client's own words, never cut.\n"
+            (ws / "IDENTITY.md").write_text(own, encoding="utf-8")
+            keep = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "SOUL.md")
+            before = {n: (ws / n).read_bytes() for n in keep}
+            r = box.run("--apply")
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            for name in keep:
+                self.assertEqual((ws / name).read_bytes(), before[name],
+                                 "%s is unique text: untouched" % name)
+            self.assertIn(own.encode(), (ws / "IDENTITY.md").read_bytes())
+
+
+def cp_default(cfg):
+    """core_files.py's own aggregate-limit reader (the one --check calls)."""
+    return _load("cp_z31", CORE_FILES).gateway_bootstrap_total_limit(cfg)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
