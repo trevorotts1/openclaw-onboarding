@@ -1,3 +1,7 @@
+## [2.0.227] - 2026-12-14 - changelog backfill only
+
+Changelog backfill only: adds the missing 2.0.223 to 2.0.226 entries above. Version stamp only (skill-version.txt and SKILL.md frontmatter), as the G3 version-bump gate requires when a skill folder file changes. No skill 38 code changed.
+
 ## [2.0.226] - 2026-12-07 - FLEETFIX ONB-UNIFYORDER: unify department AGENTS.md copies once, after the canonical file is final
 
 Commit 263735d92. The unify step ran before the roll finished editing the canonical AGENTS.md, and the skill 07/38/64 installers and the UPDATE PENDING notice rewrote it on every roll, so 1,972 department copies were rewritten every update and each one appended a PRESERVED block to IDENTITY.md. Skill 38's `scripts/05-update-agents-md.sh` now puts its stanzas in front of the trailing UPDATE PENDING notice. What the files say is unchanged; only when and how often they are written.
