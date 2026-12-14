@@ -4468,13 +4468,28 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
     
     # >>> X11-GATE-BEGIN (S75-X11 release gate; tests/test_x11_install_gate.py)
     # Skill 75 only. Default is warn-and-preserve: a missing
-    # s75.x11.backup-authorization/v1 record just logs, and every file the
-    # reviewed manifest targets (the gate's `preserve-list`) is set aside here
-    # and put back below wherever this release does not ship it -- the same
-    # contract update-skills.sh meets, so the gate's "kept, never deleted"
-    # sentence is true at both call sites. Only refuse mode (record present or
-    # S75_X11_GATE_MODE=refuse) can skip the skill.
+    # s75.x11.backup-authorization/v1 record just logs, and every file this
+    # release must not replace is set aside here and put back below wherever
+    # this release does not ship it -- the same contract update-skills.sh meets,
+    # so the gate's "kept, never deleted" sentence is true at both call sites.
+    # Only refuse mode (record present or S75_X11_GATE_MODE=refuse) can skip
+    # the skill.
+    #
+    # Z18 (ZH-018). The overlay copy below MERGES into the live folder (it never
+    # removes it), so a populated install is only replaced in place; this block
+    # makes the preserve contract explicit and non-optional:
+    #   fresh (no live folder, or an empty one) -> overlay, exactly as before
+    #   populated + no readable manifest         -> HOLD, folder untouched
+    #   populated + unreadable/escaping/hash-drift -> HOLD
+    #   populated + proven inventory (preserve-plan) -> stash every protected
+    #     path (manifest-targeted, client additions, edited shipped files)
+    # A HOLD is a `continue`: skill 75 is untouched and the install carries on.
     _x11_keep=""
+    _x11_sha256() {  # $1 = file; prints its sha256, empty when it cannot be read
+        if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+        elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
+        fi
+    }
     if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
         _x11_rc=0
         _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
@@ -4483,16 +4498,43 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
             warn "X11 gate REFUSED skill 75 install (refuse mode); $SKILLS_DIR/$SKILL_NAME left untouched"
             continue
         fi
-        if [ "$_x11_rc" != "0" ]; then
+        if [ "$_x11_rc" != "0" ] && [ -n "$(ls -A "$SKILLS_DIR/$SKILL_NAME" 2>/dev/null)" ]; then
+            # B1/B2: there IS an install to lose. preserve-list rc 3 = the
+            # manifest could not be read = no proof = HOLD, never a warning-only
+            # pass into the overlay copy.
+            _x11_plan="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan \
+                           "$SKILLS_DIR/$SKILL_NAME" "$SKILL_DIR" 2>/dev/null)" || _x11_hold=1
+            if [ -n "${_x11_hold:-}" ]; then
+                warn "X11 gate HOLD: skill 75 is an existing install and this release cannot prove which of its files must survive (no readable reviewed manifest, or an unreadable path, link escape or hash drift)"
+                warn "X11 gate HOLD reason, verbatim: $(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan "$SKILLS_DIR/$SKILL_NAME" "$SKILL_DIR" 2>&1 >/dev/null | tail -1)"
+                warn "$SKILLS_DIR/$SKILL_NAME left exactly as it is; install continues with the next skill"
+                continue
+            fi
             _x11_keep="$(mktemp -d "${TMPDIR:-$HOME}/oc-x11-install-keep.XXXXXX" 2>/dev/null || true)"
-            while IFS= read -r _x11_rel; do
-                [ -n "$_x11_rel" ] && [ -n "$_x11_keep" ] && [ -f "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || continue
-                mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" \
-                  && cp -p "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" \
-                  || warn "X11 gate could not set aside $_x11_rel"
+            if [ -z "$_x11_keep" ]; then
+                warn "X11 gate could not make a keep folder; $SKILLS_DIR/$SKILL_NAME left untouched"
+                continue
+            fi
+            _x11_tab="$(printf '\t')"
+            while IFS="$_x11_tab" read -r _x11_rel _x11_sha _x11_mode _x11_why; do
+                [ -n "$_x11_rel" ] || continue
+                [ -f "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || continue
+                mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" 2>/dev/null || true
+                # -R/-P copies the LINK itself, never its target: the inventory
+                # already bounded every link, this must not follow one out.
+                cp -RPp "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" 2>/dev/null \
+                  || { warn "X11 gate could not set aside $_x11_rel; $SKILLS_DIR/$SKILL_NAME left untouched"; rm -rf "$_x11_keep"; _x11_keep=""; _x11_hold=1; break; }
+                if [ -z "$_x11_sha" ] || [ "$_x11_sha" = "-" ]; then
+                    [ -L "$_x11_keep/$_x11_rel" ] && [ "$(readlink "$_x11_keep/$_x11_rel")" = "$(readlink "$SKILLS_DIR/$SKILL_NAME/$_x11_rel")" ] \
+                      || { warn "X11 gate link $_x11_rel did not survive the stash; $SKILLS_DIR/$SKILL_NAME left untouched"; rm -rf "$_x11_keep"; _x11_keep=""; _x11_hold=1; break; }
+                else
+                    [ "$(_x11_sha256 "$_x11_keep/$_x11_rel")" = "$_x11_sha" ] \
+                      || { warn "X11 gate $_x11_rel changed while being set aside; $SKILLS_DIR/$SKILL_NAME left untouched"; rm -rf "$_x11_keep"; _x11_keep=""; _x11_hold=1; break; }
+                fi
             done <<X11EOF
-$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null)
+$_x11_plan
 X11EOF
+            [ -n "${_x11_hold:-}" ] && continue
         fi
     fi
     # <<< X11-GATE-END
@@ -4518,15 +4560,37 @@ X11EOF
     done
 
     # >>> X11-GATE-RESTORE-BEGIN (S75-X11 preserve contract; tests/test_x11_install_gate.py)
-    # Put back any manifest-targeted file this release does not ship. Mirrors
-    # update-skills.sh; the overlay copy above keeps such files already, so this
-    # is the explicit half of the contract and repairs a copy that dropped one.
+    # Put back every protected file this release does not ship (manifest-targeted,
+    # client addition or edited shipped file). The overlay copy above is a merge
+    # and already keeps most of them; this is the explicit half of the contract
+    # and repairs a copy that dropped one. Symlinks come back as symlinks.
+    # Z18-D3: the overlay copy OVERWRITES an edited shipped file, so when the
+    # stashed path exists now and its bytes differ from the client's, the
+    # client's bytes go to <rel>.x11-kept (the same collision rule as the
+    # update-skills.sh stage) instead of being silently skipped and deleted
+    # with the stash. Identical bytes, or a stashed symlink whose target the
+    # live path already has, need nothing.
     if [ -n "${_x11_keep:-}" ]; then
-        (cd "$_x11_keep" && find . -type f) | while IFS= read -r _x11_rel; do
-            if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
+        (cd "$_x11_keep" && find . \( -type f -o -type l \) | sed 's|^\./||') | while IFS= read -r _x11_rel; do
+            [ -n "$_x11_rel" ] || continue
+            if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then
+                if [ -L "$_x11_keep/$_x11_rel" ]; then
+                    [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] \
+                      && [ "$(readlink "$_x11_keep/$_x11_rel")" = "$(readlink "$SKILLS_DIR/$SKILL_NAME/$_x11_rel")" ] \
+                      && continue
+                elif [ ! -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] \
+                     && [ "$(_x11_sha256 "$_x11_keep/$_x11_rel")" = "$(_x11_sha256 "$SKILLS_DIR/$SKILL_NAME/$_x11_rel")" ]; then
+                    continue
+                fi
+                cp -RPp "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel.x11-kept" 2>/dev/null \
+                  && note "X11 gate kept edited shipped file beside the release copy: $_x11_rel.x11-kept" \
+                  || warn "X11 gate could not set aside edited $_x11_rel -- saved copy kept at $_x11_keep/$_x11_rel"
+                continue
+            fi
             mkdir -p "$SKILLS_DIR/$SKILL_NAME/$(dirname "$_x11_rel")" \
-              && cp -p "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" \
-              && note "X11 gate kept manifest-targeted file the release does not ship: $_x11_rel"
+              && cp -RPp "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" 2>/dev/null \
+              && note "X11 gate kept protected file the release does not ship: $_x11_rel" \
+              || warn "X11 gate could not put back $_x11_rel -- saved copy kept at $_x11_keep/$_x11_rel"
         done
         rm -rf "$_x11_keep"
         _x11_keep=""
