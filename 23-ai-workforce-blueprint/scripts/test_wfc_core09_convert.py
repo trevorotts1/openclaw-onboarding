@@ -156,7 +156,7 @@ if args[:2] == ["cron", "edit"] and len(args) >= 3 and args[2] == "--help":
     print("usage: openclaw cron edit <id> --agent <agentId> [--cron ...]")
     raise SystemExit(0)
 if args[:2] == ["cron", "list"] and "--help" in args:
-    print("usage: openclaw cron list --json")
+    print("usage: openclaw cron list --json --all")
     raise SystemExit(0)
 if args[:2] == ["cron", "list"]:
     if not JOBS or not os.path.isfile(JOBS):

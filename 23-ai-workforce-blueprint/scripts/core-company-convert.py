@@ -1451,13 +1451,19 @@ def _cron_jobs_from_db(root):
         except sqlite3.Error:
             continue
         jobs = []
+        skipped = 0
         for (blob,) in rows:
             try:
                 job = json.loads(blob)
             except ValueError:
+                skipped += 1
                 continue
             if isinstance(job, dict):
                 jobs.append(job)
+            else:
+                skipped += 1
+        if rows and not jobs:
+            return [], False  # every selected row failed: unreadable, never zero
         return jobs, True
     return [], False
 
@@ -1465,6 +1471,110 @@ def _cron_jobs_from_db(root):
 def _cron_list_from_db(box=None):
     root = Path(box.root) if box is not None else resolve_root(None)
     return _cron_jobs_from_db(root)
+
+
+# ─── Z06: one whole schedule inventory, cross-checked against the store ────
+# shared-utils/cron-lib.sh:oc_cron_list_json_flags' candidate list, in the same
+# order: the installed build's own "show every status, not just enabled"
+# switch. Never invented -- a build that lists none is queried bare.
+CRON_FULL_VISIBILITY_FLAGS = ("--all", "--include-disabled", "--show-disabled",
+                              "--status")
+_CRON_FLAG_CACHE = {}
+
+
+def _cron_full_visibility_flag(exe, env):
+    """The advertised full-visibility switch for ``cron list``, or '' (Z06 B1)."""
+    key = (exe, env.get("OPENCLAW_STATE_DIR", ""))
+    if key in _CRON_FLAG_CACHE:
+        return _CRON_FLAG_CACHE[key]
+    code, text = _run([exe, "cron", "list", "--help"], timeout=30, env_extra=env)
+    found = ""
+    if code == 0:
+        tokens = (text or "").split()
+        for cand in CRON_FULL_VISIBILITY_FLAGS:
+            if any(t == cand or t.startswith(cand + "=") for t in tokens):
+                # --status takes a mode; every other candidate is a switch.
+                found = "--status all" if cand == "--status" else cand
+                break
+    _CRON_FLAG_CACHE[key] = found
+    return found
+
+
+_CRON_FINGERPRINT_FIELDS = ("owner", "enabled", "tz", "schedule", "payload",
+                            "delivery")
+
+
+def _cron_fingerprint(job):
+    """The B2 identity of one job, normalised so CLI and store shapes compare.
+
+    Only fields a source actually carries are set; an absent value is None and
+    never counts as a disagreement (shape drift is not a discrepancy).
+    """
+    sched = job.get("schedule") if isinstance(job.get("schedule"), dict) else {}
+    delivery = job.get("delivery") if isinstance(job.get("delivery"), dict) else {}
+    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    enabled = job.get("enabled")
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() not in ("", "0", "false", "no", "off")
+    body = payload or {k: job[k] for k in ("kind", "message", "command")
+                       if job.get(k) is not None}
+    target = {k: delivery[k] for k in ("mode", "channel", "to", "accountId")
+              if delivery.get(k) is not None} or {
+        k: job[k] for k in ("channel", "to") if job.get(k) is not None}
+    return {
+        "owner": _job_agent(job) or None,
+        "enabled": bool(enabled) if enabled is not None else None,
+        "tz": str(job.get("tz") or job.get("timezone") or sched.get("tz") or "") or None,
+        "schedule": str(job.get("cron") or sched.get("expr") or "") or None,
+        "payload": json.dumps(body, sort_keys=True, default=str) if body else None,
+        "delivery": json.dumps(target, sort_keys=True, default=str) if target else None,
+    }
+
+
+def _cron_discrepancies(cli_jobs, store_jobs):
+    """Every unexplained disagreement between the CLI view and the store (B2)."""
+    cli = {_job_key(j): j for j in cli_jobs}
+    store = {_job_key(j): j for j in store_jobs}
+    out = []
+    for key in sorted(set(cli) | set(store)):
+        if key not in cli:
+            out.append("job %s only in the store (list incomplete)" % key)
+            continue
+        if key not in store:
+            out.append("job %s only in the CLI list (store missing it)" % key)
+            continue
+        a, b = _cron_fingerprint(cli[key]), _cron_fingerprint(store[key])
+        for field in _CRON_FINGERPRINT_FIELDS:
+            if a[field] is None or b[field] is None or a[field] == b[field]:
+                continue
+            out.append("job %s %s differs" % (key, field))
+    return out
+
+
+def _cron_inventory(box=None):
+    """(jobs, ok, why): the whole inventory both sources agree on (B1 + B2).
+
+    ``_cron_list`` already refuses a partial CLI read. The state store under
+    the same box root is read as well (it carries the disabled rows), and the
+    two are compared by job id, original owner, enabled bit, timezone,
+    schedule, payload and delivery target. One readable source is a read (F5),
+    but a disagreement neither source explains refuses migration: callers turn
+    ``ok`` False into ``scheduled jobs unread`` and move or delete nothing.
+    """
+    jobs, ok = _cron_list(box)
+    if not ok:
+        return [], False, "cron store unreadable"
+    store_jobs, store_ok = _cron_list_from_db(box)
+    if not store_ok:
+        exe = _openclaw()
+        flagged = bool(exe and _cron_full_visibility_flag(exe, _cron_env(box)))
+        if not flagged:
+            return [], False, "no full-visibility switch and no readable store"
+        return jobs, True, ""
+    diffs = _cron_discrepancies(jobs, store_jobs)
+    if diffs:
+        return jobs, False, "cron list disagrees with the store: %s" % "; ".join(diffs[:3])
+    return jobs, True, ""
 
 
 def _validate():
@@ -4117,21 +4227,31 @@ def _head_for(name, table=None):
 
 
 def _cron_list(box=None):
-    """(jobs, ok). ``ok`` False when the list cannot be read at all (item 6).
+    """(jobs, ok). ``ok`` False when the list cannot be read whole (item 6, Z06 B1).
 
     F5: the CLI is pointed at the box being converted (``_cron_env``), and
     when the CLI still cannot read its store the jobs are read from the
     state DB under the box root (``_cron_jobs_from_db``) — the /data store
     the gateway itself uses. Either source readable is a read; neither is
     ``scheduled jobs unread``.
+
+    Z06 B1: the CLI is asked for the installed build's own full-visibility
+    switch (``cron list --all`` and its siblings, feature-detected from
+    ``--help``) so disabled jobs are in the list, and every page is followed.
+    A page that reports ``hasMore`` with a missing, repeated or non-advancing
+    ``nextOffset``, a malformed page, a duplicate job id or any read error is
+    an INCOMPLETE inventory — ``ok`` False, never a short list that reads as
+    zero jobs and licenses a delete.
     """
     exe = _openclaw()
     env = _cron_env(box)
     if exe:
-        jobs, offset, page = [], 0, 0
+        full = _cron_full_visibility_flag(exe, env)
+        flags = full.split() if full else []
+        jobs, seen, offset, page = [], set(), 0, 0
         ok = True
         while page < 200 and ok:
-            argv = [exe, "cron", "list", "--json"]
+            argv = [exe, "cron", "list", "--json"] + flags
             if offset:
                 argv += ["--offset", str(offset)]
             # page 0 has no --offset: the installed build's first page is the default.
@@ -4148,10 +4268,18 @@ def _cron_list(box=None):
             if not isinstance(rows, list):
                 ok = False
                 break
+            keys = [_job_key(j) for j in rows if isinstance(j, dict)]
+            if any(not k or k in seen for k in keys):
+                ok = False  # duplicate id: two pages disagree about the store
+                break
+            seen.update(keys)
             jobs += [j for j in rows if isinstance(j, dict)]
             more = isinstance(data, dict) and data.get("hasMore") is True
             nxt = data.get("nextOffset") if isinstance(data, dict) else None
-            if not more or not isinstance(nxt, int) or nxt <= offset:
+            if not more:
+                break
+            if not isinstance(nxt, int) or nxt <= offset:
+                ok = False  # hasMore with a missing/repeated cursor
                 break
             offset, page = nxt, page + 1
         if ok:
@@ -4230,6 +4358,106 @@ def _cron_repoint(job_id, head_id, box=None):
 
 def _job_key(job):
     return str(job.get("id") or job.get("uuid") or job.get("name") or "")
+
+
+# ─── Z06 B3/B4: binding identity that survives a reorder ───────────────────
+def _binding_key(binding):
+    """The stable identity of one binding: its match, never its position.
+
+    ``agentId`` is the value a move rewrites, so it is not part of the key.
+    Keys are compared case-folded and whitespace-stripped (a normalised
+    account/channel/peer/match composite); the row itself is never rewritten
+    from the key, so no value is lost to normalisation.
+    """
+    if not isinstance(binding, dict):
+        return ""
+    match = binding.get("match") if isinstance(binding.get("match"), dict) else {}
+
+    def norm(value):
+        if isinstance(value, dict):
+            return {str(k).strip(): norm(v) for k, v in sorted(value.items())}
+        if isinstance(value, list):
+            return [norm(v) for v in value]
+        if value is None:
+            return None
+        return str(value).strip().casefold()
+
+    body = {k: v for k, v in binding.items() if k != "agentId"}
+    return json.dumps({"match": norm(match), "body": norm(body)},
+                      sort_keys=True, separators=(",", ":"))
+
+
+def _binding_owner(row):
+    return str(row.get("agentId") or "") if isinstance(row, dict) else ""
+
+
+def _binding_positions(bindings, key, wanted_occurrence=None, owners=None):
+    """Indexes of the rows carrying ``key``, in precedence order.
+
+    Multiplicity is explicit: two identical match keys are two rows, and the
+    ``n``-th planned move addresses the ``n``-th row with that key among the
+    rows a plan can own (``owners``, when given) — a shared or default row
+    carrying the same match key never shifts the count (Z06-D1).
+    """
+    found = []
+    seen = 0
+    for index, row in enumerate(bindings or []):
+        if _binding_key(row) != key:
+            continue
+        if owners is not None and _binding_owner(row) not in owners:
+            continue
+        if wanted_occurrence is None or seen == wanted_occurrence:
+            found.append(index)
+        seen += 1
+    return found
+
+
+def _binding_locate(bindings, record, owners=None):
+    """(index, row) for one journal record, by key+occurrence, index as fallback.
+
+    A receipt written before this build carries only ``index``; it is honoured
+    as the old locator so an in-flight run still resumes. ``owners`` scopes the
+    occurrence count to rows the plan can own; without it every row counts.
+    """
+    key = str(record.get("key") or "")
+    if key:
+        occurrence = record.get("occurrence")
+        hits = _binding_positions(bindings, key, occurrence if isinstance(occurrence, int) else None,
+                                   owners=owners)
+        if hits:
+            index = hits[0]
+            return index, bindings[index]
+        return None, None
+    index = record.get("index")
+    if isinstance(index, int) and 0 <= index < len(bindings or []):
+        return index, bindings[index]
+    return None, None
+
+
+def _binding_plan(box, agent_id, head_id):
+    """Every binding the plan moves for this agent, keyed for a safe undo."""
+    cfg = box.cfg()
+    rows, occurrences = [], {}
+    head_counts = {}
+    for b in cfg.get("bindings") or []:
+        if not isinstance(b, dict) or str(b.get("agentId") or "") != head_id:
+            continue
+        k = _binding_key(b)
+        head_counts[k] = head_counts.get(k, 0) + 1
+    for index, b in enumerate(cfg.get("bindings") or []):
+        if not isinstance(b, dict) or str(b.get("agentId") or "") != agent_id:
+            continue
+        key = _binding_key(b)
+        occurrence = occurrences.get(key, 0)
+        occurrences[key] = occurrence + 1
+        # Z06-D1: position among rows already naming the head at plan time,
+        # so a pre-existing head twin never shifts the occurrence count.
+        rows.append({"index": index, "key": key, "occurrence": occurrence,
+                     "head_before": head_counts.get(key, 0),
+                     "from": agent_id,
+                     "match": json.loads(json.dumps(b.get("match"))),
+                     "binding": json.loads(json.dumps(b)), "to": head_id})
+    return rows
 
 
 def _cap_check(box, agents):
@@ -4529,6 +4757,48 @@ def _dedupe_added(receipt):
 def flush_receipt(box, receipt):
     _dedupe_added(receipt)
     _write_json(box.receipt, receipt, sort_keys=True)
+
+
+WORKSHEET_NAME = ".core-company-convert.reconciliation.md"
+
+
+def _write_reconciliation_worksheet(box, receipt):
+    """Z06 B4: the offline reconciliation worksheet, written only (never sent).
+
+    One row per moved binding and job from the receipt's own before/after
+    record, so a person can reconcile a box offline. No credential, token,
+    chat id or payload body is copied — the match identity is a short hash.
+    Returns the path, or None when the receipt recorded no move.
+    """
+    rows = [r for r in receipt.get("retired") or [] if isinstance(r, dict)]
+    moved = [(r.get("id"), m) for r in rows for m in (r.get("bindings_moved") or [])]
+    jobs = [(r.get("id"), m) for r in rows for m in (r.get("jobs_moved") or [])]
+    if not moved and not jobs:
+        return None
+    lines = ["# Core-company conversion — offline reconciliation worksheet",
+             "",
+             "Read-only copy of what the conversion recorded. Do not edit the box.",
+             "",
+             "| from | binding key (sha256/16) | occurrence | to | undo |",
+             "|---|---|---|---|---|"]
+    for agent_id, m in moved:
+        key = ""
+        if isinstance(m, dict) and m.get("key"):
+            key = hashlib.sha256(str(m["key"]).encode("utf-8")).hexdigest()[:16]
+        lines.append("| %s | %s | %s | %s | %s |" % (
+            agent_id, key, (m or {}).get("occurrence", ""),
+            (m or {}).get("to", ""), (m or {}).get("undo", "planned")))
+    lines += ["", "| from | job | job id | to |", "|---|---|---|---|"]
+    for agent_id, m in jobs:
+        m = m if isinstance(m, dict) else {}
+        lines.append("| %s | %s | %s | %s |" % (
+            agent_id, m.get("name", ""), m.get("id", ""), m.get("to", "")))
+    target = box.receipt.with_name(WORKSHEET_NAME)
+    try:
+        _write_bytes_if_changed(target, ("\n".join(lines) + "\n").encode("utf-8"))
+    except OSError:
+        return None
+    return str(target)
 
 
 def do_check(box, as_json=False):
@@ -5155,20 +5425,53 @@ def _depth(cfg):
     return len(_live_ids(cfg))
 
 
-def _move_bindings(box, agent_id, head_id):
-    """Item 5: each binding names the head, written, then re-read and proven."""
-    cfg = box.cfg()
-    rows = []
-    for i, b in enumerate(cfg.get("bindings") or []):
-        if isinstance(b, dict) and str(b.get("agentId") or "") == agent_id:
-            rows.append({"index": i, "match": json.loads(json.dumps(b.get("match"))),
-                         "binding": json.loads(json.dumps(b)), "to": head_id})
+def _binding_owners(record, *extra):
+    """Owner ids a journal record's occurrence count may address (Z06-D1)."""
+    owners = {str(record.get("from") or record.get("agentId") or ""),
+              str(record.get("to") or "")}
+    owners.update(str(o) for o in extra if o)
+    return owners
+
+
+def _move_bindings(box, agent_id, head_id, journal=None):
+    """Item 5: each binding names the head, written, then re-read and proven.
+
+    Z06 B3: rows are located by their stable key (match + non-owner body) with
+    multiplicity, never by array position alone, so a reordered settings file
+    cannot make a move rewrite somebody else's binding. Only the rows the plan
+    owns are rewritten — a shared account or an unrelated default keeps its
+    own ``agentId`` — and array order is preserved (precedence is positional).
+
+    Z06-D4: ``journal`` (a callable taking the planned rows) flushes the plan
+    to the receipt BEFORE the settings write, so a kill between the write and
+    the post-move flush still leaves every moved row rollbackable.
+    """
+    rows = _binding_plan(box, agent_id, head_id)
     if not rows:
         return True, "", []
+    if journal is not None:
+        journal(rows)
+    # Z06-D1: locate by agent-owned occurrence only (+ ownerless default);
+    # a head twin never counts. Sequential folds sharing a key stay disjoint
+    # because each fold's plan counts only its own agent's rows.
+    owners = {agent_id}  # ownerless default never counts (Z06-D1)
 
     def mutate(c):
+        live = c.get("bindings") or []
+        # Snapshot target indexes first (Z06-D1): flipping a row to the head
+        # mid-loop would shift the agent-owned occurrence count for twins.
+        targets = []
         for r in rows:
-            c["bindings"][r["index"]]["agentId"] = head_id
+            index, row = _binding_locate(live, r, owners=owners)
+            if index is None:
+                raise Failed("binding %s vanished before the move" % r["key"][:80])
+            if str(row.get("agentId") or "") != agent_id:
+                raise Failed("binding %s is no longer owned by %s"
+                             % (r["key"][:80], agent_id))
+            targets.append((r, index))
+        for r, index in targets:
+            live[index]["agentId"] = head_id
+            r["index"] = index
         return True
 
     _config_write(box, mutate)
@@ -5177,10 +5480,29 @@ def _move_bindings(box, agent_id, head_id):
     except ValueError as exc:
         return False, "settings unreadable after the binding move: %s" % exc, rows
     bindings = fresh.get("bindings") or []
+    # Z06-D1r verify: per-key head count grew by exactly the planned rows,
+    # and every planned row now names the head with its recorded key.
+    # (Positional head_before+occurrence equality assumed pre-existing head
+    # rows sort before moved rows; a twin after the moved row broke that.)
+    planned_by_key = {}
     for r in rows:
-        row = bindings[r["index"]] if r["index"] < len(bindings) else {}
-        if str(row.get("agentId") or "") != head_id:
-            return False, "binding %d does not name %s" % (r["index"], head_id), rows
+        planned_by_key[r["key"]] = planned_by_key.get(r["key"], 0) + 1
+    for key, n in planned_by_key.items():
+        have = len(_binding_positions(bindings, key, owners={head_id}))
+        have_before = next(r["head_before"] for r in rows if r["key"] == key)
+        if have != have_before + n:
+            return False, "binding %s head count %d, expected %d" % (
+                key[:80], have, have_before + n), rows
+    for r in rows:
+        idx = r.get("index")
+        if not (isinstance(idx, int) and 0 <= idx < len(bindings)):
+            return False, "binding %d does not name %s" % (idx, head_id), rows
+        row = bindings[idx]
+        if _binding_key(row) != r["key"] or \
+                str(row.get("agentId") or "") != head_id:
+            return False, "binding %d does not name %s" % (idx, head_id), rows
+    if journal is not None:
+        journal(rows)
     return True, "", rows
 
 
@@ -5191,17 +5513,71 @@ def _bindings_prove(box, head_id, moved):
         return False, str(exc)
     bindings = fresh.get("bindings") or []
     for r in moved:
-        row = bindings[r["index"]] if r["index"] < len(bindings) else {}
-        if str(row.get("agentId") or "") != head_id:
+        if not isinstance(r, dict):
+            continue
+        # Z06-D1: verify by exact index when the journal recorded one, else
+        # by head_before + occurrence position (receipts predating head_before).
+        idx = r.get("index")
+        if isinstance(idx, int) and 0 <= idx < len(bindings) and \
+                _binding_key(bindings[idx]) == str(r.get("key") or ""):
+            if str(bindings[idx].get("agentId") or "") != head_id:
+                return False, "binding lost"
+            continue
+        key = str(r.get("key") or "")
+        hits = _binding_positions(bindings, key, owners={head_id}) if key else []
+        pos = (r.get("head_before", 0) if isinstance(r.get("head_before"), int) else 0) \
+            + (r.get("occurrence", 0) if isinstance(r.get("occurrence"), int) else 0)
+        if pos >= len(hits):
             return False, "binding lost"
     return True, ""
 
 
+def _bindings_undo(box, agent_id, moved):
+    """Put back only the rows still owned by the fold; hold the rest (Z06 B4).
+
+    An exact success (already ``agent_id``) is skipped. A row a later user edit
+    re-pointed, changed or removed is left exactly as it is and reported, so an
+    undo never overwrites a newer independent edit.
+    """
+    def back(c):
+        live = c.get("bindings") or []
+        for r in moved:
+            if not isinstance(r, dict):
+                continue
+            # Z06-D1: undo only the exact journal index. A head twin or a
+            # later edit at that index is held, never rewritten.
+            idx = r.get("index")
+            if not (isinstance(idx, int) and 0 <= idx < len(live)):
+                r["undo"] = "row gone; left as found"
+                continue
+            row = live[idx]
+            if _binding_key(row) != str(r.get("key") or ""):
+                r["undo"] = "row changed since the move; left as found"
+                continue
+            owner = str(row.get("agentId") or "")
+            if owner == agent_id:
+                r["undo"] = "already restored"
+                continue
+            if owner != str(r.get("to") or ""):
+                r["undo"] = "re-pointed by a later edit to %s; left as found" % owner
+                continue
+            row["agentId"] = agent_id
+            r["undo"] = "restored"
+        return True
+
+    _config_write(box, back)
+
+
 def _move_jobs(box, agent_id, head_id):
-    """Item 6: re-point each job with the installed build's own command, then prove it."""
-    jobs, ok = _cron_list(box)
+    """Item 6: re-point each job with the installed build's own command, then prove it.
+
+    Z06 B1/B2: the list is the whole cross-checked inventory (``_cron_inventory``),
+    so disabled jobs are moved too and an unexplained CLI/store disagreement
+    refuses the migration instead of moving from a short list.
+    """
+    jobs, ok, why = _cron_inventory(box)
     if not ok:
-        return False, "scheduled jobs unread", []
+        return False, "scheduled jobs unread: %s" % (why or "unreadable"), []
     owned = [j for j in jobs if _job_agent(j) == agent_id]
     moved = []
     for job in owned:
@@ -5212,9 +5588,9 @@ def _move_jobs(box, agent_id, head_id):
             return False, "scheduled job not moved: %s" % name, moved
         moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
     if moved:
-        jobs2, ok2 = _cron_list(box)
+        jobs2, ok2, why2 = _cron_inventory(box)
         if not ok2:
-            return False, "scheduled jobs unread after the move", moved
+            return False, "scheduled jobs unread after the move: %s" % (why2 or "unreadable"), moved
         by_key = {_job_key(j): j for j in jobs2}
         for m in moved:
             now = by_key.get(m["id"])
@@ -5258,22 +5634,42 @@ def _fold_one(box, receipt, agent_id, head_id):
     row["entry"] = json.loads(json.dumps(entry))
     row["old_model"] = entry.get("model")
     row["head"] = head_id
-    ok, detail, moved_b = _move_bindings(box, agent_id, head_id)
-    row["bindings_moved"] = moved_b
+
+    def _journal_bindings(planned):
+        # Z06-D4: the planned rows hit the disk before the settings write.
+        row["bindings_moved"] = planned
+        flush_receipt(box, receipt)
+
+    ok, detail, moved_b = _move_bindings(box, agent_id, head_id, journal=_journal_bindings)
+    # Z06-D4: an empty plan on retry (kill after the settings write) must not
+    # erase the pre-write journal; keep/merge the recorded rows instead.
+    if moved_b or not row.get("bindings_moved"):
+        row["bindings_moved"] = moved_b
+    else:
+        prev = {str(r.get("key") or "") + "#" + str(r.get("occurrence")): r
+                for r in row["bindings_moved"] if isinstance(r, dict)}
+        # Rows already naming the head prove the move landed; keep them
+        # rollbackable. A plan that genuinely never existed stays empty.
+        _cfg_bindings = box.cfg().get("bindings") or []
+        keep = [r for r in row["bindings_moved"] if isinstance(r, dict)
+                and isinstance(r.get("index"), int)
+                and 0 <= r["index"] < len(_cfg_bindings)
+                and str(_cfg_bindings[r["index"]].get("agentId") or "") == head_id
+                and _binding_key(_cfg_bindings[r["index"]]) == str(r.get("key") or "")]
+        if keep:
+            row["bindings_moved"] = keep
+            moved_b = keep
+        else:
+            row["bindings_moved"] = []
     flush_receipt(box, receipt)  # receipt on disk BEFORE anything is removed
     if not ok:
         return "failed", detail
     ok, detail, moved_j = _move_jobs(box, agent_id, head_id)
     row["jobs_moved"] = moved_j
     if not ok and moved_b:
-        def back(c):
-            bindings = c.get("bindings") or []
-            for r in moved_b:
-                if r["index"] < len(bindings):
-                    bindings[r["index"]]["agentId"] = agent_id
-            return True
-        _config_write(box, back)
-        row["bindings_moved"] = []
+        _bindings_undo(box, agent_id, moved_b)
+        # Z06 B4: keep the before/after record (with each row's undo verdict)
+        # in the journal; clearing it would erase what was moved and undone.
         flush_receipt(box, receipt)
     else:
         flush_receipt(box, receipt)
@@ -5286,12 +5682,15 @@ def _fold_one(box, receipt, agent_id, head_id):
     # BOX-HOTFIX H3 (Monique 38 lost): never delete an agent whose jobs are
     # not provably moved. _move_jobs proved the move; re-list now and refuse
     # the delete if any job still names this agent (a cascade delete would
-    # take the jobs with it -- exactly the 38 lost on Monique).
-    _jobs_now, _jobs_ok_now = _cron_list(box)
+    # take the jobs with it -- exactly the 38 lost on Monique). Z06 B1/B2: the
+    # re-list is the same cross-checked inventory, so a short or disagreeing
+    # read can never prove "no job left" and license the delete.
+    _jobs_now, _jobs_ok_now, _jobs_why_now = _cron_inventory(box)
     if not _jobs_ok_now:
         row["done"] = False
         flush_receipt(box, receipt)
-        return "retire-pending", "scheduled jobs unread before delete: %s" % agent_id
+        return "retire-pending", "scheduled jobs unread before delete: %s (%s)" % (
+            agent_id, _jobs_why_now or "unreadable")
     _still = [j for j in _jobs_now if _job_agent(j) == agent_id]
     if _still:
         row["done"] = False
@@ -5362,16 +5761,17 @@ def _fold_one(box, receipt, agent_id, head_id):
 
 
 def _restore_fold(box, row, agent_id, moved_b, moved_j):
-    """Put a folded agent back: its entry, its bindings and its jobs."""
+    """Put a folded agent back: its entry, its bindings and its jobs.
+
+    Z06 B4: bindings come back by their stable key through ``_bindings_undo``
+    (exact successes skipped, only rows still owned restored, divergence held),
+    never by replaying a stale array index.
+    """
     entry = row.get("entry") or {}
 
     def back(cfg):
         if entry:
             _put_entry_exact(cfg, agent_id, entry)
-        bindings = cfg.get("bindings") or []
-        for record in moved_b:
-            if record["index"] < len(bindings):
-                bindings[record["index"]]["agentId"] = agent_id
         _restore_delegation_refs(cfg, row)
         return True
 
@@ -5379,6 +5779,10 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         _config_write(box, back)
     except (Failed, ValueError):
         return
+    try:
+        _bindings_undo(box, agent_id, moved_b)
+    except (Failed, ValueError):
+        pass
     _restore_archived_folder(box, agent_id, row.get("archived_to"))
     # F1: entry is live again; a leftover retiring row would crash-loop the
     # gateway on next start. Clear it (row-only) before jobs move back.
@@ -6087,6 +6491,9 @@ def do_retire(box, only=None):
         print("%s failed: retention sweep: %s" % (P, exc))
         return _emit(box, "failed", reason="retention sweep failed: %s" % exc)
     flush_receipt(box, receipt)
+    worksheet = _write_reconciliation_worksheet(box, receipt)
+    if worksheet:
+        print("%s reconciliation worksheet: %s" % (P, worksheet))
     print("%s retired %d agent(s)" % (P, retired))
     return _emit(box, "retired")
 
@@ -6123,10 +6530,6 @@ def do_rollback(box, remove_heads=False, only=None):
         def put(cfg, agent_id=agent_id, entry=entry, jobs=row.get("jobs") or [],
                 moved=moved, row=row):
             _put_entry_exact(cfg, agent_id, entry)
-            bindings = cfg.get("bindings") or []
-            for m in moved:
-                if isinstance(m, dict) and "index" in m and m["index"] < len(bindings):
-                    bindings[m["index"]]["agentId"] = agent_id
             _restore_delegation_refs(cfg, row)
             known = {_job_key(job) for job in _jobs(cfg)}
             for job in jobs:
@@ -6136,6 +6539,12 @@ def do_rollback(box, remove_heads=False, only=None):
             return True
 
         _config_write(box, put)
+        # Z06 B4: every original id comes back at most once, by key, skipping
+        # exact successes and holding a row a later edit owns.
+        try:
+            _bindings_undo(box, agent_id, moved)
+        except (Failed, ValueError):
+            pass
         _restore_archived_folder(box, agent_id, row.get("archived_to"))
         for moved in row.get("jobs_moved") or []:
             key = moved.get("id") if isinstance(moved, dict) else None
@@ -6227,10 +6636,16 @@ def _prove_rollback(box, receipt, only=None):
                 return False, "gateway entry differs for %s: %s" % (agent_id, key)
         bindings = cfg.get("bindings") or []
         for moved in row.get("bindings_moved") or []:
-            index = moved.get("index") if isinstance(moved, dict) else None
-            if isinstance(index, int) and index < len(bindings):
-                if str(bindings[index].get("agentId") or "") != agent_id:
-                    return False, "binding not restored: %s" % agent_id
+            if not isinstance(moved, dict):
+                continue
+            # Z06 B4: prove by key+occurrence, index only for a pre-Z06 record.
+            if moved.get("undo") in ("row gone; left as found",) or \
+                    str(moved.get("undo") or "").startswith("re-pointed by a later edit"):
+                continue  # an undo that correctly held a newer edit is not a loss
+            index, live_row = _binding_locate(bindings, moved,
+                                              owners=_binding_owners(moved, agent_id))
+            if index is None or str(live_row.get("agentId") or "") != agent_id:
+                return False, "binding not restored: %s" % agent_id
         for moved in row.get("jobs_moved") or []:
             key = moved.get("id") if isinstance(moved, dict) else None
             if key and owners.get(key) != agent_id:
