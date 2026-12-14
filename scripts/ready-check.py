@@ -196,29 +196,14 @@ def deployment(root):
     try: return CC_PATHS.deployment(root)
     except (OSError, sqlite3.Error, ValueError): return None
 def cc_db(root):
-    # Z22: the resolver's database is the one the service opens; the state file's
-    # dir= is authoritative, a candidate hit is not, and mode=ro never creates a file.
+    # Item 5: the ONE resolver (shared-utils/cc_paths.py via deployment())
+    # is the only CC database source; no local candidate fallback.
+    # ponytail: resolver absent on an un-rolled box -> None (snapshot warns
+    # "no Command Center database found"), never a guessed path.
+    # Upgrade: roll shared-utils/cc_paths.py to that box first.
     dep = deployment(root)
     if dep is not None:
         return Path(dep["database"]) if dep.get("database") else None
-    dirs = []
-    try:
-        for ln in (root / "skills" / ".command-center-state").read_text(errors="replace").splitlines():
-            if ln.strip().startswith("dir="): dirs.append(Path(os.path.expanduser(ln.strip()[4:])))
-    except OSError: pass
-    dirs += [root.parent / "projects" / "command-center", root.parent / "projects" / "mission-control", Path("/data/projects/command-center")]
-    for d in dirs:
-        if not d.is_dir(): continue
-        try:
-            for ln in (d / ".env.local").read_text(errors="replace").splitlines():
-                m = re.match(r"\s*DATABASE_PATH\s*=\s*(.+?)\s*$", ln)
-                if m:
-                    p = Path(os.path.expanduser(m.group(1).strip().strip('"').strip("'")))
-                    if not p.is_absolute(): p = d / p
-                    if p.is_file(): return p
-        except OSError: pass
-        for n in ("mission-control.db", "data/mission-control.db"):
-            if (d / n).is_file(): return d / n
     return None
 def sop_ids(db):
     c = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
@@ -336,8 +321,36 @@ def _gen_outside_sha(p):
     parts = _core05_parts(p)
     if parts is None: return None
     return hashlib.sha256(parts[1]).hexdigest() if parts[1] else ""
+def _build_state_of(root):
+    # Same build-state file customs_of() reads; {} when unreadable.
+    p = Path(os.environ["WORKFORCE_BUILD_STATE_FILE"]) if os.environ.get("WORKFORCE_BUILD_STATE_FILE") else root / "workspace" / ".workforce-build-state.json"
+    try: d = load(p)
+    except (OSError, ValueError): return {}
+    return d if isinstance(d, dict) else {}
 def trees_of(root):
-    return [p for p in (root / "workspace" / "departments", root / "departments") if p.is_dir()]
+    # ponytail: converter departments_root() order (core-company-convert.py):
+    # companyRoot/departments, then master-files Mac+Docker by company slug,
+    # then <root>/workspace/zero-human-company/<slug>/departments, then the
+    # plain workspace/departments + departments. All existing trees named,
+    # deduped by resolved path; converter _inside_copy pin gating skipped
+    # (read-only check, no writes). Upgrade: share departments_root itself.
+    root = Path(root); st = _build_state_of(root); cands = []
+    cr = st.get("companyRoot")
+    if isinstance(cr, str) and cr: cands.append(Path(os.path.expanduser(cr)) / "departments")
+    slug = st.get("companySlug") or st.get("clientSlug") or ""
+    for base in (Path.home() / "Downloads" / "openclaw-master-files" / "zero-human-company",
+                 Path("/data/openclaw-master-files/zero-human-company"),
+                 root / "workspace" / "zero-human-company"):
+        if isinstance(slug, str) and slug: cands.append(base / slug / "departments")
+    cands += [root / "workspace" / "departments", root / "departments"]
+    out, seen = [], set()
+    for p in cands:
+        if not p.is_dir(): continue
+        try: k = str(p.resolve())
+        except OSError: k = str(p)
+        if k in seen: continue
+        seen.add(k); out.append(p)
+    return out
 RETIRED_RECEIPT = Path("workspace") / ".agents-retired-folders.receipt.json"
 OBLIGATION_RESOLVED = ("durable_copy", "proven_restore")
 def obligations_of(root):
@@ -1458,7 +1471,7 @@ def verify(a):
     if trees:
         miss = [d for d in sorted(set(ELEVEN) | customs) if not present(d)]
         if miss: fails.append("3 counts: departments missing: %s" % ", ".join(miss[:6]))
-    else: warns.append("unread: no departments tree resolved")
+    else: fails.append("3 counts: no departments tree resolved (expected %s)" % ", ".join(sorted(set(ELEVEN) | customs)[:6]))
     live_low = {k.lower(): k for k in live}
     kept_evidenced = True
     kept = {k.lower() for k in before.get("kept_by_name") or []}

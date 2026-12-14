@@ -722,20 +722,21 @@ class TestWorkBlockAndCause(unittest.TestCase):
         self.assertEqual(in_file, emitted, "AGENTS.md carries the emitter's bytes")
 
     def test_cause_names_the_file_and_line(self):
+        # Item 7a: anchor by symbol/content, never a raw line number (the
+        # lines 3926-3947 pin rotted twice as update-skills.sh grew).
         tool = _load_tool()
         self.assertIn("update-skills.sh", tool.CAUSE)
-        self.assertRegex(tool.CAUSE["update-skills.sh"], r"lines \d+-\d+")
         self.assertIn("install.sh", tool.CAUSE)
-        # Read the window from CAUSE itself so the pin tracks the block
-        # wherever it moves; a stale range fails here, not silently.
-        import re as _re
-        match = _re.search(r"lines (\d+)-(\d+)", tool.CAUSE["update-skills.sh"])
-        self.assertIsNotNone(match)
-        lo, hi = int(match.group(1)), int(match.group(2))
-        source = (ROOT / "update-skills.sh").read_text(encoding="utf-8").splitlines()
-        window = "\n".join(source[lo - 1:hi])
-        self.assertIn("PRESERVED FROM", window,
-                      "the cause's line range still contains the appending code")
+        self.assertNotRegex(tool.CAUSE["update-skills.sh"], r"lines \d+-\d+",
+                            "CAUSE must not pin a raw line-number range")
+        self.assertNotRegex(tool.CAUSE["install.sh"], r"lines \d+-\d+")
+        for name in ("update-skills.sh", "install.sh"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertIn("link_shared_core_files", text, name)
+            self.assertIn("PRESERVED FROM", text,
+                          "the cause's named block still contains the "
+                          "appending code in %s" % name)
+            self.assertIn("identity-archive/PRESERVED", text, name)
 
     def test_ceo_soul_block_lists_the_eleven_departments_and_their_heads(self):
         """Requirement 5: the CEO sees who reports to it, by name, and the ids are

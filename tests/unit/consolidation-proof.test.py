@@ -357,6 +357,8 @@ def run_tool(cwd, args, env_extra=None):
     env = dict(os.environ)
     env.pop("CC_DIR", None)
     env["OC_CONFIG"] = str(cwd / ".openclaw")
+    env["HOME"] = str(cwd)  # item 5: cc_paths $HOME candidates stay hermetic
+    env["PM2_HOME"] = str(Path(tempfile.gettempdir()) / "consolidation-pm2-home")  # outside fixture tree
     env["WORKFORCE_BUILD_STATE_FILE"] = str(cwd / "work" / ".workforce-build-state.json")
     if env_extra:
         env.update(env_extra)

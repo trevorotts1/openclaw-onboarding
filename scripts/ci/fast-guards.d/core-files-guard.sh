@@ -19,6 +19,7 @@ python3 -I -B 23-ai-workforce-blueprint/scripts/test_row_a8_ceo_owner_tools.py
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_wfc_core_files_missing_own.py
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_agent_files.py
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_roster.py
+python3 -I -B 23-ai-workforce-blueprint/scripts/test_department_floor_core_roster.py
 python3 -I -B tests/unit/test_core14_every_agent_work_block.py
 )
 ( # step: A1 - a client box ends at about 15 agents

@@ -64,10 +64,11 @@ currently in sync.
 
 ## 3. The one material divergence: which Command Center database is "the" one
 
-`ready-check.cc_db` (L146-165) walks the `dir=` line of
-`skills/.command-center-state`, then three hard-coded candidates, and returns
-the first `DATABASE_PATH` that `is_file()`. `consolidation-proof.cc_db_path`
-(L298-331) uses the same state file but **refuses a symlinked database path**
+`ready-check.cc_db` (item 5) asks the one resolver
+(`shared-utils/cc_paths.py` via `deployment()`) and returns its database,
+symlink included. `consolidation-proof.cc_db_path` asks the same resolver
+but **refuses a symlinked database path** (result nulled in `_cc_resolve`;
+fallback `DATABASE_PATH` skipped)
 (F5A: the Dec-12 false alarms were caused by a legacy CC database symlink).
 
 Probed on this base with one live DB and one symlink: `ready-check` resolves
@@ -80,25 +81,14 @@ resolved symlink does not fabricate). They are not the same decision.
 
 ### Why this is NOT unified here
 
-`shared-utils/cc_paths.py` is the repo's declared single resolver (its own
-docstring: "Every tool that opens the CC database must import this module
-instead of keeping its own candidate list"), and WS16 owns the single
-resolver. Verified at this head: `scripts/ci/fast-guards.d/cc-paths-baseline.txt`
-has 205 rows and none names `scripts/ready-check.py` or
-`scripts/consolidation-proof.py`, so there is no baseline hand-off row for
-either file. The guard
-`scripts/ci/fast-guards.d/cc-paths-single-resolver.sh` currently fails on
-this branch and on the pristine base for these two files (pre-existing),
-because the baseline has no rows for them. The divergence is owned by the
-guard's failure message and by WS16's single-resolver work, and is frozen
-here only by this section and the lock test
-`test_cc_db_selection_disagrees_on_a_symlinked_database`. Adopting
-`cc_paths.cc_db_path()` inside `ready-check.cc_db` would (a) change which DB an
-existing roll's snapshot records, which alters the meaning of every stored
-`cc_db_path` in `state-snapshots/*.json`, and (b) belong to WS16, not Z35.
-Z35's card forbids reorganising an updater or changing interfaces for style,
-so this stays a recorded divergence. Per B3, a documented no-change
-disposition is valid; the evidence is §3 above plus the lock test.
+Item 5 landed for both files: each now resolves through
+`shared-utils/cc_paths.py` (ready-check `deployment()`, consolidation-proof
+`resolve()` in `_cc_resolve`), and the guard
+`cc-paths-single-resolver` passes with no baseline rows for either file.
+The symlink divergence above remains by design: consolidation-proof keeps
+the F5A refusal on top of the resolver result, ready-check takes the
+resolver database as-is. Frozen here by this section and the lock test
+`test_cc_db_selection_disagrees_on_a_symlinked_database`.
 
 The complementary case (a box where `consolidation-proof` got `NOT APPLICABLE`
 from a *readable* tree — exit 3 is a success code) is already refused by
@@ -130,7 +120,7 @@ every non-green row, never dropped.
 
 | Negative control | Enforced at |
 |---|---|
-| a symlinked CC DB must never be opened | `consolidation-proof.cc_db_path` L316-317, L327-328 |
+| a symlinked CC DB must never be opened | `consolidation-proof._cc_resolve` (resolver result nulled) + `cc_db_path` fallback skip |
 | a `READY-CHECK: READY` line alone cannot make a box done | `box-done.decide` L289-377 requires the **converter** word `consolidated` first; the proof file is only consulted on that path |
 | `NOT APPLICABLE` can never be green | `box-done.proof_problem` L203-204; `not_applicable()` L3615-3640 returns `None` for an unreadable departments tree so it degrades to UNREAD, never exit 3 |
 | a stale proof from an older roll never decides | `box-done._in_roll_window` L129-141 + L178-180, L191-194 |
@@ -147,7 +137,8 @@ really does diverge (so a future "cleanup" that silently unifies it fails the
 lock and has to update this document), and parses the four tools for their
 verdict lines and exit codes so a renamed or re-coded verdict fails here.
 
-No predicate, exit code, verdict word or reason string was changed. The
+Item 5 (this PR) changed only the CC DB selection rows above; no predicate,
+exit code, verdict word or reason string was changed by item 5. The
 placeholder vocabularies were **not** collapsed into one constant: they live in
 two files that are independently fetched onto a box (`bfr-roll` curls each by
 pin — see `PROOFVERIFY`/`BOXDONE`), so a shared constant would have to travel
