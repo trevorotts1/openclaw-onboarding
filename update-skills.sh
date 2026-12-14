@@ -7031,12 +7031,49 @@ _ulock_load_helper() {
   return 1
 }
 
+# Z04-D4: a live Big Fleet Roll owns the box while its roll-in-progress marker
+# names a live job pid outside this process tree. Inline fallback for boxes
+# without the shared helper (the helper path gates in _bul_roll_marker_holder).
+# 0 = roll owns the box; 1 = no live foreign roll (dead pid named+ignored).
+_ulock_roll_live() {
+  local _root _m _pid
+  _root="${BUL_MARKER_ROOT:-${OC_ROOT:-$HOME/.openclaw}}"
+  _m="$_root/fleet-refresh/bfr/roll-in-progress"
+  [ -f "$_m" ] || return 1
+  _pid="$(awk -F= '$1=="pid"{print $2; exit}' "$_m" 2>/dev/null | tr -cd '0-9' || true)"
+  case "$_pid" in
+    ''|*[!0-9]*)
+      echo "LOCK HELD: Big Fleet Roll is in progress on $_m (no pid) — no second writer" >&2
+      return 0 ;;
+  esac
+  if [ "$_pid" = "$$" ]; then return 1; fi
+  local _cur _n
+  _cur="$$"; _n=0
+  while [ -n "$_cur" ] && [ "$_cur" -gt 1 ] 2>/dev/null && [ "$_n" -lt 64 ]; do
+    [ "$_cur" = "$_pid" ] && return 1
+    _cur="$(_ulock_ppid "$_cur")"
+    _n=$((_n + 1))
+  done
+  if kill -0 "$_pid" 2>/dev/null; then
+    echo "LOCK HELD: Big Fleet Roll is in progress on $_m (pid $_pid) — no second writer" >&2
+    return 0
+  fi
+  echo "  [lock] ignoring stale roll marker $_m (pid $_pid not alive): ignored" >&2
+  return 1
+}
+
 # Acquire the global update lock; MUST be the first call in main().
 # Returns 0 with the lock held (owned or inherited); exits 1 on a live foreign
 # holder (distinct "LOCK HELD" message, never a double-execute) or a fatal path.
 acquire_update_lock() {
   _ulock_impl="inline"
   if _ulock_load_helper; then _ulock_impl="helper"; fi
+
+  # Z04-D4: a live Big Fleet Roll is the foreign owner before any lease claim
+  # (the helper path re-checks inside box_update_lock_acquire; harmless twice).
+  if _ulock_roll_live; then
+    exit 1
+  fi
 
   # A nested writer already holds the lease through its ancestor.
   if _ulock_in_owner_tree; then

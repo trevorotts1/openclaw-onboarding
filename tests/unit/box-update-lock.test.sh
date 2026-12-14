@@ -337,6 +337,27 @@ rc=$?
 [ "$rc" = 0 ] && ok "a refusal is a RETURN CODE under set -e: the caller can keep going" \
   || bad "strict-mode refusal aborted the caller (rc=$rc)"
 
+# 18b. Z04-D4: a live Big Fleet Roll marker refuses; a dead roll pid is ignored.
+MROOT="$T/boxroot"
+mkdir -p "$MROOT/fleet-refresh/bfr"
+printf 'roll=live-roll\nslug=box1\nstarted_utc=2026-12-11T00:00:00Z\npid=%s\ntoken=abc\n' "$SLEEPER" \
+  >"$MROOT/fleet-refresh/bfr/roll-in-progress"
+L="$T/roll-live.lock"
+( . "$LOCK_SH"; BUL_MARKER_ROOT="$MROOT"; box_update_lock_acquire "$L" run test "$MROOT" >/dev/null 2>&1; exit $? )
+rc=$?
+[ "$rc" = 3 ] && ok "a LIVE roll marker refuses the acquire (rc=3, Z04-D4)" \
+  || bad "live roll marker not refused (rc=$rc)"
+[ -f "$L" ] && bad "a roll-marker refusal still created the lease" || ok "a roll-marker refusal writes no lease"
+printf 'roll=dead-roll\nslug=box1\nstarted_utc=2026-12-11T00:00:00Z\npid=99999999\ntoken=abc\n' \
+  >"$MROOT/fleet-refresh/bfr/roll-in-progress"
+L="$T/roll-dead.lock"
+( . "$LOCK_SH"; BUL_MARKER_ROOT="$MROOT"; box_update_lock_acquire "$L" run test "$MROOT" >/dev/null 2>"$T/roll-dead.err"; exit $? )
+rc=$?
+[ "$rc" = 0 ] && ok "a DEAD roll marker pid does not block the acquire (rc=0)" \
+  || bad "dead roll marker blocked the acquire (rc=$rc)"
+grep -q 'not alive): ignored' "$T/roll-dead.err" \
+  && ok "a dead roll marker is named and ignored" || bad "dead roll marker not named: $(cat "$T/roll-dead.err")"
+
 # 19. The whole suite runs under the other interpreters (3.2 forced, 5 if present).
 if [ "${BFX_TEST_NO_NEST-}" != "1" ]; then
   for B in /bin/bash /opt/homebrew/bin/bash /usr/local/bin/bash; do

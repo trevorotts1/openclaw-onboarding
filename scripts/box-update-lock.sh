@@ -166,6 +166,38 @@ _bul_foreign_holder() {
   return 1
 }
 
+_bul_roll_marker_holder() {
+  # Z04-D4: the Big Fleet Roll owns the box while its roll-in-progress marker
+  # names a live job pid. Prints the marker path (and reason) when a LIVE
+  # FOREIGN roll owns the box; the roll's own updater (marker pid is this
+  # process or an ancestor) proceeds, and a dead marker pid is named+ignored
+  # so a crashed roll never wedges the box. Root: BUL_MARKER_ROOT when set,
+  # else the acquire install_path ($4); no root, no gate.
+  local root m pid roll
+  root="${BUL_MARKER_ROOT:-}"
+  [ -n "$root" ] || root="${1:-}"
+  [ -n "$root" ] || return 1
+  m="$root/fleet-refresh/bfr/roll-in-progress"
+  [ -f "$m" ] || return 1
+  pid="$(awk -F= '$1=="pid"{print $2; exit}' "$m" 2>/dev/null | tr -cd '0-9' || true)"
+  roll="$(awk -F= '$1=="roll"{print $2; exit}' "$m" 2>/dev/null || true)"
+  case "$pid" in
+    ''|*[!0-9]*)
+      printf '%s (roll %s, no pid: Big Fleet Roll is in progress)' "$m" "${roll:-unknown}"
+      return 0 ;;
+  esac
+  if [ "$pid" = "$$" ] || _bul_is_ancestor_or_self "$pid"; then
+    return 1
+  fi
+  if kill -0 "$pid" 2>/dev/null; then
+    printf '%s (roll %s pid %s: Big Fleet Roll is in progress)' "$m" "${roll:-unknown}" "$pid"
+    return 0
+  fi
+  printf '  [lock] ignoring stale roll marker %s (roll %s pid %s not alive): ignored\n' \
+    "$m" "${roll:-unknown}" "$pid" >&2
+  return 1
+}
+
 # --- inheritance -------------------------------------------------------------
 
 _bul_try_inherit() {
@@ -265,6 +297,12 @@ box_update_lock_acquire() {
   #    oc-atomic maintenance lock (neverBroken.NB9).
   if [ "${BUL_SKIP_FOREIGN_GATE-}" != "1" ]; then
     if holder="$(_bul_foreign_holder)"; then
+      printf 'LOCK HELD: another writer owns this installation — %s\n' "$holder" >&2
+      return 3
+    fi
+    # Z04-D4: a live Big Fleet Roll owns the box too (fleet-ops writes the
+    # marker; its own updater is in the marker pid's tree and proceeds).
+    if holder="$(_bul_roll_marker_holder "${install_path:-}")"; then
       printf 'LOCK HELD: another writer owns this installation — %s\n' "$holder" >&2
       return 3
     fi
