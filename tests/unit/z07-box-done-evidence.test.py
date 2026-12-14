@@ -142,6 +142,44 @@ class BoxDoneEvidence(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("live agent ids != planned ids", r.stdout)
 
+    def test_d07_real_converter_shape_swap_is_not_done(self):
+        # Real do_status shape after CORRECT3: live_agents is the ID list,
+        # live_count carries the count. Counts equal (1==1) but the planned
+        # ID is missing and an extra ID is live -> NOT DONE by plan IDs.
+        self.state(interviewComplete=True)
+        body = {"marker": "core-v1", "phase": "retired", "live_count": 1,
+                "expected": 1, "live_agents": ["dept-main"],
+                "expected_agents": ["dept-other"]}
+        out = ("core-convert: STATUS=consolidated live=1 expected=1 added=0 "
+               "retired=0 kept=0 reason=ok\n" + json.dumps(body) + "\n")
+        r = self._run_consolidated(out)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("BOX-DONE fixture: NOT DONE", r.stdout)
+        self.assertIn("live agent ids != planned ids", r.stdout)
+        self.assertIn("missing dept-other", r.stdout)
+        self.assertIn("extra dept-main", r.stdout)
+
+    def test_d07_real_converter_shape_match_is_done(self):
+        self.state(interviewComplete=True)
+        body = {"marker": "core-v1", "phase": "retired", "live_count": 1,
+                "expected": 1, "live_agents": ["main"],
+                "expected_agents": ["main"]}
+        out = ("core-convert: STATUS=consolidated live=1 expected=1 added=0 "
+               "retired=0 kept=0 reason=ok\n" + json.dumps(body) + "\n")
+        r = self._run_consolidated(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("BOX-DONE fixture: DONE", r.stdout)
+
+    def test_d07_converter_emits_live_agents_as_id_list(self):
+        # Producer pin: do_status must print the live ID list (plan-ID
+        # consumers), with the count in live_count. An int live_agents is
+        # the D07 regression shape.
+        src = (REPO / "23-ai-workforce-blueprint" / "scripts"
+               / "core-company-convert.py").read_text(encoding="utf-8")
+        self.assertIn('"live_agents": list(live)', src)
+        self.assertIn('"live_count": len(live)', src)
+        self.assertNotIn('"live_agents": len(live)', src)
+
     def test_d10_not_applicable_nonzero_rc_is_not_done(self):
         self.state(interviewComplete=False)
         out = "core-convert: STATUS=not-applicable live=0 expected=0 added=0 retired=0 kept=0 reason=ok\n"

@@ -372,6 +372,10 @@ def decide(root, slug, as_json=False, proof_output=None, updater_receipt=None,
         # that disagree is itself a fault the body check below will name).
         if isinstance(body.get("live"), int):
             live = body["live"]
+        elif isinstance(body.get("live_count"), int):
+            live = body["live_count"]
+        elif isinstance(body.get("live_agents"), int):
+            live = body["live_agents"]
         if isinstance(body.get("expected"), int):
             expected = body["expected"]
         if body.get("marker") != "core-v1":
