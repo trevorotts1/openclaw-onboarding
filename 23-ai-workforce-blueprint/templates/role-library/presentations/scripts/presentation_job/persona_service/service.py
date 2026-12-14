@@ -370,6 +370,13 @@ class PersonaService:
 
         # QC independence: reviewer must differ from producer voice.
         if policy["kind"] == "qc-independent":
+            reviewer_roles = policy.get("reviewer_roles") or []
+            if reviewer_roles and ctx.role and ctx.role not in reviewer_roles:
+                raise PersonaServiceError(
+                    f"qc-independent phase {ctx.phase}: reviewer role "
+                    f"{ctx.role!r} is not qualified (allowed: "
+                    f"{', '.join(reviewer_roles)}); producer "
+                    f"{policy.get('producer_role', '')!r} may not approve")
             bundle = self._enforce_qc_independence(ctx, policy, paths, bundle)
 
         receipt = self._to_receipt(ctx, policy, bundle, per_part, audience_override)
@@ -634,9 +641,20 @@ class PersonaService:
                     f"root {marker} — package must be self-contained")
         checks["no_operator_root"] = {
             "ok": all(not str(self.resource_root).startswith(m) for m in live_markers)}
-        # Policy coverage: every manifest phase has an execution specialist.
-        from .policy import EXECUTION_SPECIALIST_FOR
-        checks["policy_phases"] = {"count": len(EXECUTION_SPECIALIST_FOR)}
+        # Policy coverage: every active manifest phase has a policy and a
+        # pinned execution specialist. A missing row is drift and fails the
+        # doctor (never a silent count that reports green while a phase has
+        # no owner).
+        from .policy import (EXECUTION_SPECIALIST_FOR,
+                             missing_policy_phases, policy_source)
+        missing = missing_policy_phases()
+        checks["policy_phases"] = {"count": len(EXECUTION_SPECIALIST_FOR),
+                                   "missing": missing,
+                                   "source": policy_source()}
+        if missing:
+            problems.append(
+                f"{len(missing)} active phase(s) have no persona policy: "
+                + ", ".join(missing[:5]))
         return {"ok": not problems, "problems": problems, "checks": checks}
 
     # -- consumption verify ---------------------------------------------------
