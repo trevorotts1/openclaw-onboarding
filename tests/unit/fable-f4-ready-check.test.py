@@ -5,7 +5,8 @@ Frozen-copy proof shape: READY control on current copy, NOT READY when one
 SOP + one memory file deleted, pass1/pass2 READY zero changed.
 Run: python3 -I tests/unit/fable-f4-ready-check.test.py
 """
-import hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest
+import hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -58,20 +59,54 @@ def build(root: Path):
     shutil.copy2(REPO / "23-ai-workforce-blueprint" / "department-groups.json", bp / "department-groups.json")
     return root
 
+class _OK(BaseHTTPRequestHandler):
+    def do_GET(self):
+        # D01: only the single-suffix /healthz answers 200; a doubled suffix 404s.
+        self.send_response(200 if self.path == "/healthz" else 404); self.end_headers(); self.wfile.write(b"ok")
+    def log_message(self, *a): pass
+
 class ReadyCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="f4ready-"))
         self.root = build(self.tmp / "box")
-        self.env = dict(os.environ); self.env["PATH"] = "/usr/bin:/bin"
-    def tearDown(self): shutil.rmtree(self.tmp, ignore_errors=True)
+        # Z07/B2: services are mandatory evidence now, so the control path
+        # needs a channels probe that answers. A stub openclaw on PATH reports
+        # one connected channel; a test that wants the unproven branch calls
+        # verify_raw() with no stub.
+        self.bin = self.tmp / "bin"; self.bin.mkdir(exist_ok=True)
+        stub = self.bin / "openclaw"
+        stub.write_text("#!/bin/sh\necho '{\"channels\":{\"telegram\":{\"configured\":true,\"connected\":true}}}'\n")
+        stub.chmod(0o755)
+        self.env = dict(os.environ); self.env["PATH"] = "%s:/usr/bin:/bin" % self.bin
+        # Z07/B2: services and downtime are mandatory evidence now. Serve a real
+        # 200 so the gateway and Command Center halves have proof, and feed a
+        # 0-second downtime. A test that wants the missing-evidence branch
+        # passes --pass1/--pass2 itself or calls verify_raw().
+        self.httpd = HTTPServer(("127.0.0.1", 0), _OK)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d/healthz" % self.httpd.server_address[1]
+    def tearDown(self):
+        self.httpd.shutdown(); self.httpd.server_close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
     def run_tool(self, *a):
         r = subprocess.run([sys.executable, "-I", str(TOOL), *a], capture_output=True, text=True, env=self.env, timeout=60)
         return r.returncode, r.stdout + r.stderr
     def snap(self, name, extra=()):
         p = self.tmp / name; rc, out = self.run_tool("snapshot", "--out", str(p), "--root", str(self.root), "--roll-id", "roll-f4", *extra)
         self.assertEqual(rc, 0, out); return p
+    def verify_raw(self, before, *extra):
+        return self.run_tool("verify", "--before", str(before), "--root", str(self.root), *extra)
     def verify(self, before, *extra):
-        return self.run_tool("verify", "--before", str(before), "--root", str(self.root), "--updater-rc", "0", *extra)
+        """The control path: every mandatory proof supplied, second pass included.
+        Snapshots are never reused, so each call takes fresh pass files (the
+        caller's own --pass1/--pass2 win when it passes them)."""
+        self._passn = getattr(self, "_passn", 0) + 1
+        args = ["--updater-rc", "0", "--downtime-seconds", "0",
+                "--health-url", self.url, "--cc-health-url", self.url]
+        if not any(x in ("--pass1", "--pass2") for x in extra):
+            args += ["--pass1", str(self.snap("ctrl-p1-%d.json" % self._passn)),
+                     "--pass2", str(self.snap("ctrl-p2-%d.json" % self._passn))]
+        return self.run_tool("verify", "--before", str(before), "--root", str(self.root), *args, *extra)
 
     def test_ready_control_and_idempotent_pass2(self):
         before = self.snap("before.json")
@@ -142,6 +177,7 @@ class ReadyCheck(unittest.TestCase):
         dst = self.root / "agents-retired/dept-video/memory"
         dst.mkdir(parents=True)
         shutil.move(str(src), str(dst / "MEMORY.md"))
+        (self.root / "agents-retired/dept-video/retire-receipt.json").write_text(json.dumps({"agentId": "dept-video"}))
         rc, out = self.verify(before)
         self.assertEqual(rc, 0, out)
         self.assertIn("SAFE-ARCHIVED: 1", out)
@@ -398,5 +434,271 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(rc, 0, out); self.assertIn("R2-RETIRED accepted: 1", out)
         self.assertIn("READY-CHECK: READY", out)
 
+
+    # ------------------------------------------------------------------ Z07 ---
+    # Every false green named in the card gets a named failing predicate. Each
+    # test proves BOTH halves: the defective box is NOT READY for the stated
+    # reason, and the repaired box is READY, so the check discriminates rather
+    # than failing everything.
+    def test_z07_ceo_missing_is_not_ready(self):
+        # False green 1: no CEO. The old gate only walked dept heads.
+        before = self.snap("before.json")
+        self.retire_live("main", "none")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("expected CEO agent missing", out)
+        self.assertIn("READY-CHECK: NOT READY", out)
+
+    def test_z07_retained_presentations_missing_is_not_ready(self):
+        # False green 2: retained Presentations gone. The old gate used `kept`
+        # only to EXEMPT, never to require.
+        before = self.snap("before.json")
+        self.retire_live("dept-presentations", "none")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("retained identities missing", out)
+        self.assertIn("dept-presentations", out)
+        # Control: with a recorded pre-migration reason the absence is optional.
+        s = json.loads(before.read_text())
+        s["optional_absent"] = {"kept:dept-presentations": "retired pre-migration 2026-12-01 by operator"}
+        before.write_text(json.dumps(s))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertNotIn("retained identities missing", out)
+
+    def test_z07_missing_cc_database_is_not_ready(self):
+        # False green 3: missing DB was a WARN. An active DB is mandatory.
+        before = self.snap("before.json")
+        (self.root.parent / "ccfixture" / "mission-control.db").unlink()
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("recorded CC database missing now", out)
+        # Control: a recorded pre-migration reason makes the absence optional.
+        s = json.loads(before.read_text())
+        s["optional_absent"] = {"cc_db": "Command Center migrated off-box pre-migration 2026-11-20"}
+        before.write_text(json.dumps(s))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("OPTIONAL-ABSENT cc_db", out)
+
+    def test_z07_no_cc_database_anywhere_is_not_ready(self):
+        # The same defect with no recorded path at all: previously silent.
+        self.root.joinpath("skills", ".command-center-state").unlink()
+        before = self.snap("before.json")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("no active Command Center database", out)
+
+    def test_z07_lost_job_binding_shows_as_missing_identity(self):
+        # False green 4: a lost job plus its binding. At ready-check's level that
+        # is a custom identity gone from the live roster with no receipt.
+        before = self.snap("before.json")
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["agents"]["entries"].pop("dept-daily-briefings", None)
+        cfg["agents"]["list"] = [r for r in cfg["agents"].get("list") or [] if r.get("id") != "dept-daily-briefings"]
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("non-shipped agents gone", out)
+        self.assertIn("dept-daily-briefings", out)
+
+    def test_z07_blank_sop_fails_data_safe(self):
+        # False green 5: a blanked SOP body. Same digest set, different bytes.
+        before = self.snap("before.json")
+        (self.root / "workspace/departments/marketing-growth/how-to.md").write_text("")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
+
+    def test_z07_overwritten_sop_body_fails_data_safe(self):
+        # False green 6: an SOP body overwritten in place (same path, new bytes).
+        # NOTE: AGENTS/TOOLS/USER client-byte hashing is Z09's assigned
+        # contract (SHARED is excluded from ready-check's digest scope here by
+        # design); this test proves the SOP half, which is Z07's scope.
+        before = self.snap("before.json")
+        p = self.root / "workspace/departments/creative-media/how-to.md"
+        p.write_text("totally different instructions\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
+        # Control: the shared-core restamp of identical bytes stays safe
+        # (test_shared_restamp_is_not_loss proves that half).
+
+    def test_z07_memory_tail_removed_fails_data_safe(self):
+        # False green 7: the learned memory tail removed. (The bare deletion
+        # case is covered above and must keep failing.)
+        p = self.root / "workspace/departments/finance-legal/memory/MEMORY.md"
+        p.write_text("learned line 1\nlearned line 2\nlearned line 3\n")
+        before = self.snap("before.json")
+        p.write_text("learned line 1\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
+
+    def test_z07_archive_only_memory_is_not_visible(self):
+        # False green 8: memory that only exists in the archive. Covered by the
+        # SAFE-ARCHIVED/SAFE-VISIBLE split; a digest in NEITHER still fails.
+        before = self.snap("before.json")
+        src = self.root / "workspace/departments/marketing-growth/memory/MEMORY.md"
+        dst = self.root / "agents-retired/dept-archive/memory"; dst.mkdir(parents=True)
+        shutil.move(str(src), str(dst / "MEMORY.md"))
+        (self.root / "agents-retired/dept-archive/retire-receipt.json").write_text(json.dumps({"agentId": "dept-archive"}))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("SAFE-ARCHIVED: 1", out)
+        (dst / "MEMORY.md").unlink()
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
+
+    def test_z07_missing_pass_proof_is_not_ready(self):
+        # B4: an unchecked second pass cannot produce READY.
+        before = self.snap("before.json")
+        rc, out = self.verify_raw(before, "--updater-rc", "0", "--downtime-seconds", "0",
+                                  "--health-url", self.url, "--cc-health-url", self.url)
+        self.assertEqual(rc, 1, out); self.assertIn("pass1/pass2 not supplied", out)
+
+    def test_z07_pass_from_another_attempt_is_not_ready(self):
+        # B4: the wrong attempt's pass files never satisfy the check.
+        before = self.snap("before.json")
+        p1 = self.tmp / "other-p1.json"; p2 = self.tmp / "other-p2.json"
+        for p in (p1, p2):
+            rc, out = self.run_tool("snapshot", "--out", str(p), "--root", str(self.root), "--roll-id", "roll-OTHER")
+            self.assertEqual(rc, 0, out)
+        rc, out = self.verify(before, "--pass1", str(p1), "--pass2", str(p2))
+        self.assertEqual(rc, 1, out); self.assertIn("wrong schema or attempt", out)
+
+    def test_z07_blank_output_with_rc0_is_not_ready(self):
+        # Z07.2: a pass file that parses but carries no hash_set is blank output
+        # at rc 0 - it must not read as agreement.
+        before = self.snap("before.json")
+        p1 = self.snap("blank-p1.json"); p2 = self.snap("blank-p2.json")
+        for p in (p1, p2):
+            d = json.loads(p.read_text()); d["hash_set"] = {}; p.write_text(json.dumps(d))
+        rc, out = self.verify(before, "--pass1", str(p1), "--pass2", str(p2))
+        self.assertEqual(rc, 1, out); self.assertIn("no hash_set", out)
+
+    def test_z07_missing_service_proof_is_not_ready(self):
+        # B2: absent gateway/CC/downtime proof is a failure, not a warning.
+        before = self.snap("before.json")
+        rc, out = self.verify_raw(before, "--updater-rc", "0")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gateway health URL not supplied", out)
+        self.assertIn("CC health url not supplied", out)
+        self.assertIn("downtime seconds not supplied", out)
+        # The one valid optional exception: a recorded reason.
+        s = json.loads(before.read_text())
+        s["optional_absent"] = {"cc_health": "CC health probe retired pre-migration 2026-11-20",
+                                "downtime": "box was never restarted pre-migration"}
+        before.write_text(json.dumps(s))
+        rc, out = self.verify_raw(before, "--updater-rc", "0", "--health-url", self.url)
+        self.assertNotIn("CC health url not supplied", out); self.assertNotIn("downtime seconds not supplied", out)
+
+    def test_z07_missing_updater_rc_is_not_ready(self):
+        before = self.snap("before.json")
+        rc, out = self.verify_raw(before, "--downtime-seconds", "0", "--health-url", self.url, "--cc-health-url", self.url)
+        self.assertEqual(rc, 1, out); self.assertIn("updater rc not supplied", out)
+        # Nonzero child still fails with its own diagnostic.
+        rc, out = self.verify_raw(before, "--updater-rc", "1", "--downtime-seconds", "0",
+                                  "--health-url", self.url, "--cc-health-url", self.url)
+        self.assertEqual(rc, 1, out); self.assertIn("updater rc=1", out)
+
+    def test_z07_result_json_is_one_versioned_verdict(self):
+        # B1: every consumer reads one versioned result with the contract keys.
+        before = self.snap("before.json")
+        out_json = self.tmp / "result.json"
+        r = subprocess.run([sys.executable, "-I", str(TOOL), "verify", "--before", str(before),
+                            "--root", str(self.root), "--updater-rc", "0", "--downtime-seconds", "0",
+                            "--health-url", self.url, "--cc-health-url", self.url,
+                            "--pass1", str(self.snap("r-p1.json")), "--pass2", str(self.snap("r-p2.json"))],
+                           capture_output=True, text=True, timeout=60,
+                           env=dict(self.env, READY_CHECK_RESULT_OUT=str(out_json)))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = json.loads(out_json.read_text())
+        for k in ("tool", "version", "mode", "client", "attempt", "pins", "scope",
+                  "evidence", "checks", "reasons", "verdict", "pending_work"):
+            self.assertIn(k, res)
+        self.assertEqual(res["verdict"], "READY"); self.assertEqual(res["attempt"], "roll-f4")
+        self.assertEqual(res["pending_work"], [])
+        self.assertTrue(res["evidence"]["snapshot_sha256"])
+        # The same result on a failing box names the reasons and the pending work.
+        (self.root / "workspace/departments/marketing-growth/how-to.md").unlink()
+        r = subprocess.run([sys.executable, "-I", str(TOOL), "verify", "--before", str(before),
+                            "--root", str(self.root), "--updater-rc", "0", "--downtime-seconds", "0",
+                            "--health-url", self.url, "--cc-health-url", self.url],
+                           capture_output=True, text=True, timeout=60,
+                           env=dict(self.env, READY_CHECK_RESULT_OUT=str(out_json)))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        res = json.loads(out_json.read_text())
+        self.assertEqual(res["verdict"], "NOT READY")
+        self.assertTrue(any("data-safe" in x for x in res["reasons"]))
+        self.assertEqual(res["reasons"], res["pending_work"])
+
+
+    # --- correction closures D01-D12 ---
+    def test_d01_gateway_single_healthz_suffix(self):
+        # URL already ending /healthz must not be probed as /healthz/healthz.
+        before = self.snap("before.json")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertNotIn("gateway health 404", out)
+
+    def test_d03_snapshot_without_roll_id_rejects_other_roll_passes(self):
+        p0 = self.tmp / "noroll-snap.json"
+        rc, out = self.run_tool("snapshot", "--out", str(p0), "--root", str(self.root))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(p0.read_text()).get("roll_id"), "", "precondition: empty roll_id")
+        po1 = self.tmp / "other1.json"; po2 = self.tmp / "other2.json"
+        for pp in (po1, po2):
+            rc, out = self.run_tool("snapshot", "--out", str(pp), "--root", str(self.root), "--roll-id", "roll-OTHER")
+            self.assertEqual(rc, 0, out)
+        rc, out = self.verify(p0, "--pass1", str(po1), "--pass2", str(po2))
+        self.assertEqual(rc, 1, out); self.assertIn("wrong schema or attempt", out)
+
+    def test_d04_unreadable_receipt_at_snapshot_fails_retained(self):
+        (self.root / "workspace/.core-company-convert.receipt.json").write_text("{not json")
+        before = self.snap("before.json")
+        self.assertFalse(json.loads(before.read_text()).get("receipt_readable"))
+        self.retire_live("dept-presentations", "none")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("converter receipt unreadable at snapshot", out)
+
+    def test_d05_lost_job_and_binding_fails(self):
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["cron"] = {"jobs": [{"name": "job-a", "agentId": "main"}, {"name": "job-b", "agentId": "dept-sales-partnerships"}]}
+        cfg["bindings"] = [{"agentId": "main", "channel": "telegram", "peer": {"id": "1"}}]
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        before = self.snap("before.json")
+        cfg2 = json.loads((self.root / "openclaw.json").read_text())
+        cfg2["cron"]["jobs"] = [j for j in cfg2["cron"]["jobs"] if j["name"] != "job-b"]
+        cfg2["bindings"] = []
+        (self.root / "openclaw.json").write_text(json.dumps(cfg2))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("job(s) gone", out); self.assertIn("job-b", out)
+        self.assertIn("bindings changed or lost", out)
+
+    def test_d08_external_shared_map_overwrite_fails(self):
+        ag = self.root / "workspace/departments/creative-media/AGENTS.md"
+        ext = {"creative-media/AGENTS.md|AGENTS.md": hashlib.sha256(ag.read_bytes()).hexdigest()}
+        before = self.tmp / "ext2.json"
+        r = subprocess.run([sys.executable, "-I", str(TOOL), "snapshot", "--out", str(before), "--root", str(self.root), "--roll-id", "roll-f4"], capture_output=True, text=True, env=dict(self.env, READY_CHECK_SHARED_DIGESTS=json.dumps(ext)), timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ag.write_text("overwritten client bytes\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("overwritten shared-core client bytes", out)
+
+    def test_d09_archive_only_without_receipt_fails(self):
+        before = self.snap("before.json")
+        src = self.root / "workspace/departments/marketing-growth/memory/MEMORY.md"
+        dst = self.root / "agents-retired/dept-archive/memory"; dst.mkdir(parents=True)
+        shutil.move(str(src), str(dst / "MEMORY.md"))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("archive-only without retirement receipt", out)
+
+    def test_d11_result_carries_optional_absent(self):
+        before = self.snap("before.json")
+        s = json.loads(before.read_text())
+        s["optional_absent"] = {"cc_health": "retired pre-migration 2026-11-20"}
+        before.write_text(json.dumps(s))
+        out_json = self.tmp / "opt-result.json"
+        r = subprocess.run([sys.executable, "-I", str(TOOL), "verify", "--before", str(before), "--root", str(self.root), "--updater-rc", "0", "--downtime-seconds", "0", "--health-url", self.url, "--pass1", str(self.snap("oa-p1.json")), "--pass2", str(self.snap("oa-p2.json"))], capture_output=True, text=True, timeout=60, env=dict(self.env, READY_CHECK_RESULT_OUT=str(out_json)))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = json.loads(out_json.read_text())
+        self.assertEqual(res.get("optional_absent"), {"cc_health": "retired pre-migration 2026-11-20"})
+
+    def test_d12_core05_tail_truncation_fails(self):
+        p = self.root / "workspace/departments/finance-legal/memory/MEMORY.md"
+        p.write_text("learned head\nCORE-05:BEGIN MEMORY\ngenerated index\nCORE-05:END MEMORY\nlearned tail line\n")
+        before = self.snap("before.json")
+        p.write_text("learned head\nCORE-05:BEGIN MEMORY\ngenerated index\nCORE-05:END MEMORY\n")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
 
 if __name__ == "__main__": unittest.main(verbosity=2)

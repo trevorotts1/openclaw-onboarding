@@ -52,7 +52,7 @@ any fire, 0 otherwise).
 from __future__ import annotations
 import argparse, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
-TOOL, VERSION = "ready-check", 1
+TOOL, VERSION = "ready-check", 2
 TEN = "creative-media customer-success finance-legal leadership-planning marketing-growth operations-delivery personal-assistance quality-reliability sales-partnerships technology-automation".split()
 ELEVEN = TEN + ["general"]
 SHARED = {"AGENTS.md", "TOOLS.md", "USER.md", "ROSTER.md"}
@@ -290,11 +290,28 @@ def live_append_records(root, trees):
         if lm: live[str(t)] = lm
         if am: app[str(t)] = am
     return live, app
+CORE05_BEGIN = "CORE-05:BEGIN MEMORY"
+CORE05_END = "CORE-05:END MEMORY"
 def gen_index(p):
     if Path(p).name != "MEMORY.md": return False
     try: t = Path(p).read_text(errors="ignore")
     except OSError: return False
-    return "CORE-05:BEGIN MEMORY" in t and "CORE-05:END MEMORY" in t
+    return CORE05_BEGIN in t and CORE05_END in t
+def _core05_parts(p):
+    # (generated_block_bytes, outside_bytes) for a CORE-05 MEMORY.md, else None.
+    try: data = Path(p).read_bytes()
+    except OSError: return None
+    if Path(p).name != "MEMORY.md": return None
+    txt = data.decode("utf-8", "ignore")
+    b, e = txt.find(CORE05_BEGIN), txt.find(CORE05_END)
+    if b < 0 or e < 0 or e < b: return None
+    e2 = e + len(CORE05_END)
+    bidx = len(txt[:b].encode("utf-8", "ignore")); eidx = len(txt[:e2].encode("utf-8", "ignore"))
+    return data[bidx:eidx], data[:bidx] + data[eidx:]
+def _gen_outside_sha(p):
+    parts = _core05_parts(p)
+    if parts is None: return None
+    return hashlib.sha256(parts[1]).hexdigest() if parts[1] else ""
 def trees_of(root):
     return [p for p in (root / "workspace" / "departments", root / "departments") if p.is_dir()]
 RETIRED_RECEIPT = Path("workspace") / ".agents-retired-folders.receipt.json"
@@ -322,6 +339,8 @@ def archived_digests(root):
         try: d = sha_file(p)
         except OSError: return
         counts[d] = counts.get(d, 0) + 1
+        _s = _gen_outside_sha(p)
+        if _s: counts[_s] = counts.get(_s, 0) + 1
     for r, files in walk(base):
         for n in files:
             p = Path(r) / n
@@ -356,6 +375,10 @@ def digests(root, trees):
         try: d = sha_file(p)
         except OSError: return
         counts[d] = counts.get(d, 0) + 1
+        # D12: bytes outside the CORE-05 generated block count too, so a
+        # truncated learned tail fails even when the block itself is intact.
+        _s = _gen_outside_sha(p)
+        if _s: counts[_s] = counts.get(_s, 0) + 1
     for t in trees:
         for r, files in walk(t, skip_dot=False):
             for n in files:
@@ -953,9 +976,93 @@ def client_identity_verify(before, root, fails, warns):
         fails.append("1 data-safe: %d client content tail(s) gone outside machine blocks (%s)"
                      % (len(lost), ", ".join(sorted(lost)[:5])))
 
+def _gen_outside_of(root, trees):
+    out = {}
+    def _scan(base, keyfn):
+        if not Path(base).is_dir(): return
+        for r, files in walk(base, skip_dot=(keyfn is not None)):
+            for n in files:
+                if n != "MEMORY.md": continue
+                pp = Path(r) / n
+                s = _gen_outside_sha(pp)
+                if s is None: continue
+                try: k = keyfn(pp)
+                except ValueError: continue
+                if k: out[k] = s
+    for tt in trees:
+        _scan(tt, lambda pp, tt=tt: str(pp.relative_to(tt)))
+    _scan(root / "agents", lambda pp: str(pp.relative_to(root / "agents")))
+    _scan(root / "workspace" / "memory", lambda pp: str(pp.relative_to(root / "workspace" / "memory")))
+    return out
+def _gen_outside_now(root, trees):
+    return _gen_outside_of(root, trees)
+def _binding_projection(row):
+    # Mirror consolidation-proof.py:3103 (agentId, sha of rest); chat ids never leave the box.
+    if not isinstance(row, dict):
+        return "", sha_text(json.dumps(row, sort_keys=True, default=str))
+    rest = {k: v for k, v in row.items() if k != "agentId"}
+    return str(row.get("agentId") or ""), sha_text(json.dumps(rest, ensure_ascii=False, sort_keys=True, default=str))
+def _cron_owners_map(root):
+    # Mirror consolidation-proof cron_job_owners (config jobs, else gateway list).
+    try: cfg = load(root / "openclaw.json")
+    except (OSError, ValueError): return None
+    cron_raw = cfg.get("cron") if isinstance(cfg, dict) else None
+    jobs = cron_raw.get("jobs") if isinstance(cron_raw, dict) else cron_raw
+    if not isinstance(jobs, list):
+        jobs = cfg.get("jobs") if isinstance(cfg, dict) and isinstance(cfg.get("jobs"), list) else []
+    if jobs:
+        return {str(j.get("name") or j.get("id")): str(j.get("agentId") or j.get("effectiveAgentId") or "") for j in jobs if isinstance(j, dict)}
+    exe = shutil.which("openclaw")
+    if not exe: return None
+    owners, offset, pages = {}, 0, 0
+    while True:
+        cmd = [exe, "cron", "list", "--json", "--all"]
+        if offset: cmd += ["--offset", str(offset)]
+        try: pr = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired): return None
+        if pr.returncode != 0: return None
+        try: data = json.loads(pr.stdout)
+        except ValueError: return None
+        if not isinstance(data, dict): return None
+        for job in data.get("jobs") or ():
+            if isinstance(job, dict): owners[str(job.get("name") or job.get("id"))] = str(job.get("agentId") or job.get("effectiveAgentId") or "")
+        pages += 1
+        if not data.get("hasMore") or data.get("nextOffset") is None: break
+        if pages >= 50: return None
+        offset = int(data["nextOffset"])
+    return owners
+def _jobs_bindings_snapshot(root):
+    try: cfg = load(root / "openclaw.json")
+    except (OSError, ValueError): cfg = {}
+    rows = cfg.get("bindings") if isinstance(cfg, dict) else None
+    bindings = [{"agentId": _binding_projection(r)[0], "rest": _binding_projection(r)[1]} for r in rows] if isinstance(rows, list) else None
+    return _cron_owners_map(root), bindings
+def shared_digests(root):
+    # D08: per-file client-byte digest map for SHARED files (Z09 interface:
+    # optional env map READY_CHECK_SHARED_DIGESTS=json {"AGENTS.md": sha, ...};
+    # absent map = snapshot observes current bytes, verify then compares).
+    out = {}
+    for t in (root / "workspace" / "departments", root / "departments"):
+        if not t.is_dir(): continue
+        for r, files in walk(t, skip_dot=False):
+            for n in files:
+                if n not in SHARED: continue
+                pp = Path(r) / n
+                try: rel = str(pp.relative_to(t))
+                except ValueError: continue
+                if ".bak-unify" in rel: continue
+                try: out[rel + "|" + n] = sha_file(pp)
+                except OSError: pass
+    return out
+def _env_shared_digests():
+    try: d = json.loads(os.environ.get("READY_CHECK_SHARED_DIGESTS") or "{}")
+    except ValueError: return {}
+    return d if isinstance(d, dict) else {}
 def snapshot(root, roll_id):
+    roll_id = roll_id or os.environ.get("BFR_ROLL_ID") or os.environ.get("READY_CHECK_ROLL_ID") or ""
     live, w1 = live_of(root); table = table_of(root); customs, w2 = customs_of(root, table)
     kept, w3 = kept_of(root); trees = trees_of(root); warns = [w for w in (w1, w2, w3) if w]
+    _receipt_readable = w3 is None
     live_state, append_only = live_append_records(root, trees)
     db = cc_db(root); ids, dbp, smap = [], None, {}
     if db:
@@ -964,19 +1071,60 @@ def snapshot(root, roll_id):
         except sqlite3.Error as e: warns.append("CC sops unread (%s)" % type(e).__name__)
         if smap.get("error"): warns.append("CC sops identity unread (%s)" % smap["error"])
     else: warns.append("no Command Center database found")
+    _jb = _jobs_bindings_snapshot(root)
     return {"tool": TOOL, "version": VERSION, "mode": "snapshot", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "roll_id": roll_id or "", "root": str(root), "digests": digests(root, trees), "sop_row_ids": ids, "cc_db_path": dbp,
             "sop_company_map": smap, "client_files": client_files(root, trees),
             "live_agents": sorted(live), "custom_departments": sorted(customs), "custom_folders": custom_folders(trees),
             "kept_by_name": sorted(k for k, r in kept.items() if r in KEPT_REASONS), "receipt_kept": kept,
+            "receipt_readable": _receipt_readable,
             "trees": [str(t) for t in trees], "archived_digests": archived_digests(root),
             "live_state": live_state, "append_only": append_only,
+            # Z07/B1: the identity a consumer joins on, and the pins this
+            # snapshot was taken under. Recorded here so verify's result can
+            # name the client and attempt without re-deriving them.
+            "client": os.environ.get("READY_CHECK_CLIENT") or "",
+            "pins": _pins_of(),
+            # Z07/B3: recorded pre-migration reasons for OPTIONAL absences.
+            # An absent service without an entry here is mandatory missing
+            # evidence, never silently optional.
+            "optional_absent": _optional_absent_of(),
+            "gen_outside": _gen_outside_of(root, trees),
+            "shared_digests": _env_shared_digests() or shared_digests(root),
+            "shared_digests_external": bool(_env_shared_digests()),
+            "job_owners": _jb[0], "bindings": _jb[1],
             "hash_set": hash_set(root, trees), "warnings": warns}
+def _pins_of():
+    """The pin identity this snapshot is bound to, from the caller's env."""
+    out = {}
+    for k, e in (("onboarding_sha", "READY_CHECK_ONBOARDING_SHA"), ("roll_id", "READY_CHECK_ROLL_ID")):
+        v = os.environ.get(e)
+        if v: out[k] = v
+    return out
+def _optional_absent_of():
+    """Parsed READY_CHECK_OPTIONAL_ABSENT: key=reason pairs, comma-separated,
+    e.g. 'cc_health=CC health probe retired pre-migration 2026-12-01'."""
+    out = {}
+    for row in (os.environ.get("READY_CHECK_OPTIONAL_ABSENT") or "").split(","):
+        if "=" in row:
+            k, v = row.split("=", 1)
+            if k.strip() and v.strip(): out[k.strip()] = v.strip()
+    return out
 def http_ok(url):
     try:
         with urllib.request.urlopen(url, timeout=10) as r: return r.status
     except urllib.error.HTTPError as e: return e.code
     except (urllib.error.URLError, OSError, ValueError): return 0
+def _optional_reason(before, key):
+    """Z07/B3: the recorded pre-migration reason for an OPTIONAL absence, or
+    None. Absence is optional only when the snapshot carries an explicit
+    reason under "optional_absent" (recorder: whoever retired the service);
+    an unrecorded absence is missing mandatory proof, never optional."""
+    rec = before.get("optional_absent") if isinstance(before, dict) else None
+    if not isinstance(rec, dict): return None
+    why = str(rec.get(key) or "").strip()
+    if not why or why.lower() in ("none", "-", "?"): return None
+    return why
 def verify(a):
     fails, warns = [], []
     try: before = load(a.before)
@@ -1051,6 +1199,9 @@ def verify(a):
         print("OLD-SNAPSHOT-APPEND-UNVERIFIABLE: %d append-only digests in old snapshot without prefix record (not counted as loss; re-snapshot to verify)" % unverifiable)
     if archived_only:
         print("SAFE-ARCHIVED: %d SOP/memory digests preserved in agents-retired/ only (not head-visible)" % archived_only)
+        # D09: archive-only memory needs a retirement receipt, else it is loss.
+        if not r2_retired_of(root):
+            fails.append("1 data-safe: %d SOP/memory digests archive-only without retirement receipt (r2_retired_of empty)" % archived_only)
     # Z01 B2/B4: an archive-only digest is preserved ONLY when its obligation
     # is resolved. Everything else is owed, never SAFE; the count and the
     # folder names are reported so the item can never pass silently.
@@ -1073,15 +1224,24 @@ def verify(a):
             if _r.get("old_file_sha256") and _r.get("new_file_sha256"): _drop(str(_r["old_file_sha256"]))
     if short: fails.append("1 data-safe: %d SOP/memory digests missing (%s)" % (sum(short.values()), ", ".join(sorted(short)[:5])))
     else: print("SAFE-VISIBLE: %d SOP/memory digests head-visible" % (sum((before.get("digests") or {}).values()) - archived_only - live_excluded - safe_append - unverifiable))
+    # Z07/B2: an ACTIVE Command Center database is mandatory evidence. The
+    # old code made a vanished recorded DB a WARN - the box read READY with
+    # its SOP rows unverifiable. A database that was recorded and is gone now
+    # fails unless a pre-migration reason is recorded (Z07/B3 optional
+    # absence). No recorded path at all is also a failure, not silence.
+    _cc_reason = _optional_reason(before, "cc_db")
     if before.get("cc_db_path"):
         cand = Path(str(before["cc_db_path"]))
         if cand.is_file():
             try:
                 miss = sorted(set(before.get("sop_row_ids") or []) - set(sop_ids(cand)))
                 if miss: fails.append("1 data-safe: %d CC SOP row ids missing in recorded DB (%s)" % (len(miss), ", ".join(miss[:5])))
-            except sqlite3.Error as e: warns.append("unread: CC sops unread now (%s)" % type(e).__name__)
-        else: warns.append("unread: recorded CC database missing now (%s)" % before["cc_db_path"])
-    elif before.get("sop_row_ids"): warns.append("unread: snapshot SOP ids but no recorded CC db path")
+            except sqlite3.Error as e: fails.append("1 data-safe: active CC database unread now (%s)" % type(e).__name__)
+        elif _cc_reason: print("OPTIONAL-ABSENT cc_db: %s" % _cc_reason)
+        else: fails.append("1 data-safe: recorded CC database missing now (%s)" % before["cc_db_path"])
+    elif before.get("sop_row_ids"): fails.append("1 data-safe: snapshot SOP ids but no recorded CC db path")
+    elif _cc_reason: print("OPTIONAL-ABSENT cc_db: %s" % _cc_reason)
+    else: fails.append("1 data-safe: no active Command Center database (no CC db path recorded and none found)")
     sop_identity_verify(before, root, fails, warns, rollout=bool(getattr(a, "rollout", False)))
     path_identity_verify(before, root, fails, warns)
     client_identity_verify(before, root, fails, warns)
@@ -1090,28 +1250,40 @@ def verify(a):
         if name not in now_cust: fails.append("1 data-safe: custom department folder gone: %s" % name)
         elif now_cust[name] < cnt: fails.append("1 data-safe: custom %s files %d -> %d" % (name, cnt, now_cust[name]))
     # 2 box healthy
-    if a.updater_rc is None: warns.append("updater rc not supplied")
+    # Z07/B2: missing expected evidence (no updater rc, no CC health url) is
+    # NOT a warning any more - absence of proof cannot read READY. The one
+    # valid optional exception is a service whose absence carries a recorded
+    # pre-migration reason (Z07/B3); everything else fails.
+    if a.updater_rc is None:
+        if _optional_reason(before, "updater"): print("OPTIONAL-ABSENT updater: %s" % _optional_reason(before, "updater"))
+        else: fails.append("2 box-healthy: updater rc not supplied (no success proof; pass --updater-rc)")
     elif a.updater_rc != 0: fails.append("2 box-healthy: updater rc=%s" % a.updater_rc)
     gw = a.health_url or os.environ.get("READY_CHECK_GATEWAY_URL")
     if gw:
-        st = http_ok(gw.rstrip("/") + "/healthz")
+        _gw = gw.rstrip("/")
+        st = http_ok(_gw if _gw.endswith("/healthz") else _gw + "/healthz")
         if st != 200: fails.append("2 box-healthy: gateway health %s" % (st or "unreachable"))
+    else: fails.append("2 box-healthy: gateway health URL not supplied (services unproven)")
     exe = shutil.which("openclaw")
     if exe:
         try:
             pr = subprocess.run([exe, "channels", "status", "--json"], capture_output=True, text=True, timeout=30)
-            if pr.returncode != 0: warns.append("unread: channels status rc=%s" % pr.returncode)
+            if pr.returncode != 0: fails.append("2 box-healthy: channels status rc=%s" % pr.returncode)
             else:
                 bad = [n for n, r in (json.loads(pr.stdout).get("channels") or {}).items() if isinstance(r, dict) and r.get("configured") and not r.get("connected")]
                 if bad: fails.append("2 box-healthy: channels not connected: %s" % ", ".join(sorted(bad)[:5]))
-        except (OSError, ValueError) as e: warns.append("unread: channels unread (%s)" % type(e).__name__)
-    else: warns.append("unread: openclaw CLI not on PATH (channels unchecked)")
+        except (OSError, ValueError) as e: fails.append("2 box-healthy: channels unread (%s)" % type(e).__name__)
+    else: fails.append("2 box-healthy: openclaw CLI not on PATH (channels unproven)")
     cc_url = a.cc_health_url or os.environ.get("READY_CHECK_CC_HEALTH_URL")
     if cc_url:
         st = http_ok(cc_url)
         if st != 200: fails.append("2 box-healthy: Command Center health %s" % (st or "unreachable"))
-    else: warns.append("CC health url not supplied (unchecked)")
-    if a.downtime_seconds is not None and a.downtime_seconds > 300: fails.append("2 box-healthy: gateway down %ss (>300)" % a.downtime_seconds)
+    elif _optional_reason(before, "cc_health"): print("OPTIONAL-ABSENT cc_health: %s" % _optional_reason(before, "cc_health"))
+    else: fails.append("2 box-healthy: CC health url not supplied (Command Center unproven)")
+    if a.downtime_seconds is None:
+        if _optional_reason(before, "downtime"): print("OPTIONAL-ABSENT downtime: %s" % _optional_reason(before, "downtime"))
+        else: fails.append("2 box-healthy: downtime seconds not supplied (downtime unproven)")
+    elif a.downtime_seconds > 300: fails.append("2 box-healthy: gateway down %ss (>300)" % a.downtime_seconds)
     # 3 counts
     specs, heads, spec_names = shipped(table); customs = set(before.get("custom_departments") or [])
     dept_now = set()
@@ -1127,19 +1299,41 @@ def verify(a):
         if miss: fails.append("3 counts: departments missing: %s" % ", ".join(miss[:6]))
     else: warns.append("unread: no departments tree resolved")
     live_low = {k.lower(): k for k in live}
+    kept_evidenced = True
     kept = {k.lower() for k in before.get("kept_by_name") or []}
     if not kept:
         rk, rw = kept_of(root)
         kept = {k.lower() for k, r in rk.items() if r in KEPT_REASONS}
         if rw: warns.append("unread: %s" % rw)
     if not kept and before.get("receipt_kept") is not None:
-        kept = {str(k).lower() for k, r in (before.get("receipt_kept") or {}).items() if r in KEPT_REASONS}
+        kept = {str(k).lower() for k, r in (before.get("receipt_kept") or {}).items() if k and r in KEPT_REASONS}
+    if before.get("receipt_readable") is False and not kept:
+        fails.append("3 counts: retained identities unproven (converter receipt unreadable at snapshot; receipt_kept empty)")
     if not kept and before.get("receipt_kept") is None:
-        # No receipt in snapshot and none readable now: converter constant fallback.
-        kept = {k.lower() for k in KEPT_FALLBACK}
+        # No receipt in snapshot and none readable now: converter constant
+        # fallback. Z07/B2: constants are not evidence, so they exempt an agent
+        # from the gone/specialty tests but never prove a retained one survived.
+        kept = {k.lower() for k in KEPT_FALLBACK}; kept_evidenced = False
     dept_heads = {str(((table or {}).get("departments") or {}).get(d, {}).get("agent") or ("dept-%s" % d)).lower() for d in ELEVEN}
     miss_heads = sorted(h for h in dept_heads if h not in live_low)
     if miss_heads and table is not None: fails.append("3 counts: department heads missing: %s" % ", ".join(miss_heads[:6]))
+    # Z07/B2: the expected CEO is mandatory evidence. The old gate only walked
+    # dept heads, so a box with no `main` agent read READY (false green #1).
+    # Identity is the converter's own constant, core_roster.py:63 CEO_ID="main".
+    if "main" not in live_low:
+        fails.append("3 counts: expected CEO agent missing (main)")
+    # Z07/B2: every retained-by-name identity must still be live. The old gate
+    # used `kept` only to EXEMPT an agent from the gone/specialty tests, so a
+    # deleted retained Presentations head read READY (false green #2).
+    # Z07/B3: a retained identity that is gone is optional only with a
+    # recorded pre-migration reason; otherwise it is missing evidence.
+    _kept_gone = sorted(k for k in kept if k not in live_low and not _optional_reason(before, "kept:%s" % k))
+    if table is not None and _kept_gone and kept_evidenced:
+        fails.append("3 counts: retained identities missing: %s" % ", ".join(_kept_gone[:6]))
+    elif table is not None and _kept_gone:
+        # Fallback constants only: cannot prove the retained set either way.
+        fails.append("3 counts: retained identities unproven (no converter receipt; constant fallback cannot prove %s live)"
+                     % ", ".join(_kept_gone[:6]))
     bad = [o for l, o in live_low.items() if l in specs and l not in heads and l not in kept and l != "dept-general-task"]
     if table is not None and bad: fails.append("3 counts: shipped specialty agents still live: %s" % ", ".join(sorted(bad)[:6]))
     retired = r2_retired_of(root)
@@ -1152,10 +1346,48 @@ def verify(a):
         if l not in live_low: gone.append(str(aid))
     if accepted: print("R2-RETIRED accepted: %d" % accepted)
     if gone: fails.append("3 counts: non-shipped agents gone: %s" % ", ".join(sorted(gone)[:6]))
+    # D05 jobs/bindings + D08 shared digests + D12 gen-outside (Z07 correction)
+    _now_jobs, _now_bind = _jobs_bindings_snapshot(root)
+    _prev_jobs = before.get("job_owners")
+    if isinstance(_prev_jobs, dict) and _prev_jobs:
+        if _now_jobs is None:
+            fails.append("3 counts: job owners unread now (cron list failed)")
+        else:
+            _vanished = sorted(set(_prev_jobs) - set(_now_jobs))
+            if _vanished: fails.append("3 counts: %d job(s) gone: %s" % (len(_vanished), ", ".join(_vanished[:5])))
+            _ownerchg = sorted(k for k in _prev_jobs if k in _now_jobs and str(_prev_jobs[k] or "") != str(_now_jobs.get(k) or ""))[:5]
+            if _ownerchg: fails.append("3 counts: job owner(s) changed: %s" % ", ".join(_ownerchg))
+    _prev_bind = before.get("bindings")
+    if isinstance(_prev_bind, list) and _prev_bind:
+        if not isinstance(_now_bind, list):
+            fails.append("3 counts: bindings unread now")
+        else:
+            _proj = lambda rows: sorted((str(r.get("agentId") or "").lower(), str(r.get("rest") or "")) for r in rows if isinstance(r, dict))
+            if _proj(_prev_bind) != _proj(_now_bind):
+                fails.append("3 counts: bindings changed or lost (%d -> %d)" % (len(_prev_bind), len(_now_bind)))
+    _prev_sh = before.get("shared_digests")
+    # D08/Z09 interface: fail on mismatch only when an external recorded map
+    # (READY_CHECK_SHARED_DIGESTS at snapshot time) defines client bytes.
+    # Without it, unify restamps stay not-loss (existing contract) and the
+    # observed map is recorded for Z09 to consume.
+    if isinstance(_prev_sh, dict) and _prev_sh and before.get("shared_digests_external"):
+        _now_sh = shared_digests(root)
+        _shbad = sorted(k for k, v in _prev_sh.items() if _now_sh.get(k) != v)[:5]
+        if _shbad: fails.append("1 data-safe: overwritten shared-core client bytes: %s" % ", ".join(_shbad))
+    _prev_go = before.get("gen_outside")
+    if isinstance(_prev_go, dict) and _prev_go:
+        _now_go = _gen_outside_now(root, trees)
+        _gobad = sorted(k for k, v in _prev_go.items() if _now_go.get(k) != v)[:5]
+        if _gobad: fails.append("1 data-safe: CORE-05 outside-block memory changed: %s" % ", ".join(_gobad))
     # 4 idempotent
-    if a.pass1 and a.pass2:
+    # Z07/B4: BOTH pass files are required on the final-call path. The old code
+    # made a missing pass1/pass2 a WARN, so an unchecked second pass read READY
+    # (false green #4). Both must also be snapshots OF THIS ROLL and must agree.
+    _p1, _p2 = a.pass1 or os.environ.get("READY_CHECK_PASS1"), a.pass2 or os.environ.get("READY_CHECK_PASS2")
+    if _p1 and _p2:
         try:
-            h1, h2 = (load(a.pass1).get("hash_set") or {}), (load(a.pass2).get("hash_set") or {})
+            _d1, _d2 = load(_p1), load(_p2)
+            h1, h2 = (_d1.get("hash_set") or {}), (_d2.get("hash_set") or {})
             # Live tick-state churn between passes is expected; strip those
             # paths before comparing, or every live box fails idempotent.
             for _h in (h1, h2):
@@ -1163,10 +1395,23 @@ def verify(a):
                     _m = _h["departments"][_t]
                     for _rel in list(_m or {}):
                         if is_live_state(_rel): del _m[_rel]
+            # Z07/B4: a pass from another roll (or another box) is not this
+            # roll's second pass. Wrong attempt cannot produce READY.
+            _br = str(before.get("roll_id") or a.roll_id or os.environ.get("READY_CHECK_ROLL_ID") or "")
+            _wrong = [n for n, d in (("pass1", _d1), ("pass2", _d2))
+                      if not isinstance(d, dict) or d.get("tool") != TOOL
+                      or (_br and str(d.get("roll_id") or "") != _br)]
+            if not _br and any(isinstance(d, dict) and d.get("roll_id") for d in (_d1, _d2)):
+                _ids = {str(d.get("roll_id") or "") for d in (_d1, _d2) if isinstance(d, dict)}
+                if len(_ids - {""}) > 1 or _ids - {""}:
+                    fails.append("4 idempotent: pass files name roll %s but snapshot names none (wrong schema or attempt)" % ",".join(sorted(_ids - {""}))[:60])
+            if _wrong: fails.append("4 idempotent: %s not a %s snapshot of this roll %s (wrong schema or attempt)"
+                                    % ("/".join(_wrong), TOOL, _br or "?"))
             diffs = [k for k in ("agents", "departments", "personas") if h1.get(k) != h2.get(k)]
             if diffs: fails.append("4 idempotent: pass1/pass2 differ: %s" % ", ".join(diffs))
-        except (OSError, ValueError) as e: warns.append("unread: pass snapshots unread (%s)" % type(e).__name__)
-    else: warns.append("4 idempotent: pass1/pass2 not supplied (skipped)")
+            if not h1 or not h2: fails.append("4 idempotent: pass snapshot carries no hash_set (blank output)")
+        except (OSError, ValueError) as e: fails.append("4 idempotent: pass snapshots unread (%s)" % type(e).__name__)
+    else: fails.append("4 idempotent: pass1/pass2 not supplied (second pass unproven)")
     # 5 reasoning guard (G1/G3): never READY with stripped reasoning.
     # Self-contained check (no import of ensure-reasoning): every entry in
     # openclaw.json models.providers + every per-agent catalog must carry
@@ -1235,8 +1480,45 @@ def verify(a):
         print(provider_health_line(_f))
     for f in fails: print("FAIL %s" % f)
     for w in warns: print("WARN %s" % w)
+    # Z07/B1: ONE versioned result every consumer (chart, receipt, ledger)
+    # reads instead of re-deriving the verdict from the line. Same JSON
+    # convention as the snapshot: tool, version, mode, then client, attempt,
+    # pins, scope, evidence references, checks, reasons, verdict, pending work.
+    _opt_acc = {}
+    for _k, _v in (before.get("optional_absent") or {}).items() if isinstance(before.get("optional_absent"), dict) else []:
+        if str(_v or "").strip() and str(_v).strip().lower() not in ("none", "-", "?"): _opt_acc[str(_k)] = str(_v)
+    result = {
+        "tool": TOOL, "version": VERSION, "mode": "verify",
+        "optional_absent": _opt_acc,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "client": str(before.get("client") or os.environ.get("READY_CHECK_CLIENT") or ""),
+        "attempt": str(before.get("roll_id") or a.roll_id or ""),
+        "pins": before.get("pins") if isinstance(before.get("pins"), dict) else {},
+        "scope": {"root": str(root), "trees": [str(t) for t in trees],
+                  "cc_db_path": before.get("cc_db_path") or "",
+                  "pass1": str(_p1 or ""), "pass2": str(_p2 or "")},
+        "evidence": {"snapshot": str(a.before),
+                     "snapshot_sha256": _safe_sha(a.before),
+                     "pass1_sha256": _safe_sha(_p1), "pass2_sha256": _safe_sha(_p2),
+                     "live_state_excluded": live_excluded, "safe_append": safe_append,
+                     "archived_only": archived_only, "unverifiable": unverifiable},
+        "checks": [{"id": i + 1, "reason": f} for i, f in enumerate(fails)],
+        "reasons": list(fails),
+        "verdict": "NOT READY" if fails else "READY",
+        "pending_work": [] if not fails else list(fails),
+        "warnings": list(warns),
+    }
+    if os.environ.get("READY_CHECK_RESULT_OUT"):
+        try: Path(os.environ["READY_CHECK_RESULT_OUT"]).write_text(json.dumps(result, indent=1, sort_keys=True), encoding="utf-8")
+        except OSError as e: print("WARN unread: could not write result json (%s)" % type(e).__name__)
+    if getattr(a, "json", False): print(json.dumps(result, indent=1, sort_keys=True))
     if fails: print("READY-CHECK: NOT READY (%d failures)" % len(fails)); return 1
     print("READY-CHECK: READY"); return 0
+def _safe_sha(p):
+    """The file digest for the result's evidence block; '' when unread."""
+    if not p: return ""
+    try: return sha_file(p)
+    except (OSError, TypeError, ValueError): return ""
 # ---------------------------------------------------------- provider health ---
 # ponytail: line-shape detector over gateway.log model-fetch responses only;
 # upgrade = structured provider-health probe when gateway exposes one.
@@ -1381,6 +1663,8 @@ def main(argv=None):
     v.add_argument("--updater-rc", type=int, default=None); v.add_argument("--downtime-seconds", type=float, default=None)
     v.add_argument("--health-url"); v.add_argument("--cc-health-url"); v.add_argument("--pass1"); v.add_argument("--pass2")
     v.add_argument("--rollout", action="store_true", help="also require the future retrieval and edit proof (Z09 B4)")
+    v.add_argument("--roll-id", default="", help="attempt/roll id both pass files must carry")
+    v.add_argument("--json", action="store_true", help="also print the versioned verify result as JSON")
     ph = sub.add_parser("provider-health"); ph.add_argument("--root"); ph.add_argument("--alert", action="store_true", help="also dispatch deduped Rescue Rangers alert")
     a = p.parse_args(argv)
     if a.mode == "provider-health":
