@@ -608,6 +608,31 @@ DEPT_DOMAIN_TAGS = {
 # returns {} so every lookup falls back to [] — never a crash, never a write.
 _DEPT_HOME_INDEX = None
 
+# Z16 (2026-12-13): the same bytes also ship EMBEDDED under a presentation
+# package, where "one folder up from scripts/" is <resources>/ — a directory
+# that package has never carried the map in. The selector then lost every
+# department lookup (index 0 entries) while the canonical copy answered 103,
+# so the department and the dashboard picked different coaching pools from the
+# same selector. The map ships beside the selector in every embed, so the walk
+# is: the historical parent, then each ancestor up to three (the package keeps
+# it at resources/department-groups.json). First hit wins, so the canonical
+# install resolves exactly as before; a missing map still returns {}.
+_DEPT_GROUPS_DIRS_UP = (2, 1, 3)
+
+
+def _dept_groups_path() -> Path:
+    """The nearest department-groups.json above this file (see _DEPT_GROUPS_DIRS_UP).
+
+    Returns the historical parent path when none exists, so the caller's
+    is_file() test stays the single "is there a map" answer.
+    """
+    here = Path(__file__).resolve()
+    for up in _DEPT_GROUPS_DIRS_UP:
+        candidate = here.parents[up - 1] / "department-groups.json"
+        if candidate.is_file():
+            return candidate
+    return here.parent.parent / "department-groups.json"
+
 
 def _dept_home_index() -> dict:
     """identity -> home department id, from department-groups.json.
@@ -622,7 +647,7 @@ def _dept_home_index() -> dict:
         return _DEPT_HOME_INDEX
     index: dict = {}
     try:
-        groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
+        groups_path = _dept_groups_path()
         data = json.loads(groups_path.read_text(encoding="utf-8"))
         for dept_id, group in (data.get("departments") or {}).items():
             if not isinstance(group, dict):
@@ -643,13 +668,17 @@ def _dept_physical_home() -> dict:
     department (General Task: owned by `general`, folder under `operations-delivery`).
 
     Read from department_groups.PHYSICAL_HOME when that loader is importable beside this
-    file, so there is ONE definition; an absent loader returns {} (the answer is then
-    exactly the specialties' own union, which is what a partial install can know)."""
+    file (the loader value wins when present). The packaged embed has no loader beside
+    it, so it carries an inline fallback of the same one-entry value
+    {'general-task': 'operations-delivery'} — PHYSICAL_HOME appears twice in the file
+    (definition site + inline fallback) and the text says so."""
     try:
         import department_groups  # type: ignore  # local module, same folder
         return dict(getattr(department_groups, "PHYSICAL_HOME", {}) or {})
     except Exception:
-        return {}
+        # ponytail: package embed has no department_groups.py; inline fallback keeps
+        # union parity. Upgrade: ship loader beside embed selector in vendoring pass.
+        return {"general-task": "operations-delivery"}
 
 def _dept_union_from_groups(department: str) -> list:
     """WS13 (Dec 8): the ordered UNION of everything a department SERVES, generated from
@@ -668,7 +697,7 @@ def _dept_union_from_groups(department: str) -> list:
     if not department:
         return []
     try:
-        groups_path = Path(__file__).resolve().parent.parent / "department-groups.json"
+        groups_path = _dept_groups_path()
         data = json.loads(groups_path.read_text(encoding="utf-8"))
         groups = data.get("departments") or {}
     except Exception:
