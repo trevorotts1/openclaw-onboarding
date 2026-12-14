@@ -454,7 +454,7 @@ def _config_write(box, mutate):
     return run()
 
 
-def _ceo_tools_only(before, after):
+def _ceo_tools_only(before, after, successors=None):
     """True when the only root-``tools`` change is ``_ensure_ceo``'s extension.
 
     ``_ensure_ceo`` (WS1-b / addendum status A27) writes ROOT ``tools``:
@@ -464,6 +464,10 @@ def _ceo_tools_only(before, after):
     change or vanish), in exactly the shape the installed build writes
     (``visibility`` = ``all``; ``agentToAgent`` = ``{enabled: true,
     allow: ["*"]}``), and every other key of ``tools`` must be deep-equal.
+
+    Z11 B2: an existing ``agentToAgent`` may also differ by retiring one
+    listed id to its approved successor — same keys, same ``enabled``, and
+    ``allow`` equal once retired ids map forward. Nothing else moves.
     """
     b = before.get("tools") if isinstance(before.get("tools"), dict) else {}
     a = after.get("tools") if isinstance(after.get("tools"), dict) else {}
@@ -492,10 +496,12 @@ def _ceo_tools_only(before, after):
                 return False
         elif a_sess.get("visibility") != "all":
             return False
-    if b.get("agentToAgent") is not None and b.get("agentToAgent") != a.get("agentToAgent"):
-        return False
-    if b.get("agentToAgent") is None and a.get("agentToAgent") is not None:
-        if a.get("agentToAgent") != {"enabled": True, "allow": ["*"]}:
+    b_a2a, a_a2a = b.get("agentToAgent"), a.get("agentToAgent")
+    if b_a2a is not None and b_a2a != a_a2a:
+        if not successors or not _retargeted_equal(b_a2a, a_a2a, successors):
+            return False
+    if b_a2a is None and a_a2a is not None:
+        if a_a2a != {"enabled": True, "allow": ["*"]}:
             return False
     return True
 
@@ -599,7 +605,7 @@ def _memory_only_ids(before, after):
             out.add(aid)
     return out
 
-def _prove_settings(before, after, allowed_ids):
+def _prove_settings(before, after, allowed_ids, successors=None):
     """Item 9's after-write proof, for the whole settings file.
 
     Every top-level key survives; every section other than ``agents``,
@@ -608,6 +614,8 @@ def _prove_settings(before, after, allowed_ids):
     gateway owns that section and materializes its defaults mid-run) is
     deep-equal; inside ``agents`` only the named ids differ; inside
     ``bindings`` only ``agentId`` values differ. Returns (ok, why).
+    ``successors`` (Z11) allows a retired id in an allow list to read back
+    as its approved successor and nothing else.
     """
     for key in before:
         if key not in after:
@@ -616,7 +624,7 @@ def _prove_settings(before, after, allowed_ids):
         if key in ("agents", "bindings"):
             continue
         if key == "tools":
-            if not _ceo_tools_only(before, after):
+            if not _ceo_tools_only(before, after, successors):
                 return False, "settings section changed: tools"
             continue
         if key == "channels":
@@ -636,15 +644,29 @@ def _prove_settings(before, after, allowed_ids):
         b_entries = b_agents.get("entries") if isinstance(b_agents.get("entries"), dict) else {}
         a_entries = a_agents.get("entries") if isinstance(a_agents.get("entries"), dict) else {}
         for agent_id in set(b_entries) | set(a_entries):
-            if b_entries.get(agent_id) != a_entries.get(agent_id) and agent_id not in allowed_ids:
-                return False, "settings changed an agent outside the plan: %s" % agent_id
+            if b_entries.get(agent_id) == a_entries.get(agent_id):
+                continue
+            if agent_id in allowed_ids:
+                continue
+            # Z11 B2: a head outside the plan may differ only by a retired id
+            # in subagents.allowAgents reading back as its approved successor.
+            if successors and _retargeted_equal(
+                    b_entries.get(agent_id), a_entries.get(agent_id), successors):
+                continue
+            return False, "settings changed an agent outside the plan: %s" % agent_id
         b_list = b_agents.get("list") if isinstance(b_agents.get("list"), list) else []
         a_list = a_agents.get("list") if isinstance(a_agents.get("list"), list) else []
         b_by = {r.get("id"): r for r in b_list if isinstance(r, dict)}
         a_by = {r.get("id"): r for r in a_list if isinstance(r, dict)}
         for agent_id in set(b_by) | set(a_by):
-            if b_by.get(agent_id) != a_by.get(agent_id) and agent_id not in allowed_ids:
-                return False, "settings changed an agent outside the plan: %s" % agent_id
+            if b_by.get(agent_id) == a_by.get(agent_id):
+                continue
+            if agent_id in allowed_ids:
+                continue
+            if successors and _retargeted_equal(
+                    b_by.get(agent_id), a_by.get(agent_id), successors):
+                continue
+            return False, "settings changed an agent outside the plan: %s" % agent_id
     if before.get("bindings") != after.get("bindings"):
         b_rows = before.get("bindings") if isinstance(before.get("bindings"), list) else []
         a_rows = after.get("bindings") if isinstance(after.get("bindings"), list) else []
@@ -843,6 +865,34 @@ def _live_ids(cfg):
     rows = [str(k) for k in (_entries(cfg) or {})]
     rows += [str(row.get("id")) for row in (cfg.get("agents", {}).get("list") or [])
              if isinstance(row, dict) and row.get("id")]
+    return rows
+
+
+def _live_rows(cfg):
+    """(id, live entry-dict) pairs for BOTH roster shapes.
+
+    Z11-D2: ``agents.list[]`` is still supported (read below, _entry,
+    _put_entry, _live_ids all handle it); helpers reading only
+    ``agents.entries`` returned {} on a list-shaped box. Read via
+    core_roster.read_live_roster when present (same union lookup), else the
+    local _entries/_entry fallback. Entries are the live cfg dicts, so a
+    caller mutating one mutates cfg exactly as the entries-dict path did.
+    ponytail: entries win on a case-insensitive duplicate id, mirroring
+    read_live_roster.
+    """
+    seen, rows = set(), []
+    for aid, entry in roster.read_live_roster(cfg) if roster is not None else (
+            (str(k), v) for k, v in (_entries(cfg) or {}).items()):
+        key = str(aid).lower()
+        if key not in seen:
+            seen.add(key)
+            rows.append((str(aid), entry))
+    if roster is None:
+        for row in (cfg.get("agents", {}).get("list") or []):
+            if isinstance(row, dict) and row.get("id") \
+                    and str(row["id"]).lower() not in seen:
+                seen.add(str(row["id"]).lower())
+                rows.append((str(row["id"]), row))
     return rows
 
 
@@ -1045,22 +1095,208 @@ def _ensure_ceo(cfg, state=None):
     installed write-site emits: ``{enabled: true, allow: ["*"]}``
     (``build-workforce.py``, ``apply-fleet-standards.sh``,
     ``apply-routing-fix.sh``; the live box reads back the same two keys).
+
+    B1/B4: missing is the only thing filled. An explicitly empty list, an
+    explicit ``enabled: false``, a wrong-typed block and every key this
+    migration does not own (``subagents.model``, a client's tool or account
+    restrictions) are left exactly as they stand — the old wholesale replace
+    of ``entry["subagents"]`` dropped a client-chosen subagent model on every
+    rerun. Never widen a scope, never turn communication on against a choice.
     """
     entry = _entry(cfg, CEO_ID)
     if not isinstance(entry, dict):
         return False
-    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else None
+    tools = cfg.get("tools")
     if tools is None:
         tools = cfg["tools"] = {}
-    sessions = tools.get("sessions") if isinstance(tools.get("sessions"), dict) else None
-    if sessions is None:
-        sessions = tools["sessions"] = {}
-    sessions.setdefault("visibility", "all")
-    tools.setdefault("agentToAgent", {"enabled": True, "allow": ["*"]})
+    if isinstance(tools, dict):
+        sessions = tools.get("sessions")
+        if sessions is None:
+            sessions = tools["sessions"] = {}
+        if isinstance(sessions, dict):
+            sessions.setdefault("visibility", "all")
+        tools.setdefault("agentToAgent", {"enabled": True, "allow": ["*"]})
     subagents = entry.get("subagents")
-    if not isinstance(subagents, dict) or "allowAgents" not in subagents:
+    if subagents is None:
         entry["subagents"] = {"allowAgents": ["*"]}
+    elif isinstance(subagents, dict) and "allowAgents" not in subagents:
+        # Merge in the one key the migration owns; model and every other
+        # subagent setting survive (B4: unrelated subagent settings).
+        subagents["allowAgents"] = ["*"]
     return True
+
+
+def _retarget_successors(receipt):
+    """id -> the approved successor the receipt recorded for a folded agent."""
+    out = {}
+    for row in (receipt or {}).get("retired") or []:
+        if not isinstance(row, dict):
+            continue
+        old = str(row.get("id") or "")
+        new = str(row.get("head") or "")
+        if old and new and old != new:
+            out[old] = new
+    return out
+
+
+def _retarget_list(values, successors):
+    """(list, changed): retired ids to their successor, order kept, deduped."""
+    out, changed, seen = [], False, set()
+    for value in values:
+        text = str(value)
+        if text in successors:
+            text, changed = successors[text], True
+        if text in seen:
+            changed = True
+            continue
+        seen.add(text)
+        out.append(text)
+    return out, changed
+
+
+def _retarget_delegation(cfg, successors, record=False):
+    """Rewrite folded ids to their approved successor. Never widens a scope (B2).
+
+    Only the two lists the migration owns: root ``tools.agentToAgent.allow``
+    and each entry's ``subagents.allowAgents``. ``*``, a missing key and an
+    explicitly empty list are left exactly as the client set them; no wildcard
+    is ever introduced and ``enabled`` is never flipped.
+    """
+    changes = []
+    if not successors:
+        return changes
+    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+    a2a = tools.get("agentToAgent") if isinstance(tools.get("agentToAgent"), dict) else None
+    if isinstance(a2a, dict) and isinstance(a2a.get("allow"), list):
+        new, changed = _retarget_list(a2a["allow"], successors)
+        if changed:
+            rec = {"agent": CEO_ID, "path": "tools.agentToAgent.allow"}
+            if record:
+                rec["before"] = list(a2a["allow"])
+                rec["after"] = new
+            a2a["allow"] = new
+            changes.append(rec)
+    for aid, entry in _live_rows(cfg):
+        sub = entry.get("subagents") if isinstance(entry, dict) else None
+        if not isinstance(sub, dict) or not isinstance(sub.get("allowAgents"), list):
+            continue
+        new, changed = _retarget_list(sub["allowAgents"], successors)
+        if changed:
+            rec = {"agent": str(aid), "path": "subagents.allowAgents"}
+            if record:
+                rec["before"] = list(sub["allowAgents"])
+                rec["after"] = new
+            sub["allowAgents"] = new
+            changes.append(rec)
+    return changes
+
+
+def _restore_delegation_refs(cfg, row):
+    """Undo one fold's retarget exactly (--rollback restores, never widens)."""
+    for rec in (row or {}).get("delegation_retargeted") or []:
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("path") == "tools.agentToAgent.allow":
+            tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+            a2a = tools.get("agentToAgent") if isinstance(tools.get("agentToAgent"), dict) else None
+            if isinstance(a2a, dict) and a2a.get("allow") == rec.get("after"):
+                a2a["allow"] = list(rec.get("before") or [])
+            continue
+        entry = _entry(cfg, str(rec.get("agent") or ""))
+        sub = entry.get("subagents") if isinstance(entry, dict) else None
+        if isinstance(sub, dict) and sub.get("allowAgents") == rec.get("after"):
+            sub["allowAgents"] = list(rec.get("before") or [])
+    return True
+
+
+def _retargeted_equal(before, after, successors):
+    """Deep-equal once retired ids in an allow list become their successor."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        if set(before) != set(after):
+            return False
+        return all(_retargeted_equal(before[k], after[k], successors) for k in before)
+    if isinstance(before, list) and isinstance(after, list):
+        retargeted = [str(x) for x in before]
+        retargeted, _ = _retarget_list(retargeted, successors)
+        return retargeted == after
+    return before == after
+
+
+def _delegation_capture(cfg):
+    """What the delegation migration must never lose, per CEO and head (B1/B4).
+
+    ``"missing"``, an explicitly empty list and a listed value stay
+    distinguishable; model, tool restrictions and account restrictions are
+    recorded so a rerun can be proved to have kept them.
+    """
+    rows = {}
+    for aid, entry in _live_rows(cfg):
+        if not isinstance(entry, dict):
+            continue
+        real = str(aid)
+        if real.lower() != CEO_ID.lower() and not real.startswith("dept-"):
+            continue
+        sub = entry.get("subagents") if isinstance(entry.get("subagents"), dict) else {}
+        tools = entry.get("tools") if isinstance(entry.get("tools"), dict) else {}
+        rows[real] = {
+            "model": entry.get("model"),
+            "subagent_keys": sorted(k for k in sub if k != "allowAgents"),
+            "allowAgents": sub.get("allowAgents", "missing"),
+            "tools_allow": tools.get("allow") if isinstance(tools.get("allow"), list) else "missing",
+            "tools_deny": tools.get("deny") if isinstance(tools.get("deny"), list) else "missing",
+            "account_restricted": bool(entry.get("channels") or entry.get("accounts")),
+        }
+    return rows
+
+
+def _reachability_report(cfg, successors=None):
+    """Target-specific conflicts: CEO to each head, each head to its workers.
+
+    Report only — a blocked or dead target keeps its original setting, and the
+    receipt is where the conflict stays visible (B2/B3/B4).
+    """
+    successors = successors or {}
+    entries = dict(_live_rows(cfg))
+    live = {str(k).lower() for k in entries}
+    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+    a2a = tools.get("agentToAgent") if isinstance(tools.get("agentToAgent"), dict) else None
+    enabled = bool(a2a and a2a.get("enabled") is True)
+    allow = a2a.get("allow") if isinstance(a2a, dict) else None
+    allow_ids = [str(x) for x in allow] if isinstance(allow, list) else None
+    heads_only = [str(k) for k in entries
+                  if str(k).lower() != CEO_ID.lower()
+                  and (str(k).startswith("dept-") or str(k) in KEPT_THREE)]
+    conflicts = []
+    for other in sorted(heads_only):
+        if not enabled:
+            conflicts.append({"from": CEO_ID, "to": other, "state": "disabled",
+                              "reason": "tools.agentToAgent.enabled is not true"})
+        elif allow_ids is not None and "*" not in allow_ids and other not in allow_ids:
+            conflicts.append({"from": CEO_ID, "to": other, "state": "restricted",
+                              "reason": "not in tools.agentToAgent.allow"})
+    heads = {}
+    for aid, entry in entries.items():
+        real = str(aid)
+        if not isinstance(entry, dict):
+            continue
+        sub = entry.get("subagents") if isinstance(entry.get("subagents"), dict) else {}
+        mine = sub.get("allowAgents", "missing")
+        heads[real] = mine
+        if not isinstance(mine, list):
+            continue
+        for target in (str(x) for x in mine):
+            if target == "*" or target.lower() in live:
+                continue
+            conflicts.append({"from": real, "to": target, "state": "dead-target",
+                              "successor": successors.get(target),
+                              "reason": "listed worker is not a live agent"})
+    return {
+        "ceo": {"agentToAgent": "missing" if a2a is None else (
+                    "enabled" if enabled else "disabled"),
+                "allow": "missing" if allow_ids is None else allow_ids},
+        "heads": heads,
+        "conflicts": conflicts,
+    }
 
 
 # ─── proofs ────────────────────────────────────────────────────────────────
@@ -4720,14 +4956,18 @@ def do_add(box):
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
     receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    receipt["delegation_before"] = receipt.get("delegation_before") or _delegation_capture(load_config_strict(box.config))
     _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
     if ceo_seen and ceo_seen[0]:
         receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
+    s11 = _retarget_successors(receipt)
+    receipt["delegation_reachability"] = _reachability_report(load_config_strict(box.config), s11)
+    flush_receipt(box, receipt)
     before_copy = box.receipt.with_suffix(".config.before.json")
     if before_copy.is_file():
         allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
-                                           load_config_strict(box.config), allowed)
+                                           load_config_strict(box.config), allowed, s11)
         if not ok_settings:
             _write_bytes_if_changed(box.config, before_copy.read_bytes())
             _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
@@ -4920,6 +5160,23 @@ def _fold_one(box, receipt, agent_id, head_id):
     cfg = box.cfg()
     entry = _entry(cfg, agent_id)
     if not isinstance(entry, dict):
+        # Z11-D1R resume sweep: a prior run deleted this agent but died (or
+        # its archive refused) before the delegation retarget was recorded.
+        # The entry is gone, so the fold below can never run; finish the
+        # delegation part here from the receipt row instead of stranding
+        # live allow lists naming a dead id forever. Idempotent: rows that
+        # already recorded the retarget (or never had one to record) no-op.
+        row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
+        head = str((row or {}).get("head") or head_id or "")
+        if row is not None and head and row.get("done") is not True \
+                and not row.get("delegation_retargeted"):
+            moved_ref = []
+            _config_write(box, lambda c: bool(moved_ref.extend(
+                _retarget_delegation(c, {agent_id: head}, record=True))) or True)
+            if moved_ref:
+                row["delegation_retargeted"] = moved_ref
+            row["done"] = True
+            flush_receipt(box, receipt)
         return "ok", "already gone"
     row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
     if row is None:
@@ -4950,6 +5207,9 @@ def _fold_one(box, receipt, agent_id, head_id):
     if not ok:
         row["done"] = False
         return "retire-pending", detail
+    # Z11-D1: NO delegation write here. The retarget lands only after the
+    # delete and _bindings_prove succeed (below, beside row["done"]=True), so
+    # a deferral at any return before that keeps naming this still-live agent.
     # BOX-HOTFIX H3 (Monique 38 lost): never delete an agent whose jobs are
     # not provably moved. _move_jobs proved the move; re-list now and refuse
     # the delete if any job still names this agent (a cascade delete would
@@ -4977,6 +5237,21 @@ def _fold_one(box, receipt, agent_id, head_id):
         # failed — the agent's entry comes back, its bindings come back.
         _restore_fold(box, row, agent_id, moved_b, moved_j)
         return "failed", "%s %s (restored)" % (agent_id, detail)
+    # Z11-D1R: the agent is deleted and proved gone. Retarget NOW, before the
+    # F1/G4/R1 steps below: those steps can refuse (archive precondition,
+    # stamp write) after the delete, and a Refused return must not strand
+    # live allow lists naming a dead id with no resume or rollback path.
+    # The write is recorded on this row, so --rollback restores the exact
+    # before lists whether or not the archive later lands; a rerun that
+    # finds the entry gone still completes the remaining fold steps via
+    # the already-gone sweep, and the catch-up archives the folder.
+    moved_ref = []
+    _config_write(box, lambda c: bool(moved_ref.extend(
+        _retarget_delegation(c, {agent_id: head_id}, record=True))) or True)
+    if moved_ref:
+        row["delegation_retargeted"] = moved_ref
+    row["done"] = True
+    flush_receipt(box, receipt)
     # F1 (rerun2 item 1): a successful delete leaves a 'retiring' journal row.
     # The gateway refuses to start while that row exists for a configured id;
     # the config entry is already gone, so finish the retirement by clearing
@@ -4990,7 +5265,12 @@ def _fold_one(box, receipt, agent_id, head_id):
     try:
         _arc = _archive_agent_folder(box, agent_id, head_id=head_id, receipt=receipt)
     except Refused as exc:
-        row["done"] = False
+        # Z11-D1R: the fold is done (delete proved, delegation retargeted +
+        # recorded above); only the folder move refused. Keep done=True so
+        # --rollback can restore, and leave the shaped folder for the
+        # _pending_retired_folders catch-up on the next apply. Never flip
+        # done back: a done=False row whose entry is gone is unreachable by
+        # resume ("already gone") and by _restore_fold, stranding the ids.
         row["archive_refused"] = str(exc)
         flush_receipt(box, receipt)
         return "failed", "%s archive refused: %s" % (agent_id, exc)
@@ -5005,8 +5285,6 @@ def _fold_one(box, receipt, agent_id, head_id):
             row["archived_carried"] = _arc["carried"]
         print("%s archived retired folder %s -> %s (%d carried)"
               % (P, _arc["from"], _arc["to"], len(_arc.get("carried") or ())))
-    row["done"] = True
-    flush_receipt(box, receipt)
     return "ok", ""
 
 
@@ -5021,6 +5299,7 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         for record in moved_b:
             if record["index"] < len(bindings):
                 bindings[record["index"]]["agentId"] = agent_id
+        _restore_delegation_refs(cfg, row)
         return True
 
     try:
@@ -5243,6 +5522,9 @@ def do_convert(box):
     before_verdict = receipt.get("verdict_before") or verdict(state)
     receipt["verdict_before"] = before_verdict
     _before_copy(box, receipt)
+    # Z11 B1: capture delegation settings before anything is folded, so the
+    # record is the client's own values, not a half-converted state.
+    receipt["delegation_before"] = _delegation_capture(box.cfg())
     # A killed run removes an agent AFTER flushing its receipt row, so a row
     # whose entry is gone from the roster but still says done: false was folded.
     # Prove it here, or --rollback skips it (item 14) and the client's agent
@@ -5484,15 +5766,19 @@ def do_convert(box):
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
     receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    receipt["delegation_before"] = receipt.get("delegation_before") or _delegation_capture(load_config_strict(box.config))
     _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
     if ceo_seen and ceo_seen[0]:
         receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
+    s11 = _retarget_successors(receipt)
+    receipt["delegation_reachability"] = _reachability_report(load_config_strict(box.config), s11)
+    flush_receipt(box, receipt)
     proof_before = load_config_strict(box.receipt.with_suffix(".config.before.json")) \
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
         touched = {r.get("id") for r in receipt.get("added") or []} | \
             {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
-        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched)
+        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11)
         if not ok_settings:
             _write_bytes_if_changed(
                 box.config,
@@ -5656,6 +5942,7 @@ def do_retire(box, only=None):
             print("%s refused: %s is not on the fold list" % (P, only))
             return _emit(box, "refused", reason="not on the fold list: %s" % only)
     receipt["kept"] = kept
+    receipt["delegation_before"] = receipt.get("delegation_before") or _delegation_capture(cfg)
     flush_receipt(box, receipt)
     done = {row.get("id") for row in receipt["retired"] if row.get("done")}
     retired = 0
@@ -5668,6 +5955,14 @@ def do_retire(box, only=None):
             receipt["retired"].append(row)
         entry = _entry(box.cfg(), agent_id)
         if not isinstance(entry, dict):
+            # Z11-D1R: gone but not done (archive refused / killed between
+            # delete and retarget): route through _fold_one so its
+            # already-gone sweep completes the delegation retarget.
+            head_id = str(row.get("head") or _head_for(
+                agent_id[5:] if agent_id.startswith("dept-") else agent_id) or "")
+            if head_id:
+                row["head"] = head_id
+                _fold_one(box, receipt, agent_id, head_id)
             continue
         row["entry"] = json.loads(json.dumps(entry))
         row["old_model"] = entry.get("model")
@@ -5690,6 +5985,10 @@ def do_retire(box, only=None):
             print("%s failed: %s" % (P, why))
             return _emit(box, "failed", reason=why)
         retired += 1
+    # Z11 B3: the effective reachability, and every target-specific conflict,
+    # stays visible with the setting each one kept.
+    receipt["delegation_reachability"] = _reachability_report(
+        box.cfg(), _retarget_successors(receipt))
     if receipt.get("pending"):
         receipt["completed"] = False
         flush_receipt(box, receipt)
@@ -5722,6 +6021,23 @@ def do_retire(box, only=None):
 def do_rollback(box, remove_heads=False, only=None):
     receipt = box.rc()
     restored = removed = 0
+    # Z11-D1: a retarget recorded on a row that never finished (pre-D1 boxes:
+    # the write preceded a deferral) must still put the original ids back.
+    # The agent is live on those rows (never deleted), so restoring the pair
+    # of lists is the whole undo; entry/bindings/jobs stay untouched.
+    _pending_ids = [
+        (str(r.get("id") or ""), r) for r in (receipt.get("retired") or [])
+        if isinstance(r, dict) and not r.get("done")
+        and r.get("delegation_retargeted")]
+    if _pending_ids and (
+            not only or any(aid == only for aid, _ in _pending_ids)):
+        def _put_pending(cfg, _rows=_pending_ids, _only=only):
+            for aid, r in _rows:
+                if _only and aid != _only:
+                    continue
+                _restore_delegation_refs(cfg, r)
+            return True
+        _config_write(box, _put_pending)
     for row in reversed(receipt.get("retired") or []):
         if not row.get("done"):
             continue
@@ -5732,12 +6048,13 @@ def do_rollback(box, remove_heads=False, only=None):
         moved = row.get("bindings_moved") or []
 
         def put(cfg, agent_id=agent_id, entry=entry, jobs=row.get("jobs") or [],
-                moved=moved):
+                moved=moved, row=row):
             _put_entry_exact(cfg, agent_id, entry)
             bindings = cfg.get("bindings") or []
             for m in moved:
                 if isinstance(m, dict) and "index" in m and m["index"] < len(bindings):
                     bindings[m["index"]]["agentId"] = agent_id
+            _restore_delegation_refs(cfg, row)
             known = {_job_key(job) for job in _jobs(cfg)}
             for job in jobs:
                 if _job_key(job) and _job_key(job) not in known and not _desk_job(
