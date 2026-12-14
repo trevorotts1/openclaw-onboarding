@@ -94,9 +94,14 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out); self.assertIn("NOT READY", out); self.assertIn("FAIL 1 data-safe", out)
 
     def test_shared_restamp_is_not_loss(self):
+        # Scoped contract (Z09-R01): each restamped file needs its own
+        # same-directory .bak-unify sibling holding that file's old bytes;
+        # one sibling elsewhere preserves only its own file.
         before = self.snap("before.json")
-        for p in self.root.glob("workspace/departments/*/AGENTS.md"): p.write_text("restamped\n")
-        (self.root / "workspace/departments/creative-media/AGENTS.md.bak-unify-1").write_text("old\n")
+        for p in self.root.glob("workspace/departments/*/AGENTS.md"):
+            old = p.read_bytes()
+            p.write_text("restamped\n")
+            p.with_name(p.name + ".bak-unify-1").write_bytes(old)
         rc, out = self.verify(before)
         self.assertEqual(rc, 0, out)
 
