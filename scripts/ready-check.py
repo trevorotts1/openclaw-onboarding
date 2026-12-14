@@ -744,6 +744,13 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
         return
     db = cc_db(root) or (Path(str(before["cc_db_path"])) if before.get("cc_db_path") else None)
     if db is None or not Path(db).is_file():
+        # D-049: a recorded pre-migration cc_db optional-absence already made
+        # the vanished DB optional above; identity is unprovable either way,
+        # so this gate must not re-fail the same absence. Without the reason
+        # the fail stands (Z07 fail-closed untouched).
+        if _optional_reason(before, "cc_db"):
+            print("SOP-IDENTITY: skipped (recorded CC database absent by optional reason)")
+            return
         fails.append("1 data-safe: SOP identity unprovable, recorded CC database gone (%s)" % (before.get("cc_db_path") or "no path"))
         return
     now = sop_company_map(db, [Path(p) for p in before.get("trees") or []])
@@ -1679,7 +1686,11 @@ def verify(a):
         _dep = None; warns.append("unread: CC deployment unread (%s)" % type(e).__name__)
     if _dep is not None:
         print("DEPLOYMENT: %s%s" % (_dep["status"], (" — " + _dep["reason"]) if _dep.get("reason") else ""))
-        if _dep["status"] in ("service-missing", "stale-db", "wrong-company", "ambiguous"):
+        # D-049: service-missing caused by the same recorded cc_db optional
+        # absence must not re-fail here; stale/wrong-company/ambiguous and
+        # service-missing without the reason stay fail-closed.
+        _dep_cc_optional = (_dep["status"] == "service-missing" and bool(_optional_reason(before, "cc_db")))
+        if _dep["status"] in ("service-missing", "stale-db", "wrong-company", "ambiguous") and not _dep_cc_optional:
             fails.append("2 box-healthy: CC deployment %s (%s)" % (_dep["status"], _dep.get("reason") or "no reason"))
     for f in fails: print("FAIL %s" % f)
     for w in warns: print("WARN %s" % w)
