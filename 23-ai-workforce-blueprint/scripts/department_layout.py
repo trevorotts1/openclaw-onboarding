@@ -161,13 +161,10 @@ def iter_specialties(departments_dir):
     ids = set(department_ids())
     rows = {}   # (department, specialty) -> real path; new layout wins
     seen = set()  # (department, specialty, real) emitted once
-    # Z30/B3: a specialty yields ONE row per real folder. General's
-    # general-task link and its physical folder under operations-delivery are
-    # the same head's files, so the link is not a second department (or a
-    # second requirement). The row keeps the PHYSICAL home, which is what
-    # every caller of this lister opens; owner_of still answers the table's
-    # owner (general) for the work.
-    real_owner = {}  # resolved real path -> the department already yielded for it
+    # Z30/B3: a specialty yields ONE row. General's general-task link and its
+    # physical folder both remap to operations-delivery, so they land on one
+    # key; the surviving real path is the canonical home (see rank below),
+    # not whichever link walk order offered first.
 
     def offer(department, specialty, target):
         # F-01: a client's own folder is yielded under its real name, never as a
@@ -179,16 +176,17 @@ def iter_specialties(departments_dir):
         # the real folder land on ONE key whichever is walked first.
         department = department_groups.PHYSICAL_HOME.get(specialty, department)
         real = target.resolve()
-        known_owner = real_owner.get(real)
-        if known_owner is not None and known_owner != department:
-            return  # Z30/B3: same real folder, already yielded once
-        real_owner.setdefault(real, department)
         key = (department, specialty)
         if (department, specialty, real) in seen:
             return
         seen.add((department, specialty, real))
+        canonical = (root / department / specialty).resolve()
+
+        def rank(path):
+            return (1 if path == canonical else 0, _depth(root, path))
+
         previous = rows.get(key)
-        if previous is None or _depth(root, real) > _depth(root, previous):
+        if previous is None or rank(real) > rank(previous):
             rows[key] = real
 
     for entry in sorted(root.iterdir(), key=lambda p: p.name):

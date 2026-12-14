@@ -136,5 +136,27 @@ class CeoAgentToAgent(unittest.TestCase):
             self.assertEqual(before["agents"]["ownership"], cfg["agents"]["ownership"])
 
 
+class CeoRenameSuffix(unittest.TestCase):
+    """Z30 D2: _rename_ceo keeps an owner suffix on a personalised default."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_module()
+
+    def test_personalised_ceo_survives_empty_state_names(self):
+        cfg = {"agents": {"entries": {"main": {"name": "CEO / Master Orchestrator - Ava"}}}}
+        ret = self.module._rename_ceo(cfg, {"company": {"agentNames": {}}})
+        self.assertEqual(ret, "")
+        self.assertEqual(cfg["agents"]["entries"]["main"]["name"],
+                         "CEO / Master Orchestrator - Ava")
+
+    def test_bare_ceo_refreshes_to_state_name(self):
+        cfg = {"agents": {"entries": {"main": {"name": "CEO / Master Orchestrator"}}}}
+        ret = self.module._rename_ceo(cfg, {"company": {"agentNames": {"ceo": "Ava"}}})
+        self.assertEqual(ret, "CEO / Master Orchestrator")
+        self.assertEqual(cfg["agents"]["entries"]["main"]["name"],
+                         "CEO / Master Orchestrator - Ava")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

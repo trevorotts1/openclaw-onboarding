@@ -450,8 +450,9 @@ def _effective_name(computed, live_name, agent_id):
     if not is_shipped_default_name(live_name, agent_id):
         return live_name
     given = owner_given_name(live_name, agent_id)
-    if given and computed and not computed.endswith(" - " + given):
-        return "%s - %s" % (computed, given)
+    if given and computed:
+        base = computed.split(" - ")[0]
+        return "%s - %s" % (base, given)
     return computed
 
 
