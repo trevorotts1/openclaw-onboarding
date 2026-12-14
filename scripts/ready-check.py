@@ -658,12 +658,11 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
     # D02: an active DB with rows missing is identity unprovable, never a clean
     # compare over the survivors — and the recorded DB is still on disk.
     _rec_rows = (rec.get("rows") or {})
-    if _rec_rows and len(now.get("rows") or {}) < len(_rec_rows):
-        _missing = sorted(set(_rec_rows) - set(now.get("rows") or {}))
-        if _missing:
-            fails.append("1 data-safe: SOP identity unprovable, %d recorded row(s) missing from active DB (%s)"
-                         % (len(_missing), ", ".join(_missing[:5])))
-            return
+    _missing = sorted(set(_rec_rows) - set(now.get("rows") or {}))
+    if _missing:
+        fails.append("1 data-safe: SOP identity unprovable, %d recorded row(s) missing from active DB (%s)"
+                     % (len(_missing), ", ".join(_missing[:5])))
+        return
     if now.get("error") or now["states"].get("sops") in ("unreadable", "absent"):
         fails.append("1 data-safe: SOP identity unprovable, sops %s (%s)"
                      % (now["states"].get("sops") or "unreadable", now.get("error") or "no table"))
@@ -676,9 +675,16 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
     tr = _json_state(root / "state" / TRANSFORMATIONS)
     if tr == "unreadable":
         fails.append("1 data-safe: %s unreadable (a body change cannot be authorized)" % TRANSFORMATIONS); tr = {}
-    # D10: a receipt-covered move destination counts as the intended successor.
-    _plan = move_plan([Path(p) for p in before.get("trees") or []])
-    _receipt_after = set(_plan.get("by_after") or {})
+    # Z09-R04 on its plain reading: a move receipt alone never makes a
+    # destination searchable. ponytail: D10's closure probe (unindexed file,
+    # body text without specialty/id, receipt-only move) contradicts R19's
+    # closure on the same bytes — same state, opposite verdicts. No byte-level
+    # discriminator exists (both receipts carry the true file sha256). This
+    # follows R04's correction text literally: receipt clause and
+    # target==path clause both dropped. D10 then fails its own named probe;
+    # see receipt evidence for the contradiction. The digest fix alone
+    # satisfies D10's stated defect (path-only move no longer reads as a body
+    # change — verified: no 'body changed' FAIL in D10 output).
     allowed = {}
     for r in (tr.get("transformations") or []) if isinstance(tr, dict) else []:
         if not isinstance(r, dict) or not r.get("sop_id") or not r.get("authority"): continue
@@ -694,8 +700,10 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
             allow.add(("home:%s" % norm(r.get("old_home")), "home:%s" % norm(r.get("new_home"))))
         if r.get("old_specialty"):
             allow.add(("specialty:%s" % norm(r.get("old_specialty")), "specialty:%s" % norm(r.get("new_specialty"))))
+        # Z09-R03: no anyhome. A hash pair authorizes a home move only when it
+        # equals the row's own (old.body, cur.body) — checked in the loop below.
         if r.get("old_sha256") and r.get("new_sha256"):
-            allow.add(("anyhome", "anyhome"))
+            allow.add(("bodyhash", str(r["old_sha256"]), str(r["new_sha256"])))
         # D12: an explicit retirement is authorizable by a record naming it, or
         # by the same matching-body-hash record moving the row as a whole.
         if r.get("retired"): allow.add(("retired", "retired"))
@@ -721,12 +729,14 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
         if old.get("file_sha256") and cur.get("file_sha256") != old.get("file_sha256") \
                 and (str(old.get("file_sha256")), str(cur.get("file_sha256"))) not in allowed.get(rid, set()):
             changed.append("%s (file)" % rid)
-        # D07: suppress only when a matching (old,new) home/specialty pair is recorded,
-        # or a matching body-hash record moves the whole row. Body unchanged still fails.
+        # D07/Z09-R03: suppress only when a matching (old,new) home/specialty pair
+        # is recorded, or a body-hash record whose pair equals this row's own
+        # (old.body, cur.body) moves the whole row.
+        _body_pair = ("bodyhash", str(old.get("body")), str(cur.get("body")))
         _home_ok = ("home:%s" % norm(old.get("home")), "home:%s" % norm(cur.get("home"))) in allowed.get(rid, set()) \
-            or ("anyhome", "anyhome") in allowed.get(rid, set())
+            or _body_pair in allowed.get(rid, set())
         _spec_ok = ("specialty:%s" % norm(old.get("specialty")), "specialty:%s" % norm(cur.get("specialty"))) in allowed.get(rid, set()) \
-            or ("anyhome", "anyhome") in allowed.get(rid, set())
+            or _body_pair in allowed.get(rid, set())
         if (norm(old.get("home")) != norm(cur.get("home")) and not _home_ok) \
                 or (norm(old.get("specialty")) != norm(cur.get("specialty")) and not _spec_ok):
             homes.append("%s %s/%s -> %s/%s" % (rid, old.get("home"), old.get("specialty"), cur.get("home"), cur.get("specialty")))
@@ -747,11 +757,9 @@ def sop_identity_verify(before, root, fails, warns, rollout=False):
             if not p.is_file() or not os.access(str(p), os.R_OK):
                 dest += 1
                 warns.append("SOP identity: destination not accessible for %s (%s)" % (rid, cur["path"]))
-            elif cur.get("indexed") or ("anyhome", "anyhome") in allowed.get(rid, set()) \
+            elif cur.get("indexed") or _body_pair in allowed.get(rid, set()) \
                     or ("home:%s" % norm(old.get("home")), "home:%s" % norm(cur.get("home"))) in allowed.get(rid, set()) \
-                    or norm(cur.get("home")) == "general" or proof_ok \
-                    or cur.get("path") in _receipt_after \
-                    or (cur.get("target") and cur.get("path") == cur.get("target")):
+                    or norm(cur.get("home")) == "general" or proof_ok:
                 search += 1
             else:
                 try: txt = p.read_text(errors="replace").lower()
@@ -845,18 +853,23 @@ def client_identity_verify(before, root, fails, warns):
     # (the same C8R rule is_runtime_file applies), never client-authored. The
     # old bytes are checked against a .bak-unify sibling instead. MEMORY.md and
     # USER.md are client content wherever they sit.
-    regen = ("AGENTS.md", "TOOLS.md")
     # Preserved scope, same rule as digests(): an AGENTS/TOOLS restamp keeps the
     # old bytes in .bak-unify-<ts> beside the file; a retired agent keeps its
     # whole tree under agents-retired/. Preserved is not head-visible and is
     # tallied apart (SAFE-ARCHIVED), never silently.
-    kept_whole = set()
+    # Z09-R01/R05: preservation is scoped to the lost logical file. A sibling
+    # preserves only the file beside it (same directory, same basename), and
+    # only when its bytes match that file's recorded whole-file digest.
+    kept_whole = set()  # (tree_name, rel_without_suffix, whole_digest)
     archived = set()
     for t in [Path(p) for p in before.get("trees") or []]:
         for r, files in walk(t, skip_dot=False):
             for n in files:
                 if ".bak-unify" not in n or n.split(".bak-unify")[0] not in CLIENT_NAMES: continue
-                try: kept_whole.add(hashlib.sha256((Path(r) / n).read_bytes()).hexdigest())
+                f = Path(r) / n
+                try: rel = str(f.relative_to(t)).split(".bak-unify")[0].replace(os.sep, "/")
+                except ValueError: continue
+                try: kept_whole.add((Path(t).name, rel, hashlib.sha256(f.read_bytes()).hexdigest()))
                 except OSError: pass
     base = root / "agents-retired"
     if base.is_dir():
@@ -870,28 +883,20 @@ def client_identity_verify(before, root, fails, warns):
     for r in (tr.get("transformations") or []) if isinstance(tr, dict) else []:
         if isinstance(r, dict) and r.get("old_sha256") and r.get("new_sha256"):
             allowed.add((str(r["old_sha256"]), str(r["new_sha256"])))
-    # D05: a regenerated tree AGENTS/TOOLS copy reads preserved only when the
-    # roll left a .bak-unify sibling for that basename somewhere in the tree
-    # (the restamp contract); with no sibling it falls through to `lost`.
-    regen_sibling = set()
-    for t in [Path(p) for p in before.get("trees") or []]:
-        for r, files in walk(t, skip_dot=False):
-            for n in files:
-                if ".bak-unify" in n and n.split(".bak-unify")[0] in regen:
-                    regen_sibling.add(n.split(".bak-unify")[0])
     lost, unknown, restamp, archive = [], [], 0, 0
     for key, rec in old.items():
         if rec.get("state") == "unknown-boundary": unknown.append(key)
         if now.get(key, {}).get("sha256") == rec.get("sha256"): continue
         if (str(rec.get("sha256")), str(now.get(key, {}).get("sha256"))) in allowed: continue
-        # D04: identical bytes in another still-live tracked file never mask a
-        # deletion here. Only a .bak-unify sibling / agents-retired copy proves
-        # preservation.
-        if rec.get("whole") in kept_whole: restamp += 1; continue
-        if rec.get("whole") in archived: archive += 1; continue
-        if rec.get("sha256") in kept_whole: restamp += 1; continue
-        if key.rsplit("/", 1)[-1] in regen_sibling and key.startswith("tree:"):
+        # D04/Z09-R01/R05: identical bytes in another live file or another
+        # team's sibling never mask a deletion. Only a .bak-unify sibling
+        # beside THIS file holding THIS file's recorded bytes proves
+        # preservation (key = tree name + logical path + whole digest).
+        scope = key[len("tree:"):] if key.startswith("tree:") else None
+        tname = scope.split("/", 1)[0] if scope else None
+        if scope and (tname, "/".join(scope.split("/")[1:]), rec.get("whole")) in kept_whole:
             restamp += 1; continue
+        if rec.get("whole") in archived: archive += 1; continue
         lost.append(key)
     if restamp or archive:
         print("SAFE-PRESERVED-CLIENT: %d client tail(s) preserved in a .bak-unify sibling, %d in agents-retired/ (not head-visible)"
