@@ -24,7 +24,6 @@ frontmatter `version:` field).
 - `scripts/core/intake_preflight/test_studio_multi_shot_s75_072.py`: `clear_redos` writes distinct bytes per shot and role (`png-<shot>-<role>`), matching the runner's own redo contract; identical start/end bytes are refused `END_STILL_SAME_AS_START`, which silently dropped the queued end redo and its note.
 - Tests: `test_cc_sync_completion_s75_033.py` gains the foreign-run refusal; `test_stage_commands_s75_010.py` allows `{SHOT}`. No production contract beyond the video logical key and the review run binding changed; no spend; no network.
 
-||||||| e2641e650
 ## v2.9.230 - 2026-12-09 - the proof harness agrees with N-03, and CI now runs it (ROW G20)
 
 - `scripts/proof_run/run_proof.py` stage 13 (`receipt-frame-motion`) required a motion score for **every** planned clip. N-03 (`shot_planner/motion_score.py`, `gate_clips`) deliberately exempts lip-sync takes from story-motion scoring, and the harness's own fixture is three lip-sync clips. On main the gate therefore returned `ok`/`CLIPS_MOTION_PASS` with an empty `scores` map, the stage could never pass, and stage 19 (`exit-semantics`) inherited the red: **the harness was RED on main, 17 PASS / 2 RED.** Nothing caught it because no CI job ran the harness. The decision now lives in one helper, `motion_receipt_verdict(evid)`: an all-lip-sync timeline is green (no score is owed), and a NON-lip-sync clip with no score is still red (the count of scores must equal the count of non-lip-sync planned clips), as is a rejected gate or an unknown reason word.
