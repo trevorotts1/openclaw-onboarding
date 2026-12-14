@@ -236,6 +236,7 @@ for i in range(65):
     os.makedirs(p,exist_ok=True)
     open(os.path.join(p,'openclaw-agent.sqlite'),'w').close()
 "
+printf '{"agents":{"entries":{}}}' > "$dbroot/openclaw.json"
 dbn="$(
   HOME="$WORK/caphome"; export HOME
   source "$WORK/gate.inc"

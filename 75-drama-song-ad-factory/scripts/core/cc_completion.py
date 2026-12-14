@@ -55,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import time
 
 #: The required approval kinds, in the board's own order (validation.ts 449-456).
@@ -242,9 +243,40 @@ def _storyboard_approval(run_dir):
                      _time_text(record.get("at"), "storyboard decided_at"))
 
 
+def _run_id(run_dir):
+    """The run's canonical id: the one ``control/state.sqlite3`` answers for
+    (factory.resolved_run_id), else the run directory's own name. A run whose
+    store names two ids refuses by name, never guesses."""
+    db = os.path.join(run_dir, "control", "state.sqlite3")
+    if os.path.exists(db):
+        try:
+            con = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+            try:
+                ids = sorted({str(row[0]) for row in con.execute(
+                    "SELECT DISTINCT run_id FROM stages")})
+            finally:
+                con.close()
+        except sqlite3.DatabaseError:
+            raise CompletionEvidenceMissing(
+                "run identity (control/state.sqlite3 unreadable)")
+        if len(ids) == 1:
+            return ids[0]
+        if ids:
+            raise CompletionEvidenceMissing(
+                "run identity (control/state.sqlite3 names %d runs)" % len(ids))
+    return os.path.basename(os.path.abspath(run_dir)) or run_dir
+
+
 def _review(run_dir):
-    """The independent review: a PASS final-qc (or delivery) record whose
-    reviewer identity differs from the recorded maker of that check."""
+    """The independent review: a schema-valid PASS final-qc (or delivery)
+    record whose reviewer identity differs from the recorded maker of that
+    check.
+
+    Z19 B4: the record must be one the run's own QC gate would accept
+    (``qc_gate.validate_record``): a typed check, a real reviewer identity,
+    the reviewer's session and the authority it acted under. A row that merely
+    says "PASS" -- a bare dict a producer wrote -- is not independent review.
+    """
     records = _need(_read_json(os.path.join(run_dir, "qc", "records.json")),
                     "final quality-control records (qc/records.json)")
     if not isinstance(records, list):
@@ -258,7 +290,19 @@ def _review(run_dir):
     if not passed:
         raise CompletionEvidenceMissing(
             "independent final quality-control PASS record (qc/records.json)")
+    import qc_gate  # noqa: PLC0415 - core/ is this module's own package
     record = passed[-1]
+    defect = qc_gate.validate_record(record)
+    if defect:
+        raise CompletionEvidenceMissing(
+            "schema-valid final quality-control PASS record (qc/records.json: %s)"
+            % (defect,))
+    run_id = _run_id(run_dir)
+    if str(record.get("run_id")) != run_id:
+        raise CompletionEvidenceMissing(
+            "independent final quality-control PASS record for this run "
+            "(qc/records.json WRONG_RUN: record run %r != run %r)"
+            % (record.get("run_id"), run_id))
     reviewer = record.get("reviewer") if isinstance(record.get("reviewer"), dict) else {}
     check_id = str(record.get("check_id") or "").strip()
     actor = _text(makers.get(check_id), "final quality-control maker (qc/makers.json)", 200)

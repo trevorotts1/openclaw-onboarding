@@ -47,6 +47,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import build_deck as bd  # noqa: E402
+import craft_judgement  # noqa: E402
 import run_signature_deck as rsd  # noqa: E402
 import canonical_render_guard as guard  # noqa: E402
 
@@ -65,6 +66,45 @@ def _run_dir(prefix: str, reports=None, n_slides=20) -> Path:
     for name, obj in (reports or {}).items():
         (qc_dir / name).write_text(json.dumps(obj))
     return rd
+
+
+def _approve_owner_message(run_dir: Path, msg_id: str, text: str) -> None:
+    """Write the owner message a skip record's `owner_msg_id` resolves to.
+
+    load_skip_approvals proves BOTH halves of an owner approval through
+    presentation_job.approvals: the id must exist (verify) AND the message TEXT
+    must name the gate (verify_with_gate_text, PD-305). This is the text half's
+    real production source — the channel bridge's inbound log — so a fixture
+    that writes here is exercising the live seam, not stubbing it out. Without
+    it the oracle is "ids-only" and production CORRECTLY refuses (an id proves
+    a message exists, never what the owner approved)."""
+    p = run_dir / "working" / "interview" / "inbound_messages.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"msg_id": msg_id, "chat_id": "fixture-owner-chat",
+                             "text": text,
+                             "received_at": "2026-08-06T14:29:00Z"}) + "\n")
+
+
+def _human_craft_verdicts(run_dir: Path) -> None:
+    """File the two HUMAN-ONLY craft verdicts (AF-OBI-4, AF-OBI) that FIX 18
+    requires before either human-verdict QC phase may attest.
+
+    craft_judgement.attestation_blocker refuses P1Q-COPY-QC and P-PROMPT-QC
+    until working/qc/human_craft_verdicts.json carries, for BOTH codes, a
+    pass/fail verdict by an independent (non-builder) reviewer whose run_id is
+    this run. That gate is CORRECT and must never be weakened — a QC fixture
+    that wants a clean attestation has to supply the human verdicts a real run
+    would carry. Reviewer identity is deliberately not a builder token."""
+    p = run_dir / "working" / "qc" / "human_craft_verdicts.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"verdicts": [
+        {"rule_code": code, "verdict": "pass", "run_id": run_dir.name,
+         "reviewer": "qc-specialist-craft-presentations",
+         "rationale": "independent human read of the deck against the rule",
+         "captured_at": "2026-08-06T14:00:00Z"}
+        for code in ("AF-OBI-4", "AF-OBI")
+    ]}), encoding="utf-8")
 
 
 def _real_report(gate: str, builder: str, reviewer: str, n=SLIDE_FLOOR,
@@ -88,9 +128,18 @@ def _placeholder_report() -> dict:
 
 def _write_skip_approval(run_dir: Path, phase_ids, approved_by="Trevor BlackCEO",
                          owner_msg_id="real-owner-msg-001"):
+    """Append owner-approved skip records for `phase_ids` to the run's approval
+    file (callers that write twice need both records present)."""
     ckpt = run_dir / "working" / "checkpoints"
     ckpt.mkdir(parents=True, exist_ok=True)
-    approvals = [{
+    path = ckpt / "phase_skip_approvals.json"
+    existing = []
+    if path.is_file():
+        try:
+            existing = json.loads(path.read_text()).get("approvals", [])
+        except Exception:  # noqa: BLE001 — a fixture starting from junk starts clean
+            existing = []
+    approvals = existing + [{
         "phase_id": pid,
         "owner_approved": True,
         "approved_by": approved_by,
@@ -108,20 +157,27 @@ def _write_skip_approval(run_dir: Path, phase_ids, approved_by="Trevor BlackCEO"
 def _check_qc_phase_skip_record_refused_in_load_skip_approvals():
     fails = []
     rd = _run_dir("fix2_skip_load_")
-    owner_msg_id = "real-owner-msg-001"
-    _write_skip_approval(rd, [QC_PHASES[1], NON_QC_PHASE],
-                         owner_msg_id=owner_msg_id)  # P-PROMPT-QC + P3-ARC
-    # FIXTURE FIX: this run dir has no cc_task_id / reachable Command Center, so
-    # the real owner-message oracle is legitimately UNDETERMINED — and production
-    # correctly fails closed on that (AF-FORGED-APPROVAL, "undetermined never
-    # opens the gate"). That refusal is CORRECT and must never be weakened. What
-    # THIS test is actually proving is a different, later gate: that once an
-    # owner_msg_id is authenticated, a QC-phase skip is STILL refused. So the
-    # fixture stubs the oracle to resolve the exact id it wrote — i.e. it makes
-    # the approval genuinely verifiable — isolating AF-QC-SKIP from the separate,
-    # correctly-fail-closed AF-FORGED-APPROVAL path.
-    with patch.object(rsd, "_resolve_owner_msg_ids",
-                      return_value=frozenset({owner_msg_id})):
+    # PD-305 item (2): one owner message approves ONE gate, so the QC record and
+    # the control record carry distinct ids.
+    qc_msg_id = "real-owner-msg-001"
+    ctl_msg_id = "real-owner-msg-002"
+    _write_skip_approval(rd, [QC_PHASES[1]], owner_msg_id=qc_msg_id)  # P-PROMPT-QC
+    _write_skip_approval(rd, [NON_QC_PHASE], owner_msg_id=ctl_msg_id)  # P3-ARC
+    # FIXTURE BOUNDARY (Z29): load_skip_approvals proves an owner record through
+    # presentation_job.approvals on TWO seams — the id oracle (_cc_board_oracle)
+    # and, since PD-305, the message TEXT (verify_with_gate_text). A run dir with
+    # no board and no inbound log is legitimately UNDETERMINED and production
+    # CORRECTLY fails closed (AF-FORGED-APPROVAL, "undetermined never opens the
+    # gate"); that refusal must never be weakened. What THIS test proves is the
+    # later gate: once the owner record is genuinely authentic, a QC-phase skip
+    # is STILL refused. So the fixture satisfies both real seams — the oracle
+    # resolves the exact ids it wrote, and each message TEXT names its gate from
+    # the channel bridge's own inbound log — isolating AF-QC-SKIP from the
+    # separate, correctly-fail-closed AF-FORGED-APPROVAL path.
+    _approve_owner_message(rd, qc_msg_id, f"approved skip {QC_PHASES[1]}")
+    _approve_owner_message(rd, ctl_msg_id, f"approved skip {NON_QC_PHASE}")
+    with patch.object(rsd._approvals, "_cc_board_oracle",
+                      return_value=frozenset({qc_msg_id, ctl_msg_id})):
         approvals = rsd.load_skip_approvals(rd)
     if QC_PHASES[1] in approvals:
         fails.append(f"AF-QC-SKIP: QC phase {QC_PHASES[1]!r} must NOT be in "
@@ -313,6 +369,14 @@ def _check_real_report_attests_for_all_four_qc_phases():
             rep["items"] = [{"item": f"i{i}", "pass": True, "evidence": "x"}
                             for i in range(14)]
         rd = _run_dir(f"fix2_real_{phase}_", {fname: rep})
+        # FIXTURE BOUNDARY (Z29): the two human-verdict phases (P1Q-COPY-QC,
+        # P-PROMPT-QC) are held by craft_judgement.attestation_blocker until the
+        # AF-OBI-4 / AF-OBI human verdicts are on file. That hold is a SEPARATE,
+        # correct gate — this test measures the AF-QC-PLACEHOLDER report floor,
+        # so the fixture supplies the human verdicts a real run carries rather
+        # than asking the floor to pass while the human gate is unsatisfied.
+        if phase in craft_judgement.HUMAN_VERDICT_PHASES:
+            _human_craft_verdicts(rd)
         try:
             rsd.attest_phase(rd, phase, "qc-specialist-presentations",
                              "qc_pass_measurer", "deadbeef")

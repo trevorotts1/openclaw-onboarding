@@ -226,6 +226,22 @@ class TestE1LiveDatabaseIsRead(unittest.TestCase):
             resolved = mod.resolve_cc_paths(self.root, self.cc, None, GOOGLE_JSON)
         self.assertEqual(resolved["cc_db_state"], "live", resolved)
 
+    def test_gone_state_dir_never_falls_back_to_legacy(self):
+        # Z22 D5: state names a gone checkout -> cc_dir="" db_state="absent", never legacy.
+        gone = Path(self._t) / "gone-cc"
+        (self.root / "skills" / ".command-center-state").write_text(
+            f"state=current\ndir={gone}\nhead=deadbeef\n")
+        legacy_home = Path(self._t) / "home"
+        legacy_cc = legacy_home / "projects" / "command-center"
+        legacy_cc.mkdir(parents=True, exist_ok=True)
+        _make_cc(legacy_cc / "mission-control.db", sops=5, embedded=5, migration="187")
+        with patch.dict(os.environ, {"HOME": str(legacy_home)}, clear=False):
+            os.environ.pop("DATABASE_PATH", None); os.environ.pop("DASHBOARD_DB_PATH", None)
+            resolved = mod.resolve_cc_paths(self.root, None, None, GOOGLE_JSON)
+        self.assertEqual(resolved["cc_dir"], "", resolved)
+        self.assertEqual(resolved["cc_db_state"], "absent", resolved)
+        self.assertNotIn(str(legacy_cc), resolved["cc_dir"])
+
     def test_probe_resolves_the_state_file_first(self):
         env = {k: v for k, v in os.environ.items()
                if k not in ("DASHBOARD_DB_PATH", "DATABASE_PATH")}

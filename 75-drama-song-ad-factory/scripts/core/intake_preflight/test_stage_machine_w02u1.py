@@ -379,11 +379,22 @@ def _studio_evidence_run(root, with_order=True):
 
     run = _make_full_run(Path(root) / "run-E")
     evidence = fixture_run(Path(root) / "evidence")
+    rid, problem = F.resolved_run_id(run)
+    assert problem is None and rid, problem
     for rel in ("character/approval.json", "delivery/delivery-receipt.json",
                 "qc/records.json", "qc/makers.json"):
         dst = run / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes((evidence / rel).read_bytes())
+        data = (evidence / rel).read_bytes()
+        if rel == "qc/records.json":
+            # cc_completion refuses a review record bound to another run
+            # (WRONG_RUN); the copied fixture row must carry this run's id.
+            rows = json.loads(data)
+            for row in rows:
+                if isinstance(row, dict):
+                    row["run_id"] = rid
+            data = json.dumps(rows).encode()
+        dst.write_bytes(data)
     state_path = run / "song-choices" / "state.json"
     state = json.loads(state_path.read_text())
     state.setdefault("provenance", {}).update(

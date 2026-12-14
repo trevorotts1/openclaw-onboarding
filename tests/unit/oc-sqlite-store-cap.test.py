@@ -78,7 +78,9 @@ def build_family(tmp, version, agents=84):
         json.dump({"name": "openclaw", "version": version}, fh)
     root = os.path.join(tmp, "oc-root")
     for i in range(agents):
-        os.makedirs(os.path.join(root, "agents", "a%03d" % i, "agent"))
+        _ad = os.path.join(root, "agents", "a%03d" % i, "agent")
+        os.makedirs(_ad)
+        open(os.path.join(_ad, "openclaw-agent.sqlite"), "w").close()
     return prefix, dist, root
 
 
@@ -101,7 +103,9 @@ def build_prefix(tmp, version="2026.12.5", agents=70):
         json.dump({"name": "openclaw", "version": version}, fh)
     root = os.path.join(tmp, "oc-root")
     for i in range(agents):
-        os.makedirs(os.path.join(root, "agents", "a%03d" % i, "agent"))
+        _ad = os.path.join(root, "agents", "a%03d" % i, "agent")
+        os.makedirs(_ad)
+        open(os.path.join(_ad, "openclaw-agent.sqlite"), "w").close()
     return prefix, dist, root
 
 

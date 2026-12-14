@@ -86,23 +86,28 @@ def test_seven_candidate_autodetect_loop_is_absent():
 
 def test_resolver_is_two_candidate_not_a_for_loop_over_many():
     """A structural check on resolve_scripts_dir() itself, independent of the
-    exact candidate strings above: the function body must not contain a
-    multi-line `for c in \\` continuation (the seven-candidate shape), and
-    must contain exactly the two-candidate `for c in "$SCRIPTS_DIR" "..."`
-    form on one line."""
+    exact candidate strings above: the function body must not carry a
+    multi-line `for c in \\` continuation (the seven-candidate shape).
+
+    Z15: the function no longer holds the candidate list AT ALL — it delegates
+    to presentation_resolve_scripts_dir (presentation-resolve-scripts.sh), which
+    is the one decision. So the invariant this guard exists for is now stated
+    twice: no guessing loop in the door here, and the door must not have grown
+    its own list back instead of calling the resolver."""
     src = _read_entry()
     m = re.search(r"resolve_scripts_dir\(\)\s*\{(.*?)\n\}", src, re.S)
     assert m, "resolve_scripts_dir() function not found in the entry script"
     body = m.group(1)
     # The old loop opened with a backslash-continued `for c in \` spanning
-    # several lines. The new resolver's `for` is a single line.
+    # several lines. That shape must never come back, in any form.
     assert not re.search(r"for c in\s*\\\s*\n", body), (
         "resolve_scripts_dir() still opens its loop with a backslash-"
         "continued multi-line candidate list (the old seven-candidate shape)."
     )
-    assert re.search(r'for c in "\$SCRIPTS_DIR" "\$DEPT_SCRIPTS_DEFAULT"', body), (
-        "resolve_scripts_dir() does not contain the explicit two-candidate "
-        "loop over $SCRIPTS_DIR and $DEPT_SCRIPTS_DEFAULT."
+    # Z15: it must delegate, not re-list. One decision, thin callers.
+    assert "presentation_resolve_scripts_dir" in body, (
+        "resolve_scripts_dir() does not delegate to the shared resolver "
+        "(presentation_resolve_scripts_dir) — the door has its own decision again."
     )
 
 
@@ -152,15 +157,22 @@ def _run_entry(run_dir: Path, extra_args, env_overrides):
 
 
 def test_refuses_when_no_scripts_dir_and_no_materialized_department(tmp_path):
-    """No --scripts-dir, no $SCRIPTS_DIR, and a deliberately nonexistent
-    OPENCLAW_WORKSPACE (so this test is hermetic and does not depend on
-    whatever the host box happens to have materialized) -> must exit 2 with
-    a plain-language refusal, never a silent guess."""
+    """No --scripts-dir, no $SCRIPTS_DIR, and a deliberately empty client ROOT
+    (so this test is hermetic and does not depend on whatever the host box
+    happens to have materialized) -> must exit 2 with a plain-language refusal,
+    never a silent guess.
+
+    Z15: the root itself is pinned, not just the workspace. The resolver accepts
+    a real engine anywhere under the bound installation (the bound registry, the
+    creative-media group home, the materialized department), so an unpinned test
+    would silently pass or fail based on the machine it runs on."""
     run_dir = tmp_path / "run"
     (run_dir / "working" / "checkpoints").mkdir(parents=True)
+    fake_root = tmp_path / "no-such-root"
     fake_workspace = tmp_path / "no-such-workspace"
 
-    env = {"OPENCLAW_WORKSPACE": str(fake_workspace)}
+    env = {"OPENCLAW_WORKSPACE": str(fake_workspace),
+           "OPENCLAW_ROOT": str(fake_root)}
     env.pop("SCRIPTS_DIR", None)
     result = _run_entry(run_dir, [], env)
 
@@ -170,10 +182,6 @@ def test_refuses_when_no_scripts_dir_and_no_materialized_department(tmp_path):
     )
     assert "Refusing to autodetect" in result.stderr, (
         f"expected 'Refusing to autodetect' on stderr; got: {result.stderr}"
-    )
-    assert str(fake_workspace) in result.stderr, (
-        "the refusal message should name the materialized-department path it "
-        f"looked for; got: {result.stderr}"
     )
 
 
