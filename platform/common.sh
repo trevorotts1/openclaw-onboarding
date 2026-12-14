@@ -197,14 +197,18 @@ PY
   # K3: a GIVEN root pins the workspace too. The configured path normally
   # names the live home's clawd; under a pin whose home differs from $HOME
   # it must retarget to the copy equivalent or fail loud (never follow live).
-  if [[ -n "${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}" && -z "${OPENCLAW_WORKSPACE_PATH:-${OPENCLAW_WORKSPACE_ROOT:-}}" ]]; then
-    # K3 fires only for a config/derived workspace under a GIVEN root whose
-    # bound home differs from $HOME. An explicit OPENCLAW_WORKSPACE_PATH /
-    # OPENCLAW_WORKSPACE_ROOT pin is caller intent (same authority as the
-    # root pin itself) and is preserved verbatim; on a live box (bound home
-    # == $HOME) the configured workspace is honoured as before. Retarget or
-    # refusal below therefore stays scoped to copied-config paths escaping
-    # a foreign pin -- never to explicit pins or live-box configs.
+  if [[ -n "${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}" ]]; then
+    # K3 fires only under a GIVEN root whose bound home differs from $HOME
+    # (a foreign copy pin). On a live box (bound home == $HOME) the
+    # configured workspace is honoured as before, wherever it lives.
+    # An explicit OPENCLAW_WORKSPACE_PATH / OPENCLAW_WORKSPACE_ROOT pin is
+    # caller intent (same authority as the root pin) and is preserved
+    # verbatim -- unless it canonically names a path inside the live
+    # $HOME while the root pin binds a foreign home: under a foreign pin
+    # a pin that resolves into the live home is the mac3 seeded-live
+    # shape, so it retargets or refuses like a copied-config path.
+    # Retarget or refusal below therefore stays scoped to paths escaping
+    # a foreign pin -- never to external explicit pins or live-box configs.
     local _given_root="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
     _given_root="${_given_root%/}"
     local _ws_canon _root_canon
@@ -218,6 +222,26 @@ PY
         local _bound_canon _home_canon
         _bound_canon="$(oc_canonical_path "$_bound_home")"
         _home_canon="$(oc_canonical_path "$HOME")"
+        if [ -n "${OPENCLAW_WORKSPACE_PATH:-${OPENCLAW_WORKSPACE_ROOT:-}}" ]; then
+          # Explicit pin: preserved verbatim except the foreign-pin
+          # live-home shape above -- external pins stay caller intent.
+          case "$_ws_canon" in
+            "$_home_canon"|"$_home_canon"/*)
+              if [ "$_bound_canon" = "$_home_canon" ]; then :; else
+                local _retargeted
+                if _retargeted="$(oc_retarget_workspace "$workspace" "$_given_root")"; then
+                  echo "  [workspace] pinned workspace retarget: $workspace -> $_retargeted (box root pin $_given_root; bound home $_bound_home differs from HOME $HOME)" >&2
+                  workspace="$_retargeted"
+                else
+                  echo "  [workspace] pinned workspace $workspace is outside bound home $_bound_home with no copy equivalent under $_given_root -- REFUSING to follow it (K3 pin containment)" >&2
+                  return 1
+                fi
+              fi
+              ;;
+          esac
+        elif [ "$_bound_canon" = "$_home_canon" ]; then
+          : # Live box: configured workspace honoured wherever it lives.
+        else
         case "$_ws_canon" in
           "$_bound_canon"|"$_bound_canon"/*)
             # Inside the bound home but outside the root: legit company-tree
@@ -245,6 +269,7 @@ PY
             fi
             ;;
         esac
+        fi
         ;;
     esac
   fi
