@@ -125,6 +125,7 @@ CONTAINERS = {"_archive", "_index", "_compliance_audit", "_pending_rewrite", "_s
               "sops", "scripts", "roles", "_drafts", "artifacts", "templates", "assets", "intake",
               "runs", "fish-audio", "release-matrix", "contract"}
 NOT_ROLES = {"memory", "devils-advocate"}  # never roles; their how-to.md is library content
+CARRY_STORE_NAMES = {"r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"}  # Z10 D1: retired-memory store, never a department
 CEO_DEPTS = {"ai-ceo", "master-orchestrator"}
 # Stub sections / lines that are boilerplate by construction (see the four legacy writers).
 BOILER_SECTIONS = ("persona governance override", "sops (read-first)", "what this role does")
@@ -478,14 +479,15 @@ def is_container(name):
 def iter_candidates(ddir, depts):
     """(dept_dir, kind, how_to_path); kind is 'role' or 'aggregate'."""
     for dept in sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".")
-                       and ".bak" not in p.name):
+                       and ".bak" not in p.name and p.name.lower() not in CARRY_STORE_NAMES):
         if depts and dept.name not in depts:
             continue
         if dept.is_symlink() and ROLE_PREFIX.match(dept.resolve().name) and dept.resolve().parent != ddir.resolve():
             continue   # a top-level link to a director's / role's own folder (00-director-of-<dept>): a role, not a department; its how-to.md is the role's working document
         yield dept, "aggregate", dept / "how-to.md"
         for sub in sorted(p for p in dept.iterdir() if p.is_dir() and not p.name.startswith(".")
-                          and ".bak" not in p.name and p.name.lower() not in NOT_ROLES):
+                          and ".bak" not in p.name and p.name.lower() not in NOT_ROLES
+                          and p.name.lower() not in CARRY_STORE_NAMES):
             yield dept, ("aggregate" if is_container(sub.name) or is_runtime_media_dir(sub) or is_own_sop_folder(sub) else "role"), sub / "how-to.md"
 
 
@@ -498,7 +500,8 @@ def iter_role_documents(ddir, depts):
     layout (one level inside a department) and the container layout (two levels inside)."""
     def visible_dirs(parent):
         return sorted(p for p in parent.iterdir() if p.is_dir() and not p.is_symlink()
-                      and not p.name.startswith(".") and ".bak" not in p.name)
+                      and not p.name.startswith(".") and ".bak" not in p.name
+                      and p.name.lower() not in CARRY_STORE_NAMES)
     folders = []
     for dept in visible_dirs(ddir):
         if depts and dept.name not in depts:
@@ -592,7 +595,8 @@ def iter_devils_advocate(ddir, depts):
     their real parent."""
     def visible_dirs(parent):
         return sorted(p for p in parent.iterdir() if p.is_dir() and not p.is_symlink()
-                      and not p.name.startswith(".") and ".bak" not in p.name)
+                      and not p.name.startswith(".") and ".bak" not in p.name
+                      and p.name.lower() not in CARRY_STORE_NAMES)
     for dept in visible_dirs(ddir):
         if depts and dept.name not in depts:
             continue
@@ -966,7 +970,7 @@ def _iter_non_role_folders(ddir, depts):
     in CONTAINERS, a role's own SOP/ folder, or the runtime media/ folder. Top-level links (the compat links of the
     ten-department layout) are followed; nothing deeper is."""
     seen = set()
-    tops = sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".") and ".bak" not in p.name)
+    tops = sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".") and ".bak" not in p.name and p.name.lower() not in CARRY_STORE_NAMES)
     for top in tops:
         if depts and top.name not in depts:
             continue
@@ -976,7 +980,7 @@ def _iter_non_role_folders(ddir, depts):
         seen.add(real_top)
         for root, dirs, _files in os.walk(str(real_top), followlinks=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and ".bak" not in d
-                             and d.lower() != "memory")
+                             and d.lower() != "memory" and d.lower() not in CARRY_STORE_NAMES)
             here = Path(root)
             if here != real_top and (here.name.lower() in CONTAINERS or is_runtime_media_dir(here)
                                      or is_own_sop_folder(here)):
@@ -1116,7 +1120,7 @@ def fix_empty_indexes(ddir, depts, apply, counts):
     regen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(regen)
     seen, seen_idx = set(), set()
-    for top in sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".") and ".bak" not in p.name):
+    for top in sorted(p for p in ddir.iterdir() if p.is_dir() and not p.name.startswith(".") and ".bak" not in p.name and p.name.lower() not in CARRY_STORE_NAMES):
         if depts and top.name not in depts:
             continue
         real_top = top.resolve()
@@ -1124,7 +1128,7 @@ def fix_empty_indexes(ddir, depts, apply, counts):
             continue
         seen.add(real_top)
         for root, dirs, files in os.walk(str(real_top), followlinks=False):
-            dirs[:] = [d for d in dirs if not d.startswith(".") and ".bak" not in d and d.lower() != "memory"]
+            dirs[:] = [d for d in dirs if not d.startswith(".") and ".bak" not in d and d.lower() != "memory" and d.lower() not in CARRY_STORE_NAMES]
             if "00-INDEX.md" not in files:
                 continue
             here = Path(root)

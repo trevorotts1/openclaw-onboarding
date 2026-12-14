@@ -63,11 +63,16 @@ def _state(root):
 
 def cc_dir(root=None):
     root = openclaw_root(root)
-    stated = _state(root).get("dir", "")
+    state = _state(root)
+    stated = state.get("dir", "")
     if stated:
+        # Z22: the state file is the box's authoritative statement. When it names
+        # a checkout that is gone, the service is EXPECTED there and missing --
+        # returning a legacy candidate would silently read a different copy.
         cand = Path(os.path.expanduser(stated))
-        if cand.is_dir():
-            return cand
+        return cand if cand.is_dir() else None
+    if state:
+        return None  # a state file with no dir= proves nothing; never guess
     for cand in (Path("/data/projects/command-center"),
                  Path.home() / "projects" / "command-center"):
         if cand.is_dir():
@@ -77,6 +82,7 @@ def cc_dir(root=None):
 
 def cc_db(cc):
     """The database Command Center itself would open, read-only."""
+    stated = ""
     try:
         for line in (cc / ".env.local").read_text(encoding="utf-8").splitlines():
             line = line.strip()
@@ -85,12 +91,15 @@ def cc_db(cc):
             if line.startswith("DATABASE_PATH="):
                 value = line.split("=", 1)[1].strip().strip("'\"")
                 if value:
-                    p = Path(os.path.expanduser(value))
-                    p = p if p.is_absolute() else cc / p
-                    if p.is_file():
-                        return p
+                    stated = value
     except OSError:
         pass
+    if stated:
+        # Z22.3: an explicit DATABASE_PATH that is not there is an UNDETERMINED
+        # database, never a reason to open some other, legacy copy.
+        p = Path(os.path.expanduser(stated))
+        p = p if p.is_absolute() else cc / p
+        return p if p.is_file() else None
     for cand in (cc.parent / "data" / "mission-control.db",
                  cc / "mission-control.db",
                  cc / "data" / "mission-control.db"):

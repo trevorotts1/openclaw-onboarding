@@ -176,8 +176,19 @@ def _write(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def fixture_run(root, with_storyboard=True, maker="builder-bot", reviewer="reviewer-bot"):
-    run = Path(root)
+def fixture_run(root, with_storyboard=True, maker="builder-bot", reviewer="reviewer-bot",
+                run_id=None):
+    # ponytail: the run dir IS the run id when no store exists (cc_completion
+    # _run_id fallback), so nest under JOB -- the id the QC records carry.
+    run = Path(root) / JOB
+    if run_id is not None:
+        import sqlite3
+        (run / "control").mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(str(run / "control" / "state.sqlite3"))
+        db.execute("CREATE TABLE stages (run_id TEXT, stage TEXT)")
+        db.execute("INSERT INTO stages VALUES (?, 'final-qc')", (run_id,))
+        db.commit()
+        db.close()
     _write(run / "control" / "origin.json",
            {"schema": "blackceo.origin/v1", "channel": "telegram",
             "conversation_id": "9", "thread_id": "th-1"})
@@ -269,6 +280,36 @@ class CompletionEvidence(unittest.TestCase):
                 "reviewer": "reviewer-bot", "evidence": "delivered package",
                 "approval": result["approval"], "review": result["review"]}
         assert_patch_body(body)
+
+    def test_bare_pass_row_is_not_independent_review_evidence(self):
+        """Z19 B4: a PASS row that fails the run's own QC record schema never
+        stands as the independent review. The record the run writes carries a
+        typed check, a reviewer identity, its session and its authority."""
+        run = fixture_run(self.root)
+        _write(run / "qc" / "records.json", [
+            {"schema_version": "1.0.0", "check_id": "final_edit", "run_id": JOB,
+             "stage": "final-qc", "check": "NOT_A_REAL_CHECK", "verdict": "PASS",
+             "evidence": {"summary": "typed claim"},
+             "checker_version": "1.0.0",
+             "reviewer": {"identity": "reviewer-bot"}}])
+        with self.assertRaises(CC.CompletionEvidenceMissing) as caught:
+            CC.build(str(run))
+        self.assertIn("schema-valid final quality-control", str(caught.exception))
+
+    def test_foreign_run_pass_record_is_not_this_runs_review(self):
+        """Z19-D4: a schema-valid PASS row naming another run never mints
+        this run's review envelope (qc_gate WRONG_RUN bound)."""
+        run = fixture_run(self.root, run_id=JOB)
+        _write(run / "qc" / "records.json", [
+            {"schema_version": "1.0.0", "check_id": "final_edit",
+             "run_id": "some-other-run", "stage": "final-qc", "check": "audio",
+             "verdict": "PASS", "evidence": {"summary": "measured delivery audio"},
+             "checker_version": "1.0.0",
+             "reviewer": {"identity": "reviewer-bot", "session": "sess-1",
+                          "authority": "qc"}}])
+        with self.assertRaises(CC.CompletionEvidenceMissing) as caught:
+            CC.build(str(run))
+        self.assertIn("WRONG_RUN", str(caught.exception))
 
     def test_missing_storyboard_approval_raises(self):
         run = fixture_run(self.root, with_storyboard=False)

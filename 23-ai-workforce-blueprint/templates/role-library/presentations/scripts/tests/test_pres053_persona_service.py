@@ -34,9 +34,13 @@ from presentation_job.persona_service.bundle import (  # noqa: E402
 )
 from presentation_job.persona_service.catalog import PackagedCatalog  # noqa: E402
 from presentation_job.persona_service.policy import (  # noqa: E402
+    EXECUTION_SPECIALIST_FOR,
     NARRATIVE_PHASE_FOR,
     all_policy_phases,
+    missing_policy_phases,
     policy_for_phase,
+    policy_source,
+    policy_table,
     unresolved_phases,
 )
 
@@ -125,17 +129,144 @@ def test_narrative_phase_parity():
 # ---------------------------------------------------------------------------
 # Policy coverage: every manifest phase has an execution specialist
 # ---------------------------------------------------------------------------
-def test_policy_covers_all_manifest_phases():
-    manifest = json.loads(
+def _manifest() -> dict:
+    return json.loads(
         (Path(_SCRIPTS).parents[4]
          / "universal-sops" / "presentation-slide-craft"
          / "PIPELINE-MANIFEST.json").read_text(encoding="utf-8"))
-    phase_ids = [p["id"] for p in manifest["phases"]]
-    assert len(phase_ids) == 56
+
+
+def test_policy_covers_all_manifest_phases():
+    phase_ids = [p["id"] for p in _manifest()["phases"]]
+    # The manifest is the phase universe; its own count is never re-pinned
+    # here as a permanent total (phases are added and retired over time).
+    assert len(phase_ids) == len(set(phase_ids))
     assert unresolved_phases(phase_ids) == []
     kinds = {policy_for_phase(p)["kind"] for p in phase_ids}
     assert {"governed-blend", "execution-only", "qc-independent",
-            "human-gate"} <= kinds
+            "human-gate", "approved-transport"} <= kinds
+
+
+def test_policy_table_covers_every_manifest_phase_exactly_once():
+    """B1/B4: join on the exact phase id; every active phase appears once,
+    with the manifest's owning_role and sop_refs, and no missing-policy."""
+    manifest = {p["id"]: p for p in _manifest()["phases"]}
+    table = policy_table()
+    assert set(table) == set(manifest)              # no extras, no gaps
+    assert missing_policy_phases() == []
+    for phase_id, row in table.items():
+        assert row["owning_role"] == manifest[phase_id]["owning_role"]
+        assert row["sop_refs"] == list(manifest[phase_id].get("sop_refs") or [])
+        assert row["kind"] != "missing-policy"
+
+
+def test_policy_source_names_its_revision():
+    src = policy_source()
+    assert src["module"] == "presentation_job.persona_service.policy"
+    assert len(src["revision"]) == 64 and src["manifest"]
+
+
+def test_missing_phase_returns_diagnostic_not_a_fabricated_owner():
+    """B4: an unknown future id must not become an unnamed execution-only
+    pass with voice silently off."""
+    policy = policy_for_phase("P-FUTURE-NOT-IN-MANIFEST")
+    assert policy["kind"] == "missing-policy"
+    assert policy["execution_specialist"] == ""
+    assert "missing-policy" in policy["diagnostic"]
+    # An undeclared phase (empty id) is a bare context, not drift.
+    assert policy_for_phase("")["kind"] == "execution-only"
+
+
+def test_policy_table_without_manifest_is_not_empty_success(monkeypatch):
+    """Z14-D1: no manifest reachable must still evaluate packaged universe."""
+    from presentation_job.persona_service import policy as _pol
+    monkeypatch.setattr(_pol, "_manifest_path", lambda: None)
+    table = _pol.policy_table()
+    assert table, "empty success forbidden"
+    assert set(all_policy_phases()) <= set(table)
+
+
+def test_motion_reviewer_role_gate_refuses_producer(service):
+    """Z14-D5: producer role on P8.15-MOTION is refused."""
+    from presentation_job.persona_service.service import PersonaServiceError
+    with pytest.raises(PersonaServiceError):
+        service.resolve(_ctx(phase="P8.15-MOTION",
+                             role="pptx-assembly-specialist"))
+
+
+def test_audience_topic_source_names_actual_container():
+    """Z14-D2: provenance labels name the container that yielded the value."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "page_brief_z14", str(_SCRIPTS / "page_brief.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    block = mod._audience_topic_block({
+        "pre_presentation_capture": {"AUDIENCE": "founders"},
+        "deck_brief": {"topic": "offers"},
+    })
+    assert block["audience_source"] == "pre_presentation_capture"
+    assert block["topic_source"] == "deck_brief"
+    block2 = mod._audience_topic_block({
+        "deck_brief": {"AUDIENCE": "pastors"}, "topic": "stewardship"})
+    assert block2["audience_source"] == "deck_brief.AUDIENCE"
+    assert block2["topic_source"] == "intake.topic"
+
+
+def test_brief_phases_bind_the_audited_owner_and_carry_approved_bytes():
+    """B2: both page-brief seam phases bind the manifest's
+    media-librarian-ghl-updater and transport approved bytes verbatim."""
+    manifest = {p["id"]: p for p in _manifest()["phases"]}
+    for phase_id in ("P-U-BRIEF-SALES", "P-U-BRIEF-VSL"):
+        policy = policy_for_phase(phase_id)
+        assert policy["kind"] == "approved-transport"
+        assert policy["execution_specialist"] == \
+            manifest[phase_id]["owning_role"] == "media-librarian-ghl-updater"
+        assert policy["carries_approved_bytes"] is True
+        assert "digest" in policy["voice_rule"]      # verify, never rewrite
+
+
+def test_motion_audit_never_lets_the_producer_approve_its_own_work():
+    """B3: P8.15-MOTION keeps the assembly specialist as execution owner and
+    takes a DIFFERENT qualified reviewer; the producer is named, never
+    assigned to review itself."""
+    manifest = {p["id"]: p for p in _manifest()["phases"]}
+    policy = policy_for_phase("P8.15-MOTION")
+    assert policy["kind"] == "qc-independent"
+    assert policy["execution_specialist"] == \
+        manifest["P8.15-MOTION"]["owning_role"] == "pptx-assembly-specialist"
+    assert policy["independent_of"] == "P8-ASSEMBLE"
+    assert policy["producer_role"] == \
+        manifest["P8-ASSEMBLE"]["owning_role"]
+    assert policy["reviewer_roles"]
+    assert policy["producer_role"] not in policy["reviewer_roles"]
+
+
+def test_human_gates_stay_human_and_narrative_mapping_is_unchanged():
+    manifest = {p["id"]: p for p in _manifest()["phases"]}
+    human = {p for p, row in manifest.items()
+             if (row.get("executor") or {}).get("kind") == "human"}
+    for phase_id in human:
+        assert policy_for_phase(phase_id)["kind"] == "human-gate"
+    from presentation_job.persona_service.policy import HUMAN_GATE_PHASES
+    # Every manifest human-executor phase is a policy human gate. P0A-INTAKE
+    # is additionally one: its executor is an agent, but its preflight
+    # requires interview_confirmed:true - an explicit owner decision the
+    # phase may not invent.
+    assert human <= set(HUMAN_GATE_PHASES)
+    assert "interview_confirmed" in (manifest["P0A-INTAKE"]["preflight"] or
+                                     {}).get("label", "")
+    assert policy_for_phase("P0A-INTAKE")["kind"] == "human-gate"
+    # The four narrative phases and their mapping are untouched.
+    assert NARRATIVE_PHASE_FOR == {
+        "P-SP-STRUCTURE": "avatar-section",
+        "P4-COPY": "signature-story",
+        "P-SP-P3-HYGIENE": "transformational-teaching",
+        "P4-PROMPT": "purpose-pitch",
+    }
+    for phase_id, narrative in NARRATIVE_PHASE_FOR.items():
+        if policy_for_phase(phase_id)["kind"] == "governed-blend":
+            assert policy_for_phase(phase_id)["narrative_phase"] == narrative
 
 
 # ---------------------------------------------------------------------------

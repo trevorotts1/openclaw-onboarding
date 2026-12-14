@@ -268,6 +268,13 @@ fi
 SELF_SYNC_ARGS=("$@")
 self_sync_guard
 
+# Z23 copy-run confinement: an alternate root must pass guard BEFORE platform
+# bootstrap (first writes / child processes). Live runs (no pin) inert.
+if ! oc_copy_run_guard "update-skills.sh" "pre-bootstrap"; then
+  echo "update-skills.sh: REFUSED [copy-run] unsafe alternate root (see above). Nothing was changed." >&2
+  exit 78
+fi
+
 # DEFECT 3 (v13.1.3) — PLATFORM unbound-variable guard.
 # A stale/dirty checkout of this script (pre-fix) referenced a bare $PLATFORM in
 # the stale-artifact detection block (~line 1431 of that version) that was never
@@ -298,6 +305,16 @@ if [ "$_oc_bstrap_rc" -ne 0 ] || [ -z "$_PLATFORM_BOOTSTRAP" ]; then
 fi
 source "$_PLATFORM_BOOTSTRAP" || exit 1
 [ -z "$_PLATFORM_BOOTSTRAP_TEMP" ] || rm -f "$_PLATFORM_BOOTSTRAP_TEMP"
+
+# Z23 D2: in copy mode, children get the bounded env and the root is
+# revalidated before writes begin (primitives were dead code otherwise).
+if _oc_copy_mode; then
+  eval "$(oc_copy_run_env)"
+  oc_copy_run_revalidate "update-skills.sh" "pre-write" || {
+    echo "update-skills.sh: REFUSED [copy-run] alternate root changed since guard. Nothing was changed." >&2
+    exit 78
+  }
+fi
 
 set -euo pipefail
 
@@ -1109,6 +1126,11 @@ _oc_under_roll() {
 }
 
 send_telegram_progress() {
+  # Z23 D2: a copy run never messages the live operator/client.
+  if _oc_copy_mode; then
+    TELEGRAM_LAST_RESULT="skipped-copy-run"
+    return 0
+  fi
   local message="$1"
   local OCJSON="$HOME/.openclaw/openclaw.json"
   [ -d "/data/.openclaw" ] && OCJSON="/data/.openclaw/openclaw.json"
@@ -2729,6 +2751,7 @@ get_current_version() {
 # load-bearing, and are never touched.
 # ----------------------------------------------------------
 reap_dead_skill_manifest() {
+  if _oc_copy_mode; then return 0; fi
   local _rdsm_count=0
   local _rdsm_path
 
@@ -4531,29 +4554,43 @@ agents_list_gate() {
         "Nothing was changed. Run a normal update-skills.sh roll first -- it delivers scripts/ to this box -- then re-run with --agents-list-migrate."
       return 3
     fi
-    # C2 (e): refuse the OpenClaw upgrade on a >64-agent-database box when
-    # the store cap could not be raised -- 2026.12.6+ would strand it at 64.
+    # Z21: positive store-cap gate. Affected iff peak need (2*stores+32)
+    # exceeds stock 64 -- true well below 64 stores (17 stores need 66).
+    # Proceed only on rc=0 AND read-back effective cap >= needed. Unknown,
+    # helper failure, or short cap blocks before any delegation.
     _cap_root="$(dirname "$ocjson")"
-    _OC_CAP_BEFORE="$(_oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || true)"
-    _OC_AGENT_DB_COUNT="$(_oc_agent_db_count "$_cap_root")"
-    _cap_dbs="$_OC_AGENT_DB_COUNT"
-    _cap_before="$_OC_CAP_BEFORE"
+    _cap_rc=0
+    _OC_CAP_BEFORE="$(_oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}")" || _cap_rc=$?
+    _OC_CAP_RC="$_cap_rc"
+    _cap_stores=""
+    _cap_stores="$(_oc_agent_db_count "$_cap_root")" || _cap_rc=2
+    _OC_AGENT_DB_COUNT="$_cap_stores"
+    _cap_dbs="$_cap_stores"
+    _cap_needed="$(_oc_store_needed "${_cap_dbs:-0}")"
+    _cap_eff="$(printf '%s' "$_OC_CAP_BEFORE" | sed -n 's/.*values_after=\[\([0-9, ]*\)\].*/\1/p' | tr -d ' ' | tr ',' '\n' | sort -n | head -1)"
     _cap_raised_ok=1
-    _OC_CAP_RC=0
-    printf '%s' "$_cap_before" | grep -q "REFUSED" && _cap_raised_ok=0
-    if [ "$_cap_raised_ok" != "1" ]; then _OC_CAP_RC=2; fi
-    if [ "${_cap_dbs:-0}" -gt 64 ] && [ "$_cap_raised_ok" != "1" ]; then
+    if [ "$_cap_rc" -ne 0 ] || ! _oc_store_fit_ok "${_cap_eff:-}" "$_cap_needed"; then _cap_raised_ok=0; fi
+    if [ "$_cap_raised_ok" != "1" ]; then
       _OC_UPGRADE_REFUSED=1
       _agents_list_refuse_banner "$box" "$ocjson" \
-        "REFUSING OpenClaw upgrade: this box holds ${_cap_dbs} agent databases (>64) and the store cap could not be raised to 200 on the live install. Upgrading would hit the stock 64-store cap (2026.12.6+). Consolidate below 64 or raise the cap first; nothing was changed." \
-        "Detail: ${_cap_before:-<no cap output>}"
+        "REFUSING OpenClaw upgrade: store cap not proven for this box (protected stores=${_cap_dbs:-unknown}, peak need=${_cap_needed}, effective cap=${_cap_eff:-unknown}, patcher rc=${_cap_rc:-}). A fresh install resets the cap to stock 64. Raise/verify the cap first; nothing was changed." \
+        "Detail: ${_OC_CAP_BEFORE:-<no cap output>}"
       return 3
     fi
     echo "  [agents-list] delegating to the atomic upgrade procedure: $atomic --upgrade"
     _al_rc=0
     bash "$atomic" --upgrade || _al_rc=$?
-    # C2 (e): re-apply after the upgrade installed a fresh stock dist.
-    _oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || true
+    # Z21: re-apply + read-back on the NEW dist. Success text alone never
+    # counts: rc=0 and effective cap >= needed, else the upgrade is refused.
+    _cap_rc2=0
+    _cap_after="$(_oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}")" || _cap_rc2=$?
+    _cap_eff2="$(printf '%s' "$_cap_after" | sed -n 's/.*values_after=\[\([0-9, ]*\)\].*/\1/p' | tr -d ' ' | tr ',' '\n' | sort -n | head -1)"
+    if [ "$_cap_rc2" -ne 0 ] || ! _oc_store_fit_ok "${_cap_eff2:-}" "$_cap_needed"; then
+      _agents_list_refuse_banner "$box" "$ocjson" \
+        "REFUSING adoption: post-upgrade store cap not proven (effective cap=${_cap_eff2:-unknown}, peak need=${_cap_needed}, patcher rc=${_cap_rc2}). The new install must not be adopted at stock cap." \
+        "Detail: ${_cap_after:-<no cap output>}"
+      return 3
+    fi
     if [ "$_al_rc" -eq 0 ]; then
       echo "  [agents-list] atomic upgrade COMPLETED -- this box is migrated and running."
       rm -f "$marker" 2>/dev/null || true
@@ -5207,21 +5244,33 @@ PYEOF
 }
 
 # _oc_retired_sweep_due: "yes" when <root>/agents-retired/ holds a folder
-# whose .moved-at stamp is parseable and >48h old (R1 retention). Read-only
-# cheap scan for the already-converted skip gates below: a due sweep must
-# NOT skip, so the converter --apply runs and its retention sweep deletes.
-# Containment/parse authority is the converter's _sweep_retired_folders;
-# this only sizes the work (mirrors it: real dirs only, epoch or ISO stamp,
-# age > 48h). No stamp / malformed stamp -> not due -> skip stays.
+# whose .moved-at stamp is parseable and >48h old AND whose Z01 obligation
+# is resolved, or still 'archive' (unclassified: converter classifies at sweep boundary).
+# Read-only cheap scan for the already-converted skip gates below: a due
+# sweep must NOT skip, so the converter --apply runs and its retention
+# sweep deletes. Containment/parse authority is the converter's
+# _sweep_retired_folders; this only sizes the work (mirrors it: real dirs
+# only, epoch or ISO stamp, age > 48h, resolved obligation). No stamp /
+# malformed stamp / held obligation -> not due -> skip stays.
 _oc_retired_sweep_due() {
   local py out rc
   command -v python3 >/dev/null 2>&1 || { printf 'no'; return 0; }
   py="$(mktemp "${TMPDIR:-/tmp}/oc-retired-sweep-due.XXXXXX")" || { printf 'no'; return 0; }
   cat > "$py" <<'PYEOF'
-import os, sys, time
+import json, os, sys, time
 root = sys.argv[1]
 base = os.path.join(root, "agents-retired")
+RESOLVED = ("durable_copy", "proven_restore", "archive")
 due = "no"
+try:
+    with open(os.path.join(root, "workspace",
+                           ".agents-retired-folders.receipt.json"),
+              encoding="utf-8") as fh:
+        rec = json.load(fh)
+except Exception:
+    rec = {}
+rows = rec.get("obligations") if isinstance(rec, dict) else {}
+rows = rows if isinstance(rows, dict) else {}
 try:
     names = sorted(os.listdir(base))
 except OSError:
@@ -5230,6 +5279,11 @@ now = time.time()
 for name in names:
     folder = os.path.join(base, name)
     if os.path.islink(folder) or not os.path.isdir(folder):
+        continue
+    row = rows.get(name)
+    if not isinstance(row, dict) or row.get("files") is None:
+        continue  # legacy/absent inventory: converter holds, nothing to do
+    if str(row.get("state") or "") not in RESOLVED:
         continue
     stamp_file = os.path.join(folder, ".moved-at")
     if os.path.islink(stamp_file) or not os.path.isfile(stamp_file):
@@ -5676,8 +5730,9 @@ _oc_guard_before_registration() {
 # /home/node/.openclaw/npm-global, /data/.npm-global, ~/.openclaw/git-install/
 # openclaw (dist at <prefix>/lib/node_modules/openclaw/dist OR
 # <prefix>/dist for git installs). All-or-none per file scan: a file with an
-# unaccounted form is left untouched and reported. Returns 0 when the cap
-# reads >=200 afterwards (or no install found = nothing to raise), 2 refused.
+# unaccounted form is left untouched and reported. Z21: returns 0 only on
+# positive proof -- dist found, no refusal, read-back values_after min>=200.
+# No install / empty scan / unknown = 2 refused. Callers gate on rc, never text.
 _oc_apply_store_cap_inline() {
   local _root="$1" py out rc
   command -v python3 >/dev/null 2>&1 || return 2
@@ -5712,25 +5767,40 @@ def dists():
     cands = []
     env = os.environ.get("OC_SQLITECAP_PREFIX") or os.environ.get("OPENCLAW_NPM_PREFIX")
     # Explicit env prefix wins outright (test + operator override); running
-    # gateway next; known prefixes last. Order == C5 resolve_prefix.
+    # gateway next (C5's three regexes: dist/index.js, launcher, npm prefix);
+    # known git-installs before known npm prefixes -- a stale ~/.npm-global
+    # must never shadow the live git-install gateway (Z21-D1).
     prefixes = []
     if env: prefixes.append(env)
     home = os.path.expanduser("~")
-    # C5/C2 order: explicit env first, then the RUNNING gateway's prefix
-    # (ps line-match like C5 resolve_prefix), then known prefixes. The
-    # running prefix must NOT be shadowed by a stale ~/.npm-global install.
+    gateway_dists = []
     try:
         import subprocess
         _ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=10).stdout or ""
+        _git_hits, _npm_hits = [], []
         for _line in _ps.splitlines():
-            if "gateway" in _line and "openclaw" in _line:
-                _m = re.search(r"(/\S*?)/lib/node_modules/openclaw/", _line)
-                if _m and _m.group(1) not in prefixes: prefixes.append(_m.group(1))
+            if "gateway" not in _line or "openclaw" not in _line:
+                continue
+            _m = re.search(r"(/\S*?)/dist/index\.js\b", _line)
+            if _m and os.path.isfile(os.path.join(_m.group(1), "package.json")):
+                _git_hits.append(os.path.join(_m.group(1), "dist")); continue
+            _m = re.search(r"(/\S*?)/openclaw-launcher\.mjs\b", _line)
+            if _m:
+                _pkg = os.path.join(_m.group(1), "openclaw")
+                if os.path.isfile(os.path.join(_pkg, "package.json")):
+                    _git_hits.append(os.path.join(_pkg, "dist")); continue
+            _m = re.search(r"(/\S*?)/lib/node_modules/openclaw/", _line)
+            if _m:
+                _npm_hits.append(os.path.join(_m.group(1), "lib", "node_modules", "openclaw", "dist"))
+        for _d in _git_hits or _npm_hits:
+            if os.path.isdir(_d) and _d not in gateway_dists: gateway_dists.append(_d)
     except Exception:
         pass
-    prefixes += [os.path.join(home, ".npm-global"), "/home/node/.openclaw/npm-global",
-                 "/data/.npm-global", os.path.join(home, ".openclaw", "git-install"),
-                 "/data/.openclaw/git-install"]
+    if not env: cands += gateway_dists
+    prefixes += [os.path.join(home, ".openclaw", "git-install"),
+                 "/home/node/.openclaw/git-install", "/data/.openclaw/git-install",
+                 os.path.join(home, ".npm-global"), "/home/node/.openclaw/npm-global",
+                 "/data/.npm-global"]
     for p in prefixes:
         for d in (os.path.join(p, "lib", "node_modules", "openclaw", "dist"),
                   os.path.join(p, "openclaw", "dist"), os.path.join(p, "dist")):
@@ -5740,15 +5810,17 @@ def dists():
         # git-install layout: <root>/git-install/openclaw/dist
         for d in glob.glob(os.path.join(p, "openclaw", "dist")):
             if d not in cands: cands.append(d)
-    # explicit root git-install
+    # explicit root git-install: after env/gateway (live ps wins), before
+    # known prefixes -- never shadow a running gateway dist.
     for base in (os.path.join(root, "git-install", "openclaw", "dist"),
                  os.path.join(root, "git-install", "dist")):
-        if os.path.isdir(base) and base not in cands: cands.insert(0, base)
+        if os.path.isdir(base) and base not in cands:
+            cands.insert(len(gateway_dists) if not env else (1 if prefixes[:1] and env else 0), base)
     return cands
 found = dists()
 if not found:
-    print("sqlitecap-inline: no live OpenClaw dist found; nothing raised")
-    raise SystemExit(0)
+    print("sqlitecap-inline: REFUSED no live OpenClaw dist found")
+    raise SystemExit(2)
 _vals = set(); _changed = 0; _refused = []
 for dist in found[:1]:
     files = glob.glob(os.path.join(dist, "*.mjs")) + glob.glob(os.path.join(dist, "*.js")) + \
@@ -5830,9 +5902,34 @@ for dist in found[:1]:
                 os.replace(tmp, path); _changed += 1
             except OSError as e:
                 _refused.append("%s (%s)" % (os.path.basename(path), e))
-print("sqlitecap-inline: dist=%s changed_files=%d values_before=%s" % (found[0], _changed, sorted(_vals)))
+# Z21 read-back: re-scan written files; success only if every numeric site >=TARGET.
+_after = set()
+for _dist in found[:1]:
+    for _path in sorted(set(glob.glob(os.path.join(_dist, "**", "*.mjs"), recursive=True) +
+                          glob.glob(os.path.join(_dist, "**", "*.js"), recursive=True))):
+        if "node_modules" in os.path.relpath(_path, _dist).split(os.sep):
+            continue
+        try:
+            with open(_path, encoding="utf-8", errors="surrogateescape") as _fh:
+                _txt = _fh.read()
+        except OSError:
+            continue
+        if "maxStores" not in _txt and "MAX_STORES" not in _txt and "reserveSqliteWorkerClient" not in _txt:
+            continue
+        for _rx in pats:
+            for _m in _rx.finditer(_txt):
+                _after.add(int(_m.group(1)))
+        for _ident in set(re.findall(r"maxStores:\s*([A-Za-z_$][\w$]*)\s*\}", _txt)):
+            _defs = [m for m in re.finditer(r"(?<![\w$.])" + re.escape(_ident) + r"\s*=\s*(\d+)\b", _txt)]
+            if len(_defs) == 1:
+                _after.add(int(_defs[0].group(1)))
+print("sqlitecap-inline: dist=%s changed_files=%d values_before=%s values_after=%s"
+      % (found[0], _changed, sorted(_vals), sorted(_after)))
 if _refused:
-    print("sqlitecap-inline: REFUSED left-at-64 in: %s" % ", ".join(sorted(set(_refused))[:4]))
+    print("sqlitecap-inline: REFUSED in: %s" % ", ".join(sorted(set(_refused))[:4]))
+    raise SystemExit(2)
+if not _after or min(_after) < TARGET:
+    print("sqlitecap-inline: REFUSED read-back values_after=%s below %d" % (sorted(_after), TARGET))
     raise SystemExit(2)
 raise SystemExit(0)
 PYEOF
@@ -5843,15 +5940,55 @@ PYEOF
   return "$rc"
 }
 
-# _oc_agent_db_count <root>: agent databases on disk (agents/<id>/agent/
-# openclaw-agent.sqlite) -- the >64 refusal input for C2 (e).
+# _oc_agent_db_count <root>: Z21 protected-store count. Distinct ids in
+# agents.entries union agents.list union agents/<id>/agent/openclaw-agent.sqlite
+# (agents-retired/ excluded). Prints count; rc 2 when root/config unreadable
+# (caller must fail closed, never treat 0 as safe).
 _oc_agent_db_count() {
-  local _root="$1" n=0 f
-  for f in "$_root"/agents/*/agent/openclaw-agent.sqlite; do
-    [ -f "$f" ] && n=$((n + 1))
-  done
-  printf '%s' "$n"
+  local _root="$1" py out rc=0
+  command -v python3 >/dev/null 2>&1 || return 2
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-store-count.XXXXXX")" || return 2
+  cat > "$py" <<'PYEOF'
+import json, os, sys
+root = sys.argv[1]
+ids = set()
+try:
+    with open(os.path.join(root, "openclaw.json"), encoding="utf-8") as fh:
+        cfg = json.load(fh)
+except Exception:
+    raise SystemExit(2)
+ag = cfg.get("agents") or {}
+ent = ag.get("entries")
+if isinstance(ent, dict):
+    ids.update(str(k) for k in ent)
+lst = ag.get("list")
+if isinstance(lst, list):
+    ids.update(str(r.get("id")) for r in lst if isinstance(r, dict) and r.get("id"))
+try:
+    names = os.listdir(os.path.join(root, "agents"))
+except OSError:
+    names = []
+for name in names:
+    if name.startswith("."):
+        continue
+    if os.path.isfile(os.path.join(root, "agents", name, "agent", "openclaw-agent.sqlite")):
+        ids.add(name)
+print(len(ids))
+PYEOF
+  out="$(python3 -I "$py" "$_root" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  [ "$rc" -eq 0 ] || return 2
+  printf '%s' "$out"
   return 0
+}
+
+# _oc_store_needed <stores>: peak open stores on a full reload (2 per agent
+# database while the old generation holds handles + 32 shared stores).
+_oc_store_needed() { printf '%s' "$(( 2 * ${1:-0} + 32 ))"; }
+# _oc_store_fit_ok <effective-cap> <needed>: cap>=needed (guard is size>=cap).
+_oc_store_fit_ok() {
+  [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 1
+  [ "$1" -ge "$2" ] 2>/dev/null
 }
 
 # Prints "<count>|<sorted-comma-list>" of subdirectories under $1. "0|" when
@@ -7979,6 +8116,7 @@ detect_legacy_sunday_crontab() {
 # owner notification. The OpenClaw cron (America/New_York) remains the
 # sole Sunday update mechanism.
 retire_legacy_sunday_crontab() {
+  if _oc_copy_mode; then return 0; fi
   if ! command -v crontab >/dev/null 2>&1; then
     return 0
   fi
@@ -9415,9 +9553,12 @@ main() {
   if [ -f "$_SQLITE_CAP" ] && command -v python3 >/dev/null 2>&1; then
     python3 "$_SQLITE_CAP" --root "$OC_CONFIG" 2>&1 | tee -a "$LOG_FILE" || _SQLITE_CAP_RC=$?
   else
-    echo "sqlitecap: inline replica applied; C5 script not in bundle (or no python3) — skipped"
+    # Z21: inline success alone does not prove the live dist. Record rc=2 so
+    # the atomic gate (which reruns the patcher) is the only adoption proof.
+    echo "sqlitecap: WARNING C5 script not in bundle (or no python3); inline-only result is NOT adoption proof" >&2
+    _SQLITE_CAP_RC=2
   fi
-  [ "$_SQLITE_CAP_RC" -ne 0 ] && echo "sqlitecap: WARNING cap could not be fully raised (rc=$_SQLITE_CAP_RC) -- see lines above; an OpenClaw upgrade on a >64-agent box will be refused" >&2
+  [ "$_SQLITE_CAP_RC" -ne 0 ] && echo "sqlitecap: WARNING cap not positively proven (rc=$_SQLITE_CAP_RC) -- see lines above; an affected OpenClaw upgrade will be refused" >&2
   # WS20 step 1 record: the 200 limit step has now run (it is the first step).
   # QC2 fix: the advisory check above is "ran, outcome in log", never a proof
   # the cap is raised; the 200-store work is the atomic-upgrade step's.
@@ -11053,10 +11194,14 @@ EOF
   # D04: on Contabo $HOME is the throwaway container layer; the backups live on the volume.
   if _SKILLS_BACKUP_ROOT="$(oc_persist_root 2>/dev/null)"; then
     _SKILLS_BACKUP_ROOT="$_SKILLS_BACKUP_ROOT/backups"
+  elif _oc_copy_mode; then
+    _SKILLS_BACKUP_ROOT="$(oc_copy_run_given)/backups"
   else
     _SKILLS_BACKUP_ROOT="$HOME/Downloads/openclaw-backups"
   fi
-  if [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
+  _sb_skip=0
+  if oc_copy_run_deny "$_SKILLS_BACKUP_ROOT" _oc_cat; then _sb_skip=1; fi
+  if [ "$_sb_skip" = 0 ] && [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
     ROLLBACK_DIR="$_SKILLS_BACKUP_ROOT/skills-rollback-$(date +%Y%m%d-%H%M%S)"
     _RB_GITDIR=""; [ -d "$EXTRACTED_DIR/.git" ] && _RB_GITDIR="$EXTRACTED_DIR/.git"
     _rb_rc=0
@@ -14690,7 +14835,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   # R6: the same legacy master-files dir also holds a CHANGELOG.md copy that no
   # roll ever refreshed (boxes froze at v11.18.3). Refresh it WHEN the dir
   # exists (never create the dir); the bundle is still on disk at this point.
-  if [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
+  if ! _oc_copy_mode && [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
     cp -p "$ONBOARDING_DIR/CHANGELOG.md" "$HOME/Downloads/openclaw-master-files/CHANGELOG.md" 2>/dev/null \
       && echo "  ✓ CHANGELOG.md refreshed in openclaw-master-files" || true
   fi
@@ -14767,6 +14912,10 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   # those two stale files from already-wired boxes.
   _OC_HOOKS_DEST="$HOME/.openclaw/hooks"
   [ -d "/data/.openclaw" ] && _OC_HOOKS_DEST="/data/.openclaw/hooks"
+  _oc_hooks_skip=0
+  if _oc_copy_mode; then _OC_HOOKS_DEST="$(oc_copy_run_given)/hooks"; fi
+  if oc_copy_run_deny "$_OC_HOOKS_DEST" _oc_cat; then _oc_hooks_skip=1; fi
+  if [ "$_oc_hooks_skip" = 0 ]; then
   mkdir -p "$_OC_HOOKS_DEST" 2>/dev/null || true
   if [ -d "$EXTRACTED_DIR/hooks" ]; then
     # Bug F: the old top-level `hooks/*.sh` glob was non-recursive (silently
@@ -14781,6 +14930,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
     else
       echo "  ✗ hooks/ library copy FAILED (source: $EXTRACTED_DIR/hooks, dest: $_OC_HOOKS_DEST) — advisory, does not fail the roll"
     fi
+  fi
   fi
 
   # cc-compat.json: the Command Center release this onboarding pins. Skill 32's
@@ -15309,7 +15459,19 @@ PYEOF
   # used automatically when the shared lib IS found.
   command -v oc_cron_tombstoned >/dev/null 2>&1 || oc_cron_tombstoned() { return 1; }
 
-  if command -v openclaw >/dev/null 2>&1 && oc_cron_tombstoned "weekly-onboarding-update"; then
+  # Z23 D2: a copy run never registers/refreshes the LIVE weekly updater job.
+  if _oc_copy_mode; then
+    if ! oc_copy_run_revalidate "update-skills.sh" "register-weekly-cron"; then
+      echo "  [copy-run] REFUSED register-weekly-cron: alternate root unsafe; live scheduler untouched"
+    else
+      _cr_cat=""
+      if oc_copy_run_deny "$HOME/.openclaw/cron" _cr_cat; then
+        echo "  [copy-run] REFUSED register-weekly-cron: live destination denied ($_cr_cat); live scheduler untouched"
+      else
+        echo "  [copy-run] SKIP register-weekly-cron: copy runs never write the live scheduler"
+      fi
+    fi
+  elif command -v openclaw >/dev/null 2>&1 && oc_cron_tombstoned "weekly-onboarding-update"; then
     echo "  weekly-onboarding-update is TOMBSTONED (deliberately removed) — NOT re-registering. Un-tombstone: bash scripts/tombstone-cron.sh --remove weekly-onboarding-update"
   elif command -v openclaw >/dev/null 2>&1; then
     #=== BEGIN WEEKLY-CRON-FULL-REGISTRATION-V1 ===
@@ -17606,6 +17768,16 @@ PY
   # ffmpeg/ffprobe) missing lands in _pres_video_missing ONLY -- it can never be
   # hidden inside _pres_missing, and it can never fake a required failure either.
   # A canon row that omits the classification defaults to required (fail closed).
+  # _pres_verified_add <name>: append a canon row this pass ACTUALLY verified present,
+  # once. Same dynamic-scoping contract as _pres_missing_add -- _pres_verified_names is a
+  # local of converge_presentation_deps, this function's caller. Lets the success
+  # sentence name the verified set instead of a hard-coded list.
+  _pres_verified_add() {
+    case " ${_pres_verified_names:-} " in
+      *" $1 "*) return 0 ;;
+    esac
+    _pres_verified_names="${_pres_verified_names:-} $1"
+  }
   pres_deps_verify_rows() {
     local _n _k _s _pkgs _req _feats _py
     local _canon=""
@@ -17622,12 +17794,12 @@ PY
       case "$_k" in
         __canon__)     _pres_missing_add "__CANON_UNPARSABLE__" ;;
         binary)
-          if command -v "$_s" >/dev/null 2>&1; then :; else
+          if command -v "$_s" >/dev/null 2>&1; then _pres_verified_add "$_s"; else
             if [ "$_req" = "0" ]; then _pres_video_missing_add "$_s"; else _pres_missing_add "$_s"; fi
           fi ;;
         python_import)
           [ -z "$_s" ] && continue
-          if "$_py" -c "import ${_s}" >/dev/null 2>&1; then :; else
+          if "$_py" -c "import ${_s}" >/dev/null 2>&1; then _pres_verified_add "python(${_s})"; else
             if [ "$_req" = "0" ]; then _pres_video_missing_add "python(${_s})"; else _pres_missing_add "python(${_s})"; fi
           fi ;;
         *)             _pres_missing_add "${_n}(unknown-kind:${_k})" ;;
@@ -17801,6 +17973,7 @@ PY
     # persisted so CC can surface degraded readiness, never claim ready from
     # content-copy success alone.
     local _pres_missing=""
+    local _pres_verified_names=""
     local _pres_video_missing=""
     local _pres_versions=""
     local _pres_python_ver=""
@@ -17812,17 +17985,22 @@ PY
       _pres_missing="${_pres_missing} venv(missing at $_PRES_VENV)"
     fi
     command -v tesseract >/dev/null 2>&1 || _pres_missing="${_pres_missing} tesseract"
-    # PD-917: ffmpeg/ffprobe are NOT classified by hand here. presentation-deps.json
-    # is the one canon (both required=false) and pres_deps_verify_rows reads that
-    # classification: a missing optional dep lands in _pres_video_missing only, so a
-    # deck-only run is never blocked. Change the canon, not this block, to change
-    # the verdict.
+    # PD-917/PD-928: ffmpeg/ffprobe are NOT classified by hand here.
+    # presentation-deps.json is the one canon (PD-928 now marks BOTH required=true)
+    # and pres_deps_verify_rows reads that classification, so a missing row lands in
+    # _pres_missing or _pres_video_missing according to the canon, never by name.
+    # Change the canon, not this block, to change the verdict.
     pres_deps_verify_rows
     if [ -n "$_pres_missing" ]; then
       echo "  ⚠⚠ PRESENTATION_DEPS_MISSING after converge:${_pres_missing}. The Skill 23 presentation pipeline will refuse every deck build at GATE 1 until these resolve. Department venv (FIX 71): bash ${SKILLS_DIR:-${OC_CONFIG:-$HOME/.openclaw}/skills}/shared-utils/oc-python.sh venv ${OC_CONFIG:-$HOME/.openclaw}/.venv-presentations && ${OC_CONFIG:-$HOME/.openclaw}/.venv-presentations/bin/python -m pip install reportlab python-pptx pypdf pytesseract. Mac system deps: brew install poppler; brew install --cask libreoffice; brew install ffmpeg; brew install tesseract. VPS: bash $_PRES_OC_ROOT/scripts/reassert-presentation-deps.sh"
       echo "  [pres-readiness] aggregated updater result PRESERVED: unrelated department updates already performed are NOT rolled back; the final exit code latches this readiness verdict."
     else
-      echo "  ✓ presentation deps converged: soffice + pdftoppm + venv(reportlab + python-pptx + pypdf + pytesseract) + ffmpeg/ffprobe + tesseract all present (canon-checked)"
+      # The success sentence names ONLY the canon rows that just verified, read back
+      # from the canon. The old fixed string hard-coded "ffmpeg/ffprobe" regardless of
+      # what pres_deps_verify_rows actually checked, so it could claim a dependency was
+      # present on the strength of a canon that classified it optional. Naming the
+      # verified set makes the sentence true by construction.
+      echo "  ✓ presentation deps converged (canon-checked): ${_pres_verified_names:-none recorded}"
     fi
     if [ -n "$_pres_video_missing" ]; then
       echo "  ℹ PRESENTATION_VIDEO_DEPS_MISSING (optional branch):${_pres_video_missing}. Deck, presenter guide, workbook and QC can still run; the P9.6-WEBINAR-VIDEO branch is disabled until these resolve. Mac: brew install ffmpeg. VPS: bash $_PRES_OC_ROOT/scripts/reassert-presentation-deps.sh"
@@ -18111,7 +18289,7 @@ PY
       echo "  ============================================================"
     } >&2
     rm -f "$SKILLS_DIR/.onboarding-version" 2>/dev/null || true
-    if [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
+    if ! _oc_copy_mode && [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
       rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" 2>/dev/null || true
     fi
   fi

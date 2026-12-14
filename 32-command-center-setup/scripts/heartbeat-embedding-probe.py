@@ -151,6 +151,18 @@ def _find_db(explicit: str | None = None) -> str | None:
     # authoritative statement of which checkout (and so which database) the
     # Command Center is. The shared resolver and the fixed folder names below
     # can point at a stale sibling and did on the operator Mac.
+    # Z22 D5: state file naming a gone checkout / state=absent -> no legacy fallback.
+    _hdr = _state_dir_candidate.__doc__ or ""
+    _raw = Path(os.environ.get("OPENCLAW_ROOT") or ("/data/.openclaw" if Path("/data/.openclaw").is_dir() else str(Path.home() / ".openclaw"))) / "skills" / ".command-center-state"
+    _txt = ""
+    try: _txt = _raw.read_text(encoding="utf-8", errors="replace")
+    except OSError: pass
+    _kv = {}
+    for _l in _txt.splitlines():
+        if "=" in _l:
+            _k,_v=_l.split("=",1); _kv[_k.strip()]=_v.strip()
+    if _txt and ( (_kv.get("state")=="absent" and not _kv.get("dir")) or (_kv.get("dir") and not Path(_kv["dir"]).is_dir()) ):
+        return None
     state_dir = _state_dir_candidate()
     if state_dir:
         for cand in (state_dir / "mission-control.db",
