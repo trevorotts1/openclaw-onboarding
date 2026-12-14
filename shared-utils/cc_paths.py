@@ -145,6 +145,51 @@ def _default_db(cc: Path) -> Path | None:
     return None
 
 
+def _db_companies(db: Path) -> list[str] | None:
+    """All company slugs the database serves, or None when unreadable/absent.
+
+    Read-only. None (undetermined) only for a genuinely unreadable DB;
+    an empty list is a readable DB serving no company.
+    """
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            has = con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='companies'"
+            ).fetchone()
+            slugs = [str(r[0]) for r in con.execute("SELECT slug FROM companies")] if has else []
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return slugs
+
+
+def _db_company(db: Path) -> str | None:
+    slugs = _db_companies(db)
+    return slugs[0] if slugs is not None and len(slugs) == 1 else None
+
+
+def _cc_workspace(cc: Path | None) -> str | None:
+    """CC_WORKSPACE from env then the checkout's .env.local (real source, Z22 D3)."""
+    v = os.environ.get("CC_WORKSPACE", "").strip()
+    if v:
+        return v
+    if cc is not None:
+        try:
+            for line in (cc / ".env.local").read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line.startswith("export "):
+                    line = line[7:].lstrip()
+                if line.startswith("CC_WORKSPACE="):
+                    value = line.split("=", 1)[1].strip().strip("'\"")
+                    if value:
+                        return value
+        except OSError:
+            pass
+    return None
+
+
 def _db_max_migration(db: Path) -> int | None:
     """Highest id in the DB's own _migrations ledger, or None when unreadable."""
     try:
@@ -261,6 +306,141 @@ def resolve(root: Path | None = None, cc: Path | None = None) -> dict:
     }
 
 
+def _build_state(root: Path) -> dict:
+    """<root>/workspace/.workforce-build-state.json ({} when absent/unreadable)."""
+    try:
+        data = json.loads(
+            (root / "workspace" / ".workforce-build-state.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _selected_company(root: Path, cc: Path | None) -> str | None:
+    """The company this box says it serves: CC COMPANY_SLUG, else build-state slug."""
+    if cc is not None:
+        try:
+            for line in (cc / ".env.local").read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line.startswith("export "):
+                    line = line[7:].lstrip()
+                if line.startswith("COMPANY_SLUG="):
+                    value = line.split("=", 1)[1].strip().strip("'\"")
+                    if value:
+                        return value
+        except OSError:
+            pass
+    state = _build_state(root)
+    for key in ("companySlug", "clientSlug"):
+        value = state.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def deployment(root: Path | None = None, cc: Path | None = None) -> dict:
+    """The trusted deployment tuple and ONE status every consumer publishes.
+
+    Owner: Z22 (service, database and installation identity used by 08, 09 and
+    Skill 75). Read-only: opens nothing but .command-center-state, .env.local,
+    build-state, migrations.ts and the database in mode=ro, so a missing
+    database is never created as an empty file.
+
+    status is exactly one of:
+      current           the checkout the state file names is the one resolved,
+                        its database is that checkout's own, not stale, and the
+                        company it serves matches the box's selected company
+      stale-db          the database is behind the checkout's migrations
+      wrong-company     the database serves a company the box did not select
+      service-missing   a state file NAMES a checkout/dir that is gone: the
+                        service is EXPECTED here and is missing (blocks)
+      ambiguous         several distinct live databases claim the same box
+      not-installed     intentionally absent: no state file, no checkout (the
+                        headless/never-had-a-dashboard case; never a failure)
+      interview-pending onboarding is incomplete: unproven, nothing retired
+    """
+    root = openclaw_root(root)
+    state = _read_state(root)
+    stated = state.get("dir", "").strip()
+    resolved = resolve(root, cc)
+    cc_path = Path(resolved["cc_dir"]) if resolved["cc_dir"] else None
+    build = _build_state(root)
+
+    if state.get("state") == "absent" and not stated:
+        # Z22 D1: updater's own no-dashboard marker is authoritative absence.
+        status, why = "not-installed", "state=absent marker: intentionally absent Command Center"
+        return {
+            "status": status, "reason": why,
+            "client": _selected_company(root, None),
+            "installation": None, "workspace": _cc_workspace(None),
+            "database": None, "revision": resolved["cc_head"],
+            "db_max_migration": resolved["db_max_migration"],
+            "checkout_max_migration": resolved["checkout_max_migration"],
+            "stale_candidates": resolved["stale_candidates"],
+        }
+    if stated and (cc_path is None or not Path(os.path.expanduser(stated)).is_dir()):
+        status, why = "service-missing", (
+            "skills/.command-center-state names %s but no such checkout exists" % stated
+        )
+        return {
+            "status": status, "reason": why,
+            "client": _selected_company(root, None),
+            "installation": None, "workspace": _cc_workspace(None),
+            "database": None, "revision": resolved["cc_head"],
+            "db_max_migration": resolved["db_max_migration"],
+            "checkout_max_migration": resolved["checkout_max_migration"],
+            "stale_candidates": resolved["stale_candidates"],
+        }
+    elif cc_path is None:
+        # A box that never had a dashboard: its own outcome, checked BEFORE the
+        # interview so an absent board is never mislabelled as an unfinished one.
+        status, why = "not-installed", "no Command Center state file or checkout on this box"
+    elif build.get("interviewComplete") is not True:
+        status, why = "interview-pending", "interviewComplete is not true; deployment unproven"
+    elif resolved["refused"]:
+        status, why = "stale-db", resolved["refusal_reason"] or "stale database"
+    else:
+        db = Path(resolved["cc_db_path"]) if resolved["cc_db_path"] else None
+        wanted = _selected_company(root, cc_path)
+        served_all = _db_companies(db) if db is not None else None
+        if db is None:
+            status, why = "service-missing", "checkout %s has no readable database" % cc_path
+        elif wanted and served_all is not None and wanted not in served_all:
+            status, why = "wrong-company", (
+                "database serves %r, the box selected %r" % (served_all, wanted)
+            )
+        elif not stated:
+            # No state file: the checkout came from candidate order, so a second
+            # live database at a different level means no authoritative selector.
+            levels = {resolved["db_max_migration"]}
+            for cand in resolved["stale_candidates"]:
+                levels.add(_db_max_migration(Path(cand)))
+            if len(levels) > 1:
+                status, why = "ambiguous", (
+                    "no .command-center-state and %d live databases at different "
+                    "migration levels; none can be proven the one the service opens"
+                    % (len(levels) + 1)
+                )
+            else:
+                status, why = "current", "resolved by candidate order; no state file"
+        else:
+            status, why = "current", ""
+
+    return {
+        "status": status,
+        "reason": why,
+        "client": _selected_company(root, cc_path),
+        "installation": str(cc_path) if cc_path is not None else None,
+        "workspace": _cc_workspace(cc_path),
+        "database": None if status == "service-missing" else resolved["cc_db_path"],
+        "revision": resolved["cc_head"],
+        "db_max_migration": resolved["db_max_migration"],
+        "checkout_max_migration": resolved["checkout_max_migration"],
+        "stale_candidates": resolved["stale_candidates"],
+    }
+
+
 def _load_compat(repo_root: Path) -> dict:
     return json.loads((repo_root / "cc-compat.json").read_text(encoding="utf-8"))
 
@@ -305,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cc-dir", help="Command Center checkout (default: resolve it)")
     ap.add_argument("--check-pin", action="store_true", help="read-only: which dec8 units the pinned tag lacks")
     ap.add_argument("--cc-checkout", help="checkout used by --check-pin")
+    ap.add_argument("--deployment", action="store_true",
+                    help="print the Z22 deployment identity tuple and its one status")
     args = ap.parse_args(argv)
 
     if args.check_pin:
@@ -312,6 +494,17 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.cc_checkout) if args.cc_checkout else (Path(args.cc_dir) if args.cc_dir else None)
         )
         return 0 if not missing else 1
+
+    if args.deployment:
+        payload = deployment(
+            Path(args.root) if args.root else None,
+            Path(args.cc_dir) if args.cc_dir else None,
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(payload["status"])
+        return 0 if payload["status"] in ("current", "not-installed") else 1
 
     payload = resolve(
         Path(args.root) if args.root else None,

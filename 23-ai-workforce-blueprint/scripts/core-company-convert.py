@@ -82,6 +82,22 @@ try:
 except Exception:  # noqa: BLE001
     workforce_state = None
 
+# Z22: ONE deployment-identity resolver for every consumer (shared-utils/cc_paths.py).
+# Absent (an old box that has not rolled yet) degrades to the legacy local proof.
+_CC_PATHS = None
+for _su in (HERE.parent.parent / "shared-utils", HERE.parent / "shared-utils",
+            Path(os.path.expanduser(os.environ.get("OPENCLAW_ROOT") or "~/.openclaw"))
+            / "skills" / "shared-utils", Path("/data/.openclaw/skills/shared-utils")):
+    if (_su / "cc_paths.py").is_file():
+        if str(_su) not in sys.path:
+            sys.path.insert(0, str(_su))
+        try:
+            import cc_paths as _CC_PATHS
+        except Exception:  # noqa: BLE001
+            _CC_PATHS = None
+        if _CC_PATHS is not None:
+            break
+
 MARKER_KEY = "rosterModel"
 MARKER = "core-v1"
 PHASE_KEY = "coreCompanyPhase"
@@ -2104,40 +2120,58 @@ def _cc_dir(state):
 
 
 def _proof_cc_marker(box, state):
+    """Z22 B2: the marker counts only on the checkout the ACTIVE SERVICE uses.
+
+    The state file's ``dir=`` is the box's authoritative statement of which
+    checkout runs (update-skills.sh writes it). A marker found in some other
+    tree proves nothing: a first candidate hit, an old timestamp or a failed
+    Git read is not a deployment. Deployed = the state-named checkout holds
+    the marker AND that checkout is not behind the state file's ``head=``.
+
+    Two outcomes, never a silent one:
+      deployed        (True)   the active checkout carries the marker
+      intentionally-absent (True) no state file and no checkout: the box
+                      legitimately has no dashboard, so the fold is not blocked
+      anything else   (False)  expected-but-missing, stale, or marker-less
+    """
     marker = "DEPARTMENT_HEAD_FALLBACK"
-    cands = []
     pointer = Path(box.root) / CC_STATE
-    try:
-        for line in pointer.read_text(encoding="utf-8").splitlines():
-            if line.startswith("dir=") and line[4:].strip():
-                cands.append(Path(line[4:].strip()))
-                break
-    except OSError:
-        pass
-    cands += _cc_dir(state)
-    cands += [Path("/data/projects/command-center"),
-              Path.home() / "projects" / "command-center",
-              box.root.parent / "projects" / "command-center"]
+    stated = ""
     head = ""
     try:
         for line in pointer.read_text(encoding="utf-8").splitlines():
-            if line.startswith("head=") and line[5:].strip():
+            if line.startswith("dir=") and line[4:].strip() and not stated:
+                stated = line[4:].strip()
+            elif line.startswith("head=") and line[5:].strip() and not head:
                 head = line[5:].strip()
-                break
     except OSError:
-        head = ""
-    for cand in cands:
-        source = Path(cand) / "src" / "lib" / "routing" / "executor-runtime.ts"
-        try:
-            if marker in source.read_text(encoding="utf-8", errors="replace"):
-                ok_head, why = _cc_head_ok(Path(cand), head)
-                if not ok_head:
-                    continue
-                return True, "command center marker present at %s%s" % (
-                    cand, (" " + why) if why else "")
-        except OSError:
-            continue
-    return False, "command center lacks CORE-01 marker %s" % marker
+        stated = ""
+    if not stated:
+        if _CC_PATHS is not None:
+            try:
+                dep = _CC_PATHS.deployment(Path(box.root))
+                if dep.get("status") == "not-installed":
+                    return True, "intentionally absent: no Command Center on this box"
+                return False, "no %s dir= line; deployment unproven (%s)" % (
+                    CC_STATE, dep.get("reason") or dep.get("status"))
+            except Exception:  # noqa: BLE001 - resolver absent/broken degrades
+                pass
+        return False, "no %s dir= line; a candidate tree cannot prove deployment" % CC_STATE
+    checkout = Path(stated)
+    if not checkout.is_dir():
+        return False, "state names %s but that checkout does not exist" % checkout
+    ok_head, why = _cc_head_ok(checkout, head)
+    if not ok_head:
+        return False, "state-named checkout is not what the service runs: %s" % why
+    source = checkout / "src" / "lib" / "routing" / "executor-runtime.ts"
+    try:
+        present = marker in source.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False, "state-named checkout %s has no executor-runtime.ts" % checkout
+    if present:
+        return True, "command center marker present at %s%s" % (
+            checkout, (" " + why) if why else "")
+    return False, "command center lacks CORE-01 marker %s at %s" % (marker, checkout)
 
 
 def _cc_head_ok(checkout, head):
