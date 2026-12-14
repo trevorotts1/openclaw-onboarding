@@ -276,6 +276,7 @@ oc_copy_run_env() {
   done
   # Log/backup destinations follow the copy, never the live Downloads.
   printf "export OPENCLAW_LOG_DIR=%q\n" "$_root/logs"
+  printf "export OC_BACKUPS=%q OC_INSTALL_LOG_DIR=%q\n" "$_root/backups" "$_root/logs/install"
 }
 # <<< COPY-RUN-GUARD END <<<
 
@@ -496,6 +497,10 @@ PY
     OC_DOWNLOADS="$HOME/Downloads"
     OC_BACKUPS="$HOME/Downloads/openclaw-backups"
     OC_INSTALL_LOG_DIR="$OC_BACKUPS/install-logs"
+    if _oc_copy_mode; then
+      OC_BACKUPS="$root/backups"
+      OC_INSTALL_LOG_DIR="$root/logs/install"
+    fi
   else
     OC_DOWNLOADS="${root%/*}/Downloads"
     # Contabo: the volume is the OpenClaw root, not $HOME (D04), so the master
@@ -505,7 +510,7 @@ PY
     OC_INSTALL_LOG_DIR="$root/logs/install"
   fi
   export OPENCLAW_PLATFORM OPENCLAW_RUNTIME_TOPOLOGY OPENCLAW_ROOT
-  export OC_CONFIG OC_ROOT OC_SKILLS_DIR OC_WORKSPACE_DEFAULT OC_JSON
+  export OC_CONFIG OC_ROOT OC_SKILLS_DIR OC_WORKSPACE_DEFAULT OC_JSON OC_BACKUPS OC_INSTALL_LOG_DIR OC_DOWNLOADS
   export OPENCLAW_WORKSPACE_PATH OPENCLAW_WORKSPACE_ROOT
 }
 

@@ -7987,6 +7987,7 @@ detect_legacy_sunday_crontab() {
 # owner notification. The OpenClaw cron (America/New_York) remains the
 # sole Sunday update mechanism.
 retire_legacy_sunday_crontab() {
+  if _oc_copy_mode; then return 0; fi
   if ! command -v crontab >/dev/null 2>&1; then
     return 0
   fi
@@ -14698,7 +14699,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   # R6: the same legacy master-files dir also holds a CHANGELOG.md copy that no
   # roll ever refreshed (boxes froze at v11.18.3). Refresh it WHEN the dir
   # exists (never create the dir); the bundle is still on disk at this point.
-  if [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
+  if ! _oc_copy_mode && [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
     cp -p "$ONBOARDING_DIR/CHANGELOG.md" "$HOME/Downloads/openclaw-master-files/CHANGELOG.md" 2>/dev/null \
       && echo "  ✓ CHANGELOG.md refreshed in openclaw-master-files" || true
   fi
@@ -14775,6 +14776,10 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   # those two stale files from already-wired boxes.
   _OC_HOOKS_DEST="$HOME/.openclaw/hooks"
   [ -d "/data/.openclaw" ] && _OC_HOOKS_DEST="/data/.openclaw/hooks"
+  _oc_hooks_skip=0
+  if _oc_copy_mode; then _OC_HOOKS_DEST="$(oc_copy_run_given)/hooks"; fi
+  if oc_copy_run_deny "$_OC_HOOKS_DEST" _oc_cat; then _oc_hooks_skip=1; fi
+  if [ "$_oc_hooks_skip" = 0 ]; then
   mkdir -p "$_OC_HOOKS_DEST" 2>/dev/null || true
   if [ -d "$EXTRACTED_DIR/hooks" ]; then
     # Bug F: the old top-level `hooks/*.sh` glob was non-recursive (silently
@@ -14789,6 +14794,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
     else
       echo "  ✗ hooks/ library copy FAILED (source: $EXTRACTED_DIR/hooks, dest: $_OC_HOOKS_DEST) — advisory, does not fail the roll"
     fi
+  fi
   fi
 
   # cc-compat.json: the Command Center release this onboarding pins. Skill 32's

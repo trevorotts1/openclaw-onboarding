@@ -261,5 +261,57 @@ PYEOF
 )"
 [ "$cron_gate" = "GATED" ] && ok "T9 weekly cron registration is copy-gated before the live branch" || bad "T9 weekly cron branch lacks a copy-mode gate"
 
+# ---------------------------------------------------------------------------
+# T10 (D2-R1..R4, correction 3 FINAL) -- per-residual confinement.
+# ---------------------------------------------------------------------------
+US="$REPO_ROOT/update-skills.sh"
+probe() { python3 - "$US" "$2" "$3" <<'PYEOF'
+import sys
+src=open(sys.argv[1]).read(); i=src.index(sys.argv[2])
+print('OK' if sys.argv[3] in src[i:i+600] else 'OPEN')
+PYEOF
+}
+# R1 source: hooks dest repoint + deny near staging site.
+[ "$(probe hooks '_OC_HOOKS_DEST="$HOME/.openclaw/hooks"' 'oc_copy_run_deny')" = "OK" ] && ok "T10-R1 hooks staging copy-gated (repoint+deny)" || bad "T10-R1 hooks staging lacks copy gate"
+# R1 behavior (script file, no nested-quote trap).
+mkdir -p "$WORK/bundle/hooks" "$H/.openclaw/hooks"
+printf 'live-keep\n' > "$H/.openclaw/hooks/lib-test-gate.sh"; printf 'bundle\n' > "$WORK/bundle/hooks/lib-test-gate.sh"
+printf '%s\n' 'source "$COMMON"' '_OC_HOOKS_DEST="$HOME/.openclaw/hooks"' \
+  'if _oc_copy_mode; then _OC_HOOKS_DEST="$(oc_copy_run_given)/hooks"; fi' \
+  '_skip=0; oc_copy_run_deny "$_OC_HOOKS_DEST" _c && _skip=1' \
+  '[ "$_skip" = 0 ] && cp -Rf "$EXTRACTED_DIR/hooks/." "$_OC_HOOKS_DEST/"' \
+  'printf "dest=%s live=%s copy=%s\n" "$_OC_HOOKS_DEST" "$(cat "$HOME/.openclaw/hooks/lib-test-gate.sh")" "$(cat "$OPENCLAW_ROOT/hooks/lib-test-gate.sh" 2>/dev/null)"' > "$WORK/r1.sh"
+out="$(HOME="$H" OPENCLAW_ROOT="$COPY" COMMON="$COMMON" EXTRACTED_DIR="$WORK/bundle" bash "$WORK/r1.sh")"
+case "$out" in *dest="$COPY/hooks"*live=live-keep*copy=bundle*) ok "T10-R1 live hooks untouched, copy hooks written" ;; *) bad "T10-R1 behavior wrong: '$out'" ;; esac
+# R2 source + behavior (fake crontab must never be invoked under copy pin).
+[ "$(probe crontab 'retire_legacy_sunday_crontab()' '_oc_copy_mode')" = "OK" ] && ok "T10-R2 retire head gated (covers both call sites)" || bad "T10-R2 crontab lacks head gate"
+mkdir -p "$WORK/bin"; printf '#!/usr/bin/env bash\necho X >> "$HOME/crontab.log"\n[ "$1" = "-l" ] && printf "0 3 * * 0 /x\n"\n' > "$WORK/bin/crontab"; chmod +x "$WORK/bin/crontab"
+{ printf '%s\n' 'source "$COMMON"'; sed -n '/^detect_legacy_sunday_crontab()/,/^}/p' "$US"; sed -n '/^retire_legacy_sunday_crontab()/,/^}/p' "$US"; printf '%s\n' 'retire_legacy_sunday_crontab; echo DONE'; } > "$WORK/r2.sh"
+out="$(HOME="$H" OPENCLAW_ROOT="$COPY" PATH="$WORK/bin:$PATH" COMMON="$COMMON" bash "$WORK/r2.sh" 2>&1)"
+[ ! -f "$H/crontab.log" ] && ok "T10-R2 copy run never invokes crontab" || bad "T10-R2 copy run invoked crontab"
+# R3 source + behavior.
+seg="$(python3 - "$US" <<'PYEOF'
+import sys
+src=open(sys.argv[1]).read(); i=src.index('CHANGELOG.md" ]; then', src.index('openclaw-master-files'))
+print('OK' if '_oc_copy_mode' in src[max(0,i-120):i] else 'OPEN')
+PYEOF
+)"
+[ "$seg" = "OK" ] && ok "T10-R3 live CHANGELOG copy-gated" || bad "T10-R3 CHANGELOG lacks copy gate"
+mkdir -p "$H/Downloads/openclaw-master-files" "$WORK/bundle2"; printf 'LIVE\n' > "$H/Downloads/openclaw-master-files/CHANGELOG.md"; printf 'BUNDLE\n' > "$WORK/bundle2/CHANGELOG.md"
+printf '%s\n' 'source "$COMMON"' 'if ! _oc_copy_mode && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then cp -p "$ONBOARDING_DIR/CHANGELOG.md" "$HOME/Downloads/openclaw-master-files/CHANGELOG.md"; fi' > "$WORK/r3.sh"
+HOME="$H" OPENCLAW_ROOT="$COPY" COMMON="$COMMON" ONBOARDING_DIR="$WORK/bundle2" bash "$WORK/r3.sh"
+[ "$(cat "$H/Downloads/openclaw-master-files/CHANGELOG.md")" = "LIVE" ] && ok "T10-R3 live CHANGELOG untouched under copy pin" || bad "T10-R3 live CHANGELOG overwritten"
+# R4: mac vars follow copy, env exports them, mkdir confined; live control intact.
+printf '%s\n' 'source "$COMMON"' 'oc_detect_platform(){ printf mac; }' 'oc_set_platform_paths >/dev/null 2>&1' 'printf "%s|%s\n" "$OC_BACKUPS" "$OC_INSTALL_LOG_DIR"' 'mkdir -p "$OC_BACKUPS" "$OC_INSTALL_LOG_DIR"' > "$WORK/r4.sh"
+rm -rf "$H/Downloads/openclaw-backups"
+out="$(HOME="$H" OPENCLAW_ROOT="$COPY" COMMON="$COMMON" bash "$WORK/r4.sh")"
+[ "$out" = "$COPY/backups|$COPY/logs/install" ] && [ ! -e "$H/Downloads/openclaw-backups" ] && [ -d "$COPY/logs/install" ] && ok "T10-R4 mac paths+mkdir confined to copy, live Downloads absent" || bad "T10-R4 mac confinement wrong: '$out' live=$(test -e "$H/Downloads/openclaw-backups" && echo Y || echo N)"
+out="$(run_in "$COPY" 'eval "$(oc_copy_run_env)"; printf "%s|%s" "${OC_BACKUPS:-}" "${OC_INSTALL_LOG_DIR:-}"')"
+[ "$out" = "$COPY/backups|$COPY/logs/install" ] && ok "T10-R4 bounded env exports copy backup/log dirs" || bad "T10-R4 bounded env wrong: '$out'"
+printf '%s\n' 'source "$COMMON"' 'export OPENCLAW_WORKSPACE_PATH="$HOME/.openclaw/workspace"' 'oc_detect_platform(){ printf mac; }' 'oc_set_platform_paths >/dev/null' 'printf "%s|%s\n" "$OC_BACKUPS" "$OC_INSTALL_LOG_DIR"' > "$WORK/r4live.sh"
+mkdir -p "$H/.openclaw/workspace"
+out="$(HOME="$H" COMMON="$COMMON" bash "$WORK/r4live.sh" 2>&1)"
+[ "$out" = "$H/Downloads/openclaw-backups|$H/Downloads/openclaw-backups/install-logs" ] && ok "T10-R4 live control: no pin keeps mac defaults" || bad "T10-R4 live defaults changed: '$out'"
+
 printf 'RESULT: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
