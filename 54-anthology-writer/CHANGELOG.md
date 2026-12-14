@@ -1,4 +1,8 @@
 # Changelog — Anthology Writer (Skill 54)
+## v2.0.10 - 2026-12-13 - version surfaces reconciled (B15)
+
+- Manifest, skill-version.txt and SKILL.md reconciled at v2.0.10 so verify.sh version-consistency passes on all four surfaces. The Dec 1 G3 bump raised those three surfaces to v2.0.9 without a changelog entry, leaving the changelog head at v2.0.8. No behaviour change.
+
 ## v2.0.8 - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 
 - Version bumped so the folded content carries the version G3 requires above main. No functional change.
