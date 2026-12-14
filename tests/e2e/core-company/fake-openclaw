@@ -214,7 +214,7 @@ def job_label(job, index):
 
 # ── commands ───────────────────────────────────────────────────────────────
 CRON_HELP = (
-    "cron list [--json] [--agent <id>]\n"
+    "cron list [--json] [--agent <id>] --all\n"
     "cron edit <job-id> [--agent <id>] [--message <text>] [--system-event <text>]\n"
     "         [--command <text>] [--cron <expr>] [--no-deliver]\n"
     "         [--disable | --enable]\n"
@@ -253,7 +253,7 @@ def cmd_cron_list(rest):
     if "--help" in rest or "-h" in rest:
         out(CRON_HELP)
         return EXIT_OK
-    known = {"--json", "--agent"}
+    known = {"--json", "--agent", "--all"}
     for arg in rest:
         if arg.startswith("-") and arg not in known:
             die(EXIT_MALFORMED, "unknown cron list flag: %s" % arg)

@@ -390,6 +390,75 @@ class Z06(unittest.TestCase):
                          "the plan was on disk while the row still named the agent")
         self.assertEqual(seen[0][0][0]["to"], "dept-creative-media")
 
+    def test_d1_head_twin_before_agent_row_moves_only_agent_row(self):
+        twin = {"channel": "telegram", "accountId": "shared", "peer": "5"}
+        rows = [{"agentId": "dept-creative-media", "match": dict(twin)},
+                {"agentId": "dept-video", "match": dict(twin)}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        ok, detail, moved = self.m._move_bindings(
+            self.box(), "dept-video", "dept-creative-media")
+        self.assertTrue(ok, detail)
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual([b["agentId"] for b in after],
+                         ["dept-creative-media", "dept-creative-media"])
+        ok2, why2 = self.m._bindings_prove(self.box(), "dept-creative-media", moved)
+        self.assertTrue(ok2, why2)
+
+    def test_d1_two_agents_sharing_key_fold_sequentially(self):
+        twin = {"channel": "telegram", "accountId": "shared", "peer": "5"}
+        rows = [{"agentId": "a1", "match": dict(twin)},
+                {"agentId": "a2", "match": dict(twin)}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        ok1, d1, _ = self.m._move_bindings(self.box(), "a1", "dept-creative-media")
+        self.assertTrue(ok1, d1)
+        ok2, d2, _ = self.m._move_bindings(self.box(), "a2", "dept-creative-media")
+        self.assertTrue(ok2, d2)
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual([b["agentId"] for b in after],
+                         ["dept-creative-media", "dept-creative-media"])
+
+    def test_d1_undo_with_head_twin_never_rewrites_unrelated_row(self):
+        twin = {"channel": "telegram", "accountId": "shared", "peer": "9"}
+        rows = [{"agentId": "dept-video", "match": dict(twin)}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        plan = self.m._binding_plan(self.box(), "dept-video", "dept-creative-media")
+        ok, detail, moved = self.m._move_bindings(
+            self.box(), "dept-video", "dept-creative-media")
+        self.assertTrue(ok, detail)
+        # Later edit: moved row's match changes; a new head twin row appears.
+        live = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        live[0]["match"] = {"channel": "telegram", "peer": "99"}
+        live.append({"agentId": "dept-creative-media", "match": dict(twin)})
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": live}))
+        self.m._bindings_undo(self.box(), "dept-video", plan)
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual(after[0]["agentId"], "dept-creative-media")
+        self.assertEqual(after[1]["agentId"], "dept-creative-media")
+        self.assertEqual(plan[0].get("undo"), "row changed since the move; left as found")
+
+    def test_d4_retry_after_kill_keeps_journal_and_rollback_restores(self):
+        rows = [{"agentId": "dept-video", "match": {"channel": "telegram", "peer": "9"}}]
+        (self.root / "openclaw.json").write_text(json.dumps({"bindings": rows}))
+        journaled = []
+        def journal(planned):
+            journaled.append([dict(r) for r in planned])
+        ok, detail, moved = self.m._move_bindings(
+            self.box(), "dept-video", "dept-creative-media", journal=journal)
+        self.assertTrue(ok, detail)
+        # Simulate kill-after-write: journal holds planned rows, retry plan empty.
+        saved = [dict(r) for r in journaled[0]]
+        for r in saved:
+            r["index"] = moved[0]["index"]
+        ok2, d2, moved2 = self.m._move_bindings(
+            self.box(), "dept-video", "dept-creative-media", journal=journal)
+        self.assertTrue(ok2, d2)
+        self.assertEqual(moved2, [])
+        # Rollback from the pre-write journal restores the binding.
+        self.m._bindings_undo(self.box(), "dept-video", saved)
+        after = json.loads((self.root / "openclaw.json").read_text())["bindings"]
+        self.assertEqual(after[0]["agentId"], "dept-video")
+        self.assertEqual(saved[0].get("undo"), "restored")
+
     # ── B4 worksheet ──────────────────────────────────────────────────────
     def test_b4_worksheet_is_written_from_the_receipt_and_carries_no_payload(self):
         receipt = {"retired": [{"id": "dept-video", "done": True,

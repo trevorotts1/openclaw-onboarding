@@ -779,6 +779,8 @@ def _cron_jobs():
 
     flags = []
     help_proc = run([exe, "cron", "list", "--help"])
+    if help_proc is None or help_proc.returncode != 0:
+        return None  # unverifiable probe: bare listing would be trusted (Z06-D2)
     probed_no_switch = False
     if help_proc is not None and help_proc.returncode == 0:
         tokens = (help_proc.stdout or b"").decode("utf-8", "replace").split()

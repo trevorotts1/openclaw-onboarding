@@ -3762,13 +3762,22 @@ def _binding_plan(box, agent_id, head_id):
     """Every binding the plan moves for this agent, keyed for a safe undo."""
     cfg = box.cfg()
     rows, occurrences = [], {}
+    head_counts = {}
+    for b in cfg.get("bindings") or []:
+        if not isinstance(b, dict) or str(b.get("agentId") or "") != head_id:
+            continue
+        k = _binding_key(b)
+        head_counts[k] = head_counts.get(k, 0) + 1
     for index, b in enumerate(cfg.get("bindings") or []):
         if not isinstance(b, dict) or str(b.get("agentId") or "") != agent_id:
             continue
         key = _binding_key(b)
         occurrence = occurrences.get(key, 0)
         occurrences[key] = occurrence + 1
+        # Z06-D1: position among rows already naming the head at plan time,
+        # so a pre-existing head twin never shifts the occurrence count.
         rows.append({"index": index, "key": key, "occurrence": occurrence,
+                     "head_before": head_counts.get(key, 0),
                      "from": agent_id,
                      "match": json.loads(json.dumps(b.get("match"))),
                      "binding": json.loads(json.dumps(b)), "to": head_id})
@@ -4759,18 +4768,26 @@ def _move_bindings(box, agent_id, head_id, journal=None):
         return True, "", []
     if journal is not None:
         journal(rows)
-    owners = {agent_id, head_id}
+    # Z06-D1: locate by agent-owned occurrence only (+ ownerless default);
+    # a head twin never counts. Sequential folds sharing a key stay disjoint
+    # because each fold's plan counts only its own agent's rows.
+    owners = {agent_id}  # ownerless default never counts (Z06-D1)
 
     def mutate(c):
         live = c.get("bindings") or []
+        # Snapshot target indexes first (Z06-D1): flipping a row to the head
+        # mid-loop would shift the agent-owned occurrence count for twins.
+        targets = []
         for r in rows:
             index, row = _binding_locate(live, r, owners=owners)
             if index is None:
                 raise Failed("binding %s vanished before the move" % r["key"][:80])
-            if str(row.get("agentId") or "") not in ("", agent_id):
+            if str(row.get("agentId") or "") != agent_id:
                 raise Failed("binding %s is no longer owned by %s"
                              % (r["key"][:80], agent_id))
-            row["agentId"] = head_id
+            targets.append((r, index))
+        for r, index in targets:
+            live[index]["agentId"] = head_id
             r["index"] = index
         return True
 
@@ -4780,10 +4797,24 @@ def _move_bindings(box, agent_id, head_id, journal=None):
     except ValueError as exc:
         return False, "settings unreadable after the binding move: %s" % exc, rows
     bindings = fresh.get("bindings") or []
+    # Z06-D1 verify: per-key head count grew by exactly the planned rows, and
+    # every planned row now sits at its head_before + occurrence position.
+    planned_by_key = {}
     for r in rows:
-        index, row = _binding_locate(bindings, r, owners=owners)
-        if index is None or str(row.get("agentId") or "") != head_id:
-            return False, "binding %d does not name %s" % (r["index"], head_id), rows
+        planned_by_key[r["key"]] = planned_by_key.get(r["key"], 0) + 1
+    for key, n in planned_by_key.items():
+        have = len(_binding_positions(bindings, key, owners={head_id}))
+        have_before = next(r["head_before"] for r in rows if r["key"] == key)
+        if have != have_before + n:
+            return False, "binding %s head count %d, expected %d" % (
+                key[:80], have, have_before + n), rows
+        head_positions = _binding_positions(bindings, key, owners={head_id})
+        for r in rows:
+            if r["key"] != key:
+                continue
+            pos = r.get("head_before", 0) + r["occurrence"]
+            if pos >= len(head_positions) or head_positions[pos] != r["index"]:
+                return False, "binding %d does not name %s" % (r["index"], head_id), rows
     if journal is not None:
         journal(rows)
     return True, "", rows
@@ -4796,8 +4827,20 @@ def _bindings_prove(box, head_id, moved):
         return False, str(exc)
     bindings = fresh.get("bindings") or []
     for r in moved:
-        index, row = _binding_locate(bindings, r, owners=_binding_owners(r, head_id))
-        if index is None or str(row.get("agentId") or "") != head_id:
+        if not isinstance(r, dict):
+            continue
+        # Z06-D1: verify by exact index when the journal recorded one, else
+        # by head_before + occurrence position (receipts predating head_before).
+        idx = r.get("index")
+        if isinstance(idx, int) and 0 <= idx < len(bindings):
+            if str(bindings[idx].get("agentId") or "") != head_id:
+                return False, "binding lost"
+            continue
+        key = str(r.get("key") or "")
+        hits = _binding_positions(bindings, key, owners={head_id}) if key else []
+        pos = (r.get("head_before", 0) if isinstance(r.get("head_before"), int) else 0) \
+            + (r.get("occurrence", 0) if isinstance(r.get("occurrence"), int) else 0)
+        if pos >= len(hits):
             return False, "binding lost"
     return True, ""
 
@@ -4814,11 +4857,15 @@ def _bindings_undo(box, agent_id, moved):
         for r in moved:
             if not isinstance(r, dict):
                 continue
-            index, row = _binding_locate(live, r, owners=_binding_owners(r, agent_id))
-            if index is None:
-                index, row = _binding_locate(live, r)  # divergence probe only; never written below
-            if index is None:
+            # Z06-D1: undo only the exact journal index. A head twin or a
+            # later edit at that index is held, never rewritten.
+            idx = r.get("index")
+            if not (isinstance(idx, int) and 0 <= idx < len(live)):
                 r["undo"] = "row gone; left as found"
+                continue
+            row = live[idx]
+            if _binding_key(row) != str(r.get("key") or ""):
+                r["undo"] = "row changed since the move; left as found"
                 continue
             owner = str(row.get("agentId") or "")
             if owner == agent_id:
@@ -4890,7 +4937,26 @@ def _fold_one(box, receipt, agent_id, head_id):
         flush_receipt(box, receipt)
 
     ok, detail, moved_b = _move_bindings(box, agent_id, head_id, journal=_journal_bindings)
-    row["bindings_moved"] = moved_b
+    # Z06-D4: an empty plan on retry (kill after the settings write) must not
+    # erase the pre-write journal; keep/merge the recorded rows instead.
+    if moved_b or not row.get("bindings_moved"):
+        row["bindings_moved"] = moved_b
+    else:
+        prev = {str(r.get("key") or "") + "#" + str(r.get("occurrence")): r
+                for r in row["bindings_moved"] if isinstance(r, dict)}
+        # Rows already naming the head prove the move landed; keep them
+        # rollbackable. A plan that genuinely never existed stays empty.
+        _cfg_bindings = box.cfg().get("bindings") or []
+        keep = [r for r in row["bindings_moved"] if isinstance(r, dict)
+                and isinstance(r.get("index"), int)
+                and 0 <= r["index"] < len(_cfg_bindings)
+                and str(_cfg_bindings[r["index"]].get("agentId") or "") == head_id
+                and _binding_key(_cfg_bindings[r["index"]]) == str(r.get("key") or "")]
+        if keep:
+            row["bindings_moved"] = keep
+            moved_b = keep
+        else:
+            row["bindings_moved"] = []
     flush_receipt(box, receipt)  # receipt on disk BEFORE anything is removed
     if not ok:
         return "failed", detail
