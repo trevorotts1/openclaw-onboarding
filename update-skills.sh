@@ -14634,7 +14634,8 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
   if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
     echo ""
     echo "  [A3] Running content-gate: verifying destination matches source..."
-    DEST_MANIFEST=$(OC_X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}" bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
+    export OC_X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}"
+    DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
 
     # Compare per-skill digests for skills that were installed this run.
     # We skip skills that were not in scope (ARCHIVED, or not updated by --only).
