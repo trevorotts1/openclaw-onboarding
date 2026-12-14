@@ -210,6 +210,10 @@ os.makedirs(os.path.join(box, "workspace", "departments", "operations-delivery",
 print("box shipped:", " ".join(shipped))
 PY
 
+# Delivered boxes carry scripts/oc-sqlite-store-cap.py; stub proves cover.
+mkdir -p "$BOX/scripts"
+printf 'import sys; sys.exit(0)\n' > "$BOX/scripts/oc-sqlite-store-cap.py"
+
 run_conv() {  # $1.. = converter args
   BOX="$BOX" CALL_LOG="$T/calls.log" PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" \
     TMPDIR="$T/tmp" python3 -I "$SCRIPTS/core-company-convert.py" --root "$BOX" "$@" 2>&1

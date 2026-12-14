@@ -32,6 +32,8 @@ The box (what the WS7 end-to-end test converts):
       a Command Center checkout stub holding the CORE-01 marker
   <home>/.openclaw/skills/.command-center-state
       the ``dir=`` line the WS1 converter reads first
+  <home>/.openclaw/scripts/oc-sqlite-store-cap.py
+      stub proving the delivered cap helper covers this box (exit 0)
   <home>/projects/mission-control/mission-control.db
       a small Command Center database: 48 active workspaces rows
 
@@ -355,6 +357,11 @@ def build_box(dest):
     # Shared files: the CEO's folder is the byte source a head's copies come from.
     for name in SHARED_FILES:
         (agents / "main" / name).write_text("shared %s\n" % name, encoding="utf-8")
+    # Delivered boxes carry scripts/oc-sqlite-store-cap.py; stub proves cover.
+    scripts_dir = root / "scripts"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    (scripts_dir / "oc-sqlite-store-cap.py").write_text(
+        "import sys; sys.exit(0)\n", encoding="utf-8")
     (home / "workspace-main").mkdir(parents=True, exist_ok=True)
     for agent_id in NON_DEPARTMENT_AGENTS:
         (home / "workspace" / agent_id).mkdir(parents=True, exist_ok=True)
