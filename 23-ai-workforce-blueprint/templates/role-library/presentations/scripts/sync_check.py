@@ -439,9 +439,12 @@ def package_metadata_stems(manifest=None):
     """The PACKAGE_METADATA_STEMS this manifest does NOT declare as roles.
 
     Package metadata by classification only — the manifest confirms it by
-    omission. `manifest=None` (a caller that has not loaded one) falls back to
-    the full set, which is the classification every current manifest confirms."""
-    declared = {str(r.get("id", "")) for r in ((manifest or {}).get("roles") or [])
+    omission. `manifest=None` (a caller that has not loaded one) excludes
+    nothing: the manifest is the only authority, so a caller without one
+    must not silently hide a manifest-promoted role."""
+    if manifest is None:
+        return frozenset()
+    declared = {str(r.get("id", "")) for r in (manifest.get("roles") or [])
                 if isinstance(r, dict)}
     return PACKAGE_METADATA_STEMS - declared
 
