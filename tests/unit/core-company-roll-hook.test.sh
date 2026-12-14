@@ -173,6 +173,9 @@ PY
   mkdir -p "$box/command-center/src/lib/routing"
   printf "export const DEPARTMENT_HEAD_FALLBACK = 'core-v1';\n" \
     > "$box/command-center/src/lib/routing/executor-runtime.ts"
+  # Delivered boxes carry scripts/oc-sqlite-store-cap.py; stub proves cover.
+  mkdir -p "$box/scripts"
+  printf 'import sys; sys.exit(0)\n' > "$box/scripts/oc-sqlite-store-cap.py"
 }
 
 make_ten_tree() {  # $1 = departments root, in the ten-department layout

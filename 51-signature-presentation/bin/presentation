@@ -134,11 +134,62 @@ else
 fi
 
 # --- 4. dept materialization gate (fail-closed) ------------------------------
-DEPT_SCRIPTS="$OC_WORKSPACE/departments/Presentations/scripts"
-if [ ! -f "$DEPT_SCRIPTS/build_deck.py" ] || [ ! -f "$DEPT_SCRIPTS/run_signature_deck.py" ]; then
-    die "Presentations department not materialized at $DEPT_SCRIPTS (no build_deck.py + run_signature_deck.py). Run Skill 23 (AI Workforce Blueprint) to materialize it, or pass --scripts-dir explicitly to the door. Refusing — there is no ungoverned fallback." 61
+# Z15 / ZH-015: a grouped company can have a functioning engine on disk and be
+# told to install it again. The old gate tested ONE hard-coded path
+# ($OC_WORKSPACE/departments/Presentations/scripts) regardless of what the
+# caller passed, so a valid --scripts-dir, a bound-registry workspace, or the
+# creative-media group home all exited 61 with "not materialized".
+# The decision now lives in the shared resolver (one implementation, thin
+# callers). The wrapper still REFUSES when nothing is found — fail-closed, no
+# ungoverned fallback — it just asks the right question first.
+PRES_RESOLVER_LIB=""
+_SKILL51_SELF="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+for _prl in "$SKILL_DIR/../23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-resolve-scripts.sh" \
+             "$SKILL_DIR/../23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-resolve-scripts.sh" \
+             "$OC_ROOT/skills/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-resolve-scripts.sh" \
+             "$OC_ROOT/skills/23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-resolve-scripts.sh" \
+             "$OC_WORKSPACE/departments/Presentations/scripts/presentation-resolve-scripts.sh"; do
+    if [ -f "$_prl" ]; then PRES_RESOLVER_LIB="$_prl"; break; fi
+done
+# This gate is the WRAPPER's own check — it answers "is there an engine on this
+# box at all" before we spend a door launch on it. The answer is NOT exported:
+# a caller-stated --scripts-dir travels as the argv it already was, and an
+# AUTODETECTED dir must stay autodetected, or the door would read the wrapper's
+# finding as a caller decision (and refuse a legitimate group home by name).
+DEPT_SCRIPTS=""
+if [ -n "$PRES_RESOLVER_LIB" ]; then
+    # shellcheck disable=SC1090
+    . "$PRES_RESOLVER_LIB"
+    # A --scripts-dir stated on THIS wrapper's argv is the caller's explicit
+    # input and must satisfy this gate (this is the ZH-015 exit-61 case: the
+    # wrapper ignored it). It is handed to the resolver in a SUBSHELL so the
+    # variable never leaks into the door's environment.
+    _pr_argv_scripts_dir=""
+    _pr_prev=""
+    for _pra in "$@"; do
+        case "$_pra" in
+            --scripts-dir=*) _pr_argv_scripts_dir="${_pra#--scripts-dir=}" ;;
+            *) if [ "$_pr_prev" = "--scripts-dir" ]; then _pr_argv_scripts_dir="$_pra"; fi ;;
+        esac
+        _pr_prev="$_pra"
+    done
+    DEPT_SCRIPTS="$(SCRIPTS_DIR="${_pr_argv_scripts_dir:-${SCRIPTS_DIR:-}}" presentation_resolve_scripts_dir 2>/dev/null)" || DEPT_SCRIPTS=""
+    # The reason is produced inside the subshell above; recompute it only when
+    # nothing resolved so the refusal can name every location it tried.
+    if [ -z "$DEPT_SCRIPTS" ]; then
+        SCRIPTS_DIR="${_pr_argv_scripts_dir:-${SCRIPTS_DIR:-}}" presentation_resolve_scripts_dir >/dev/null 2>&1 || true
+    fi
 fi
-note "dept scripts: $DEPT_SCRIPTS (platform=$PLATFORM)"
+if [ -z "$DEPT_SCRIPTS" ]; then
+    # The resolver's own reason names every relative location it tried; fall
+    # back to the resolver-absent wording only when the library is missing.
+    _why="${PRESENTATION_SCRIPTS_REASON:-the shared resolver was not found beside this Skill 51 install}"
+    if [ -n "${SCRIPTS_DIR:-}" ]; then
+        die "the stated --scripts-dir '$SCRIPTS_DIR' is not a usable presentation engine: $_why. Refusing — there is no ungoverned fallback." 61
+    fi
+    die "no usable Presentations engine on this box: $_why. Materialize the department (Skill 23), or pass --scripts-dir explicitly. Refusing — there is no ungoverned fallback." 61
+fi
+note "dept scripts: $DEPT_SCRIPTS (platform=$PLATFORM; source: shared resolver)"
 
 # --- 5. notify transport: file-queue fallback (the FIX 69 adapter) ----------
 # When the openclaw gateway CLI is ABSENT from PATH and PRESENTATION_NOTIFY_CMD

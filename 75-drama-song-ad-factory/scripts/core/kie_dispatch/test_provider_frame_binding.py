@@ -194,6 +194,29 @@ class ProviderFrameBindingTest(unittest.TestCase):
         refusal = dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected)
         self.assertEqual(refusal['reason_code'], 'PROVIDER_FRAME_UPLOAD_UNVERIFIED', refusal)
 
+    def test_storyboard_approval_refuses_one_picture_under_two_names(self):
+        """Z19 B2 at the approval: the same bytes cannot be start AND end.
+
+        Two upload receipts of one approved still used to pass as a start +
+        end pair because only per-field role was checked: the approved start
+        and end files must be two DIFFERENT pictures before any dispatch.
+        """
+        import storyboard_director.approval_package as AP
+        sb = (self.run.parent / "same-picture-approval") / 'storyboard'
+        sb.mkdir(parents=True, exist_ok=True)
+        still, end = sb / 's1.png', sb / 's1-end.png'
+        still.write_bytes(b'the one approved picture')
+        end.write_bytes(b'the one approved picture')
+        shots = [{'shot_id': 's1', 'song_start': 0.0, 'song_end': 8.0,
+                  'story_stage': 'frozen', 'location_id': 'office'}]
+        contracts = {'s1': {'lyric_text': 'line 1', 'viewer_understanding': 'u',
+                            'character_action': 'a', 'visible_emotion': 'hope'}}
+        with self.assertRaises(AP.ApprovalError) as caught:
+            AP.build(shots, contracts, {'s1': str(still)},
+                     end_stills={'s1': str(end)})
+        self.assertEqual(caught.exception.code, 'END_STILL_SAME_AS_START',
+                         caught.exception)
+
     def test_an_end_picture_with_no_approved_end_entry_is_refused(self):
         approved = dict(self.authority['approved_storyboard'])
         approved.pop('end_stills_path')  # deliberately supply no approved end manifest

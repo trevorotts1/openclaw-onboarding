@@ -161,7 +161,7 @@ def _stub_oracle(monkeypatch, ids, *, text: str | None = None):
             approvals_mod, "BOARD_TEXT_RESOLVER",
             lambda mid, _run_dir=None: (
                 {"msg_id": mid, "chat_id": "owner-chat", "text": text,
-                 "received_at": datetime.now(timezone.utc).isoformat()}
+                 "received_at": "2026-01-01T00:00:00+00:00"}  # Z13-D2: message predates any now() grant
                 if mid in ids else None),
             raising=False)
 

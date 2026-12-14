@@ -370,6 +370,21 @@ class TestNames(unittest.TestCase):
         self.assertEqual(heads["general"]["name"], "Head Of General")
         self.assertEqual(out["ceo"]["name"], "Trevor's CEO")
 
+    def test_t9_effective_name_owner_suffix_wins_over_computed(self):
+        # Z30 D3 closure: never stack two given names.
+        self.assertEqual(
+            roster_mod._effective_name(
+                "Head Of Sales & Partnerships - Bob",
+                "Head Of Sales & Partnerships - Ana",
+                "dept-sales-partnerships"),
+            "Head Of Sales & Partnerships - Ana")
+        self.assertEqual(
+            roster_mod._effective_name(
+                "Head Of Sales & Partnerships",
+                "Head Of Sales & Partnerships - Ana",
+                "dept-sales-partnerships"),
+            "Head Of Sales & Partnerships - Ana")
+
     def test_t9_shipped_default_name_is_replaced(self):
         entries = {"main": {"name": "Main"},
                    "dept-marketing-growth": {"name": "dept-marketing-growth"}}

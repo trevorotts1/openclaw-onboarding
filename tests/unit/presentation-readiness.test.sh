@@ -279,6 +279,20 @@ if grep -q "PRESENTATION_DEPS_MISSING after converge.*pd928optionalabsent" "$TMP
 else
     pass "C1b optional row never leaks into the required list"
 fi
+# C1c: the SUCCESS sentence names only rows the verifier PROVED present. The old
+#      fixed string hard-coded "ffmpeg/ffprobe" regardless of the canon, so under a
+#      canon that classifies a video dep optional it claimed a dependency that was
+#      never checked -- a deployment can show a current version while that dep is
+#      missing. This fixture HAS a satisfied required row (so the success line
+#      prints) and an ABSENT optional row (so the old line would have lied).
+SUCCESS_LINE="$(grep -F 'presentation deps converged' "$TMPDIR_TEST/out-$$.log" | head -1)"
+if [ -z "$SUCCESS_LINE" ]; then
+    fail "C1c no success sentence emitted although every required canon row passed"
+elif printf '%s' "$SUCCESS_LINE" | grep -qE 'ffmpeg|ffprobe|pd928optionalabsent'; then
+    fail "C1c success sentence names a dep the verifier did not prove present: $SUCCESS_LINE"
+else
+    pass "C1c success sentence names only verified canon rows (no hard-coded ffmpeg/ffprobe)"
+fi
 rm -rf "$STUB_C1B" "$TMPDIR_TEST/conv-c1b.sh" "$C1B_CANON_ROOT"
 
 # C2: a required gap alongside the video gap -> the required gap is named AND

@@ -456,6 +456,8 @@ PLUGINS_UPDATE_TIMEOUT="$(_uint "${OC_ATOMIC_PLUGINS_UPDATE_TIMEOUT:-}" 900)"   
 SKIP_PLUGINS_UPDATE="${OC_ATOMIC_SKIP_PLUGINS_UPDATE:-0}"                          # v1.9.0: "1" deliberately skips step 7e
 PLUGINS_UPDATE_RC=""   # v1.9.0: rc of the step 7e plugins update ("" = not run on this path)
 PLUGINS_UPDATE_WHY=""  # v1.9.0: why step 7e failed (the rollback reason)
+STORE_COUNT=""         # Z21: protected stores counted by the precondition
+STORE_NEEDED=""        # Z21: peak need = 2*stores+32
 
 _say()  { printf '[oc-atomic-upgrade] %s\n' "$*"; }
 _ok()   { printf '[oc-atomic-upgrade] OK    %s\n' "$*"; }
@@ -1363,6 +1365,87 @@ _npm_install_held() {
     _gateway_stop_for_npm || return 2
   fi
   return "$rc"
+}
+
+# ── Z21 STORE-CAP PRECONDITION ─────────────────────────────────────────────
+# Protected stores = entries union list union DB folders under OC_ROOT_DIR.
+# Peak need = 2*stores+32. Affected iff need > stock 64. Proof = patcher
+# --check --json rc=0 with cap>=need on the EXACT supervisor prefix, or
+# --no-restart rc=0 followed by --check rc=0. Missing helper, empty output,
+# non-JSON, rc!=0, or unknown install all fail closed. Never stops gateway.
+_oc_store_count() {
+  python3 -I - "$OC_ROOT_DIR" <<'PYEOF'
+import json, os, sys
+root = sys.argv[1]
+ids = set()
+try:
+    with open(os.path.join(root, "openclaw.json"), encoding="utf-8") as fh:
+        cfg = json.load(fh)
+except Exception:
+    raise SystemExit(2)
+ag = cfg.get("agents") or {}
+ent = ag.get("entries")
+if isinstance(ent, dict):
+    ids.update(str(k) for k in ent)
+lst = ag.get("list")
+if isinstance(lst, list):
+    ids.update(str(r.get("id")) for r in lst if isinstance(r, dict) and r.get("id"))
+try:
+    names = os.listdir(os.path.join(root, "agents"))
+except OSError:
+    names = []
+for name in names:
+    if name.startswith("."):
+        continue
+    if os.path.isfile(os.path.join(root, "agents", name, "agent", "openclaw-agent.sqlite")):
+        ids.add(name)
+print(len(ids))
+PYEOF
+}
+
+# _oc_store_cap_proven <needed>: rc=0 iff --check --json parses, cap>=needed,
+# prefix matches SUP_PREFIX (or dist under SUP_PKG_ROOT), no need_over_200 lie.
+_oc_store_cap_proven() {
+  local _need="$1" _out _rc=0 _cap _pfx
+  [ -f "$SCRIPT_DIR/oc-sqlite-store-cap.py" ] && command -v python3 >/dev/null 2>&1 || return 1
+  _out="$(python3 "$SCRIPT_DIR/oc-sqlite-store-cap.py" --check --json --agents "$_need" --root "$OC_ROOT_DIR" ${SUP_PREFIX:+--prefix "$SUP_PREFIX"} 2>/dev/null)" || _rc=$?
+  [ "$_rc" -eq 0 ] && [ -n "$_out" ] || return 1
+  _cap="$(printf '%s' "$_out" | sed -n 's/.*"cap":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+  _pfx="$(printf '%s' "$_out" | sed -n 's/.*"prefix":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+  [ -n "${_cap:-}" ] && [ "$_cap" -ge "$_need" ] 2>/dev/null || return 1
+  if [ -n "${SUP_PREFIX:-}" ] && [ -n "${_pfx:-}" ]; then
+    [ "$_pfx" = "$SUP_PREFIX" ] || case "$_pfx" in "$SUP_PKG_ROOT"*) ;; *) return 1 ;; esac
+  fi
+  return 0
+}
+
+# _oc_store_precondition: before install-first. Sets STORE_NEEDED/STORE_COUNT.
+# Returns 0 proven; 1 affected-and-unproven (refuse, gateway untouched).
+_oc_store_precondition() {
+  local _stores _need _rc=0
+  STORE_COUNT=""; STORE_NEEDED=""
+  [ -f "$SCRIPT_DIR/oc-sqlite-store-cap.py" ] && command -v python3 >/dev/null 2>&1 || return 1
+  _stores="$(_oc_store_count)" || return 1
+  case "${_stores:-}" in ''|*[!0-9]*) return 1 ;; esac
+  STORE_COUNT="$_stores"
+  STORE_NEEDED="$(( 2 * _stores + 32 ))"
+  _need="$STORE_NEEDED"
+  if [ "$_need" -le 64 ]; then
+    _ok "store-cap precondition: peak need $_need fits stock 64 ($_stores protected stores) -- not affected"
+    return 0
+  fi
+  if _oc_store_cap_proven "$_need"; then
+    _ok "store-cap precondition proven: cap covers peak need $_need ($_stores protected stores)"
+    return 0
+  fi
+  _say "store cap not proven at peak need $_need -- applying patcher on the supervisor install"
+  python3 "$SCRIPT_DIR/oc-sqlite-store-cap.py" --no-restart --root "$OC_ROOT_DIR" ${SUP_PREFIX:+--prefix "$SUP_PREFIX"} >/dev/null 2>&1 || _rc=$?
+  if [ "$_rc" -eq 0 ] && _oc_store_cap_proven "$_need"; then
+    _ok "store-cap precondition proven after apply: cap covers $_need ($_stores protected stores)"
+    return 0
+  fi
+  _err "store-cap precondition FAILED: peak need $_need ($_stores protected stores) not covered on the supervisor install (apply rc=$_rc)"
+  return 1
 }
 
 # ── v1.8.0 INSTALL FIRST, STOP SECOND (SKILL.md section 7 rule 1) ────────────
@@ -3739,6 +3822,18 @@ do_upgrade() {
   # ── 1. LOCK ────────────────────────────────────────────────────────────────
   _lock_acquire || { _refuse_banner "Could not acquire the maintenance lock." "Nothing was changed."; return 78; }
 
+  # ── 1a. Z21 STORE-CAP PRECONDITION (before any replacement) ───────────────
+  # Proved on the LIVE supervisor install while the gateway still serves.
+  # Unproven affected boxes refuse here: nothing stopped, nothing replaced.
+  # Rebind installs nothing new but still needs cap proof before adoption
+  # steps that can reset it; rebind therefore runs the same precondition.
+  if ! _oc_store_precondition; then
+    _lock_release
+    _refuse_banner "REFUSING: store-cap precondition unproven (protected stores=${STORE_COUNT:-unknown}, peak need=${STORE_NEEDED:-unknown}). A fresh install resets the cap to stock 64. Raise/verify the cap on the supervisor install first." \
+      "Nothing was changed to the running service. Re-run after the cap is proven."
+    return 78
+  fi
+
   # ── 1b. v1.8.0 INSTALL FIRST, STOP SECOND ──────────────────────────────────
   # A pinned upgrade whose package is not yet at the target used to stop the gateway
   # HERE, before npm ran. The install is now taken with the gateway LEFT RUNNING and
@@ -3973,17 +4068,37 @@ do_upgrade() {
   # A new OpenClaw install replaces the patched files with stock ones (64 stores). The gateway is
   # down here, so patch with --no-restart: the start below is the one restart, and its stability
   # and /healthz proofs cover the patched build; a failed start rolls back to the old install.
-  # Advisory: a refusal (unknown pattern counts) or an error never fails the upgrade.
+  # Z21: NOT advisory. Missing helper, failed apply, or unproven read-back on
+  # the NEW dist rolls back (pre-doctor: previous build restored; post-doctor:
+  # _keep_new_binary). The adopted binary must never sit at stock 64.
   # >>> ROWP7-CAP-STEP-BEGIN (extracted verbatim by tests/unit/rowp7-sqlite-cap-on-upgrade.test.sh)
+  _cap7c_rc=0
   if [ -f "$SCRIPT_DIR/oc-sqlite-store-cap.py" ]; then
     python3 "$SCRIPT_DIR/oc-sqlite-store-cap.py" --no-restart --root "$OC_ROOT_DIR" ${SUP_PREFIX:+--prefix "$SUP_PREFIX"} 2>&1 \
-      | sed 's/^/[oc-atomic-upgrade] /' || true
+      | sed 's/^/[oc-atomic-upgrade] /' || _cap7c_rc=$?
   else
-    # ROW-P7: never skip this silently. The fixer lives beside this script; a
-    # caller that fetched this file without it (self-update.sh did, until
-    # ROW-P7) would otherwise leave the box on stock 64 with no line in the log.
-    _warn "oc-sqlite-store-cap.py is not beside this script ($SCRIPT_DIR) - the 200 SQLite store cap was NOT re-applied after this OpenClaw install; the box is on the stock 64-store cap"
+    _cap7c_rc=2
+    _err "oc-sqlite-store-cap.py is not beside this script ($SCRIPT_DIR) - the store cap was NOT re-applied after this OpenClaw install; the box is on the stock 64-store cap"
   fi
+  # Inline proven-check (self-contained for the ROWP7 extraction harness):
+  # --check --json rc=0, numeric cap >= need, prefix matches SUP_PREFIX.
+  _cap7c_ok=0
+  if [ "$_cap7c_rc" -eq 0 ]; then
+    _cap7c_out="$(python3 "$SCRIPT_DIR/oc-sqlite-store-cap.py" --check --json --agents "${STORE_NEEDED:-200}" --root "$OC_ROOT_DIR" ${SUP_PREFIX:+--prefix "$SUP_PREFIX"} 2>/dev/null)" && _cap7c_ok=1 || _cap7c_ok=0
+    _cap7c_cap="$(printf '%s' "$_cap7c_out" | sed -n 's/.*"cap":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+    _cap7c_pfx="$(printf '%s' "$_cap7c_out" | sed -n 's/.*"prefix":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+    { [ "$_cap7c_ok" = "1" ] && [ -n "${_cap7c_cap:-}" ] && [ "$_cap7c_cap" -ge "${STORE_NEEDED:-200}" ] 2>/dev/null; } || _cap7c_ok=0
+    if [ -n "${SUP_PREFIX:-}" ] && [ -n "${_cap7c_pfx:-}" ] && [ "$_cap7c_pfx" != "$SUP_PREFIX" ]; then _cap7c_ok=0; fi
+  fi
+  if [ "$_cap7c_rc" -ne 0 ] || [ "$_cap7c_ok" != "1" ]; then
+    _err "post-install store cap unproven on the new dist (apply rc=$_cap7c_rc, need=${STORE_NEEDED:-unknown}) - refusing adoption"
+    if declare -F _rollback >/dev/null 2>&1; then
+      _rollback "post-install store cap unproven on the new dist (apply rc=$_cap7c_rc, need=${STORE_NEEDED:-unknown}) - refusing adoption at stock cap"
+      return $?
+    fi
+    return 78
+  fi
+  _ok "store cap proven on the new dist: covers peak need ${STORE_NEEDED:-200} (${STORE_COUNT:-unknown} protected stores)"
   # <<< ROWP7-CAP-STEP-END
 
   # ── 7d. RE-APPLY THE QWEN SKILL-COLLISION FIX (VPS FIX 5, spec item 5) ────

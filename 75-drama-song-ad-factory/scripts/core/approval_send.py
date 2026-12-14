@@ -249,7 +249,7 @@ def park_card(run_dir, kind, ask, actor="skill75"):
         # card already exists enqueues nothing here.
         from batch_mode.batch import STAGES             # noqa: PLC0415
         _adapter.ensure(out, job_id, _run_title(run_dir),
-                        [{"slug": s[0]} for s in STAGES])
+                        [{"slug": s[0]} for s in STAGES], run_dir=str(run_dir))
         _adapter.park(out, job_id, stage, actor, str(ask or ""))
         _adapter.flush(out)
         return "ok"

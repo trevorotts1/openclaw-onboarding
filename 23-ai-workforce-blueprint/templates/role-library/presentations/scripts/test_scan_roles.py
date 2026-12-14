@@ -256,6 +256,10 @@ def _check_module_constants_exist():
             "AGENTS", "DREAMS", "HEARTBEAT", "MEMORY", "USER",
             "ROSTER", "governing-personas",
             "DEPARTMENT-COUNTS-CANONICAL",
+            # c2cc5d1e0 (FIX-PLAN Item 33d) added this dated department decision
+            # record to the exclusion set; the pin was not updated with it, so
+            # the constant check read a correct exclusion as drift.
+            "DECISION-2026-10-14-KIE-COMPLETION-POLLING",
         }
         if sync_check._NON_ROLE_DOCS != expected_docs:
             fails.append(f"CONST: _NON_ROLE_DOCS is {sync_check._NON_ROLE_DOCS}, expected {expected_docs}")
@@ -353,6 +357,74 @@ def test_mutation_proof_infra_dirs_removal():
     assert not fails, "\n".join(fails)
 
 
+# ---------------------------------------------------------------------------
+# B1 (Z29) — PACKAGE METADATA, classified by the manifest rather than by name
+# ---------------------------------------------------------------------------
+def _check_package_metadata_needs_manifest_confirmation():
+    """A CHANGELOG/MASTERDOC/SKILL/VENDORED page at the department root is
+    package metadata, not a role — but ONLY while PIPELINE-MANIFEST.roles does
+    not declare it. The manifest is the authority; the name alone is never
+    enough, or a manifest that genuinely promotes one to a role would silently
+    drop it from A5's inventory."""
+    fails = []
+    tmp = Path(tempfile.mkdtemp(prefix="test_scan_roles_pkgmeta_"))
+    try:
+        (tmp / "sops").mkdir()
+        for name in sorted(sync_check.PACKAGE_METADATA_STEMS):
+            (tmp / f"{name}.md").write_text("package page")
+        (tmp / "real-role.md").write_text("role")
+
+        with (
+            patch.object(sync_check, "PRES_DIR", tmp),
+            patch.object(sync_check, "SOPS_DIR", tmp / "sops"),
+        ):
+            declared_none, _ = sync_check.scan_roles_and_sops(
+                {"roles": [{"id": "real-role"}]})
+            # Known-good control: promote one package page to a declared role.
+            declared_vendored, _ = sync_check.scan_roles_and_sops(
+                {"roles": [{"id": "real-role"}, {"id": "VENDORED"}]})
+
+        for name in sorted(sync_check.PACKAGE_METADATA_STEMS):
+            if name in declared_none:
+                fails.append(f"PKGMETA: undeclared package page {name!r} leaked "
+                             "into role_stems (A5 would false-flag it)")
+        if "real-role" not in declared_none:
+            fails.append("PKGMETA: the real role was lost")
+        if "VENDORED" not in declared_vendored:
+            fails.append("PKGMETA: manifest-declared role 'VENDORED' was excluded "
+                         "by name — the classification must follow the manifest")
+        if "CHANGELOG" in declared_vendored:
+            fails.append("PKGMETA: still-undeclared 'CHANGELOG' leaked")
+
+        # Mutation proof: emptying the classification leaks all four, so the
+        # guard is what is holding them out (not some other filter).
+        original = sync_check.PACKAGE_METADATA_STEMS
+        try:
+            sync_check.PACKAGE_METADATA_STEMS = frozenset()
+            with (
+                patch.object(sync_check, "PRES_DIR", tmp),
+                patch.object(sync_check, "SOPS_DIR", tmp / "sops"),
+            ):
+                leaked, _ = sync_check.scan_roles_and_sops({"roles": []})
+        finally:
+            sync_check.PACKAGE_METADATA_STEMS = original
+        missing = set(original) - leaked
+        if missing:
+            fails.append(f"PKGMETA: clearing the classification leaked only "
+                         f"{sorted(set(original) & leaked)}; {sorted(missing)} "
+                         "stayed excluded by something else")
+        print(f"  pkgmeta: leaked-when-cleared={len(set(original) & leaked)}"
+              f"/{len(original)}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return fails
+
+
+def test_package_metadata_needs_manifest_confirmation():
+    fails = _check_package_metadata_needs_manifest_confirmation()
+    assert not fails, "\n".join(fails)
+
+
 def main():
     test_groups = [
         ("module constants", _check_module_constants_exist),
@@ -363,6 +435,7 @@ def main():
         ("symlink followed dir", _check_symlink_followed_dir),
         ("mutation: non-role docs", _check_mutation_proof_non_role_docs_removal),
         ("mutation: infra dirs", _check_mutation_proof_infra_dirs_removal),
+        ("package metadata", _check_package_metadata_needs_manifest_confirmation),
     ]
 
     all_failures = []

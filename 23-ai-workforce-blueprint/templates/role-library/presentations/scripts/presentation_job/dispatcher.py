@@ -2738,6 +2738,23 @@ def load_role_context(dept_root: Path, role_slug: str, *, max_chars: int = 60_00
 # json.loads read never races the Engine's own atomic write-temp-then-
 # os.replace save for a state.json this small.
 # ---------------------------------------------------------------------------
+def read_persona_decision(run_dir: Path, phase_id: str) -> Optional[Dict[str, Any]]:
+    """Z17 — the recorded persona DECISION for this phase (state.json's
+    phases[].persona_decision, written by Engine._run_phase's persona
+    resolution). Read-only sibling of read_persona_bundle; None on a run that
+    predates the record (absence is 'unrecorded', never 'approved')."""
+    state_path = run_dir / "state.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    for ps in state.get("phases", []):
+        if ps.get("id") == phase_id:
+            decision = ps.get("persona_decision")
+            return decision if isinstance(decision, dict) else None
+    return None
+
+
 def read_persona_bundle(run_dir: Path, phase_id: str) -> Optional[Dict[str, Any]]:
     state_path = run_dir / "state.json"
     try:
@@ -3017,9 +3034,29 @@ def compose_prompt(*, phase_id: str, owning_role: str, dept_root: Path, run_dir:
                 f"{_selection.get('missing_markers') or []}. Restructure "
                 f"context (budget {_selection.get('budget')}) -- never ship "
                 f"a silently-truncated governing voice.")
+        # Z17 — name the decision that produced this voice so the unit writes
+        # under a REFERENCE (decision id + revision + digest), not a bare role
+        # label. Absent on pre-Z17 bundles: then nothing is claimed.
+        _decision_line = ""
+        try:
+            from presentation_job import persona_decision as _pd
+            _decision = read_persona_decision(run_dir, phase_id)
+            if isinstance(_decision, dict):
+                _decision_line = (
+                    "DECISION REFERENCE (cite nothing; write in this voice): "
+                    f"{_decision.get('decision_id')} revision="
+                    f"{str(_decision.get('revision') or 'none')[:16]} digest="
+                    f"{str(_decision.get('digest') or 'none')[:16]} "
+                    f"state={'DEGRADED' if _pd.is_degraded(_decision) else 'approved'}\n"
+                    "The craft voice below is the EXECUTOR's; the audience voice "
+                    "is what the reader hears — they are separate on purpose.\n"
+                )
+        except Exception:  # noqa: BLE001 — a reference line never blocks a prompt
+            _decision_line = ""
         system_parts.append(
             "=== GOVERNING BLENDED-PERSONA VOICE (already resolved by the engine for this "
             "phase -- write IN this voice, do not re-resolve or contradict it) ===\n"
+            + _decision_line
             + _selection["text"]
         )
     system_prompt = "\n\n".join(system_parts)

@@ -71,7 +71,12 @@ def clear_redos(run, shot_ids, end=False):
     redo = Path(run) / "storyboard" / "redo"
     redo.mkdir(exist_ok=True)
     for sid in shot_ids:
-        (redo / (sid + ("-end.png" if end else ".png"))).write_bytes(b"png")
+        # Distinct bytes per shot and role: the start and end pictures of
+        # one shot must differ (END_STILL_SAME_AS_START refuses identical
+        # bytes), as test_approval_runner.py's make_still already writes.
+        role = "end" if end else "start"
+        (redo / (sid + ("-end.png" if end else ".png"))).write_bytes(
+            ("png-%s-%s" % (sid, role)).encode())
 
 
 def contracts(run):

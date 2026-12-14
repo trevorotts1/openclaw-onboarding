@@ -165,6 +165,14 @@ GIP_DOCTRINE = (
 SELECTION_SOURCES = ("selected", "configured-default")
 CHECKOUT_INTENTS = ("lead_capture", "payment_sandbox")
 
+# The audience/topic decision the briefs carry forward. The deck_brief's
+# AUDIENCE is the client's own interview answer; the topic is the run's
+# intake topic (the same keys presentation_job.dispatcher._intake_topic
+# reads). Carried verbatim so a page builder never re-decides who the page
+# is for or what it is about.
+AUDIENCE_KEYS = ("AUDIENCE", "audience")
+TOPIC_KEYS = ("topic", "deck_topic", "presentation_topic", "subject")
+
 MUST_SUPPLY = "CLIENT_MUST_SUPPLY"
 
 
@@ -360,6 +368,43 @@ def _copy_blocks(run_dir: Path, page: str) -> List[dict]:
                     "sha256": _sha256_file(p), "text": text,
                 })
     return blocks
+
+
+def _audience_topic_block(intake: dict) -> dict:
+    """The audience/topic decision, carried forward from the run's own
+    artifacts. Never re-decided here: a missing answer is recorded as
+    absent with its source named, never backfilled."""
+    brief = intake.get("deck_brief") if isinstance(intake.get("deck_brief"),
+                                                   dict) else {}
+    cap = intake.get("pre_presentation_capture")
+    cap = cap if isinstance(cap, dict) else {}
+
+    def _first(container: dict, keys: Tuple[str, ...]) -> str:
+        for key in keys:
+            val = container.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return ""
+
+    audience = _first(brief, AUDIENCE_KEYS)
+    audience_source = "deck_brief.AUDIENCE" if audience else ""
+    if not audience:
+        audience = _first(cap, AUDIENCE_KEYS)
+        audience_source = "pre_presentation_capture" if audience else ""
+    topic = _first(intake, TOPIC_KEYS)
+    topic_source = "intake.topic" if topic else ""
+    if not topic:
+        topic = _first(brief, TOPIC_KEYS)
+        topic_source = "deck_brief" if topic else ""
+    return {
+        "audience": audience,
+        "audience_source": audience_source,
+        "topic": topic,
+        "topic_source": topic_source,
+        "rule": "the brief carries the run's audience and topic decision "
+                "verbatim; a page builder never re-decides either, and an "
+                "absent answer stays absent (it is never invented here)",
+    }
 
 
 def _design_block(run_dir: Path, page: str,
@@ -766,6 +811,7 @@ def assemble_brief(run_dir: Path, page: str, intake: dict, scope: dict,
             "this_page": page,
         },
         "offer": offer,
+        "audience_topic": _audience_topic_block(intake),
         "copy_blocks": copy_blocks,
         "brand": _brand_block(run_dir, intake, scope, mods, media),
         "design": design,
@@ -902,6 +948,14 @@ def validate_brief(brief: Any) -> List[str]:
                 errs.append(f"copy_blocks[{i}].sha256 missing/invalid")
             elif not str(b.get("text") or "").strip():
                 errs.append(f"copy_blocks[{i}].text empty")
+    audience_topic = brief.get("audience_topic")
+    if not isinstance(audience_topic, dict):
+        errs.append("audience_topic missing - the brief carries the run's "
+                    "audience and topic decision")
+    else:
+        for key in ("audience", "topic"):
+            if not isinstance(audience_topic.get(key), str):
+                errs.append(f"audience_topic.{key} missing or not a string")
     brand = brief.get("brand") if isinstance(brief.get("brand"), dict) else {}
     palette = brand.get("palette") if isinstance(brand.get("palette"),
                                                  dict) else {}
