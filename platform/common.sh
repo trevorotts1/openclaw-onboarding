@@ -90,12 +90,18 @@ oc_retarget_workspace() {
   [ -n "$root" ] || { printf '%s' "$path"; return 0; }
   bound="$root"
   case "$root" in */.openclaw) bound="${root%/.openclaw}" ;; esac
-  case "$path" in
-    "$root"|"$root"/*) printf '%s' "$path"; return 0 ;;
+  # Canonical containment, not string: a spelling inside the root can
+  # symlink out to the live HOME (and a candidate can symlink back).
+  local _root_c _bound_c _path_c
+  _root_c="$(oc_canonical_path "$root")"
+  _bound_c="$(oc_canonical_path "$bound")"
+  _path_c="$(oc_canonical_path "$path")"
+  case "$_path_c" in
+    "$_root_c"|"$_root_c"/*) printf '%s' "$path"; return 0 ;;
   esac
   if [ -n "$bound" ]; then
-    case "$path" in
-      "$bound"|"$bound"/*) printf '%s' "$path"; return 0 ;;
+    case "$_path_c" in
+      "$_bound_c"|"$_bound_c"/*) printf '%s' "$path"; return 0 ;;
     esac
   fi
   base="$(basename "$path")"
@@ -104,9 +110,23 @@ oc_retarget_workspace() {
   case "$path" in
     */departments/*) _tails="departments/${path##*/departments/}" ;;
   esac
+  local _home_c
+  _home_c="$(oc_canonical_path "$HOME")"
   for cand in "$root/$base" "$bound/$base" "$root/workspace" "$bound/.openclaw/workspace"; do
     [ -n "$cand" ] || continue
     [ -d "$cand" ] || continue
+    # Candidate must live under the bound home canonically (sibling clawd
+    # copy counts) and never canonically inside the live HOME -- a symlink
+    # candidate pointing back at live must not win.
+    local _cand_c
+    _cand_c="$(oc_canonical_path "$cand")"
+    case "$_cand_c" in
+      "$_bound_c"|"$_bound_c"/*) ;;
+      *) continue ;;
+    esac
+    case "$_cand_c" in
+      "$_home_c"|"$_home_c"/*) continue ;;
+    esac
     score=0
     [ -f "$cand/AGENTS.md" ] && score=1
     if [ "$score" -gt "$best_score" ]; then best="$cand"; best_score="$score"; fi
@@ -116,6 +136,15 @@ oc_retarget_workspace() {
     for cand in "$root/$_tails" "$bound/$_tails" "$root/clawd/$_tails" "$bound/clawd/$_tails"; do
       [ -n "$cand" ] || continue
       [ -d "$cand" ] || continue
+      local _cand_c2
+      _cand_c2="$(oc_canonical_path "$cand")"
+      case "$_cand_c2" in
+        "$_bound_c"|"$_bound_c"/*) ;;
+        *) continue ;;
+      esac
+      case "$_cand_c2" in
+        "$_home_c"|"$_home_c"/*) continue ;;
+      esac
       score=0
       [ -f "$cand/AGENTS.md" ] && score=1
       if [ "$score" -gt "$best_score" ]; then best="$cand"; best_score="$score"; fi
