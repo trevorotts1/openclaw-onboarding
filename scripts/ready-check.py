@@ -59,7 +59,7 @@ SHARED = {"AGENTS.md", "TOOLS.md", "USER.md", "ROSTER.md"}
 PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-teams", "no-team", "no-custom"}
 # Converter kept-by-name reasons, core_roster.py:70-71 (KEPT_REASONS): the desk's
 # "operator rescue desk" counts as kept by name (converter receipt, core-company-convert.py:3174).
-KEPT_REASONS = {"kept by name", "operator rescue desk"}
+KEPT_REASONS = {"kept by name", "operator rescue desk", "client-owned"}
 KEPT_FALLBACK = {"dept-presentations", "dept-podcast", "dept-master-orchestrator", "dept-rescue-rangers"}  # core_roster KEPT_THREE + DESK_AGENT
 
 def sha_file(p):

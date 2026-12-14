@@ -159,15 +159,17 @@ def tree_bytes(root):
     return out
 
 
-def test_update_default_no_manifest_is_unchanged_behaviour_and_never_fails():
-    """No record, no manifest: warn only. Update replaces the tree exactly as it
-    always did (stale file gone, new file in) so existing installs and the
-    tree-hash content gate are not disturbed."""
+def test_update_default_no_manifest_holds_a_populated_install():
+    """Z18 B1/B2 (main law, kept): no record, no manifest, and a POPULATED
+    install. The release cannot prove what must survive, so it must not
+    replace the tree. The folder stays byte-identical and the roll does
+    not fail. (B8 removed the gate from install.sh only; update-skills.sh
+    still consults it on rolls.)"""
     proc, live = run_update({}, tempfile.mkdtemp())
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "WARN" in proc.stdout, proc.stdout
-    assert os.path.exists(os.path.join(live, "new.txt"))
-    assert not os.path.exists(os.path.join(live, "stale-local.txt"))
+    assert "HOLD" in proc.stdout, proc.stdout
+    assert "REMOVED_TREE" not in proc.stdout, proc.stdout
+    assert tree_bytes(live) == {"stale-local.txt": b"keep me"}, tree_bytes(live)
 
 
 def test_update_default_keeps_manifest_targeted_file_release_does_not_ship():

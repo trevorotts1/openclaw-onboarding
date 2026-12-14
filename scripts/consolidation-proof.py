@@ -3072,7 +3072,7 @@ def roster_expected():
         return None, "core_roster --expected printed no ids"
     return names, "ok"
 
-A3_REASONS = ("kept by name", "operator rescue desk")
+A3_REASONS = ("kept by name", "operator rescue desk", "client-owned")
 
 def receipt():
     """(receipt dict, reason) from <root>/workspace/.core-company-convert.receipt.json."""
