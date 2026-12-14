@@ -1299,30 +1299,20 @@ _fix61_resolve_scripts_src() {
         warn "FIX 61: PRESENTATIONS_SCRIPTS_SRC was preset to '$PRESENTATIONS_SCRIPTS_SRC', which holds no presentation-intake-poll.sh — refusing to replace the explicit pin." >&2
         return 1
     fi
-<<<<<<< HEAD
-    # B7 (2026-12-13): on the documented curl-to-file first run, _SCRIPT_DIR is the
-    # download dir ($HOME), never the checkout, so this candidate always misses.
-    # The extracted package at $ONBOARDING_DIR and this lib's own tree are the
-    # homes Step 4 actually populated. Try them before the workspace.
-    local _lib_root=""
-    _lib_root="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)" || _lib_root=""
-    for _c in \
-        "${_SCRIPT_DIR:-}/23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
-        "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
-        "${_lib_root:+$_lib_root/23-ai-workforce-blueprint/templates/role-library/presentations/scripts}"; do
-        [ -n "$_c" ] || continue
-        if [ -f "$_c/presentation-intake-poll.sh" ]; then
-            printf '%s\n' "$_c"
-            return 0
-        fi
-    done
-=======
     # Z15: the ONE scripts-dir decision owns tiers and conflict detection. This
     # function only adapts its answer to the schedule lib's contract. The
     # repo-checkout candidate the old shape probed first is tier 3/4 today, and
     # the materialized department is tier 2/4 — same order, one implementation.
+    # B7 (2026-12-13): on the documented curl-to-file first run, _SCRIPT_DIR is
+    # the download dir ($HOME), never the checkout. The materialized package at
+    # $ONBOARDING_DIR and this lib's own tree are the homes Step 4 populated.
+    local _lib_root=""
+    _lib_root="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)" || _lib_root=""
     for _c in "$_SCRIPT_DIR/23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
-              "$_SCRIPT_DIR/../23-ai-workforce-blueprint/templates/role-library/presentations/scripts"; do
+              "$_SCRIPT_DIR/../23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
+              "${ONBOARDING_DIR:-}/23-ai-workforce-blueprint/templates/role-library/presentations/scripts" \
+              "${_lib_root:+$_lib_root/23-ai-workforce-blueprint/templates/role-library/presentations/scripts}"; do
+        [ -n "$_c" ] || continue
         [ -f "$_c/presentation-resolve-scripts.sh" ] && { _lib="$_c/presentation-resolve-scripts.sh"; break; }
     done
     if [ -n "$_lib" ]; then
@@ -1364,7 +1354,6 @@ _fix61_resolve_scripts_src() {
         printf '%s\n' "$_c"
         return 0
     fi
->>>>>>> 3eb1717ff
     _ws="$(_fix61_selected_workspace)" || return 1
     _c="$_ws/departments/Presentations/scripts"
     if [ -f "$_c/presentation-intake-poll.sh" ]; then
