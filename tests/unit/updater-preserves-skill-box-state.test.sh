@@ -564,8 +564,21 @@ hdr "Z24-D03/D04: journal keyed by attempt; reconcile survives a started-only ro
 # Two successive runs with different BFR_ROLL_TAG values leave distinguishable
 # journal rows/files, and a started-only journal reconciles without aborting
 # the caller (bash >=4.4 unbound _rel regression, D-04).
+# Z24-D10: resolve bash >= 4.4 portably; ubuntu-latest has no /opt/homebrew.
+BASH5=""
+for _cand in $(command -v bash5 2>/dev/null) $(command -v /opt/homebrew/bin/bash 2>/dev/null) $(command -v bash 2>/dev/null); do
+  [ -n "$_cand" ] && [ -x "$_cand" ] || continue
+  _ver=$("$_cand" -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null)
+  case "$_ver" in ''|*[!0-9]*) continue;; esac
+  if [ "$_ver" -ge 4 ]; then BASH5="$_cand"; break; fi
+done
+if [ -z "$BASH5" ]; then
+  bad "D03/D04: no bash >= 4.4 found (bash5/homebrew/bash); regression not proven"
+  printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+  exit 1
+fi
 Z24_TMP="$WORK/z24tmp"; mkdir -p "$Z24_TMP"
-Z24_OUT="$(TMPDIR="$Z24_TMP" /opt/homebrew/bin/bash -c '
+Z24_OUT="$(TMPDIR="$Z24_TMP" "$BASH5" -c '
   set -euo pipefail
   . "$1"
   unset OC_BOXSTATE_JOURNAL OC_BOXSTATE_ATTEMPT
@@ -584,7 +597,7 @@ else
   bad "D03: expected 2 journals + 1 row each for roll-a1/roll-a2 (got n=$Z24_N a1=$Z24_A1 a2=$Z24_A2 out=$Z24_OUT)"
 fi
 Z24_RC_OK=0
-TMPDIR="$Z24_TMP" /opt/homebrew/bin/bash -c '
+TMPDIR="$Z24_TMP" "$BASH5" -c '
   set -euo pipefail
   . "$1"
   export OC_BOXSTATE_JOURNAL="$TMPDIR/started-only.journal"
