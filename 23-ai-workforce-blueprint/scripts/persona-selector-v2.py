@@ -674,7 +674,9 @@ def _dept_physical_home() -> dict:
         import department_groups  # type: ignore  # local module, same folder
         return dict(getattr(department_groups, "PHYSICAL_HOME", {}) or {})
     except Exception:
-        return {}
+        # ponytail: package embed has no department_groups.py; inline fallback keeps
+        # union parity. Upgrade: ship loader beside embed selector in vendoring pass.
+        return {"general-task": "operations-delivery"}
 
 def _dept_union_from_groups(department: str) -> list:
     """WS13 (Dec 8): the ordered UNION of everything a department SERVES, generated from

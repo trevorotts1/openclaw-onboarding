@@ -12,14 +12,16 @@ empty department home index and every department id fell to the generic pool
 while the canonical copy answered 103. Byte-identical copies, different
 coaching pools.
 
-EVERY assertion below runs the REAL selector module out of the REAL tree. The
-"canonical" half is the control: if both halves return the same index this
-test could pass on a broken tree, so each half is also required to be
-non-empty.
+EVERY assertion below runs the REAL selector module out of the REAL tree in its
+own subprocess (isolation matters: loading canonical first leaves its scripts/
+dir on sys.path, making department_groups importable to the embed and hiding a
+missing loader there — Z16-D2). The canonical half is the control.
 """
 from __future__ import annotations
 
-import importlib.util
+import json
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -36,21 +38,49 @@ MIRROR_EMBED = (S23 / "department-groups" / "creative-media"
                 / "persona_service" / "resources" / "scripts"
                 / "persona-selector-v2.py")
 EMBED_MAP = EMBED.parent.parent / "department-groups.json"
+MIRROR_EMBED_MAP = MIRROR_EMBED.parent.parent / "department-groups.json"
 EMBED_HELPERS = EMBED.parent.parent / "helpers"
 
+DEPARTMENTS = ["creative-media", "customer-success", "finance-legal",
+               "general", "leadership-planning", "marketing-growth",
+               "operations-delivery", "personal-assistance",
+               "quality-reliability", "sales-partnerships",
+               "technology-automation"]
+IDENTITIES = DEPARTMENTS + ["general-task", "presentations", "graphics"]
 
-def load(path: Path):
-    """Import a selector by path, with its package's helpers importable."""
-    sys.path.insert(0, str(path.parent.parent / "helpers"))
-    sys.path.insert(0, str(path.parent))
-    try:
-        spec = importlib.util.spec_from_file_location(f"z16_{path.stem}_{abs(hash(path))}", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-    finally:
-        sys.path.pop(0)
-        sys.path.pop(0)
+_SNIPPET = r'''
+import importlib.util, json, sys
+path = sys.argv[1]
+from pathlib import Path as _P
+_here = _P(path).parent
+sys.path.insert(0, str(_here.parent / "helpers"))
+sys.path.insert(0, str(_here))
+spec = importlib.util.spec_from_file_location("z16_iso", path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+depts = sys.argv[2].split(",")
+out = {
+    "home_index": mod._dept_home_index(),
+    "physical_home": mod._dept_physical_home(),
+    "dept_tags": {d: mod._dept_tags(d) for d in sys.argv[3].split(",")},
+    "union": {d: mod._dept_union_from_groups(d) for d in depts},
+}
+pool = getattr(mod, "pool_for", None)
+if pool is not None:
+    out["pool"] = {d: pool(d) for d in depts}
+print(json.dumps(out, sort_keys=True))
+'''
+
+
+def load_isolated(path: Path) -> dict:
+    """Run one selector copy in a fresh process; return its lookup answers."""
+    r = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", _SNIPPET, str(path),
+         ",".join(DEPARTMENTS), ",".join(IDENTITIES)],
+        capture_output=True, text=True, timeout=120, cwd=str(ROOT))
+    if r.returncode != 0:
+        raise AssertionError(f"isolated load of {path} failed:\n{r.stderr}")
+    return json.loads(r.stdout.strip().splitlines()[-1])
 
 
 class EmbedMapResolution(unittest.TestCase):
@@ -62,36 +92,35 @@ class EmbedMapResolution(unittest.TestCase):
                         "at persona_service/resources/; the embedded selector cannot "
                         "resolve a department home index")
 
-    def test_embed_resolves_the_same_parent_map_as_canonical(self):
-        canon = load(CANONICAL)
-        embed = load(EMBED)
-        want = canon._dept_home_index()
-        got = embed._dept_home_index()
-        self.assertGreater(len(want), 0, "canonical selector resolved no map — control failed")
-        self.assertEqual(got, want,
-                         "the embedded selector resolves a different department home "
-                         "index than the canonical copy")
+    def test_mirror_map_link_resolves_without_resolve(self):
+        """Direct stat through the mirror path (no resolve): dangling link fails."""
+        if not MIRROR_EMBED.exists():
+            self.skipTest("mirror tree not present in this tree")
+        self.assertTrue(os.path.exists(MIRROR_EMBED_MAP),
+                        f"mirror map link is dangling: {MIRROR_EMBED_MAP}")
 
-    def test_department_lookups_agree(self):
-        """The behaviour the card names: same coaching choice from both copies."""
-        canon = load(CANONICAL)
-        embed = load(EMBED)
-        for identity in ("creative-media", "presentations", "graphics",
-                         "general-task", "marketing-growth"):
-            self.assertEqual(embed._dept_tags(identity), canon._dept_tags(identity),
-                             f"_dept_tags({identity!r}) differs between the copies")
-        for dept in ("creative-media", "operations-delivery", "marketing-growth"):
-            self.assertEqual(embed._dept_union_from_groups(dept),
-                             canon._dept_union_from_groups(dept),
-                             f"_dept_union_from_groups({dept!r}) differs between the copies")
+    def test_copies_agree_in_isolated_processes(self):
+        """Same home index, PHYSICAL_HOME, tags, unions and pools from both copies.
+
+        Covers all 11 department ids plus general-task; operations-delivery is
+        the PHYSICAL_HOME case (general-task folder) that diverged 47 vs 76.
+        """
+        canon = load_isolated(CANONICAL)
+        embed = load_isolated(EMBED)
+        self.assertGreater(len(canon["home_index"]), 0,
+                           "canonical selector resolved no map — control failed")
+        for key in ("home_index", "physical_home", "dept_tags", "union", "pool"):
+            if key in canon:
+                self.assertEqual(embed.get(key), canon[key],
+                                 f"{key} differs between canonical and embed")
 
     def test_all_tracked_copies_resolve_a_map(self):
         """Canonical, the package embed and the creative-media mirror all find one."""
         for path in (CANONICAL, EMBED, MIRROR_EMBED):
             if not path.exists():
                 self.skipTest(f"{path} not present in this tree")
-            mod = load(path)
-            self.assertGreater(len(mod._dept_home_index()), 0,
+            got = load_isolated(path)
+            self.assertGreater(len(got["home_index"]), 0,
                                f"{path} resolved no department-groups.json")
 
 
