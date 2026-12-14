@@ -2649,10 +2649,37 @@ class Engine:
         except Exception:  # noqa: BLE001 -- context build never blocks
             _scoped_context = None
         try:
-            persona.resolve_for_phase(self.run_dir, phase.id,
-                                      persona_context=_scoped_context)
+            _resolved_bundle = persona.resolve_for_phase(
+                self.run_dir, phase.id, persona_context=_scoped_context)
         except (RuntimeError, TimeoutError) as exc:
             return self._fail_unit(phase, f"persona governance: {exc}")
+        # Z17/D1 — ONE write path through the engine: persona.py no longer
+        # writes state.json itself (its private load/save was erased by the
+        # engine's next checkpoint). Stamp bundle+decision on the
+        # authoritative in-memory record under the lock (FIX 109 pattern).
+        if isinstance(_resolved_bundle, dict):
+            try:
+                from . import persona_decision as _pd
+                _ctx = _scoped_context if isinstance(_scoped_context, dict) else {}
+                _decision = _pd.build(
+                    _resolved_bundle, phase=phase.id,
+                    executor=(_ctx.get("execution_persona") or {}).get("role", "") or "",
+                    executor_source=("persona_context.execution_persona"
+                                     if _ctx.get("execution_persona") else "unrecorded"),
+                    audience=str((_ctx.get("audience") or {}).get("value") or ""),
+                    audience_source=str((_ctx.get("audience") or {}).get("source") or ""),
+                    override=str((_ctx.get("client_voice") or {}).get("owner_voice", "") or ""),
+                    override_source=str((_ctx.get("client_voice") or {}).get("owner_voice_source", "") or ""),
+                    revision=str(_ctx.get("context_hash") or ""),
+                    revision_source="persona_context.context_hash",
+                    source=persona._decision_source(_resolved_bundle))
+                with self._state_lock:
+                    _ps = self._phase_state(phase.id)
+                    _ps["persona_bundle"] = _resolved_bundle
+                    _ps["persona_decision"] = _decision
+                    self.store.save(self.state)
+            except Exception:  # noqa: BLE001 -- record is additive, never blocks
+                pass
 
         with self._state_lock:
             if phase.id == "P4-RENDER" and self.board:

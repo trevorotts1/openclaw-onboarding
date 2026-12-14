@@ -708,9 +708,9 @@ def qc_summary_note(summary: dict) -> str:
 # CREATE — POST /api/tasks/ingest (idempotent on idempotency_key server-side)
 # ---------------------------------------------------------------------------
 def _persona_decision_line(decision: Optional[dict]) -> str:
-    """Z17 — one description line naming the persona DECISION (decision id,
-    state, source, voice, executor, audience, revision, digest). '' for an
-    absent decision so a pre-Z17 caller's payload stays byte-identical."""
+    """Z17 — kept for callers/tests that render a line locally. The ingest
+    payloads no longer embed it in description text (D4: ONE carrier, the
+    structured `persona_decision` key the CC route renders)."""
     if not isinstance(decision, dict):
         return ""
     try:
@@ -836,15 +836,11 @@ def ingest_deck_task(
             f"{description} [deck: {deck_slug}]".strip()
         )
 
-    # Z17 — carry the persona DECISION onto the card (additive; absent =>
-    # byte-identical payload). The `persona` field above is the ROUTING label
-    # ("Director of Presentations"); this line is the voice that actually
-    # governs the words, with its revision, digest and DEGRADED state, so the
-    # owner can tell them apart on the card itself.
-    _decision_line = _persona_decision_line(persona_decision)
-    if _decision_line:
-        payload["description"] = (f"{payload['description']}\n\n{_decision_line}"
-                                  .strip())
+    # Z17/D4 — ONE carrier: the structured `persona_decision` key below.
+    # The CC ingest route renders it as the single provenance line; putting
+    # it in the description text too would land the line twice.
+    if isinstance(persona_decision, dict) and persona_decision:
+        payload["persona_decision"] = persona_decision
 
     rcid = (requester_chat_id or "").strip()
     rchan = (requester_channel or "").strip()
@@ -1016,12 +1012,10 @@ def ingest_child_task(
         "idempotency_key": idempotency_key,
     }
 
-    # Z17 — the child card carries the SAME decision reference as its parent,
-    # so a per-phase card can be matched to the voice that produced ITS
-    # artifact (not just the run's). Additive: absence keeps the old payload.
-    _decision_line = _persona_decision_line(persona_decision)
-    if _decision_line:
-        payload["description"] = f"{description}\n\n{_decision_line}".strip()
+    # Z17/D4 — child carries its phase's decision as the structured key
+    # (ONE carrier; the route renders the line — see ingest_deck_task).
+    if isinstance(persona_decision, dict) and persona_decision:
+        payload["persona_decision"] = persona_decision
 
     url = f"{cfg['base_url']}/api/tasks/ingest"
     try:

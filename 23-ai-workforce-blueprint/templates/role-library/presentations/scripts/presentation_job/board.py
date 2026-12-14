@@ -267,13 +267,15 @@ class BoardMirror:
             # line) and external_session_id (its Session: line) are THIS
             # run's identity -- the same namespace the child Session: line
             # and sweep._card_ref_identity read, so the pairing can match.
+            # Z17/D1: open_card runs before any phase exists, so no
+            # P4-COPY decision can be on the parent at mint time and ingest
+            # is idempotent (a re-POST never updates it). The decision is
+            # carried on the per-phase CHILD cards only (child_report) and
+            # in state.json (prove-deck compares it there).
             task_id = cc.ingest_deck_task(
                 self.run_dir, deck_slug, title, description,
                 priority="normal", env=os.environ,
-                run_id=self._run_slug(),
-                # Z17 — the run's governing decision (the copy phase that set
-                # the deck's voice), so the PARENT card names the voice too.
-                persona_decision=self._phase_decision("P4-COPY"))
+                run_id=self._run_slug())
             # PRES-052: local and CC destinations acknowledge SEPARATELY. A
             # successful card ingest acknowledges the matching logical relay
             # event on the CC destination only; a CC failure (None) leaves
