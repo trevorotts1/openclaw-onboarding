@@ -727,6 +727,27 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out); self.assertIn("NOT READY", out)
         self.assertIn("FAIL 1 data-safe", out)
 
+    def _layout_tree(self, depts):
+        # Move the departments tree to `depts`, name it via companySlug only.
+        depts.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(self.root / "workspace/departments"), str(depts))
+        stp = self.root / "workspace/.workforce-build-state.json"
+        st = json.loads(stp.read_text()); st["companySlug"] = "fixture-co"
+        stp.write_text(json.dumps(st))
+        trees = json.loads(self.snap("lay-before.json").read_text()).get("trees") or []
+        self.assertIn(str(depts), trees)
+
+    def test_clawd_home_layout_resolves(self):
+        self._layout_tree(Path(self.env["HOME"]) / "clawd/zero-human-company/fixture-co/departments")
+
+    def test_clawd_beside_root_layout_resolves(self):
+        # /data/clawd on Docker boxes: sibling of the .openclaw root, not $HOME.
+        self.env["HOME"] = str(self.tmp / "other-home")
+        self._layout_tree(self.root.parent / "clawd/zero-human-company/fixture-co/departments")
+
+    def test_in_root_master_files_layout_resolves(self):
+        self._layout_tree(self.root / "openclaw-master-files/zero-human-company/fixture-co/departments")
+
     def test_no_departments_tree_resolved_fails_not_warns(self):
         # Item 4: no tree anywhere is a FAIL (was WARN-only, READY on loss).
         shutil.rmtree(self.root / "workspace/departments")
