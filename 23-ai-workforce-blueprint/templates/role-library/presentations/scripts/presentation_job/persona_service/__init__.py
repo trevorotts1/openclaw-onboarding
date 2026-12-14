@@ -22,7 +22,13 @@ from .bundle import (
 )
 from .catalog import PackagedCatalog
 from .context import PersonaContext, content_hash
-from .policy import NARRATIVE_PHASE_FOR, policy_for_phase
+from .policy import (
+    NARRATIVE_PHASE_FOR,
+    missing_policy_phases,
+    policy_for_phase,
+    policy_source,
+    policy_table,
+)
 from .service import PersonaService, PersonaServiceError
 
 __all__ = [
@@ -41,6 +47,9 @@ __all__ = [
     "HeuristicScoring",
     "NeutralScoring",
     "policy_for_phase",
+    "policy_table",
+    "policy_source",
+    "missing_policy_phases",
     "NARRATIVE_PHASE_FOR",
     "content_hash",
     "verify_bundle_integrity",

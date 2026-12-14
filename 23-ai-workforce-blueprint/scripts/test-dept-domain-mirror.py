@@ -61,6 +61,11 @@ T12 FIVE-MAPS   ALL FIVE persona maps (both build-workforce dept_to_domains copi
                   ids, and that row is the union of that map's own specialties' tags.
                   WS13 item 1: "update all five persona maps in one row" — a map left
                   out is RED here, and the NO-WEAKENING block proves it.
+T13 MAP-RESOLUTION every tracked persona-selector-v2.py RESOLVES its parent
+                  department-groups.json (Z16, 2026-12-13). Byte-identical copies
+                  passed T10 while the embedded one loaded no map at all and lost
+                  every department lookup; this resolves the map per copy and
+                  requires the same home answers as the canonical map.
 
 EXIT: 0 = every assertion (incl. every NO-WEAKENING case) passed; 1 otherwise.
 Usage:
@@ -534,6 +539,87 @@ def check_one_selector_sha(repo: Path):
                 f"persona-selector-v2.py files — {detail}"]
     return []
 
+
+# One selector, one sha is NOT enough: the canonical copy resolves
+# department-groups.json one folder up from scripts/, and the same bytes ship
+# EMBEDDED under the presentation package where that folder holds no map. Both
+# copies passed T10 byte-identical while the embedded one answered an empty
+# department home index, so the department and the dashboard picked different
+# coaching pools. T13 resolves the map the way each copy's own loader does.
+_EXPECTED_HOME = (
+    ("creative-media", "creative-media"),
+    ("presentations", "creative-media"),
+    ("graphics", "creative-media"),
+    ("general-task", "general"),
+)
+
+
+def resolved_map(selector: Path) -> "Path | None":
+    """The department-groups.json this selector's own loader would read."""
+    src = selector.read_text(encoding="utf-8")
+    m = re.search(r"^_DEPT_GROUPS_DIRS_UP\s*=\s*\(([^)]*)\)", src, re.MULTILINE)
+    ups = ([int(t) for t in re.findall(r"\d+", m.group(1))] if m
+           else [2])
+    here = selector.resolve()
+    for up in ups:
+        candidate = here.parents[up - 1] / "department-groups.json"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def check_selector_map_resolution(repo: Path):
+    """T13 MAP-RESOLUTION: every tracked selector copy resolves the parent map.
+
+    Fails when a copy finds no department-groups.json, or finds one whose
+    department home answers disagree with the canonical map — the exact
+    "packaged separately, lost a department lookup" defect Z16 names.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "--", "*persona-selector-v2.py"],
+            capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return [f"could not list tracked persona-selector-v2.py files: {exc}"]
+    rels = [r for r in out.splitlines() if r.strip()]
+    if not rels:
+        return ["git ls-files found no persona-selector-v2.py — the pin cannot hold"]
+
+    def homes(path: Path) -> dict:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        index = {}
+        for dept_id, group in (data.get("departments") or {}).items():
+            if not isinstance(group, dict):
+                continue
+            index.setdefault(dept_id, dept_id)
+            for key in ("specialties", "library_only", "compatibility", "industry"):
+                for identity in (group.get(key) or []):
+                    if isinstance(identity, str):
+                        index.setdefault(identity, dept_id)
+        return index
+
+    canonical = next((r for r in rels if r.endswith("23-ai-workforce-blueprint/scripts/persona-selector-v2.py")), None)
+    if canonical is None:
+        return ["tracked selector list has no canonical 23-ai-workforce-blueprint/scripts copy"]
+    canonical_map = resolved_map(repo / canonical)
+    if canonical_map is None:
+        return [f"the canonical selector {canonical} resolves no department-groups.json"]
+    want = homes(canonical_map)
+    probs = []
+    for rel in rels:
+        found = resolved_map(repo / rel)
+        if found is None:
+            probs.append(f"{rel}: resolves NO department-groups.json — every department "
+                         f"lookup falls to the generic pool")
+            continue
+        got = homes(found)
+        if got != want:
+            miss = sorted(set(want) - set(got))
+            probs.append(f"{rel}: map at {found.relative_to(repo.resolve()) if found.is_relative_to(repo.resolve()) else found} "
+                         f"answers {len(got)} identities, canonical answers {len(want)} "
+                         f"(lost e.g. {miss[:5]})")
+    return probs
+
 # ── load the real inputs ───────────────────────────────────────────────────────
 print("=" * 70)
 print("MIRROR-DRIFT LOCK — DEPT_DOMAIN_TAGS  vs  build-workforce dept_to_domains")
@@ -629,6 +715,7 @@ for label, probs in [
     ("T10 ONE-SELECTOR", check_one_selector_sha(REPO)),
     ("T11 WS13-UNION", check_ws13_generated_union(DEPT, GROUPS)),
     ("T12 FIVE-MAPS", check_five_maps(GROUPS)),
+    ("T13 MAP-RESOLUTION", check_selector_map_resolution(REPO)),
 ]:
     if not probs:
         ok(f"{label}: clean across all {len(LIVE)} live departments")
@@ -707,6 +794,20 @@ try:
     subprocess.run(["git", "-C", str(_probe / "repo"), "add", "-A"],
                    check=True, capture_output=True)
     expect_catches("ONE-SELECTOR", check_one_selector_sha(_probe / "repo"))
+
+    # 11) remove the embedded map -> MAP-RESOLUTION must fire (the packaged-copy
+    #     defect: the selector is byte-identical, its map is simply not there).
+    #     The fixture above copies only the selectors, so plant the two maps the
+    #     canonical and embedded copies resolve first, then remove the embedded one.
+    _maprel = "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/persona_service/resources/department-groups.json"
+    for _m in ("23-ai-workforce-blueprint/department-groups.json", _maprel):
+        _dst = _probe / "repo" / _m
+        _dst.parent.mkdir(parents=True, exist_ok=True)
+        _dst.write_bytes((REPO / _m).read_bytes())
+    subprocess.run(["git", "-C", str(_probe / "repo"), "add", "-A"],
+                   check=True, capture_output=True)
+    (_probe / "repo" / _maprel).unlink()
+    expect_catches("MAP-RESOLUTION", check_selector_map_resolution(_probe / "repo"))
 finally:
     shutil.rmtree(_probe, ignore_errors=True)
 

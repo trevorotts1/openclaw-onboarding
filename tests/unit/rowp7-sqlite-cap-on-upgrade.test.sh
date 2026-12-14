@@ -143,7 +143,7 @@ run_step() {   # <dir-with-or-without-fixer> -> prints the step's output
   local stubs; stubs="$(mktemp -d "$SANDBOX/stubs-step.XXXXXX")"
   cat > "$stubs/python3" <<EOF
 #!/bin/bash
-for a in "\$@"; do printf '%s\n' "\$a"; done > "$state/python_argv"
+for a in "\$@"; do printf '%s\n' "\$a"; done >> "$state/python_argv"
 exit 0
 EOF
   chmod +x "$stubs/python3"
@@ -152,6 +152,10 @@ EOF
   # "command not found" from the harness; then the marked block, marker lines
   # themselves removed (NOT first/last line: the markers wrap the whole if/fi).
   grep -m1 '^_warn() ' "$ATOMIC" > "$dir/step.sh"
+  grep -m1 '^_err() ' "$ATOMIC" >> "$dir/step.sh" || true
+  grep -m1 '^_ok() ' "$ATOMIC" >> "$dir/step.sh" || true
+  echo '_rollback() { echo "ROLLBACK: $1"; return 78; }' >> "$dir/step.sh"
+  echo 'run_step_body() {' >> "$dir/step.sh"
   python3 - "$ATOMIC" "$dir/step.sh" <<'PY'
 import sys
 src, dst = sys.argv[1:3]
@@ -160,7 +164,7 @@ for line in open(src, encoding="utf-8"):
     if "ROWP7-CAP-STEP-BEGIN" in line: on = True; continue
     if "ROWP7-CAP-STEP-END" in line: on = False; continue
     if on: out.append(line)
-open(dst, "a", encoding="utf-8").write("".join(out))
+open(dst, "a", encoding="utf-8").write("".join(out) + "}\nrun_step_body\n")
 PY
   SCRIPT_DIR="$dir" OC_ROOT_DIR="/nonexistent-root" SUP_PREFIX="/nonexistent-prefix" \
     PATH="$stubs:/usr/bin:/bin" bash "$dir/step.sh" 2>&1
@@ -170,7 +174,7 @@ PY
 D_YES="$SANDBOX/with-fixer"; mkdir -p "$D_YES"
 printf '#!/usr/bin/env python3\n' > "$D_YES/oc-sqlite-store-cap.py"
 OUT_YES="$(run_step "$D_YES")"
-if grep -q 'ARGV:.*oc-sqlite-store-cap\.py --no-restart --root /nonexistent-root --prefix /nonexistent-prefix' <<<"$OUT_YES"; then
+if grep -q 'oc-sqlite-store-cap\.py --no-restart --root /nonexistent-root --prefix /nonexistent-prefix' <<<"$OUT_YES"; then
   pass "2a: with the fixer beside it, step 7c runs it with --no-restart, the root and the supervisor prefix"
 else
   fail "2a: step 7c did not run the fixer as expected. Output: $OUT_YES"

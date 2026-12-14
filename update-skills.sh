@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.3"
+ONBOARDING_VERSION="v28.0.5"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -268,6 +268,13 @@ fi
 SELF_SYNC_ARGS=("$@")
 self_sync_guard
 
+# Z23 copy-run confinement: an alternate root must pass guard BEFORE platform
+# bootstrap (first writes / child processes). Live runs (no pin) inert.
+if ! oc_copy_run_guard "update-skills.sh" "pre-bootstrap"; then
+  echo "update-skills.sh: REFUSED [copy-run] unsafe alternate root (see above). Nothing was changed." >&2
+  exit 78
+fi
+
 # DEFECT 3 (v13.1.3) — PLATFORM unbound-variable guard.
 # A stale/dirty checkout of this script (pre-fix) referenced a bare $PLATFORM in
 # the stale-artifact detection block (~line 1431 of that version) that was never
@@ -298,6 +305,16 @@ if [ "$_oc_bstrap_rc" -ne 0 ] || [ -z "$_PLATFORM_BOOTSTRAP" ]; then
 fi
 source "$_PLATFORM_BOOTSTRAP" || exit 1
 [ -z "$_PLATFORM_BOOTSTRAP_TEMP" ] || rm -f "$_PLATFORM_BOOTSTRAP_TEMP"
+
+# Z23 D2: in copy mode, children get the bounded env and the root is
+# revalidated before writes begin (primitives were dead code otherwise).
+if _oc_copy_mode; then
+  eval "$(oc_copy_run_env)"
+  oc_copy_run_revalidate "update-skills.sh" "pre-write" || {
+    echo "update-skills.sh: REFUSED [copy-run] alternate root changed since guard. Nothing was changed." >&2
+    exit 78
+  }
+fi
 
 set -euo pipefail
 
@@ -1109,6 +1126,11 @@ _oc_under_roll() {
 }
 
 send_telegram_progress() {
+  # Z23 D2: a copy run never messages the live operator/client.
+  if _oc_copy_mode; then
+    TELEGRAM_LAST_RESULT="skipped-copy-run"
+    return 0
+  fi
   local message="$1"
   local OCJSON="$HOME/.openclaw/openclaw.json"
   [ -d "/data/.openclaw" ] && OCJSON="/data/.openclaw/openclaw.json"
@@ -1839,12 +1861,85 @@ oc_skill_box_state_overrides_shipped() {
   return 0
 }
 
+# Z24 B2: journal the phase boundary BEFORE a mutation and reconcile after an
+# interruption. The journal is keyed by attempt + original identity, so a
+# resumed run can tell which move completed and where the tree actually went,
+# and a stale undo (journal older than the client's own newer edit) is refused
+# instead of restoring over it.
+# One line per phase: phase|state|attempt|skill|live|stash|utc.
+# `state` is started|done|refused. Nothing here writes the live tree.
+# Z24-D03: key the journal by attempt. The roll job exports BFR_ROLL_TAG; an
+# operator re-run without it falls back to the updater's own start stamp
+# (OC_BOXSTATE_ATTEMPT may be preset by a caller). Without this every run
+# wrote attempt 0 to one shared journal and the stale-undo guard never fired.
+oc_skill_box_state_attempt() {
+  if [ -n "${OC_BOXSTATE_ATTEMPT:-}" ]; then printf '%s' "$OC_BOXSTATE_ATTEMPT"; return 0; fi
+  OC_BOXSTATE_ATTEMPT="${BFR_ROLL_TAG:-${BFR_ROLL_ID:-updater-$$}}"
+  printf '%s' "$OC_BOXSTATE_ATTEMPT"
+}
+oc_skill_box_state_journal_path() {
+  if [ -n "${OC_BOXSTATE_JOURNAL:-}" ]; then printf '%s' "$OC_BOXSTATE_JOURNAL"; return 0; fi
+  OC_BOXSTATE_JOURNAL="${TMPDIR:-/tmp}/oc-skill-phase.$(oc_skill_box_state_attempt).journal"
+  printf '%s' "$OC_BOXSTATE_JOURNAL"
+}
+oc_skill_box_state_journal() {  # $1 phase  $2 state  $3 skill  $4 live
+  local _j; _j="$(oc_skill_box_state_journal_path)"
+  [ -n "${1:-}" ] || return 0
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$(oc_skill_box_state_attempt)" "${3:-}" "${4:-}" \
+    "${_OC_BOXSTATE_STASH:-}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$_j" 2>/dev/null || true
+  return 0
+}
+# Reconciliation for an interrupted update: the last completed move for this
+# attempt and skill, and whether the stash is still the only copy. Pure read.
+oc_skill_box_state_reconcile() {  # $1 skill  $2 live
+  local _j _rel="" _stash="" _att
+  _j="$(oc_skill_box_state_journal_path)"; _att="$(oc_skill_box_state_attempt)"
+  [ -f "$_j" ] || return 0
+  while IFS='|' read -r _ph _st _at _sk _lv _sh _ut; do
+    [ "$_sk" = "${1:-}" ] || continue
+    [ "$_at" = "$_att" ] || continue
+    [ "$_st" = "done" ] || continue
+    case "$_ph" in save) _rel="saved"; _stash="$_sh";; restore) _rel="restored"; _stash="";; esac
+  done < "$_j"
+  [ -n "${_rel:-}" ] && echo "  [box-state] attempt $_att last completed move for ${1:-}: $_rel${_stash:+ (saved copy still at $_stash)}"
+  # A saved copy whose live files are NEWER than the journal is the client's own
+  # later edit: restoring over it would undo the client. Say so, never restore.
+  if [ -n "$_stash" ] && [ -d "$_stash" ] && [ -d "${2:-}" ]; then
+    while IFS= read -r _rel; do
+      [ -n "$_rel" ] || continue
+      [ -f "$_stash/$_rel" ] || continue
+      if [ -f "${2:-}/$_rel" ] && [ "${2:-}/$_rel" -nt "$_stash/$_rel" ]; then
+        echo "  [box-state] REFUSED stale undo of $_rel: the live file is newer than the saved copy (client edit kept)"
+      fi
+    done <<EOF
+$(oc_skill_box_state_paths "${1:-}")
+EOF
+  fi
+  return 0
+}
+# Z24 B2: a stash carried over from an EARLIER attempt (a resumed run) must not
+# be copied over a live file the client has since edited. Returns 0 (refuse)
+# only when the journal proves the save came from a different attempt AND the
+# live file is newer than the saved copy. A same-attempt restore is never
+# refused here -- the shipped-template exception stays exactly as it was.
+oc_skill_box_state_stale_undo() {  # $1 skill  $2 live  $3 rel
+  local _j _at="" _ph _st _a _sk _lv _sh _ut _att
+  _j="$(oc_skill_box_state_journal_path)"; _att="$(oc_skill_box_state_attempt)"
+  [ -f "$_j" ] || return 1
+  while IFS='|' read -r _ph _st _a _sk _lv _sh _ut; do
+    [ "$_sk" = "${1:-}" ] && [ "$_st" = "done" ] && [ "$_ph" = "save" ] && _at="$_a"
+  done < "$_j"
+  [ -n "$_at" ] && [ "$_at" != "$_att" ] || return 1
+  [ -f "${2:-}/${3:-}" ] && [ "${2:-}/${3:-}" -nt "${_OC_BOXSTATE_STASH:-}/$3" ] || return 1
+  return 0
+}
 # Copy skill $1's allow-listed state out of live dir $2. Sets
 # _OC_BOXSTATE_STASH to the stash dir, or empty when there was nothing to keep,
 # and remembers $1/$2 so oc_skill_box_state_on_exit can finish the job if the
 # run dies before oc_skill_box_state_restore is reached.
 oc_skill_box_state_save() {
   local _name="${1:-}" _live="${2:-}" _rel
+  oc_skill_box_state_journal save started "$_name" "$_live"
   _OC_BOXSTATE_STASH=""
   _OC_BOXSTATE_NAME="$_name"
   _OC_BOXSTATE_LIVE="$_live"
@@ -1864,6 +1959,7 @@ oc_skill_box_state_save() {
   done <<EOF
 $(oc_skill_box_state_paths "$_name")
 EOF
+  oc_skill_box_state_journal save done "$_name" "$_live"
   return 0
 }
 
@@ -1882,6 +1978,10 @@ oc_skill_box_state_restore() {
     [ -f "$_OC_BOXSTATE_STASH/$_rel" ] || continue
     if [ -e "$_live/$_rel" ]; then
       if oc_skill_box_state_overrides_shipped "$_name" | grep -qxF "$_rel"; then
+        if oc_skill_box_state_stale_undo "$_name" "$_live" "$_rel"; then
+          echo "  [box-state] REFUSED stale undo of $_name/$_rel: the live file is newer than the saved copy from an earlier attempt (client edit kept)"
+          continue
+        fi
         if cp -p "$_OC_BOXSTATE_STASH/$_rel" "$_live/$_rel" 2>/dev/null; then
           echo "    box state preserved over the shipped template: $_name/$_rel"
         else
@@ -1907,6 +2007,7 @@ EOF
     rm -rf "$_OC_BOXSTATE_STASH" 2>/dev/null \
       || echo "    ! box state stash cleanup failed, left at $_OC_BOXSTATE_STASH" >&2
   fi
+  oc_skill_box_state_journal restore "$([ "$_keep" = 1 ] && echo kept || echo done)" "$_name" "$_live"
   _OC_BOXSTATE_STASH=""
   return 0
 }
@@ -1918,6 +2019,7 @@ EOF
 # the owner's pins nor a temp dir is left behind. A no-op on a normal run.
 oc_skill_box_state_on_exit() {
   [ -n "${_OC_BOXSTATE_STASH:-}" ] || return 0
+  oc_skill_box_state_reconcile "${_OC_BOXSTATE_NAME:-}" "${_OC_BOXSTATE_LIVE:-}" >&2 || true
   oc_skill_box_state_restore "${_OC_BOXSTATE_NAME:-}" "${_OC_BOXSTATE_LIVE:-}" >&2 || true
   return 0
 }
@@ -2729,6 +2831,7 @@ get_current_version() {
 # load-bearing, and are never touched.
 # ----------------------------------------------------------
 reap_dead_skill_manifest() {
+  if _oc_copy_mode; then return 0; fi
   local _rdsm_count=0
   local _rdsm_path
 
@@ -2755,7 +2858,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.3 - safe_json_edit
+# v28.0.5 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -3223,9 +3326,23 @@ link_shared_core_files() {
 
   # The canonical files must exist before we can link to them. touch ensures a
   # symlink target is always present (empty is fine; later wiring fills them).
+  # B13 seed: on a fresh box touch created an EMPTY TOOLS.md and the hash pass
+  # then WARNed on a file this installer itself just made. Seed each missing
+  # canonical from the bundle root instead (TOOLS.md ships; AGENTS.md/USER.md
+  # are written by earlier steps and win when present). Never overwrites.
+  local _lsc_seed_dir=""
+  for _lsc_cand in "${_SCRIPT_DIR:-}" "${EXTRACTED_DIR:-}"; do
+    [ -n "$_lsc_cand" ] && [ -s "$_lsc_cand/TOOLS.md" ] && { _lsc_seed_dir="$_lsc_cand"; break; }
+  done
   local f
   for f in AGENTS.md TOOLS.md USER.md; do
-    [ -e "$CANON_DIR/$f" ] || { touch "$CANON_DIR/$f" 2>/dev/null || true; }
+    if [ ! -e "$CANON_DIR/$f" ]; then
+      if [ -n "$_lsc_seed_dir" ] && [ -s "$_lsc_seed_dir/$f" ]; then
+        cp -f "$_lsc_seed_dir/$f" "$CANON_DIR/$f" 2>/dev/null || touch "$CANON_DIR/$f" 2>/dev/null || true
+      else
+        touch "$CANON_DIR/$f" 2>/dev/null || true
+      fi
+    fi
   done
 
   # Resolve CANON_DIR to an absolute, symlink-free real path so comparisons and
@@ -4517,29 +4634,43 @@ agents_list_gate() {
         "Nothing was changed. Run a normal update-skills.sh roll first -- it delivers scripts/ to this box -- then re-run with --agents-list-migrate."
       return 3
     fi
-    # C2 (e): refuse the OpenClaw upgrade on a >64-agent-database box when
-    # the store cap could not be raised -- 2026.12.6+ would strand it at 64.
+    # Z21: positive store-cap gate. Affected iff peak need (2*stores+32)
+    # exceeds stock 64 -- true well below 64 stores (17 stores need 66).
+    # Proceed only on rc=0 AND read-back effective cap >= needed. Unknown,
+    # helper failure, or short cap blocks before any delegation.
     _cap_root="$(dirname "$ocjson")"
-    _OC_CAP_BEFORE="$(_oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || true)"
-    _OC_AGENT_DB_COUNT="$(_oc_agent_db_count "$_cap_root")"
-    _cap_dbs="$_OC_AGENT_DB_COUNT"
-    _cap_before="$_OC_CAP_BEFORE"
+    _cap_rc=0
+    _OC_CAP_BEFORE="$(_oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}")" || _cap_rc=$?
+    _OC_CAP_RC="$_cap_rc"
+    _cap_stores=""
+    _cap_stores="$(_oc_agent_db_count "$_cap_root")" || _cap_rc=2
+    _OC_AGENT_DB_COUNT="$_cap_stores"
+    _cap_dbs="$_cap_stores"
+    _cap_needed="$(_oc_store_needed "${_cap_dbs:-0}")"
+    _cap_eff="$(printf '%s' "$_OC_CAP_BEFORE" | sed -n 's/.*values_after=\[\([0-9, ]*\)\].*/\1/p' | tr -d ' ' | tr ',' '\n' | sort -n | head -1)"
     _cap_raised_ok=1
-    _OC_CAP_RC=0
-    printf '%s' "$_cap_before" | grep -q "REFUSED" && _cap_raised_ok=0
-    if [ "$_cap_raised_ok" != "1" ]; then _OC_CAP_RC=2; fi
-    if [ "${_cap_dbs:-0}" -gt 64 ] && [ "$_cap_raised_ok" != "1" ]; then
+    if [ "$_cap_rc" -ne 0 ] || ! _oc_store_fit_ok "${_cap_eff:-}" "$_cap_needed"; then _cap_raised_ok=0; fi
+    if [ "$_cap_raised_ok" != "1" ]; then
       _OC_UPGRADE_REFUSED=1
       _agents_list_refuse_banner "$box" "$ocjson" \
-        "REFUSING OpenClaw upgrade: this box holds ${_cap_dbs} agent databases (>64) and the store cap could not be raised to 200 on the live install. Upgrading would hit the stock 64-store cap (2026.12.6+). Consolidate below 64 or raise the cap first; nothing was changed." \
-        "Detail: ${_cap_before:-<no cap output>}"
+        "REFUSING OpenClaw upgrade: store cap not proven for this box (protected stores=${_cap_dbs:-unknown}, peak need=${_cap_needed}, effective cap=${_cap_eff:-unknown}, patcher rc=${_cap_rc:-}). A fresh install resets the cap to stock 64. Raise/verify the cap first; nothing was changed." \
+        "Detail: ${_OC_CAP_BEFORE:-<no cap output>}"
       return 3
     fi
     echo "  [agents-list] delegating to the atomic upgrade procedure: $atomic --upgrade"
     _al_rc=0
     bash "$atomic" --upgrade || _al_rc=$?
-    # C2 (e): re-apply after the upgrade installed a fresh stock dist.
-    _oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || true
+    # Z21: re-apply + read-back on the NEW dist. Success text alone never
+    # counts: rc=0 and effective cap >= needed, else the upgrade is refused.
+    _cap_rc2=0
+    _cap_after="$(_oc_apply_store_cap_inline "$_cap_root" 2>&1 | tee -a "${LOG_FILE:-/dev/null}")" || _cap_rc2=$?
+    _cap_eff2="$(printf '%s' "$_cap_after" | sed -n 's/.*values_after=\[\([0-9, ]*\)\].*/\1/p' | tr -d ' ' | tr ',' '\n' | sort -n | head -1)"
+    if [ "$_cap_rc2" -ne 0 ] || ! _oc_store_fit_ok "${_cap_eff2:-}" "$_cap_needed"; then
+      _agents_list_refuse_banner "$box" "$ocjson" \
+        "REFUSING adoption: post-upgrade store cap not proven (effective cap=${_cap_eff2:-unknown}, peak need=${_cap_needed}, patcher rc=${_cap_rc2}). The new install must not be adopted at stock cap." \
+        "Detail: ${_cap_after:-<no cap output>}"
+      return 3
+    fi
     if [ "$_al_rc" -eq 0 ]; then
       echo "  [agents-list] atomic upgrade COMPLETED -- this box is migrated and running."
       rm -f "$marker" 2>/dev/null || true
@@ -5193,21 +5324,33 @@ PYEOF
 }
 
 # _oc_retired_sweep_due: "yes" when <root>/agents-retired/ holds a folder
-# whose .moved-at stamp is parseable and >48h old (R1 retention). Read-only
-# cheap scan for the already-converted skip gates below: a due sweep must
-# NOT skip, so the converter --apply runs and its retention sweep deletes.
-# Containment/parse authority is the converter's _sweep_retired_folders;
-# this only sizes the work (mirrors it: real dirs only, epoch or ISO stamp,
-# age > 48h). No stamp / malformed stamp -> not due -> skip stays.
+# whose .moved-at stamp is parseable and >48h old AND whose Z01 obligation
+# is resolved, or still 'archive' (unclassified: converter classifies at sweep boundary).
+# Read-only cheap scan for the already-converted skip gates below: a due
+# sweep must NOT skip, so the converter --apply runs and its retention
+# sweep deletes. Containment/parse authority is the converter's
+# _sweep_retired_folders; this only sizes the work (mirrors it: real dirs
+# only, epoch or ISO stamp, age > 48h, resolved obligation). No stamp /
+# malformed stamp / held obligation -> not due -> skip stays.
 _oc_retired_sweep_due() {
   local py out rc
   command -v python3 >/dev/null 2>&1 || { printf 'no'; return 0; }
   py="$(mktemp "${TMPDIR:-/tmp}/oc-retired-sweep-due.XXXXXX")" || { printf 'no'; return 0; }
   cat > "$py" <<'PYEOF'
-import os, sys, time
+import json, os, sys, time
 root = sys.argv[1]
 base = os.path.join(root, "agents-retired")
+RESOLVED = ("durable_copy", "proven_restore", "archive")
 due = "no"
+try:
+    with open(os.path.join(root, "workspace",
+                           ".agents-retired-folders.receipt.json"),
+              encoding="utf-8") as fh:
+        rec = json.load(fh)
+except Exception:
+    rec = {}
+rows = rec.get("obligations") if isinstance(rec, dict) else {}
+rows = rows if isinstance(rows, dict) else {}
 try:
     names = sorted(os.listdir(base))
 except OSError:
@@ -5216,6 +5359,11 @@ now = time.time()
 for name in names:
     folder = os.path.join(base, name)
     if os.path.islink(folder) or not os.path.isdir(folder):
+        continue
+    row = rows.get(name)
+    if not isinstance(row, dict) or row.get("files") is None:
+        continue  # legacy/absent inventory: converter holds, nothing to do
+    if str(row.get("state") or "") not in RESOLVED:
         continue
     stamp_file = os.path.join(folder, ".moved-at")
     if os.path.islink(stamp_file) or not os.path.isfile(stamp_file):
@@ -5662,8 +5810,9 @@ _oc_guard_before_registration() {
 # /home/node/.openclaw/npm-global, /data/.npm-global, ~/.openclaw/git-install/
 # openclaw (dist at <prefix>/lib/node_modules/openclaw/dist OR
 # <prefix>/dist for git installs). All-or-none per file scan: a file with an
-# unaccounted form is left untouched and reported. Returns 0 when the cap
-# reads >=200 afterwards (or no install found = nothing to raise), 2 refused.
+# unaccounted form is left untouched and reported. Z21: returns 0 only on
+# positive proof -- dist found, no refusal, read-back values_after min>=200.
+# No install / empty scan / unknown = 2 refused. Callers gate on rc, never text.
 _oc_apply_store_cap_inline() {
   local _root="$1" py out rc
   command -v python3 >/dev/null 2>&1 || return 2
@@ -5698,25 +5847,40 @@ def dists():
     cands = []
     env = os.environ.get("OC_SQLITECAP_PREFIX") or os.environ.get("OPENCLAW_NPM_PREFIX")
     # Explicit env prefix wins outright (test + operator override); running
-    # gateway next; known prefixes last. Order == C5 resolve_prefix.
+    # gateway next (C5's three regexes: dist/index.js, launcher, npm prefix);
+    # known git-installs before known npm prefixes -- a stale ~/.npm-global
+    # must never shadow the live git-install gateway (Z21-D1).
     prefixes = []
     if env: prefixes.append(env)
     home = os.path.expanduser("~")
-    # C5/C2 order: explicit env first, then the RUNNING gateway's prefix
-    # (ps line-match like C5 resolve_prefix), then known prefixes. The
-    # running prefix must NOT be shadowed by a stale ~/.npm-global install.
+    gateway_dists = []
     try:
         import subprocess
         _ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=10).stdout or ""
+        _git_hits, _npm_hits = [], []
         for _line in _ps.splitlines():
-            if "gateway" in _line and "openclaw" in _line:
-                _m = re.search(r"(/\S*?)/lib/node_modules/openclaw/", _line)
-                if _m and _m.group(1) not in prefixes: prefixes.append(_m.group(1))
+            if "gateway" not in _line or "openclaw" not in _line:
+                continue
+            _m = re.search(r"(/\S*?)/dist/index\.js\b", _line)
+            if _m and os.path.isfile(os.path.join(_m.group(1), "package.json")):
+                _git_hits.append(os.path.join(_m.group(1), "dist")); continue
+            _m = re.search(r"(/\S*?)/openclaw-launcher\.mjs\b", _line)
+            if _m:
+                _pkg = os.path.join(_m.group(1), "openclaw")
+                if os.path.isfile(os.path.join(_pkg, "package.json")):
+                    _git_hits.append(os.path.join(_pkg, "dist")); continue
+            _m = re.search(r"(/\S*?)/lib/node_modules/openclaw/", _line)
+            if _m:
+                _npm_hits.append(os.path.join(_m.group(1), "lib", "node_modules", "openclaw", "dist"))
+        for _d in _git_hits or _npm_hits:
+            if os.path.isdir(_d) and _d not in gateway_dists: gateway_dists.append(_d)
     except Exception:
         pass
-    prefixes += [os.path.join(home, ".npm-global"), "/home/node/.openclaw/npm-global",
-                 "/data/.npm-global", os.path.join(home, ".openclaw", "git-install"),
-                 "/data/.openclaw/git-install"]
+    if not env: cands += gateway_dists
+    prefixes += [os.path.join(home, ".openclaw", "git-install"),
+                 "/home/node/.openclaw/git-install", "/data/.openclaw/git-install",
+                 os.path.join(home, ".npm-global"), "/home/node/.openclaw/npm-global",
+                 "/data/.npm-global"]
     for p in prefixes:
         for d in (os.path.join(p, "lib", "node_modules", "openclaw", "dist"),
                   os.path.join(p, "openclaw", "dist"), os.path.join(p, "dist")):
@@ -5726,15 +5890,17 @@ def dists():
         # git-install layout: <root>/git-install/openclaw/dist
         for d in glob.glob(os.path.join(p, "openclaw", "dist")):
             if d not in cands: cands.append(d)
-    # explicit root git-install
+    # explicit root git-install: after env/gateway (live ps wins), before
+    # known prefixes -- never shadow a running gateway dist.
     for base in (os.path.join(root, "git-install", "openclaw", "dist"),
                  os.path.join(root, "git-install", "dist")):
-        if os.path.isdir(base) and base not in cands: cands.insert(0, base)
+        if os.path.isdir(base) and base not in cands:
+            cands.insert(len(gateway_dists) if not env else (1 if prefixes[:1] and env else 0), base)
     return cands
 found = dists()
 if not found:
-    print("sqlitecap-inline: no live OpenClaw dist found; nothing raised")
-    raise SystemExit(0)
+    print("sqlitecap-inline: REFUSED no live OpenClaw dist found")
+    raise SystemExit(2)
 _vals = set(); _changed = 0; _refused = []
 for dist in found[:1]:
     files = glob.glob(os.path.join(dist, "*.mjs")) + glob.glob(os.path.join(dist, "*.js")) + \
@@ -5816,9 +5982,34 @@ for dist in found[:1]:
                 os.replace(tmp, path); _changed += 1
             except OSError as e:
                 _refused.append("%s (%s)" % (os.path.basename(path), e))
-print("sqlitecap-inline: dist=%s changed_files=%d values_before=%s" % (found[0], _changed, sorted(_vals)))
+# Z21 read-back: re-scan written files; success only if every numeric site >=TARGET.
+_after = set()
+for _dist in found[:1]:
+    for _path in sorted(set(glob.glob(os.path.join(_dist, "**", "*.mjs"), recursive=True) +
+                          glob.glob(os.path.join(_dist, "**", "*.js"), recursive=True))):
+        if "node_modules" in os.path.relpath(_path, _dist).split(os.sep):
+            continue
+        try:
+            with open(_path, encoding="utf-8", errors="surrogateescape") as _fh:
+                _txt = _fh.read()
+        except OSError:
+            continue
+        if "maxStores" not in _txt and "MAX_STORES" not in _txt and "reserveSqliteWorkerClient" not in _txt:
+            continue
+        for _rx in pats:
+            for _m in _rx.finditer(_txt):
+                _after.add(int(_m.group(1)))
+        for _ident in set(re.findall(r"maxStores:\s*([A-Za-z_$][\w$]*)\s*\}", _txt)):
+            _defs = [m for m in re.finditer(r"(?<![\w$.])" + re.escape(_ident) + r"\s*=\s*(\d+)\b", _txt)]
+            if len(_defs) == 1:
+                _after.add(int(_defs[0].group(1)))
+print("sqlitecap-inline: dist=%s changed_files=%d values_before=%s values_after=%s"
+      % (found[0], _changed, sorted(_vals), sorted(_after)))
 if _refused:
-    print("sqlitecap-inline: REFUSED left-at-64 in: %s" % ", ".join(sorted(set(_refused))[:4]))
+    print("sqlitecap-inline: REFUSED in: %s" % ", ".join(sorted(set(_refused))[:4]))
+    raise SystemExit(2)
+if not _after or min(_after) < TARGET:
+    print("sqlitecap-inline: REFUSED read-back values_after=%s below %d" % (sorted(_after), TARGET))
     raise SystemExit(2)
 raise SystemExit(0)
 PYEOF
@@ -5829,15 +6020,55 @@ PYEOF
   return "$rc"
 }
 
-# _oc_agent_db_count <root>: agent databases on disk (agents/<id>/agent/
-# openclaw-agent.sqlite) -- the >64 refusal input for C2 (e).
+# _oc_agent_db_count <root>: Z21 protected-store count. Distinct ids in
+# agents.entries union agents.list union agents/<id>/agent/openclaw-agent.sqlite
+# (agents-retired/ excluded). Prints count; rc 2 when root/config unreadable
+# (caller must fail closed, never treat 0 as safe).
 _oc_agent_db_count() {
-  local _root="$1" n=0 f
-  for f in "$_root"/agents/*/agent/openclaw-agent.sqlite; do
-    [ -f "$f" ] && n=$((n + 1))
-  done
-  printf '%s' "$n"
+  local _root="$1" py out rc=0
+  command -v python3 >/dev/null 2>&1 || return 2
+  py="$(mktemp "${TMPDIR:-/tmp}/oc-store-count.XXXXXX")" || return 2
+  cat > "$py" <<'PYEOF'
+import json, os, sys
+root = sys.argv[1]
+ids = set()
+try:
+    with open(os.path.join(root, "openclaw.json"), encoding="utf-8") as fh:
+        cfg = json.load(fh)
+except Exception:
+    raise SystemExit(2)
+ag = cfg.get("agents") or {}
+ent = ag.get("entries")
+if isinstance(ent, dict):
+    ids.update(str(k) for k in ent)
+lst = ag.get("list")
+if isinstance(lst, list):
+    ids.update(str(r.get("id")) for r in lst if isinstance(r, dict) and r.get("id"))
+try:
+    names = os.listdir(os.path.join(root, "agents"))
+except OSError:
+    names = []
+for name in names:
+    if name.startswith("."):
+        continue
+    if os.path.isfile(os.path.join(root, "agents", name, "agent", "openclaw-agent.sqlite")):
+        ids.add(name)
+print(len(ids))
+PYEOF
+  out="$(python3 -I "$py" "$_root" 2>/dev/null)" || rc=$?
+  rm -f "$py"
+  [ "$rc" -eq 0 ] || return 2
+  printf '%s' "$out"
   return 0
+}
+
+# _oc_store_needed <stores>: peak open stores on a full reload (2 per agent
+# database while the old generation holds handles + 32 shared stores).
+_oc_store_needed() { printf '%s' "$(( 2 * ${1:-0} + 32 ))"; }
+# _oc_store_fit_ok <effective-cap> <needed>: cap>=needed (guard is size>=cap).
+_oc_store_fit_ok() {
+  [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 1
+  [ "$1" -ge "$2" ] 2>/dev/null
 }
 
 # Prints "<count>|<sorted-comma-list>" of subdirectories under $1. "0|" when
@@ -7965,6 +8196,7 @@ detect_legacy_sunday_crontab() {
 # owner notification. The OpenClaw cron (America/New_York) remains the
 # sole Sunday update mechanism.
 retire_legacy_sunday_crontab() {
+  if _oc_copy_mode; then return 0; fi
   if ! command -v crontab >/dev/null 2>&1; then
     return 0
   fi
@@ -9401,9 +9633,12 @@ main() {
   if [ -f "$_SQLITE_CAP" ] && command -v python3 >/dev/null 2>&1; then
     python3 "$_SQLITE_CAP" --root "$OC_CONFIG" 2>&1 | tee -a "$LOG_FILE" || _SQLITE_CAP_RC=$?
   else
-    echo "sqlitecap: inline replica applied; C5 script not in bundle (or no python3) — skipped"
+    # Z21: inline success alone does not prove the live dist. Record rc=2 so
+    # the atomic gate (which reruns the patcher) is the only adoption proof.
+    echo "sqlitecap: WARNING C5 script not in bundle (or no python3); inline-only result is NOT adoption proof" >&2
+    _SQLITE_CAP_RC=2
   fi
-  [ "$_SQLITE_CAP_RC" -ne 0 ] && echo "sqlitecap: WARNING cap could not be fully raised (rc=$_SQLITE_CAP_RC) -- see lines above; an OpenClaw upgrade on a >64-agent box will be refused" >&2
+  [ "$_SQLITE_CAP_RC" -ne 0 ] && echo "sqlitecap: WARNING cap not positively proven (rc=$_SQLITE_CAP_RC) -- see lines above; an affected OpenClaw upgrade will be refused" >&2
   # WS20 step 1 record: the 200 limit step has now run (it is the first step).
   # QC2 fix: the advisory check above is "ran, outcome in log", never a proof
   # the cap is raised; the 200-store work is the atomic-upgrade step's.
@@ -10618,6 +10853,16 @@ PYEOF
   # verdict is a broken box reporting success — so this errs toward syncing.
   _RC_UNCHANGED_SKILLS=" "
   _RC_COPIED_COUNT=0
+  # Z18-D1: skills the x11 gate HELD (left at the old release). A2.5/A3 must
+  # skip them: DEST still holds the old bytes while SRC describes the new
+  # release, so comparing would abort the whole roll after the tree was
+  # deliberately spared. Space-padded list, same shape as _RC_UNCHANGED_SKILLS.
+  _X11_CONTENT_GATE_SKIP=" "
+  # Z18-D1 residual: own-name paths the preserve swap restored into DEST.
+  # Newline list of skill-75 rels the release does not ship; passed to
+  # skill-content-hash.sh at A2.5/A3 (DEST side) so a correctly preserved
+  # client addition is not hashed as drift against SRC.
+  _X11_PRESERVE_EXCLUDE=""
   _RC_SENTINEL_ONLY=0
   # ONB-FASTUPDATE: true only when <dest> carries exactly the shipped files the content hash
   # EXCLUDES (so the digest cannot see them), byte for byte, and no extra ones.
@@ -11039,10 +11284,14 @@ EOF
   # D04: on Contabo $HOME is the throwaway container layer; the backups live on the volume.
   if _SKILLS_BACKUP_ROOT="$(oc_persist_root 2>/dev/null)"; then
     _SKILLS_BACKUP_ROOT="$_SKILLS_BACKUP_ROOT/backups"
+  elif _oc_copy_mode; then
+    _SKILLS_BACKUP_ROOT="$(oc_copy_run_given)/backups"
   else
     _SKILLS_BACKUP_ROOT="$HOME/Downloads/openclaw-backups"
   fi
-  if [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
+  _sb_skip=0
+  if oc_copy_run_deny "$_SKILLS_BACKUP_ROOT" _oc_cat; then _sb_skip=1; fi
+  if [ "$_sb_skip" = 0 ] && [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
     ROLLBACK_DIR="$_SKILLS_BACKUP_ROOT/skills-rollback-$(date +%Y%m%d-%H%M%S)"
     _RB_GITDIR=""; [ -d "$EXTRACTED_DIR/.git" ] && _RB_GITDIR="$EXTRACTED_DIR/.git"
     _rb_rc=0
@@ -11281,10 +11530,31 @@ PYEOF
     # This block only sets _x11_skip; the `continue` that skips this skill's
     # remaining steps sits on the first line after the end marker below, so the
     # marked text stays runnable on its own and the test can prove the skip.
+    #
+    # Z18 (ZH-018). The old shape had three ways to lose client files on a
+    # POPULATED install: (a) preserve-list exit 0 covered "no manifest" too, so
+    # an absent keep list read as "nothing to keep" and the wholesale replace
+    # went ahead; (b) a keep folder that could not be created only warned; (c)
+    # only manifest-named files were protected, so client additions and edited
+    # shipped files went with the tree. Now:
+    #   fresh (no live folder, or an empty one) -> replace, exactly as before
+    #   populated + no readable manifest         -> HOLD, folder untouched
+    #   populated + unreadable/escaping/hash-drift -> HOLD
+    #   populated + proven inventory             -> stash, stage beside the
+    #     destination, swap the trees; the old one stays recoverable
+    # A HOLD is a `continue` below: skill 75 is untouched, the roll carries on.
+    _x11_sha256() {  # $1 = file; prints its sha256, empty when it cannot be read
+      if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+      elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
+      fi
+    }
     _x11_rc=0
     _x11_keep=""
     _x11_keep_list=""
     _x11_skip=0
+    _x11_live="$SKILLS_DIR/$SKILL_NAME"
+    _x11_populated=0
+    [ -n "$(ls -A "$_x11_live" 2>/dev/null)" ] && _x11_populated=1
     if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
       _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
       echo "$_x11_out"
@@ -11292,28 +11562,111 @@ PYEOF
     if [ "$_x11_rc" = "20" ]; then
       echo "  ✗ [x11-gate] skill $SKILL_NAME NOT updated (refuse mode); existing copy left intact"
       _x11_skip=1
-    elif [ "$_x11_rc" != "0" ]; then
-      _x11_keep_list="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null || true)"
-      if [ -n "$_x11_keep_list" ]; then
+    elif [ "$_x11_rc" != "0" ] && [ "$_x11_populated" = "1" ]; then
+      # B1/B2. There IS a tree to lose, so the release must prove what survives.
+      # preserve-list rc 3 = the manifest could not be read = no proof = HOLD.
+      _x11_keep_list="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null)" \
+        || _x11_skip=1
+      _x11_plan="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan \
+                     "$_x11_live" "$SKILL_DIR" 2>/dev/null)" || _x11_skip=1
+      # Z18-D1 residual: rows the release does not ship are restored at
+      # their own name (client additions, manifest files, links). Record
+      # those rels so A2.5/A3 exclude exactly them on the DEST hash;
+      # edited-shipped rows ship in the release and land as .x11-kept.
+      if [ "$_x11_skip" = "0" ] && [ -n "$_x11_plan" ]; then
+        _x11_plan_tab="$(printf '\t')"
+        while IFS="$_x11_plan_tab" read -r _x11_prel _x11_psha _x11_pmode _x11_pwhy; do
+          [ -n "$_x11_prel" ] || continue
+          [ "$_x11_pmode" = "dir" ] && continue
+          { [ -e "$SKILL_DIR/$_x11_prel" ] || [ -L "$SKILL_DIR/$_x11_prel" ]; } && continue
+          _X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE}${_x11_prel}
+"
+        done <<X11PLANEOF
+$_x11_plan
+X11PLANEOF
+      fi
+      if [ "$_x11_skip" = "1" ]; then
+        echo "  ✗ [x11-gate] HOLD: $SKILL_NAME is an existing install and this release cannot prove which of its files must survive (no readable reviewed manifest, or an unreadable path, link escape or hash drift). Folder left exactly as it is; roll continues."
+        echo "  ✗ [x11-gate] the reason, verbatim: $(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan "$_x11_live" "$SKILL_DIR" 2>&1 >/dev/null | tail -1)"
+      else
         _x11_keep="$(mktemp -d "${TMPDIR:-/tmp}/oc-x11-keep.XXXXXX" 2>/dev/null || true)"
         if [ -z "$_x11_keep" ]; then
           echo "  ✗ [x11-gate] could not make a keep folder - skill 75 left untouched this roll"
           _x11_skip=1
         else
-          while IFS= read -r _x11_rel; do
+          _x11_tab="$(printf '\t')"
+          while IFS="$_x11_tab" read -r _x11_rel _x11_sha _x11_mode _x11_why; do
             [ -n "$_x11_rel" ] || continue
-            [ -f "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || continue
-            mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" \
-              && cp -p "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" \
-              || echo "  ⚠ [x11-gate] could not set aside $_x11_rel"
+            [ -f "$_x11_live/$_x11_rel" ] || [ -L "$_x11_live/$_x11_rel" ] || continue
+            mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" 2>/dev/null || true
+            # -R/-P: copy the LINK, never what it points at, or a stash follows
+            # an escape the inventory already bounded.
+            cp -RPp "$_x11_live/$_x11_rel" "$_x11_keep/$_x11_rel" 2>/dev/null \
+              || { echo "  ✗ [x11-gate] could not set aside $_x11_rel - skill 75 left untouched this roll"; _x11_skip=1; break; }
+            if [ -z "$_x11_sha" ] || [ "$_x11_sha" = "-" ]; then
+              [ -L "$_x11_keep/$_x11_rel" ] && [ "$(readlink "$_x11_keep/$_x11_rel")" = "$(readlink "$_x11_live/$_x11_rel")" ] \
+                || { echo "  ✗ [x11-gate] link $_x11_rel did not survive the stash - skill 75 left untouched this roll"; _x11_skip=1; break; }
+            else
+              [ "$(_x11_sha256 "$_x11_keep/$_x11_rel")" = "$_x11_sha" ] \
+                || { echo "  ✗ [x11-gate] $_x11_rel changed while being set aside - skill 75 left untouched this roll"; _x11_skip=1; break; }
+            fi
           done <<X11EOF
-$_x11_keep_list
+$_x11_plan
 X11EOF
         fi
       fi
     fi
+    # B3: a populated install with a proven inventory is handed off by STAGING
+    # the incoming tree beside the destination (same volume) and swapping, so a
+    # full disk, an interrupted copy or a failed overlay leaves the old tree
+    # whole. Any other case keeps the historical remove+copy.
+    _x11_stage=""
+    if [ "$_x11_skip" = "0" ] && [ "$_x11_populated" = "1" ] && [ -n "$_x11_keep" ]; then
+      _x11_stage="$(mktemp -d "$(dirname "$SKILLS_DIR")/oc-x11-stage.XXXXXX" 2>/dev/null || true)"
+      if [ -z "$_x11_stage" ]; then
+        echo "  ✗ [x11-gate] could not stage beside $SKILLS_DIR (no space or no write permission) - skill 75 left untouched this roll"
+        _x11_skip=1
+      elif ! cp -R "${SKILL_DIR%/}" "$_x11_stage/" 2>/dev/null; then
+        echo "  ✗ [x11-gate] staging copy failed - skill 75 left untouched this roll"
+        rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
+      elif ! ( cd "$_x11_keep" && find . \( -type f -o -type l \) -print0 ) \
+             | ( cd "$_x11_stage/$SKILL_NAME" && while IFS= read -r -d '' _x11_rel; do
+                   _x11_rel="${_x11_rel#./}"
+                   if [ -e "$_x11_rel" ] || [ -L "$_x11_rel" ]; then
+                     # Custom/shipped collision: the release file stays the one
+                     # that is used, and the client's own bytes are PRESERVED
+                     # beside it rather than lost. Both survive.
+                     cp -RPp "$_x11_keep/$_x11_rel" "$_x11_rel.x11-kept" 2>/dev/null \
+                       || exit 1
+                     continue
+                   fi
+                   mkdir -p "$(dirname "$_x11_rel")" 2>/dev/null
+                   cp -RPp "$_x11_keep/$_x11_rel" "$_x11_rel" 2>/dev/null || exit 1
+                 done ); then
+        echo "  ✗ [x11-gate] could not overlay the protected files onto the staged tree - skill 75 left untouched this roll"
+        rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
+      fi
+    fi
     if [ "$_x11_skip" = "0" ]; then
     oc_skill_box_state_save "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true
+    if [ -n "$_x11_stage" ]; then
+      # B4: the old tree is MOVED (one rename, same volume), never copied and
+      # never deleted, so it is recoverable until the handoff is proven. A
+      # failed second rename puts it back.
+      _x11_old="$SKILLS_DIR/.$SKILL_NAME.x11-old-$(date +%Y%m%d-%H%M%S)"
+      if mv "$_x11_live" "$_x11_old" 2>/dev/null \
+         && mv "$_x11_stage/$SKILL_NAME" "$_x11_live" 2>/dev/null; then
+        rm -rf "$_x11_stage"
+        echo "    [x11-gate] swapped in the staged tree; previous version kept at $_x11_old"
+        command -v oc_backup_prune >/dev/null 2>&1 \
+          && oc_backup_prune "$SKILLS_DIR" ".$SKILL_NAME.x11-old-" "$_x11_old"
+      else
+        [ -e "$_x11_live" ] || mv "$_x11_old" "$_x11_live" 2>/dev/null
+        rm -rf "$_x11_stage"
+        echo "  ✗ [x11-gate] swap failed - skill 75 left as it was; roll continues"
+        _x11_skip=1
+      fi
+    else
     oc_remove_tree_guarded "$SKILLS_DIR/$SKILL_NAME" "skill"
 
     # Copy new version.
@@ -11326,20 +11679,35 @@ X11EOF
     # named subdirectory, producing dest/01-skill/ as intended.
     # Skill 23 department-groups.json and department-groups.d/ ship inside this wholesale per-skill copy.
     cp -R "${SKILL_DIR%/}" "$SKILLS_DIR/"
+    fi
     _RC_COPIED_COUNT=$((${_RC_COPIED_COUNT:-0} + 1))
     oc_skill_box_state_restore "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true
+      # The stash is already overlaid on the staged tree and verified there; on
+      # the historical remove+copy path it goes back where the release does not
+      # ship the path. Nothing is ever copied in unverified.
       if [ -n "$_x11_keep" ]; then
-        (cd "$_x11_keep" && find . -type f) | while IFS= read -r _x11_rel; do
-          if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
+        (cd "$_x11_keep" && find . \( -type f -o -type l \) | sed 's|^\./||') | while IFS= read -r _x11_rel; do
+          [ -n "$_x11_rel" ] || continue
+          if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
           mkdir -p "$SKILLS_DIR/$SKILL_NAME/$(dirname "$_x11_rel")" \
-            && cp -p "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" \
-            && echo "  [x11-gate] kept manifest-targeted file the release does not ship: $_x11_rel"
+            && cp -RPp "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" 2>/dev/null \
+            && echo "  [x11-gate] kept protected file the release does not ship: $_x11_rel" \
+            || echo "  ⚠ [x11-gate] could not put back $_x11_rel -- saved copy kept at $_x11_keep/$_x11_rel"
         done
         rm -rf "$_x11_keep"
       fi
     fi
     # <<< X11-GATE-END
-    [ "${_x11_skip:-0}" = 1 ] && continue
+    if [ "${_x11_skip:-0}" = 1 ]; then
+      # Z18-D1: remember the held skill so A2.5/A3 skip it (see
+      # _X11_CONTENT_GATE_SKIP above). The release bytes did not land by
+      # design; the other skills still complete and the stamp still writes.
+      case "${_X11_CONTENT_GATE_SKIP:- }" in
+        *" $SKILL_NAME "*) ;;
+        *) _X11_CONTENT_GATE_SKIP="${_X11_CONTENT_GATE_SKIP:- }${SKILL_NAME} " ;;
+      esac
+      continue
+    fi
 
     # >>> X11-GATE-TAIL-BEGIN (S75-X11 gate tail: pin, verify, Updated; extracted verbatim by tests/test_x11_install_gate.py)
     # ENGINE-PIN RE-STAMP (2026-10-13). Skill 59's `verify.sh stamp-pin`
@@ -11658,7 +12026,7 @@ X11EOF
       echo "  [A2.5] no skill was copied this run -- reusing the destination manifest the content recheck just measured."
       _EARLY_DEST_MANIFEST="$_RC_DEST_MANIFEST"
     else
-      _EARLY_DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
+      _EARLY_DEST_MANIFEST=$(OC_X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}" bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
     fi
     _EARLY_FAIL=0
     _EARLY_DETAIL=""
@@ -11684,6 +12052,13 @@ X11EOF
           IFS=$_e_oifs
           [ "$_e_want" -eq 1 ] || continue
         fi
+
+        # Z18-D1: a held skill (x11 HOLD / refuse) still carries the old
+        # release by design. Never fail the roll over it here; its skip is
+        # echoed once below, not as a mismatch.
+        case "${_X11_CONTENT_GATE_SKIP:- }" in
+          *" $_e_skill "*) continue ;;
+        esac
 
         _e_dest=$(printf '%s\n' "$_EARLY_DEST_MANIFEST" | grep "^${_e_skill}|" | cut -d'|' -f2 | head -1)
         if [ -z "$_e_dest" ]; then
@@ -11713,6 +12088,9 @@ X11EOF
       exit 1
     fi
     echo "  [A2.5] Early content-gate PASSED — copy verified at the copy site."
+    if [ -n "${_X11_CONTENT_GATE_SKIP:-}" ] && [ "${_X11_CONTENT_GATE_SKIP}" != " " ]; then
+      echo "  [A2.5] skipped held skill(s) (left at the previous release by design):${_X11_CONTENT_GATE_SKIP}"
+    fi
   fi
 
   # SK1-63 (fleet-installer wiring, update path): mirror the same runtime-dir
@@ -14336,6 +14714,7 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
   if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
     echo ""
     echo "  [A3] Running content-gate: verifying destination matches source..."
+    export OC_X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}"
     DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
 
     # Compare per-skill digests for skills that were installed this run.
@@ -14363,6 +14742,11 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
           continue
         fi
       fi
+
+      # Z18-D1: same held-skill skip as A2.5. One rule, both gates.
+      case "${_X11_CONTENT_GATE_SKIP:- }" in
+        *" $skill_name "*) continue ;;
+      esac
 
       dest_digest=$(echo "$DEST_MANIFEST" | grep "^${skill_name}|" | cut -d'|' -f2 | head -1 || true)
       if [ -z "$dest_digest" ]; then
@@ -14393,6 +14777,9 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
       exit 1
     fi
     echo "  [A3] Content-gate PASSED — all installed skills match source."
+    if [ -n "${_X11_CONTENT_GATE_SKIP:-}" ] && [ "${_X11_CONTENT_GATE_SKIP}" != " " ]; then
+      echo "  [A3] skipped held skill(s) (left at the previous release by design):${_X11_CONTENT_GATE_SKIP}"
+    fi
   else
     echo "  [A3] skill-content-hash.sh unavailable — skipping content verification (legacy path)"
   fi
@@ -14676,7 +15063,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   # R6: the same legacy master-files dir also holds a CHANGELOG.md copy that no
   # roll ever refreshed (boxes froze at v11.18.3). Refresh it WHEN the dir
   # exists (never create the dir); the bundle is still on disk at this point.
-  if [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
+  if ! _oc_copy_mode && [ -d "$HOME/Downloads/openclaw-master-files" ] && [ -f "$ONBOARDING_DIR/CHANGELOG.md" ]; then
     cp -p "$ONBOARDING_DIR/CHANGELOG.md" "$HOME/Downloads/openclaw-master-files/CHANGELOG.md" 2>/dev/null \
       && echo "  ✓ CHANGELOG.md refreshed in openclaw-master-files" || true
   fi
@@ -14753,6 +15140,10 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   # those two stale files from already-wired boxes.
   _OC_HOOKS_DEST="$HOME/.openclaw/hooks"
   [ -d "/data/.openclaw" ] && _OC_HOOKS_DEST="/data/.openclaw/hooks"
+  _oc_hooks_skip=0
+  if _oc_copy_mode; then _OC_HOOKS_DEST="$(oc_copy_run_given)/hooks"; fi
+  if oc_copy_run_deny "$_OC_HOOKS_DEST" _oc_cat; then _oc_hooks_skip=1; fi
+  if [ "$_oc_hooks_skip" = 0 ]; then
   mkdir -p "$_OC_HOOKS_DEST" 2>/dev/null || true
   if [ -d "$EXTRACTED_DIR/hooks" ]; then
     # Bug F: the old top-level `hooks/*.sh` glob was non-recursive (silently
@@ -14767,6 +15158,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
     else
       echo "  ✗ hooks/ library copy FAILED (source: $EXTRACTED_DIR/hooks, dest: $_OC_HOOKS_DEST) — advisory, does not fail the roll"
     fi
+  fi
   fi
 
   # cc-compat.json: the Command Center release this onboarding pins. Skill 32's
@@ -14893,7 +15285,12 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   if [ "${OPENCLAW_PLATFORM:-}" = "mac" ]; then
     HERE_RESCUE_WD_DIR="$EXTRACTED_DIR/platform/mac/tunnel-hardening"
     _RESCUE_WD_INSTALLER="$HERE_RESCUE_WD_DIR/install-rescue-tunnel-watchdog.sh"
-    if [ -f "$_RESCUE_WD_INSTALLER" ]; then
+    # B13: rescue-install.sh already installs + pins this watchdog on a fresh
+    # Mac. Detect the pinned plist and say so instead of asking for sudo again.
+    _RESCUE_WD_PLIST="/Library/LaunchDaemons/com.blackceo.rescue-tunnel-watchdog.plist"
+    if [ -s "$_RESCUE_WD_PLIST" ]; then
+      echo "  ✓ rescue-tunnel watchdog already installed and pinned ($_RESCUE_WD_PLIST present) - no sudo needed; skipping re-install (it runs every 120s)"
+    elif [ -f "$_RESCUE_WD_INSTALLER" ]; then
       if sudo -n true 2>/dev/null; then
         if sudo -n bash "$_RESCUE_WD_INSTALLER" >>"$LOG_FILE" 2>&1; then
           echo "  ✓ rescue-tunnel reboot-stale watchdog installed (com.blackceo.rescue-tunnel-watchdog, every 120s)"
@@ -15290,7 +15687,19 @@ PYEOF
   # used automatically when the shared lib IS found.
   command -v oc_cron_tombstoned >/dev/null 2>&1 || oc_cron_tombstoned() { return 1; }
 
-  if command -v openclaw >/dev/null 2>&1 && oc_cron_tombstoned "weekly-onboarding-update"; then
+  # Z23 D2: a copy run never registers/refreshes the LIVE weekly updater job.
+  if _oc_copy_mode; then
+    if ! oc_copy_run_revalidate "update-skills.sh" "register-weekly-cron"; then
+      echo "  [copy-run] REFUSED register-weekly-cron: alternate root unsafe; live scheduler untouched"
+    else
+      _cr_cat=""
+      if oc_copy_run_deny "$HOME/.openclaw/cron" _cr_cat; then
+        echo "  [copy-run] REFUSED register-weekly-cron: live destination denied ($_cr_cat); live scheduler untouched"
+      else
+        echo "  [copy-run] SKIP register-weekly-cron: copy runs never write the live scheduler"
+      fi
+    fi
+  elif command -v openclaw >/dev/null 2>&1 && oc_cron_tombstoned "weekly-onboarding-update"; then
     echo "  weekly-onboarding-update is TOMBSTONED (deliberately removed) — NOT re-registering. Un-tombstone: bash scripts/tombstone-cron.sh --remove weekly-onboarding-update"
   elif command -v openclaw >/dev/null 2>&1; then
     #=== BEGIN WEEKLY-CRON-FULL-REGISTRATION-V1 ===
@@ -16158,7 +16567,12 @@ print(1 if (not p.exists() or os.stat(p).st_uid == 0) else 0)' "$SKILLS_DIR/60-z
     else
       python3 - <<'PY'
 import json, os, shutil, time
-cfg_path = os.path.expanduser("~/.openclaw/openclaw.json")
+_pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+if _pin:
+    _pin = _pin.rstrip("/")
+    cfg_path = _pin + "/openclaw.json" if os.path.isfile(_pin + "/openclaw.json") else (_pin + "/.openclaw/openclaw.json" if os.path.isfile(_pin + "/.openclaw/openclaw.json") else _pin + "/openclaw.json")
+else:
+    cfg_path = os.environ.get("OC_JSON") or os.path.expanduser("~/.openclaw/openclaw.json")
 if os.path.isfile(cfg_path):
     with open(cfg_path) as _f:
         cfg = json.load(_f)
@@ -16256,7 +16670,12 @@ PY
     else
       python3 - <<'PY'
 import json, os, shutil, time
-cfg_path = os.path.expanduser("~/.openclaw/openclaw.json")
+_pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+if _pin:
+    _pin = _pin.rstrip("/")
+    cfg_path = _pin + "/openclaw.json" if os.path.isfile(_pin + "/openclaw.json") else (_pin + "/.openclaw/openclaw.json" if os.path.isfile(_pin + "/.openclaw/openclaw.json") else _pin + "/openclaw.json")
+else:
+    cfg_path = os.environ.get("OC_JSON") or os.path.expanduser("~/.openclaw/openclaw.json")
 if os.path.isfile(cfg_path):
     with open(cfg_path) as _f:
         cfg = json.load(_f)
@@ -17241,7 +17660,21 @@ except Exception:
     # while the registry-parity refusal marker is present -- recreating
     # into a known-bad registry resurrects stale .bak entries and crashes
     # the gateway on boot. Defer with the named reason instead.
-    if _oc_parity_refused_marker "$OC_JSON"; then
+    # K11: a GIVEN pin whose root is not the live home root is a copy run:
+    # hash gates above ran on the COPY config, so restarting here would
+    # command the LIVE gateway from a copy's change. Skip loud + defer.
+    # Unpinned (no given pin captured at load): unchanged live behaviour.
+    _k11_pin="${_OC_GIVEN_BOX_PIN:-${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}}"
+    _k11_skip=0
+    if [ -n "$_k11_pin" ]; then
+      _k11_pin_canon="$(oc_canonical_path "$_k11_pin" 2>/dev/null || printf '%s' "$_k11_pin")"
+      _k11_live_canon="$(oc_canonical_path "$HOME/.openclaw" 2>/dev/null || printf '%s' "$HOME/.openclaw")"
+      [ "$_k11_pin_canon" != "$_k11_live_canon" ] && _k11_skip=1
+    fi
+    if [ "$_k11_skip" = "1" ]; then
+      echo "  ⏸ [K11 pin] pinned root $_k11_pin != live root $HOME/.openclaw — SKIPPING live gateway restart (copy runs never restart the live gateway)"
+      _gw_defer_restart "K11 pinned copy != live home root — live gateway restart skipped"
+    elif _oc_parity_refused_marker "$OC_JSON"; then
       echo "  ⏸ [registry-parity] Docker recreate/restart proof SKIPPED: registry-parity refusal marker present ($(dirname "$OC_JSON")/.openclaw-registry-parity-refused) — refusing to restart into a known-bad registry (G4 rerun3 items 4+7)"
       _gw_defer_restart "registry-parity refusal marker present — Docker recreate/restart proof skipped (G4)"
     elif [ -f /.dockerenv ] || [ -d /data/.openclaw ]; then
@@ -17563,6 +17996,16 @@ PY
   # ffmpeg/ffprobe) missing lands in _pres_video_missing ONLY -- it can never be
   # hidden inside _pres_missing, and it can never fake a required failure either.
   # A canon row that omits the classification defaults to required (fail closed).
+  # _pres_verified_add <name>: append a canon row this pass ACTUALLY verified present,
+  # once. Same dynamic-scoping contract as _pres_missing_add -- _pres_verified_names is a
+  # local of converge_presentation_deps, this function's caller. Lets the success
+  # sentence name the verified set instead of a hard-coded list.
+  _pres_verified_add() {
+    case " ${_pres_verified_names:-} " in
+      *" $1 "*) return 0 ;;
+    esac
+    _pres_verified_names="${_pres_verified_names:-} $1"
+  }
   pres_deps_verify_rows() {
     local _n _k _s _pkgs _req _feats _py
     local _canon=""
@@ -17579,12 +18022,12 @@ PY
       case "$_k" in
         __canon__)     _pres_missing_add "__CANON_UNPARSABLE__" ;;
         binary)
-          if command -v "$_s" >/dev/null 2>&1; then :; else
+          if command -v "$_s" >/dev/null 2>&1; then _pres_verified_add "$_s"; else
             if [ "$_req" = "0" ]; then _pres_video_missing_add "$_s"; else _pres_missing_add "$_s"; fi
           fi ;;
         python_import)
           [ -z "$_s" ] && continue
-          if "$_py" -c "import ${_s}" >/dev/null 2>&1; then :; else
+          if "$_py" -c "import ${_s}" >/dev/null 2>&1; then _pres_verified_add "python(${_s})"; else
             if [ "$_req" = "0" ]; then _pres_video_missing_add "python(${_s})"; else _pres_missing_add "python(${_s})"; fi
           fi ;;
         *)             _pres_missing_add "${_n}(unknown-kind:${_k})" ;;
@@ -17687,7 +18130,13 @@ PY
           echo "    reportlab + python-pptx + pypdf + pytesseract already importable in the department venv"
         else
           echo "    Installing reportlab + python-pptx + pypdf + pytesseract INTO the department venv (venv-local pip only)..."
-          if "$_PRES_VENV_PY" -m pip install --quiet --disable-pip-version-check reportlab python-pptx pypdf pytesseract >/dev/null 2>&1 \
+          # B17: reportlab 5.x needs Python 3.10+; pin reportlab<5 on a 3.9 venv
+          # or the import check fails on every fresh Mac.
+          _pres_reportlab="reportlab"
+          if [ "$("$_PRES_VENV_PY" -c 'import sys; print(sys.version_info[:2] < (3, 10))' 2>/dev/null || true)" = "True" ]; then
+            _pres_reportlab="reportlab<5"
+          fi
+          if "$_PRES_VENV_PY" -m pip install --quiet --disable-pip-version-check "$_pres_reportlab" python-pptx pypdf pytesseract >/dev/null 2>&1 \
              && "$_PRES_VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
             echo "    ✓ reportlab + python-pptx + pypdf + pytesseract installed in the venv"
           else
@@ -17752,6 +18201,7 @@ PY
     # persisted so CC can surface degraded readiness, never claim ready from
     # content-copy success alone.
     local _pres_missing=""
+    local _pres_verified_names=""
     local _pres_video_missing=""
     local _pres_versions=""
     local _pres_python_ver=""
@@ -17763,17 +18213,22 @@ PY
       _pres_missing="${_pres_missing} venv(missing at $_PRES_VENV)"
     fi
     command -v tesseract >/dev/null 2>&1 || _pres_missing="${_pres_missing} tesseract"
-    # PD-917: ffmpeg/ffprobe are NOT classified by hand here. presentation-deps.json
-    # is the one canon (both required=false) and pres_deps_verify_rows reads that
-    # classification: a missing optional dep lands in _pres_video_missing only, so a
-    # deck-only run is never blocked. Change the canon, not this block, to change
-    # the verdict.
+    # PD-917/PD-928: ffmpeg/ffprobe are NOT classified by hand here.
+    # presentation-deps.json is the one canon (PD-928 now marks BOTH required=true)
+    # and pres_deps_verify_rows reads that classification, so a missing row lands in
+    # _pres_missing or _pres_video_missing according to the canon, never by name.
+    # Change the canon, not this block, to change the verdict.
     pres_deps_verify_rows
     if [ -n "$_pres_missing" ]; then
       echo "  ⚠⚠ PRESENTATION_DEPS_MISSING after converge:${_pres_missing}. The Skill 23 presentation pipeline will refuse every deck build at GATE 1 until these resolve. Department venv (FIX 71): bash ${SKILLS_DIR:-${OC_CONFIG:-$HOME/.openclaw}/skills}/shared-utils/oc-python.sh venv ${OC_CONFIG:-$HOME/.openclaw}/.venv-presentations && ${OC_CONFIG:-$HOME/.openclaw}/.venv-presentations/bin/python -m pip install reportlab python-pptx pypdf pytesseract. Mac system deps: brew install poppler; brew install --cask libreoffice; brew install ffmpeg; brew install tesseract. VPS: bash $_PRES_OC_ROOT/scripts/reassert-presentation-deps.sh"
       echo "  [pres-readiness] aggregated updater result PRESERVED: unrelated department updates already performed are NOT rolled back; the final exit code latches this readiness verdict."
     else
-      echo "  ✓ presentation deps converged: soffice + pdftoppm + venv(reportlab + python-pptx + pypdf + pytesseract) + ffmpeg/ffprobe + tesseract all present (canon-checked)"
+      # The success sentence names ONLY the canon rows that just verified, read back
+      # from the canon. The old fixed string hard-coded "ffmpeg/ffprobe" regardless of
+      # what pres_deps_verify_rows actually checked, so it could claim a dependency was
+      # present on the strength of a canon that classified it optional. Naming the
+      # verified set makes the sentence true by construction.
+      echo "  ✓ presentation deps converged (canon-checked): ${_pres_verified_names:-none recorded}"
     fi
     if [ -n "$_pres_video_missing" ]; then
       echo "  ℹ PRESENTATION_VIDEO_DEPS_MISSING (optional branch):${_pres_video_missing}. Deck, presenter guide, workbook and QC can still run; the P9.6-WEBINAR-VIDEO branch is disabled until these resolve. Mac: brew install ffmpeg. VPS: bash $_PRES_OC_ROOT/scripts/reassert-presentation-deps.sh"
@@ -18062,7 +18517,7 @@ PY
       echo "  ============================================================"
     } >&2
     rm -f "$SKILLS_DIR/.onboarding-version" 2>/dev/null || true
-    if [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
+    if ! _oc_copy_mode && [ -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" ]; then
       rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" 2>/dev/null || true
     fi
   fi

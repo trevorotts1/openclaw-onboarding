@@ -179,6 +179,7 @@ def create_campaign(
     money_ceiling_usd: Optional[float] = None,
     estimated_cost_usd: Optional[float] = None,
     show_date: Optional[str] = None,
+    persona_decision: Optional[dict] = None,
     env: Optional[dict] = None,
 ) -> Optional[str]:
     """Create (or idempotently re-fetch) the ad-run campaign + stage cards.
@@ -208,6 +209,10 @@ def create_campaign(
         payload["estimated_cost_usd"] = estimated_cost_usd
     if show_date:
         payload["show_date"] = show_date
+    # Z17/D4 — carry the run's persona decision when the producer resolved
+    # one; the server schema declares it so the approved branch is reachable.
+    if isinstance(persona_decision, dict) and persona_decision:
+        payload["persona_decision"] = persona_decision
     # Always create an "epic" rollup stage card FIRST so the end-of-run
     # set_stage_status(job_id, "epic", "done") (ad_director closes the whole campaign
     # here) targets a REAL card, never a phantom the server never created.

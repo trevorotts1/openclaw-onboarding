@@ -309,8 +309,8 @@ _PROVIDER_SHAPE = {
     "BRAVE_API_KEY": re.compile(r"^BSA[A-Za-z][A-Za-z0-9_-]{20,}$"),
     "TAVILY_API_KEY": re.compile(r"^tvly-[A-Za-z0-9_-]{20,}$"),
     "DEEPSEEK_API_KEY": re.compile(r"^sk-[a-f0-9]{32,}$"),
-    "OLLAMA_API_KEY": re.compile(r"^[A-Za-z0-9]{32,}$"),
-    "OLLAMA_CLOUD_API_KEY": re.compile(r"^[A-Za-z0-9]{32,}$"),
+    "OLLAMA_API_KEY": re.compile(r"^(sk-ollama-)?[A-Za-z0-9_-]{32,}$"),
+    "OLLAMA_CLOUD_API_KEY": re.compile(r"^(sk-ollama-)?[A-Za-z0-9_-]{32,}$"),
     "KIE_API_KEY": re.compile(r"^[A-Za-z0-9_-]{24,}$"),
     "TELEGRAM_BOT_TOKEN": re.compile(r"^[0-9]{8,12}:[A-Za-z0-9_-]{30,40}$"),
     "SUPABASE_SERVICE_ROLE_KEY": re.compile(
@@ -419,6 +419,7 @@ if __name__ == "__main__":
     check("brave alias shape", looks_like_real_key("BSA" + _fixture, "BRAVE_API_KEY"), True)
     check("openai shape", looks_like_real_key("sk-" + _fixture, "OPENAI_API_KEY"), True)
     check("ollama shape", looks_like_real_key(_fixture, "OLLAMA_CLOUD_API_KEY"), True)
+    check("ollama sk- prefix shape", looks_like_real_key("sk-ollama-" + _fixture, "OLLAMA_API_KEY"), True)
 
     # Wrong shape for a known provider rejected
     check("openai wrong shape", looks_like_real_key("ghp_" + "A" * 36, "OPENAI_API_KEY"), False)

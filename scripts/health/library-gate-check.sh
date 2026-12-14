@@ -241,10 +241,18 @@ def _real(p):
         return p
 
 
+# Z10: a top-level REAL r1-carry/ (or orphan/dot variant) is the retired-memory
+# carry store, never a department. It was only skipped as a child and as a
+# link, so a real one demanded a director and made the box fail (ZH-010).
+# A client folder that merely shares the prefix (r1-carry-projects) is kept.
+CARRY_STORE_NAMES = ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan")
+
+
 def department_folders(root):
     """[(label, real_path, specialty_child_names)] -- one row per real folder."""
     layout = _load_layout_map()
-    top = [e for e in sorted(root.iterdir()) if _visible(e) and e.is_dir()]
+    top = [e for e in sorted(root.iterdir()) if _visible(e) and e.is_dir()
+           and e.name.lower() not in CARRY_STORE_NAMES]
     link_targets = {_real(e) for e in top if e.is_symlink()}
 
     def specialty_child(container, child):

@@ -1,7 +1,7 @@
 {
   "certificate": "avatar-alchemist-qc-semantic",
   "run_id": "golden-lumen-rise-live",
-  "issued_utc": "2026-07-06T02:31:10Z",
+  "issued_utc": "2026-12-14T07:02:25Z",
   "protocol": "OpenClaw QC Protocol (10-category, per-artifact)",
   "categories": [
     "accuracy",
@@ -106,5 +106,5 @@
     "40-landing-image-prompts": "openrouter/deepseek-chat-v3-0324"
   },
   "transcript_sha256": "99e46c1481da7c91743cbf7721ce7519cb9a7a525dc1e48c8cdcf9dd4d31b770",
-  "signature": "8ce1475a14d1bc3f7d4952ef72b8a76ed432025011e41f39732d20f55e25db4a"
+  "signature": "6feeedd1adbc8ad6f4980fd17a7fe9d71049d37f7872cbdd8749e8ee3bf23e67"
 }

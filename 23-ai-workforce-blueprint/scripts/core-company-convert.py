@@ -82,6 +82,22 @@ try:
 except Exception:  # noqa: BLE001
     workforce_state = None
 
+# Z22: ONE deployment-identity resolver for every consumer (shared-utils/cc_paths.py).
+# Absent (an old box that has not rolled yet) degrades to the legacy local proof.
+_CC_PATHS = None
+for _su in (HERE.parent.parent / "shared-utils", HERE.parent / "shared-utils",
+            Path(os.path.expanduser(os.environ.get("OPENCLAW_ROOT") or "~/.openclaw"))
+            / "skills" / "shared-utils", Path("/data/.openclaw/skills/shared-utils")):
+    if (_su / "cc_paths.py").is_file():
+        if str(_su) not in sys.path:
+            sys.path.insert(0, str(_su))
+        try:
+            import cc_paths as _CC_PATHS
+        except Exception:  # noqa: BLE001
+            _CC_PATHS = None
+        if _CC_PATHS is not None:
+            break
+
 MARKER_KEY = "rosterModel"
 MARKER = "core-v1"
 PHASE_KEY = "coreCompanyPhase"
@@ -112,11 +128,21 @@ P = "core-convert:"
 BUILDING = ("building", "running", "in_progress")
 CC_STATE = "skills/.command-center-state"
 # R1 retention (Trevor 2-day backup rule): an archived folder in
-# agents-retired/ is deleted on a later --apply run once its .moved-at
-# stamp is older than this. Deletion scope is ONLY that directory,
-# ONLY folders with a parseable stamp, ONLY stamp age > 48h.
+# agents-retired/ becomes ELIGIBLE after its .moved-at stamp is older than
+# this. Age alone never deletes: the sweep also requires the Z01 obligation
+# (below) to be resolved for that folder.
 RETIRED_RETENTION_SECONDS = 48 * 60 * 60
 RETIRED_STAMP_NAME = ".moved-at"
+# Z01 B1: the immutable per-archive inventory. One row per agents-retired
+# folder, frozen at the first sweep observation (owner, company, relative
+# path, bytes, digest, type, access scope, intended head). age may delete a
+# folder only when every row checks out against a copy that survives
+# OUTSIDE agents-retired/ (B2) under the existing lock (B3).
+RETIRED_OBLIGATIONS_KEY = "obligations"
+SWEEP_LOCK_SUFFIX = ".sweep.lock"
+ObligationUnresolved = "unresolved"
+# States in which the obligation is settled and the bytes may be reclaimed.
+OBLIGATION_RESOLVED_STATES = ("durable_copy", "proven_restore")
 SHIPPED_LISTS = ("specialties", "industry", "library_only", "compatibility")
 STATUS_LINE = ("core-convert: STATUS=%s live=%d expected=%d added=%d retired=%d "
                "kept=%d reason=%s")
@@ -444,7 +470,7 @@ def _config_write(box, mutate):
     return run()
 
 
-def _ceo_tools_only(before, after):
+def _ceo_tools_only(before, after, successors=None):
     """True when the only root-``tools`` change is ``_ensure_ceo``'s extension.
 
     ``_ensure_ceo`` (WS1-b / addendum status A27) writes ROOT ``tools``:
@@ -454,6 +480,10 @@ def _ceo_tools_only(before, after):
     change or vanish), in exactly the shape the installed build writes
     (``visibility`` = ``all``; ``agentToAgent`` = ``{enabled: true,
     allow: ["*"]}``), and every other key of ``tools`` must be deep-equal.
+
+    Z11 B2: an existing ``agentToAgent`` may also differ by retiring one
+    listed id to its approved successor — same keys, same ``enabled``, and
+    ``allow`` equal once retired ids map forward. Nothing else moves.
     """
     b = before.get("tools") if isinstance(before.get("tools"), dict) else {}
     a = after.get("tools") if isinstance(after.get("tools"), dict) else {}
@@ -482,10 +512,12 @@ def _ceo_tools_only(before, after):
                 return False
         elif a_sess.get("visibility") != "all":
             return False
-    if b.get("agentToAgent") is not None and b.get("agentToAgent") != a.get("agentToAgent"):
-        return False
-    if b.get("agentToAgent") is None and a.get("agentToAgent") is not None:
-        if a.get("agentToAgent") != {"enabled": True, "allow": ["*"]}:
+    b_a2a, a_a2a = b.get("agentToAgent"), a.get("agentToAgent")
+    if b_a2a is not None and b_a2a != a_a2a:
+        if not successors or not _retargeted_equal(b_a2a, a_a2a, successors):
+            return False
+    if b_a2a is None and a_a2a is not None:
+        if a_a2a != {"enabled": True, "allow": ["*"]}:
             return False
     return True
 
@@ -589,7 +621,7 @@ def _memory_only_ids(before, after):
             out.add(aid)
     return out
 
-def _prove_settings(before, after, allowed_ids):
+def _prove_settings(before, after, allowed_ids, successors=None):
     """Item 9's after-write proof, for the whole settings file.
 
     Every top-level key survives; every section other than ``agents``,
@@ -598,6 +630,8 @@ def _prove_settings(before, after, allowed_ids):
     gateway owns that section and materializes its defaults mid-run) is
     deep-equal; inside ``agents`` only the named ids differ; inside
     ``bindings`` only ``agentId`` values differ. Returns (ok, why).
+    ``successors`` (Z11) allows a retired id in an allow list to read back
+    as its approved successor and nothing else.
     """
     for key in before:
         if key not in after:
@@ -606,7 +640,7 @@ def _prove_settings(before, after, allowed_ids):
         if key in ("agents", "bindings"):
             continue
         if key == "tools":
-            if not _ceo_tools_only(before, after):
+            if not _ceo_tools_only(before, after, successors):
                 return False, "settings section changed: tools"
             continue
         if key == "channels":
@@ -626,15 +660,29 @@ def _prove_settings(before, after, allowed_ids):
         b_entries = b_agents.get("entries") if isinstance(b_agents.get("entries"), dict) else {}
         a_entries = a_agents.get("entries") if isinstance(a_agents.get("entries"), dict) else {}
         for agent_id in set(b_entries) | set(a_entries):
-            if b_entries.get(agent_id) != a_entries.get(agent_id) and agent_id not in allowed_ids:
-                return False, "settings changed an agent outside the plan: %s" % agent_id
+            if b_entries.get(agent_id) == a_entries.get(agent_id):
+                continue
+            if agent_id in allowed_ids:
+                continue
+            # Z11 B2: a head outside the plan may differ only by a retired id
+            # in subagents.allowAgents reading back as its approved successor.
+            if successors and _retargeted_equal(
+                    b_entries.get(agent_id), a_entries.get(agent_id), successors):
+                continue
+            return False, "settings changed an agent outside the plan: %s" % agent_id
         b_list = b_agents.get("list") if isinstance(b_agents.get("list"), list) else []
         a_list = a_agents.get("list") if isinstance(a_agents.get("list"), list) else []
         b_by = {r.get("id"): r for r in b_list if isinstance(r, dict)}
         a_by = {r.get("id"): r for r in a_list if isinstance(r, dict)}
         for agent_id in set(b_by) | set(a_by):
-            if b_by.get(agent_id) != a_by.get(agent_id) and agent_id not in allowed_ids:
-                return False, "settings changed an agent outside the plan: %s" % agent_id
+            if b_by.get(agent_id) == a_by.get(agent_id):
+                continue
+            if agent_id in allowed_ids:
+                continue
+            if successors and _retargeted_equal(
+                    b_by.get(agent_id), a_by.get(agent_id), successors):
+                continue
+            return False, "settings changed an agent outside the plan: %s" % agent_id
     if before.get("bindings") != after.get("bindings"):
         b_rows = before.get("bindings") if isinstance(before.get("bindings"), list) else []
         a_rows = after.get("bindings") if isinstance(after.get("bindings"), list) else []
@@ -675,11 +723,40 @@ def resolve_root(explicit):
     return (Path.home() / ".openclaw").resolve()
 
 
+def _copy_root_pin():
+    pin = os.environ.get("OPENCLAW_ROOT") or os.environ.get("OC_ROOT") or os.environ.get("OC_CONFIG") or ""
+    return Path(pin).expanduser().resolve() if pin else None
+
+
+def _inside_copy(cand, box):
+    """Z23: in copy mode (explicit pin != live home roots) a candidate outside
+    the pinned/box root is unsafe. Live runs (no pin) unchanged."""
+    pin = _copy_root_pin()
+    if pin is None:
+        return True
+    live = {(Path.home() / ".openclaw").resolve(), Path("/data/.openclaw")}
+    root = Path(box.root).expanduser().resolve()
+    if root in live and pin not in live:
+        #Box root IS a live root while pin names a copy: only candidates under
+        #the pin pass (line below); live-tree candidates are dropped, never
+        #remapped. (Was a no-op branch implying a remap that never happened.)
+        pass
+    cand_r = Path(cand).expanduser()
+    # resolve existing parent for new paths
+    try:
+        cand_r = cand_r.resolve()
+    except Exception:
+        return False
+    return cand_r == root or root in cand_r.parents or cand_r == pin or pin in cand_r.parents
+
+
 def departments_root(box, state):
     cands = []
     company_root = state.get("companyRoot")
     if isinstance(company_root, str) and company_root:
-        cands.append(Path(company_root) / "departments")
+        _cr = Path(company_root) / "departments"
+        if _inside_copy(_cr, box):
+            cands.append(_cr)
     slug = state.get("companySlug") or state.get("clientSlug") or ""
     for base in (Path.home() / "Downloads" / "openclaw-master-files" / "zero-human-company",
                  Path("/data/openclaw-master-files/zero-human-company"),
@@ -688,6 +765,7 @@ def departments_root(box, state):
             cands.append(base / slug / "departments")
     cands.append(box.root / "workspace" / "departments")
     cands.append(box.root / "departments")
+    cands = [cand for cand in cands if _inside_copy(cand, box)]
     for cand in cands:
         if cand.is_dir():
             return cand
@@ -833,6 +911,34 @@ def _live_ids(cfg):
     rows = [str(k) for k in (_entries(cfg) or {})]
     rows += [str(row.get("id")) for row in (cfg.get("agents", {}).get("list") or [])
              if isinstance(row, dict) and row.get("id")]
+    return rows
+
+
+def _live_rows(cfg):
+    """(id, live entry-dict) pairs for BOTH roster shapes.
+
+    Z11-D2: ``agents.list[]`` is still supported (read below, _entry,
+    _put_entry, _live_ids all handle it); helpers reading only
+    ``agents.entries`` returned {} on a list-shaped box. Read via
+    core_roster.read_live_roster when present (same union lookup), else the
+    local _entries/_entry fallback. Entries are the live cfg dicts, so a
+    caller mutating one mutates cfg exactly as the entries-dict path did.
+    ponytail: entries win on a case-insensitive duplicate id, mirroring
+    read_live_roster.
+    """
+    seen, rows = set(), []
+    for aid, entry in roster.read_live_roster(cfg) if roster is not None else (
+            (str(k), v) for k, v in (_entries(cfg) or {}).items()):
+        key = str(aid).lower()
+        if key not in seen:
+            seen.add(key)
+            rows.append((str(aid), entry))
+    if roster is None:
+        for row in (cfg.get("agents", {}).get("list") or []):
+            if isinstance(row, dict) and row.get("id") \
+                    and str(row["id"]).lower() not in seen:
+                seen.add(str(row["id"]).lower())
+                rows.append((str(row["id"]), row))
     return rows
 
 
@@ -1006,6 +1112,12 @@ def _rename_ceo(cfg, state):
     if not isinstance(names, dict):
         names = state.get("agentNames")
     new = roster.ceo_display_name((names or {}).get("ceo") if isinstance(names, dict) else None)
+    # Z30/D2: a personalised shipped default keeps its owner suffix, mirroring
+    # core_roster._effective_name; never invent one when none was carried.
+    given_fn = getattr(roster, "owner_given_name", None)
+    given = given_fn(old, CEO_ID) if given_fn else ""
+    if given and new and not str(new).endswith(" - " + given):
+        new = "%s - %s" % (str(new).split(" - ")[0], given)
     if not new or old == new:
         return ""
     entry["name"] = new
@@ -1035,22 +1147,208 @@ def _ensure_ceo(cfg, state=None):
     installed write-site emits: ``{enabled: true, allow: ["*"]}``
     (``build-workforce.py``, ``apply-fleet-standards.sh``,
     ``apply-routing-fix.sh``; the live box reads back the same two keys).
+
+    B1/B4: missing is the only thing filled. An explicitly empty list, an
+    explicit ``enabled: false``, a wrong-typed block and every key this
+    migration does not own (``subagents.model``, a client's tool or account
+    restrictions) are left exactly as they stand — the old wholesale replace
+    of ``entry["subagents"]`` dropped a client-chosen subagent model on every
+    rerun. Never widen a scope, never turn communication on against a choice.
     """
     entry = _entry(cfg, CEO_ID)
     if not isinstance(entry, dict):
         return False
-    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else None
+    tools = cfg.get("tools")
     if tools is None:
         tools = cfg["tools"] = {}
-    sessions = tools.get("sessions") if isinstance(tools.get("sessions"), dict) else None
-    if sessions is None:
-        sessions = tools["sessions"] = {}
-    sessions.setdefault("visibility", "all")
-    tools.setdefault("agentToAgent", {"enabled": True, "allow": ["*"]})
+    if isinstance(tools, dict):
+        sessions = tools.get("sessions")
+        if sessions is None:
+            sessions = tools["sessions"] = {}
+        if isinstance(sessions, dict):
+            sessions.setdefault("visibility", "all")
+        tools.setdefault("agentToAgent", {"enabled": True, "allow": ["*"]})
     subagents = entry.get("subagents")
-    if not isinstance(subagents, dict) or "allowAgents" not in subagents:
+    if subagents is None:
         entry["subagents"] = {"allowAgents": ["*"]}
+    elif isinstance(subagents, dict) and "allowAgents" not in subagents:
+        # Merge in the one key the migration owns; model and every other
+        # subagent setting survive (B4: unrelated subagent settings).
+        subagents["allowAgents"] = ["*"]
     return True
+
+
+def _retarget_successors(receipt):
+    """id -> the approved successor the receipt recorded for a folded agent."""
+    out = {}
+    for row in (receipt or {}).get("retired") or []:
+        if not isinstance(row, dict):
+            continue
+        old = str(row.get("id") or "")
+        new = str(row.get("head") or "")
+        if old and new and old != new:
+            out[old] = new
+    return out
+
+
+def _retarget_list(values, successors):
+    """(list, changed): retired ids to their successor, order kept, deduped."""
+    out, changed, seen = [], False, set()
+    for value in values:
+        text = str(value)
+        if text in successors:
+            text, changed = successors[text], True
+        if text in seen:
+            changed = True
+            continue
+        seen.add(text)
+        out.append(text)
+    return out, changed
+
+
+def _retarget_delegation(cfg, successors, record=False):
+    """Rewrite folded ids to their approved successor. Never widens a scope (B2).
+
+    Only the two lists the migration owns: root ``tools.agentToAgent.allow``
+    and each entry's ``subagents.allowAgents``. ``*``, a missing key and an
+    explicitly empty list are left exactly as the client set them; no wildcard
+    is ever introduced and ``enabled`` is never flipped.
+    """
+    changes = []
+    if not successors:
+        return changes
+    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+    a2a = tools.get("agentToAgent") if isinstance(tools.get("agentToAgent"), dict) else None
+    if isinstance(a2a, dict) and isinstance(a2a.get("allow"), list):
+        new, changed = _retarget_list(a2a["allow"], successors)
+        if changed:
+            rec = {"agent": CEO_ID, "path": "tools.agentToAgent.allow"}
+            if record:
+                rec["before"] = list(a2a["allow"])
+                rec["after"] = new
+            a2a["allow"] = new
+            changes.append(rec)
+    for aid, entry in _live_rows(cfg):
+        sub = entry.get("subagents") if isinstance(entry, dict) else None
+        if not isinstance(sub, dict) or not isinstance(sub.get("allowAgents"), list):
+            continue
+        new, changed = _retarget_list(sub["allowAgents"], successors)
+        if changed:
+            rec = {"agent": str(aid), "path": "subagents.allowAgents"}
+            if record:
+                rec["before"] = list(sub["allowAgents"])
+                rec["after"] = new
+            sub["allowAgents"] = new
+            changes.append(rec)
+    return changes
+
+
+def _restore_delegation_refs(cfg, row):
+    """Undo one fold's retarget exactly (--rollback restores, never widens)."""
+    for rec in (row or {}).get("delegation_retargeted") or []:
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("path") == "tools.agentToAgent.allow":
+            tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+            a2a = tools.get("agentToAgent") if isinstance(tools.get("agentToAgent"), dict) else None
+            if isinstance(a2a, dict) and a2a.get("allow") == rec.get("after"):
+                a2a["allow"] = list(rec.get("before") or [])
+            continue
+        entry = _entry(cfg, str(rec.get("agent") or ""))
+        sub = entry.get("subagents") if isinstance(entry, dict) else None
+        if isinstance(sub, dict) and sub.get("allowAgents") == rec.get("after"):
+            sub["allowAgents"] = list(rec.get("before") or [])
+    return True
+
+
+def _retargeted_equal(before, after, successors):
+    """Deep-equal once retired ids in an allow list become their successor."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        if set(before) != set(after):
+            return False
+        return all(_retargeted_equal(before[k], after[k], successors) for k in before)
+    if isinstance(before, list) and isinstance(after, list):
+        retargeted = [str(x) for x in before]
+        retargeted, _ = _retarget_list(retargeted, successors)
+        return retargeted == after
+    return before == after
+
+
+def _delegation_capture(cfg):
+    """What the delegation migration must never lose, per CEO and head (B1/B4).
+
+    ``"missing"``, an explicitly empty list and a listed value stay
+    distinguishable; model, tool restrictions and account restrictions are
+    recorded so a rerun can be proved to have kept them.
+    """
+    rows = {}
+    for aid, entry in _live_rows(cfg):
+        if not isinstance(entry, dict):
+            continue
+        real = str(aid)
+        if real.lower() != CEO_ID.lower() and not real.startswith("dept-"):
+            continue
+        sub = entry.get("subagents") if isinstance(entry.get("subagents"), dict) else {}
+        tools = entry.get("tools") if isinstance(entry.get("tools"), dict) else {}
+        rows[real] = {
+            "model": entry.get("model"),
+            "subagent_keys": sorted(k for k in sub if k != "allowAgents"),
+            "allowAgents": sub.get("allowAgents", "missing"),
+            "tools_allow": tools.get("allow") if isinstance(tools.get("allow"), list) else "missing",
+            "tools_deny": tools.get("deny") if isinstance(tools.get("deny"), list) else "missing",
+            "account_restricted": bool(entry.get("channels") or entry.get("accounts")),
+        }
+    return rows
+
+
+def _reachability_report(cfg, successors=None):
+    """Target-specific conflicts: CEO to each head, each head to its workers.
+
+    Report only — a blocked or dead target keeps its original setting, and the
+    receipt is where the conflict stays visible (B2/B3/B4).
+    """
+    successors = successors or {}
+    entries = dict(_live_rows(cfg))
+    live = {str(k).lower() for k in entries}
+    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+    a2a = tools.get("agentToAgent") if isinstance(tools.get("agentToAgent"), dict) else None
+    enabled = bool(a2a and a2a.get("enabled") is True)
+    allow = a2a.get("allow") if isinstance(a2a, dict) else None
+    allow_ids = [str(x) for x in allow] if isinstance(allow, list) else None
+    heads_only = [str(k) for k in entries
+                  if str(k).lower() != CEO_ID.lower()
+                  and (str(k).startswith("dept-") or str(k) in KEPT_THREE)]
+    conflicts = []
+    for other in sorted(heads_only):
+        if not enabled:
+            conflicts.append({"from": CEO_ID, "to": other, "state": "disabled",
+                              "reason": "tools.agentToAgent.enabled is not true"})
+        elif allow_ids is not None and "*" not in allow_ids and other not in allow_ids:
+            conflicts.append({"from": CEO_ID, "to": other, "state": "restricted",
+                              "reason": "not in tools.agentToAgent.allow"})
+    heads = {}
+    for aid, entry in entries.items():
+        real = str(aid)
+        if not isinstance(entry, dict):
+            continue
+        sub = entry.get("subagents") if isinstance(entry.get("subagents"), dict) else {}
+        mine = sub.get("allowAgents", "missing")
+        heads[real] = mine
+        if not isinstance(mine, list):
+            continue
+        for target in (str(x) for x in mine):
+            if target == "*" or target.lower() in live:
+                continue
+            conflicts.append({"from": real, "to": target, "state": "dead-target",
+                              "successor": successors.get(target),
+                              "reason": "listed worker is not a live agent"})
+    return {
+        "ceo": {"agentToAgent": "missing" if a2a is None else (
+                    "enabled" if enabled else "disabled"),
+                "allow": "missing" if allow_ids is None else allow_ids},
+        "heads": heads,
+        "conflicts": conflicts,
+    }
 
 
 # ─── proofs ────────────────────────────────────────────────────────────────
@@ -1153,13 +1451,19 @@ def _cron_jobs_from_db(root):
         except sqlite3.Error:
             continue
         jobs = []
+        skipped = 0
         for (blob,) in rows:
             try:
                 job = json.loads(blob)
             except ValueError:
+                skipped += 1
                 continue
             if isinstance(job, dict):
                 jobs.append(job)
+            else:
+                skipped += 1
+        if rows and not jobs:
+            return [], False  # every selected row failed: unreadable, never zero
         return jobs, True
     return [], False
 
@@ -1167,6 +1471,110 @@ def _cron_jobs_from_db(root):
 def _cron_list_from_db(box=None):
     root = Path(box.root) if box is not None else resolve_root(None)
     return _cron_jobs_from_db(root)
+
+
+# ─── Z06: one whole schedule inventory, cross-checked against the store ────
+# shared-utils/cron-lib.sh:oc_cron_list_json_flags' candidate list, in the same
+# order: the installed build's own "show every status, not just enabled"
+# switch. Never invented -- a build that lists none is queried bare.
+CRON_FULL_VISIBILITY_FLAGS = ("--all", "--include-disabled", "--show-disabled",
+                              "--status")
+_CRON_FLAG_CACHE = {}
+
+
+def _cron_full_visibility_flag(exe, env):
+    """The advertised full-visibility switch for ``cron list``, or '' (Z06 B1)."""
+    key = (exe, env.get("OPENCLAW_STATE_DIR", ""))
+    if key in _CRON_FLAG_CACHE:
+        return _CRON_FLAG_CACHE[key]
+    code, text = _run([exe, "cron", "list", "--help"], timeout=30, env_extra=env)
+    found = ""
+    if code == 0:
+        tokens = (text or "").split()
+        for cand in CRON_FULL_VISIBILITY_FLAGS:
+            if any(t == cand or t.startswith(cand + "=") for t in tokens):
+                # --status takes a mode; every other candidate is a switch.
+                found = "--status all" if cand == "--status" else cand
+                break
+    _CRON_FLAG_CACHE[key] = found
+    return found
+
+
+_CRON_FINGERPRINT_FIELDS = ("owner", "enabled", "tz", "schedule", "payload",
+                            "delivery")
+
+
+def _cron_fingerprint(job):
+    """The B2 identity of one job, normalised so CLI and store shapes compare.
+
+    Only fields a source actually carries are set; an absent value is None and
+    never counts as a disagreement (shape drift is not a discrepancy).
+    """
+    sched = job.get("schedule") if isinstance(job.get("schedule"), dict) else {}
+    delivery = job.get("delivery") if isinstance(job.get("delivery"), dict) else {}
+    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    enabled = job.get("enabled")
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() not in ("", "0", "false", "no", "off")
+    body = payload or {k: job[k] for k in ("kind", "message", "command")
+                       if job.get(k) is not None}
+    target = {k: delivery[k] for k in ("mode", "channel", "to", "accountId")
+              if delivery.get(k) is not None} or {
+        k: job[k] for k in ("channel", "to") if job.get(k) is not None}
+    return {
+        "owner": _job_agent(job) or None,
+        "enabled": bool(enabled) if enabled is not None else None,
+        "tz": str(job.get("tz") or job.get("timezone") or sched.get("tz") or "") or None,
+        "schedule": str(job.get("cron") or sched.get("expr") or "") or None,
+        "payload": json.dumps(body, sort_keys=True, default=str) if body else None,
+        "delivery": json.dumps(target, sort_keys=True, default=str) if target else None,
+    }
+
+
+def _cron_discrepancies(cli_jobs, store_jobs):
+    """Every unexplained disagreement between the CLI view and the store (B2)."""
+    cli = {_job_key(j): j for j in cli_jobs}
+    store = {_job_key(j): j for j in store_jobs}
+    out = []
+    for key in sorted(set(cli) | set(store)):
+        if key not in cli:
+            out.append("job %s only in the store (list incomplete)" % key)
+            continue
+        if key not in store:
+            out.append("job %s only in the CLI list (store missing it)" % key)
+            continue
+        a, b = _cron_fingerprint(cli[key]), _cron_fingerprint(store[key])
+        for field in _CRON_FINGERPRINT_FIELDS:
+            if a[field] is None or b[field] is None or a[field] == b[field]:
+                continue
+            out.append("job %s %s differs" % (key, field))
+    return out
+
+
+def _cron_inventory(box=None):
+    """(jobs, ok, why): the whole inventory both sources agree on (B1 + B2).
+
+    ``_cron_list`` already refuses a partial CLI read. The state store under
+    the same box root is read as well (it carries the disabled rows), and the
+    two are compared by job id, original owner, enabled bit, timezone,
+    schedule, payload and delivery target. One readable source is a read (F5),
+    but a disagreement neither source explains refuses migration: callers turn
+    ``ok`` False into ``scheduled jobs unread`` and move or delete nothing.
+    """
+    jobs, ok = _cron_list(box)
+    if not ok:
+        return [], False, "cron store unreadable"
+    store_jobs, store_ok = _cron_list_from_db(box)
+    if not store_ok:
+        exe = _openclaw()
+        flagged = bool(exe and _cron_full_visibility_flag(exe, _cron_env(box)))
+        if not flagged:
+            return [], False, "no full-visibility switch and no readable store"
+        return jobs, True, ""
+    diffs = _cron_discrepancies(jobs, store_jobs)
+    if diffs:
+        return jobs, False, "cron list disagrees with the store: %s" % "; ".join(diffs[:3])
+    return jobs, True, ""
 
 
 def _validate():
@@ -1822,40 +2230,58 @@ def _cc_dir(state):
 
 
 def _proof_cc_marker(box, state):
+    """Z22 B2: the marker counts only on the checkout the ACTIVE SERVICE uses.
+
+    The state file's ``dir=`` is the box's authoritative statement of which
+    checkout runs (update-skills.sh writes it). A marker found in some other
+    tree proves nothing: a first candidate hit, an old timestamp or a failed
+    Git read is not a deployment. Deployed = the state-named checkout holds
+    the marker AND that checkout is not behind the state file's ``head=``.
+
+    Two outcomes, never a silent one:
+      deployed        (True)   the active checkout carries the marker
+      intentionally-absent (True) no state file and no checkout: the box
+                      legitimately has no dashboard, so the fold is not blocked
+      anything else   (False)  expected-but-missing, stale, or marker-less
+    """
     marker = "DEPARTMENT_HEAD_FALLBACK"
-    cands = []
     pointer = Path(box.root) / CC_STATE
-    try:
-        for line in pointer.read_text(encoding="utf-8").splitlines():
-            if line.startswith("dir=") and line[4:].strip():
-                cands.append(Path(line[4:].strip()))
-                break
-    except OSError:
-        pass
-    cands += _cc_dir(state)
-    cands += [Path("/data/projects/command-center"),
-              Path.home() / "projects" / "command-center",
-              box.root.parent / "projects" / "command-center"]
+    stated = ""
     head = ""
     try:
         for line in pointer.read_text(encoding="utf-8").splitlines():
-            if line.startswith("head=") and line[5:].strip():
+            if line.startswith("dir=") and line[4:].strip() and not stated:
+                stated = line[4:].strip()
+            elif line.startswith("head=") and line[5:].strip() and not head:
                 head = line[5:].strip()
-                break
     except OSError:
-        head = ""
-    for cand in cands:
-        source = Path(cand) / "src" / "lib" / "routing" / "executor-runtime.ts"
-        try:
-            if marker in source.read_text(encoding="utf-8", errors="replace"):
-                ok_head, why = _cc_head_ok(Path(cand), head)
-                if not ok_head:
-                    continue
-                return True, "command center marker present at %s%s" % (
-                    cand, (" " + why) if why else "")
-        except OSError:
-            continue
-    return False, "command center lacks CORE-01 marker %s" % marker
+        stated = ""
+    if not stated:
+        if _CC_PATHS is not None:
+            try:
+                dep = _CC_PATHS.deployment(Path(box.root))
+                if dep.get("status") == "not-installed":
+                    return True, "intentionally absent: no Command Center on this box"
+                return False, "no %s dir= line; deployment unproven (%s)" % (
+                    CC_STATE, dep.get("reason") or dep.get("status"))
+            except Exception:  # noqa: BLE001 - resolver absent/broken degrades
+                pass
+        return False, "no %s dir= line; a candidate tree cannot prove deployment" % CC_STATE
+    checkout = Path(stated)
+    if not checkout.is_dir():
+        return False, "state names %s but that checkout does not exist" % checkout
+    ok_head, why = _cc_head_ok(checkout, head)
+    if not ok_head:
+        return False, "state-named checkout is not what the service runs: %s" % why
+    source = checkout / "src" / "lib" / "routing" / "executor-runtime.ts"
+    try:
+        present = marker in source.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False, "state-named checkout %s has no executor-runtime.ts" % checkout
+    if present:
+        return True, "command center marker present at %s%s" % (
+            checkout, (" " + why) if why else "")
+    return False, "command center lacks CORE-01 marker %s at %s" % (marker, checkout)
 
 
 def _cc_head_ok(checkout, head):
@@ -2522,11 +2948,23 @@ def _carry_dst(box, head_id, agent_id, rel, orphan=False):
     return _carry_home(box, head_id) / str(agent_id) / rel
 
 
+def _carry_has_drainable(cand):
+    """True when drain_tree will move something out of cand: a real file,
+    never a symlink (Z10 D2: pending must match drain capability, else a
+    symlink-only carry dir stays pending forever and the roll fails)."""
+    try:
+        return any(q.is_file() and not q.is_symlink() for q in cand.rglob("*"))
+    except OSError:
+        return False
+
+
 def _carry_migration_pending(box):
     """Read-only: True when a legacy carry dir still sits under a live
     head workspace (r1-carry / r1-carry-orphan / .r1-carry / .r1-carry-orphan) or at the
     workspace root (orphan store). P5: the dot-dir drains into the new
-    home like every other legacy name. Gates the updater skip and
+    home like every other legacy name. Only drainable real files count
+    (Z10 D2) -- a symlink-only remainder is left in place, never pending.
+    Gates the updater skip and
     consolidated_now so migration runs instead of skipping."""
     cfg = box.maybe_cfg()
     seen_ws = []
@@ -2537,17 +2975,25 @@ def _carry_migration_pending(box):
         seen_ws.append(ws)
         for name in LEGACY_CARRY_DIR_NAMES:
             cand = ws / name
-            if cand.is_dir() and not cand.is_symlink() and any(cand.rglob("*")):
+            if cand.is_dir() and not cand.is_symlink() and _carry_has_drainable(cand):
                 return True
     ws0 = Path(box.root) / "workspace"
     if ws0 not in seen_ws:
         for name in LEGACY_CARRY_DIR_NAMES:
             cand = ws0 / name
-            if cand.is_dir() and not cand.is_symlink() and any(cand.rglob("*")):
+            if cand.is_dir() and not cand.is_symlink() and _carry_has_drainable(cand):
                 return True
     link = Path(box.root) / "workspace" / "departments" / "r1-carry"
     if link.is_symlink() and not link.exists():
         return True
+    # Z10: a REAL departments/r1-carry (or dot/orphan variant) is the same
+    # carry store, not a department; it is drained like the workspace-root
+    # leftovers. Only a real dir counts -- a live-target alias is kept.
+    depts_root = Path(box.root) / "workspace" / "departments"
+    for name in LEGACY_CARRY_DIR_NAMES:
+        cand = depts_root / name
+        if cand.is_dir() and not cand.is_symlink() and _carry_has_drainable(cand):
+            return True
     return False
 
 
@@ -2664,6 +3110,12 @@ def _migrate_legacy_carry(box):
     ws0 = Path(box.root) / "workspace"
     for legacy_name in LEGACY_CARRY_DIR_NAMES:
         records += drain_tree(ws0 / legacy_name, "", False, orphan=legacy_name in ("r1-carry-orphan", ".r1-carry-orphan"))
+    # Z10: drain a REAL departments/<carry> dir too (head unknown there, so
+    # the orphan store, never re-homed under a live head). A symlink is
+    # handled above; drain_tree already ignores one.
+    depts0 = ws0 / "departments"
+    for legacy_name in LEGACY_CARRY_DIR_NAMES:
+        records += drain_tree(depts0 / legacy_name, "", False, orphan=True)
     depts = Path(box.root) / "workspace" / "departments"
     link = depts / "r1-carry"
     if link.is_symlink() and not link.exists() and not handled_root_links:
@@ -2816,6 +3268,10 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
         suffix += 1
     _now = time.time()
     _stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_now))
+    # Z01 B1: freeze the original owner/company/path/bytes/digest/type/
+    # access scope/head BEFORE the first move, so the first inventory is
+    # the loss evidence and no later run can replace it with less.
+    _obligation = _persist_obligation(box, dest.name, _freeze_obligation(box, src, dest.name, head_id=head, agent_id=aid))
     _move_folder(src, dest)
     # R1 retention stamp: written into the folder that just landed in
     # agents-retired/, atomically (temp file + os.replace in same dir),
@@ -2834,7 +3290,7 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
         raise Refused("moved-at stamp write failed for %s: %s" % (dest, exc))
     return {"id": aid, "from": str(src), "to": str(dest),
             "stamp": _stamp, "moved_epoch": int(_now),
-            "carried": carried}
+            "carried": carried, "obligation": _obligation}
 
 
 def _restore_archived_folder(box, agent_id, archived_to):
@@ -2949,17 +3405,277 @@ def _retired_stamp_epoch(folder):
     return epoch, text.strip(), ""
 
 
+# Z01 B1 inventory scope: the same learned-memory class the verifier counts
+# (MEMORY.md + memory/**), never session logs or agent sqlite -- those are
+# not the obligation Z01 protects and copying them is not required.
+def _obligation_scope(path, rel):
+    parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
+    if not parts or parts[-1] == RETIRED_STAMP_NAME:
+        return False
+    return parts[-1] == "MEMORY.md" or "memory" in parts[:-1]
+
+
+def _retired_obligation_files(folder):
+    """Z01 B1: [(rel, bytes, sha256, mode, type)] for one archived folder.
+
+    Learned-memory scope only (MEMORY.md + memory/**). An inner symlink is
+    recorded as its own typed row (target kept) so a link back into the
+    archive can never read as a copy.
+    """
+    folder = Path(folder)
+    rows = []
+    for path in sorted(folder.rglob("*")):
+        rel = str(path.relative_to(folder))
+        if not _obligation_scope(path, rel):
+            continue
+        if path.is_symlink():
+            try:
+                target = os.readlink(str(path))
+            except OSError:
+                target = ""
+            rows.append({"rel": rel, "type": "symlink", "target": target})
+            continue
+        if not path.is_file():
+            continue
+        try:
+            digest = _sha(path)
+            size = path.stat().st_size
+            mode = path.stat().st_mode & 0o7777
+        except OSError:
+            rows.append({"rel": rel, "type": "unreadable"})
+            continue
+        rows.append({"rel": rel, "type": "file", "bytes": size,
+                     "sha256": digest, "mode": mode})
+    return rows
+
+
+def _freeze_obligation(box, folder, name, prev_row=None, legacy=False, head_id=None, agent_id=None):
+    """Z01 B1: the immutable inventory row for one archived folder.
+
+    Frozen on first observation (owner, company, relative path, bytes,
+    digest, type, access scope, intended head) and never rewritten: the
+    first inventory is the loss evidence, so a later run with less on disk
+    cannot replace it with an empty current inventory. A folder archived
+    before this inventory existed is recorded as *legacy* and can never be
+    deleted (B3: missing evidence means hold).
+    """
+    if isinstance(prev_row, dict) and prev_row.get("files") is not None:
+        return prev_row
+    head = str(head_id or "")
+    if not head:
+        try:
+            head = str(_head_id_for_retired(box, agent_id or name) or "")
+        except Exception:  # noqa: BLE001 - no head is a real state, not an error
+            head = ""
+    state = {}
+    try:
+        state = box.st()
+    except Exception:  # noqa: BLE001
+        state = {}
+    try:
+        st = Path(folder).stat()
+    except OSError:
+        st = None
+    mode = 0o600 if st is None else st.st_mode & 0o7777
+    _files = _retired_obligation_files(folder)
+    row = {
+        "version": 1,
+        "id": str(name),
+        "owner": str(name),
+        "company": str(state.get("companySlug") or state.get("clientSlug") or ""),
+        "intended_head": head,
+        "access_scope": mode,
+        "frozen_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "retention_seconds": RETIRED_RETENTION_SECONDS,
+        "folder": str(folder),
+        "agent_id": str(agent_id or name),
+        "files": _files,
+        "inventory_digest": hashlib.sha256(
+            "".join((f.get("sha256") or "") for f in _files).encode()).hexdigest(),
+        "legacy": bool(legacy),
+    }
+    if legacy:
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "legacy archive: no pre-move inventory"
+    else:
+        row["state"] = "archive"
+    return row
+
+
+def _persist_obligation(box, name, row):
+    """Write one freshly frozen obligation row; a frozen row is never replaced."""
+    prev = _json(Path(box.retired_receipt))
+    rows = prev.get(RETIRED_OBLIGATIONS_KEY)
+    rows = dict(rows) if isinstance(rows, dict) else {}
+    if isinstance(rows.get(str(name)), dict) and rows[str(name)].get("files") is not None:
+        return rows[str(name)]
+    rows[str(name)] = row
+    prev[RETIRED_OBLIGATIONS_KEY] = rows
+    prev["version"] = 1
+    prev.setdefault("stamp", row.get("frozen_at"))
+    _write_json(Path(box.retired_receipt), prev, sort_keys=True)
+    return row
+
+
+def _record_obligation(box, folder, name, prev_row=None, legacy=False):
+    """Freeze (once) and persist one obligation row. First inventory wins."""
+    return _persist_obligation(
+        box, name, _freeze_obligation(box, folder, name, prev_row=prev_row, legacy=legacy))
+
+
+
+def _surviving_copy(box, row, digest):
+    """Z01 B2: a distinct surviving file for *digest* outside the archive.
+
+    Scope is the intended head's own trees (its workspace and its P5 carry
+    home). The orphan carry store, agents-retired/ itself and any symlink
+    that resolves into the archive never count: those stay outstanding.
+    Returns {$path, head, sha256} or None.
+    """
+    head = str((row or {}).get("intended_head") or "")
+    if not head:
+        return None
+    try:
+        roots = [_head_workspace(box, head), _carry_home(box, head)]
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        retired_real = (Path(box.root) / "agents-retired").resolve()
+    except OSError:
+        return None
+    orphan = (Path(box.root) / "workspace" / "memory" / "r1-carry" / "orphan")
+    for base in roots:
+        if base is None or not Path(base).is_dir():
+            continue
+        for path in Path(base).rglob("*"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                real = path.resolve()
+            except OSError:
+                continue
+            if real == retired_real or retired_real in real.parents:
+                continue
+            if real == orphan or orphan in real.parents:
+                continue
+            try:
+                if _sha(real) != digest:
+                    continue
+            except OSError:
+                continue
+            return {"path": str(real), "head": head, "sha256": digest}
+    return None
+
+
+def _restore_proof(box, folder, digest):
+    """Z01 B2: prove the archived bytes are still restorable (copy + hash).
+
+    Copies one archived file to a temp name inside the box root, hashes the
+    copy and compares it with the frozen digest. Nothing is left behind.
+    """
+    base = Path(box.root) / "workspace" / "memory" / "r1-carry"
+    tmp = None
+    for path in Path(folder).rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if _sha(path) != digest:
+                continue
+        except OSError:
+            continue
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            tmp = Path(tempfile.mkdtemp(prefix=".restore-proof-", dir=str(base)))
+            dst = tmp / path.name
+            shutil.copyfile(str(path), str(dst))
+            ok = _sha(dst) == digest
+        except OSError:
+            return None
+        finally:
+            if tmp is not None:
+                shutil.rmtree(str(tmp), ignore_errors=True)
+        return {"sha256": digest,
+                "verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "method": "copy-hash"} if ok else None
+    return None
+
+
+def _classify_obligation(box, folder, name, row, now):
+    """Z01 B2/B3: archive -> durable_copy -> proven_restore, else unresolved.
+
+    Rewrites only the evidence fields of the frozen row; the inventory
+    (files/digests/head/company/frozen_at) is never touched.
+    """
+    row = dict(row)
+    row["archive"] = {"present": Path(folder).is_dir(),
+                      "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
+    files = [f for f in (row.get("files") or []) if f.get("type") == "file"]
+    typed_blockers = [f for f in (row.get("files") or []) if f.get("type") != "file"]
+    copies, missing = {}, []
+    for f in files:
+        digest = f.get("sha256")
+        hit = _surviving_copy(box, row, digest) if digest else None
+        # Original proof: the archived bytes still hash to the frozen digest.
+        try:
+            live = _sha(Path(folder) / f["rel"])
+        except (OSError, KeyError):
+            live = ""
+        if live != digest:
+            missing.append("%s: archive-bytes-changed" % f.get("rel"))
+            continue
+        if hit is None:
+            missing.append("%s: no-surviving-copy" % f.get("rel"))
+            continue
+        copies[digest] = hit
+    row["copies"] = copies
+    if typed_blockers:
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "non-file entries in archive (%d)" % len(typed_blockers)
+        return row
+    if not files:
+        # B3: nothing in scope was frozen, so nothing proves the bytes about
+        # to be removed. Keep them and name the reason.
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "no in-scope memory in frozen inventory"
+        return row
+    if missing:
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "; ".join(missing[:3])
+        return row
+    row["state"] = "durable_copy"
+    restores, failed = [], []
+    for f in files:
+        proof = _restore_proof(box, folder, f["sha256"])
+        if proof is None:
+            failed.append(f.get("rel"))
+        else:
+            restores.append(proof)
+    row["restores"] = restores
+    if failed:
+        row["state"] = ObligationUnresolved
+        row["held_reason"] = "restore unproven: %s" % ", ".join(str(x) for x in failed[:3])
+        return row
+    row["state"] = "proven_restore"
+    row["held_reason"] = ""
+    return row
+
+
 def _pending_retention_sweep(box):
     """Read-only: [(id, epoch, age_seconds)] for agents-retired/ folders
-    whose valid .moved-at stamp is >48h old. Containment is rechecked in
+    whose valid .moved-at stamp is >48h old AND whose frozen obligation is
+    already resolved or still 'archive' (unclassified; the converter
+    classifies it at the sweep boundary). Containment is rechecked in
     _sweep_retired_folders before any delete; this only sizes the work so
-    consolidated_now / do_check can report it (never deletes)."""
+    consolidated_now / do_check can report it (never deletes, never writes).
+    A held folder (legacy, no copy, no restore) is outstanding, not work:
+    it must not keep a box non-consolidated forever."""
     base = Path(box.agents_retired)
     try:
         entries = sorted(base.iterdir(), key=lambda q: q.name)
     except OSError:
         return []
     now = time.time()
+    obligations = _json(Path(box.retired_receipt)).get(RETIRED_OBLIGATIONS_KEY) or {}
     due = []
     for path in entries:
         if path.is_symlink() or not path.is_dir():
@@ -2968,7 +3684,12 @@ def _pending_retention_sweep(box):
         if epoch is None:
             continue
         age = now - epoch
-        if age > RETIRED_RETENTION_SECONDS:
+        if age <= RETIRED_RETENTION_SECONDS:
+            continue
+        row = obligations.get(path.name) if isinstance(obligations, dict) else None
+        if not (isinstance(row, dict) and row.get("files") is not None):
+            continue  # legacy: no evidence, held, not work
+        if str(row.get("state") or "") in OBLIGATION_RESOLVED_STATES + ("archive",):
             due.append((path.name, epoch, age))
     return due
 
@@ -3002,19 +3723,67 @@ def _dedupe_rows(rows, key):
     return out
 
 
+def _sweep_lock(box):
+    """The existing receipt lock; a missing sibling degrades to no lock."""
+    if workforce_state is not None and hasattr(workforce_state, "lock"):
+        return workforce_state.lock(Path(box.retired_receipt))
+    class _NoLock:
+        def __enter__(self):
+            return None
+
+        def __exit__(self, *exc):
+            return False
+    return _NoLock()
+
+
+def _obligation_ready_to_sweep(box, folder, aid, now, prev_row=None):
+    """Z01 B3: the delete boundary. Re-read obligation and destination under
+    the existing lock and demand original proof + verified copy + retrieval
+    and restore evidence + elapsed retention. Anything less keeps the bytes.
+    Returns (ok, reason, row)."""
+    with _sweep_lock(box):
+        on_disk = _json(Path(box.retired_receipt)).get(RETIRED_OBLIGATIONS_KEY) or {}
+        row = on_disk.get(aid) if isinstance(on_disk, dict) else None
+        legacy = not (isinstance(row, dict) and row.get("files") is not None)
+        row = _record_obligation(box, folder, aid, prev_row=row, legacy=legacy)
+        if row.get("legacy"):
+            return False, "legacy archive: no pre-move inventory", row
+        epoch, _text, _why = _retired_stamp_epoch(folder)
+        if epoch is None or (now - epoch) <= int(row.get("retention_seconds")
+                                                 or RETIRED_RETENTION_SECONDS):
+            return False, "retention not elapsed", row
+        if not Path(folder).is_dir() or Path(folder).is_symlink():
+            return False, "destination unreadable at delete boundary", row
+        row = _classify_obligation(box, folder, aid, row, now)
+        rows = _json(Path(box.retired_receipt)).get(RETIRED_OBLIGATIONS_KEY) or {}
+        if isinstance(rows, dict):
+            rows[aid] = row
+            prev = _json(Path(box.retired_receipt))
+            prev[RETIRED_OBLIGATIONS_KEY] = rows
+            prev["version"] = 1
+            _write_json(Path(box.retired_receipt), prev, sort_keys=True)
+        if row.get("state") != "proven_restore":
+            return False, str(row.get("held_reason") or "obligation unresolved"), row
+        return True, "", row
+
+
 def _sweep_retired_folders(box, receipt=None, now=None):
     """R1 retention sweep: delete agents-retired/<id> folders whose valid
-    .moved-at stamp is >48h old. Called on --apply runs only (convert /
-    add / retire success paths and the consolidated no-op path), never on
-    check/status/rollback.
+    .moved-at stamp is >48h old AND whose Z01 obligation is resolved.
+    Called on --apply runs only (convert / add / retire success paths and
+    the consolidated no-op path), never on check/status/rollback.
 
     Hard scope (all must hold, checked per folder immediately before the
     delete): entry is a real directory (never a symlink) directly inside
     <root>/agents-retired; realpath containment holds for both the base
     and the candidate (symlink escape refused); .moved-at present and
-    parseable; age > 48h. No stamp -> keep forever. Malformed -> keep +
-    warn. Age <=48h -> keep. Nothing outside agents-retired/ is touched;
-    agents/ live folders are never swept. Returns the deleted records
+    parseable; age > 48h; the frozen inventory (B1) resolves to a distinct
+    surviving copy plus a proven restore (B2), re-checked under the lock
+    (B3). No stamp -> keep forever. Malformed -> keep + warn. Age <=48h ->
+    keep. A folder archived before the inventory existed -> hold. An
+    explicit operator retirement (retire-receipt.json, or a protected id)
+    is never swept. Nothing outside agents-retired/ is touched; agents/
+    live folders are never swept. Returns the deleted records
     [{id, stamp, age_seconds}] and mirrors them into the certificate
     receipt (sweep section, cumulative) + this run's receipt rows."""
     base = Path(box.agents_retired)
@@ -3066,6 +3835,18 @@ def _sweep_retired_folders(box, receipt=None, now=None):
         if age <= RETIRED_RETENTION_SECONDS:
             kept.append({"id": aid, "reason": "within-retention", "age_seconds": int(age)})
             continue
+        # Z01 B3: explicit operator retirements are never swept by the
+        # converter, whatever their stamp says.
+        if str(aid).lower() in _protected_folder_ids(box) \
+                or (path / "retire-receipt.json").is_file():
+            kept.append({"id": aid, "reason": "operator-retirement"})
+            print("%s retention sweep kept operator retirement: %s" % (P, aid))
+            continue
+        ok, why, _row = _obligation_ready_to_sweep(box, path, aid, now)
+        if not ok:
+            kept.append({"id": aid, "reason": "obligation-unresolved", "detail": why})
+            print("%s retention sweep kept %s: %s" % (P, aid, why))
+            continue
         try:
             shutil.rmtree(str(path))
         except OSError as exc:
@@ -3098,6 +3879,7 @@ def _sweep_retired_folders(box, receipt=None, now=None):
                      "kept_this_run": kept, "warnings_this_run": warnings,
                      "retention_seconds": RETIRED_RETENTION_SECONDS,
                      "swept_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
+        prev[RETIRED_OBLIGATIONS_KEY] = prev.get(RETIRED_OBLIGATIONS_KEY) or {}
         _write_json(Path(box.retired_receipt), {
             "version": 1,
             "stamp": prev.get("stamp") or sweep_rec["swept_at"],
@@ -3110,6 +3892,7 @@ def _sweep_retired_folders(box, receipt=None, now=None):
             "left_unshaped": prev.get("left_unshaped") or [],
             "sweep": sweep_rec,
             "sweep_failed": prev.get("sweep_failed") or [],
+            RETIRED_OBLIGATIONS_KEY: prev.get(RETIRED_OBLIGATIONS_KEY) or {},
             "undo": prev.get("undo") or ("python3 core-company-convert.py --root %s "
                                           "--unarchive-retired-folders" % box.root),
             "note": prev.get("note") or ("Folder moves only; ids were already off "
@@ -3211,6 +3994,9 @@ def _catchup_retired_folders(box, receipt=None):
                                   "kept_this_run": [], "warnings_this_run": [],
                                   "retention_seconds": RETIRED_RETENTION_SECONDS},
         "sweep_failed": _prev.get("sweep_failed") or [],
+        # Z01 B1: the frozen inventory is carried forward verbatim; a
+        # catch-up rewrite must never drop the evidence it exists to keep.
+        RETIRED_OBLIGATIONS_KEY: _prev.get(RETIRED_OBLIGATIONS_KEY) or {},
         "removed_dangling_symlinks": _dedupe_rows(
             list(_prev_links) + removed_links,
             lambda r: (str(r.get("link") or ""), str(r.get("target") or ""))),
@@ -3441,21 +4227,31 @@ def _head_for(name, table=None):
 
 
 def _cron_list(box=None):
-    """(jobs, ok). ``ok`` False when the list cannot be read at all (item 6).
+    """(jobs, ok). ``ok`` False when the list cannot be read whole (item 6, Z06 B1).
 
     F5: the CLI is pointed at the box being converted (``_cron_env``), and
     when the CLI still cannot read its store the jobs are read from the
     state DB under the box root (``_cron_jobs_from_db``) — the /data store
     the gateway itself uses. Either source readable is a read; neither is
     ``scheduled jobs unread``.
+
+    Z06 B1: the CLI is asked for the installed build's own full-visibility
+    switch (``cron list --all`` and its siblings, feature-detected from
+    ``--help``) so disabled jobs are in the list, and every page is followed.
+    A page that reports ``hasMore`` with a missing, repeated or non-advancing
+    ``nextOffset``, a malformed page, a duplicate job id or any read error is
+    an INCOMPLETE inventory — ``ok`` False, never a short list that reads as
+    zero jobs and licenses a delete.
     """
     exe = _openclaw()
     env = _cron_env(box)
     if exe:
-        jobs, offset, page = [], 0, 0
+        full = _cron_full_visibility_flag(exe, env)
+        flags = full.split() if full else []
+        jobs, seen, offset, page = [], set(), 0, 0
         ok = True
         while page < 200 and ok:
-            argv = [exe, "cron", "list", "--json"]
+            argv = [exe, "cron", "list", "--json"] + flags
             if offset:
                 argv += ["--offset", str(offset)]
             # page 0 has no --offset: the installed build's first page is the default.
@@ -3472,10 +4268,18 @@ def _cron_list(box=None):
             if not isinstance(rows, list):
                 ok = False
                 break
+            keys = [_job_key(j) for j in rows if isinstance(j, dict)]
+            if any(not k or k in seen for k in keys):
+                ok = False  # duplicate id: two pages disagree about the store
+                break
+            seen.update(keys)
             jobs += [j for j in rows if isinstance(j, dict)]
             more = isinstance(data, dict) and data.get("hasMore") is True
             nxt = data.get("nextOffset") if isinstance(data, dict) else None
-            if not more or not isinstance(nxt, int) or nxt <= offset:
+            if not more:
+                break
+            if not isinstance(nxt, int) or nxt <= offset:
+                ok = False  # hasMore with a missing/repeated cursor
                 break
             offset, page = nxt, page + 1
         if ok:
@@ -3556,6 +4360,106 @@ def _job_key(job):
     return str(job.get("id") or job.get("uuid") or job.get("name") or "")
 
 
+# ─── Z06 B3/B4: binding identity that survives a reorder ───────────────────
+def _binding_key(binding):
+    """The stable identity of one binding: its match, never its position.
+
+    ``agentId`` is the value a move rewrites, so it is not part of the key.
+    Keys are compared case-folded and whitespace-stripped (a normalised
+    account/channel/peer/match composite); the row itself is never rewritten
+    from the key, so no value is lost to normalisation.
+    """
+    if not isinstance(binding, dict):
+        return ""
+    match = binding.get("match") if isinstance(binding.get("match"), dict) else {}
+
+    def norm(value):
+        if isinstance(value, dict):
+            return {str(k).strip(): norm(v) for k, v in sorted(value.items())}
+        if isinstance(value, list):
+            return [norm(v) for v in value]
+        if value is None:
+            return None
+        return str(value).strip().casefold()
+
+    body = {k: v for k, v in binding.items() if k != "agentId"}
+    return json.dumps({"match": norm(match), "body": norm(body)},
+                      sort_keys=True, separators=(",", ":"))
+
+
+def _binding_owner(row):
+    return str(row.get("agentId") or "") if isinstance(row, dict) else ""
+
+
+def _binding_positions(bindings, key, wanted_occurrence=None, owners=None):
+    """Indexes of the rows carrying ``key``, in precedence order.
+
+    Multiplicity is explicit: two identical match keys are two rows, and the
+    ``n``-th planned move addresses the ``n``-th row with that key among the
+    rows a plan can own (``owners``, when given) — a shared or default row
+    carrying the same match key never shifts the count (Z06-D1).
+    """
+    found = []
+    seen = 0
+    for index, row in enumerate(bindings or []):
+        if _binding_key(row) != key:
+            continue
+        if owners is not None and _binding_owner(row) not in owners:
+            continue
+        if wanted_occurrence is None or seen == wanted_occurrence:
+            found.append(index)
+        seen += 1
+    return found
+
+
+def _binding_locate(bindings, record, owners=None):
+    """(index, row) for one journal record, by key+occurrence, index as fallback.
+
+    A receipt written before this build carries only ``index``; it is honoured
+    as the old locator so an in-flight run still resumes. ``owners`` scopes the
+    occurrence count to rows the plan can own; without it every row counts.
+    """
+    key = str(record.get("key") or "")
+    if key:
+        occurrence = record.get("occurrence")
+        hits = _binding_positions(bindings, key, occurrence if isinstance(occurrence, int) else None,
+                                   owners=owners)
+        if hits:
+            index = hits[0]
+            return index, bindings[index]
+        return None, None
+    index = record.get("index")
+    if isinstance(index, int) and 0 <= index < len(bindings or []):
+        return index, bindings[index]
+    return None, None
+
+
+def _binding_plan(box, agent_id, head_id):
+    """Every binding the plan moves for this agent, keyed for a safe undo."""
+    cfg = box.cfg()
+    rows, occurrences = [], {}
+    head_counts = {}
+    for b in cfg.get("bindings") or []:
+        if not isinstance(b, dict) or str(b.get("agentId") or "") != head_id:
+            continue
+        k = _binding_key(b)
+        head_counts[k] = head_counts.get(k, 0) + 1
+    for index, b in enumerate(cfg.get("bindings") or []):
+        if not isinstance(b, dict) or str(b.get("agentId") or "") != agent_id:
+            continue
+        key = _binding_key(b)
+        occurrence = occurrences.get(key, 0)
+        occurrences[key] = occurrence + 1
+        # Z06-D1: position among rows already naming the head at plan time,
+        # so a pre-existing head twin never shifts the occurrence count.
+        rows.append({"index": index, "key": key, "occurrence": occurrence,
+                     "head_before": head_counts.get(key, 0),
+                     "from": agent_id,
+                     "match": json.loads(json.dumps(b.get("match"))),
+                     "binding": json.loads(json.dumps(b)), "to": head_id})
+    return rows
+
+
 def _cap_check(box, agents):
     """Item 10: oc-sqlite-store-cap.py --check --json --agents <n> before the first head.
 
@@ -3565,6 +4469,11 @@ def _cap_check(box, agents):
     version); the cap itself is applied by that tool's own step, so the note is
     recorded and the conversion proceeds.
     """
+    # Boundary (Z21-D2): unaffected boxes (peak need 2n+32 <= stock 64, i.e.
+    # n <= 16) need no cap proof at all -- never refuse them for a missing
+    # helper. Fail closed only when affected and the helper cannot prove it.
+    if 2 * agents + 32 <= 64:
+        return True, "not affected (peak %d <= 64)" % (2 * agents + 32)
     # Only the copy delivered TO the box is run: the checkout's own copy probes
     # the live build (npm prefix, gateway process) and must never be invoked
     # against a test box or from a test. A box without the tool records that
@@ -3573,12 +4482,10 @@ def _cap_check(box, agents):
         if cand.is_file():
             code, out = _run([sys.executable, "-I", str(cand), "--check", "--json",
                               "--agents", str(agents)], timeout=180)
-            if code == 10:
-                return False, "database limit"
             if code == 0:
                 return True, "cap covers %d" % agents
-            return True, "cap unread (code %d)" % code
-    return True, "cap check not bundled"
+            return False, "database limit (cap check code %d)" % code
+    return False, "database limit (cap check not bundled)"
 
 
 # ─── status reporting (spec 3.0) ───────────────────────────────────────────
@@ -3852,6 +4759,48 @@ def flush_receipt(box, receipt):
     _write_json(box.receipt, receipt, sort_keys=True)
 
 
+WORKSHEET_NAME = ".core-company-convert.reconciliation.md"
+
+
+def _write_reconciliation_worksheet(box, receipt):
+    """Z06 B4: the offline reconciliation worksheet, written only (never sent).
+
+    One row per moved binding and job from the receipt's own before/after
+    record, so a person can reconcile a box offline. No credential, token,
+    chat id or payload body is copied — the match identity is a short hash.
+    Returns the path, or None when the receipt recorded no move.
+    """
+    rows = [r for r in receipt.get("retired") or [] if isinstance(r, dict)]
+    moved = [(r.get("id"), m) for r in rows for m in (r.get("bindings_moved") or [])]
+    jobs = [(r.get("id"), m) for r in rows for m in (r.get("jobs_moved") or [])]
+    if not moved and not jobs:
+        return None
+    lines = ["# Core-company conversion — offline reconciliation worksheet",
+             "",
+             "Read-only copy of what the conversion recorded. Do not edit the box.",
+             "",
+             "| from | binding key (sha256/16) | occurrence | to | undo |",
+             "|---|---|---|---|---|"]
+    for agent_id, m in moved:
+        key = ""
+        if isinstance(m, dict) and m.get("key"):
+            key = hashlib.sha256(str(m["key"]).encode("utf-8")).hexdigest()[:16]
+        lines.append("| %s | %s | %s | %s | %s |" % (
+            agent_id, key, (m or {}).get("occurrence", ""),
+            (m or {}).get("to", ""), (m or {}).get("undo", "planned")))
+    lines += ["", "| from | job | job id | to |", "|---|---|---|---|"]
+    for agent_id, m in jobs:
+        m = m if isinstance(m, dict) else {}
+        lines.append("| %s | %s | %s | %s |" % (
+            agent_id, m.get("name", ""), m.get("id", ""), m.get("to", "")))
+    target = box.receipt.with_name(WORKSHEET_NAME)
+    try:
+        _write_bytes_if_changed(target, ("\n".join(lines) + "\n").encode("utf-8"))
+    except OSError:
+        return None
+    return str(target)
+
+
 def do_check(box, as_json=False):
     state = box.st()
     refusal = preconditions(box, state)
@@ -3869,6 +4818,7 @@ def do_check(box, as_json=False):
     result = {"mode": "check", "changes": len(adds) + len(allow),
               "would_add": [a["id"] for a in adds],
               "would_retire": allow, "marker": state.get(MARKER_KEY),
+              "held": plan.get("held") or [],
               "expected": plan.get("expected_agents") or [],
               "live": _live_ids(box.cfg())}
     if as_json:
@@ -4350,14 +5300,18 @@ def do_add(box):
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
     receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    receipt["delegation_before"] = receipt.get("delegation_before") or _delegation_capture(load_config_strict(box.config))
     _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
     if ceo_seen and ceo_seen[0]:
         receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
+    s11 = _retarget_successors(receipt)
+    receipt["delegation_reachability"] = _reachability_report(load_config_strict(box.config), s11)
+    flush_receipt(box, receipt)
     before_copy = box.receipt.with_suffix(".config.before.json")
     if before_copy.is_file():
         allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
-                                           load_config_strict(box.config), allowed)
+                                           load_config_strict(box.config), allowed, s11)
         if not ok_settings:
             _write_bytes_if_changed(box.config, before_copy.read_bytes())
             _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
@@ -4439,6 +5393,8 @@ def plan_roster(state, cfg, jobs=None, live=None):
             "kept": rows.get("kept", []),
             "expected_agents": rows.get("expected_agents", []),
             "fold": rows.get("fold", []),
+            "held": rows.get("held", []),
+            "client_owned": rows.get("client_owned", []),
             "move_bindings": rows.get("move_bindings", []),
             "move_jobs": rows.get("move_jobs", [])}
 
@@ -4457,7 +5413,15 @@ def _retire_candidates(box, state, plan=None):
     # head first and then the agent folds. The only reasons a shipped agent is
     # kept are the two fixed ones (check A3).
     allow, kept = [], []
+    owned = {str(a).lower() for a in (rows.get("client_owned") or [])}
     for agent_id in rows.get("retire_allow_list", []):
+        # Z05 B3: the planner's disposition is the one that counts. An id it
+        # proved to be the client's is never folded here, whatever this list
+        # says — a stale or tampered allow-list cannot reclassify it.
+        if str(agent_id).lower() in owned:
+            kept.append({"id": agent_id, "kind": "agent",
+                         "reason": "client-owned"})
+            continue
         if agent_id in FORBIDDEN:
             kept.append({"id": agent_id, "kind": "agent", "reason": (
                 DESK_REASON if agent_id == DESK_AGENT else "kept by name")})
@@ -4472,20 +5436,53 @@ def _depth(cfg):
     return len(_live_ids(cfg))
 
 
-def _move_bindings(box, agent_id, head_id):
-    """Item 5: each binding names the head, written, then re-read and proven."""
-    cfg = box.cfg()
-    rows = []
-    for i, b in enumerate(cfg.get("bindings") or []):
-        if isinstance(b, dict) and str(b.get("agentId") or "") == agent_id:
-            rows.append({"index": i, "match": json.loads(json.dumps(b.get("match"))),
-                         "binding": json.loads(json.dumps(b)), "to": head_id})
+def _binding_owners(record, *extra):
+    """Owner ids a journal record's occurrence count may address (Z06-D1)."""
+    owners = {str(record.get("from") or record.get("agentId") or ""),
+              str(record.get("to") or "")}
+    owners.update(str(o) for o in extra if o)
+    return owners
+
+
+def _move_bindings(box, agent_id, head_id, journal=None):
+    """Item 5: each binding names the head, written, then re-read and proven.
+
+    Z06 B3: rows are located by their stable key (match + non-owner body) with
+    multiplicity, never by array position alone, so a reordered settings file
+    cannot make a move rewrite somebody else's binding. Only the rows the plan
+    owns are rewritten — a shared account or an unrelated default keeps its
+    own ``agentId`` — and array order is preserved (precedence is positional).
+
+    Z06-D4: ``journal`` (a callable taking the planned rows) flushes the plan
+    to the receipt BEFORE the settings write, so a kill between the write and
+    the post-move flush still leaves every moved row rollbackable.
+    """
+    rows = _binding_plan(box, agent_id, head_id)
     if not rows:
         return True, "", []
+    if journal is not None:
+        journal(rows)
+    # Z06-D1: locate by agent-owned occurrence only (+ ownerless default);
+    # a head twin never counts. Sequential folds sharing a key stay disjoint
+    # because each fold's plan counts only its own agent's rows.
+    owners = {agent_id}  # ownerless default never counts (Z06-D1)
 
     def mutate(c):
+        live = c.get("bindings") or []
+        # Snapshot target indexes first (Z06-D1): flipping a row to the head
+        # mid-loop would shift the agent-owned occurrence count for twins.
+        targets = []
         for r in rows:
-            c["bindings"][r["index"]]["agentId"] = head_id
+            index, row = _binding_locate(live, r, owners=owners)
+            if index is None:
+                raise Failed("binding %s vanished before the move" % r["key"][:80])
+            if str(row.get("agentId") or "") != agent_id:
+                raise Failed("binding %s is no longer owned by %s"
+                             % (r["key"][:80], agent_id))
+            targets.append((r, index))
+        for r, index in targets:
+            live[index]["agentId"] = head_id
+            r["index"] = index
         return True
 
     _config_write(box, mutate)
@@ -4494,10 +5491,29 @@ def _move_bindings(box, agent_id, head_id):
     except ValueError as exc:
         return False, "settings unreadable after the binding move: %s" % exc, rows
     bindings = fresh.get("bindings") or []
+    # Z06-D1r verify: per-key head count grew by exactly the planned rows,
+    # and every planned row now names the head with its recorded key.
+    # (Positional head_before+occurrence equality assumed pre-existing head
+    # rows sort before moved rows; a twin after the moved row broke that.)
+    planned_by_key = {}
     for r in rows:
-        row = bindings[r["index"]] if r["index"] < len(bindings) else {}
-        if str(row.get("agentId") or "") != head_id:
-            return False, "binding %d does not name %s" % (r["index"], head_id), rows
+        planned_by_key[r["key"]] = planned_by_key.get(r["key"], 0) + 1
+    for key, n in planned_by_key.items():
+        have = len(_binding_positions(bindings, key, owners={head_id}))
+        have_before = next(r["head_before"] for r in rows if r["key"] == key)
+        if have != have_before + n:
+            return False, "binding %s head count %d, expected %d" % (
+                key[:80], have, have_before + n), rows
+    for r in rows:
+        idx = r.get("index")
+        if not (isinstance(idx, int) and 0 <= idx < len(bindings)):
+            return False, "binding %d does not name %s" % (idx, head_id), rows
+        row = bindings[idx]
+        if _binding_key(row) != r["key"] or \
+                str(row.get("agentId") or "") != head_id:
+            return False, "binding %d does not name %s" % (idx, head_id), rows
+    if journal is not None:
+        journal(rows)
     return True, "", rows
 
 
@@ -4508,17 +5524,71 @@ def _bindings_prove(box, head_id, moved):
         return False, str(exc)
     bindings = fresh.get("bindings") or []
     for r in moved:
-        row = bindings[r["index"]] if r["index"] < len(bindings) else {}
-        if str(row.get("agentId") or "") != head_id:
+        if not isinstance(r, dict):
+            continue
+        # Z06-D1: verify by exact index when the journal recorded one, else
+        # by head_before + occurrence position (receipts predating head_before).
+        idx = r.get("index")
+        if isinstance(idx, int) and 0 <= idx < len(bindings) and \
+                _binding_key(bindings[idx]) == str(r.get("key") or ""):
+            if str(bindings[idx].get("agentId") or "") != head_id:
+                return False, "binding lost"
+            continue
+        key = str(r.get("key") or "")
+        hits = _binding_positions(bindings, key, owners={head_id}) if key else []
+        pos = (r.get("head_before", 0) if isinstance(r.get("head_before"), int) else 0) \
+            + (r.get("occurrence", 0) if isinstance(r.get("occurrence"), int) else 0)
+        if pos >= len(hits):
             return False, "binding lost"
     return True, ""
 
 
+def _bindings_undo(box, agent_id, moved):
+    """Put back only the rows still owned by the fold; hold the rest (Z06 B4).
+
+    An exact success (already ``agent_id``) is skipped. A row a later user edit
+    re-pointed, changed or removed is left exactly as it is and reported, so an
+    undo never overwrites a newer independent edit.
+    """
+    def back(c):
+        live = c.get("bindings") or []
+        for r in moved:
+            if not isinstance(r, dict):
+                continue
+            # Z06-D1: undo only the exact journal index. A head twin or a
+            # later edit at that index is held, never rewritten.
+            idx = r.get("index")
+            if not (isinstance(idx, int) and 0 <= idx < len(live)):
+                r["undo"] = "row gone; left as found"
+                continue
+            row = live[idx]
+            if _binding_key(row) != str(r.get("key") or ""):
+                r["undo"] = "row changed since the move; left as found"
+                continue
+            owner = str(row.get("agentId") or "")
+            if owner == agent_id:
+                r["undo"] = "already restored"
+                continue
+            if owner != str(r.get("to") or ""):
+                r["undo"] = "re-pointed by a later edit to %s; left as found" % owner
+                continue
+            row["agentId"] = agent_id
+            r["undo"] = "restored"
+        return True
+
+    _config_write(box, back)
+
+
 def _move_jobs(box, agent_id, head_id):
-    """Item 6: re-point each job with the installed build's own command, then prove it."""
-    jobs, ok = _cron_list(box)
+    """Item 6: re-point each job with the installed build's own command, then prove it.
+
+    Z06 B1/B2: the list is the whole cross-checked inventory (``_cron_inventory``),
+    so disabled jobs are moved too and an unexplained CLI/store disagreement
+    refuses the migration instead of moving from a short list.
+    """
+    jobs, ok, why = _cron_inventory(box)
     if not ok:
-        return False, "scheduled jobs unread", []
+        return False, "scheduled jobs unread: %s" % (why or "unreadable"), []
     owned = [j for j in jobs if _job_agent(j) == agent_id]
     moved = []
     for job in owned:
@@ -4529,9 +5599,9 @@ def _move_jobs(box, agent_id, head_id):
             return False, "scheduled job not moved: %s" % name, moved
         moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
     if moved:
-        jobs2, ok2 = _cron_list(box)
+        jobs2, ok2, why2 = _cron_inventory(box)
         if not ok2:
-            return False, "scheduled jobs unread after the move", moved
+            return False, "scheduled jobs unread after the move: %s" % (why2 or "unreadable"), moved
         by_key = {_job_key(j): j for j in jobs2}
         for m in moved:
             now = by_key.get(m["id"])
@@ -4550,6 +5620,23 @@ def _fold_one(box, receipt, agent_id, head_id):
     cfg = box.cfg()
     entry = _entry(cfg, agent_id)
     if not isinstance(entry, dict):
+        # Z11-D1R resume sweep: a prior run deleted this agent but died (or
+        # its archive refused) before the delegation retarget was recorded.
+        # The entry is gone, so the fold below can never run; finish the
+        # delegation part here from the receipt row instead of stranding
+        # live allow lists naming a dead id forever. Idempotent: rows that
+        # already recorded the retarget (or never had one to record) no-op.
+        row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
+        head = str((row or {}).get("head") or head_id or "")
+        if row is not None and head and row.get("done") is not True \
+                and not row.get("delegation_retargeted"):
+            moved_ref = []
+            _config_write(box, lambda c: bool(moved_ref.extend(
+                _retarget_delegation(c, {agent_id: head}, record=True))) or True)
+            if moved_ref:
+                row["delegation_retargeted"] = moved_ref
+            row["done"] = True
+            flush_receipt(box, receipt)
         return "ok", "already gone"
     row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
     if row is None:
@@ -4558,37 +5645,63 @@ def _fold_one(box, receipt, agent_id, head_id):
     row["entry"] = json.loads(json.dumps(entry))
     row["old_model"] = entry.get("model")
     row["head"] = head_id
-    ok, detail, moved_b = _move_bindings(box, agent_id, head_id)
-    row["bindings_moved"] = moved_b
+
+    def _journal_bindings(planned):
+        # Z06-D4: the planned rows hit the disk before the settings write.
+        row["bindings_moved"] = planned
+        flush_receipt(box, receipt)
+
+    ok, detail, moved_b = _move_bindings(box, agent_id, head_id, journal=_journal_bindings)
+    # Z06-D4: an empty plan on retry (kill after the settings write) must not
+    # erase the pre-write journal; keep/merge the recorded rows instead.
+    if moved_b or not row.get("bindings_moved"):
+        row["bindings_moved"] = moved_b
+    else:
+        prev = {str(r.get("key") or "") + "#" + str(r.get("occurrence")): r
+                for r in row["bindings_moved"] if isinstance(r, dict)}
+        # Rows already naming the head prove the move landed; keep them
+        # rollbackable. A plan that genuinely never existed stays empty.
+        _cfg_bindings = box.cfg().get("bindings") or []
+        keep = [r for r in row["bindings_moved"] if isinstance(r, dict)
+                and isinstance(r.get("index"), int)
+                and 0 <= r["index"] < len(_cfg_bindings)
+                and str(_cfg_bindings[r["index"]].get("agentId") or "") == head_id
+                and _binding_key(_cfg_bindings[r["index"]]) == str(r.get("key") or "")]
+        if keep:
+            row["bindings_moved"] = keep
+            moved_b = keep
+        else:
+            row["bindings_moved"] = []
     flush_receipt(box, receipt)  # receipt on disk BEFORE anything is removed
     if not ok:
         return "failed", detail
     ok, detail, moved_j = _move_jobs(box, agent_id, head_id)
     row["jobs_moved"] = moved_j
     if not ok and moved_b:
-        def back(c):
-            bindings = c.get("bindings") or []
-            for r in moved_b:
-                if r["index"] < len(bindings):
-                    bindings[r["index"]]["agentId"] = agent_id
-            return True
-        _config_write(box, back)
-        row["bindings_moved"] = []
+        _bindings_undo(box, agent_id, moved_b)
+        # Z06 B4: keep the before/after record (with each row's undo verdict)
+        # in the journal; clearing it would erase what was moved and undone.
         flush_receipt(box, receipt)
     else:
         flush_receipt(box, receipt)
     if not ok:
         row["done"] = False
         return "retire-pending", detail
+    # Z11-D1: NO delegation write here. The retarget lands only after the
+    # delete and _bindings_prove succeed (below, beside row["done"]=True), so
+    # a deferral at any return before that keeps naming this still-live agent.
     # BOX-HOTFIX H3 (Monique 38 lost): never delete an agent whose jobs are
     # not provably moved. _move_jobs proved the move; re-list now and refuse
     # the delete if any job still names this agent (a cascade delete would
-    # take the jobs with it -- exactly the 38 lost on Monique).
-    _jobs_now, _jobs_ok_now = _cron_list(box)
+    # take the jobs with it -- exactly the 38 lost on Monique). Z06 B1/B2: the
+    # re-list is the same cross-checked inventory, so a short or disagreeing
+    # read can never prove "no job left" and license the delete.
+    _jobs_now, _jobs_ok_now, _jobs_why_now = _cron_inventory(box)
     if not _jobs_ok_now:
         row["done"] = False
         flush_receipt(box, receipt)
-        return "retire-pending", "scheduled jobs unread before delete: %s" % agent_id
+        return "retire-pending", "scheduled jobs unread before delete: %s (%s)" % (
+            agent_id, _jobs_why_now or "unreadable")
     _still = [j for j in _jobs_now if _job_agent(j) == agent_id]
     if _still:
         row["done"] = False
@@ -4607,6 +5720,21 @@ def _fold_one(box, receipt, agent_id, head_id):
         # failed — the agent's entry comes back, its bindings come back.
         _restore_fold(box, row, agent_id, moved_b, moved_j)
         return "failed", "%s %s (restored)" % (agent_id, detail)
+    # Z11-D1R: the agent is deleted and proved gone. Retarget NOW, before the
+    # F1/G4/R1 steps below: those steps can refuse (archive precondition,
+    # stamp write) after the delete, and a Refused return must not strand
+    # live allow lists naming a dead id with no resume or rollback path.
+    # The write is recorded on this row, so --rollback restores the exact
+    # before lists whether or not the archive later lands; a rerun that
+    # finds the entry gone still completes the remaining fold steps via
+    # the already-gone sweep, and the catch-up archives the folder.
+    moved_ref = []
+    _config_write(box, lambda c: bool(moved_ref.extend(
+        _retarget_delegation(c, {agent_id: head_id}, record=True))) or True)
+    if moved_ref:
+        row["delegation_retargeted"] = moved_ref
+    row["done"] = True
+    flush_receipt(box, receipt)
     # F1 (rerun2 item 1): a successful delete leaves a 'retiring' journal row.
     # The gateway refuses to start while that row exists for a configured id;
     # the config entry is already gone, so finish the retirement by clearing
@@ -4620,7 +5748,12 @@ def _fold_one(box, receipt, agent_id, head_id):
     try:
         _arc = _archive_agent_folder(box, agent_id, head_id=head_id, receipt=receipt)
     except Refused as exc:
-        row["done"] = False
+        # Z11-D1R: the fold is done (delete proved, delegation retargeted +
+        # recorded above); only the folder move refused. Keep done=True so
+        # --rollback can restore, and leave the shaped folder for the
+        # _pending_retired_folders catch-up on the next apply. Never flip
+        # done back: a done=False row whose entry is gone is unreachable by
+        # resume ("already gone") and by _restore_fold, stranding the ids.
         row["archive_refused"] = str(exc)
         flush_receipt(box, receipt)
         return "failed", "%s archive refused: %s" % (agent_id, exc)
@@ -4635,28 +5768,32 @@ def _fold_one(box, receipt, agent_id, head_id):
             row["archived_carried"] = _arc["carried"]
         print("%s archived retired folder %s -> %s (%d carried)"
               % (P, _arc["from"], _arc["to"], len(_arc.get("carried") or ())))
-    row["done"] = True
-    flush_receipt(box, receipt)
     return "ok", ""
 
 
 def _restore_fold(box, row, agent_id, moved_b, moved_j):
-    """Put a folded agent back: its entry, its bindings and its jobs."""
+    """Put a folded agent back: its entry, its bindings and its jobs.
+
+    Z06 B4: bindings come back by their stable key through ``_bindings_undo``
+    (exact successes skipped, only rows still owned restored, divergence held),
+    never by replaying a stale array index.
+    """
     entry = row.get("entry") or {}
 
     def back(cfg):
         if entry:
             _put_entry_exact(cfg, agent_id, entry)
-        bindings = cfg.get("bindings") or []
-        for record in moved_b:
-            if record["index"] < len(bindings):
-                bindings[record["index"]]["agentId"] = agent_id
+        _restore_delegation_refs(cfg, row)
         return True
 
     try:
         _config_write(box, back)
     except (Failed, ValueError):
         return
+    try:
+        _bindings_undo(box, agent_id, moved_b)
+    except (Failed, ValueError):
+        pass
     _restore_archived_folder(box, agent_id, row.get("archived_to"))
     # F1: entry is live again; a leftover retiring row would crash-loop the
     # gateway on next start. Clear it (row-only) before jobs move back.
@@ -4834,7 +5971,7 @@ def do_convert(box):
         return _emit(box, "refused", reason="openclaw-unavailable", plan=plan)
     live_start = _depth(cfg)
     limit = max(live_start, len(expected)) + 1
-    ok, detail = _cap_check(box, live_start + 1)
+    ok, detail = _cap_check(box, limit)
     if not ok:
         return _emit(box, "refused", reason=detail, plan=plan)
 
@@ -4873,6 +6010,9 @@ def do_convert(box):
     before_verdict = receipt.get("verdict_before") or verdict(state)
     receipt["verdict_before"] = before_verdict
     _before_copy(box, receipt)
+    # Z11 B1: capture delegation settings before anything is folded, so the
+    # record is the client's own values, not a half-converted state.
+    receipt["delegation_before"] = _delegation_capture(box.cfg())
     # A killed run removes an agent AFTER flushing its receipt row, so a row
     # whose entry is gone from the roster but still says done: false was folded.
     # Prove it here, or --rollback skips it (item 14) and the client's agent
@@ -5114,15 +6254,19 @@ def do_convert(box):
     # is recorded once on the receipt so --rollback can put it back.
     ceo_seen = []
     receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
+    receipt["delegation_before"] = receipt.get("delegation_before") or _delegation_capture(load_config_strict(box.config))
     _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
     if ceo_seen and ceo_seen[0]:
         receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
+    s11 = _retarget_successors(receipt)
+    receipt["delegation_reachability"] = _reachability_report(load_config_strict(box.config), s11)
+    flush_receipt(box, receipt)
     proof_before = load_config_strict(box.receipt.with_suffix(".config.before.json")) \
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
         touched = {r.get("id") for r in receipt.get("added") or []} | \
             {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
-        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched)
+        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11)
         if not ok_settings:
             _write_bytes_if_changed(
                 box.config,
@@ -5286,6 +6430,7 @@ def do_retire(box, only=None):
             print("%s refused: %s is not on the fold list" % (P, only))
             return _emit(box, "refused", reason="not on the fold list: %s" % only)
     receipt["kept"] = kept
+    receipt["delegation_before"] = receipt.get("delegation_before") or _delegation_capture(cfg)
     flush_receipt(box, receipt)
     done = {row.get("id") for row in receipt["retired"] if row.get("done")}
     retired = 0
@@ -5298,6 +6443,14 @@ def do_retire(box, only=None):
             receipt["retired"].append(row)
         entry = _entry(box.cfg(), agent_id)
         if not isinstance(entry, dict):
+            # Z11-D1R: gone but not done (archive refused / killed between
+            # delete and retarget): route through _fold_one so its
+            # already-gone sweep completes the delegation retarget.
+            head_id = str(row.get("head") or _head_for(
+                agent_id[5:] if agent_id.startswith("dept-") else agent_id) or "")
+            if head_id:
+                row["head"] = head_id
+                _fold_one(box, receipt, agent_id, head_id)
             continue
         row["entry"] = json.loads(json.dumps(entry))
         row["old_model"] = entry.get("model")
@@ -5320,6 +6473,10 @@ def do_retire(box, only=None):
             print("%s failed: %s" % (P, why))
             return _emit(box, "failed", reason=why)
         retired += 1
+    # Z11 B3: the effective reachability, and every target-specific conflict,
+    # stays visible with the setting each one kept.
+    receipt["delegation_reachability"] = _reachability_report(
+        box.cfg(), _retarget_successors(receipt))
     if receipt.get("pending"):
         receipt["completed"] = False
         flush_receipt(box, receipt)
@@ -5345,6 +6502,9 @@ def do_retire(box, only=None):
         print("%s failed: retention sweep: %s" % (P, exc))
         return _emit(box, "failed", reason="retention sweep failed: %s" % exc)
     flush_receipt(box, receipt)
+    worksheet = _write_reconciliation_worksheet(box, receipt)
+    if worksheet:
+        print("%s reconciliation worksheet: %s" % (P, worksheet))
     print("%s retired %d agent(s)" % (P, retired))
     return _emit(box, "retired")
 
@@ -5352,6 +6512,23 @@ def do_retire(box, only=None):
 def do_rollback(box, remove_heads=False, only=None):
     receipt = box.rc()
     restored = removed = 0
+    # Z11-D1: a retarget recorded on a row that never finished (pre-D1 boxes:
+    # the write preceded a deferral) must still put the original ids back.
+    # The agent is live on those rows (never deleted), so restoring the pair
+    # of lists is the whole undo; entry/bindings/jobs stay untouched.
+    _pending_ids = [
+        (str(r.get("id") or ""), r) for r in (receipt.get("retired") or [])
+        if isinstance(r, dict) and not r.get("done")
+        and r.get("delegation_retargeted")]
+    if _pending_ids and (
+            not only or any(aid == only for aid, _ in _pending_ids)):
+        def _put_pending(cfg, _rows=_pending_ids, _only=only):
+            for aid, r in _rows:
+                if _only and aid != _only:
+                    continue
+                _restore_delegation_refs(cfg, r)
+            return True
+        _config_write(box, _put_pending)
     for row in reversed(receipt.get("retired") or []):
         if not row.get("done"):
             continue
@@ -5362,12 +6539,9 @@ def do_rollback(box, remove_heads=False, only=None):
         moved = row.get("bindings_moved") or []
 
         def put(cfg, agent_id=agent_id, entry=entry, jobs=row.get("jobs") or [],
-                moved=moved):
+                moved=moved, row=row):
             _put_entry_exact(cfg, agent_id, entry)
-            bindings = cfg.get("bindings") or []
-            for m in moved:
-                if isinstance(m, dict) and "index" in m and m["index"] < len(bindings):
-                    bindings[m["index"]]["agentId"] = agent_id
+            _restore_delegation_refs(cfg, row)
             known = {_job_key(job) for job in _jobs(cfg)}
             for job in jobs:
                 if _job_key(job) and _job_key(job) not in known and not _desk_job(
@@ -5376,6 +6550,12 @@ def do_rollback(box, remove_heads=False, only=None):
             return True
 
         _config_write(box, put)
+        # Z06 B4: every original id comes back at most once, by key, skipping
+        # exact successes and holding a row a later edit owns.
+        try:
+            _bindings_undo(box, agent_id, moved)
+        except (Failed, ValueError):
+            pass
         _restore_archived_folder(box, agent_id, row.get("archived_to"))
         for moved in row.get("jobs_moved") or []:
             key = moved.get("id") if isinstance(moved, dict) else None
@@ -5467,10 +6647,16 @@ def _prove_rollback(box, receipt, only=None):
                 return False, "gateway entry differs for %s: %s" % (agent_id, key)
         bindings = cfg.get("bindings") or []
         for moved in row.get("bindings_moved") or []:
-            index = moved.get("index") if isinstance(moved, dict) else None
-            if isinstance(index, int) and index < len(bindings):
-                if str(bindings[index].get("agentId") or "") != agent_id:
-                    return False, "binding not restored: %s" % agent_id
+            if not isinstance(moved, dict):
+                continue
+            # Z06 B4: prove by key+occurrence, index only for a pre-Z06 record.
+            if moved.get("undo") in ("row gone; left as found",) or \
+                    str(moved.get("undo") or "").startswith("re-pointed by a later edit"):
+                continue  # an undo that correctly held a newer edit is not a loss
+            index, live_row = _binding_locate(bindings, moved,
+                                              owners=_binding_owners(moved, agent_id))
+            if index is None or str(live_row.get("agentId") or "") != agent_id:
+                return False, "binding not restored: %s" % agent_id
         for moved in row.get("jobs_moved") or []:
             key = moved.get("id") if isinstance(moved, dict) else None
             if key and owners.get(key) != agent_id:
@@ -5499,11 +6685,13 @@ def do_status(box, as_json=False):
         "root": str(box.root),
         "marker": state.get(MARKER_KEY),
         "phase": state.get(PHASE_KEY),
-        "live_agents": len(live),
+        "live_agents": list(live),
+        "live_count": len(live),
         "planner": planner_name(),
         "expected_agents": expected,
         "would_add": [row["id"] for row in (adds or [])],
         "would_fold": (plan or {}).get("retire_allow_list") or [],
+        "held": (plan or {}).get("held") or [],
         "receipt_phase": receipt.get("phase"),
         "receipt_completed": receipt.get("completed"),
         "added": [row.get("id") for row in receipt.get("added") or []],

@@ -193,6 +193,10 @@ class ClientFacingLanguage(unittest.TestCase):
 
     def test_no_copy_of_the_stale_department_map_description_survives_in_the_root_readme(self):
         # Issue 75: README.md repeats the map description; a stale copy anywhere in it must fail.
+        # B21: a vendored copy on a fresh install has no repo root README; skip like the other
+        # missing-sibling guards above instead of raising FileNotFoundError.
+        if not (REPO_ROOT / "README.md").is_file():
+            self.skipTest("no repository README beside this skill (vendored copy)")
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         stale = [p for p in ("entitlement attestation", "entitlement gate", "School of AI alone does not",
                              "delivery-blocked until Skill 79")

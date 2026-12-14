@@ -89,7 +89,7 @@ def _config(entries=None, jobs=None, bindings=None):
 
 
 def _operator_fixture():
-    """The operator Mac's shape: 70 live ids, 46 shipped specialties folded."""
+    """The operator Mac's shape: 69 live ids, 45 shipped specialties folded."""
     entries = {"main": {"workspace": "/x/main", "name": "Main"}}
     for agent_id in OPERATOR_NON_DEPT:
         entries[agent_id] = {"workspace": "/x/%s" % agent_id}
@@ -111,7 +111,7 @@ def _operator_fixture():
         "social-media", "paid-advertisement", "personal-assistant",
         "project-architecture-office", "bugs", "healer", "coaching",
         "copywriting", "funnels", "zero-human-workforce", "community-builder",
-        "black-woman-ink", "courses", "brainstorming", "publishing-studio",
+        "courses", "brainstorming", "publishing-studio",
         "trevors-books", "quiz-builder", "linkedin-crm", "product-development",
         "leadership-development", "my-ai-coach", "automated-webinar",
         "public-relations", "speaker-engagements",
@@ -318,10 +318,10 @@ class TestExpectedAgents(unittest.TestCase):
         out = roster_mod.roster(state, config=_config(entries, jobs=[]), jobs=[])
         self.assertEqual(out["expected_agents"], OPERATOR_EXPECTED_34)
         self.assertEqual(len(out["expected_agents"]), 34)
-        # 70 live in, 46 shipped specialties folded out, 10 heads added: 34 out.
-        self.assertEqual(len(out["fold"]), 46)
-        self.assertEqual(len(out["fold"]) + len(out["expected_agents"]), 80,
-                         "live(70) - folded(46) + added heads(10) = 34")
+        # 69 live in, 45 shipped specialties folded out, 10 heads added: 34 out.
+        self.assertEqual(len(out["fold"]), 45)
+        self.assertEqual(len(out["fold"]) + len(out["expected_agents"]), 79,
+                         "live(69) - folded(45) + added heads(10) = 34")
         # A non-live custom head never inflates the count.
         self.assertNotIn("dept-daily-briefings", out["expected_agents"])
 
@@ -369,6 +369,21 @@ class TestNames(unittest.TestCase):
         self.assertEqual(heads["marketing-growth"]["name"], "Ana - Marketing Lead")
         self.assertEqual(heads["general"]["name"], "Head Of General")
         self.assertEqual(out["ceo"]["name"], "Trevor's CEO")
+
+    def test_t9_effective_name_owner_suffix_wins_over_computed(self):
+        # Z30 D3 closure: never stack two given names.
+        self.assertEqual(
+            roster_mod._effective_name(
+                "Head Of Sales & Partnerships - Bob",
+                "Head Of Sales & Partnerships - Ana",
+                "dept-sales-partnerships"),
+            "Head Of Sales & Partnerships - Ana")
+        self.assertEqual(
+            roster_mod._effective_name(
+                "Head Of Sales & Partnerships",
+                "Head Of Sales & Partnerships - Ana",
+                "dept-sales-partnerships"),
+            "Head Of Sales & Partnerships - Ana")
 
     def test_t9_shipped_default_name_is_replaced(self):
         entries = {"main": {"name": "Main"},

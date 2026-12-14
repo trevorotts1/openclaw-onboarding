@@ -15,10 +15,14 @@ from unittest import mock
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT))
 sys.path.insert(0, str(SKILL_ROOT / "routes"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import substrate  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from price_cache_fixture import seed_price_cache  # noqa: E402
 from launcher_core import image_plan  # noqa: E402
 from launcher_core.image_plan import ImagePlanError, resolve  # noqa: E402
+from price_cache_fixture import seed_price_cache  # noqa: E402
 
 BASE = {"brand_file": "/tmp/brand.json", "brand_owner": "TEST-ONLY Client"}
 
@@ -95,6 +99,9 @@ class DontKnowTests(unittest.TestCase):
 
 
 class NeverDefaultedTests(unittest.TestCase):
+    def setUp(self):
+        seed_price_cache(self)  # B21: deterministic live price ($0.08/picture), never the machine cache
+
     def test_a_real_run_never_picks_the_spend_cap(self):
         with self.assertRaises(ImagePlanError) as ctx:
             resolve(dict(BASE), test_only=False)
@@ -108,6 +115,9 @@ class NeverDefaultedTests(unittest.TestCase):
         self.assertIn("nothing has been spent", ctx.exception.detail.lower())
 
     def test_a_real_run_with_cap_and_approval_may_spend_only_inside_them(self):
+        # ponytail: seed the price cache like the other paid-run tests; the unseeded
+        # machine cache prices the default model per token and breaks the 8-minor math.
+        seed_price_cache(self)
         with tempfile.TemporaryDirectory() as tmp:
             brand = Path(tmp) / "brand.json"
             brand.write_text(json.dumps({"palette_status": "provided"}), encoding="utf-8")

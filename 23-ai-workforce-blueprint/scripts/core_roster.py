@@ -396,29 +396,110 @@ def _removed_departments(state):
     return removed
 
 
-def _custom_departments(state, table):
-    """Client departments (item 1): outside every shipped name, id and alias.
+# The evidence a client's own creation can leave on a live entry. An entry
+# carrying any of these was made by the client or by an AI at the client's
+# request, whatever its id looks like -- and the display name is never evidence.
+CLIENT_CREATION_KEYS = ("clientCreated", "customCreated", "createdByClient",
+                        "aiCreated", "createdByAgent")
+CLIENT_CREATION_VALUES = ("client", "custom", "ai", "agent", "owner", "operator")
 
-    A build-record department is custom ONLY when its slug, lower-cased, is not
-    in the eleven department ids, any specialty/industry/library-only/
-    compatibility name, or either side of an alias. Explicit
-    ``customDepartments`` / ``customKeeps`` entries stay custom unless their
-    slug is a shipped name.
+
+def _entry_provenance(entry):
+    """(explicit client creation, positive shipped provenance) for one entry.
+
+    B1/B2: neither answer is inferred from the id, the slug, the display name or
+    activity. Only a stated value counts, and a stated client value wins.
+    """
+    entry = entry if isinstance(entry, dict) else {}
+    made_by_client = False
+    for key in CLIENT_CREATION_KEYS:
+        if entry.get(key) is True:
+            return True, False
+    for key in ("provenance", "origin", "createdBy", "created_by", "source"):
+        value = entry.get(key)
+        if isinstance(value, dict):
+            value = value.get("origin") or value.get("by") or value.get("source")
+        text = str(value or "").strip().lower()
+        if not text:
+            continue
+        if text in CLIENT_CREATION_VALUES:
+            made_by_client = True
+        elif text in ("shipped", "repository", "repo", "standard", "build",
+                      "installer", "onboarding"):
+            return made_by_client, not made_by_client
+    return made_by_client, False
+
+
+def _slugify(text):
+    """A display name as a department slug: "Grant Writing" -> "grant-writing".
+
+    ``_normalise_department`` is not this: it only strips a leading/trailing
+    ``dept`` marker and keeps spaces, so it cannot turn a declared name into an
+    id. ``record-dept-decision.sh`` compares the same way (punctuation dropped).
+    """
+    value = re.sub(r"[^a-z0-9]+", "-", str(text or "").strip().lower())
+    return re.sub(r"-{2,}", "-", value).strip("-")
+
+
+def _declared_slug(item):
+    """The stable id an explicit declaration stands for, or "".
+
+    The interview writes ``{"name": "Video", "sentence": "..."}`` -- a display
+    name is all it has, so the slug is that name slugified. A row that carries
+    its own slug keeps it.
+    """
+    if isinstance(item, dict):
+        raw = item.get("slug") or item.get("id")
+        if raw:
+            return _slugify(raw)
+        raw = item.get("name") or item.get("label")
+    else:
+        raw = item
+    return _slugify(raw)
+
+
+def _explicit_custom(state):
+    """(slug -> label, slug -> row) for explicitly declared client departments.
+
+    Declared means written down as the client's own: a top-level
+    ``customDepartments``/``customKeeps`` row, or the interview's
+    ``canonicalReconciliation.customDepartments``. A declaration is positive
+    client evidence and B1 says it is read BEFORE any shipped subtraction, so a
+    client team that happens to be called Video or Billing survives here.
+    """
+    declared, rows = {}, {}
+    recon = state.get("canonicalReconciliation") \
+        if isinstance(state.get("canonicalReconciliation"), dict) else {}
+    for source in (state, recon):
+        for key in ("customDepartments", "customKeeps"):
+            for item in source.get(key) or ():
+                slug = _declared_slug(item)
+                label = (item.get("name") or item.get("label")) \
+                    if isinstance(item, dict) else None
+                if not slug or is_placeholder_department(slug) \
+                        or is_placeholder_department(label):
+                    continue
+                declared.setdefault(slug, str(label).strip() if label else
+                                    slug.replace("-", " ").title())
+                if isinstance(item, dict):
+                    rows.setdefault(slug, item)
+    return declared, rows
+
+
+def _custom_departments(state, table):
+    """Client departments: explicit declarations first, then the outside rule.
+
+    B1/B2: an explicit ``customDepartments``/``customKeeps`` declaration is the
+    client's own creation, so a declared name outside the shipped set is a
+    department whatever else the record says. A declared name that IS shipped
+    ("Video", "billing") has no entity of its own to protect -- the declaration
+    may duplicate a shipped head -- so it becomes a live client head only when
+    the box actually runs that agent; ``_client_owned_ids`` reads that from the
+    live entry, never from this slug.
     """
     known = shipped_slugs(table)
-    out = {}
-    for key in ("customDepartments", "customKeeps"):
-        for item in state.get(key) or ():
-            if isinstance(item, dict):
-                slug = item.get("slug") or item.get("id")
-                label = item.get("name") or item.get("label")
-            else:
-                slug, label = item, None
-            slug = str(slug or "").strip()
-            if slug and slug.lower() not in known \
-                    and not is_placeholder_department(slug) \
-                    and not is_placeholder_department(label):
-                out[slug] = str(label).strip() if label else slug.replace("-", " ").title()
+    out, _rows = _explicit_custom(state)
+    out = {slug: label for slug, label in out.items() if slug.lower() not in known}
     for row in state.get("departments") or ():
         if not isinstance(row, dict):
             continue
@@ -430,6 +511,32 @@ def _custom_departments(state, table):
     return out
 
 
+def _client_owned_ids(state, live_by_id):
+    """agent id -> reason, for live ids that are the client's whatever their name.
+
+    B1: company plus stable agent identity, never display name, slug or
+    activity. Two kinds of evidence are read here -- a live entry that states
+    client/AI creation, and an explicit declaration of the same stable id (or
+    its slug). Both are positive; their absence is not proof of shipped origin.
+    """
+    declared, _rows = _explicit_custom(state)
+    owned = {}
+    declared_slugs = set(declared) | {_slugify(slug) for slug in declared}
+    for agent_id in live_by_id:
+        real_id, entry = live_by_id[agent_id]
+        made_by_client, _shipped = _entry_provenance(entry)
+        if made_by_client:
+            owned[real_id] = "client-created entry"
+            continue
+        slug = real_id[5:] if real_id.startswith("dept-") else real_id
+        # A declaration that slugifies onto a shipped name ("Video") is still a
+        # declaration of THIS agent; it is what makes the id the client's.
+        if real_id in declared_slugs or slug in declared_slugs \
+                or _slugify(slug) in declared_slugs:
+            owned[real_id] = "explicit custom declaration"
+    return owned
+
+
 def _live_name(live_by_id, agent_id):
     row = live_by_id.get(str(agent_id).lower())
     if not row:
@@ -439,10 +546,41 @@ def _live_name(live_by_id, agent_id):
 
 
 def _effective_name(computed, live_name, agent_id):
-    """The client's own name wins; a shipped default is replaced."""
-    if is_shipped_default_name(live_name, agent_id):
-        return computed
-    return live_name
+    """The client's own name wins; a shipped default is replaced.
+
+    Z30: a shipped default that the owner personalised ("Head Of Sales &
+    Partnerships - Ana") is still shipped-shaped, so the title moves forward
+    and the owner's suffix is carried, exactly as the repair script's
+    name_is_ours guard does. Only that suffix is the owner's; anything else
+    is not a shipped default at all.
+    """
+    if not is_shipped_default_name(live_name, agent_id):
+        return live_name
+    given = owner_given_name(live_name, agent_id)
+    if given and computed:
+        base = computed.split(" - ")[0]
+        return "%s - %s" % (base, given)
+    return computed
+
+
+def owner_given_name(live_name, agent_id=""):
+    """The owner's given name after a shipped default's " - ", else "".
+
+    "Head Of <style> - Ana" and "CEO / Master Orchestrator - Ava" (the two
+    forms head_display_name/ceo_display_name emit) carry a given name; the
+    bare default carries none. The style is the same literal
+    is_shipped_default_name already admits, so this adds no new accepted shape.
+    """
+    value = str(live_name or "").strip()
+    if not value or not is_shipped_default_name(value, agent_id):
+        return ""
+    styles = ("Head Of ", CEO_DISPLAY_NAME + " - ")
+    for style in styles:
+        if value.startswith(style) and " - " in value[len(style):]:
+            return value.rsplit(" - ", 1)[1].strip()
+    if value.startswith(CEO_DISPLAY_NAME + " - "):
+        return value[len(CEO_DISPLAY_NAME) + 3:].strip()
+    return ""
 
 
 def reviewed_departments(state, table=None, departments_dir=None):
@@ -523,6 +661,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     shipped = shipped_agent_ids(table)
     live_ids = {rid.lower() for rid, _ in live}
     live_by_id = {rid.lower(): (rid, entry) for rid, entry in live}
+    client_owned = _client_owned_ids(state, live_by_id)
 
     heads, custom_heads = [], []
     for dept_id, dept in sorted(table.get("departments", {}).items()):
@@ -550,6 +689,28 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
             "name": _effective_name(computed, _live_name(live_by_id, agent_id), agent_id),
             "origin": "client",
         })
+    # B1/B2: a live id the client owns that a shipped head would otherwise
+    # swallow keeps its own head row. The id is unchanged -- only a plan row is
+    # added -- so whatever materializes or retires from this plan sees one head.
+    for agent_id in sorted(client_owned):
+        if agent_id in {h["id"] for h in heads + custom_heads}:
+            continue
+        if agent_id.lower() in (CEO_ID.lower(), GENERAL_ID.lower()) or is_operator_desk(agent_id):
+            continue
+        slug = agent_id[5:] if agent_id.lower().startswith("dept-") else agent_id
+        if slug in removed or is_placeholder_department(slug):
+            continue
+        label = slug.replace("-", " ").title()
+        custom_heads.append({
+            "id": agent_id,
+            "department": slug,
+            "label": label,
+            "name": _effective_name(head_display_name(label, names.get("custom:%s" % slug)),
+                                    _live_name(live_by_id, agent_id), agent_id),
+            "origin": "client",
+            "kept_reason": client_owned[agent_id],
+        })
+    custom_heads.sort(key=lambda row: row["department"])
 
     head_ids = {h["id"] for h in heads + custom_heads}
     custom_agent_ids = {h["id"] for h in custom_heads}
@@ -571,9 +732,19 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     # The fold list (item 3): every live shipped dept- agent that is not a head,
     # not one of the kept agents and not a client's own; its settings, model and
     # connections are recorded, never a reason to keep it.
-    fold_rows, unshipped = [], []
+    fold_rows, unshipped, held = [], [], []
     for agent_id in sorted(live_ids):
         real_id, entry = live_by_id[agent_id]
+        # B1/B2/B3: positive client evidence keeps the agent where it is. A live
+        # entry that states client creation while the repository also ships the
+        # id is a CONFLICT -- retained, never folded, and named for review. This
+        # is decided before the head/kept skips so the conflict is recorded for
+        # an id that is also a head.
+        if real_id in client_owned:
+            if real_id in shipped:
+                held.append({"id": real_id, "reason": "shipped and client evidence",
+                             "kept_reason": client_owned[real_id]})
+            continue
         if real_id in (CEO_ID, GENERAL_ID) or real_id in head_ids or real_id in kept_ids:
             continue
         if is_operator_desk(real_id):
@@ -612,6 +783,24 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
             "entry": entry,
             "old_model": (entry or {}).get("model") if isinstance(entry, dict) else None,
             "jobs": owner_jobs,
+        })
+    # B4: every fold row states why it folds and where its identity goes, so a
+    # retry re-reads the plan instead of re-deciding. An unresolved destination
+    # is not a fold: the converter skips a row with no head, and saying so here
+    # keeps the reason on the row instead of in a later filter.
+    for row in fold_rows:
+        if row.get("placeholder_phantom"):
+            row.update({"reason": "placeholder phantom, no head",
+                        "destination": "", "disposition": "fold"})
+            continue
+        head_id = row.get("head") or ""
+        if not head_id:
+            head_id = _head_for(table, custom, row["id"], head_ids) or ""
+            row["head"] = head_id
+        row.update({
+            "reason": "shipped id, no client evidence",
+            "destination": head_id,
+            "disposition": "fold" if head_id else "hold",
         })
 
     fold_ids = {row["id"] for row in fold_rows}
@@ -663,6 +852,8 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
         "custom_heads": custom_heads,
         "retire_allow_list": sorted(fold_ids),
         "fold": fold_rows,
+        "held": held,
+        "client_owned": sorted(client_owned),
         "kept_agents": kept,
         "expected_agents": sorted(expected),
         "move_bindings": move_bindings,

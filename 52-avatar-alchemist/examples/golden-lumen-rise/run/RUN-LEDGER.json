@@ -325,9 +325,9 @@
       "attempts": 1,
       "model": "openrouter/deepseek-chat-v3-0324",
       "tokens": null,
-      "sha256": "0b4170893ad5e122c2d0a72b7fe33e1a486769f6f1749751462646916a28c9d5",
+      "sha256": "97d9f274bcda6f3a552dab031a30f1f96203c1558be79086964ad660fa1eb751",
       "receipt": true,
-      "words": 2308
+      "words": 3237
     },
     "37-fb-headline-copy": {
       "status": "attested",
@@ -361,9 +361,9 @@
       "attempts": 1,
       "model": "openrouter/deepseek-chat-v3-0324",
       "tokens": null,
-      "sha256": "6bfa0c1f8d6645719ee145376af8b9d480cd9b0cd661276efe3f8b6de19c4619",
+      "sha256": "6a317b455a1499653aa77e20d50579ae1159f86ff8a57a4d091322b8c110c437",
       "receipt": true,
-      "words": 1341
+      "words": 1735
     }
   }
 }

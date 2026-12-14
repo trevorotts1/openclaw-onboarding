@@ -3223,7 +3223,7 @@ STAGE_DESCRIPTORS = {
                     '--model <video-model-id> --request "$RUN/generation/req.json" '
                     '--prompt-file "$RUN/generation/req.prompt.txt" '
                     '--save-dir "$RUN/generation" --ledger "$RUN/spend.sqlite3" '
-                    '--run-id "$RUN_ID" --logical-key video '
+                    '--run-id "$RUN_ID" --logical-key video-<shot> '
                     '--attempt-id "$ATTEMPT" --cost "$COST"',
         # S75-011: video-generation wrote no file of its own (video/clips.json
         # was written by nothing). The stage's own dispatcher writes this
@@ -4567,6 +4567,7 @@ _PLACEHOLDER_WHERE = {
     "COST_MINOR": "the request's estimated cost in minor units, reserved on the spend ledger",
     "REQUIRED_CHECKS": "qc_gate.STAGE_REQUIRED for this stage",
     "SEGMENT": "the segment number this job makes (one job per segment, 1-based)",
+    "SHOT": "the shot id this video job makes (one job per shot; the logical key is video-<shot>)",
     "ROLE": "which of the clip's two pictures this job makes: start (first_frame) or end (last_frame)",
     "LENGTH_S": "the chosen ad length in seconds (`control/method.json` chosen_length_s)",
 }

@@ -2655,15 +2655,19 @@ HOME = Path.home()
 try:
     _SHARED_UTILS = Path("$ONBOARDING_DIR/shared-utils")
     sys.path.insert(0, str(_SHARED_UTILS))
-    from resolve_db import find_dashboard_db
+    # B12: is_db_found(), not p.exists() — Path("") exists() is True ("."), so
+    # the old guard printed "." and L4 logged "mission-control.db found at: ."
+    # on fresh boxes with no DB. resolve_db.py documents this exact trap.
+    from resolve_db import find_dashboard_db, is_db_found
     p = find_dashboard_db()
-    if p.exists():
+    if is_db_found(p):
         print(str(p))
         sys.exit(0)
 except Exception:
     pass
 
 candidates = [
+    HOME / "data/mission-control.db",
     HOME / "projects/command-center/mission-control.db",
     HOME / "projects/mission-control/mission-control.db",
     Path("/data/projects/command-center/mission-control.db"),
@@ -2671,7 +2675,7 @@ candidates = [
     Path("/app/mission-control.db"),
 ]
 for c in candidates:
-    if c.exists():
+    if c.is_file() and c.stat().st_size > 0:
         print(str(c))
         sys.exit(0)
 sys.exit(1)
@@ -2681,7 +2685,7 @@ PYEOF
       _warn "L4: mission-control.db not found — Command Center not installed yet; skipping seeding"
       _warn "L4: run apply-routing-fix.sh again after Skill 32 installs the dashboard"
     else
-      _log "L4: mission-control.db found at: $DB_PATH"
+      if [ "$DB_PATH" = "." ] || [ -z "$DB_PATH" ]; then _log "L4: mission-control.db NOT-YET-APPLICABLE (fresh box; no DB resolved)"; else _log "L4: mission-control.db found at: $DB_PATH"; fi
       if python3 "$SEED_SCRIPT" 2>&1 | while IFS= read -r _ln; do _log "L4: $_ln"; done; then
         _log "L4: dept workspace seeding complete"
       else

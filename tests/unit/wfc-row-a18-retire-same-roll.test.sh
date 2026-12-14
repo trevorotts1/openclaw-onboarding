@@ -138,6 +138,9 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
 if args[:2] == ["sessions", "list"]:
     print("[]")
     raise SystemExit(0)
+if args[:2] == ["cron", "list"] and "--help" in args:
+    print("usage: openclaw cron list --json --all")
+    raise SystemExit(0)
 if args[:2] == ["cron", "list"]:
     print('{"jobs": [], "hasMore": false}')
     raise SystemExit(0)
@@ -209,6 +212,10 @@ os.makedirs(os.path.join(box, "workspace", "departments", "operations-delivery",
                          "general-task"), exist_ok=True)
 print("box shipped:", " ".join(shipped))
 PY
+
+# Delivered boxes carry scripts/oc-sqlite-store-cap.py; stub proves cover.
+mkdir -p "$BOX/scripts"
+printf 'import sys; sys.exit(0)\n' > "$BOX/scripts/oc-sqlite-store-cap.py"
 
 run_conv() {  # $1.. = converter args
   BOX="$BOX" CALL_LOG="$T/calls.log" PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" \

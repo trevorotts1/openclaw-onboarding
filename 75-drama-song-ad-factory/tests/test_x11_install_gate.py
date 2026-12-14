@@ -159,15 +159,17 @@ def tree_bytes(root):
     return out
 
 
-def test_update_default_no_manifest_is_unchanged_behaviour_and_never_fails():
-    """No record, no manifest: warn only. Update replaces the tree exactly as it
-    always did (stale file gone, new file in) so existing installs and the
-    tree-hash content gate are not disturbed."""
+def test_update_default_no_manifest_holds_a_populated_install():
+    """Z18 B1/B2 (main law, kept): no record, no manifest, and a POPULATED
+    install. The release cannot prove what must survive, so it must not
+    replace the tree. The folder stays byte-identical and the roll does
+    not fail. (B8 removed the gate from install.sh only; update-skills.sh
+    still consults it on rolls.)"""
     proc, live = run_update({}, tempfile.mkdtemp())
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "WARN" in proc.stdout, proc.stdout
-    assert os.path.exists(os.path.join(live, "new.txt"))
-    assert not os.path.exists(os.path.join(live, "stale-local.txt"))
+    assert "HOLD" in proc.stdout, proc.stdout
+    assert "REMOVED_TREE" not in proc.stdout, proc.stdout
+    assert tree_bytes(live) == {"stale-local.txt": b"keep me"}, tree_bytes(live)
 
 
 def test_update_default_keeps_manifest_targeted_file_release_does_not_ship():
@@ -268,23 +270,31 @@ def run_install(env_extra, records):
         with open(os.path.join(SKILL_ROOT, "scripts", "core", f), "rb") as r, \
              open(os.path.join(src, "scripts", "core", f), "wb") as w:
             w.write(r.read())
-    script = INSTALL_HARNESS % (NAME, block("install.sh"))
+    try:
+        region = block("install.sh")
+    except ValueError:
+        region = ""  # B8: no gate block in install.sh anymore
+    script = INSTALL_HARNESS % (NAME, region)
     return subprocess.run(["bash", "-c", "set -e\n" + script], capture_output=True, text=True,
                           env=clean_env(SRC=src, SKILLS_DIR=work,
                                         S75_X11_RECORDS_DIR=records, **env_extra))
 
 
 def test_install_default_warns_and_proceeds():
+    # B8 round 3: install.sh carries no gate block; nothing warns, copy proceeds.
+    text = open(os.path.join(REPO, "install.sh"), encoding="utf-8").read()
+    assert "# >>> X11-GATE-BEGIN" not in text
+    assert "x11_install_gate.sh" not in text.split("# >>> X11-GATE-RESTORE-BEGIN")[0].split("Step 5: Installing Skills")[1]
     proc = run_install({}, tempfile.mkdtemp())
     assert proc.returncode == 0 and "REACHED_COPY" in proc.stdout, proc.stdout + proc.stderr
-    assert "WARN" in proc.stdout
 
 
 def test_install_refuse_mode_skips_skill_without_failing():
+    # B8 round 3: refuse mode no longer reaches install.sh; the skill installs.
     proc = run_install({"S75_X11_GATE_MODE": "refuse"}, tempfile.mkdtemp())
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "REACHED_COPY" not in proc.stdout
-    assert "REFUSED skill 75" in proc.stdout
+    assert "REACHED_COPY" in proc.stdout
+    assert "REFUSED skill 75" not in proc.stdout
 
 
 def test_both_scripts_parse():

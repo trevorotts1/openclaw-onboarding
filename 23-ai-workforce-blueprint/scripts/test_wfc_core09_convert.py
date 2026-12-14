@@ -65,6 +65,7 @@ ROOT = os.environ["STUB_BOX"]
 CFG = os.path.join(ROOT, "openclaw.json")
 JOBS = os.environ.get("STUB_JOBS") or ""
 FAIL_EDIT = set(filter(None, (os.environ.get("STUB_FAIL_EDIT") or "").split(",")))
+FAIL_DELETE = set(filter(None, (os.environ.get("STUB_FAIL_DELETE") or "").split(",")))
 
 def load(path):
     with open(path) as h:
@@ -106,6 +107,9 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
         agent = params.get("agentId")
         if not agent:
             print("invalid params: agentId required")
+            raise SystemExit(1)
+        if agent in FAIL_DELETE:
+            print("delete refused")
             raise SystemExit(1)
         if agent not in entries:
             print("not found")
@@ -152,7 +156,7 @@ if args[:2] == ["cron", "edit"] and len(args) >= 3 and args[2] == "--help":
     print("usage: openclaw cron edit <id> --agent <agentId> [--cron ...]")
     raise SystemExit(0)
 if args[:2] == ["cron", "list"] and "--help" in args:
-    print("usage: openclaw cron list --json")
+    print("usage: openclaw cron list --json --all")
     raise SystemExit(0)
 if args[:2] == ["cron", "list"]:
     if not JOBS or not os.path.isfile(JOBS):
@@ -300,6 +304,10 @@ def build_tree(root, stub_dir):
     stub = Path(stub_dir) / "openclaw"
     stub.write_text(STUB % {"python": sys.executable}, encoding="utf-8")
     stub.chmod(0o755)
+    # Delivered boxes carry scripts/oc-sqlite-store-cap.py; stub proves cover.
+    cap = root / "scripts" / "oc-sqlite-store-cap.py"
+    cap.parent.mkdir(parents=True, exist_ok=True)
+    cap.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
     return root
 
 
@@ -337,7 +345,8 @@ class Converter(unittest.TestCase):
         shutil.copytree(self.base, dst)
         return dst
 
-    def run_conv(self, root, *args, sessions=None, fail_edit=None, no_stub=False):
+    def run_conv(self, root, *args, sessions=None, fail_edit=None, no_stub=False,
+                 fail_delete=None):
         env = dict(os.environ)
         env["HOME"] = str(Path(root).parent)
         if not no_stub:
@@ -350,6 +359,10 @@ class Converter(unittest.TestCase):
             env["STUB_SESSIONS"] = json.dumps(sessions)
         if fail_edit:
             env["STUB_FAIL_EDIT"] = ",".join(fail_edit)
+        if fail_delete:
+            env["STUB_FAIL_DELETE"] = ",".join(fail_delete)
+            # Keep the gateway-delete poll from burning the full budget.
+            env["OC_CONVERT_DELETE_POLL_SECONDS"] = "1"
         argv = [sys.executable, "-I", str(CONVERTER), "--root", str(root), *args]
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=180, env=env)
         return proc
@@ -631,6 +644,153 @@ class Converter(unittest.TestCase):
         self.assertTrue(any("scheduled job not moved" in str(v)
                             for v in (receipt.get("pending") or {}).values()))
 
+    # ── z11 ─────────────────────────────────────────────────────────────────
+    def test_z11_fold_retargets_dead_target_and_keeps_client_settings(self):
+        """Z11 B1-B4 across one real convert and a second merge of the config."""
+        root = self.copy_tree("z11")
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        main = cfg["agents"]["entries"]["main"]
+        main["subagents"] = {"allowAgents": ["dept-video", "dept-marketing"],
+                             "model": "client-choice"}
+        main["model"] = "client-ceo-model"
+        cfg["tools"] = {"sessions": {"visibility": "tree"},
+                        "agentToAgent": {"enabled": False,
+                                         "allow": ["dept-video", "dept-video"]}}
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = json.loads(cfg_path.read_text())
+        main_after = after["agents"]["entries"]["main"]
+        # B1/B2: the model and the disabled flag stand; the retired id reads
+        # back as its approved head, order kept, duplicate dropped, no wildcard.
+        self.assertEqual(main_after["model"], "client-ceo-model")
+        self.assertEqual(main_after["subagents"]["model"], "client-choice")
+        self.assertEqual(after["tools"]["agentToAgent"],
+                         {"enabled": False, "allow": ["dept-creative-media"]})
+        self.assertEqual(after["tools"]["sessions"]["visibility"], "tree")
+        # B2: listed specialties read back as their head, order kept, no dupes.
+        self.assertEqual(main_after["subagents"]["allowAgents"],
+                         ["dept-creative-media", "dept-marketing-growth"])
+        receipt = json.loads((root / "workspace"
+                              / ".core-company-convert.receipt.json").read_text())
+        # B3: the reachability report is on the receipt with the conflict named.
+        report = receipt["delegation_reachability"]
+        self.assertEqual(report["ceo"]["agentToAgent"], "disabled")
+        self.assertTrue(any(c["state"] == "disabled" for c in report["conflicts"]))
+        self.assertEqual(receipt["delegation_before"]["main"]["allowAgents"],
+                         ["dept-video", "dept-marketing"])
+        # B4: a second merge of the same config writes nothing: no duplicate
+        # entries, no renamed CEO identity, no new wildcard.
+        once = cfg_path.read_bytes()
+        proc2 = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+        self.assertEqual(cfg_path.read_bytes(), once, "second convert rewrote the config")
+        again = json.loads(cfg_path.read_text())["agents"]["entries"]["main"]
+        self.assertEqual(again["name"], main_after["name"], "CEO identity renamed")
+        self.assertEqual(again["subagents"], main_after["subagents"], "duplicate entries")
+
+    # ── z11-d1 ──────────────────────────────────────────────────────────────
+    def test_z11d1_failed_delete_keeps_live_ids_until_fold_is_done(self):
+        """Z11-D1: a deferred fold must not retarget lists off its live agent.
+
+        Force the gateway delete of dept-video to fail: the agent stays on
+        the roster, so every allow list must still name it, and the receipt
+        reachability must name the surviving target (no dead-target, no
+        premature successor). A following --rollback leaves the same ids.
+        """
+        root = self.copy_tree("z11d1")
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        main = cfg["agents"]["entries"]["main"]
+        main["subagents"] = {"allowAgents": ["dept-video", "dept-marketing"],
+                             "model": "client-choice"}
+        cfg["tools"] = {"agentToAgent": {"enabled": True,
+                                         "allow": ["dept-video", "dept-marketing"]}}
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        proc = self.run_conv(root, "--apply", "--phase", "convert",
+                             fail_delete=["dept-video"])
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = json.loads(cfg_path.read_text())
+        self.assertIn("dept-video", after["agents"]["entries"],
+                      "the un-deleted agent stays registered")
+        self.assertIn("dept-video", after["tools"]["agentToAgent"]["allow"],
+                      "live agent target was replaced before its fold finished")
+        self.assertIn("dept-video",
+                      after["agents"]["entries"]["main"]["subagents"]["allowAgents"])
+        receipt = json.loads((root / "workspace"
+                              / ".core-company-convert.receipt.json").read_text())
+        report = receipt.get("delegation_reachability") or {}
+        dead = [c for c in report.get("conflicts") or []
+                if c.get("to") == "dept-video" and c.get("state") == "dead-target"]
+        self.assertEqual(dead, [], report)
+        proc = self.run_conv(root, "--rollback", "--remove-heads")
+        self.assertIn(proc.returncode, (0, 1, 3, 4), proc.stdout + proc.stderr)
+        restored = json.loads(cfg_path.read_text())
+        self.assertIn("dept-video", restored["tools"]["agentToAgent"]["allow"])
+        self.assertIn("dept-video",
+                      restored["agents"]["entries"]["main"]["subagents"]["allowAgents"])
+
+    def test_z11d1r_archive_refused_after_delete_keeps_retarget_and_rollback(self):
+        """Z11-D1R: archive Refused post-delete must not strand a dead id.
+
+        A live lease row makes _archive_precondition refuse AFTER the
+        gateway delete succeeded. The fold must still: (a) have retargeted
+        the allow lists to the successor and recorded it, (b) leave
+        row done=True, (c) complete the folder on rerun once the lease
+        clears, (d) still roll back to the original ids afterwards.
+        """
+        import sqlite3
+        root = self.copy_tree("z11d1r")
+        cfg_path = root / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        main = cfg["agents"]["entries"]["main"]
+        main["subagents"] = {"allowAgents": ["dept-video", "dept-marketing"],
+                             "model": "client-choice"}
+        cfg["tools"] = {"agentToAgent": {"enabled": True,
+                                         "allow": ["dept-video", "dept-marketing"]}}
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        # Shaped folder so the archive actually attempts the move.
+        folder = root / "agents" / "dept-video"
+        (folder / "agent").mkdir(parents=True)
+        (folder / "agent" / "state").write_text("x\n", encoding="utf-8")
+        db = root / "state" / "openclaw.sqlite"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE agent_database_leases (agent_id TEXT)")
+        con.execute("INSERT INTO agent_database_leases VALUES ('dept-video')")
+        con.commit()
+        con.close()
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = json.loads(cfg_path.read_text())
+        self.assertNotIn("dept-video", after["agents"]["entries"])
+        self.assertNotIn("dept-video", after["tools"]["agentToAgent"]["allow"],
+                         "dead id still in a2a allow after archive refusal")
+        self.assertNotIn("dept-video",
+                         after["agents"]["entries"]["main"]["subagents"]["allowAgents"])
+        receipt = json.loads((root / "workspace"
+                              / ".core-company-convert.receipt.json").read_text())
+        row = next(r for r in receipt["retired"] if r.get("id") == "dept-video")
+        self.assertTrue(row.get("done"), row)
+        self.assertTrue(row.get("delegation_retargeted"), row)
+        self.assertIn("archive", str(row.get("archive_refused") or ""), row)
+        # Clear the lease: rerun must finish the fold (folder archived).
+        con = sqlite3.connect(str(db))
+        con.execute("DELETE FROM agent_database_leases")
+        con.commit()
+        con.close()
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((root / "agents-retired" / "dept-video").is_dir())
+        # Rollback restores the original ids exactly.
+        proc = self.run_conv(root, "--rollback", "--remove-heads")
+        self.assertIn(proc.returncode, (0, 1, 3, 4), proc.stdout + proc.stderr)
+        restored = json.loads(cfg_path.read_text())
+        self.assertIn("dept-video", restored["tools"]["agentToAgent"]["allow"])
+        self.assertIn("dept-video",
+                      restored["agents"]["entries"]["main"]["subagents"]["allowAgents"])
+
     # ── c13 ─────────────────────────────────────────────────────────────────
     def test_c13_rerun_keeps_head_settings_and_never_doubles_added(self):
         """A second convert must not rebuild a live head's entry.
@@ -836,7 +996,7 @@ class Converter(unittest.TestCase):
                  "brainstorming", "future-launches", "daily-briefing",
                  "communications", "paid-advertisement", "community-management",
                  "listings", "lead-generation", "open-house", "merchandising",
-                 "anthology", "black-woman-ink", "copywriting", "public-relations",
+                 "anthology", "copywriting", "public-relations",
                  "publishing-studio", "signature-quotes-hooks", "speaker-engagements",
                  "trevors-books", "no-script", "scheduling-dispatch",
                  "logistics-fulfillment", "client-coaches", "course-creator",

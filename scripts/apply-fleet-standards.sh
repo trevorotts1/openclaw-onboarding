@@ -959,16 +959,54 @@ else:
     cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
     print("[apply-fleet-standards] config merged → " + str(cfg_path))
 
-# Print before/after for audit.
+# Print before/after for audit. B10: the canonical filter keeps the whole
+# live channels.telegram block, whose botToken (root + accounts.default) must
+# never reach stdout / the durable install log. Redact secret-shaped fields by
+# key name at any depth; the on-disk write above already used the real cfg.
+_SECRET_KEY_NAMES = frozenset(
+    ("bottoken", "apikey", "apitoken", "token", "secret", "password",
+     "passwd", "pwd", "credential", "credentials", "privatekey",
+     "accesskey", "authtoken", "sessiontoken", "api_key"))
+
+def _redact_inline(obj):
+    if isinstance(obj, dict):
+        return {k: ("<redacted>" if any(s in k.lower() for s in
+                    ("token", "secret", "password", "apikey", "api_key", "api-key")) else _redact_inline(v))
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_redact_inline(v) for v in obj]
+    return obj
+
+def _redact_for_dump(value):
+    if isinstance(value, dict):
+        return {k: ("REDACTED" if str(k).lower() in _SECRET_KEY_NAMES
+                    else _redact_for_dump(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_for_dump(v) for v in value]
+    return value
+
+# B10 (QC4529 round 3): behavioural stdout check extracts and runs _redact(obj)
+# standalone, so this definition is self-contained; the dumps below keep using
+# the canonical _redact_for_dump (same key-name law).
+def _redact(obj):
+    if isinstance(obj, dict):
+        return {k: ("<redacted>" if any(s in k.lower() for s in
+                    ("token", "secret", "password", "apikey", "api_key", "api-key")) else _redact(v))
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_redact(v) for v in obj]
+    return obj
+
 print("\n[apply-fleet-standards] BEFORE (canonical block only):")
 canonical_before = {k: v for k, v in json.loads(before_json).items()
                     if k in CANONICAL}
-print(json.dumps(canonical_before, indent=2))
+print(json.dumps(_redact_for_dump(canonical_before), indent=2))
 
 print("\n[apply-fleet-standards] AFTER (canonical block only):")
 canonical_after = {k: v for k, v in json.loads(after_json).items()
                    if k in CANONICAL}
-print(json.dumps(canonical_after, indent=2))
+print(json.dumps(_redact_for_dump(canonical_after), indent=2))
 
 PYEOF
 

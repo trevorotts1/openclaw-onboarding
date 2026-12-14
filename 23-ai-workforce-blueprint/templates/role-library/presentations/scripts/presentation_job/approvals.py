@@ -82,6 +82,7 @@ _GATE_TOKEN_AFTER = r"(?![A-Za-z0-9_-])"
 APPROVALS_USED_REL = Path("working") / "checkpoints" / "approvals_used.json"
 APPROVALS_USED_WRITE_FAILED = "approvals_used.write_failed"
 APPROVALS_USED_REUSED = "approvals_used.reused_for_second_gate"
+PENDING_WRITE_FAILED = "approvals_pending.write_failed"
 
 _ISO_TZ_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
 
@@ -103,6 +104,7 @@ class ApprovalError(Exception):
 # needs the message text, and today's endpoint returns ids only.
 RESOLVE_BOARD_HAS_NO_TEXT = "resolve.board_has_no_text"
 RESOLVE_NO_TEXT_SOURCE = "resolve.no_text_source"
+RESOLVE_SOURCES_DISAGREE = "resolve.sources_disagree"
 
 #: Where a channel bridge drops inbound owner messages, one JSON object per
 #: line: {"msg_id", "chat_id", "text", "received_at"}. This module only READS
@@ -177,10 +179,15 @@ def _read_approvals_used(run_dir: Optional[Path]) -> Optional[Dict[str, Any]]:
 
 
 def _record_approval_used(run_dir: Optional[Path], owner_msg_id: str,
-                          gate: str) -> bool:
-    """Record `(owner_msg_id, gate)` as consumed. Returns False when the ledger
-    cannot be written — the caller then REFUSES the approval, because an
-    approval whose consumption cannot be recorded could be replayed forever."""
+                          gate: str, revision: str = "") -> bool:
+    """Record `(owner_msg_id, gate, revision)` as consumed. Returns False when
+    the ledger cannot be written — the caller then REFUSES the approval, because
+    an approval whose consumption cannot be recorded could be replayed forever.
+
+    Z13: the binding is message PLUS gate PLUS revision, so an approval for a
+    NEWER revision of the same gate is a different approval. The legacy string
+    value (`{id: gate}`) is read by `_use_gate` and replaced on the next write.
+    """
     if run_dir is None:
         return False
     path = _approvals_used_path(Path(run_dir))
@@ -188,7 +195,7 @@ def _record_approval_used(run_dir: Optional[Path], owner_msg_id: str,
     if ledger is None:
         return False
     uses = ledger.setdefault("uses", {})
-    uses[str(owner_msg_id)] = str(gate)
+    uses[str(owner_msg_id)] = _use_entry(gate, revision)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
@@ -201,13 +208,39 @@ def _record_approval_used(run_dir: Optional[Path], owner_msg_id: str,
     return True
 
 
+def _use_entry(gate: str, revision: str = "") -> Any:
+    """One ledger value. Without a revision the value stays the LEGACY plain gate
+    string, byte-identical to every record written before Z13; a revision pins a
+    {gate, revision} object so a later revision is a different approval."""
+    rev = str(revision or "").strip()
+    if not rev:
+        return str(gate)
+    return {"gate": str(gate), "revision": rev}
+
+
+def _use_gate(value: Any) -> str:
+    """The gate a ledger value names — a bare string (legacy) or {gate, revision}."""
+    if isinstance(value, dict):
+        return str(value.get("gate") or "").strip()
+    return str(value or "").strip()
+
+
+def _use_revision(value: Any) -> str:
+    """The revision a ledger value pins; "" for a legacy gate-only record."""
+    if isinstance(value, dict):
+        return str(value.get("revision") or "").strip()
+    return ""
+
+
 def check_approval_not_reused(run_dir: Optional[Path], owner_msg_id: str,
-                              gate: str) -> None:
+                              gate: str, revision: str = "") -> None:
     """Raise ApprovalError when `owner_msg_id` was already consumed for a
-    DIFFERENT gate. Re-asserting the SAME gate is idempotent and allowed, so a
-    retry of an already-accepted approval is not a forgery."""
+    DIFFERENT gate, or for the SAME gate at a DIFFERENT revision. Re-asserting
+    the SAME (gate, revision) is idempotent and allowed — a retry of an
+    already-accepted approval is not a forgery; a stale revision's yes is."""
     mid = str(owner_msg_id or "").strip()
     want = str(gate or "").strip()
+    want_rev = str(revision or "").strip()
     if not mid:
         return
     ledger = _read_approvals_used(run_dir)
@@ -218,43 +251,64 @@ def check_approval_not_reused(run_dir: Optional[Path], owner_msg_id: str,
             f"cannot be read ({APPROVALS_USED_REL.as_posix()}). An approval whose "
             "consumption cannot be proven is not consumed — DENIED.")
     used_for = (ledger.get("uses") or {}).get(mid)
-    if used_for is not None and str(used_for).strip() != want:
+    if used_for is None:
+        return
+    used_gate = _use_gate(used_for)
+    used_rev = _use_revision(used_for)
+    if used_gate != want:
         _log_reason(APPROVALS_USED_REUSED)
         raise ApprovalError(
             f"{AF_FORGED_APPROVAL}: owner_msg_id {mid!r} already approved gate "
-            f"{str(used_for)!r}; it may not also approve {want!r}. One owner "
+            f"{used_gate!r}; it may not also approve {want!r}. One owner "
             "message approves one gate — reusing a message for a second gate is "
             "a forgery shape and is DENIED.")
+    # Same gate, different revision: the owner approved an EARLIER revision of
+    # this gate. That yes is stale for the current one — a replay, not consent.
+    if want_rev and used_rev and used_rev != want_rev:
+        _log_reason(APPROVALS_USED_REUSED)
+        raise ApprovalError(
+            f"{AF_FORGED_APPROVAL}: owner_msg_id {mid!r} approved gate {want!r} "
+            f"at revision {used_rev!r}; the current approval is for revision "
+            f"{want_rev!r}. A stale revision's yes does not approve a later "
+            "revision — DENIED.")
 
 
 def _message_row(obj: Any) -> Optional[Dict[str, Any]]:
     """Project one inbound-message object to the resolver's four-key row, or
     None when it is not a usable message. A row WITHOUT text is never returned:
-    an id with no text proves nothing about what the owner approved."""
+    an id with no text proves nothing about what the owner approved.
+
+    Z13: the board's single-message envelope also carries company/thread/phase/
+    revision bindings. They pass through when present (never invented) so a
+    caller can check scope and revision without a second request."""
     if not isinstance(obj, dict):
         return None
-    msg_id = str(obj.get("msg_id") or "").strip()
+    msg_id = str(obj.get("msg_id") or obj.get("id") or "").strip()
     text = obj.get("text")
     if not msg_id or not isinstance(text, str) or not text.strip():
         return None
-    return {
+    row = {
         "msg_id": msg_id,
         "chat_id": str(obj.get("chat_id") or "").strip(),
         "text": text,
-        "received_at": str(obj.get("received_at") or "").strip(),
+        "received_at": str(obj.get("received_at") or obj.get("created_at") or "").strip(),
     }
+    for key in ("company_id", "task_id", "phase", "revision"):
+        if obj.get(key) is not None:
+            row[key] = obj.get(key)
+    return row
 
 
 def _default_board_text_resolver(owner_msg_id: str,
                                  run_dir: Optional[Path]) -> Optional[Dict[str, Any]]:
-    """Ask the CC board for this message's text through the SAME oracle route
-    the authenticity check uses (PD-305 clause B). Returns a message row when
-    the board supplies text for the id, else None.
+    """Ask the CC board for THIS message's text through the single-message
+    lookup Z13 added beside the ids-only oracle (PD-305 clause B).
 
-    `cc_board.list_owner_message_ids` returns `{id: text}` once PD-305b's read
-    endpoint is deployed, and a frozenset of ids when the board can only supply
-    ids. An ids-only answer is UNDETERMINED here — an id is not text — so this
-    returns None and the approval is refused by the caller."""
+    `cc_board.get_owner_message` returns the authoritative envelope
+    ``{id, task_id, company_id, thread, phase, revision, created_at, text}`` for
+    one message — the same route the authenticity check uses, opted in to a
+    single record. The ids-only answer of the bulk oracle proves existence but
+    carries no text, so it is never a text source here."""
     task_id = resolve_cc_task_id(run_dir)
     if not task_id:
         return None
@@ -262,16 +316,27 @@ def _default_board_text_resolver(owner_msg_id: str,
         import sys as _sys
         _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         import cc_board  # noqa: PLC0415
-        resolved = cc_board.list_owner_message_ids(task_id, env=None)
+        envelope = cc_board.get_owner_message(task_id, owner_msg_id, env=None)
     except Exception:  # noqa: BLE001 — an unreachable board is "no text here"
         return None
-    if not isinstance(resolved, dict):
+    if not isinstance(envelope, dict):
         return None
-    text = resolved.get(owner_msg_id)
+    text = envelope.get("text")
     if not isinstance(text, str) or not text.strip():
         return None
-    return {"msg_id": owner_msg_id, "chat_id": "", "text": text,
-            "received_at": ""}
+    thread = envelope.get("thread") if isinstance(envelope.get("thread"), dict) else {}
+    return {
+        "msg_id": owner_msg_id,
+        "chat_id": str(thread.get("chat_id") or "").strip(),
+        "text": text,
+        "received_at": str(envelope.get("created_at") or "").strip(),
+        # Z13: the authoritative bindings travel WITH the row so a caller can
+        # check scope and revision without a second request.
+        "company_id": envelope.get("company_id"),
+        "task_id": envelope.get("task_id"),
+        "phase": envelope.get("phase"),
+        "revision": envelope.get("revision"),
+    }
 
 
 def _board_row(owner_msg_id: str, run_dir: Optional[Path],
@@ -340,26 +405,42 @@ def resolve_owner_message(owner_msg_id: str,
     Returns ``{"msg_id", "chat_id", "text", "received_at"}`` for a real inbound
     owner message, else None. Sources, in order:
 
-      1. the board, when it can return message TEXT for the run's task (it
-         arrives with PD-305b and PD-305; until then it logs
-         `resolve.board_has_no_text` and supplies nothing);
+      1. the board's single-message lookup (``?message_id=`` on the owner-ids
+         route, Z13) — the authoritative CC row for THIS message, which also
+         carries the company/thread/phase/revision bindings;
       2. ``<RUN_DIR>/working/interview/inbound_messages.jsonl``, when a channel
          bridge has written it.
 
     Never writes the fixture file, never returns a row without text, and logs
     `resolve.no_text_source` with a None return when neither source can supply
     text. The chat id is returned as it really is — a message from another chat
-    is reported, not filtered; the caller decides what that means."""
+    is reported, not filtered; the caller decides what that means.
+
+    A "trusted alternate source" (the channel bridge's own record) stays
+    honored: when both sources answer, the board's row is returned only if the
+    file record does not contradict it; a contradiction is a scope mismatch, so
+    the caller gets None and the approval is DENIED rather than silently bound
+    to one of two disagreeing records."""
     mid = str(owner_msg_id or "").strip()
     if not mid:
         _log_reason(RESOLVE_NO_TEXT_SOURCE)
         return None
     row = _board_row(mid, run_dir, resolved)
+    alt = _file_row(mid, run_dir)
+    if row is not None and alt is not None:
+        # Two trusted sources for one message: they must agree on the text.
+        # A disagreement is never resolved by preference — nothing is proven.
+        if str(row.get("text") or "") != str(alt.get("text") or ""):
+            _log_reason(RESOLVE_SOURCES_DISAGREE)
+            return None
+        # The file record knows the chat; the board may not. Merge, grid intact.
+        if not str(row.get("chat_id") or "").strip() and str(alt.get("chat_id") or "").strip():
+            row = dict(row, chat_id=alt["chat_id"])
+        return row
     if row is not None:
         return row
-    row = _file_row(mid, run_dir)
-    if row is not None:
-        return row
+    if alt is not None:
+        return alt
     _log_reason(RESOLVE_NO_TEXT_SOURCE)
     return None
 
@@ -373,6 +454,64 @@ def resolve_owner_message(owner_msg_id: str,
 # AF-FORGED-APPROVAL code every consumer matches on, but say different things:
 # "the id is real and its text could not be read" (the ids-only oracle shape
 # that used to pass) is never reported as "the text approves something else".
+
+
+_REQUESTER_CHAT_ENV_KEYS: Tuple[str, ...] = (
+    "PRESENTATION_REQUESTER_CHAT_ID",
+    "ROUTE_PRES_REQUESTER_CHAT_ID",
+    "MC_ROUTE_REQUESTER_CHAT_ID",
+)
+
+
+def _run_requester_chat_id(run_dir: Optional[Path]) -> str:
+    """The run's requester chat, same discovery as deck-intake-driver
+    `_prove_owner_message`: intake.json first, then the dispatcher env keys.
+    "" when the run records no requester chat (reported, not filtered)."""
+    if run_dir is not None:
+        intake_path = Path(run_dir) / "working" / "copy" / "intake.json"
+        try:
+            intake = json.loads(intake_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            intake = {}
+        if isinstance(intake, dict):
+            chat_id = str(intake.get("requester_chat_id") or "").strip()
+            if chat_id:
+                return chat_id
+    for key in _REQUESTER_CHAT_ENV_KEYS:
+        val = str(os.environ.get(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _check_thread_and_time(row: Dict[str, Any], approval: Dict[str, Any],
+                           run_dir: Optional[Path], owner_msg_id: str,
+                           want: str) -> None:
+    """Z13-D1/D2: a real message from the WRONG thread, or a copied/predating
+    granted_at, is not this run's approval. Runs only when both sides name a
+    value (legacy rows with no chat / unparseable received_at keep the old
+    'reported, not filtered' behaviour). Equality of granted_at and the
+    message time is a copied timestamp — refuse: a genuine grant is recorded
+    after the message it grants."""
+    row_chat = str(row.get("chat_id") or "").strip()
+    want_chat = _run_requester_chat_id(run_dir)
+    if row_chat and want_chat and row_chat != want_chat:
+        raise ApprovalError(
+            f"{AF_FORGED_APPROVAL}: owner message {owner_msg_id!r} for gate "
+            f"{want!r} arrived in chat {row_chat!r}, not this run's requester "
+            f"chat {want_chat!r} — a wrong-thread yes does not approve this "
+            "run. DENIED.")
+    granted_raw = str(approval.get("granted_at") or approval.get("approved_at")
+                      or approval.get("timestamp") or "").strip()
+    granted = _parse_granted_at(granted_raw)
+    received = _parse_granted_at(str(row.get("received_at") or "").strip())
+    if granted is not None and received is not None and granted <= received:
+        raise ApprovalError(
+            f"{AF_FORGED_APPROVAL}: approval for gate {want!r} on owner_msg_id "
+            f"{owner_msg_id!r} carries granted_at {granted_raw!r}, which is not "
+            f"after the message's own time {str(row.get('received_at') or '').strip()!r}"
+            " — a copied or predating timestamp re-dates a stale yes as fresh. "
+            "DENIED.")
 
 
 def text_names_gate(text: str, gate: str) -> bool:
@@ -400,35 +539,139 @@ def verify_with_gate_text(approval: Any, run_dir: Optional[Path] = None,
     want = str(gate or approval.get("gate") or approval.get("af_code")
                or approval.get("phase_id") or "").strip()
     owner_msg_id = str(approval.get("owner_msg_id") or "").strip()
-    # One board answer per approval: when no resolver is wired, the oracle's own
-    # reply is reused as the text source (it carries `{id: text}` once PD-305b's
-    # endpoint is live, and a frozenset — no text — until then).
-    resolved = None if BOARD_TEXT_RESOLVER is not None else \
-        _cc_board_oracle(Path(run_dir) if run_dir is not None else None)
+    # Z13: the revision this approval binds to, when the record names one. A
+    # record without a revision keeps the pre-Z13 gate-only binding.
+    want_rev = str(approval.get("revision") or "").strip()
+    # One board answer per approval. The bulk oracle's ids-only answer proves
+    # EXISTENCE, not text, so it is not reused as a text source: only a
+    # `{id: text}` answer (or a wired resolver's row) is. An ids-only answer
+    # falls through to the single-message text lookup instead of suppressing it.
+    resolved: Any = None
+    if BOARD_TEXT_RESOLVER is None:
+        oracle_answer = _cc_board_oracle(Path(run_dir) if run_dir is not None else None)
+        if isinstance(oracle_answer, dict):
+            resolved = oracle_answer
     row = resolve_owner_message(owner_msg_id, run_dir, resolved=resolved)
     if row is None:
+        # Z13: no text is available right now. When the board is the part that
+        # is down, the approval's evidence is PRESERVED so the same message can
+        # be re-verified once the board answers — never consumed, never
+        # re-asked. (A message the oracle can never prove is simply refused.)
+        _persist_pending_verification(run_dir, approval, want, want_rev)
         raise ApprovalError(
             f"{AF_FORGED_APPROVAL}: approval for gate {want!r} references "
             f"owner_msg_id {owner_msg_id!r}, which resolves to a real message "
             "but whose TEXT could not be read (ids-only oracle / no inbound "
             "message log). An id proves a message exists, never what the owner "
             "approved — DENIED.")
+    _check_thread_and_time(row, approval, run_dir, owner_msg_id, want)
     if not text_names_gate(row.get("text") or "", want):
+        # Z13 item 4: the owner's wording NEVER reaches an operational log. The
+        # refusal names the gate and the id; what the client said stays private.
         raise ApprovalError(
             f"{AF_FORGED_APPROVAL}: owner message {owner_msg_id!r} does not name "
-            f"gate {want!r} (text={str(row.get('text'))[:80]!r}). The message "
+            f"gate {want!r}. The message "
             "must contain the gate name to be an approval for that gate — DENIED.")
-    # PD-305 item (2): one owner message approves ONE gate, and the pairing is
-    # recorded so a restart cannot forget what was already consumed.
-    check_approval_not_reused(run_dir, owner_msg_id, want)
-    if not _record_approval_used(run_dir, owner_msg_id, want):
+    # PD-305 item (2) + Z13 item 3: one owner message approves ONE (gate,
+    # revision), and the pairing is recorded so a restart cannot forget what was
+    # already consumed.
+    check_approval_not_reused(run_dir, owner_msg_id, want, want_rev)
+    if not _record_approval_used(run_dir, owner_msg_id, want, want_rev):
         raise ApprovalError(
             f"{AF_FORGED_APPROVAL}: approval for gate {want!r} on owner_msg_id "
             f"{owner_msg_id!r} is authentic, but its consumption could not be "
             f"recorded in {APPROVALS_USED_REL.as_posix()} — an approval whose "
             "consumption cannot be proven could be replayed forever, so it is "
             "DENIED.")
+    _clear_pending_verification(run_dir, owner_msg_id, want, want_rev)
     return approval
+
+
+# ---------------------------------------------------------------------------
+# Z13 item 4 — pending verification across a board outage.
+# ---------------------------------------------------------------------------
+# When the board cannot answer for a message that DOES resolve, the approval's
+# evidence is kept on disk keyed by (message, gate, revision). Recovery resumes
+# on the SAME message: nothing is re-asked, nothing is consumed twice, and a
+# bare id or untrusted text still cannot authorize anything (only the oracle's
+# own answer on a later pass can).
+PENDING_VERIFICATION_REL = Path("working") / "checkpoints" / "approvals_pending.json"
+
+
+def _pending_path(run_dir: Optional[Path]) -> Optional[Path]:
+    return None if run_dir is None else Path(run_dir) / PENDING_VERIFICATION_REL
+
+
+def _persist_pending_verification(run_dir: Optional[Path], approval: Any,
+                                  gate: str, revision: str) -> None:
+    """Keep the approval's evidence for a retry when the board could not prove
+    it. Never fatal: a run that cannot write this file still gets the DENIED
+    it would have got anyway (only the evidence for a later pass is lost)."""
+    path = _pending_path(run_dir)
+    if path is None or not isinstance(approval, dict):
+        return
+    mid = str(approval.get("owner_msg_id") or "").strip()
+    if not mid:
+        return
+    try:
+        existing: Dict[str, Any] = {}
+        if path.is_file():
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                existing = {}
+        pending = existing.get("pending")
+        if not isinstance(pending, dict):
+            pending = {}
+        # No owner wording is copied here — only the record's own bindings.
+        pending[_pending_key(mid, gate, revision)] = {
+            "owner_msg_id": mid,
+            "gate": str(gate),
+            "revision": str(revision or ""),
+            "approved_by": str(approval.get("approved_by") or ""),
+            "reason": str(approval.get("reason") or ""),
+            "granted_at": str(approval.get("granted_at")
+                             or approval.get("approved_at")
+                             or approval.get("timestamp") or ""),
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps({"pending": pending}, indent=2, sort_keys=True) + "\n",
+                       encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        _log_reason(PENDING_WRITE_FAILED)
+
+
+def _clear_pending_verification(run_dir: Optional[Path], owner_msg_id: str,
+                                gate: str, revision: str) -> None:
+    """Drop the pending record once the SAME message verified — recovery has
+    nothing left to resume."""
+    path = _pending_path(run_dir)
+    if path is None or not path.is_file():
+        return
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        pending = loaded.get("pending") if isinstance(loaded, dict) else None
+        if not isinstance(pending, dict):
+            return
+        key = _pending_key(owner_msg_id, gate, revision)
+        if key not in pending:
+            return
+        del pending[key]
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps({"pending": pending}, indent=2, sort_keys=True) + "\n",
+                       encoding="utf-8")
+        tmp.replace(path)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        _log_reason(PENDING_WRITE_FAILED)
+
+
+def _pending_key(owner_msg_id: str, gate: str, revision: str) -> str:
+    """Stable key: message PLUS gate PLUS revision (Z13 item 3's idempotency)."""
+    return f"{owner_msg_id}|{gate}|{revision or ''}"
 
 
 # ---------------------------------------------------------------------------

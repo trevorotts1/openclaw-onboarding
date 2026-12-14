@@ -21,5 +21,13 @@ echo "consolidation-proof cli: PASS"
 
 python3 -I tests/unit/fable-f4-ready-check.test.py
 echo "fable-f4 ready-check suite: PASS"
+# Z24: interruption/rollback and the second-pass evidence.
+python3 -I tests/unit/z24-interruption-and-double-pass.test.py
+echo "z24 interruption + double-pass suite: PASS"
 python3 -I -m py_compile scripts/ready-check.py
 echo "py_compile ready-check.py: PASS"
+
+# Z35: the readiness decision map's drift lock. Re-derives the AGREE rows, pins
+# the one documented DIVERGE (symlinked CC DB) and the four tools' verdict words.
+python3 -I tests/unit/z35-readiness-decision-map.test.py
+echo "z35 readiness decision map: PASS"

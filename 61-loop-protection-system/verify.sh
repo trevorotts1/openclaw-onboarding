@@ -57,7 +57,7 @@ UNDET=0
 #   (default)   offline drills + standing gate
 #   --live      the standing gate ONLY (fast operator check on a real box)
 #   --offline   the offline drills ONLY (source checkout / CI; no gateway)
-RUN_OFFLINE=1; RUN_LIVE=1
+RUN_OFFLINE=1; RUN_LIVE=0  # B4 (2026-12-13): default offline so post-copy verify on a fresh box (loop cron not yet armed) cannot fail for absent live state; --live opts in
 while [ $# -gt 0 ]; do
     case "$1" in
         --live)    RUN_OFFLINE=0; RUN_LIVE=1; shift ;;

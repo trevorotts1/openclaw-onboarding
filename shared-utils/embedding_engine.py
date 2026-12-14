@@ -821,6 +821,12 @@ def keyword_fallback_search(query: str, limit: int, db_path: str = None,
     ``mode`` ('leadership'|'coaching'|None) optionally restricts results to the
     Task-Mode (Section 4) / coaching half when the index carries section metadata.
 
+    This path only reads ``db_path`` — the one index the caller resolved — and,
+    when that index carries a single provider, only rows of that provider. The
+    cosine path (_rank_and_print) already refuses foreign-provider rows; without
+    the same predicate here a keyword hit from another provider's vector space
+    (or from a fallback copy merged into the file) answered for the live index.
+
     Returns 0 on success, 1 on error.
     """
     if db_path is None:
@@ -831,15 +837,30 @@ def keyword_fallback_search(query: str, limit: int, db_path: str = None,
     conn = sqlite3.connect(db_path, timeout=30.0)
     cur = conn.cursor()
     mode_sql, mode_params = _mode_filter_sql(cur, mode)
+    # Scope to the index's OWN provider. None (legacy index with no provider
+    # metadata, or a genuinely mixed index) leaves the pool unfiltered rather
+    # than inventing an owner for rows that declare none.
+    #
+    # Deliberately stricter than _rank_and_print()'s `provider = ? OR provider
+    # IS NULL OR provider = ''`: the cosine path also has a dimension guard that
+    # drops a foreign-width row by shape, while this LIKE path has no shape check
+    # at all. get_db_index_provider() ignores ''/NULL rows, so a "single
+    # provider" index can still contain unstamped plumbing rows — those are
+    # exactly the rows that leaked through here and answered for live personas.
+    index_info = get_db_index_provider(db_path)
+    provider_sql, provider_params = "", []
+    if index_info is not None:
+        provider_sql = " AND provider = ?"
+        provider_params = [index_info[0]]
     words = [w.strip() for w in query.lower().split() if len(w.strip()) >= 3]
     if not words:
         words = [query.lower()]
     placeholders = " OR ".join("LOWER(content) LIKE ?" for _ in words)
-    params = [f"%{w}%" for w in words] + mode_params
+    params = provider_params + [f"%{w}%" for w in words] + mode_params
     cur.execute(
         f"SELECT file_path, content FROM embeddings "
         f"WHERE file_path LIKE '%coaching-personas/personas/%' "
-        f"AND ({placeholders}) {mode_sql}",
+        f"{provider_sql} AND ({placeholders}) {mode_sql}",
         params,
     )
     rows = cur.fetchall()

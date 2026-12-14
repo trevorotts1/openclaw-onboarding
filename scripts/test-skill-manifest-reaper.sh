@@ -121,6 +121,10 @@ run_reaper() {   # $1 = fixture dir, $2 = stdout capture file
     export HOME SKILLS_DIR
     # shellcheck source=/dev/null
     source "$REAPER_SRC"
+    # The shipped block guards copy-mode via _oc_copy_mode (platform/common.sh,
+    # loaded by update-skills.sh before any call). Standalone fixture runs
+    # stub it false (live run) so stderr stays clean and silence is testable.
+    _oc_copy_mode() { return 1; }
     reap_dead_skill_manifest
   ) > "$2" 2>&1
   return $?

@@ -4,8 +4,8 @@
   "deliverable_count": 16,
   "files": {
     "Avatar_Intelligence-Amara_Vale.md": {
-      "sha256": "f63aebf4b168c9829d88eb822274b54318a38366c2a9539e623a07a5cf85d5a1",
-      "words": 3738,
+      "sha256": "639a487c4a44b7e304c658f013a4fb04b7057d4d3cc9314c700ec22c39a706f2",
+      "words": 4153,
       "constituents": [
         "03-rewrite-avatar",
         "01-avatar-questions-1-30",
@@ -13,15 +13,15 @@
       ]
     },
     "Tone_Doc-Amara_Vale.md": {
-      "sha256": "ee26932b1cbe20fb5908448661f897b665805149a1b9c7cd3e8d7a8efeafdf07",
-      "words": 1558,
+      "sha256": "339623f6b1e3f39a00f32f99bf456b8752ba1f4b3ff87f33876f7c1cfeec1f9c",
+      "words": 3048,
       "constituents": [
         "08-blended-tone"
       ]
     },
     "Marketing_Intelligence-Amara_Vale.md": {
-      "sha256": "2648fd5e3b214d37a823e9f3f4c20bb3d065efbf2c2db4ad81ad1dac82b46070",
-      "words": 4185,
+      "sha256": "12c76c884bd3b5b22ac2725175fc9e0108ea759f6d936bd49c1641d6169d4285",
+      "words": 6107,
       "constituents": [
         "09-problem-aware",
         "10-problem-aware-pt2",
@@ -32,22 +32,22 @@
       ]
     },
     "Facebook_Targeting_Intelligence-Amara_Vale.md": {
-      "sha256": "0b8ce59067743664d43d7c3c6e2dbb6f748a7a352bcfa276c6bde4960c3c8ac6",
-      "words": 286,
+      "sha256": "96dac428545797b46c895e8493053ed778b454490a8a1953768b9fb2ab3013c0",
+      "words": 539,
       "constituents": [
         "15-facebook-audiences"
       ]
     },
     "Brand_Bio_Intelligence-Amara_Vale.md": {
-      "sha256": "3bbb2cd7fb8d672015d854814e48d612c9a79cb657293fc6d020f7034d72ce92",
-      "words": 361,
+      "sha256": "38abb32f387f3daa101682dabb4058469c2ee1e64b307b8ab1f4ba1be08eccd8",
+      "words": 697,
       "constituents": [
         "16-brand-bio"
       ]
     },
     "Product_Bio_Intelligence-Amara_Vale.md": {
-      "sha256": "837bc161b723c5bf727ecebd21b5bcdc9a32f476fef9cc0977e591baea63201c",
-      "words": 224,
+      "sha256": "045dd89a3863ae842ebd52051622b3b71741b2545f800c4111d70925644dc2f9",
+      "words": 695,
       "constituents": [
         "17-product-bio"
       ]
@@ -60,8 +60,8 @@
       ]
     },
     "AI_Booking_Bot_Intelligence-Amara_Vale.md": {
-      "sha256": "104bf6de877e47163cf57efc9e6d7d0662f56ad8f10b2500402f99db3b78e2c1",
-      "words": 4436,
+      "sha256": "b7ade2513ce8530b315ff2aa63438504c24b5e0e5433d2c2e94c617d0b2657a3",
+      "words": 5051,
       "constituents": [
         "19-booking-bot"
       ]
@@ -107,8 +107,8 @@
       ]
     },
     "Top_39_Suggested_Image_Prompts-Amara_Vale.md": {
-      "sha256": "daeb403a43a5faa4d03212e710a8515dbd9524291aab53148a00258d015a8e33",
-      "words": 2357,
+      "sha256": "e02f3ead3ebf169f1aa4b01bf3e653b1fa8ec82279dc4d7675fcde866b995d9b",
+      "words": 3286,
       "constituents": [
         "36-image-prompts-39"
       ]
@@ -128,8 +128,8 @@
       ]
     },
     "Landing_Page_Image_Prompts-Amara_Vale.md": {
-      "sha256": "2f43be20222ec8e54d7e0f21aa25bf08f825920404eb21faa7b998d43be00b15",
-      "words": 1362,
+      "sha256": "86a64766ad769263d2b6fb70c02dded7fdfa915226fad340e416b90f13665824",
+      "words": 1756,
       "constituents": [
         "40-landing-image-prompts"
       ]

@@ -152,9 +152,11 @@ except Exception:  # noqa: BLE001
 # siblings may land after this branch (CORE-04/CORE-05): absent, the build takes
 # today's path line for line and registers nothing from core_roster.
 try:
+    import core_roster as _core_roster_module  # noqa: E402
     from core_roster import roster as _core_roster, head_display_name as _head_display_name  # noqa: E402
     from core_roster import shipped_agent_ids as _core_shipped_agent_ids  # noqa: E402
 except Exception:  # noqa: BLE001
+    _core_roster_module = None
     _core_roster = None
     _head_display_name = None
     _core_shipped_agent_ids = None
@@ -9090,13 +9092,16 @@ def core_roster_entries(build_state=None):
     """
     if _core_roster is None:
         return None
-    result = _core_roster(_core_state(build_state), config={})
+    _state = _core_state(build_state)
+    result = _core_roster(_state, config={})
     rows = []
     for head in result.get("heads") or ():
         rows.append({"id": head["id"], "name": head["name"],
                      "department": head["department"], "workspace": head["department"],
                      "origin": head.get("origin", "standard"), "kind": "head"})
     for row in result.get("custom_heads") or ():
+        if str(row.get("department") or "").lower() == "main":
+            continue  # the CEO is `main` (appended below); never dept-main
         # A build state that lists a legacy floor slug (marketing, graphics, …)
         # makes ``core_roster`` report it as a client department, because the
         # table no longer names it. It is a SPECIALTY the roster folds into its
@@ -9105,13 +9110,67 @@ def core_roster_entries(build_state=None):
         # owner invented is not shipped, so it still gets its own head.
         try:
             _shipped = _core_shipped_agent_ids() if _core_shipped_agent_ids else set()
-            if ("dept-%s" % row["department"]) in _shipped:
+            if ("dept-%s" % row["department"]) in _shipped \
+                    and not row.get("kept_reason") \
+                    and row["id"] not in (result.get("client_owned") or []):
                 continue
         except Exception:  # noqa: BLE001 — a broken table must not drop a head
             pass
         rows.append({"id": row["id"], "name": row["name"],
                      "department": row["department"], "workspace": row["department"],
                      "origin": "client", "kind": "head"})
+    # Z05-D4 (correction 3): a fresh build has no live config, so roster()
+    # above can never report an explicitly declared shipped-name team
+    # (Video/Billing): _custom_departments drops shipped slugs and
+    # _client_owned_ids reads live entries only. Carry the declaration
+    # evidence here, build path only -- the converter keeps its live-only
+    # rule (core_roster.py), so an existing box never gains an agent it
+    # never ran. Legacy floor slugs in state.departments are NOT explicit
+    # declarations and still fold (CORE-08).
+    try:
+        _declared = {}
+        if _core_roster_module is not None:
+            _declared, _xrows = _core_roster_module._explicit_custom(_state)
+        elif isinstance(_state, dict):
+            _recon = _state.get("canonicalReconciliation") \
+                if isinstance(_state.get("canonicalReconciliation"), dict) else {}
+            for _src in (_state, _recon):
+                for _key in ("customDepartments", "customKeeps"):
+                    for _item in _src.get(_key) or ():
+                        _raw = (_item.get("name") or _item.get("label")) \
+                            if isinstance(_item, dict) else _item
+                        _slug = _core_roster_module._slugify(_raw) \
+                            if _core_roster_module is not None else str(_raw or "").strip().lower()
+                        if _slug:
+                            _declared.setdefault(_slug, str(_raw).strip())
+        _seen = {r["id"] for r in rows} \
+            | {r["id"] for r in (result.get("kept_agents") or ())} \
+            | set(getattr(_core_roster_module, "KEPT_THREE", ()) or ())
+        _names = _state.get("company", {}).get("agentNames") \
+            if isinstance(_state.get("company"), dict) else None
+        _names = _names if isinstance(_names, dict) else {}
+        _removed = set(result.get("removed_departments") or [])
+        for _slug, _label in sorted((_declared or {}).items()):
+            _aid = "dept-%s" % _slug
+            if _aid in _seen or _slug in _removed:
+                continue
+            if _slug.lower() in ("main", "general", "general-task") \
+                    or _aid.lower() in ("main", "dept-general", "dept-general-task") \
+                    or (_core_roster_module is not None
+                        and _core_roster_module.is_operator_desk(_aid)):
+                continue
+            if _core_roster_module is not None \
+                    and _core_roster_module.is_placeholder_department(_slug):
+                continue
+            _given = _names.get("custom:%s" % _slug) or _names.get(_slug)
+            _display = _head_display_name(_label, _given) \
+                if _head_display_name else ("Head Of %s" % _label)
+            rows.append({"id": _aid, "name": _display,
+                         "department": _slug, "workspace": _slug,
+                         "origin": "client", "kind": "head"})
+            _seen.add(_aid)
+    except Exception:  # noqa: BLE001 — declaration union must not fail a build
+        pass
     for row in result.get("kept_agents") or ():
         if row.get("kind") == "agent":
             # The three kept agents read their department's folder; the operator

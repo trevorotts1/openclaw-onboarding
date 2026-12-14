@@ -151,7 +151,7 @@
       "--run-id",
       "{RUN_ID}",
       "--logical-key",
-      "video",
+      "video-{SHOT}",
       "--attempt-id",
       "",
       "--cost",
@@ -162,7 +162,8 @@
       "COST_MINOR",
       "MODEL",
       "RUN",
-      "RUN_ID"
+      "RUN_ID",
+      "SHOT"
     ]
   },
   "agnes-keyframes": {

@@ -211,6 +211,20 @@ def main():
         check(guard(root, pin).returncode == 1, "replaced exception without a replacing line FAILS")
         write_exc([dict(good, repository="999")])
         check(guard(root, pin).returncode == 1, "exception for another repository does not excuse this one")
+        # Grouped file_sha256 entry: whole-file excuse hashed, no literal path.
+        import hashlib as _hl
+        _pin_text = run(["git", "-C", root, "show", "%s:%s" % (pin, FILE_A)]).stdout
+        _uniq = list(dict.fromkeys(" ".join(l.split()) for l in _pin_text.splitlines()
+                                   if " ".join(l.split()) and any(c.isalnum() for c in l)))
+        grouped = {"repository": "onboarding", "file_sha256": _hl.sha256(FILE_A.encode()).hexdigest(),
+                   "file_display": "<hashed test file>", "reason": "test",
+                   "status": "replaced", "line_count": len(_uniq),
+                   "line_sha256_sample": [_hl.sha256(n.encode()).hexdigest() for n in _uniq[:3]]}
+        write_exc([grouped])
+        proc = guard(root, pin)
+        check(proc.returncode == 0, "grouped file_sha256 exception excuses its file's lines")
+        write_exc([dict(grouped, line_count=grouped["line_count"] + 1)])
+        check(guard(root, pin).returncode == 1, "grouped exception with wrong line_count FAILS")
         os.unlink(exc)
         with open(os.path.join(root, FILE_A), "w", encoding="utf-8") as fh:
             fh.write(body_a)

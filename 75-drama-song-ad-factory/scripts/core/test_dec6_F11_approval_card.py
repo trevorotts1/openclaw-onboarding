@@ -155,6 +155,27 @@ def test_with_the_board_down_the_run_still_completes_in_chat(tmp_path, board):
     assert AS.clear_card(run, "song").startswith("failed")
     assert AS.card_answer(run, "song") is None      # and no gate opens on it
 
+def test_campaign_create_carries_the_runs_original_requester(tmp_path, board):
+    """Z19 B4: the campaign the run creates is bound to the conversation the
+    work was asked in -- the create body carries the run's canonical origin
+    record (channel + conversation id), so report-back returns to the
+    requester the work belongs to."""
+    from choice_card.intake_card import delivery_outbox as DO
+    run = _run(tmp_path, order_id="run-z19", studio=True)
+    origin = DO.resolve_origin(run)
+    sent = AS.send_approval_request(
+        run, "song", "Which of these three songs do you want?",
+        media=[_file(tmp_path, "s2.mp3")], runner=lambda argv: {"ok": True},
+        channel="telegram", target="900100200")
+    assert sent["card_parked"] == "ok"
+    creates = [(path, p) for m, path, p in board.calls
+               if m == "POST" and path == "/api/ad-campaigns"]
+    assert len(creates) == 1, board.calls
+    payload = creates[0][1]
+    assert payload["requester_channel"] == origin["channel"], payload
+    assert payload["requester_chat_id"] == \
+        str(origin["conversation_id"]), payload
+
 
 def _file(tmp_path, name):
     p = tmp_path / name

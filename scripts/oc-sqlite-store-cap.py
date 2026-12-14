@@ -361,27 +361,37 @@ def resolve_root(prefix, explicit=None):
 # --------------------------------------------------------------------------- budget
 
 def count_agents(root, override=None):
-    """Real agent count: the larger of the agent folders on disk and agents.list in the config."""
+    """Z21: stores that can open = distinct ids in agents.entries union
+    agents.list union agents/<id>/agent/openclaw-agent.sqlite folders.
+    Folder must hold its DB (retired folders in agents-retired/ excluded)."""
     if override is not None:
         return override, "--agents"
-    on_disk = 0
-    agents_dir = os.path.join(root, "agents")
-    try:
-        for name in os.listdir(agents_dir):
-            if os.path.isdir(os.path.join(agents_dir, name)) and not name.startswith("."):
-                on_disk += 1
-    except OSError:
-        pass
-    in_config = 0
+    ids = set()
     try:
         with open(os.path.join(root, "openclaw.json"), encoding="utf-8") as fh:
             cfg = json.load(fh)
-        lst = (cfg.get("agents") or {}).get("list")
+        ag = cfg.get("agents") or {}
+        ent = ag.get("entries")
+        if isinstance(ent, dict):
+            ids.update(str(k) for k in ent)
+        lst = ag.get("list")
         if isinstance(lst, list):
-            in_config = len(lst)
-    except Exception:  # noqa: BLE001 - json5 or unreadable: the folders still count
+            ids.update(str(r.get("id")) for r in lst if isinstance(r, dict) and r.get("id"))
+    except Exception:  # noqa: BLE001 - folders still count
         pass
-    return max(on_disk, in_config), "max(agent folders=%d, agents.list=%d)" % (on_disk, in_config)
+    with_db = 0
+    agents_dir = os.path.join(root, "agents")
+    try:
+        names = os.listdir(agents_dir)
+    except OSError:
+        names = []
+    for name in names:
+        if name.startswith("."):
+            continue
+        if os.path.isfile(os.path.join(agents_dir, name, "agent", "openclaw-agent.sqlite")):
+            with_db += 1
+            ids.add(name)
+    return len(ids), "union(entries+list, db folders=%d)=%d" % (with_db, len(ids))
 
 
 def budget(agents=None):
@@ -1065,8 +1075,9 @@ def do_apply(args):
     need = state["needed"]
     if state["status"] == "refused":
         say("WARNING: REFUSED -- %s" % state["reason"])
-        say("WARNING: this box still has OpenClaw's stock 64-store cap; many agents may fail with "
-            "'SQLite worker store capacity reached' during a model reload")
+        say("WARNING: effective cap values=%s (needed=%d); affected installs may fail with "
+            "'SQLite worker store capacity reached' during a model reload"
+            % (state.get("values"), need))
         if args.json:
             print(json.dumps(public(state), sort_keys=True))
         return 2

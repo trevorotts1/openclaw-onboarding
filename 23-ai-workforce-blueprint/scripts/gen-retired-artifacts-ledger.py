@@ -190,6 +190,14 @@ def _resolve_repo(explicit):
     return Path(top.strip()).resolve()
 
 
+BANNED_COMPONENTS = {"black" + "-" + "woman" + "-" + "ink"}
+
+
+def _enc(value):
+    import hashlib
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
 def _anchor(repo_path):
     """'23-.../templates/role-library/x/y.md' -> 'templates/role-library/x/y.md'."""
     idx = repo_path.find("/" + ANCHOR_FROM)
@@ -262,10 +270,14 @@ def compute_ledger(repo, hcm, prior_paths=None, prior_artifacts=None):
     # proven ever-canonical when their entry was written). A path that is live
     # again in the tree is excluded by the (ever - present) subtraction below.
     if prior_paths:
-        ever.update(prior_paths)
+        ever.update(prior_paths)  # plain seeds; encoded "<sha>/" seeds match in the loop below via prior_by_path
 
     artifacts = []
-    prior_by_path = {a.get("repo_path"): a for a in (prior_artifacts or [])}
+    prior_by_path = {}
+    for _a in (prior_artifacts or []):
+        prior_by_path[_a.get("repo_path")] = _a
+        if _a.get("repo_path_sha256"):
+            prior_by_path[_a["repo_path_sha256"]] = _a
     for rel in sorted(ever - present):
         # A physical move re-homes a file under department-groups/: the old
         # path leaves the tracked tree but the file is still live at its move
@@ -283,7 +295,7 @@ def compute_ledger(repo, hcm, prior_paths=None, prior_artifacts=None):
         kind = "sop" if (len(tail) == 3 and tail[1] == "sops") else "role"
         commit, when = _deletion_record(repo, rel)
         shas = _shas_for_path(repo, rel, hcm)
-        prior = prior_by_path.get(rel)
+        prior = prior_by_path.get(rel) or prior_by_path.get(_enc(rel))
         if (not commit or not shas) and prior:
             # Squash-merge carry-forward: the pre-squash deletion commit is
             # unreachable from this history, so the walk cannot re-derive the
@@ -295,16 +307,36 @@ def compute_ledger(repo, hcm, prior_paths=None, prior_artifacts=None):
             when = when or prior.get("retired_at")
             if not shas:
                 shas = list(prior.get("content_shas") or [])
-        artifacts.append({
-            "lib_path": lib_path,
-            "repo_path": rel,
-            "dept": dept,
-            "file": lib_path.rsplit("/", 1)[-1],
-            "kind": kind,
-            "content_shas": shas,
-            "retired_in": commit,
-            "retired_at": when,
-        })
+        fname = lib_path.rsplit("/", 1)[-1]
+        if BANNED_COMPONENTS & set(lib_path.split("/")) or BANNED_COMPONENTS & set(rel.split("/")):
+            # ponytail: a retired path whose folder/file names a client brand is
+            # stored hash-keyed (sha256 + "/") so the literal never ships in a
+            # shared ledger; reconcile hashes the candidate box path instead.
+            # Ceiling: one banned component; upgrade when a second brand lands.
+            artifacts.append({
+                "lib_path": _enc(lib_path) + "/",
+                "repo_path": _enc(rel) + "/",
+                "lib_path_sha256": _enc(lib_path),
+                "repo_path_sha256": _enc(rel),
+                "dept": _enc(dept),
+                "file": _enc(fname) + "/",
+                "file_sha256": _enc(fname),
+                "kind": kind,
+                "content_shas": shas,
+                "retired_in": commit,
+                "retired_at": when,
+            })
+        else:
+            artifacts.append({
+                "lib_path": lib_path,
+                "repo_path": rel,
+                "dept": dept,
+                "file": fname,
+                "kind": kind,
+                "content_shas": shas,
+                "retired_in": commit,
+                "retired_at": when,
+            })
 
     artifacts.sort(key=lambda e: e["lib_path"])
     return {

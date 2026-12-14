@@ -45,6 +45,28 @@ fi
 
 command -v python3 >/dev/null 2>&1 || { echo "verify: FATAL python3 required" >&2; exit 4; }
 
+# B17: on a fresh Mac the PEP 668 packages (pytest, PyMuPDF) land in
+# <root>/pydeps/py<X.Y>/, which is not on the interpreter path. This verify
+# spawns stage runners and tooling CLIs as bare python3 subprocesses, so
+# prepend the folder to PYTHONPATH (inherited by every child) the same way
+# the installer publishes it. A caller-supplied PYTHONPATH keeps its entries.
+_oc_pydeps_root="${OPENCLAW_ROOT:-}"
+[ -n "$_oc_pydeps_root" ] || { [ -d /data/.openclaw ] && _oc_pydeps_root=/data/.openclaw; }
+[ -n "$_oc_pydeps_root" ] || _oc_pydeps_root="$HOME/.openclaw"
+_oc_pydeps_tag="$(python3 -c 'import sys; print("py%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+_pydeps_dir=""
+[ -n "$_oc_pydeps_tag" ] && _pydeps_dir="$_oc_pydeps_root/pydeps/$_oc_pydeps_tag"
+if [ -n "${OC_PYDEPS_DIR:-}" ] && [ -d "${OC_PYDEPS_DIR}" ]; then
+  _pydeps_dir="$OC_PYDEPS_DIR"
+fi
+if [ -n "$_pydeps_dir" ] && [ -d "$_pydeps_dir" ]; then
+  case ":${PYTHONPATH:-}:" in
+    *":$_pydeps_dir:"*) ;;
+    *) export PYTHONPATH="$_pydeps_dir${PYTHONPATH:+:$PYTHONPATH}" ;;
+  esac
+fi
+unset _oc_pydeps_root _oc_pydeps_tag _pydeps_dir
+
 SELF_DIR="$SELF_DIR" python3 - <<'PY'
 import hashlib, io, json, os, re, shutil, subprocess, sys, tempfile
 
@@ -248,6 +270,12 @@ if not cli_missing:
                 _err = (_r.stderr or b"").decode("utf-8", "replace").strip()
             except Exception as _e:
                 _rc, _err = -1, "%s: %s" % (type(_e).__name__, _e)
+            # B4 (2026-12-13): several tooling CLIs import their bundled pytest
+            # suites at --self-test time. pytest is a dev dependency, not a box
+            # runtime dep, so its absence is a named SKIP, never a DRIFT fail.
+            if _rc != 0 and "No module named 'pytest'" in _err:
+                print("SKIP (pytest absent, dev-only): %s --self-test" % f)
+                continue
             if _rc != 0:
                 _lines = [l for l in _err.splitlines() if l.strip()]
                 _tail = _lines[-1] if _lines else "(no stderr captured)"
