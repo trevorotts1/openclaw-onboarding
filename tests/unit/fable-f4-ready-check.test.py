@@ -78,6 +78,9 @@ class ReadyCheck(unittest.TestCase):
         stub.write_text("#!/bin/sh\necho '{\"channels\":{\"telegram\":{\"configured\":true,\"connected\":true}}}'\n")
         stub.chmod(0o755)
         self.env = dict(os.environ); self.env["PATH"] = "%s:/usr/bin:/bin" % self.bin
+        # Item 5: cc_paths candidates read $HOME (~/projects/...); hermetic
+        # HOME keeps operator-Mac DBs out of fixture runs (resolver leak).
+        self.env["HOME"] = str(self.tmp)
         # Z07/B2: services and downtime are mandatory evidence now. Serve a real
         # 200 so the gateway and Command Center halves have proof, and feed a
         # 0-second downtime. A test that wants the missing-evidence branch
@@ -692,6 +695,45 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         res = json.loads(out_json.read_text())
         self.assertEqual(res.get("optional_absent"), {"cc_health": "retired pre-migration 2026-11-20"})
+
+    def test_master_files_layout_loss_fails_and_intact_reads_ready(self):
+        # Item 4 (Fable proof): departments live ONLY under the master-files
+        # company tree (converter layout). trees_of must resolve it via
+        # companyRoot, intact reads READY (no false FAIL), and deleting
+        # every SOP+memory+the custom dept must FAIL naming the loss.
+        import shutil as _sh
+        company = self.tmp / "company-root"
+        depts = company / "departments"; depts.mkdir(parents=True)
+        shutil.rmtree(self.root / "workspace/departments")
+        for d in TEN + ["general"]:
+            f = depts / d; f.mkdir(); (f / "how-to.md").write_text("sop %s\n" % d)
+            (f / "AGENTS.md").write_text("shared\n")
+            mem = f / "memory"; mem.mkdir(); (mem / "MEMORY.md").write_text("real memory %s\n" % d)
+        cust = depts / "daily-briefing-dept"; cust.mkdir()
+        (cust / "how-to.md").write_text("custom sop\n")
+        (cust / "memory").mkdir(); (cust / "memory/MEMORY.md").write_text("custom mem\n")
+        stp = self.root / "workspace/.workforce-build-state.json"
+        st = json.loads(stp.read_text())
+        st["companyRoot"] = str(company)
+        stp.write_text(json.dumps(st))
+        before = self.snap("mf-before.json")
+        self.assertIn(str(depts), json.loads(before.read_text()).get("trees") or [], "master-files tree resolved")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
+        for f in list(depts.rglob("how-to.md")) + list(depts.rglob("MEMORY.md")):
+            f.unlink()
+        _sh.rmtree(depts / "daily-briefing-dept")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("NOT READY", out)
+        self.assertIn("FAIL 1 data-safe", out)
+
+    def test_no_departments_tree_resolved_fails_not_warns(self):
+        # Item 4: no tree anywhere is a FAIL (was WARN-only, READY on loss).
+        shutil.rmtree(self.root / "workspace/departments")
+        before = self.snap("notree-before.json")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("NOT READY", out)
+        self.assertIn("no departments tree resolved", out)
 
     def test_d12_core05_tail_truncation_fails(self):
         p = self.root / "workspace/departments/finance-legal/memory/MEMORY.md"
