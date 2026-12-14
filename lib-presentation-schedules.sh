@@ -1312,18 +1312,34 @@ _fix61_resolve_scripts_src() {
         . "$_lib"
         local _rc=0 _err
         _err="$(_pres_tmp).err" 2>/dev/null || _err="${TMPDIR:-/tmp}/pres-sched.$$.err"
-        _c="$(presentation_resolve_scripts_dir 2>"$_err")" || _rc=$?
-        if [ "$_rc" -eq 2 ] || [ "$_rc" -eq 4 ]; then
-            warn "FIX 61: presentation scripts resolver refused (rc=$_rc): ${PRESENTATION_SCRIPTS_REASON:-$(cat "$_err" 2>/dev/null)} — refusing legacy fallback." >&2
+        # The schedule lib never has a caller-stated dir: install.sh:4929 sets
+        # SCRIPTS_DIR="$OC_CONFIG/scripts" (Gemini helpers, engine-less) and it
+        # stays live. Passing it would make the resolver return rc3 before
+        # tiers/conflict detection run. Empty it for this call only.
+        _c="$(SCRIPTS_DIR="" presentation_resolve_scripts_dir 2>"$_err")" || _rc=$?
+        # The resolver runs in $( ): only stderr survives, so the rc1 split
+        # below keys on the err-file tag, not PRESENTATION_SCRIPTS_REASON.
+        local _tag=""
+        _tag="$(head -1 "$_err" 2>/dev/null)"
+        if [ -n "$_c" ] && [ "$_rc" -eq 0 ] && [ -f "$_c/presentation-intake-poll.sh" ]; then
             rm -f "$_err"
-            return 1
-        fi
-        rm -f "$_err"
-        if [ -n "$_c" ] && [ -f "$_c/presentation-intake-poll.sh" ]; then
             printf '%s\n' "$_c"
             return 0
         fi
-        # rc 0/1/3 with no usable poller: fall through to the legacy probe below.
+        # rc1 covers two shapes: MISSING (nothing anywhere) and PARTIAL
+        # (partial-engine hard stop). Only MISSING may use the legacy probe,
+        # and only when that probe yields a VALIDATED dir (poller below).
+        # Partial (rc1), invalid-stated (rc3), conflict (rc2) and out-of-root
+        # (rc4) are hard stops: refuse here, never substitute another copy.
+        case "$_tag" in
+            PRESENTATION_SCRIPTS_MISSING:*) : ;;
+            *)
+                warn "FIX 61: presentation scripts resolver refused (rc=$_rc): $(cat "$_err" 2>/dev/null) — refusing legacy fallback." >&2
+                rm -f "$_err"
+                return 1
+                ;;
+        esac
+        rm -f "$_err"
     fi
     _c="$_SCRIPT_DIR/23-ai-workforce-blueprint/templates/role-library/presentations/scripts"
     if [ -f "$_c/presentation-intake-poll.sh" ]; then

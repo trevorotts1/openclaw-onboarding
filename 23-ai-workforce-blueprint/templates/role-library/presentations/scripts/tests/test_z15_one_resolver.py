@@ -366,6 +366,68 @@ def test_intake_driver_uses_one_helper_search():
     assert "def _bound_roots(" in src
 
 
+def _schedule_lib_call(tmp_path: Path, root: Path, *, scripts_dir: str | None = None,
+                       workspace_stub: str = 'echo "should-not-be-called"; return 1') -> subprocess.CompletedProcess:
+    """Source the schedule lib in a clean shell and call the resolver adapter."""
+    repo_root = _SCRIPTS_DIR.parents[4]
+    sched = repo_root / "lib-presentation-schedules.sh"
+    assert sched.is_file(), f"schedule lib not found at {sched}"
+    script = (
+        f'_SCRIPT_DIR="{repo_root}"\n'
+        'warn() { echo "WARN: $*" >&2; }\n'
+        f'_fix61_selected_workspace() {{ {workspace_stub}; }}\n'
+        f'. "{sched}"\n'
+        '_fix61_resolve_scripts_src; echo "RC=$?"\n'
+    )
+    env = {"HOME": str(tmp_path), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+           "OPENCLAW_ROOT": str(root), "TMPDIR": str(tmp_path)}
+    if scripts_dir is not None:
+        # install.sh:4929 shape: a shell variable (not exported env) named
+        # SCRIPTS_DIR holding the engine-less Gemini helpers dir. A bare
+        # assignment in the script reproduces that visibility exactly.
+        script = f'SCRIPTS_DIR="{scripts_dir}"\n' + script
+    return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_schedule_lib_refuses_legacy_fallback_on_resolver_partial(tmp_path):
+    """D-Z15-3: one registered workspace partial -> resolver rc1 PARTIAL.
+    The lib must refuse (RC=1), never fall through to the legacy checkout."""
+    root = tmp_path / "root"
+    ws = tmp_path / "ws-partial"
+    partial = ws / "departments" / "Presentations" / "scripts"
+    partial.mkdir(parents=True)
+    (partial / "build_deck.py").write_text("# stub\n")
+    (partial / "presentation-notify.py").write_text("# stub\n")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "openclaw.json").write_text(
+        '{"agents": {"entries": {"dept-presentations": {"workspace": "%s"}}}}' % ws
+    )
+    result = _schedule_lib_call(tmp_path, root)
+    assert "RC=1" in result.stdout, result.stdout + result.stderr
+    assert "partial engine" in result.stderr, result.stdout + result.stderr
+    assert "should-not-be-called" not in result.stdout + result.stderr
+
+
+def test_schedule_lib_ignores_installer_scripts_dir_on_conflict(tmp_path):
+    """D-Z15-4: installer env (SCRIPTS_DIR=engine-less dir, set at
+    install.sh:4929 and still live at the :5848 resolution) must not make
+    the resolver return rc3 and skip conflict detection. Expect rc2 refusal."""
+    root = tmp_path / "root"
+    a = _make_engine(tmp_path / "ws-a" / "departments" / "Presentations" / "scripts").parents[2]
+    b = _make_engine(tmp_path / "ws-b" / "departments" / "Presentations" / "scripts").parents[2]
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "openclaw.json").write_text(
+        '{"agents": {"entries": {"dept-presentations": {"workspace": "%s"}},'
+        ' "list": [{"id": "main", "workspace": "%s"}]}}' % (a, b)
+    )
+    gemini_dir = tmp_path / "oc-scripts"
+    gemini_dir.mkdir(parents=True)
+    (gemini_dir / "gemini-indexer.py").write_text("# stub\n")
+    result = _schedule_lib_call(tmp_path, root, scripts_dir=str(gemini_dir))
+    assert "RC=1" in result.stdout, result.stdout + result.stderr
+    assert "conflicting authoritative roots" in result.stderr, result.stdout + result.stderr
+
+
 def test_schedule_lib_refuses_legacy_fallback_on_resolver_conflict(tmp_path):
     """D-Z15-1 closure: two registered engines -> resolver rc2. The schedule
     lib must return 1 and warn with the reason, never silently pick the
