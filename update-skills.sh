@@ -5713,25 +5713,40 @@ def dists():
     cands = []
     env = os.environ.get("OC_SQLITECAP_PREFIX") or os.environ.get("OPENCLAW_NPM_PREFIX")
     # Explicit env prefix wins outright (test + operator override); running
-    # gateway next; known prefixes last. Order == C5 resolve_prefix.
+    # gateway next (C5's three regexes: dist/index.js, launcher, npm prefix);
+    # known git-installs before known npm prefixes -- a stale ~/.npm-global
+    # must never shadow the live git-install gateway (Z21-D1).
     prefixes = []
     if env: prefixes.append(env)
     home = os.path.expanduser("~")
-    # C5/C2 order: explicit env first, then the RUNNING gateway's prefix
-    # (ps line-match like C5 resolve_prefix), then known prefixes. The
-    # running prefix must NOT be shadowed by a stale ~/.npm-global install.
+    gateway_dists = []
     try:
         import subprocess
         _ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=10).stdout or ""
+        _git_hits, _npm_hits = [], []
         for _line in _ps.splitlines():
-            if "gateway" in _line and "openclaw" in _line:
-                _m = re.search(r"(/\S*?)/lib/node_modules/openclaw/", _line)
-                if _m and _m.group(1) not in prefixes: prefixes.append(_m.group(1))
+            if "gateway" not in _line or "openclaw" not in _line:
+                continue
+            _m = re.search(r"(/\S*?)/dist/index\.js\b", _line)
+            if _m and os.path.isfile(os.path.join(_m.group(1), "package.json")):
+                _git_hits.append(os.path.join(_m.group(1), "dist")); continue
+            _m = re.search(r"(/\S*?)/openclaw-launcher\.mjs\b", _line)
+            if _m:
+                _pkg = os.path.join(_m.group(1), "openclaw")
+                if os.path.isfile(os.path.join(_pkg, "package.json")):
+                    _git_hits.append(os.path.join(_pkg, "dist")); continue
+            _m = re.search(r"(/\S*?)/lib/node_modules/openclaw/", _line)
+            if _m:
+                _npm_hits.append(os.path.join(_m.group(1), "lib", "node_modules", "openclaw", "dist"))
+        for _d in _git_hits or _npm_hits:
+            if os.path.isdir(_d) and _d not in gateway_dists: gateway_dists.append(_d)
     except Exception:
         pass
-    prefixes += [os.path.join(home, ".npm-global"), "/home/node/.openclaw/npm-global",
-                 "/data/.npm-global", os.path.join(home, ".openclaw", "git-install"),
-                 "/data/.openclaw/git-install"]
+    if not env: cands += gateway_dists
+    prefixes += [os.path.join(home, ".openclaw", "git-install"),
+                 "/home/node/.openclaw/git-install", "/data/.openclaw/git-install",
+                 os.path.join(home, ".npm-global"), "/home/node/.openclaw/npm-global",
+                 "/data/.npm-global"]
     for p in prefixes:
         for d in (os.path.join(p, "lib", "node_modules", "openclaw", "dist"),
                   os.path.join(p, "openclaw", "dist"), os.path.join(p, "dist")):
@@ -5741,10 +5756,12 @@ def dists():
         # git-install layout: <root>/git-install/openclaw/dist
         for d in glob.glob(os.path.join(p, "openclaw", "dist")):
             if d not in cands: cands.append(d)
-    # explicit root git-install
+    # explicit root git-install: after env/gateway (live ps wins), before
+    # known prefixes -- never shadow a running gateway dist.
     for base in (os.path.join(root, "git-install", "openclaw", "dist"),
                  os.path.join(root, "git-install", "dist")):
-        if os.path.isdir(base) and base not in cands: cands.insert(0, base)
+        if os.path.isdir(base) and base not in cands:
+            cands.insert(len(gateway_dists) if not env else (1 if prefixes[:1] and env else 0), base)
     return cands
 found = dists()
 if not found:

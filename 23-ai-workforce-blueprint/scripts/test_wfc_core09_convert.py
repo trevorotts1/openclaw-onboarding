@@ -300,6 +300,10 @@ def build_tree(root, stub_dir):
     stub = Path(stub_dir) / "openclaw"
     stub.write_text(STUB % {"python": sys.executable}, encoding="utf-8")
     stub.chmod(0o755)
+    # Delivered boxes carry scripts/oc-sqlite-store-cap.py; stub proves cover.
+    cap = root / "scripts" / "oc-sqlite-store-cap.py"
+    cap.parent.mkdir(parents=True, exist_ok=True)
+    cap.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
     return root
 
 

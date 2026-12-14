@@ -3565,6 +3565,11 @@ def _cap_check(box, agents):
     version); the cap itself is applied by that tool's own step, so the note is
     recorded and the conversion proceeds.
     """
+    # Boundary (Z21-D2): unaffected boxes (peak need 2n+32 <= stock 64, i.e.
+    # n <= 16) need no cap proof at all -- never refuse them for a missing
+    # helper. Fail closed only when affected and the helper cannot prove it.
+    if 2 * agents + 32 <= 64:
+        return True, "not affected (peak %d <= 64)" % (2 * agents + 32)
     # Only the copy delivered TO the box is run: the checkout's own copy probes
     # the live build (npm prefix, gateway process) and must never be invoked
     # against a test box or from a test. A box without the tool records that
