@@ -3,16 +3,16 @@
   "skill": "52-avatar-alchemist",
   "run_id": "golden-lumen-rise-live",
   "manifest_version": "1.0.0",
-  "manifest_sha256": "54eaeeaa28cc4580018dee4f000996b3bcae75fb363592a4e1bec4be99bcd369",
+  "manifest_sha256": "2406c82e7b02429b8e69caf868eafce3d0df036eaabb5b23f5725788171e6b9b",
   "stages_attested": 40,
   "content_gate": "PASS",
   "qc_score": 10.0,
   "qc_floor": 8.5,
   "qc_semantic_score": 8.7,
   "qc_semantic_floor": 8.5,
-  "qc_semantic_signature": "8ce1475a14d1bc3f7d4952ef72b8a76ed432025011e41f39732d20f55e25db4a",
-  "qc_cert_signature": "c2935bef17223631c60c5739611a8a94a7110373d7422301f70466c754b2992f",
-  "provenance_chain_sha256": "aa4641fd7dffd48f882f53476048dee904c9a60a2105bc6d617ef76d7c3cada3",
+  "qc_semantic_signature": "371c1200fff36b138050b3514970005b5b3a987e7162773639382e9c2155cc36",
+  "qc_cert_signature": "f88d4690439d4b0840630abd444b4748b70c7b3a7ada97089fa3ee4a4e481858",
+  "provenance_chain_sha256": "661a4e4f8da5b5333d1e0c8cc45a83ce4c0165522b262d281fbdecba33c0ec4c",
   "chain": [
     {
       "stage": "01-avatar-questions-1-30",
@@ -156,7 +156,7 @@
     },
     {
       "stage": "36-image-prompts-39",
-      "sha256": "0b4170893ad5e122c2d0a72b7fe33e1a486769f6f1749751462646916a28c9d5"
+      "sha256": "97d9f274bcda6f3a552dab031a30f1f96203c1558be79086964ad660fa1eb751"
     },
     {
       "stage": "37-fb-headline-copy",
@@ -172,12 +172,12 @@
     },
     {
       "stage": "40-landing-image-prompts",
-      "sha256": "6bfa0c1f8d6645719ee145376af8b9d480cd9b0cd661276efe3f8b6de19c4619"
+      "sha256": "91150c72b87135eda13ab6182a60b1919feedd7d146f62440247760ebb799245"
     }
   ],
-  "front_door_nonce_sha256": "c9f22dac4119a3dbca6a43056dfb94b8f2a210b7653f7c87f432f82017be6f87",
-  "delivery_manifest_sha256": "be1049c79813b5c63f42813df4c45ae130c875102421d7a4bc674af234250c37",
+  "front_door_nonce_sha256": "3933d89359d438f919a4ed6390b8844777f446fff6d0a04c184e266c891f1eb1",
+  "delivery_manifest_sha256": "0bc7c2ed0c8a7209cc13cd5ec2bb143095853585a56e8e462018e93ef85b9c0e",
   "delivery_file_count": 36,
-  "issued_utc": "2026-07-06T02:31:10Z",
-  "signature": "41942d3ec6d21f6ed0487de2bec3a0dc5d6c7f8f353a598190ca5df4f220c908"
+  "issued_utc": "2026-12-13T20:40:05Z",
+  "signature": "36f0dc83d31858c58098edbfc0bfb04f5d7c6fb57745c6b64a8f389dc1615a09"
 }
