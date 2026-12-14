@@ -9143,7 +9143,9 @@ def core_roster_entries(build_state=None):
                             if _core_roster_module is not None else str(_raw or "").strip().lower()
                         if _slug:
                             _declared.setdefault(_slug, str(_raw).strip())
-        _seen = {r["id"] for r in rows}
+        _seen = {r["id"] for r in rows} \
+            | {r["id"] for r in (result.get("kept_agents") or ())} \
+            | set(getattr(_core_roster_module, "KEPT_THREE", ()) or ())
         _names = _state.get("company", {}).get("agentNames") \
             if isinstance(_state.get("company"), dict) else None
         _names = _names if isinstance(_names, dict) else {}
@@ -9152,8 +9154,8 @@ def core_roster_entries(build_state=None):
             _aid = "dept-%s" % _slug
             if _aid in _seen or _slug in _removed:
                 continue
-            if _slug.lower() in ("main", "general-task") \
-                    or _aid.lower() in ("main", "dept-general-task") \
+            if _slug.lower() in ("main", "general", "general-task") \
+                    or _aid.lower() in ("main", "dept-general", "dept-general-task") \
                     or (_core_roster_module is not None
                         and _core_roster_module.is_operator_desk(_aid)):
                 continue

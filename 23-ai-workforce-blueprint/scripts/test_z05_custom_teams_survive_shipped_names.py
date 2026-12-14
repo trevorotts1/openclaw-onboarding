@@ -223,6 +223,26 @@ class TestZ053SecondPassAndNames(unittest.TestCase):
         self.assertNotIn("dept-marketing", heads)
         self.assertEqual(len(heads), 11)
 
+    def test_fresh_build_general_and_kept_three_yield_no_extra_heads(self):
+        # Z05-D5: "General" must not yield bogus dept-general, and declaring
+        # a kept three id must not duplicate/override the kept row.
+        bw = self._load_build_workforce()
+        for name in ("General", "Master Orchestrator", "Presentations", "Podcast"):
+            state = {"company": {"agentNames": {}},
+                     "canonicalReconciliation": {
+                         "decisions": {},
+                         "customDepartments": [{"name": name}]},
+                     "departments": []}
+            rows = bw.core_roster_entries(build_state=state)
+            heads = [r["id"] for r in rows if r["kind"] == "head"]
+            ids = [r["id"] for r in rows]
+            self.assertNotIn("dept-general", heads, name)
+            self.assertEqual(len(heads), 11, name)
+            self.assertEqual(ids.count("dept-master-orchestrator"), 1, name)
+            mo = [r for r in rows if r["id"] == "dept-master-orchestrator"]
+            self.assertEqual(mo[0]["kind"], "kept", name)
+            self.assertEqual(mo[0]["name"], "CEO / Master Orchestrator", name)
+
     def test_second_pass_over_the_persisted_plan_is_stable(self):
         state = _state(canonicalReconciliation={
             "decisions": {}, "customDepartments": [{"name": "Video"}]})
