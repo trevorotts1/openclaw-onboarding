@@ -30,7 +30,7 @@
 # from the first un-completed step on any failure or retry.
 #
 # Usage:
-#   bash run-full-install.sh [--update-only] [--app-dir <path>] <client-slug> <company-name> <contact-email>
+#   bash run-full-install.sh [--update-only] [--send-interview-link] [--app-dir <path>] <client-slug> <company-name> <contact-email>
 #
 #   --app-dir <path>  Pin the Command Center checkout this run operates on.
 #                  Overrides $CC_APP_DIR, which in turn overrides the default
@@ -59,11 +59,12 @@
 
 set -u
 
-# ---- flag parsing (--update-only, --app-dir) ----
+# ---- flag parsing (--update-only, --app-dir, --send-interview-link) ----
 # Must happen BEFORE positional args so $@ is clean for the slug/name/email
 # assignments below.  Flags may appear in any position.
 UPDATE_ONLY=false
 RESUME_REQUESTED=false
+SEND_INTERVIEW_LINK=false
 APP_DIR_FLAG=""
 APP_DIR_FLAG_SET=false
 _POSITIONAL=()
@@ -75,6 +76,7 @@ for _arg in "$@"; do
   case "$_arg" in
     --update-only) UPDATE_ONLY=true ;;
     --resume) UPDATE_ONLY=true; RESUME_REQUESTED=true ;;
+    --send-interview-link) SEND_INTERVIEW_LINK=true ;;
     --app-dir) _expect_app_dir=true ;;
     --app-dir=*) APP_DIR_FLAG="${_arg#--app-dir=}"; APP_DIR_FLAG_SET=true ;;
     *) _POSITIONAL+=("$_arg") ;;
@@ -2277,8 +2279,15 @@ PYDB
 }
 
 cc_launch_stage() {
-  python3 "$SKILL_DIR/scripts/interview-launch.py" "$1" --state "$STATE_FILE" \
-    --app "$DASHBOARD_DIR" --root "$OC_ROOT" >>"$LOG_FILE" 2>&1
+  # B18: the invite stage only DELIVERS a client message under the explicit
+  # --send-interview-link flag; every other run mints/verifies without sending.
+  if [[ "$1" == "invite" && "$SEND_INTERVIEW_LINK" == "true" ]]; then
+    python3 "$SKILL_DIR/scripts/interview-launch.py" invite --state "$STATE_FILE" \
+      --app "$DASHBOARD_DIR" --root "$OC_ROOT" --send-interview-link >>"$LOG_FILE" 2>&1
+  else
+    python3 "$SKILL_DIR/scripts/interview-launch.py" "$1" --state "$STATE_FILE" \
+      --app "$DASHBOARD_DIR" --root "$OC_ROOT" >>"$LOG_FILE" 2>&1
+  fi
 }
 
 # ----------------------------------------------------------------------
@@ -3158,10 +3167,20 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       log "WARN" "Interview launch pending: authenticated public identity/runtime readiness not verified; no invitation may be claimed"
       exit 8
     fi
-    if ! cc_launch_stage invite; then
-      state_set '.commandCenterStatus = "launch-pending"'
-      log "WARN" "Interview invitation pending: no acknowledged delivery; see the scoped invitation receipt and install log"
-      exit 8
+    if [[ "$SEND_INTERVIEW_LINK" == "true" ]]; then
+      if ! cc_launch_stage invite; then
+        state_set '.commandCenterStatus = "launch-pending"'
+        log "WARN" "Interview invitation pending: no acknowledged delivery; see the scoped invitation receipt and install log"
+        exit 8
+      fi
+      _invite_delivery_note="invitation delivered to the owner (interviewLaunch.invitation-accepted; see company-discovery/.interview-link-sends.log.receipt.json)"
+    else
+      if ! cc_launch_stage invite; then
+        state_set '.commandCenterStatus = "launch-pending"'
+        log "WARN" "Interview invitation pending: mint-only proof failed and nothing was sent; see the install log"
+        exit 8
+      fi
+      _invite_delivery_note="invitation minted and ticket discarded (nothing sent -- no --send-interview-link flag)"
     fi
     # Startability gate (item 04): a successful invitation stage used to be the
     # end of the proof, and the guide could sign off with the Command Center
@@ -3176,7 +3195,7 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       log "WARN" "Interview startability pending: online process, local health, authenticated public readiness or a real invitation proof failed; see $LOG_FILE"
       exit 8
     fi
-    log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity, invitation minted and ticket discarded (nothing sent)"
+    log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity, ${_invite_delivery_note}"
     fi  # DONE-D: end of the invitation-only block skipped when the dashboard login is pending
     log "INFO" "interview-gate: interviewComplete=${INTERVIEW_COMPLETE:-<unset>} — REPORTING 'interview not completed yet' and exiting clean. NOT seeding/scaffolding the real workforce."
     state_set '.commandCenterStatus = "interview-pending" | .commandCenterGateReason = "AI Workforce interview not completed (interviewComplete != true) — real-workforce materialization is gated until the owner finishes their interview. The CC stays in locked interview-mode (P0-5 middleware 302s to /interview) by design until buildCompletedAt at closeout."'
