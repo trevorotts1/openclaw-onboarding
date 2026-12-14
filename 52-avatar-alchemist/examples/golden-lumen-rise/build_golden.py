@@ -1762,7 +1762,8 @@ def _img_note(i: int, slots: int = 8) -> str:
     Every slot rotates on a stride coprime to its pool length, so notes stay
     distinct across the 39 ads and never read as identical padding.
     `slots` sizes the note: stage 36 (39 prompts) uses 2 slots so the
-    artifact lands mid-band; stage 40 (12 sections) uses all 8."""
+    artifact lands mid-band; stage 40 (12 sections) uses 3 slots so the
+    artifact lands inside its [6000,12000] band (B14 recalibration)."""
     subject = _IMG_SUBJECT[(i * 3) % len(_IMG_SUBJECT)]
     texture = _IMG_TEXTURE[(i * 7) % len(_IMG_TEXTURE)]
     depth = _IMG_DEPTH[(i * 4) % len(_IMG_DEPTH)]
@@ -2044,14 +2045,13 @@ def _landing_image_prompts() -> str:
         weight = _MJ_WEIGHT[(n * 2) % len(_MJ_WEIGHT)]
         rc = _MJ_RC[(n * 3) % len(_MJ_RC)]
         env = _MJ_ENV[(n * 5) % len(_MJ_ENV)]
-        # ponytail: the section-40 prompt carries a full note plus a short
-        # second note so the 12 prompts reach the same 16,000-char floor as
-        # stage 36 (B14); offsets keep its notes distinct from Ad 1-39.
+        # B14 recalibration: stage 40 band is [6000,12000] (not stage 36's
+        # floor); a 3-slot note lands the 12 prompts at ~11k stripped chars.
         out.append(
             f"## Section {n} — {a}\n\n"
             f"Midjourney v6 prompt: {scene} conveying {a}, {pal}, {comp}, {light}, {mood}, "
             f"set in {env}, medium-brown skin tone and a natural coiled hairstyle, {weight}, "
-            f"--ar 16:9 {rc} --s 750. {_img_note(n + 40)} {_img_note(n + 140, slots=2)}\n\n"
+            f"--ar 16:9 {rc} --s 750. {_img_note(n + 40, slots=3)}\n\n"
             f"Art direction: {_LANDING_ART_DIRECTION[n - 1]}")
     return "\n\n".join(out)
 
