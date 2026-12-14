@@ -130,7 +130,7 @@ def main() -> int:
     olds = [(l, m) for l, m in olds if m is not None]
     check(len(olds) == len(REFS), "not every reference selector could be loaded")
     keys = team_keys([new] + [m for _, m in olds])
-    categories = ["general"] + sorted(getattr(new, "_CATEGORY_DOMAINS", {}))
+    categories = sorted(set(getattr(new, "_CATEGORY_DOMAINS", {})) | {"general"})
     rows = []
     smaller = 0
     # ROW D3 (Trevor 2026-12-09, order D3): a DEPARTMENT HEAD picks from its

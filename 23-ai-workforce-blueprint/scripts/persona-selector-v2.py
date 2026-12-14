@@ -2854,7 +2854,6 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
             personas_meta_sp = _cd_sp.get("personas", {}) or {}
         except Exception:
             personas_meta_sp = {}
-    _craft_hits: dict = {}
     if personas_meta_sp:
         for s in scored:
             pinfo = personas_meta_sp.get(s["persona_id"], {})
@@ -2867,7 +2866,6 @@ def select_persona(task: str, department: str, mode: str, weights: dict,
                     if _off:
                         sbonus = round(sbonus * CRAFT_OFFDOMAIN_SPECIALTY_FACTOR, 4)
                         s["specialty_craft_offdomain"] = True
-                        _craft_hits[s["persona_id"]] = sorted(hits)
                     if sbonus > 0.0:
                         s["specialty_tag_bonus"] = round(sbonus, 4)
                         s["specialty_tags_matched"] = sorted(hits)

@@ -101,12 +101,13 @@ for cid in ("C07", "C16", "C60"):
         bad(f"{cid} ({team}) -> {res['persona_id']} domains={sorted(domains)} "
             f"not in {sorted(acceptable)}")
 
-# ── D1 causal: reverting BOTH fixes reproduces the pre-fix miss ─────────────
-# Not a constant check: the SAME task, run in-process, with only the two
-# constants Z27 introduced reverted to their pre-fix values (specialty factor 1.0
-# and a flat team favor). That combination IS the base revision's ranking and it
-# returned the C07 miss. Restoring the shipped values returns a copywriter.
-print("\n-- D1 causal: the two ranking factors, not a score constant, change the pick --")
+# ── D1 causal: reverting the specialty factor reproduces the pre-fix miss ───
+# Not a constant check: the SAME task, run in-process, with only the specialty
+# factor reverted to its pre-fix value (1.0). That reproduces the base
+# revision's ranking for this C07 case and returns the miss. Restoring the
+# shipped factor returns a copywriter. The graded team-favor (D2) arm is
+# proven by the arithmetic block below, not by this guard.
+print("\n-- D1 causal: the specialty factor, not a score constant, changes the pick --")
 task = "Write an SEO blog post about small business cash flow"
 team = "copywriting"
 acceptable = {"copywriting", "marketing"}
@@ -114,10 +115,8 @@ weights = sel.get_weights_for_task(task, "leadership")
 shipped = sel.CRAFT_OFFDOMAIN_SPECIALTY_FACTOR
 pre = sel.select_persona(task, team, "leadership", weights, PATHS, DB, variety=False)
 sel.CRAFT_OFFDOMAIN_SPECIALTY_FACTOR = 1.0
-sel.HOME_DEPT_FAVOR_BONUS = 0.03
 was = sel.select_persona(task, team, "leadership", weights, PATHS, DB, variety=False)
 sel.CRAFT_OFFDOMAIN_SPECIALTY_FACTOR = shipped
-sel.HOME_DEPT_FAVOR_BONUS = 0.03
 was_dom = set((META.get(was["persona_id"]) or {}).get("domain") or [])
 pre_dom = set((META.get(pre["persona_id"]) or {}).get("domain") or [])
 if was_dom & acceptable:
@@ -125,7 +124,7 @@ if was_dom & acceptable:
         "acceptable persona; the D1 causal guard needs a new task")
 elif pre_dom & acceptable:
     ok(f"shipped -> {pre['persona_id']} (acceptable); pre-fix ranking -> "
-       f"{was['persona_id']} {sorted(was_dom)} (the C07 miss) — the fixes are causal")
+       f"{was['persona_id']} {sorted(was_dom)} (the C07 miss) — the specialty factor is causal")
 else:
     bad(f"shipped pick is not acceptable: {pre['persona_id']} {sorted(pre_dom)}")
 if "fallback_state" in pre and pre["fallback_state"].get("meaning_ranking") is False:
