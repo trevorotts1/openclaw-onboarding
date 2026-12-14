@@ -462,6 +462,90 @@ def test_hash_excludes_skill75_x11_kept_collisions_only():
     tampered = {"75-drama-song-ad-factory": {"ship.txt": "tampered"}}
     assert digest(base)["75-drama-song-ad-factory"] != digest(tampered)["75-drama-song-ad-factory"]
 
+def test_a25_a3_pass_with_preserved_own_name_addition():
+    """Z18-D1 residual closure: the REAL hash script and the REAL extracted
+    A2.5/A3 blocks against a live tree = release + a preserved client
+    addition and a manifest-targeted file restored at their own names.
+    With OC_X11_PRESERVE_EXCLUDE naming exactly those rels both gates must
+    PASS (rc 0); without the exclusion the same tree must still FAIL (the
+    instrument discriminates), and a tampered shipped file must still fail
+    even with the exclusion."""
+    hashsh = os.path.join(REPO, "scripts", "skill-content-hash.sh")
+
+    def build(extra):
+        skills = tempfile.mkdtemp(prefix="x11-closure-")
+        s75 = os.path.join(skills, NAME)
+        os.makedirs(s75)
+        open(os.path.join(s75, "ship.txt"), "w").write("shipped")
+        for rel, body in extra.items():
+            full = os.path.join(s75, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            open(full, "w").write(body)
+        return skills
+
+    def digest(skills, exclude=None):
+        env = dict(os.environ)
+        if exclude is not None:
+            env["OC_X11_PRESERVE_EXCLUDE"] = exclude
+        else:
+            env.pop("OC_X11_PRESERVE_EXCLUDE", None)
+        proc = subprocess.run(["bash", hashsh, skills], capture_output=True, text=True, env=env)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return proc.stdout
+    src_skills = build({})
+    preserved = {"mine.txt": "client addition", "kept/manifest.txt": "manifest bytes"}
+    dest_skills = build(preserved)
+    src_manifest = digest(src_skills)
+    exc = "mine.txt\nkept/manifest.txt\n"
+    # Hash leg: preserved own-names reconcile DEST to SRC only when named.
+    assert digest(dest_skills, exc) == src_manifest
+    assert digest(dest_skills) != src_manifest
+    tampered = build(dict(preserved, **{"ship.txt": "tampered"}))
+    assert digest(tampered, exc) != src_manifest
+    # Real extracted A2.5 block against the live tree + real hash script.
+    text = open(os.path.join(REPO, "update-skills.sh"), encoding="utf-8").read()
+    a25_line = text.index("[A2.5] Early content-gate:")
+    a = text.rindex('  if [ -n "$SRC_MANIFEST" ]', 0, a25_line)
+    b = text.index("copy verified at the copy site.", a25_line)
+    b = text.index("\n", b) + 1
+    nxt = text.index("skipped held skill", b)
+    b = text.index("\n", nxt) + 1
+    b = text.index("\n  fi\n", b) + len("\n  fi\n")
+    a25 = text[a:b]
+    a3_start = text.index("  _A3_GATE_PASS=1")
+    b3 = text.index("all installed skills match source.", a3_start)
+    b3 = text.index("\n", b3) + 1
+    nxt3 = text.index("skipped held skill", b3)
+    b3 = text.index("\n", nxt3) + 1
+    for _ in range(4):
+        b3 = text.index("\n", b3) + 1
+    a3 = text[a3_start:b3]
+    assert "OC_X11_PRESERVE_EXCLUDE" in a25 and "OC_X11_PRESERVE_EXCLUDE" in a3
+
+    def run_block(block, dest, exclude, marker):
+        pre = (
+            "_CONTENT_HASH_SCRIPT=%s\nSKILLS_DIR=%s\n"
+            "ONLY_SKILLS=\n_RC_COPIED_COUNT=1\n_RC_DEST_MANIFEST=\n"
+            "_X11_CONTENT_GATE_SKIP=' '\n"
+            "_c8_convert_before_gate_exit() { :; }\n"
+            "TEMP_EXTRACT=/dev/null; TEMP_ZIP=/dev/null\n"
+        ) % (repr(hashsh), repr(dest))
+        env = dict(os.environ)
+        env["SRC_MANIFEST"] = src_manifest
+        env["_X11_PRESERVE_EXCLUDE"] = exclude
+        return subprocess.run(["bash", "-c", pre + block + "\necho %s\n" % marker],
+                              capture_output=True, text=True, env=env)
+    for block, marker, passed, failed in (
+            (a25, "A25_REACHED_END", "A2.5] Early content-gate PASSED", "A2.5 EARLY CONTENT-GATE FAILED"),
+            (a3, "A3_REACHED_END", "A3] Content-gate PASSED", "A3 CONTENT-GATE FAILED")):
+        proc = run_block(block, dest_skills, exc, marker)
+        out = proc.stdout + proc.stderr
+        assert proc.returncode == 0 and passed in out and marker in out, out
+        proc2 = run_block(block, dest_skills, "", marker)
+        out2 = proc2.stdout + proc2.stderr
+        assert proc2.returncode == 1 and failed in out2, out2
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

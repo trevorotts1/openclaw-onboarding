@@ -10623,6 +10623,11 @@ PYEOF
   # release, so comparing would abort the whole roll after the tree was
   # deliberately spared. Space-padded list, same shape as _RC_UNCHANGED_SKILLS.
   _X11_CONTENT_GATE_SKIP=" "
+  # Z18-D1 residual: own-name paths the preserve swap restored into DEST.
+  # Newline list of skill-75 rels the release does not ship; passed to
+  # skill-content-hash.sh at A2.5/A3 (DEST side) so a correctly preserved
+  # client addition is not hashed as drift against SRC.
+  _X11_PRESERVE_EXCLUDE=""
   _RC_SENTINEL_ONLY=0
   # ONB-FASTUPDATE: true only when <dest> carries exactly the shipped files the content hash
   # EXCLUDES (so the digest cannot see them), byte for byte, and no extra ones.
@@ -11325,6 +11330,22 @@ PYEOF
         || _x11_skip=1
       _x11_plan="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan \
                      "$_x11_live" "$SKILL_DIR" 2>/dev/null)" || _x11_skip=1
+      # Z18-D1 residual: rows the release does not ship are restored at
+      # their own name (client additions, manifest files, links). Record
+      # those rels so A2.5/A3 exclude exactly them on the DEST hash;
+      # edited-shipped rows ship in the release and land as .x11-kept.
+      if [ "$_x11_skip" = "0" ] && [ -n "$_x11_plan" ]; then
+        _x11_plan_tab="$(printf '\t')"
+        while IFS="$_x11_plan_tab" read -r _x11_prel _x11_psha _x11_pmode _x11_pwhy; do
+          [ -n "$_x11_prel" ] || continue
+          [ "$_x11_pmode" = "dir" ] && continue
+          { [ -e "$SKILL_DIR/$_x11_prel" ] || [ -L "$SKILL_DIR/$_x11_prel" ]; } && continue
+          _X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE}${_x11_prel}
+"
+        done <<X11PLANEOF
+$_x11_plan
+X11PLANEOF
+      fi
       if [ "$_x11_skip" = "1" ]; then
         echo "  ✗ [x11-gate] HOLD: $SKILL_NAME is an existing install and this release cannot prove which of its files must survive (no readable reviewed manifest, or an unreadable path, link escape or hash drift). Folder left exactly as it is; roll continues."
         echo "  ✗ [x11-gate] the reason, verbatim: $(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan "$_x11_live" "$SKILL_DIR" 2>&1 >/dev/null | tail -1)"
@@ -11766,7 +11787,7 @@ X11EOF
       echo "  [A2.5] no skill was copied this run -- reusing the destination manifest the content recheck just measured."
       _EARLY_DEST_MANIFEST="$_RC_DEST_MANIFEST"
     else
-      _EARLY_DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
+      _EARLY_DEST_MANIFEST=$(OC_X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}" bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
     fi
     _EARLY_FAIL=0
     _EARLY_DETAIL=""
@@ -14454,7 +14475,7 @@ sys.stdout.write(','.join(sorted(set(live) - set(x for x in exp if x))))
   if [ -n "$SRC_MANIFEST" ] && [ -f "$_CONTENT_HASH_SCRIPT" ]; then
     echo ""
     echo "  [A3] Running content-gate: verifying destination matches source..."
-    DEST_MANIFEST=$(bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
+    DEST_MANIFEST=$(OC_X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}" bash "$_CONTENT_HASH_SCRIPT" "$SKILLS_DIR" 2>/dev/null || true)
 
     # Compare per-skill digests for skills that were installed this run.
     # We skip skills that were not in scope (ARCHIVED, or not updated by --only).
