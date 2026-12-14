@@ -4,3 +4,4 @@
 # jsonschema` at module load. Nothing else the Launcher imports needs a
 # third-party package: everything else is stdlib.
 jsonschema>=4.0
+Pillow>=10
