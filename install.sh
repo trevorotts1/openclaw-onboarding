@@ -5380,7 +5380,13 @@ ensure_presentation_venv() {
         fi
         # venv pip is self-contained (no PEP 668 external-management marker) —
         # a bare install works, no --break-system-packages, ever.
+        # B17: reportlab 5.x drops Python 3.9 (needs 3.10+). A venv built on a
+        # 3.9 interpreter (for example the CommandLineTools python3) must get
+        # reportlab<5 or the import check below fails on every fresh Mac.
         local _pkgs="reportlab python-pptx pypdf pytesseract Pillow"
+        if [ "$("$VENV_PY" -c 'import sys; print(sys.version_info[:2] < (3, 10))' 2>/dev/null || true)" = "True" ]; then
+            _pkgs="reportlab<5 python-pptx pypdf pytesseract Pillow"
+        fi
         note "FIX 71: installing $_pkgs into $VENV_DIR ..."
         if "$VENV_PY" -m pip install --quiet --upgrade pip >> "$LOG_FILE" 2>&1            && "$VENV_PY" -m pip install --quiet $_pkgs >> "$LOG_FILE" 2>&1; then
             if "$VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then

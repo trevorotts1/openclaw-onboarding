@@ -32,6 +32,25 @@ if [ -n "$PY" ]; then
 else
     echo "  MISSING: python3 (required)"; missing=1; PY=python3
 fi
+# B17: the hard deps below may live only in the shared pydeps folder
+# (<root>/pydeps/py<X.Y>/, PEP 668) which is not on the interpreter path.
+# Prepend it to PYTHONPATH for the probes, exactly as verify.sh does.
+_oc_pydeps_root="${OPENCLAW_ROOT:-}"
+[ -n "$_oc_pydeps_root" ] || { [ -d /data/.openclaw ] && _oc_pydeps_root=/data/.openclaw; }
+[ -n "$_oc_pydeps_root" ] || _oc_pydeps_root="$HOME/.openclaw"
+_oc_pydeps_tag="$("$PY" -c 'import sys; print("py%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+_pydeps_dir=""
+[ -n "$_oc_pydeps_tag" ] && _pydeps_dir="$_oc_pydeps_root/pydeps/$_oc_pydeps_tag"
+if [ -n "${OC_PYDEPS_DIR:-}" ] && [ -d "${OC_PYDEPS_DIR}" ]; then
+  _pydeps_dir="$OC_PYDEPS_DIR"
+fi
+if [ -n "$_pydeps_dir" ] && [ -d "$_pydeps_dir" ]; then
+  case ":${PYTHONPATH:-}:" in
+    *":$_pydeps_dir:"*) ;;
+    *) export PYTHONPATH="$_pydeps_dir${PYTHONPATH:+:$PYTHONPATH}" ;;
+  esac
+fi
+unset _oc_pydeps_root _oc_pydeps_tag _pydeps_dir
 if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1; then
     echo "  OK: a sha256 tool is present (the entry hash-pin gate is active)"
 else
