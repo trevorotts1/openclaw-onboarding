@@ -302,4 +302,96 @@ class ReadyCheck(unittest.TestCase):
         rc, out = self.verify(before)
         self.assertEqual(rc, 0, out); self.assertNotIn("UNREAD", out)
 
+    def test_archive_obligation_outstanding_blocks_retired_credit(self):
+        # Z01 B4: the same classification decides retired credit. An archive
+        # folder whose frozen obligation is unresolved keeps its bytes but
+        # earns nothing -- the agent reads as gone (loss) until settled.
+        before = self.snap("before.json")
+        self.retire_live("custom-retired-one", "r1")
+        receipt = self.root / "workspace" / ".agents-retired-folders.receipt.json"
+        rec = json.loads(receipt.read_text())
+        rec["obligations"] = {"custom-retired-one": {
+            "id": "custom-retired-one", "frozen_at": "2026-12-01T00:00:00Z",
+            "files": [{"rel": "MEMORY.md", "type": "file", "bytes": 3,
+                       "sha256": "0" * 64}],
+            "state": "unresolved", "held_reason": "no-surviving-copy"}}
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
+        self.assertIn("custom-retired-one", out)
+        self.assertIn("ARCHIVE-OBLIGATION-OUTSTANDING: 1", out)
+        self.assertIn("no-surviving-copy", out)
+        # Settled (proven restore): the same folder earns its credit back.
+        rec["obligations"]["custom-retired-one"]["state"] = "proven_restore"
+        rec["obligations"]["custom-retired-one"]["held_reason"] = ""
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("R2-RETIRED accepted: 1", out)
+        self.assertIn("READY-CHECK: READY", out)
+        self.assertNotIn("ARCHIVE-OBLIGATION-OUTSTANDING", out)
+
+    def test_legacy_archive_row_stays_accepted(self):
+        # Control: no obligation row = legacy archive, unchanged rule. Z01 must
+        # not retroactively fail every box that archived before the inventory.
+        before = self.snap("before.json")
+        self.retire_live("custom-retired-two", "r1")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("R2-RETIRED accepted: 1", out)
+        self.assertNotIn("ARCHIVE-OBLIGATION-OUTSTANDING", out)
+        self.assertIn("ARCHIVE-OBLIGATION-LEGACY: 1", out)
+    def test_archive_state_reports_not_yet_classified(self):
+        # Z01-D2: state 'archive' alone must surface a non-empty reason,
+        # never a bare state=archive held= line.
+        before = self.snap("before.json")
+        self.retire_live("custom-retired-one", "r1")
+        receipt = self.root / "workspace" / ".agents-retired-folders.receipt.json"
+        rec = json.loads(receipt.read_text())
+        rec["obligations"] = {"custom-retired-one": {
+            "id": "custom-retired-one", "frozen_at": "2026-12-01T00:00:00Z",
+            "files": [{"rel": "MEMORY.md", "type": "file", "bytes": 3,
+                       "sha256": "0" * 64}],
+            "state": "archive"}}
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("state=archive held=not yet classified", out)
+
+    def test_suffixed_archive_row_blocks_retired_credit(self):
+        # Z01-D6: row keyed by suffixed dest folder <id>-2 with agent_id=<id>;
+        # moved id=<id> to=<id>-2 must earn no credit until proven_restore.
+        before = self.snap("before.json")
+        aid, dest_name = "custom-retired-one", "custom-retired-one-2"
+        self.retire_live(aid, "r1")
+        dest = self.root / "agents-retired" / aid
+        sdest = self.root / "agents-retired" / dest_name
+        dest.rename(sdest)
+        receipt = self.root / "workspace" / ".agents-retired-folders.receipt.json"
+        rec = json.loads(receipt.read_text())
+        rec["moved"] = [{"id": aid, "to": str(sdest)}]
+        rec["obligations"] = {dest_name: {
+            "id": dest_name, "agent_id": aid, "frozen_at": "2026-12-01T00:00:00Z",
+            "files": [{"rel": "MEMORY.md", "type": "file", "bytes": 3,
+                       "sha256": "0" * 64}],
+            "state": "archive"}}
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL 3 counts", out)
+        self.assertNotIn("R2-RETIRED accepted", out)
+        self.assertIn(dest_name, out)
+        self.assertIn("state=archive held=not yet classified", out)
+        # Unresolved variant also blocks.
+        rec["obligations"][dest_name].update({"state": "unresolved", "held_reason": "no-surviving-copy"})
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertNotIn("R2-RETIRED accepted", out)
+        self.assertIn("no-surviving-copy", out)
+        # Flips to credit only at proven_restore.
+        rec["obligations"][dest_name].update({"state": "proven_restore", "held_reason": ""})
+        receipt.write_text(json.dumps(rec))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("R2-RETIRED accepted: 1", out)
+        self.assertIn("READY-CHECK: READY", out)
+
+
 if __name__ == "__main__": unittest.main(verbosity=2)
