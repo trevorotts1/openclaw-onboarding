@@ -155,6 +155,47 @@ class Launch(unittest.TestCase):
             (Path(fixture_env['HOME'])/'.openclaw').mkdir(parents=True)
             with patch.dict(os.environ,fixture_env,clear=True):deployed.prebuild(self.state,self.app,installed)
             self.assertEqual(json.loads(self.state.read_text())['standardPrebuild']['foundationVerification']['status'],'verified')
+    def test_no_send_invite_mints_without_delivering(self):
+        # B18: a repair re-run with no send flag sends nothing and logs the
+        # truth. Default invite() must call the sender --mint-only only,
+        # write no accepted receipt, and record minted/not-attempted.
+        from unittest.mock import patch
+        self.initialize();state=json.loads(self.state.read_text());ids={k:state[k] for k in ('companyId','tenantId','installationId')}
+        state['commandCenterPublicOrigin']=dict(ids,origin=state['commandCenterUrl'],verified=True,protocol='interview-launch.v1')
+        state['commandCenterTenantVerification']=dict(ids,ready=True)
+        self.state.write_text(json.dumps(state))
+        scripts=self.root/'skills/23-ai-workforce-blueprint/scripts';scripts.mkdir(parents=True)
+        sender=scripts/'send-interview-link.sh'
+        sender.write_text("""#!/bin/bash
+python3 - "$@" <<'STUB'
+import json,os,sys,time
+from pathlib import Path
+args=sys.argv[1:]
+ws=Path(os.environ['OPENCLAW_WORKSPACE_ROOT']);state=json.loads((ws/'.workforce-build-state.json').read_text())
+if '--mint-only' in args:
+    with (ws/'mint-invocations').open('a') as log:log.write('mint-only\\n')
+    sys.exit(0)
+with (ws/'invocations').open('a') as log:log.write('called\\n')
+receipt={k:state[k] for k in ('companyId','tenantId','installationId')}
+receipt.update(invitationExpiresAt=int(time.time())+900,status='accepted',messageId='fixture-message',recipientHash='fixture-recipient-hash',origin=state['commandCenterUrl'])
+p=ws/'company-discovery/.interview-link-sends.log.receipt.json';p.parent.mkdir(exist_ok=True);p.write_text(json.dumps(receipt))
+STUB
+""")
+        fake_location=str(self.root/'skills/32-command-center-setup/scripts/interview-launch.py')
+        with patch.object(m,'__file__',fake_location):
+            m.invite(self.state,self.root)
+        self.assertFalse((self.state.parent/'invocations').exists())
+        self.assertEqual((self.state.parent/'mint-invocations').read_text().splitlines(),['mint-only'])
+        self.assertFalse((self.state.parent/'company-discovery/.interview-link-sends.log.receipt.json').exists())
+        launch=json.loads(self.state.read_text())['interviewLaunch']
+        self.assertEqual(launch['status'],'invitation-minted')
+        self.assertEqual(launch['invitation']['delivery'],'not-attempted')
+        self.assertEqual(launch['invitation']['ticket'],'discarded')
+        # The installer's end line must state the mode truthfully (B18 defect 2).
+        s=(ROOT/'32-command-center-setup/scripts/run-full-install.sh').read_text()
+        self.assertIn('invitation minted and ticket discarded (nothing sent -- no --send-interview-link flag)',s)
+        self.assertIn('invitation delivered to the owner',s)
+        self.assertNotIn('invitation minted and ticket discarded (nothing sent)"',s)
     def test_automatic_invitation_runs_sender_only_after_readiness_once(self):
         from unittest.mock import patch
         self.initialize();state=json.loads(self.state.read_text());ids={k:state[k] for k in ('companyId','tenantId','installationId')}
@@ -164,11 +205,15 @@ class Launch(unittest.TestCase):
         scripts=self.root/'skills/23-ai-workforce-blueprint/scripts';scripts.mkdir(parents=True)
         sender=scripts/'send-interview-link.sh'
         sender.write_text("""#!/bin/bash
-python3 - <<'STUB'
-import json,os,time,sys
+python3 - "$@" <<'STUB'
+import json,os,sys,time
 from pathlib import Path
+args=sys.argv[1:]
 ws=Path(os.environ['OPENCLAW_WORKSPACE_ROOT']);state=json.loads((ws/'.workforce-build-state.json').read_text())
 p=ws/'company-discovery/.interview-link-sends.log.receipt.json'
+if '--mint-only' in args:
+    with (ws/'mint-invocations').open('a') as log:log.write('mint-only\\n')
+    sys.exit(0)
 if p.exists() and os.environ.get('INTERVIEW_INVITATION_AUTOMATIC')=='1':sys.exit(7)
 with (ws/'invocations').open('a') as log:log.write('called\\n')
 receipt={k:state[k] for k in ('companyId','tenantId','installationId')}
@@ -186,13 +231,13 @@ STUB
             self.assertFalse((self.state.parent/'invocations').exists())
             self.state.write_text(json.dumps(dict(state,interviewComplete=True)));m.invite(self.state,self.root)
             self.assertFalse((self.state.parent/'invocations').exists())
-            self.state.write_text(json.dumps(state));m.invite(self.state,self.root);m.invite(self.state,self.root)
+            self.state.write_text(json.dumps(state));m.invite(self.state,self.root,send=True);m.invite(self.state,self.root,send=True)
         self.assertEqual((self.state.parent/'invocations').read_text().splitlines(),['called'])
         self.assertEqual(json.loads(self.state.read_text())['interviewLaunch']['invitation']['messageId'],'fixture-message')
         receipt_path=self.state.parent/'company-discovery/.interview-link-sends.log.receipt.json'
         expired=json.loads(receipt_path.read_text());expired['invitationExpiresAt']=1;receipt_path.write_text(json.dumps(expired))
         with patch.object(m,'__file__',fake_location):
-            with self.assertRaisesRegex(ValueError,'renewal-required'):m.invite(self.state,self.root)
+            with self.assertRaisesRegex(ValueError,'renewal-required'):m.invite(self.state,self.root,send=True)
         self.assertEqual((self.state.parent/'invocations').read_text().splitlines(),['called'])
         self.assertEqual(json.loads(self.state.read_text())['interviewLaunch']['invitation']['status'],'renewal-required')
         # A Command Center whose links stay valid until the interview is
@@ -200,16 +245,16 @@ STUB
         # live invitation, not as one that has run out; a missing field still
         # means renewal, so absence and null stay distinguishable.
         completion_bound=json.loads(receipt_path.read_text());completion_bound['invitationExpiresAt']=None;receipt_path.write_text(json.dumps(completion_bound))
-        with patch.object(m,'__file__',fake_location):m.invite(self.state,self.root)
+        with patch.object(m,'__file__',fake_location):m.invite(self.state,self.root,send=True)
         launch=json.loads(self.state.read_text())['interviewLaunch']['invitation']
         self.assertEqual(launch['status'],'accepted');self.assertIsNone(launch['invitationExpiresAt'])
         self.assertEqual((self.state.parent/'invocations').read_text().splitlines(),['called'])
         unstamped=json.loads(receipt_path.read_text());unstamped.pop('invitationExpiresAt');receipt_path.write_text(json.dumps(unstamped))
         with patch.object(m,'__file__',fake_location):
-            with self.assertRaisesRegex(ValueError,'renewal-required'):m.invite(self.state,self.root)
+            with self.assertRaisesRegex(ValueError,'renewal-required'):m.invite(self.state,self.root,send=True)
         receipt_path.unlink();sender.write_text('#!/bin/bash\nexit 9\n')
         with patch.object(m,'__file__',fake_location):
-            with self.assertRaisesRegex(ValueError,'sender exit 9'):m.invite(self.state,self.root)
+            with self.assertRaisesRegex(ValueError,'sender exit 9'):m.invite(self.state,self.root,send=True)
         self.assertEqual(json.loads(self.state.read_text())['interviewLaunch']['status'],'invitation-pending')
     def test_invitation_origin_must_be_a_hostname_never_an_ip_address(self):
         """The launcher's own copy of the origin rule, held to the same bar.
