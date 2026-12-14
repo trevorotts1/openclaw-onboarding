@@ -486,7 +486,8 @@ def iter_candidates(ddir, depts):
             continue   # a top-level link to a director's / role's own folder (00-director-of-<dept>): a role, not a department; its how-to.md is the role's working document
         yield dept, "aggregate", dept / "how-to.md"
         for sub in sorted(p for p in dept.iterdir() if p.is_dir() and not p.name.startswith(".")
-                          and ".bak" not in p.name and p.name.lower() not in NOT_ROLES):
+                          and ".bak" not in p.name and p.name.lower() not in NOT_ROLES
+                          and p.name.lower() not in CARRY_STORE_NAMES):
             yield dept, ("aggregate" if is_container(sub.name) or is_runtime_media_dir(sub) or is_own_sop_folder(sub) else "role"), sub / "how-to.md"
 
 
@@ -979,7 +980,7 @@ def _iter_non_role_folders(ddir, depts):
         seen.add(real_top)
         for root, dirs, _files in os.walk(str(real_top), followlinks=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and ".bak" not in d
-                             and d.lower() != "memory")
+                             and d.lower() != "memory" and d.lower() not in CARRY_STORE_NAMES)
             here = Path(root)
             if here != real_top and (here.name.lower() in CONTAINERS or is_runtime_media_dir(here)
                                      or is_own_sop_folder(here)):
@@ -1127,7 +1128,7 @@ def fix_empty_indexes(ddir, depts, apply, counts):
             continue
         seen.add(real_top)
         for root, dirs, files in os.walk(str(real_top), followlinks=False):
-            dirs[:] = [d for d in dirs if not d.startswith(".") and ".bak" not in d and d.lower() != "memory"]
+            dirs[:] = [d for d in dirs if not d.startswith(".") and ".bak" not in d and d.lower() != "memory" and d.lower() not in CARRY_STORE_NAMES]
             if "00-INDEX.md" not in files:
                 continue
             here = Path(root)
