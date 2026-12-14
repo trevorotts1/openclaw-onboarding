@@ -2276,8 +2276,12 @@ PYDB
   mkdir -p "$(dirname "$DATABASE_PATH")" || fail_install "Client database directory could not be prepared"
 }
 
+# B18 (QC4529 round 2): forward EVERY argument ("$@"), not just $1. The invite
+# --send flag (built by the caller only under CC_SEND_INTERVIEW_LINK=1) was
+# silently dropped here, so an explicit send request logged DELIVERED while
+# nothing was sent. No-flag calls stay no-send.
 cc_launch_stage() {
-  python3 "$SKILL_DIR/scripts/interview-launch.py" "$1" --state "$STATE_FILE" \
+  python3 "$SKILL_DIR/scripts/interview-launch.py" "$@" --state "$STATE_FILE" \
     --app "$DASHBOARD_DIR" --root "$OC_ROOT" >>"$LOG_FILE" 2>&1
 }
 
@@ -3158,11 +3162,23 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       log "WARN" "Interview launch pending: authenticated public identity/runtime readiness not verified; no invitation may be claimed"
       exit 8
     fi
-    if ! cc_launch_stage invite; then
+    # B18 (2026-12-13): this repair/install path must NEVER deliver a client
+    # message unless explicitly asked. CC_SEND_INTERVIEW_LINK=1 is the send
+    # flag (operator action); without it the invite stage verifies readiness
+    # only and sends nothing. Delivery is a separate, authorized act.
+    _cc_invite_args=()
+    if [[ "${CC_SEND_INTERVIEW_LINK:-}" == "1" ]]; then
+      _cc_invite_args=(--send)
+      log "INFO" "Interview link delivery REQUESTED (CC_SEND_INTERVIEW_LINK=1)"
+    else
+      log "INFO" "Interview link delivery NOT requested (repair/install run) — verifying readiness only, sending nothing"
+    fi
+    if ! cc_launch_stage invite "${_cc_invite_args[@]}"; then
       state_set '.commandCenterStatus = "launch-pending"'
-      log "WARN" "Interview invitation pending: no acknowledged delivery; see the scoped invitation receipt and install log"
+      log "WARN" "Interview invitation pending: see the scoped invitation receipt and install log (sendRequested=${CC_SEND_INTERVIEW_LINK:-0})"
       exit 8
     fi
+    unset _cc_invite_args
     # Startability gate (item 04): a successful invitation stage used to be the
     # end of the proof, and the guide could sign off with the Command Center
     # down. This re-checks the CURRENT state — canonical process online,
@@ -3176,7 +3192,14 @@ if [[ "$SP_ACTIVE" != "true" && ( "$UPDATE_ONLY" != "true" || ( -n "$(state_get 
       log "WARN" "Interview startability pending: online process, local health, authenticated public readiness or a real invitation proof failed; see $LOG_FILE"
       exit 8
     fi
-    log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity, invitation minted and ticket discarded (nothing sent)"
+    # B18: say what actually happened. The invite stage above may have sent
+    # (only with CC_SEND_INTERVIEW_LINK=1); this startability smoke itself
+    # mints and discards a ticket and sends nothing.
+    if [[ "${CC_SEND_INTERVIEW_LINK:-}" == "1" ]]; then
+      log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity; interview link send REQUESTED this run (CC_SEND_INTERVIEW_LINK=1, --send forwarded to invite stage; acceptance is recorded in the invitation receipt/state — this line alone is NOT a delivery claim); startability smoke ticket minted and discarded (smoke itself sent nothing)"
+    else
+      log "INFO" "startability gate: canonical process online, local health exact, authenticated public readiness with registered Access identity; NO interview link delivered this run (send not requested); startability smoke ticket minted and discarded (nothing sent)"
+    fi
     fi  # DONE-D: end of the invitation-only block skipped when the dashboard login is pending
     log "INFO" "interview-gate: interviewComplete=${INTERVIEW_COMPLETE:-<unset>} — REPORTING 'interview not completed yet' and exiting clean. NOT seeding/scaffolding the real workforce."
     state_set '.commandCenterStatus = "interview-pending" | .commandCenterGateReason = "AI Workforce interview not completed (interviewComplete != true) — real-workforce materialization is gated until the owner finishes their interview. The CC stays in locked interview-mode (P0-5 middleware 302s to /interview) by design until buildCompletedAt at closeout."'

@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.4"
+ONBOARDING_VERSION="v28.0.5"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2755,7 +2755,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.4 - safe_json_edit
+# v28.0.5 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -17730,7 +17730,12 @@ PY
           echo "    reportlab + python-pptx + pypdf + pytesseract already importable in the department venv"
         else
           echo "    Installing reportlab + python-pptx + pypdf + pytesseract INTO the department venv (venv-local pip only)..."
-          if "$_PRES_VENV_PY" -m pip install --quiet --disable-pip-version-check reportlab python-pptx pypdf pytesseract >/dev/null 2>&1 \
+          # B17 (2026-12-13): reportlab 5.x needs Python 3.10+; pin <5 on older venvs.
+          _pres_rl="reportlab"
+          _pres_rl_ver="$("$_PRES_VENV_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
+          case "$_pres_rl_ver" in 0.*|1.*|2.*|3.0|3.1|3.2|3.3|3.4|3.5|3.6|3.7|3.8|3.9) _pres_rl="reportlab<5" ;; esac
+          unset _pres_rl_ver
+          if "$_PRES_VENV_PY" -m pip install --quiet --disable-pip-version-check "$_pres_rl" python-pptx pypdf pytesseract >/dev/null 2>&1 \
              && "$_PRES_VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
             echo "    ✓ reportlab + python-pptx + pypdf + pytesseract installed in the venv"
           else

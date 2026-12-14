@@ -2681,7 +2681,7 @@ PYEOF
       _warn "L4: mission-control.db not found — Command Center not installed yet; skipping seeding"
       _warn "L4: run apply-routing-fix.sh again after Skill 32 installs the dashboard"
     else
-      _log "L4: mission-control.db found at: $DB_PATH"
+      if [ "$DB_PATH" = "." ] || [ -z "$DB_PATH" ]; then _log "L4: mission-control.db NOT-YET-APPLICABLE (fresh box; no DB resolved)"; else _log "L4: mission-control.db found at: $DB_PATH"; fi
       if python3 "$SEED_SCRIPT" 2>&1 | while IFS= read -r _ln; do _log "L4: $_ln"; done; then
         _log "L4: dept workspace seeding complete"
       else

@@ -334,6 +334,24 @@ def bind_database(path, app):
         if any(r!=(s['companyId'],s['companySlug']) for r in row): raise ValueError('company database identity conflict')
         db.execute('INSERT OR IGNORE INTO companies(id,name,slug) VALUES(?,?,?)',(s['companyId'],s['companyName'],s['companySlug']))
     db.close()
+    # B19 (2026-12-13): branding must agree in BOTH stores. The database row
+    # above carries companyName; the CC runtime config (config/company-config
+    # .json) shipped with the template placeholder "Your Company" and the
+    # fresh-install path never wrote the owner name into it, so cc-health-check
+    # reported company_branding DEGRADED (config vs database mismatch).
+    # Replace ONLY the exact shipped placeholder — never an operator-set or
+    # reconciled name — and never invent a name when state carries none.
+    config_path=app/'config'/'company-config.json'
+    if config_path.is_file() and s.get('companyName'):
+        try:
+            config=json.loads(config_path.read_text(encoding='utf-8'))
+        except (ValueError,OSError):
+            config=None
+        if isinstance(config,dict) and config.get('companyName')=='Your Company':
+            config['companyName']=s['companyName']
+            tmp=config_path.with_suffix('.json.tmp')
+            tmp.write_text(json.dumps(config,indent=2)+'\n',encoding='utf-8')
+            os.replace(tmp,config_path)
     update(path,lambda current: current['launchBootstrap'].update(status='company-bound',databasePath=str(dbpath)))
 
 
@@ -392,7 +410,12 @@ def prebuild(path, app, root):
     update(path,record)
 
 
-def invite(path, root):
+def invite(path, root, send=False):
+    # B18 (2026-12-13): minting a proof and delivering a link are two facts.
+    # Without an explicit send request this stage only VERIFIES readiness and
+    # records that nothing was sent; it never invokes the sender. Delivery
+    # requires send=True (the interview-launch.py invite --send CLI flag,
+    # passed only by an explicit operator action).
     state=read(path)
     if state.get('interviewComplete') is True or state.get('buildCompletedAt'): return
     expected={k:state.get(k) for k in ('companyId','tenantId','installationId')}
@@ -412,10 +435,22 @@ def invite(path, root):
         if any(receipt.get(k)!=v for k,v in dict(expected,origin=origin['origin']).items()):
             raise ValueError('invitation delivery receipt identity/origin conflict')
         return receipt if receipt.get('status')=='accepted' and receipt.get('messageId') and receipt.get('recipientHash') else None
+    if not send:
+        # No delivery requested: state exactly what is (and is not) true.
+        # An already-accepted receipt is reported as delivered (historical
+        # fact); otherwise nothing has been sent by this run.
+        prior=accepted()
+        def record_nosend(current):
+            if any(current.get(k)!=v for k,v in expected.items()): raise ValueError('identity changed during invitation check')
+            delivered='prior-accepted' if prior else 'none'
+            current.setdefault('interviewLaunch',{}).update(status='invitation-accepted' if prior else 'invitation-ready',invitation={'status':delivered,'sendRequested':False,'checkedAt':now()})
+        update(path,record_nosend)
+        print(json.dumps({'stage':'invite','status':'complete','delivered':'prior-accepted' if prior else 'none','sendRequested':False}))
+        return
     # The sender resolves today's owner and validates the receipt recipient even
     # on automatic resumes. Automatic mode never repeats an acknowledged send.
     sender=Path(__file__).resolve().parents[2]/'23-ai-workforce-blueprint/scripts/send-interview-link.sh'
-    env=dict(os.environ,OPENCLAW_ROOT=str(root),OPENCLAW_WORKSPACE_ROOT=str(Path(path).parent),INTERVIEW_INVITATION_AUTOMATIC='1')
+    env=dict(os.environ,OPENCLAW_ROOT=str(root),OPENCLAW_WORKSPACE_ROOT=str(Path(path).parent),INTERVIEW_INVITATION_AUTOMATIC='1',INTERVIEW_INVITATION_SEND_REQUESTED='1')
     env.pop('FORCE',None)
     result=subprocess.run(['bash',str(sender)],env=env,capture_output=True,text=True)
     result_code=result.returncode
@@ -436,11 +471,13 @@ def invite(path, root):
         if any(current.get(k)!=v for k,v in expected.items()): raise ValueError('identity changed during invitation delivery')
         current.setdefault('interviewLaunch',{}).update(status='invitation-accepted',invitation={k:receipt[k] for k in ('status','messageId','recipientHash','companyId','tenantId','installationId','origin','invitationExpiresAt')})
         current['interviewLaunch']['invitation']['senderExitCode']=result_code
+        current['interviewLaunch']['invitation']['sendRequested']=True
+        current['interviewLaunch']['invitation']['delivered']='sent-this-run'
     update(path,record)
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('stage',choices=['inspect','initialize','provision','register-access','bind-database','prebuild','invite']);p.add_argument('--state',type=Path,required=True);p.add_argument('--app',type=Path);p.add_argument('--root',type=Path);p.add_argument('--slug');p.add_argument('--name');p.add_argument('--email');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('stage',choices=['inspect','initialize','provision','register-access','bind-database','prebuild','invite']);p.add_argument('--state',type=Path,required=True);p.add_argument('--app',type=Path);p.add_argument('--root',type=Path);p.add_argument('--slug');p.add_argument('--name');p.add_argument('--email');p.add_argument('--send',action='store_true',help='deliver the interview link (default: mint/verify only, send nothing)');a=p.parse_args()
     try:
         if a.stage=='inspect':
             print(json.dumps(inspect_installation(a.state,a.app)));return 0
@@ -458,7 +495,7 @@ def main():
             # Exit 3 = registry rewritten: the running Command Center still holds the old copy.
             print(json.dumps({'stage':a.stage,'status':'complete','changed':changed}));return 3 if changed else 0
         elif a.stage=='bind-database': bind_database(a.state,a.app)
-        elif a.stage=='invite': invite(a.state,a.root)
+        elif a.stage=='invite': invite(a.state,a.root,send=a.send)
         else: prebuild(a.state,a.app,a.root)
         print(json.dumps({'stage':a.stage,'status':'complete'}));return 0
     except Exception as exc:

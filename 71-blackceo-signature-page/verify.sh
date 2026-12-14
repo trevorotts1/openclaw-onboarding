@@ -2,6 +2,22 @@
 # Skill 71 install/update verifier. NOT a normal runtime page-build step.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# B4/B6 (2026-12-13): presentation deps live in the FIX 71 department venv, not
+# system python3. Honor PRESENTATION_PIPELINE_INTERPRETER (set by Step 6.5) so
+# the capabilities probe and test runner use the interpreter that has PIL etc.
+# Falls back to python3 when unset/unusable (dev checkout).
+if [ -n "${PRESENTATION_PIPELINE_INTERPRETER:-}" ] && [ -x "${PRESENTATION_PIPELINE_INTERPRETER:-}" ]; then
+  PYBIN="$PRESENTATION_PIPELINE_INTERPRETER"
+else
+  PYBIN="$(command -v python3 || echo python3)"
+fi
+# ponytail: bare `python3` calls below stay for stdlib-only validators; the
+# dep-sensitive probes (PIL/playwright/run_tests) go through $PYBIN via PATH shim.
+PYBIN_DIR="$(dirname "$PYBIN")"
+case ":$PATH:" in
+  *":$PYBIN_DIR:"*) ;;
+  *) PATH="$PYBIN_DIR:$PATH"; export PATH ;;
+esac
 fail=0
 
 need_file() {

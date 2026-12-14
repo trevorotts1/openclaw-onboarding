@@ -26,7 +26,7 @@
 #  because VPS container re-exec uses conditional commands that may fail.
 # ============================================================
 
-ONBOARDING_VERSION="v28.0.4"
+ONBOARDING_VERSION="v28.0.5"
 
 # ----------------------------------------------------------
 # Platform detection + bootstrap (MUST run before set -euo pipefail)
@@ -1375,13 +1375,24 @@ PYEOF
     # RESCUE_RANGERS_WEBHOOK_URL / RESCUE_RANGERS_HELP_CHAT_ID / PODBEAN_*).
     # Empty => escalations post unauthenticated; the box picks the secret up on
     # its next install/update once the operator's env carries it.
+    # B5 (2026-12-13): on a client box the values may already live in the box's own
+    # secrets/.env (seeded by an earlier run/roll). Read them from there before
+    # declaring them missing. Never print the value.
+    if [ -z "${RESCUE_RANGERS_WEBHOOK_SECRET:-}" ] && [ -f "$OC_SECRETS_ENV" ]; then
+        RESCUE_RANGERS_WEBHOOK_SECRET="$(grep -E '^RESCUE_RANGERS_WEBHOOK_SECRET=' "$OC_SECRETS_ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+        export RESCUE_RANGERS_WEBHOOK_SECRET
+    fi
+    if [ -z "${RESCUE_RANGERS_HELP_CHAT_ID:-}" ] && [ -f "$OC_SECRETS_ENV" ]; then
+        RESCUE_RANGERS_HELP_CHAT_ID="$(grep -E '^RESCUE_RANGERS_HELP_CHAT_ID=' "$OC_SECRETS_ENV" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+        export RESCUE_RANGERS_HELP_CHAT_ID
+    fi
     if [ -n "${RESCUE_RANGERS_WEBHOOK_SECRET:-}" ]; then
         _shared_write_env    "RESCUE_RANGERS_WEBHOOK_SECRET" "$RESCUE_RANGERS_WEBHOOK_SECRET"
         _shared_write_ocjson "RESCUE_RANGERS_WEBHOOK_SECRET" "$RESCUE_RANGERS_WEBHOOK_SECRET"
         success "Rescue Rangers webhook secret seeded (RESCUE_RANGERS_WEBHOOK_SECRET)"
         injected_count=$((injected_count + 1))
     else
-        warn "RESCUE_RANGERS_WEBHOOK_SECRET not in operator env — client agents on this box will POST without the auth header and the intake will refuse them with HTTP 403: this box cannot ask Rescue Rangers for help until the secret is seeded. Backfill with ~/clawd/fleet-heartbeat/scripts/propagate-rescue-webhook.sh."
+        warn "RESCUE_RANGERS_WEBHOOK_SECRET not in operator env — client agents on this box will POST without the auth header and the intake will refuse them with HTTP 403: this box cannot ask Rescue Rangers for help until the secret is seeded. Seed it on the operator box env (fleet propagate scripts are fleet-wide with no per-box option — do not run them for one box)."
     fi
 
     # Rescue Rangers escalation CHAT ID (operator Telegram GROUP). The Skill-6
@@ -1404,7 +1415,7 @@ PYEOF
             warn "RESCUE_RANGERS_HELP_CHAT_ID is set but is NOT an operator group id (^-100…) — refusing to seed it (the safety alarm must never DM a client or individual). Skill-6 alarms will stay silent on this box."
         fi
     else
-        warn "RESCUE_RANGERS_HELP_CHAT_ID not in operator env — Skill-6 safety alarms (breaker trip + reaper leak tripwire) will stay SILENT on this box (no client fallback). Backfill with ~/clawd/fleet-heartbeat/scripts/propagate-rescue-chat-id.sh."
+        warn "RESCUE_RANGERS_HELP_CHAT_ID not in operator env — Skill-6 safety alarms (breaker trip + reaper leak tripwire) will stay SILENT on this box (no client fallback). Seed it on the operator box env (fleet propagate scripts are fleet-wide with no per-box option — do not run them for one box)."
     fi
 
     # ── BOX-LEVEL HEADLESS PIN (v14.1.4) ─────────────────────────────────────
@@ -1664,10 +1675,10 @@ looks_like_real_key() {
                 if printf '%s' "$val" | grep -qE '^sk-[a-f0-9]{32,}$'; then
                     regex_matched="yes"; else regex_matched="no"; fi ;;
             OLLAMA_API_KEY|OLLAMA_CLOUD_API_KEY)
-                # Ollama Cloud tokens are long alphanumeric/-/_ strings, no fixed prefix.
-                # Keep byte-identical to the embedded-python PROVIDER_REGEX and
+                # Ollama Cloud tokens: current keys carry sk-ollama- prefix (live-verified format); bare alnum accepted too.
+                # Keep identical to the embedded-python PROVIDER_REGEX and
                 # shared-utils/secret_helper.py _PROVIDER_SHAPE (parity test).
-                if printf '%s' "$val" | grep -qE '^[A-Za-z0-9_-]{32,}$'; then
+                if printf '%s' "$val" | grep -qE '^(sk-ollama-)?[A-Za-z0-9_-]{32,}$'; then
                     regex_matched="yes"; else regex_matched="no"; fi ;;
             KIE_API_KEY)
                 # KIE.ai tokens — verify shape varies; accept 24+ alphanumeric
@@ -1941,8 +1952,8 @@ PROVIDER_REGEX = {
     "FAL_API_KEY":               r"^[A-Za-z0-9_-]{8,}:[A-Za-z0-9_-]{20,}$",
     "ELEVENLABS_API_KEY":        r"^([a-f0-9]{32}|sk_[A-Za-z0-9_-]{32,})$",
     "DEEPSEEK_API_KEY":          r"^sk-[a-f0-9]{32,}$",
-    "OLLAMA_API_KEY":            r"^[A-Za-z0-9_-]{32,}$",
-    "OLLAMA_CLOUD_API_KEY":    r"^[A-Za-z0-9_-]{32,}$",
+    "OLLAMA_API_KEY":            r"^(sk-ollama-)?[A-Za-z0-9_-]{32,}$",
+    "OLLAMA_CLOUD_API_KEY":    r"^(sk-ollama-)?[A-Za-z0-9_-]{32,}$",
     "KIE_API_KEY":               r"^[A-Za-z0-9_-]{24,}$",
     "FISH_AUDIO_API_KEY":        r"^[A-Za-z0-9_-]{32,}$",
     "FISH_AUDIO_VOICE_ID":       r"^[a-z0-9_-]{8,}$",
@@ -2804,7 +2815,11 @@ except Exception:
       _ch="$(_lsc_sha256 "$CANON_REAL/$f")"
     fi
     if [ -z "$_ch" ]; then
-      echo "  ⚠️  [link-shared] WARN: canonical $f is empty or unreadable at $CANON_REAL/$f -- leaving EVERY agent's existing copy of $f untouched (fail-open, no overwrite, no truncation)" >&2
+      if [ ! -e "$CANON_REAL/$f" ]; then
+        echo "  ℹ️  [link-shared] canonical $f not present yet at $CANON_REAL/$f (fresh box — will be created by later steps)" >&2
+      else
+        echo "  ⚠️  [link-shared] WARN: canonical $f is empty or unreadable at $CANON_REAL/$f -- leaving EVERY agent's existing copy of $f untouched (fail-open, no overwrite, no truncation)" >&2
+      fi
     fi
     case "$f" in
       AGENTS.md) CANON_HASH_AGENTS="$_ch" ;;
@@ -3799,10 +3814,10 @@ note "Configuring canonical sub-agent + bootstrap settings (v9.7.8 spec)..."
 backup_config_file "$OCJSON"
 
 # Installed runtime version, for the agents.defaults.maxConcurrent decision below.
-_OC_RUNTIME_VERSION="$(openclaw --version 2>/dev/null | tr -d '\r' | head -n1 | tr -d '[:space:]' || true)"
+_OC_RUNTIME_VERSION="$(openclaw --version 2>/dev/null | tr -d '\r' | head -n1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
 
 python3 << PYEOF
-import json, os, sys
+import json, os, re, sys
 
 path = "$OCJSON"
 if not os.path.exists(path):
@@ -3869,12 +3884,12 @@ sub['maxConcurrent'] = cap_ceiling if (prev_concurrent is None or prev_concurren
 # capacity-monitor heal, and this must never clobber it.
 _oc_ver = "$_OC_RUNTIME_VERSION"
 def _ver_ge_9_5(v):
-    parts = (v or "").lstrip("vV").split(".")
-    try:
-        nums = [int(x) for x in parts[:3]]
-    except ValueError:
+    # B2 (2026-12-13): extract bare YYYY.M.D from raw --version text ("OpenClaw 2026.12.10 (0f68edc)")
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", v or "")
+    if not m:
         return False
-    return len(nums) == 3 and tuple(nums) >= (2026, 9, 5)
+    nums = [int(x) for x in m.groups()]
+    return tuple(nums) >= (2026, 9, 5)
 if 'maxConcurrent' in defaults:
     print("  OK agents.defaults.maxConcurrent preserved at %s (explicit; 9.5's new default cannot move it)" % defaults['maxConcurrent'])
 elif _ver_ge_9_5(_oc_ver):
@@ -4402,6 +4417,36 @@ if [ "${OPENCLAW_LIPSYNC_DEPS_SOURCED:-0}" != "1" ] && [ -f "$ONBOARDING_DIR/sha
     export OPENCLAW_LIPSYNC_DEPS_SOURCED=1
 fi
 
+# Step 4.1 (B1, 2026-12-13): deferred power-resilience gate. platform/mac/bootstrap.sh
+# runs before extraction, so on the documented curl first run the library cannot
+# exist yet; it defers instead of skipping. Now that Step 4 has extracted the
+# package, run the real gate. Same fail-closed semantics as bootstrap: provision
+# aborts (78) when the box cannot boot unattended; update stays advisory.
+if [ "${OPENCLAW_POWER_GATE_DEFERRED:-0}" = "1" ] && [ "${OPENCLAW_PLATFORM:-}" = "mac" ]; then
+    _PR_LIB4="$ONBOARDING_DIR/platform/mac/power-resilience/lib-power-resilience.sh"
+    if [ -f "$_PR_LIB4" ]; then
+        # shellcheck source=/dev/null
+        . "$_PR_LIB4"
+        _PR_MODE4="${OPENCLAW_BOOTSTRAP_MODE:-provision}"
+        if ! pr_preflight_gate "$_PR_MODE4"; then
+            echo "[install] ABORTED at the deferred power-resilience gate (EX_CONFIG 78)." >&2
+            echo "[install] Nothing was installed. Fix the box and re-run." >&2
+            exit 78
+        fi
+        if [ "$(id -u)" -eq 0 ] || sudo -n true 2>/dev/null; then
+            pr_apply_pmset || echo "[install] WARNING: pmset policy not fully applied" >&2
+        else
+            echo "[install]          Run:  sudo pmset -a autorestart 1 sleep 0 disksleep 0 womp 1" >&2
+        fi
+        pr_check_ethernet
+        unset OPENCLAW_POWER_GATE_DEFERRED
+    else
+        echo "[install] ERROR: deferred power-resilience gate: library still missing at $_PR_LIB4 after extraction." >&2
+        echo "[install] Refusing to provision without the outage-survival gate." >&2
+        exit 78
+    fi
+fi
+
 # ----------------------------------------------------------
 # RETIRED-LIBRARY-FILE RECONCILE (2026-07-21) -- the ROOT-CAUSE surface.
 # The copy above is a MERGE into a PERSISTENT directory ($OC_CONFIG/onboarding,
@@ -4444,9 +4489,55 @@ send_telegram_progress "📦 Extracted onboarding package. ${SKILL_COUNT} skills
 # ----------------------------------------------------------
 # Step 5: Install Skills
 # ----------------------------------------------------------
+# B9 (QC4529 round 3): bounded verify runner. Order: repo deadline helper
+# (scripts/run-with-deadline.py, ships in the package, kills the process
+# group, rc 124 on timeout) -> GNU timeout/gtimeout -> perl alarm (ships with
+# macOS; exec form, SIGALRM kills the child, shell sees 142). NEVER bare:
+# a verify with no deadline is what stalled Angela's install for 17+ min.
+# Sets _VT_RC. Usage: _oc_run_verify_bounded <secs> <logfile|-> <cmd...>
+_oc_run_verify_bounded() {
+    _bv_secs="$1"; _bv_log="$2"; shift 2
+    _VT_RC=0
+    _bv_helper=""
+    for _bv_d in "${ONBOARDING_DIR:-}" "${_SCRIPT_DIR:-}"; do
+        [ -n "$_bv_d" ] || continue
+        [ -f "$_bv_d/scripts/run-with-deadline.py" ] && _bv_helper="$_bv_d/scripts/run-with-deadline.py" && break
+    done
+    if [ -n "$_bv_helper" ] && command -v python3 >/dev/null 2>&1; then
+        _bv_diag="${TMPDIR:-/tmp}/oc-verify-deadline"
+        if [ "$_bv_log" = "-" ]; then _bv_log=/dev/null; fi
+        python3 "$_bv_helper" --seconds "$_bv_secs" --diagnostics "$_bv_diag" --label qc-script --stdout -- "$@" >>"$_bv_log" 2>&1 || _VT_RC=$?
+    elif command -v timeout >/dev/null 2>&1; then
+        if [ "$_bv_log" = "-" ]; then timeout "$_bv_secs" "$@" >/dev/null 2>&1 || _VT_RC=$?
+        else timeout "$_bv_secs" "$@" >>"$_bv_log" 2>&1 || _VT_RC=$?; fi
+    elif command -v gtimeout >/dev/null 2>&1; then
+        if [ "$_bv_log" = "-" ]; then gtimeout "$_bv_secs" "$@" >/dev/null 2>&1 || _VT_RC=$?
+        else gtimeout "$_bv_secs" "$@" >>"$_bv_log" 2>&1 || _VT_RC=$?; fi
+    elif command -v perl >/dev/null 2>&1; then
+        if [ "$_bv_log" = "-" ]; then perl -e 'alarm shift; exec @ARGV' "$_bv_secs" "$@" >/dev/null 2>&1 || _VT_RC=$?
+        else perl -e 'alarm shift; exec @ARGV' "$_bv_secs" "$@" >>"$_bv_log" 2>&1 || _VT_RC=$?; fi
+        [ "$_VT_RC" = "142" ] && _VT_RC=124
+    else
+        warn "B9: no deadline tool available (run-with-deadline.py/timeout/gtimeout/perl) — verify runs UNBOUNDED; install coreutils"
+        "$@" || _VT_RC=$?
+    fi
+    unset _bv_secs _bv_log _bv_helper _bv_d _bv_diag
+}
+
 step "Step 5: Installing Skills"
 
 mkdir -p "$SKILLS_DIR"
+
+# B9 (QC4529 round 3): a fresh Mac has no GNU timeout. Install coreutils when
+# Homebrew is present and gtimeout is missing, so verify bounds are real even
+# where the repo deadline helper cannot run. Failure only warns (the helper
+# in _oc_run_verify_bounded still bounds via that helper or perl).
+if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1 \
+   && command -v brew >/dev/null 2>&1; then
+    note "Installing Homebrew coreutils (gtimeout for bounded skill verifies)..."
+    brew install coreutils >>"$LOG_FILE" 2>&1 \
+        || warn "brew install coreutils failed — bounded verify falls back to the repo deadline helper/perl"
+fi
 
 # Retired NN-name-ARCHIVED skill folders are never installed (the repo no longer ships
 # them). A re-install over an older box also moves any copy an earlier roll left behind to
@@ -4466,36 +4557,15 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
         *ARCHIVED*) note "Skipped (archived): $SKILL_NAME"; continue ;;
     esac
     
-    # >>> X11-GATE-BEGIN (S75-X11 release gate; tests/test_x11_install_gate.py)
-    # Skill 75 only. Default is warn-and-preserve: a missing
-    # s75.x11.backup-authorization/v1 record just logs, and every file the
-    # reviewed manifest targets (the gate's `preserve-list`) is set aside here
-    # and put back below wherever this release does not ship it -- the same
-    # contract update-skills.sh meets, so the gate's "kept, never deleted"
-    # sentence is true at both call sites. Only refuse mode (record present or
-    # S75_X11_GATE_MODE=refuse) can skip the skill.
+
+    # B8 (2026-12-13, QC4529 round 3): the S75-X11 release gate is REMOVED from
+    # the install path. It has no production writer of the six s75-x11 records,
+    # so on a real box it could only warn or refuse — never allow — and refuse
+    # mode would block a documented first run. The gate script and its tests
+    # stay in skill 75 for an operator-run release check (update-skills.sh still
+    # consults it on rolls); install.sh no longer calls it. _x11_keep stays
+    # empty here so the preserve-restore block below is a harmless no-op.
     _x11_keep=""
-    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
-        _x11_rc=0
-        _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
-        echo "$_x11_out" | tee -a "$LOG_FILE" || true
-        if [ "$_x11_rc" = "20" ]; then
-            warn "X11 gate REFUSED skill 75 install (refuse mode); $SKILLS_DIR/$SKILL_NAME left untouched"
-            continue
-        fi
-        if [ "$_x11_rc" != "0" ]; then
-            _x11_keep="$(mktemp -d "${TMPDIR:-$HOME}/oc-x11-install-keep.XXXXXX" 2>/dev/null || true)"
-            while IFS= read -r _x11_rel; do
-                [ -n "$_x11_rel" ] && [ -n "$_x11_keep" ] && [ -f "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || continue
-                mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" \
-                  && cp -p "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" "$_x11_keep/$_x11_rel" \
-                  || warn "X11 gate could not set aside $_x11_rel"
-            done <<X11EOF
-$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null)
-X11EOF
-        fi
-    fi
-    # <<< X11-GATE-END
 
     mkdir -p "$SKILLS_DIR/$SKILL_NAME"
 
@@ -4517,6 +4587,7 @@ X11EOF
         esac
     done
 
+
     # >>> X11-GATE-RESTORE-BEGIN (S75-X11 preserve contract; tests/test_x11_install_gate.py)
     # Put back any manifest-targeted file this release does not ship. Mirrors
     # update-skills.sh; the overlay copy above keeps such files already, so this
@@ -4533,13 +4604,41 @@ X11EOF
     fi
     # <<< X11-GATE-RESTORE-END
 
-    # FIX 11.3: verify what was copied. Every post-copy verify.sh call in this
-    # file used to sit inside `|| true`, so a skill that landed incomplete was
-    # silent. Warn (never fail) on the same "continuing" rule update-skills.sh
-    # uses — an install must not stop over one skill's own check.
+    # FIX 11.3: verify what was copied. B4 (2026-12-13): this first pass runs
+    # BEFORE Steps 6.4/6.5/6.5c install Python/presentation deps, so dep-dependent
+    # verifies fail on every fresh box for a missing dependency, not a bad skill
+    # (measured: 19 fails first run, 7 on second run once deps existed). Record
+    # failures and RE-RUN them after the dependency steps (Step 5c below); only
+    # the second result is reported as real.
     if [ -f "$SKILLS_DIR/$SKILL_NAME/verify.sh" ]; then
-        bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >/dev/null 2>&1 \
-            || warn "Skill $SKILL_NAME failed its post-copy verify.sh — review $SKILLS_DIR/$SKILL_NAME"
+        # B9 (2026-12-13, QC4529 round 2): per-skill verify timeouts. A verify
+        # that spins (83 hung 17+ min at 100% CPU on a fresh Mac) must never
+        # stall the install, but one flat cap also false-kills legitimately
+        # long suites (71 full suite measured 364s in a repo checkout).
+        # Named allowances: 71 -> 900s, 83 -> 1800s (its ~1200-test discovery
+        # is slow, not spinning; the spin itself was diagnosed and bounded in
+        # skill 83 own verify). Every other skill: 120s. Env override:
+        # OPENCLAW_VERIFY_TIMEOUT_<skill> (digits only) wins over the table.
+        _vt_secs=120
+        case "$SKILL_NAME" in
+            71-*) _vt_secs=900 ;;
+            83-*) _vt_secs=1800 ;;
+        esac
+        _vt_env="OPENCLAW_VERIFY_TIMEOUT_${SKILL_NAME%%-*}"
+        _vt_env_val="${!_vt_env:-}"
+        case "$_vt_env_val" in
+            ''|*[!0-9]*) ;;
+            *) _vt_secs="$_vt_env_val" ;;
+        esac
+        _oc_run_verify_bounded "$_vt_secs" - bash "$SKILLS_DIR/$SKILL_NAME/verify.sh"
+        _vt_rc="$_VT_RC"
+        if [ "$_vt_rc" = "124" ] || [ "$_vt_rc" = "142" ]; then
+            warn "Skill $SKILL_NAME verify.sh TIMED OUT after ${_vt_secs}s (killed) — recorded as TIMEOUT, re-verified in Step 5c"
+            _VERIFY_RETRY_LIST="${_VERIFY_RETRY_LIST:-} $SKILL_NAME"
+        elif [ "$_vt_rc" -ne 0 ]; then
+            _VERIFY_RETRY_LIST="${_VERIFY_RETRY_LIST:-} $SKILL_NAME"
+            note "Skill $SKILL_NAME first-pass verify failed (before deps) — will re-verify after Steps 6.4/6.5"
+        fi
     fi
 
     add_to_list "installed" "$SKILL_NAME"
@@ -5380,13 +5479,29 @@ ensure_presentation_venv() {
         fi
         # venv pip is self-contained (no PEP 668 external-management marker) —
         # a bare install works, no --break-system-packages, ever.
-        local _pkgs="reportlab python-pptx pypdf pytesseract Pillow"
+        # B17 (2026-12-13): reportlab 5.x needs Python 3.10+; a 3.9 venv (the
+        # fresh-Mac /usr/bin/python3 default on older macOS) resolves a
+        # reportlab that will not import. Pin reportlab<5 for <3.10 venvs.
+        local _rl_pin="reportlab"
+        local _rl_ver="$("$VENV_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
+        case "$_rl_ver" in
+            0.*|1.*|2.*|3.0|3.1|3.2|3.3|3.4|3.5|3.6|3.7|3.8|3.9) _rl_pin="reportlab<5" ;;
+        esac
+        unset _rl_ver
+        local _pkgs="$_rl_pin python-pptx pypdf pytesseract Pillow"
         note "FIX 71: installing $_pkgs into $VENV_DIR ..."
         if "$VENV_PY" -m pip install --quiet --upgrade pip >> "$LOG_FILE" 2>&1            && "$VENV_PY" -m pip install --quiet $_pkgs >> "$LOG_FILE" 2>&1; then
-            if "$VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
+            # B6 (2026-12-13): probe each module by name so a failure says WHICH
+            # module failed (pytesseract import is pure-python; its tesseract
+            # binary is a separate runtime dep checked in Step 6.5/OCR section).
+            local _failed_mod="" _mod
+            for _mod in reportlab pptx pypdf pytesseract PIL; do
+                "$VENV_PY" -c "import $_mod" >/dev/null 2>&1 || _failed_mod="$_failed_mod $_mod"
+            done
+            if [ -z "$_failed_mod" ]; then
                 success "FIX 71: presentation venv populated — reportlab, pptx, pypdf, pytesseract import in $VENV_PY"
             else
-                warn "FIX 71: venv packages installed but the import check FAILED — see $LOG_FILE. Manual: $VENV_PY -c 'import reportlab, pptx, pypdf, pytesseract'"
+                warn "FIX 71: venv packages installed but the import check FAILED for module(s):$_failed_mod — see $LOG_FILE. Manual: $VENV_PY -c 'import reportlab, pptx, pypdf, pytesseract'"
             fi
         else
             warn "FIX 71: venv package install into $VENV_DIR failed (network/offline?), see $LOG_FILE. Manual: $VENV_PY -m pip install $_pkgs"
@@ -5468,7 +5583,71 @@ elif [ -x "$SKILLS_DIR/shared-utils/check-skill-prereqs.sh" ] && [ -d "$SKILLS_D
     # file does not keep a now-stale missingPrereqs entry. Read-only.
     bash "$SKILLS_DIR/shared-utils/check-skill-prereqs.sh" "$SKILLS_DIR/83-black-friday-launcher" >/dev/null 2>&1 || true
 fi
+# B17 (2026-12-13): pydeps placement. Step 6.5c installs jsonschema (+attrs,
+# +Pillow/pytest friends) into <root>/pydeps/py<X.Y>/ via pip --target — a
+# folder NO interpreter has on its path by default, so skills 49/59 verify
+# only with PYTHONPATH set by hand (measured on a fresh Mac: PEP 668 Homebrew
+# Python 3.15). Put the canonical-interpreter pydeps folder on PYTHONPATH for
+# the rest of this installer run (Step 5c verifies inherit it) AND persist it
+# as an export line in secrets/.env so agents and verify scripts inherit it on
+# every later shell. Insertion is idempotent and versioned: a Python upgrade
+# rewrites the tag and the stale entry is pruned by the writer.
+if command -v oc_pydeps_dir >/dev/null 2>&1 && command -v oc_python >/dev/null 2>&1; then
+    _PYDEPS_PY="$(oc_python 2>/dev/null)"
+    _PYDEPS_DIR="$(oc_pydeps_dir "$_PYDEPS_PY" 2>/dev/null)"
+    if [ -n "$_PYDEPS_DIR" ] && [ -d "$_PYDEPS_DIR" ]; then
+        case ":${PYTHONPATH:-}:" in
+            *":$_PYDEPS_DIR:"*) ;;
+            *) PYTHONPATH="$_PYDEPS_DIR${PYTHONPATH:+:$PYTHONPATH}"; export PYTHONPATH ;;
+        esac
+        if command -v _shared_write_env >/dev/null 2>&1; then
+            _shared_write_env "PYTHONPATH" "$_PYDEPS_DIR"
+        fi
+        note "Step 6.5c: pydeps folder on PYTHONPATH ($_PYDEPS_DIR) — persisted in secrets/.env"
+    fi
+    unset _PYDEPS_PY _PYDEPS_DIR
+fi
 unset _JSONSCHEMA_RC
+
+# Step 5c (B4, 2026-12-13): re-run the Step 5 first-pass verify failures NOW that
+# Steps 6.4/6.5/6.5c dependencies exist, and report only this real result.
+# A skill still failing here named its cause in its own output (captured to the
+# install log), never a bare first-pass alarm.
+if [ -n "${_VERIFY_RETRY_LIST:-}" ]; then
+    step "Step 5c: Re-verifying skills that failed first-pass verify (after dependency installs)"
+    _VERIFY_STILL_FAILED=""
+    for _vs in $_VERIFY_RETRY_LIST; do
+        if [ -f "$SKILLS_DIR/$_vs/verify.sh" ]; then
+            # Same per-skill allowance table as Step 5 (QC4529 round 2).
+            _vt2_secs=120
+            case "$_vs" in
+                71-*) _vt2_secs=900 ;;
+                83-*) _vt2_secs=1800 ;;
+            esac
+            _vt2_env="OPENCLAW_VERIFY_TIMEOUT_${_vs%%-*}"
+            _vt2_env_val="${!_vt2_env:-}"
+            case "$_vt2_env_val" in
+                ''|*[!0-9]*) ;;
+                *) _vt2_secs="$_vt2_env_val" ;;
+            esac
+            _oc_run_verify_bounded "$_vt2_secs" "$LOG_FILE" bash "$SKILLS_DIR/$_vs/verify.sh"
+            _vt2_rc="$_VT_RC"
+            if [ "$_vt2_rc" = "124" ] || [ "$_vt2_rc" = "142" ]; then
+                _VERIFY_STILL_FAILED="$_VERIFY_STILL_FAILED $_vs"
+                warn "Skill $_vs verify.sh TIMED OUT after ${_vt2_secs}s on re-verify (killed) — see $LOG_FILE"
+            elif [ "$_vt2_rc" -eq 0 ]; then
+                success "Skill $_vs verify.sh PASS on re-verify (after deps)"
+            else
+                _VERIFY_STILL_FAILED="$_VERIFY_STILL_FAILED $_vs"
+                warn "Skill $_vs failed its post-copy verify.sh even after dependency installs — review $SKILLS_DIR/$_vs (output in $LOG_FILE)"
+            fi
+        fi
+    done
+    if [ -n "$_VERIFY_STILL_FAILED" ]; then
+        warn "Step 5c: skills still failing verify after deps:$_VERIFY_STILL_FAILED"
+    fi
+    unset _VERIFY_RETRY_LIST _VERIFY_STILL_FAILED _vs _vt2_secs _vt2_env _vt2_env_val
+fi
 
 if [ "$OPENCLAW_PLATFORM" = "vps" ]; then
     # ── VPS ARM ──────────────────────────────────────────────────────────────
@@ -5556,7 +5735,12 @@ if [ -x "$VENV_PY" ]; then
     if ! "$VENV_PY" -c "import reportlab, pptx, pypdf, pytesseract" >/dev/null 2>&1; then
         echo "[$(ts)] FIX 71: installing reportlab python-pptx pypdf pytesseract Pillow with the venv pip (no external-management marker)" >> "$LOG"
         "$VENV_PY" -m pip install --quiet --upgrade pip >> "$LOG" 2>&1 || true
-        "$VENV_PY" -m pip install --quiet reportlab python-pptx pypdf pytesseract Pillow >> "$LOG" 2>&1 \
+        # B17 (2026-12-13): reportlab 5.x needs Python 3.10+; pin <5 on older venvs.
+        _rl_pin_vps="reportlab"
+        _rl_ver_vps="$("$VENV_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "0.0")"
+        case "$_rl_ver_vps" in 0.*|1.*|2.*|3.0|3.1|3.2|3.3|3.4|3.5|3.6|3.7|3.8|3.9) _rl_pin_vps="reportlab<5" ;; esac
+        unset _rl_ver_vps
+        "$VENV_PY" -m pip install --quiet "$_rl_pin_vps" python-pptx pypdf pytesseract Pillow >> "$LOG" 2>&1 \
             && echo "[$(ts)] FIX 71: venv packages OK" >> "$LOG" \
             || echo "[$(ts)] WARN: venv package install failed (see above)" >> "$LOG"
     else
@@ -8558,8 +8742,12 @@ oc_ghl_mcp_scan() {
             # start path. Recognize both by their delivered names+content
             # so a plain marker grep never names the starter in this file
             # (the delivery gate forbids a caller, not a recognition).
+            # The bundle itself ships these inert files; flagging them made
+            # every fresh install MIGRATION_FAILED for files the installer
+            # just delivered. Only a launcher OUTSIDE the shipped set counts.
             _lf_name="${_lf##*/}"
             case "$_lf_name" in
+                ghl-mcp-autostart.sh|ghl-mcp-pin-digest.sh|ghl-mcp-check-pin-digest.sh|ghl-mcp-probe.sh|ghl-mcp-assert-runtime.sh|ghl-mcp-vet-pin.sh) continue ;;
                 *autostart*)
                     grep -qE 'START_REFUSED_RETIRED|RETIRED_VERIFIED_OFF' "$_lf" 2>/dev/null && continue
                     ;;
@@ -9903,6 +10091,19 @@ install_run_full_install_sh
 # same way. No rename/migration path is built; the name-derived slug is the
 # final answer for this box.
 # ----------------------------------------------------------
+# B11 (2026-12-13): atomic-deploy.sh refuses bash 3.2 (fresh Macs ship only
+# /bin/bash 3.2). Install Homebrew bash first when no bash 4+ is on PATH.
+_bash_ver="$(bash --version 2>/dev/null | head -1 | grep -oE 'version [0-9]+' | grep -oE '[0-9]+' | head -1 || echo 0)"
+if [ "${_bash_ver:-0}" -lt 4 ] 2>/dev/null; then
+    _hb_bash=""
+    for _c in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$_c" ] && _hb_bash="$_c" && break; done
+    if [ -z "$_hb_bash" ] && command -v brew >/dev/null 2>&1; then
+        note "Step 15c: installing Homebrew bash (atomic-deploy.sh needs bash 4+)..."
+        brew install bash >>"$LOG_FILE" 2>&1 || warn "brew install bash failed — Command Center bootstrap may fail; see $LOG_FILE"
+    fi
+fi
+unset _bash_ver _hb_bash _c
+
 step "Step 15c: Bootstrapping the locked Command Center shell (OQ-1 shell-first)"
 
 bootstrap_command_center_shell() {
@@ -10465,6 +10666,8 @@ if [ "$OC_PLATFORM" = "mac" ]; then
             else
                 warn "install-rescue-tunnel-watchdog.sh returned non-zero - watchdog NOT confirmed. Re-run by hand: sudo bash $_RESCUE_WD_INSTALLER"
             fi
+        elif [ -f "/Library/LaunchDaemons/com.blackceo.rescue-tunnel-watchdog.plist" ]; then
+            success "Rescue-tunnel watchdog already installed and pinned (root LaunchDaemon present) — no sudo needed"
         else
             warn "No passwordless sudo, so the rescue-tunnel watchdog was NOT installed (the install continues normally). Run this ONE command on this box, entering your own password:"
             warn "    sudo bash $_RESCUE_WD_INSTALLER"
@@ -10739,7 +10942,7 @@ fire_install_kickoff_triplet() {
 ═══════════════════════════════════════════════════════════════════════
 
   Version: ${ONBOARDING_VERSION:-?}
-  Installed on: $plat ($(date '+%Y-%m-%d at %H:%M'))
+  Installed on: ${plat:-unknown platform} ($(date '+%Y-%m-%d at %H:%M' 2>/dev/null || date '+%Y-%m-%d' 2>/dev/null || echo 'unknown date'))
 
 ═══════════════════════════════════════════════════════════════════════
   📋  WHAT TO DO NEXT — JUST ONE STEP
@@ -10950,18 +11153,6 @@ echo ""
 # the non-fatal convention of the surrounding steps). Read-only static gates
 # G1–G8 only (no --probe: the Command Center may not be live yet at this phase).
 # ----------------------------------------------------------
-note "Verifying routing wiring (verify-routing.sh static gates G1–G8)..."
-if [ -f "$ONBOARDING_DIR/scripts/verify-routing.sh" ]; then
-    if bash "$ONBOARDING_DIR/scripts/verify-routing.sh"; then
-        success "verify-routing: all static gates PASS"
-    else
-        warn "verify-routing: one or more gates FAILED — routing/intent-gate wiring incomplete on this box."
-        warn "Install continues; re-run apply-routing-fix.sh, then 'bash scripts/verify-routing.sh' to see which gate. (CEO tool deny gate removed 2026-08-05.)"
-    fi
-else
-    warn "verify-routing.sh not found at $ONBOARDING_DIR/scripts/verify-routing.sh (skipping post-stamp routing verification)"
-fi
-
 # ----------------------------------------------------------
 # CEO Routing Doctrine pre-injection plugin (2026-08-05, Trevor).
 # Replaces the removed CEO gate with a before_prompt_build prompt-injection
@@ -11057,6 +11248,21 @@ PY
 else
     warn "ceo-routing-doctrine extension not found in repo ($_RD_SRC) — skipping install"
 fi
+
+# B12 (2026-12-13): verify AFTER plugin install — G3b reads the plugin dist,
+# which did not exist when verification ran before this block on a fresh box.
+note "Verifying routing wiring (verify-routing.sh static gates G1–G8)..."
+if [ -f "$ONBOARDING_DIR/scripts/verify-routing.sh" ]; then
+    if bash "$ONBOARDING_DIR/scripts/verify-routing.sh"; then
+        success "verify-routing: all static gates PASS"
+    else
+        warn "verify-routing: one or more gates FAILED — routing/intent-gate wiring incomplete on this box."
+        warn "Install continues; re-run apply-routing-fix.sh, then 'bash scripts/verify-routing.sh' to see which gate. (CEO tool deny gate removed 2026-08-05.)"
+    fi
+else
+    warn "verify-routing.sh not found at $ONBOARDING_DIR/scripts/verify-routing.sh (skipping post-stamp routing verification)"
+fi
+
 echo ""
 
 # ----------------------------------------------------------

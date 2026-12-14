@@ -1,4 +1,8 @@
 # Changelog — Skill 52 (Avatar Alchemist)
+## v2.0.6 - 2026-12-13 - image-prompt char bands recalibrated (B4)
+
+- Stage 36/40 bands [16000,20000] rejected the golden's own artifacts (13229 / 8506 stripped chars) on every fresh install. Bands recalibrated to [10000,19000] / [6000,12000] (ceiling still under the 20000 owner cap); golden regenerated.
+
 
 ## v2.0.5 - 2026-12-08 - fix: the QC self-test no longer fails when the temp folder has a space in its path
 

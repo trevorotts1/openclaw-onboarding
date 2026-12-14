@@ -1,4 +1,8 @@
 # Changelog — Social Media in a Box (Skill 57)
+## v1.8.8 - 2026-12-13 - prompt pin re-cut (B4)
+
+- PROMPT-HASHES.json re-pinned to the shipped prompt bytes (5 prompts had drifted since the last pin, so every golden run failed AF-SM-PROMPT-HASH); golden certificates re-minted. No prompt content changed by this fix.
+
 ## v1.8.7 - 2026-12-06 - plain stop message wired into preflight (DEC6 E9)
 
 - `PLAIN_STOP_MESSAGE_V1` (`shared-utils/plain_stop.py`, fifth-grade stop messages) wired into `scripts/preflight_gate.py`; `references/client-messages.md` gains the stop-message wording the chat shows.

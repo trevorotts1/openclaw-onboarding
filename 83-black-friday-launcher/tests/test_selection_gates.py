@@ -185,7 +185,7 @@ class AdapterGateTests(Chain):
                                "--launch-record", str(self.dir / "launch.json"), "--inputs", str(self.dir / "inputs.json"),
                                "--skill71-root", str(S71)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-        self.assertIn("S78-TEST-ONLY-IN-PRODUCTION", proc.stdout)
+        self.assertIn("S78-TEST-ONLY-IN-PRODUCTION", proc.stdout + proc.stderr)  # B21: report_stop logs to stderr by default
         self.assertFalse((self.dir / "run").exists())
 
     def test_a_bare_selection_page_is_refused(self):

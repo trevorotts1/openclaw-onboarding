@@ -190,9 +190,18 @@ if [ -n "$_PR_LIB" ]; then
     fi
     pr_check_ethernet
 else
-    echo "[install] WARNING: power-resilience library not found. Searched:" >&2
-    echo "[install]          $_PR_TRIED" >&2
-    echo "[install]          Skipping the outage-survival gate. This box may be" >&2
-    echo "[install]          provisioned into the undead state (looks fine, never" >&2
-    echo "[install]          comes back after a power cut)." >&2
+    # B1 (2026-12-13): on the documented curl first run this code executes BEFORE
+    # Step 4 extraction, so the library cannot exist yet. Never call that a skip:
+    # on the provision path the gate is DEFERRED and install.sh re-runs it after
+    # extraction (Step 4.1). Only the update path may proceed without it.
+    _PR_MODE="${OPENCLAW_BOOTSTRAP_MODE:-provision}"
+    if [ "$_PR_MODE" = "update" ]; then
+        echo "[update] WARNING: power-resilience library not found (advisory update path). Searched: $_PR_TRIED" >&2
+    else
+        export OPENCLAW_POWER_GATE_DEFERRED=1
+        echo "[install] WARNING: power-resilience library not found. Searched:" >&2
+        echo "[install]          $_PR_TRIED" >&2
+        echo "[install] power-resilience gate DEFERRED until after Step 4 extraction" >&2
+        echo "[install]          (library cannot exist before the package is downloaded)." >&2
+    fi
 fi
