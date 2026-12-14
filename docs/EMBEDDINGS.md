@@ -487,20 +487,40 @@ row and copy the result columns verbatim into the review ticket.
 | SOP | `sops` (id/name/description/task_keywords/steps) in the box's Command Center DB | `resolve_cc_paths()` → the DB the running Command Center opens | `sops.id`, mirrored as `sop_embeddings.sop_id` (`sopEmbeddingRowKey`) | `sop_embeddings.content_sha` (sha256 of `buildSOPEmbedText()`) | `sop_embeddings.embedding_model` / `embedding_dims` |
 | Memory | the agent's own workspace paths recorded by OpenClaw | `agents/<id>/[agent/]openclaw-agent.sqlite`, owner agent `main` first | `memory_index_sources.path` per agent store | none — OpenClaw keeps a hash per source row, not per chunk embed text | `memory_index_meta.value` (`memory_index_meta_v1` JSON: `provider`, `model`, `vectorDims`) |
 
-### Persona index — three mutually exclusive buckets
+### Persona index — buckets mirror the SOP four (absent / wrong_model / wrong_dims / corrupt)
+
+The declared set is not a table. Build it outside SQL from the keys of
+`.personas` in this box's `persona-categories.json` — the same denominators
+`_read_persona_categories_keys()` returns (`shared-utils/embedding_health.py`) —
+then load those slugs into a temp table `declared(slug)` in the index DB
+(or pass them as a bound list). Bind `:active_model = 'gemini-embedding-2'`
+(`GEMINI_EMBED_MODEL` / `GEMINI_MODEL`) and `:active_dims = 3072`
+(`GEMINI_EMBED_DIMS`). `stale_text` is n/a here: persona rows carry no
+per-row text hash comparable across runs in this plan.
+
+'incompatible' means `wrong_dims` **or** `corrupt`, never blob-vs-own-dim
+only: a blob that is internally consistent at the wrong width, or on a
+retired model (`gemini-embedding-001` in `STALE_GEMINI_MODELS`), is dead to
+search exactly like a wrong-width SOP row, even though
+`length(vector) = dim * 4` holds.
 
 ```sql
--- absent: declared in persona-categories.json but no row for the slug
--- stale:  a row exists whose provider/model is not the current contract
--- incompatible: right provider+model, vector byte length disagrees with `dim`
+-- absent: declared slug with no row in this index
+-- wrong_model: row present, embedding model != active (retired slugs land here)
+-- wrong_dims: model = active AND dim NOT IN (NULL, :active_dims)
+-- corrupt: dim present AND length(vector) != dim * 4
 -- Result columns: bucket, slug, provider, model, dim, stored_bytes
 SELECT 'absent' AS bucket, d.slug, NULL, NULL, NULL, NULL
   FROM declared d WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.persona_id = d.slug);
-SELECT 'stale' AS bucket, persona_id, provider, model, dim, length(vector)
-  FROM embeddings WHERE COALESCE(provider,'') NOT IN ('','gemini','ollama');
-SELECT 'incompatible' AS bucket, persona_id, provider, model, dim, length(vector)
+SELECT 'wrong_model' AS bucket, persona_id, provider, model, dim, length(vector)
+  FROM embeddings WHERE COALESCE(model,'') != :active_model;
+SELECT 'wrong_dims' AS bucket, persona_id, provider, model, dim, length(vector)
+  FROM embeddings WHERE model = :active_model AND dim IS NOT NULL AND dim != :active_dims;
+SELECT 'corrupt' AS bucket, persona_id, provider, model, dim, length(vector)
   FROM embeddings WHERE dim IS NOT NULL AND length(vector) != dim * 4;
 ```
+
+Fixture proof: `tests/unit/embedding-persona-buckets-fixture.test.py`.
 
 A persona counts as covered only when its OWN logical slug is present —
 `_persona_ids_in_index()` unions `persona_id` and the legacy `file_path`
@@ -524,11 +544,23 @@ SELECT 'wrong_dims', sop_id, embedding_model, embedding_dims, embedded_at
   FROM sop_embeddings
  WHERE embedding_model = :active_model AND embedding_dims IS NOT NULL
    AND embedding_dims != :active_dims;
-SELECT 'stale_text', sop_id, embedding_model, embedding_dims, embedded_at
-  FROM sop_embeddings
- WHERE embedding_model = :active_model AND content_sha IS NOT NULL
-   AND content_sha != :today_sha;
 ```
+
+`stale_text` is **per-SOP, not one bindable scalar**: the stored hash is
+`sha256(buildSOPEmbedText(sop))` for that procedure's own
+name/description/keywords/steps (`computeSOPContentSha`), so a single
+`:today_sha` bound for the whole table would report the whole corpus or
+none. Do not run it as SQL. Run the script that computes each row's hash:
+
+```bash
+tsx scripts/backfill-sop-embeddings.ts --check-stale
+# fields: missing, wrongModel, wrongDims, contentChanged (stale_text),
+# unverifiedDirty, unverifiedSafe, needsEmbed
+```
+
+Map those fields onto the buckets above: `contentChanged` is `stale_text`,
+`wrongDims` is `wrong_dims`, `wrongModel` is `wrong_model`, `missing` is
+`absent`.
 
 `rankSOPsBySemantic()` filters on model **and** dims (`r.embedding_dims ===
 activeProvider.dims`), so a `wrong_dims` row is dead weight to search while
