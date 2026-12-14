@@ -49,7 +49,7 @@ DEPARTMENTS = ["creative-media", "customer-success", "finance-legal",
 IDENTITIES = DEPARTMENTS + ["general-task", "presentations", "graphics"]
 
 _SNIPPET = r'''
-import importlib.util, json, sys
+import contextlib, importlib.util, io, json, sys
 path = sys.argv[1]
 from pathlib import Path as _P
 _here = _P(path).parent
@@ -67,7 +67,24 @@ out = {
 }
 pool = getattr(mod, "pool_for", None)
 if pool is not None:
-    out["pool"] = {d: pool(d) for d in depts}
+    # pool_for returns an int rc and PRINTS its JSON; capturing stdout is the
+    # only way to compare real pool facts. Feed every copy the one shared
+    # persona-categories.json (the embed's own relative categories path does
+    # not exist, so an unshared call would compare an empty pool).
+    _cats = {}
+    for _anc in _here.parents:
+        _cand = _anc / "22-book-to-persona-coaching-leadership-system" / "persona-categories.json"
+        if _cand.is_file():
+            _cats = json.loads(_cand.read_text(encoding="utf-8"))
+            break
+    out["pool"] = {}
+    for d in depts:
+        _buf = io.StringIO()
+        with contextlib.redirect_stdout(_buf):
+            pool(d, categories_data=_cats)
+        _parsed = json.loads(_buf.getvalue())
+        out["pool"][d] = {"kind": _parsed["kind"], "tags": _parsed["tags"],
+                          "count": _parsed["count"], "pool": _parsed["pool"]}
 print(json.dumps(out, sort_keys=True))
 '''
 
@@ -109,6 +126,10 @@ class EmbedMapResolution(unittest.TestCase):
         embed = load_isolated(EMBED)
         self.assertGreater(len(canon["home_index"]), 0,
                            "canonical selector resolved no map — control failed")
+        for dept, fact in canon.get("pool", {}).items():
+            self.assertIsInstance(fact, dict,
+                                  f"pool[{dept}] is an rc int, not captured pool facts")
+            self.assertIn("count", fact)
         for key in ("home_index", "physical_home", "dept_tags", "union", "pool"):
             if key in canon:
                 self.assertEqual(embed.get(key), canon[key],

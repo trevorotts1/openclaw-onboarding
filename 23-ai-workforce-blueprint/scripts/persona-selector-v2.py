@@ -668,8 +668,10 @@ def _dept_physical_home() -> dict:
     department (General Task: owned by `general`, folder under `operations-delivery`).
 
     Read from department_groups.PHYSICAL_HOME when that loader is importable beside this
-    file, so there is ONE definition; an absent loader returns {} (the answer is then
-    exactly the specialties' own union, which is what a partial install can know)."""
+    file (the loader value wins when present). The packaged embed has no loader beside
+    it, so it carries an inline fallback of the same one-entry value
+    {'general-task': 'operations-delivery'} — PHYSICAL_HOME appears twice in the file
+    (definition site + inline fallback) and the text says so."""
     try:
         import department_groups  # type: ignore  # local module, same folder
         return dict(getattr(department_groups, "PHYSICAL_HOME", {}) or {})
