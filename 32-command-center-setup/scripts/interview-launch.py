@@ -392,7 +392,12 @@ def prebuild(path, app, root):
     update(path,record)
 
 
-def invite(path, root):
+def invite(path, root, send=False):
+    # B18: delivery is a separate, authorized act. The invite stage mints and
+    # verifies; it only DELIVERS a client message when send=True (the
+    # installer's --send-interview-link flag). A repair re-run with no send
+    # flag must never reach the owner. A previously accepted receipt is
+    # honoured without re-sending in both modes.
     state=read(path)
     if state.get('interviewComplete') is True or state.get('buildCompletedAt'): return
     expected={k:state.get(k) for k in ('companyId','tenantId','installationId')}
@@ -412,6 +417,36 @@ def invite(path, root):
         if any(receipt.get(k)!=v for k,v in dict(expected,origin=origin['origin']).items()):
             raise ValueError('invitation delivery receipt identity/origin conflict')
         return receipt if receipt.get('status')=='accepted' and receipt.get('messageId') and receipt.get('recipientHash') else None
+    # B18: an already-accepted invitation needs no sender call in either mode.
+    # Automatic mode never repeats an acknowledged send, sends nothing fresh,
+    # and keeps the recorded acceptance honest.
+    already=accepted()
+    import time
+    already_expiry=already.get('invitationExpiresAt','absent') if already else 'absent'
+    already_usable=already_expiry is None or (type(already_expiry) is int and already_expiry>time.time())
+    if already and already_usable:
+        def record_already(current):
+            if any(current.get(k)!=v for k,v in expected.items()): raise ValueError('identity changed during invitation check')
+            current.setdefault('interviewLaunch',{}).update(status='invitation-accepted',invitation={k:already[k] for k in ('status','messageId','recipientHash','companyId','tenantId','installationId','origin','invitationExpiresAt')})
+            current['interviewLaunch']['invitation']['senderExitCode']=7
+        update(path,record_already)
+        return
+    if not send:
+        # No-send mode: prove issuance without delivery (--mint-only discards
+        # the ticket and writes no ledger line). Nothing reaches the owner.
+        sender=Path(__file__).resolve().parents[2]/'23-ai-workforce-blueprint/scripts/send-interview-link.sh'
+        env=dict(os.environ,OPENCLAW_ROOT=str(root),OPENCLAW_WORKSPACE_ROOT=str(Path(path).parent),INTERVIEW_INVITATION_AUTOMATIC='1')
+        env.pop('FORCE',None)
+        mint=subprocess.run(['bash',str(sender),'--mint-only'],env=env,capture_output=True,text=True)
+        if mint.returncode!=0:
+            update(path,lambda current: current.setdefault('interviewLaunch',{}).update(status='invitation-pending',invitation={'status':'pending','senderExitCode':mint.returncode,'checkedAt':now()}))
+            raise ValueError('invitation mint-only proof failed; sender exit '+str(mint.returncode)+' (nothing sent)')
+        def record_mint(current):
+            if any(current.get(k)!=v for k,v in expected.items()): raise ValueError('identity changed during invitation mint')
+            current.setdefault('interviewLaunch',{}).update(status='invitation-minted',invitation={'status':'minted','delivery':'not-attempted','ticket':'discarded','senderExitCode':0,'checkedAt':now()})
+        update(path,record_mint)
+        print(json.dumps({'stage':'invite','status':'minted','delivery':'not-attempted'}))
+        return
     # The sender resolves today's owner and validates the receipt recipient even
     # on automatic resumes. Automatic mode never repeats an acknowledged send.
     sender=Path(__file__).resolve().parents[2]/'23-ai-workforce-blueprint/scripts/send-interview-link.sh'
@@ -420,7 +455,6 @@ def invite(path, root):
     result=subprocess.run(['bash',str(sender)],env=env,capture_output=True,text=True)
     result_code=result.returncode
     receipt=accepted() if result_code in (0,7,10) else None
-    import time
     # A receipt that records no deadline came from a Command Center whose links
     # stay valid until the interview is complete: there is no clock on it and
     # nothing has run out. A stated deadline is still honoured exactly as
@@ -440,7 +474,7 @@ def invite(path, root):
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('stage',choices=['inspect','initialize','provision','register-access','bind-database','prebuild','invite']);p.add_argument('--state',type=Path,required=True);p.add_argument('--app',type=Path);p.add_argument('--root',type=Path);p.add_argument('--slug');p.add_argument('--name');p.add_argument('--email');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('stage',choices=['inspect','initialize','provision','register-access','bind-database','prebuild','invite']);p.add_argument('--state',type=Path,required=True);p.add_argument('--app',type=Path);p.add_argument('--root',type=Path);p.add_argument('--slug');p.add_argument('--name');p.add_argument('--email');p.add_argument('--send-interview-link',action='store_true',help='authorized delivery: send the interview link to the owner (default: mint-only, nothing sent)');a=p.parse_args()
     try:
         if a.stage=='inspect':
             print(json.dumps(inspect_installation(a.state,a.app)));return 0
@@ -458,7 +492,7 @@ def main():
             # Exit 3 = registry rewritten: the running Command Center still holds the old copy.
             print(json.dumps({'stage':a.stage,'status':'complete','changed':changed}));return 3 if changed else 0
         elif a.stage=='bind-database': bind_database(a.state,a.app)
-        elif a.stage=='invite': invite(a.state,a.root)
+        elif a.stage=='invite': invite(a.state,a.root,send=a.send_interview_link)
         else: prebuild(a.state,a.app,a.root)
         print(json.dumps({'stage':a.stage,'status':'complete'}));return 0
     except Exception as exc:
