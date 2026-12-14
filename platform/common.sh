@@ -327,12 +327,18 @@ oc_retarget_workspace() {
   [ -n "$root" ] || { printf '%s' "$path"; return 0; }
   bound="$root"
   case "$root" in */.openclaw) bound="${root%/.openclaw}" ;; esac
-  case "$path" in
-    "$root"|"$root"/*) printf '%s' "$path"; return 0 ;;
+  # Canonical containment, not string: a spelling inside the root can
+  # symlink out to the live HOME (and a candidate can symlink back).
+  local _root_c _bound_c _path_c
+  _root_c="$(oc_canonical_path "$root")"
+  _bound_c="$(oc_canonical_path "$bound")"
+  _path_c="$(oc_canonical_path "$path")"
+  case "$_path_c" in
+    "$_root_c"|"$_root_c"/*) printf '%s' "$path"; return 0 ;;
   esac
   if [ -n "$bound" ]; then
-    case "$path" in
-      "$bound"|"$bound"/*) printf '%s' "$path"; return 0 ;;
+    case "$_path_c" in
+      "$_bound_c"|"$_bound_c"/*) printf '%s' "$path"; return 0 ;;
     esac
   fi
   base="$(basename "$path")"
@@ -341,9 +347,23 @@ oc_retarget_workspace() {
   case "$path" in
     */departments/*) _tails="departments/${path##*/departments/}" ;;
   esac
+  local _home_c
+  _home_c="$(oc_canonical_path "$HOME")"
   for cand in "$root/$base" "$bound/$base" "$root/workspace" "$bound/.openclaw/workspace"; do
     [ -n "$cand" ] || continue
     [ -d "$cand" ] || continue
+    # Candidate must live under the bound home canonically (sibling clawd
+    # copy counts) and never canonically inside the live HOME -- a symlink
+    # candidate pointing back at live must not win.
+    local _cand_c
+    _cand_c="$(oc_canonical_path "$cand")"
+    case "$_cand_c" in
+      "$_bound_c"|"$_bound_c"/*) ;;
+      *) continue ;;
+    esac
+    case "$_cand_c" in
+      "$_home_c"|"$_home_c"/*) continue ;;
+    esac
     score=0
     [ -f "$cand/AGENTS.md" ] && score=1
     if [ "$score" -gt "$best_score" ]; then best="$cand"; best_score="$score"; fi
@@ -353,6 +373,15 @@ oc_retarget_workspace() {
     for cand in "$root/$_tails" "$bound/$_tails" "$root/clawd/$_tails" "$bound/clawd/$_tails"; do
       [ -n "$cand" ] || continue
       [ -d "$cand" ] || continue
+      local _cand_c2
+      _cand_c2="$(oc_canonical_path "$cand")"
+      case "$_cand_c2" in
+        "$_bound_c"|"$_bound_c"/*) ;;
+        *) continue ;;
+      esac
+      case "$_cand_c2" in
+        "$_home_c"|"$_home_c"/*) continue ;;
+      esac
       score=0
       [ -f "$cand/AGENTS.md" ] && score=1
       if [ "$score" -gt "$best_score" ]; then best="$cand"; best_score="$score"; fi
@@ -435,6 +464,17 @@ PY
   # names the live home's clawd; under a pin whose home differs from $HOME
   # it must retarget to the copy equivalent or fail loud (never follow live).
   if [[ -n "${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}" ]]; then
+    # K3 fires only under a GIVEN root whose bound home differs from $HOME
+    # (a foreign copy pin). On a live box (bound home == $HOME) the
+    # configured workspace is honoured as before, wherever it lives.
+    # An explicit OPENCLAW_WORKSPACE_PATH / OPENCLAW_WORKSPACE_ROOT pin is
+    # caller intent (same authority as the root pin) and is preserved
+    # verbatim -- unless it canonically names a path inside the live
+    # $HOME while the root pin binds a foreign home: under a foreign pin
+    # a pin that resolves into the live home is the mac3 seeded-live
+    # shape, so it retargets or refuses like a copied-config path.
+    # Retarget or refusal below therefore stays scoped to paths escaping
+    # a foreign pin -- never to external explicit pins or live-box configs.
     local _given_root="${OPENCLAW_ROOT:-${OC_ROOT:-${OC_CONFIG:-}}}"
     _given_root="${_given_root%/}"
     local _ws_canon _root_canon
@@ -445,15 +485,34 @@ PY
       *)
         local _bound_home="$_given_root"
         case "$_given_root" in */.openclaw) _bound_home="${_given_root%/.openclaw}" ;; esac
-        local _bound_canon
+        local _bound_canon _home_canon
         _bound_canon="$(oc_canonical_path "$_bound_home")"
+        _home_canon="$(oc_canonical_path "$HOME")"
+        if [ -n "${OPENCLAW_WORKSPACE_PATH:-${OPENCLAW_WORKSPACE_ROOT:-}}" ]; then
+          # Explicit pin: preserved verbatim except the foreign-pin
+          # live-home shape above -- external pins stay caller intent.
+          case "$_ws_canon" in
+            "$_home_canon"|"$_home_canon"/*)
+              if [ "$_bound_canon" = "$_home_canon" ]; then :; else
+                local _retargeted
+                if _retargeted="$(oc_retarget_workspace "$workspace" "$_given_root")"; then
+                  echo "  [workspace] pinned workspace retarget: $workspace -> $_retargeted (box root pin $_given_root; bound home $_bound_home differs from HOME $HOME)" >&2
+                  workspace="$_retargeted"
+                else
+                  echo "  [workspace] pinned workspace $workspace is outside bound home $_bound_home with no copy equivalent under $_given_root -- REFUSING to follow it (K3 pin containment)" >&2
+                  return 1
+                fi
+              fi
+              ;;
+          esac
+        elif [ "$_bound_canon" = "$_home_canon" ]; then
+          : # Live box: configured workspace honoured wherever it lives.
+        else
         case "$_ws_canon" in
           "$_bound_canon"|"$_bound_canon"/*)
             # Inside the bound home but outside the root: legit company-tree
             # layout (~/clawd beside ~/.openclaw). Only retarget when that
             # home is NOT the process HOME (a foreign copy pin).
-            local _home_canon
-            _home_canon="$(oc_canonical_path "$HOME")"
             if [ "$_bound_canon" != "$_home_canon" ]; then
               local _retargeted
               if _retargeted="$(oc_retarget_workspace "$workspace" "$_given_root")"; then
@@ -476,6 +535,7 @@ PY
             fi
             ;;
         esac
+        fi
         ;;
     esac
   fi

@@ -84,17 +84,22 @@ case "$OC_CONFIG" in /*) ;; *) echo "Onboarding client root must be absolute" >&
 # default is not a pin, and treating it as one refuses legitimate explicit
 # ONBOARDING_STATE_FILE callers (unit tests, resume scripts) whose state
 # file legitimately lives beside the config dir tree.
-if [[ -n "${OPENCLAW_ROOT:-}" || -n "${OC_ROOT:-}" ]]; then _K1_PINNED=1; else _K1_PINNED=""; fi
+if [[ -n "${OPENCLAW_ROOT:-}" || -n "${OC_ROOT:-}" || -n "${OC_CONFIG:-}" ]]; then _K1_PINNED=1; else _K1_PINNED=""; fi
 OC_ROOT="${OC_ROOT:-$OC_CONFIG}"
 export OC_CONFIG OC_ROOT OPENCLAW_ROOT
 : "${OC_SKILLS_DIR:=$OC_CONFIG/skills}"
 # K3: the state file lives in the workspace on every box this lib serves via
 # the obs_* shim (OBS_STATE_FILE), but oc_* defaults it to <root>/.onboarding-
 # state.json. Under a GIVEN pin whose bound home differs from $HOME, a
-# pre-set ONBOARDING_STATE_FILE or OPENCLAW_WORKSPACE_PATH pointing outside
-# the bound root must retarget to the copy equivalent or be refused, never
-# followed live. Unpinned: unchanged.
-if [[ -n "${_K1_PINNED:-}" ]]; then
+# pre-set ONBOARDING_STATE_FILE canonically inside the live $HOME must
+# retarget to the copy equivalent or be refused, never followed live
+# (mac3 seeded-live shape). A state file canonically OUTSIDE the live
+# $HOME is external caller intent and is preserved verbatim, as is any
+# state file on a live box (bound home == $HOME). Unpinned: unchanged.
+if [[ -n "${_K1_PINNED:-}" && -n "${ONBOARDING_STATE_FILE:-}" ]]; then
+  # Entry presence only: a re-source after the default below fires this
+  # guard on the lib's own <root>/.onboarding-state.json -- external to
+  # live $HOME under a foreign pin, so preserved; never a caller pin.
   _k3_given_root="${OPENCLAW_ROOT:-$OC_ROOT}"
   _k3_bound="$_k3_given_root"
   case "$_k3_given_root" in */.openclaw) _k3_bound="${_k3_given_root%/.openclaw}" ;; esac
@@ -104,13 +109,16 @@ if [[ -n "${_K1_PINNED:-}" ]]; then
     if [[ -n "${ONBOARDING_STATE_FILE:-}" ]]; then
       _k3_state_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$ONBOARDING_STATE_FILE" 2>/dev/null)" || _k3_state_c="$ONBOARDING_STATE_FILE"
       case "$_k3_state_c" in
-        "$_k3_bound_c"|"$_k3_bound_c"/*) : ;;
-        *)
+        "$_k3_home_c"|"$_k3_home_c"/*)
           _k3_state_dir="$(dirname "$ONBOARDING_STATE_FILE")"
           _k3_base="$(basename "$_k3_state_dir")"
           _k3_found=""
           for _k3_cand in "$_k3_given_root/$_k3_base" "$_k3_bound/$_k3_base" "$_k3_given_root/workspace" "$_k3_bound/.openclaw/workspace"; do
-            if [ -d "$_k3_cand" ]; then _k3_found="$_k3_cand"; break; fi
+            [ -d "$_k3_cand" ] || continue
+            _k3_cand_c="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$_k3_cand" 2>/dev/null)" || _k3_cand_c="$_k3_cand"
+            case "$_k3_cand_c" in "$_k3_bound_c"|"$_k3_bound_c"/*) ;; *) continue ;; esac
+            case "$_k3_cand_c" in "$_k3_home_c"|"$_k3_home_c"/*) continue ;; esac
+            _k3_found="$_k3_cand"; break
           done
           if [ -n "$_k3_found" ]; then
             echo "  [workspace] pinned state retarget: $ONBOARDING_STATE_FILE -> $_k3_found/.onboarding-state.json (box root pin $_k3_given_root; bound home $_k3_bound differs from HOME $HOME)" >&2
