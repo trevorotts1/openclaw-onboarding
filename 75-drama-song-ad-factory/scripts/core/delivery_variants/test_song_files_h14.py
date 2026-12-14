@@ -37,39 +37,39 @@ class SongFiles(unittest.TestCase):
         shutil.rmtree(self.t, ignore_errors=True)
 
     def build(self, instr=None):
-        rows = sf.build_song_files(self.mix, self.d, "Kiesett Ad", instr)
+        rows = sf.build_song_files(self.mix, self.d, "Sample Ad", instr)
         sf.write_song_docs(self.d, rows)
         return rows
 
     def test_full_delivery_passes_and_lists(self):
         rows = self.build(instr=self.mix)
         self.assertEqual(sorted(r["file"] for r in rows), [
-            "Kiesett-Ad-instrumental.mp3", "Kiesett-Ad-instrumental.wav",
-            "Kiesett-Ad.mp3", "Kiesett-Ad.wav"])
-        self.assertEqual(sf.check_song_files(self.d, "Kiesett Ad")[0], "PASS")
-        self.assertIn("Kiesett-Ad.mp3", (self.d / "README.md").read_text())
-        mp3 = [r for r in rows if r["file"] == "Kiesett-Ad.mp3"][0]
+            "Sample-Ad-instrumental.mp3", "Sample-Ad-instrumental.wav",
+            "Sample-Ad.mp3", "Sample-Ad.wav"])
+        self.assertEqual(sf.check_song_files(self.d, "Sample Ad")[0], "PASS")
+        self.assertIn("Sample-Ad.mp3", (self.d / "README.md").read_text())
+        mp3 = [r for r in rows if r["file"] == "Sample-Ad.mp3"][0]
         self.assertGreaterEqual(mp3["bit_rate"], 315000)
 
     def test_no_instrumental_is_fine(self):
         self.build()
-        self.assertEqual(sf.check_song_files(self.d, "Kiesett Ad")[0], "PASS")
+        self.assertEqual(sf.check_song_files(self.d, "Sample Ad")[0], "PASS")
 
     def test_missing_song_file_fails_qc(self):
         self.build()
-        (self.d / "Kiesett-Ad.wav").unlink()
-        v, why = sf.check_song_files(self.d, "Kiesett Ad")
-        self.assertEqual(v, "FAIL"); self.assertIn("Kiesett-Ad.wav", why)
+        (self.d / "Sample-Ad.wav").unlink()
+        v, why = sf.check_song_files(self.d, "Sample Ad")
+        self.assertEqual(v, "FAIL"); self.assertIn("Sample-Ad.wav", why)
 
     def test_missing_instrumental_listed_in_receipt_fails(self):
         self.build(instr=self.mix)
-        (self.d / "Kiesett-Ad-instrumental.mp3").unlink()
-        self.assertEqual(sf.check_song_files(self.d, "Kiesett Ad")[0], "FAIL")
+        (self.d / "Sample-Ad-instrumental.mp3").unlink()
+        self.assertEqual(sf.check_song_files(self.d, "Sample Ad")[0], "FAIL")
 
     def test_unlisted_in_readme_fails(self):
         self.build()
         (self.d / "README.md").write_text("# nothing\n")
-        self.assertEqual(sf.check_song_files(self.d, "Kiesett Ad")[0], "FAIL")
+        self.assertEqual(sf.check_song_files(self.d, "Sample Ad")[0], "FAIL")
 
     def test_no_receipt_fails_and_cli_exit(self):
         self.d.mkdir()

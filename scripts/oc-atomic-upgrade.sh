@@ -90,7 +90,7 @@
 #      after the stop), then `openclaw doctor --fix --non-interactive --force` once, then config validate,
 #      gateway start, stability, /healthz, and a re-check that 0 workspaces are still repointed.
 #
-# ONE MORE (v1.7.0, Monique Tucker's Docker box, same day)
+# ONE MORE (v1.7.0, a client's Docker box, same day)
 # ctr  `--rebind-workspaces` INSIDE a Docker/VPS container (the roll runs update-skills.sh there) no longer
 #      refuses with 79. It stops the gateway the image wrapper spawned (the wrapper never respawns it), asks
 #      the HOST relay to pause the host gateway watchdog first (it docker-restarted the container and killed
@@ -122,7 +122,7 @@
 #      and its removal is VERIFIED (a lock still on disk is reported loudly, never silently left).
 #
 # TWO MORE (v1.9.0, canary C11: Docker boxes, Dec 10 2026)
-# cold Monique Tucker's Contabo container took about 4.5 minutes to cold-boot, so a 5-minute
+# cold a client's Contabo container took about 4.5 minutes to cold-boot, so a 5-minute
 #      down budget cannot hold on that box however fast the steps run. Docker upgrades now
 #      record coldBootSeconds=270 (env OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS overrides) in the
 #      result file and the gateway-down step, and print it in the summary. The budget rule
@@ -327,7 +327,7 @@
 #                                    longer window: an explicit value above 300 raises this bound to it.
 #   OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS  v1.9.0: stated cold-boot estimate for a Docker box,
 #                                    recorded in the result file (default 270, about 4.5 min:
-#                                    Monique Tucker's container, Dec 10 2026). Docker only.
+#                                    a client's container, Dec 10 2026). Docker only.
 #   OC_ATOMIC_PLUGINS_UPDATE_TIMEOUT    v1.9.0: seconds `openclaw plugins update` may run in
 #                                    the stopped Docker window before it is killed and the
 #                                    run rolls back (default 900). Docker only.
@@ -451,7 +451,7 @@ elif [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ]; then
   unset _down_dt
 fi
 DOCTOR_BOUNDED_BY_DOWN=0   # 1 once the down budget (not the doctor timeout) killed doctor
-DOCKER_COLD_BOOT_SECONDS="$(_uint "${OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS:-}" 270)"  # v1.9.0 stated Docker cold boot (Monique: ~4.5 min)
+DOCKER_COLD_BOOT_SECONDS="$(_uint "${OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS:-}" 270)"  # v1.9.0 stated Docker cold boot (a client: ~4.5 min)
 PLUGINS_UPDATE_TIMEOUT="$(_uint "${OC_ATOMIC_PLUGINS_UPDATE_TIMEOUT:-}" 900)"      # v1.9.0 stopped-window plugins update bound
 SKIP_PLUGINS_UPDATE="${OC_ATOMIC_SKIP_PLUGINS_UPDATE:-0}"                          # v1.9.0: "1" deliberately skips step 7e
 PLUGINS_UPDATE_RC=""   # v1.9.0: rc of the step 7e plugins update ("" = not run on this path)
@@ -2645,7 +2645,7 @@ _reap_orphan_gateways() {
 # ─────────────────────────────────────────────────────────────────────────────
 # `doctor` imports every enabled plugin's module at startup. When one plugin's import is
 # gone (ERR_MODULE_NOT_FOUND from an `openclaw/plugin-sdk/...` export) it SPINS instead of
-# failing: Star Bobatoon's `doctor --fix` hung until it was killed by hand. The load happens at
+# failing: a client's `doctor --fix` hung until it was killed by hand. The load happens at
 # startup, before doctor changes anything, so killing it there costs nothing. When the bounded
 # doctor (_migrate_state_with_doctor) is killed - early by the loop detector in _run_bounded, or at
 # its bound - or dies, and its own output names one enabled plugin entry, that entry - and only its
@@ -2938,7 +2938,7 @@ _refuse_banner() {
 # ─────────────────────────────────────────────────────────────────────────────
 # The roll runs update-skills.sh INSIDE the container (bfr-roll.py: ssh <host> docker exec), so the
 # ten-department migration calls --rebind-workspaces in here. Until v1.6.0 that refused (exit 79) and every
-# moved department agent kept refusing messages. What Monique Tucker's repair on 2026-12-06 proved:
+# moved department agent kept refusing messages. What a client's repair on 2026-12-06 proved:
 #
 # wrapper  On the Hostinger image the gateway is spawned ONCE by the image wrapper (`node server.mjs`, cwd
 #          /hostinger): `spawn("openclaw", ["gateway","run","--port",<port>,"--bind","loopback"])`, stdio
@@ -2963,7 +2963,7 @@ _refuse_banner() {
 # doctor   OpenClaw 2026.11.3 has no exclude for doctor's pre-repair capture (dist/doctor-original-capture-*.mjs:
 #          a fixed 600 s bound, then "Original state capture was unavailable ... Doctor will continue"), and no
 #          scoped fix (--only/--skip need --lint). So nothing is excluded; doctor's own 600 s cap bounds the
-#          capture. Monique's doctor ran ~63 minutes, so the container default bound is 5400 s.
+#          capture. a client's doctor ran ~63 minutes, so the container default bound is 5400 s.
 #
 # rc 0 rebound (or nothing to do) and the state database shows 0 repointed, gateway answering /healthz;
 # 78 refused or rolled back (gateway answering again); 70 the gateway could not be brought back; 71 doctor
@@ -3808,7 +3808,7 @@ do_upgrade() {
     echo "    7a0. (launchd) FTS5 repair under the same node, bounded ${FTS_TIMEOUT}s: PRAGMA integrity_check on every agent and state database; ONLY the FTS5 indexes it names are rebuilt, ONLY when every finding is an FTS5 finding (any other finding: nothing touched, doctor decides); re-checked after; nothing copied or deleted; a failed or unfinished repair rolls back before doctor runs"
     echo "    7a1. (launchd) doctor spinning on a plugin whose module cannot load (the same ERR_MODULE_NOT_FOUND ${DOCTOR_LOOP_LINES} times, or the bound) is killed; the plugin is named from its output, ONLY plugins.entries.<id>.enabled is set to false (recorded; never the allow list, never install/enable/update), and doctor runs again"
     echo "    7b. map retired values (skills.workshop.autonomous.mode propose -> off) then \`openclaw config validate\` with the NEW binary (job is out, so no gateway to contend with; against a SERVING gateway the check runs on a private copy in a private state dir under known-good/known-bad controls); rejected = roll back"
-    echo "    7e. (docker only, v1.9.0) with the container stopped and the config validated: \`openclaw plugins update\` (bounded ${PLUGINS_UPDATE_TIMEOUT}s; the CLI refuses it while the gateway runs, so it can only run here); a failure or timeout rolls back. The result file records this box's stated cold-boot estimate (coldBootSeconds, default ${DOCKER_COLD_BOOT_SECONDS}s — about 4.5 min on Monique Tucker's container) beside the measured down time"
+    echo "    7e. (docker only, v1.9.0) with the container stopped and the config validated: \`openclaw plugins update\` (bounded ${PLUGINS_UPDATE_TIMEOUT}s; the CLI refuses it while the gateway runs, so it can only run here); a failure or timeout rolls back. The result file records this box's stated cold-boot estimate (coldBootSeconds, default ${DOCKER_COLD_BOOT_SECONDS}s — about 4.5 min on a client's container) beside the measured down time"
     echo "    8. stop any orphan gateway again, reap stale state-database holders again; bootstrap $GATEWAY_LABEL; require a STABLE pid for ${STABILITY_SECONDS}s, /healthz 200, and the launched package at $TARGET_VERSION"
     echo "    8b. upgrade proven complete: delete the config backup this run wrote (any rollback keeps it)"
     echo "    9. release the lock (and PROVE it is gone), re-arm $SELFHEAL_LABEL, reopen the OpenClaw Mac app if step 2a quit it"
@@ -4205,7 +4205,7 @@ do_upgrade() {
   [ -z "$WORKSPACE_REPORT" ] || _say "  workspaces: $WORKSPACE_REPORT"
   [ "$DOCTOR_LATE" = "0" ] || _say "  doctor : killed at the ${DOCTOR_TIMEOUT}s bound after \"Doctor complete.\"; every later check passed"
   _say "  mac app: ${APP_REPORT:-not running when this began - left closed}"
-  [ "$SUPERVISOR" != "docker" ] || _say "  plugins update: rc=${PLUGINS_UPDATE_RC:-skipped} (run with the gateway stopped, step 7e; cold boot estimate ${DOCKER_COLD_BOOT_SECONDS}s — about 4.5 min on Monique Tucker's container)"
+  [ "$SUPERVISOR" != "docker" ] || _say "  plugins update: rc=${PLUGINS_UPDATE_RC:-skipped} (run with the gateway stopped, step 7e; cold boot estimate ${DOCKER_COLD_BOOT_SECONDS}s — about 4.5 min on a client's container)"
   _say "  downtime: ${DOWN_SECONDS:-0}s measured (stop -> first /healthz 200; rule: at most 300s) — result file $(_result_file)"
   if [ "${DOWN_SECONDS:-0}" -gt 300 ]; then
     _warn "the gateway was down ${DOWN_SECONDS}s — OVER the 300s rule. The roll tool reads this number and calls the box red."

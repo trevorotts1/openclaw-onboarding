@@ -190,7 +190,7 @@ class MatcherAliases(_Sandbox):
         self.assertIn("no comparable template", how)
 
 
-# Nicole Hill's real stubs (diagnosis 2026-12-07): container, department, folder, title on disk.
+# Dana Sample's real stubs (diagnosis 2026-12-07): container, department, folder, title on disk.
 NICOLE = [
     ("creative-media", "presentations", "35-infographic-checklist", "Infographic Checklist"),
     ("customer-success", "account-management", "03-email-deliverability",
@@ -218,7 +218,7 @@ def _py(script, *args, tmp):
 
 
 class NicoleFrontDoorOrder(unittest.TestCase):
-    """Hint-free front-door order on Nicole's real departments: repair with no hint
+    """Hint-free front-door order on a client's real departments: repair with no hint
     argument, then the author step in the front door's own mode."""
 
     def setUp(self):

@@ -79,7 +79,7 @@ EOF
   cat > "$c/bin/docker" <<'DEOF'
 #!/bin/bash
 case "$*" in
-  "ps --format {{.Names}}") printf '%s\n' "${FAKE_CTR:-monique-box-1}" ;;
+  "ps --format {{.Names}}") printf '%s\n' "${FAKE_CTR:-jane-box-1}" ;;
   "port "*) printf '0.0.0.0:18789\n' ;;
   inspect*) printf 'node\n' ;;
   *) exit 0 ;;
@@ -112,12 +112,12 @@ ack() { cat "$CASE/oc/fleet-refresh/host-watchdog/ack" 2>/dev/null; }
 wait_for() { local i=0; while [ "$i" -lt 60 ]; do eval "$1" && return 0; sleep 0.2; i=$((i+1)); done; return 1; }
 
 echo "=== A: a pause request pauses exactly the named container's instance ==="
-host_box a monique-box-1
-CONTAINER_NAME=monique-box-1
+host_box a jane-box-1
+CONTAINER_NAME=jane-box-1
 relay_bg
 write_request pause n1 1800
 if wait_for '[ -f "$CASE/wd-a/paused" ]' \
-   && grep -qx "nonce=n1 state=paused detail=paused=monique-box-1 dirs=$CASE/wd-a" <<<"$(ack)" \
+   && grep -qx "nonce=n1 state=paused detail=paused=jane-box-1 dirs=$CASE/wd-a" <<<"$(ack)" \
    && [ ! -e "$CASE/wd-b/paused" ]; then
   pass "A: state=paused, this container's pause file created, the other container's untouched"
 else
@@ -139,8 +139,8 @@ fi
 relay_stop
 
 echo "=== C: release removes exactly what the relay made ==="
-host_box c monique-box-1
-CONTAINER_NAME=monique-box-1
+host_box c jane-box-1
+CONTAINER_NAME=jane-box-1
 relay_bg
 write_request pause n3 1800
 if ! wait_for '[ -f "$CASE/wd-a/paused" ]'; then fail "C: pause never appeared"; else
@@ -155,8 +155,8 @@ fi
 relay_stop
 
 echo "=== D: a ttl expiry removes the relay's pause with no release ==="
-host_box d monique-box-1
-CONTAINER_NAME=monique-box-1
+host_box d jane-box-1
+CONTAINER_NAME=jane-box-1
 RELAY_MAX=6 relay_bg
 write_request pause n5 1
 wait_for 'grep -q "ttl reached" "$CASE/relay.out"' || true
@@ -168,8 +168,8 @@ fi
 relay_stop
 
 echo "=== E: an operator's own pause file is never removed by the relay ==="
-host_box e monique-box-1
-CONTAINER_NAME=monique-box-1
+host_box e jane-box-1
+CONTAINER_NAME=jane-box-1
 : > "$CASE/wd-a/paused"          # set by the operator, before this relay ever ran
 relay_bg
 write_request release n6 0
@@ -182,8 +182,8 @@ fi
 relay_stop
 
 echo "=== F: one answer per nonce; an unknown op is undetermined ==="
-host_box f monique-box-1
-CONTAINER_NAME=monique-box-1
+host_box f jane-box-1
+CONTAINER_NAME=jane-box-1
 relay_bg
 write_request pause n7 1800
 wait_for 'grep -q "^nonce=n7 " <<<"$(ack)"' || true
@@ -249,16 +249,16 @@ else
 fi
 
 echo "=== I: the installer arms a per-container state dir + the relay's authority file ==="
-host_box i monique-box-1
+host_box i jane-box-1
 ( env -i HOME="$CASE/home" PATH="$CASE/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$CASE" \
-    OPENCLAW_CONTAINER_NAME=monique-box-1 GATEWAY_WATCHDOG_PORT=18789 \
+    OPENCLAW_CONTAINER_NAME=jane-box-1 GATEWAY_WATCHDOG_PORT=18789 \
     bash "$INSTALLER" >"$CASE/installer.out" 2>&1 ) || true
-INST="$CASE/home/.openclaw-host-watchdog/monique-box-1"
+INST="$CASE/home/.openclaw-host-watchdog/jane-box-1"
 if grep -cF "GATEWAY_WATCHDOG_STATE_DIR=$INST" "$CASE/home/crontab.txt" 2>/dev/null | grep -qx 1 \
-   && [ "$(cat "$CASE/home/.openclaw-host-watchdog/instances/monique-box-1.dir" 2>/dev/null)" = "$INST" ]; then
+   && [ "$(cat "$CASE/home/.openclaw-host-watchdog/instances/jane-box-1.dir" 2>/dev/null)" = "$INST" ]; then
   pass "I: the cron line and the authority file name the same per-container state dir"
 else
-  fail "I: cron=$(tail -2 "$CASE/home/crontab.txt" 2>/dev/null) dirfile=$(cat "$CASE/home/.openclaw-host-watchdog/instances/monique-box-1.dir" 2>/dev/null)"
+  fail "I: cron=$(tail -2 "$CASE/home/crontab.txt" 2>/dev/null) dirfile=$(cat "$CASE/home/.openclaw-host-watchdog/instances/jane-box-1.dir" 2>/dev/null)"
 fi
 
 echo "=== J: control - a SHARED state dir stands one box's watchdog down for another's pause ==="

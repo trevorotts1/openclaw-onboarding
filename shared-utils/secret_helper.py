@@ -68,7 +68,7 @@ def _extra_store_candidates() -> List[str]:
 
 ENV_FILE_CANDIDATES = _extra_store_candidates() + [
     # Lowest priority (later entries win in _build_env_map): the workspace
-    # secrets.env some boxes (e.g. Corey Sams VPS) keep a key in (KEF001).
+    # secrets.env some boxes (e.g. a client VPS) keep a key in (KEF001).
     "/data/.openclaw/workspace/secrets.env",
     os.path.expanduser("~/.openclaw/workspace/secrets.env"),
     "/home/node/.openclaw/secrets/.env",

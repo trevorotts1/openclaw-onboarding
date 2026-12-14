@@ -1,7 +1,7 @@
 #!/usr/bin/env python3 -I
-"""C8R consolidation-proof: Monique false-loss shape (S3 87+59, P3 6486).
+"""C8R consolidation-proof: Jane false-loss shape (S3 87+59, P3 6486).
 
-Verdict: MONIQUE-DATA-SAFETY-20261212.md -- no real loss; S3/P3 proof
+Verdict: JANE-DATA-SAFETY-20261212.md -- no real loss; S3/P3 proof
 artifacts. Before: link-blind walks read migrator links as gone,
 AGENTS.md/TOOLS.md restamps counted as altered, the generated MEMORY.md
 index counted as altered, and P3 named only "departments" for all trees.
@@ -88,8 +88,8 @@ class TestC8RHelpers(unittest.TestCase):
         print("P3 label: %s | %s" % (ws, mf))
 
 
-class TestMoniqueShape(unittest.TestCase):
-    """Build the Monique shape, snapshot with the OLD rules stated inline,
+class TestjaneShape(unittest.TestCase):
+    """Build the Jane shape, snapshot with the OLD rules stated inline,
     then prove the NEW manifests/checks read zero false loss."""
 
     def build(self, base):
@@ -180,7 +180,7 @@ class TestMoniqueShape(unittest.TestCase):
 
     def test_legacy_snapshot_s3_and_p3_checks(self):
         """Old snapshot (pre-fix rules) against the new checks, shaped like
-        Monique: 87 link paths + 59 restamps in, genuine delete named."""
+        Jane: 87 link paths + 59 restamps in, genuine delete named."""
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             tree = self.build(base)
@@ -214,7 +214,7 @@ class TestMoniqueShape(unittest.TestCase):
             s3 = [r for r in results if r.id == "S3"]
             self.assertTrue(s3, results)
             self.assertEqual(s3[0].status, "pass", s3[0].detail)
-            print("legacy Monique S3: pass (%s)" % s3[0].detail)
+            print("legacy Jane S3: pass (%s)" % s3[0].detail)
 
 
 class TestP3TreeNaming(unittest.TestCase):

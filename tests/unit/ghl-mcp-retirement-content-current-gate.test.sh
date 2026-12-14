@@ -328,7 +328,7 @@ echo "$OUT" | grep -q 'already checked in this run' && ok "second call reports t
   || bad "second call did not report the exactly-once skip: $OUT"
 
 # ===========================================================================
-# STATE 6 — UNFINISHED RETIREMENT, EVERYTHING ALREADY OFF (FR5, Monique Tucker
+# STATE 6 — UNFINISHED RETIREMENT, EVERYTHING ALREADY OFF (FR5, Jane Doe
 # roll 2026-12-06). --status says RETIRE_RECEIPT_PENDING; the updater must run
 # --retire to FINISH it (stage 2 does not apply: nothing is running), never
 # skip it the way it skipped on VERIFIED_OFF.

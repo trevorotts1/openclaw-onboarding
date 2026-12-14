@@ -2,7 +2,7 @@
 # w4-link-shared-hash-reuse.test.sh (W4) -- _lsc_sha256(CANON) must be called
 # exactly once per canonical file per unify run, never once per copy.
 #
-# Evidence (monique14 pass1, pin bad1b2809): link-shared copied=6500 files in
+# Evidence (jane14 pass1, pin bad1b2809): link-shared copied=6500 files in
 # ~22 min. _lsc_write_copy re-hashed the canonical SRC on every copy to verify
 # the temp file, although link_shared_core_files already precomputed the same
 # digests once (CANON_HASH_AGENTS/TOOLS/USER) in the same run. Fix: pass the

@@ -188,7 +188,7 @@ def _gaps_marks_from_repair(repair: dict) -> list:
     this run (R5): every 'REVIEW <path>:' line in the placeholder-sops detail
     -- the repair left those files byte-identical for a human (exit 3,
     gaps-left-for-human) with no ROUTED notice and no SOP-NEEDED record
-    naming the live file, exactly Monique's shipped-name stubs. Paths are
+    naming the live file, exactly a client's shipped-name stubs. Paths are
     already <dept>/... relative to the departments tree (the repair's rel).
     Sorted, de-duplicated; never raises."""
     import re

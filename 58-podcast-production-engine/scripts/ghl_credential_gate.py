@@ -1603,7 +1603,7 @@ def _selftest() -> int:
         check("podbean broker pair OK", g.run().exit_code, EXIT_PASS)
 
         # 14. INCIDENT-REPRO (F1, TWO STORE): a generic GOHIGHLEVEL_API_KEY in the
-        # live process env (the exact shape of Leanne's box, where GOHIGHLEVEL_*
+        # live process env (the exact shape of a client's box, where GOHIGHLEVEL_*
         # are seeded via openclaw.json) must NOT outrank PODCAST_ENGINE_GHL_PIT
         # sitting in a LATER store (secrets/.env). Alias-major resolution required.
         ENGINE_LOC = "LOC_ENGINE_1234567890"

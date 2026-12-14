@@ -57,9 +57,9 @@ import delivery_checklist.delivery_checklist as dc   # noqa: E402
 import batch_zip.batch_zip as bz                      # noqa: E402
 
 RATE = 8000
-AUTHOR = "Kiesett Parker"
+AUTHOR = "Jane Doe"
 TITLE = "Stop Stale"
-BANNER = "https://example.test/kiesett-stop-stale"
+BANNER = "https://example.test/sample-stop-stale"
 
 
 def write_wav(path, seconds=1.0, pattern="tone"):
@@ -229,7 +229,7 @@ class SongMp3DoneWhen(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ads = []
-            for author, title in (("Kiesett Parker", "Stop Stale"),
+            for author, title in (("Jane Doe", "Stop Stale"),
                                   ("Sample Client", "Marico")):
                 adir = root / "ads" / title
                 adir.mkdir(parents=True)

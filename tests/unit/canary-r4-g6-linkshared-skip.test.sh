@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # canary-r4-g6-linkshared-skip.test.sh (CANARY R4 G6, rerun3 item 6)
 #
-# THE DEFECT (roll 20261211T174724Z-bfr-canary4, Monique Tucker VPS).
+# THE DEFECT (roll 20261211T174724Z-bfr-canary4, Jane Doe VPS).
 # Pass 1 ran ~76 min, pass 2 ~62 min: link-shared BACKUP+PRUNE+COPY over
 # thousands of role folders, repeated unchanged on pass 2. F7 (#4379) added
 # the cmp identical-skip to install.sh, and update-skills.sh already had the
@@ -13,7 +13,7 @@
 #      (_lsc_prune_baks) runs BEFORE the identical check for every file, so
 #      an already-identical target still pays a PRUNE line + ls/sort/rm work
 #      whenever it carries >UNIFY_BAK_KEEP backups — the exact population a
-#      converged Monique tree holds. Task rule: identical targets are
+#      converged Jane tree holds. Task rule: identical targets are
 #      skipped ENTIRELY (no backup file, no copy, no prune).
 #
 #   B. CANONICAL FLAG CHURN (update-skills.sh). write_update_pending_flag()
@@ -37,7 +37,7 @@
 #   B1. Pass-1 flag (summary + skills csv) vs pass-2 flag (empty): probe
 #       reports unchanged, canonical bytes untouched.
 #   B2. A real version change still reports changed (never frozen).
-#   B3. End-to-end Monique shape: N identical roles + M changed -> run 1
+#   B3. End-to-end Jane shape: N identical roles + M changed -> run 1
 #       processes only M; run 2 (canonical flag rewritten pass-2 style
 #       between runs) processes NOTHING (zero BACKUP/COPY/PRUNE lines).
 #
@@ -51,7 +51,7 @@ SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/g6-linkshared.XXXXXX")"
 [ -n "${KEEP_SANDBOX:-}" ] || trap 'rm -rf "$SANDBOX"' EXIT
 
 # ------------------------------------------------------------ fixture ------
-# Monique /data shape: canonical workspace + departments/<dept>/<role>.
+# Jane /data shape: canonical workspace + departments/<dept>/<role>.
 build_fixture() {
   local BASE="$1"
   H="$BASE/home"; WS="$H/ws"; DEPTS="$H/departments"
@@ -181,7 +181,7 @@ else
 fi
 
 echo "== C. end-to-end: pass 2 after canonical flag rewrite processes nothing =="
-# Fresh Monique shape with canonical already carrying the pass-1 flag.
+# Fresh Jane shape with canonical already carrying the pass-1 flag.
 build_fixture "$SANDBOX/fixC"
 cp "$WS/AGENTS.md" "$SANDBOX/canon-base.md"
 # flag files are built in section B below this point in file order? No:

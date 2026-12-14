@@ -115,7 +115,7 @@ if [ "${#SILENCE_ARGS[@]}" -eq 0 ]; then
 fi
 
 # D19: "already registered - skipping" by name used to leave a job bound to an
-# agent that is no longer configured (Monique Tucker: every fire failed with
+# agent that is no longer configured (a client: every fire failed with
 # "agent is unavailable: main"). If the existing job's agentId is not in the
 # box's agents.entries / agents.list, re-bind it to $ROUTING_AGENT_ID in place.
 # Never fails the install: no jq, no config, an unreadable list or a refused

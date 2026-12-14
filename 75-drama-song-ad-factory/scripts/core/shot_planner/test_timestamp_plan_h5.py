@@ -43,7 +43,7 @@ def check(name, cond, detail=""):
         FAILS.append(name)
 
 
-# Real Suno-style timings (Kiesett's Stale ad, abbreviated).
+# Real Suno-style timings (Sample's Stale ad, abbreviated).
 LINES = [
     {"line_id": "L1", "start": 11.45, "end": 15.8, "text": "The sign came down, the house went Stale"},
     {"line_id": "L2", "start": 30.6, "end": 33.83, "text": "Mortgage takes a bite, taxes take a bite"},
@@ -87,7 +87,7 @@ def test_mismatch_fails():
 
 
 def test_stretch():
-    r = TP.check_stretch([{"src": "a", "dur": 8.0, "source_dur": 4.4},      # 1.8x (Kiesett S01)
+    r = TP.check_stretch([{"src": "a", "dur": 8.0, "source_dur": 4.4},      # 1.8x (Sample S01)
                           {"src": "b", "dur": 4.6, "source_dur": 4.0},      # 1.15x
                           {"src": "c", "dur": 5.0, "speed": 0.7}])          # 1.43x
     check("1.8x fails, 1.15x passes, speed 0.7 fails",

@@ -2,7 +2,7 @@
 # =============================================================================
 # tests/unit/power-resilience-lib-path.test.sh
 # =============================================================================
-# Regression test for the SILENT-SKIP defect (measured on rescue-lyric-hawkins).
+# Regression test for the SILENT-SKIP defect (measured on rescue-ivy-sample).
 #
 # The defect: platform/mac/bootstrap.sh built _PR_LIB from ONE relative path
 # rooted at ${_SCRIPT_DIR:-...}. _SCRIPT_DIR is the directory of the ENTRY

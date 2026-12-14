@@ -168,7 +168,7 @@ _should_exclude() {
     # *.bak-* covers Rescue Rangers box-side repair backups
     # (e.g. loop_common.py.bak-rr-261211-032-20261211T233740Z, RR-261210-015):
     # a repair backup sitting beside the live file must never fail A3 —
-    # pass 2 on Monique (2026-12-11) failed the content gate on skill 61
+    # pass 2 on a client (2026-12-11) failed the content gate on skill 61
     # because the RR backup was hashed as shipped content. The live file
     # itself stays fully in scope, so tamper-detection is unchanged.
     *.bak|*.bak-*)

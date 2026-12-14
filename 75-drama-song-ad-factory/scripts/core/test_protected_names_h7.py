@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """H7 tests: captions use the approved words + protected names enforced.
 
-Kiesett's Stop Stale ad: the sheet said "the house went still" where the
+Sample's Stop Stale ad: the sheet said "the house went still" where the
 packet says "Stale"; Suno sang it and the caption copied it. Each test here
 is one way that must now fail (or pass). Zero paid calls; stdlib only.
 

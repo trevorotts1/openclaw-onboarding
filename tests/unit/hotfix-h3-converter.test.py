@@ -9,7 +9,7 @@ Subitems (BOX-CONTROL-FIXES-20261211):
  4 E4: existing heads get specialty MEMORY.md extraPaths on every apply,
    incl. departments/general shell for dept-general-task.
  5 jobs: _fold_one refuses delete when jobs unreadable or still owned
-   (Monique 38 lost hand proof: move counts, no deletion of unmoved jobs).
+   (Jane 38 lost hand proof: move counts, no deletion of unmoved jobs).
 
 Run: python3 -I tests/unit/hotfix-h3-converter.test.py
 """

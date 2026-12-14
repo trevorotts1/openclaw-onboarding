@@ -2,7 +2,7 @@
 # tests/unit/qc-podcast-activation-gate.test.sh
 #
 # act-6 -- the QC gate that makes a missing or broken podcast ACTIVATION LAYER
-# fail LOUDLY (this is the class of gap behind Leanne's ticket: intake and
+# fail LOUDLY (this is the class of gap behind Hana's ticket: intake and
 # publish worked, but the production processor never activated and queued
 # flows sat forever). The gate is
 # 58-podcast-production-engine/scripts/guard-activation-health.py, wired into

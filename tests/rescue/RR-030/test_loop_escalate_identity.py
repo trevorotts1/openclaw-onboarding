@@ -55,7 +55,7 @@ class Identity(unittest.TestCase):
 
     def test_slug_env_sets_boxname_and_clientname(self):
         os.environ["FLEET_STANDING_BOX_SLUG"] = "test-box"
-        p = self._payload("Jennifers-Mini.lan")
+        p = self._payload("client-mini.lan")
         self.assertEqual(p["boxName"], "test-box"); self.assertEqual(p["box"], "test-box")
         self.assertEqual(p["machine"]["box"], "test-box")
         self.assertEqual(p["clientName"], "test-box")
@@ -98,9 +98,9 @@ class Identity(unittest.TestCase):
     def test_slug_beats_stored_dotless_hostname(self):
         # dotless hostname passes problem(): the old code let the stored name win
         os.environ["FLEET_STANDING_BOX_SLUG"] = "test-box"
-        self._seed_box("TrevelynsMini2")
-        self.assertIsNone(sys.modules["loop_identity"].problem("TrevelynsMini2"))
-        p = self._payload("TrevelynsMini2")
+        self._seed_box("TrjunesMini2")
+        self.assertIsNone(sys.modules["loop_identity"].problem("TrjunesMini2"))
+        p = self._payload("TrjunesMini2")
         self.assertEqual(p["boxName"], "test-box")
         self.assertEqual(p["box"], "test-box")
         self.assertEqual(p["machine"]["box"], "test-box")
@@ -108,9 +108,9 @@ class Identity(unittest.TestCase):
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "ledger sync never writes as root")
     def test_slug_path_updates_ledger_meta_box(self):
         os.environ["FLEET_STANDING_BOX_SLUG"] = "test-box"
-        self._seed_box("TrevelynsMini2")
-        self.assertEqual(self._stored_box(), "TrevelynsMini2")
-        self.assertEqual(sys.modules["loop_identity"].canonical_box("TrevelynsMini2"), "test-box")
+        self._seed_box("TrjunesMini2")
+        self.assertEqual(self._stored_box(), "TrjunesMini2")
+        self.assertEqual(sys.modules["loop_identity"].canonical_box("TrjunesMini2"), "test-box")
         self.assertEqual(self._stored_box(), "test-box")
         # idempotent: a second call keeps it
         sys.modules["loop_identity"].canonical_box("test-box")
@@ -122,10 +122,10 @@ class Identity(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.td.name, "lp", "loop.db")))
 
     def test_no_slug_keeps_stored_name_and_ledger_untouched(self):
-        self._seed_box("TrevelynsMini2")
+        self._seed_box("TrjunesMini2")
         li = sys.modules["loop_identity"]
-        self.assertEqual(li.canonical_box("TrevelynsMini2"), "TrevelynsMini2")
-        self.assertEqual(self._stored_box(), "TrevelynsMini2")
+        self.assertEqual(li.canonical_box("TrjunesMini2"), "TrjunesMini2")
+        self.assertEqual(self._stored_box(), "TrjunesMini2")
         self.assertEqual(li.identity_state(), "unresolved")
 
     def test_identity_state_resolved_with_slug(self):
@@ -133,25 +133,25 @@ class Identity(unittest.TestCase):
         self.assertEqual(sys.modules["loop_identity"].identity_state(), "resolved")
 
     def test_unusable_slug_env_falls_back_and_is_unresolved(self):
-        os.environ["FLEET_STANDING_BOX_SLUG"] = "Jennifers-Mini.lan"   # hostname-shaped: refused
+        os.environ["FLEET_STANDING_BOX_SLUG"] = "client-mini.lan"   # hostname-shaped: refused
         li = sys.modules["loop_identity"]
-        self.assertEqual(li.canonical_box("TrevelynsMini2"), "TrevelynsMini2")
+        self.assertEqual(li.canonical_box("TrjunesMini2"), "TrjunesMini2")
         self.assertEqual(li.identity_state(), "unresolved")
 
     @unittest.skipUnless(PAYLOAD_HAS_IDENTITY, "needs loop_escalate.build_payload identity hunk (integrator)")
     def test_payload_identity_unresolved_when_no_slug(self):
-        p = self._payload("TrevelynsMini2")
-        self.assertEqual(p["boxName"], "TrevelynsMini2")
+        p = self._payload("TrjunesMini2")
+        self.assertEqual(p["boxName"], "TrjunesMini2")
         self.assertEqual(p["identity"], "unresolved")
 
     @unittest.skipUnless(PAYLOAD_HAS_IDENTITY, "needs loop_escalate.build_payload identity hunk (integrator)")
     def test_payload_has_no_identity_marker_when_slug_resolved(self):
         os.environ["FLEET_STANDING_BOX_SLUG"] = "test-box"
-        self.assertNotIn("identity", self._payload("TrevelynsMini2"))
+        self.assertNotIn("identity", self._payload("TrjunesMini2"))
 
     def test_hostname_shapes_refused(self):
         import loop_identity as li
-        for bad in ("Mac.fios-router.home", "Jennifers-Mini.lan", "x.local", "a1b2c3d4e5f6",
+        for bad in ("Mac.fios-router.home", "client-mini.lan", "x.local", "a1b2c3d4e5f6",
                     "", "TBD", "unknown", "N/A", "box"):
             self.assertIsNotNone(li.problem(bad), bad)
         for good in ("<branch-slug>", "vps-client-one", "rescue-client-two", "oc-client-three"):
@@ -173,7 +173,7 @@ class InstallIdentity(unittest.TestCase):
         self.assertFalse(os.path.exists(td + "/lp/loop.db"), "ledger created despite refusal")
 
     def test_refuses_hostname_shaped_box_arg(self):
-        r, td = _install("--box", "Jennifers-Mini.lan")
+        r, td = _install("--box", "client-mini.lan")
         self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
         self.assertFalse(os.path.exists(td + "/lp/loop.db"))
 

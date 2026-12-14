@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # dec8-h7-sop-embeddings-backfill.test.sh (HOTFIX H7, 2026-12-11)
 #
-# Canary evidence: Mac live CC 3435 sops, 3434 vectors, 1 missing vector; Monique
+# Canary evidence: Mac live CC 3435 sops, 3434 vectors, 1 missing vector; Jane
 # VPS 688 procedures without vectors. The updater embeddings step reported the
 # gap but never ran the CC repo's own scripts/backfill-sop-embeddings.ts, so the
 # fleet never filled missing SOP vectors on its own. This test proves the step

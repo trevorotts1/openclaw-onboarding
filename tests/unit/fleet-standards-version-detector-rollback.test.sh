@@ -3,7 +3,7 @@
 # -----------------------------------------------------------------------------
 # CI guard for the 2026-11-06 fleet-wide self-rollback on OpenClaw 2026.10.8.
 #
-# THE DEFECT THIS GUARDS AGAINST (measured on oc-janet-pinkney, 2026.11.06)
+# THE DEFECT THIS GUARDS AGAINST (measured on a client box, 2026.11.06)
 #
 #   The box's `openclaw` is a shim that writes an admission banner to STDERR
 #   before the version line:
@@ -56,7 +56,7 @@ export CEO_CONSENT_FILE="$HOME/.openclaw/state/ceo-consent.json"
 CFG="$HOME/.openclaw/openclaw.json"
 
 # Stub CLI. Version line shape is parameterised by $1: "banner" (banner on
-# stderr, version on stdout line 2 — the oc-janet-pinkney shape), "silent" (no
+# stderr, version on stdout line 2 — the a client box shape), "silent" (no
 # version at all — the unknown branch), "line1" (version on line 1).
 write_stub() {
   local shape="$1"
@@ -131,7 +131,7 @@ PYEOF
 }
 
 # ── A. banner-on-stderr, version on line 2, rejecting schema ─────────────────
-echo "A: version on stdout line 2 (oc-janet-pinkney shape), 2026.10.x validator"
+echo "A: version on stdout line 2 (a client box shape), 2026.10.x validator"
 write_stub banner
 write_min_cfg
 OUT_A="$(bash "$APPLY_STD" 2>&1)"; RC_A=$?

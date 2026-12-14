@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # canary-r6-m6-duration.test.sh — M6 duration cuts in update-skills.sh.
 #
-# Defect: a version-bump roll (Monique pass 1, 71 min from ledger timestamps)
+# Defect: a version-bump roll (Jane pass 1, 71 min from ledger timestamps)
 # re-copied every skill (rm -rf + cp -r) and re-ran every skill installer
 # (900s bound each) even when the skill bytes were identical to source.
 # The same-version recheck already proved "unchanged" per skill; the

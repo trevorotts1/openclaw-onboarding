@@ -2,7 +2,7 @@
 """ghl-client-emails.py - READ-ONLY GoHighLevel (Convert and Flow) lookup of one
 client's email addresses, for ensure-cc-access.sh. Python 3 standard library only.
 
-  printf '%s' '{"slug":"eddie-otts-trading","seeds":["a@x"],"operator":["op@y"],"location_id":"<id>"}' \
+  printf '%s' '{"slug":"jane-doe-trading","seeds":["a@x"],"operator":["op@y"],"location_id":"<id>"}' \
     | python3 -I ghl-client-emails.py
 
 stdin  JSON: slug (the Command Center host's first label), seeds (verified client

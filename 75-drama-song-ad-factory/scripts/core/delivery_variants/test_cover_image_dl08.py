@@ -148,7 +148,7 @@ class CoverImage(unittest.TestCase):
     def build(self, **kw):
         kw.setdefault("fontfile", str(self.font))
         kw.setdefault("runner", fake_runner())
-        row = ci.build_cover(str(self.run), str(self.d), "Kiesett Ad", **kw)
+        row = ci.build_cover(str(self.run), str(self.d), "Sample Ad", **kw)
         ci.write_cover_docs(self.d, row)
         return row
 
@@ -158,7 +158,7 @@ class CoverImage(unittest.TestCase):
 
     def test_cover_file_name_is_the_contract_canonical_name(self):
         # ONE naming scheme: the DEL-13 contract owns this item's name.
-        self.assertEqual(ci.cover_file_name("Kiesett Ad"),
+        self.assertEqual(ci.cover_file_name("Sample Ad"),
                          "08 - Cover Thumbnail.png")
         self.assertEqual(ci.cover_file_name("Another Ad"),
                          "08 - Cover Thumbnail.png")
@@ -297,7 +297,7 @@ class CoverImage(unittest.TestCase):
     def test_an_unapproved_storyboard_gate_refuses_the_cover(self):
         self._build_run(approved=False)
         with self.assertRaises(ci.CoverImageError) as cm:
-            ci.build_cover(str(self.run), str(self.d), "Kiesett Ad",
+            ci.build_cover(str(self.run), str(self.d), "Sample Ad",
                            fontfile=str(self.font), runner=fake_runner())
         self.assertEqual(cm.exception.code, ci.NOT_APPROVED)
 
@@ -352,14 +352,14 @@ class CoverImage(unittest.TestCase):
                 returncode = 7
             return _R()
         with self.assertRaises(ci.CoverImageError) as cm:
-            ci.build_cover(str(self.run), str(self.d), "Kiesett Ad",
+            ci.build_cover(str(self.run), str(self.d), "Sample Ad",
                            fontfile=str(self.font), runner=fail)
         self.assertEqual(cm.exception.code, ci.RENDER_FAILED)
-        self.assertFalse((self.d / ci.cover_file_name("Kiesett Ad")).exists())
+        self.assertFalse((self.d / ci.cover_file_name("Sample Ad")).exists())
 
     def test_a_render_that_writes_the_wrong_size_is_refused(self):
         with self.assertRaises(ci.CoverImageError) as cm:
-            ci.build_cover(str(self.run), str(self.d), "Kiesett Ad",
+            ci.build_cover(str(self.run), str(self.d), "Sample Ad",
                            fontfile=str(self.font),
                            runner=fake_runner(size_from_argv=False,
                                               fixed=(320, 180)))
@@ -385,50 +385,50 @@ class CoverImage(unittest.TestCase):
     # ------------------------------------------------------------------- QC ---
     def test_check_passes_on_a_built_cover(self):
         self.build()
-        verdict, detail = ci.check_cover_image(str(self.d), "Kiesett Ad")
+        verdict, detail = ci.check_cover_image(str(self.d), "Sample Ad")
         self.assertEqual(verdict, ci.PASS, detail)
 
     def test_check_fails_on_every_gap(self):
         self.build()
-        (self.d / ci.cover_file_name("Kiesett Ad")).unlink()
-        self.assertEqual(ci.check_cover_image(str(self.d), "Kiesett Ad")[0], ci.FAIL)
+        (self.d / ci.cover_file_name("Sample Ad")).unlink()
+        self.assertEqual(ci.check_cover_image(str(self.d), "Sample Ad")[0], ci.FAIL)
 
         self.build()
-        (self.d / ci.cover_file_name("Kiesett Ad")).write_bytes(png_bytes(10, 10))
-        self.assertEqual(ci.check_cover_image(str(self.d), "Kiesett Ad")[0], ci.FAIL)
+        (self.d / ci.cover_file_name("Sample Ad")).write_bytes(png_bytes(10, 10))
+        self.assertEqual(ci.check_cover_image(str(self.d), "Sample Ad")[0], ci.FAIL)
 
         self.build()
         receipt = json.loads((self.d / "delivery-receipt.json").read_text())
         receipt["cover_image"]["sha256"] = "0" * 64
         (self.d / "delivery-receipt.json").write_text(json.dumps(receipt))
-        self.assertEqual(ci.check_cover_image(str(self.d), "Kiesett Ad")[0], ci.FAIL)
+        self.assertEqual(ci.check_cover_image(str(self.d), "Sample Ad")[0], ci.FAIL)
 
         (self.d / "delivery-receipt.json").unlink()
-        self.assertEqual(ci.check_cover_image(str(self.d), "Kiesett Ad")[0], ci.FAIL)
+        self.assertEqual(ci.check_cover_image(str(self.d), "Sample Ad")[0], ci.FAIL)
 
         self.build()
         (self.d / "README.md").write_text("# nothing\n")
-        self.assertEqual(ci.check_cover_image(str(self.d), "Kiesett Ad")[0], ci.FAIL)
+        self.assertEqual(ci.check_cover_image(str(self.d), "Sample Ad")[0], ci.FAIL)
 
         receipt = json.loads((self.d / "delivery-receipt.json").read_text())
         receipt["cover_image"].pop("title")
         (self.d / "delivery-receipt.json").write_text(json.dumps(receipt))
-        self.assertEqual(ci.check_cover_image(str(self.d), "Kiesett Ad")[0], ci.FAIL)
+        self.assertEqual(ci.check_cover_image(str(self.d), "Sample Ad")[0], ci.FAIL)
 
     def test_check_reads_the_pixels_not_the_receipt_claim(self):
         self.build(width=1280, height=720)
         receipt = json.loads((self.d / "delivery-receipt.json").read_text())
         receipt["cover_image"]["width"], receipt["cover_image"]["height"] = 4, 4
         (self.d / "delivery-receipt.json").write_text(json.dumps(receipt))
-        verdict, detail = ci.check_cover_image(str(self.d), "Kiesett Ad")
+        verdict, detail = ci.check_cover_image(str(self.d), "Sample Ad")
         self.assertEqual(verdict, ci.PASS)                 # IHDR says 1280x720
         self.assertIn("1280x720", detail)
 
     def test_cli_check_exit_codes(self):
         self.build()
-        self.assertEqual(ci._cli(["check", str(self.d), "Kiesett Ad"]), 0)
-        (self.d / ci.cover_file_name("Kiesett Ad")).unlink()
-        self.assertEqual(ci._cli(["check", str(self.d), "Kiesett Ad"]), 5)
+        self.assertEqual(ci._cli(["check", str(self.d), "Sample Ad"]), 0)
+        (self.d / ci.cover_file_name("Sample Ad")).unlink()
+        self.assertEqual(ci._cli(["check", str(self.d), "Sample Ad"]), 5)
         self.assertEqual(ci._cli([]), 1)
 
     def test_cli_build_renders_or_refuses_with_a_measured_reason(self):
@@ -440,12 +440,12 @@ class CoverImage(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = ci._cli(["build", "--run", str(self.run),
-                          "--delivery", str(self.d), "--ad-name", "Kiesett Ad",
+                          "--delivery", str(self.d), "--ad-name", "Sample Ad",
                           "--font", str(self.font), "--ffmpeg", ff])
         out = json.loads(buf.getvalue())
         if ci.has_filter("drawtext", ff):
             self.assertEqual(rc, 0, out)
-            self.assertEqual(ci.check_cover_image(str(self.d), "Kiesett Ad")[0],
+            self.assertEqual(ci.check_cover_image(str(self.d), "Sample Ad")[0],
                              ci.PASS)
         else:
             self.assertEqual(rc, 1)
@@ -473,11 +473,11 @@ class CoverImage(unittest.TestCase):
             font = ci.resolve_font()
         except ci.CoverImageError:
             self.skipTest("no system font on this box")
-        row = ci.build_cover(str(self.run), str(self.d), "Kiesett Ad",
+        row = ci.build_cover(str(self.run), str(self.d), "Sample Ad",
                              fontfile=font, ffmpeg=ff)
         ci.write_cover_docs(self.d, row)
         self.assertEqual(ci.png_size(self.d / row["file"]), (1280, 720))
-        self.assertEqual(ci.check_cover_image(str(self.d), "Kiesett Ad")[0],
+        self.assertEqual(ci.check_cover_image(str(self.d), "Sample Ad")[0],
                          ci.PASS)
 
 

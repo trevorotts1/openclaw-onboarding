@@ -53,7 +53,7 @@ Set these in the hPanel Environment section BEFORE running install.
 | `TELEGRAM_CLIENT_CHAT_ID` | `1234567890` | Client's Telegram user ID |
 | `TELEGRAM_TREVOR_CHAT_ID` | `<operator chat id>` | Operator box only; resolved at runtime, never hardcoded |
 | `TELEGRAM_SPAULDING_CHAT_ID` | TBD | Add when known |
-| `TELEGRAM_LEANNE_CHAT_ID` | TBD | Add when known |
+| `TELEGRAM_CLIENT_CHAT_ID` | TBD | Add when known |
 
 ### Convert and Flow (GHL)
 

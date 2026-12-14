@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""N3 (Monique B2): consolidated box stuck completed=false forever.
+"""N3 (Jane B2): consolidated box stuck completed=false forever.
 
 Receipt completed=false refused="memory hash changed during convert";
 _moved_digests_ok failed 11/55 moved files, all AGENTS.md restamped to
@@ -164,7 +164,7 @@ class N3ConsolidatedE2E(unittest.TestCase):
                               capture_output=True, text=True, timeout=600, env=env)
 
     def restamp(self, root):
-        """Simulate Monique: stale receipt + 11 shared moved files restamped."""
+        """Simulate Jane: stale receipt + 11 shared moved files restamped."""
         rp = root / "workspace" / ".core-company-convert.receipt.json"
         receipt = json.loads(rp.read_text())
         receipt["completed"] = False

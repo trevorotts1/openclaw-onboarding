@@ -231,7 +231,7 @@
    "id": "S5",
    "round_1_claim": "asset_classes.approved_artifacts.counts_observed.script_approval_json_total_on_disk - '40+ (39 synthetic under the package scratch; 2 real under jen-eoe-emeralds-20261013 and 2 under wantedwoman-book-test)'.",
    "superseded_by": "NEW-2",
-   "why": "The count is 306 files on disk (299 package-scratch synthetic, 1 owner-test, 2 repair-lane, 2 real Jennifer Allen runs, 2 real wantedwoman-book-test paths). Round 1's figure is an undercount."
+   "why": "The count is 306 files on disk (299 package-scratch synthetic, 1 owner-test, 2 repair-lane, 2 real a client runs, 2 real wantedwoman-book-test paths). Round 1's figure is an undercount."
   },
   {
    "id": "S6",
@@ -515,8 +515,8 @@
      "bsw-power-in-the-climb (6 ads)",
      "bsw-walking-by-faith-and-sight",
      "spaulding-gigy-one-check-chanel",
-     "stopstale-kiesett-ep01",
-     "wuhs-leanne-soft-life",
+     "stopstale-sample-ep01",
+     "client-soft-life",
      "hybrid-one-check-chanel",
      "creative-fidelity-h3",
      "_env-tests"
@@ -546,9 +546,9 @@
      "-150-v2",
      "-v3b-version3",
      "stephanie-brown-book-fix",
-     "stopstale-kiesett-ep01",
+     "stopstale-sample-ep01",
      "wantedwoman-book-test",
-     "wuhs-leanne-soft-life"
+     "client-soft-life"
     ]
    },
    {
@@ -996,7 +996,7 @@
     "text_populated_rows": 14,
     "method": "python3 -I read of the JSON; r.get('value') is None"
    },
-   "corrected_statement": "7 of 14 answer rows in the Jennifer Allen eoe-emeralds-20261016-60s run carry value:null (length, music, look, model, storyboard, song, script). All 14 carry non-empty text.",
+   "corrected_statement": "7 of 14 answer rows in the client eoe-emeralds-20261016-60s run carry value:null (length, music, look, model, storyboard, song, script). All 14 carry non-empty text.",
    "substance_preserved": "The data-fidelity substance stands and is unchanged: for those seven rows the client's answer survives only in the free-text label. A consumer that reads value alone silently loses the answer. The only durable structured form is the free-text label."
   },
   {
@@ -1317,7 +1317,7 @@
     "wantedwoman-book-test: run/spend.sqlite3 is 0 bytes (round 1 correct).",
     "laya voyage-to-virtue: no spend.sqlite3 at either path (round 1 correct)."
    ],
-   "corrected_statement": "The money-to-task link survives at the RUN-ROOT spend.sqlite3 for the Jennifer Allen eoe-emeralds-20261016-60s run (509 jobs, 508 receipts, actual_cost total 2406) and the eoe-emeralds-20261013 run (198 jobs, 197 receipts, actual_cost total 1795). It does not survive for wantedwoman-book-test (0 bytes) or Laya's voyage-to-virtue (absent). The correct risk is 'two of four real runs retain the money-to-task link', not 'the link is lost in three of three'."
+   "corrected_statement": "The money-to-task link survives at the RUN-ROOT spend.sqlite3 for the client eoe-emeralds-20261016-60s run (509 jobs, 508 receipts, actual_cost total 2406) and the eoe-emeralds-20261013 run (198 jobs, 197 receipts, actual_cost total 1795). It does not survive for wantedwoman-book-test (0 bytes) or Laya's voyage-to-virtue (absent). The correct risk is 'two of four real runs retain the money-to-task link', not 'the link is lost in three of three'."
   },
   {
    "id": "NEW-2",
@@ -1325,7 +1325,7 @@
    "class": "round-1 undercount",
    "finding": "Round 1 recorded '40+ (39 synthetic under the package scratch; 2 real under jen-eoe-emeralds-20261013 and 2 under wantedwoman-book-test)' script-approval.json files.",
    "evidence": "find <operator-home> '/Volumes/mac mini m4/Downloads' -type f -name 'script-approval.json' | wc -l => 306. Breakdown: 299 under /Volumes/mac mini m4/Downloads/git trees and automations/scratch (synthetic package scratch), 1 under /Volumes/mac mini m4/Downloads/s75x-owner-test-20261024, 2 under <operator-home>/skill75-repair/lanes, 2 under <operator-home>/scratch/jen-drama-diag (both real: eoe-emeralds-20261013/creative and eoe-emeralds-20261016-60s/creative), 2 under <operator-home>/drama-song-factory-build/qualification/wantedwoman-book-test/run/creative (one in run/creative and one in run/creative/pre-restart3).",
-   "corrected_statement": "306 script-approval.json files on disk: 302 synthetic or repair-lane copies, 4 real client-run approvals (2 Jennifer Allen runs, 2 wantedwoman-book-test paths)."
+   "corrected_statement": "306 script-approval.json files on disk: 302 synthetic or repair-lane copies, 4 real client-run approvals (2 a client runs, 2 wantedwoman-book-test paths)."
   },
   {
    "id": "NEW-3",
@@ -1493,7 +1493,7 @@
     },
     "real_client_runs_with_answers": 4
    },
-   "retention_risk_corrected": "MANY ANSWERS LIVE ONLY IN text: 7 of the 14 rows in the Jennifer Allen eoe-emeralds-20261016-60s run carry value:null (length, music, look, model, storyboard, song, script) and all 14 carry non-empty text. A consumer that reads value alone silently loses those seven answers.",
+   "retention_risk_corrected": "MANY ANSWERS LIVE ONLY IN text: 7 of the 14 rows in the client eoe-emeralds-20261016-60s run carry value:null (length, music, look, model, storyboard, song, script) and all 14 carry non-empty text. A consumer that reads value alone silently loses those seven answers.",
    "preservation_behaviour_already_on_main": "intake_session.py:448-456 preserves the legacy file as legacy_answers.status=unverified_preserved and never rewrites it.",
    "would_create_if_absent": "n/a — exists"
   },
@@ -1573,7 +1573,7 @@
     "path": "<operator-home>/scratch/jen-drama-diag/tx/Documents/drama-song-runs/eoe-emeralds-20261016-60s/creative/script-approval.json",
     "status": "approved",
     "approved_at": "2026-10-16T21:33:39Z",
-    "approved_by": "Jennifer Allen (Telegram 8606145708)",
+    "approved_by": "a client (Telegram 8606145708)",
     "binding": "lyrics_sha 8c7a8d12e5240a6e1bb6bfc3747bedc3c7a2f77c4096031ccb645ca8adde1357"
    },
    "retention_risk": "Approval is bound by a lyrics digest in only one run shape. Storyboard approval is a bare boolean with no artifact digest, so it cannot satisfy 'approval binds artifacts, not preferences' without re-review. Receipts are free-form Markdown with no machine fields.",

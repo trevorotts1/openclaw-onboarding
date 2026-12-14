@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Part H H4 tests: every speaking face is a lip-sync clip + coverage target.
 
-Done-when clauses, one test each (Kiesett "Stop Stale" ad, measured lines
+Done-when clauses, one test each (Sample "Stop Stale" ad, measured lines
 from audio/final-r3/r43_1.line-timings.json; shot ranges from the report):
   * a plan with the homeowner's face in an H3 clip over her line fails
-    FACE_SPEAKS_NO_LIPSYNC; the Kiesett S01 / S02 / S08 shots are flagged;
+    FACE_SPEAKS_NO_LIPSYNC; the Sample S01 / S02 / S08 shots are flagged;
   * QC lists the speaking-face shots (shot / time / line / lip-sync);
   * the planner reaches the coverage target (25-30% of the ad, 35% hard max,
     whole-sentence pieces of 5-30 s, N-101) on a script with enough own-face
     lines, puts clips on the hooks / opener / closing first, never returns a
     piece past the 30 s cap, keeps the first
-    clip inside the opening 12 s, and reports Kiesett's thin script as
+    clip inside the opening 12 s, and reports Sample's thin script as
     unreachable (it needs more lines);
   * the coverage band measures (9.6 s of 60 s fails, 15-18 s passes, above
     the band is reported not failed, the 5-point grace is honoured);
@@ -62,9 +62,9 @@ def L(lid, speaker, start, end, text=""):
             "text": text}
 
 
-# Kiesett's measured lines (spoken, whole-line spans) + the sung verses,
+# Sample's measured lines (spoken, whole-line spans) + the sung verses,
 # which are the low narrator voice (not the woman's).
-KIESETT = [
+SAMPLE = [
     L("HO1", "homeowner", 2.85, 7.9, "No. We're just going to take a break"),
     L("SUNG1", "narrator", 11.45, 15.8, "The sign came down"),
     L("PARTNER", "partner", 15.9, 16.55, "So what now?"),
@@ -109,10 +109,10 @@ def test_homeowner_h3_over_her_line_fails():
           F.check_face_speaks(plan, lines)["pass"])
 
 
-def test_kiesett_flags_s01_s02_s08():
-    res = F.check_face_speaks(DELIVERED, KIESETT)
+def test_sample_flags_s01_s02_s08():
+    res = F.check_face_speaks(DELIVERED, SAMPLE)
     flagged = sorted({r["shot_id"] for r in res["failed"]})
-    check("Kiesett ad fails FACE_SPEAKS_NO_LIPSYNC",
+    check("Sample ad fails FACE_SPEAKS_NO_LIPSYNC",
           res["reason_code"] == "FACE_SPEAKS_NO_LIPSYNC", res["reason_code"])
     check("S01, S02 and S08 are flagged (and nothing else)",
           flagged == ["S01", "S02", "S08"], flagged)
@@ -174,15 +174,15 @@ def test_planner_reaches_the_coverage_target():
           ten["pass"] and ten["target_min_s"] == 30.0, ten)
 
 
-def test_planner_reports_kiesett_script_needs_more_lines():
-    plan = F.plan_lipsync_lines(KIESETT, 63.17)
-    check("Kiesett's thin script cannot reach the coverage target: unreachable",
+def test_planner_reports_sample_script_needs_more_lines():
+    plan = F.plan_lipsync_lines(SAMPLE, 63.17)
+    check("Sample's thin script cannot reach the coverage target: unreachable",
           not plan["pass"] and plan["reason_code"] == F.TARGET_UNREACHABLE
           and plan["target_min_s"] > 15, plan)
     check("planner never picks the narrator's sung verses",
           not any(s.startswith("SUNG") for s in plan["selected"]),
           plan["selected"])
-    thin = F.plan_lipsync_lines([KIESETT[3], KIESETT[5], KIESETT[8]], 63.17)
+    thin = F.plan_lipsync_lines([SAMPLE[3], SAMPLE[5], SAMPLE[8]], 63.17)
     check("a script with too few own-face lines is reported unreachable",
           not thin["pass"] and thin["reason_code"] == F.TARGET_UNREACHABLE)
 
@@ -192,7 +192,7 @@ def test_coverage_band_measures():
     check("60 s ad: 25-30% band (15-18 s) with 3 s (5 points) grace",
           (lo, hi, round(grace, 6)) == (15.0, 18.0, 3.0), (lo, hi, grace))
     bad = F.check_coverage_band(63.17, 9.6, 3)
-    check("Kiesett's delivered 9.6 s fails the band",
+    check("Sample's delivered 9.6 s fails the band",
           not bad["pass"] and bad["reason_code"] == F.BELOW_BAND, bad)
     old = F.check_coverage_band(60, 35, 7)
     check("the OLD 30-40 s plan (35 s, 7 clips) is reported over, not failed, "
@@ -302,10 +302,10 @@ def test_assembler_gate():
 
 def main():
     for fn in (test_homeowner_h3_over_her_line_fails,
-               test_kiesett_flags_s01_s02_s08,
+               test_sample_flags_s01_s02_s08,
                test_non_speaking_alternatives_pass,
                test_planner_reaches_the_coverage_target,
-               test_planner_reports_kiesett_script_needs_more_lines,
+               test_planner_reports_sample_script_needs_more_lines,
                test_coverage_band_measures, test_assembler_gate):
         try:
             fn()

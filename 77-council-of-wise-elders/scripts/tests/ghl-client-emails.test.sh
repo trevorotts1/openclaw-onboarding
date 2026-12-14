@@ -26,11 +26,11 @@ fixture() {
       {id:"c2", firstName:"jennifer", lastName:"ALLEN", email:"jallen-alt@example.test", phone:"5550100001"},
       {id:"c3", firstName:"Jennifer", lastName:"Allen", email:"jallen-other@example.test", phone:"5550109999"},
       {id:"c4", firstName:"Jennifer", lastName:"Brown", email:"jbrown@example.test", phone:"5550100001"},
-      {id:"c5", firstName:"Eddie", lastName:"Otts", email:"eddie@example.test", phone:"5550200002",
-       companyName:"Eddie Otts Trading, LLC", additionalEmails:["eddie.trading@example.test"]},
+      {id:"c5", firstName:"Jane", lastName:"Doe", email:"jane@example.test", phone:"5550200002",
+       companyName:"Jane Doe Trading, LLC", additionalEmails:["jane.trading@example.test"]},
       {id:"c6", firstName:"Ann", lastName:"Lee", email:"ann@example.test", phone:"5550300003", companyName:"Twin Peaks Consulting"},
       {id:"c7", firstName:"Bob", lastName:"Lee", email:"bob@example.test", phone:"5550300004", companyName:"The Twin Peaks"},
-      {id:"c8", firstName:"Eddie", lastName:"Stranger", email:"stranger@example.test", phone:"5550900009", companyName:"Eddie Otts Trading Fans"}]
+      {id:"c8", firstName:"Jane", lastName:"Stranger", email:"stranger@example.test", phone:"5550900009", companyName:"Jane Doe Trading Fans"}]
       + [range(0; 22) | {id:("f\(.)"), firstName:"Fan", lastName:"N\(.)", email:"fan\(.)@example.test", companyName:"Pager Works Fans"}]
       + [{id:"c9", firstName:"Pat", lastName:"Target", email:"target@example.test", companyName:"Pager Works Inc"}])}'
 }
@@ -70,13 +70,13 @@ check "the env file is parsed, never executed" test ! -e "$WORK/pwned"
 check "GET only" bash -c "! grep -qv '^GET ' '$LOG'"
 
 echo "== 2. a host named after a business is matched by company name"
-run eddie-otts-trading '[]'
-check "company 'Eddie Otts Trading, LLC' matches slug eddie-otts-trading" test "$(res '[.status, .emails]')" = '["ok",["eddie.trading@example.test","eddie@example.test"]]'
+run jane-doe-trading '[]'
+check "company 'Jane Doe Trading, LLC' matches slug jane-doe-trading" test "$(res '[.status, .emails]')" = '["ok",["jane.trading@example.test","jane@example.test"]]'
 check "a company that only contains the name ('... Fans') is not a match" bash -c "! grep -q stranger '$OUT'"
 run eddie '[]'
 check "first name alone never matches (slug eddie)" test "$(res '[.status, .emails]')" = '["none",[]]'
-run jennifer-allen '[]'
-check "full name alone never matches (slug jennifer-allen, no company)" test "$(res '[.status, .emails]')" = '["none",[]]'
+run fiona-sample '[]'
+check "full name alone never matches (slug fiona-sample, no company)" test "$(res '[.status, .emails]')" = '["none",[]]'
 
 echo "== 3. ambiguity adds nothing"
 run twin-peaks '[]'
@@ -87,15 +87,15 @@ check "seeds landing on two contacts with different phones: ambiguous" test "$(r
 echo "== 3b. a company match never stands in for a name match"
 jq -c --arg t "$TOKEN" --arg l "$LOC" '{token:$t, location:$l, fail:{}, contacts:[
   {id:"n1", firstName:"Zed", lastName:"Quill", email:"zed@example.test", phone:"5550500001", companyName:"Ann LLC"},
-  {id:"n2", firstName:"Karen", lastName:"Vaughn", email:"kv-other@example.test", phone:"5550500002", companyName:"Karen Vaughn"},
-  {id:"n3", firstName:"Eddie", lastName:"Otts", email:"eddie@example.test", phone:"5550200002"},
-  {id:"n4", email:"bookkeeper@example.test", companyName:"Eddie Otts Trading LLC"}]}' <<<null > "$WORK/fn.json"
+  {id:"n2", firstName:"Opal", lastName:"Sample", email:"kv-other@example.test", phone:"5550500002", companyName:"Opal Sample"},
+  {id:"n3", firstName:"Jane", lastName:"Doe", email:"jane@example.test", phone:"5550200002"},
+  {id:"n4", email:"bookkeeper@example.test", companyName:"Jane Doe Trading LLC"}]}' <<<null > "$WORK/fn.json"
 start_fake "$WORK/fn.json"
 run ann '[]'
 check "one-word slug (a first name): company 'Ann LLC' is not a match" test "$(res '[.status, .emails]')" = '["none",[]]'
-run karen-vaughn '[]'
+run jane-doe '[]'
 check "a company that is only the contact's own full name is not a match" test "$(res '[.status, .emails]')" = '["none",[]]'
-run eddie-otts-trading '["eddie@example.test"]'
+run jane-doe-trading '["jane@example.test"]'
 check "a nameless company contact next to the seeded client: ambiguous, no emails" test "$(res '[.status, .emails]')" = '["ambiguous",[]]'
 
 echo "== 4. paging"
@@ -114,13 +114,13 @@ check "skipped runs sent zero requests" test ! -s "$LOG"
 
 echo "== 6. retries once on 429; a persistent failure returns nothing"
 fixture | jq -c '.fail["429_once"] = true' > "$WORK/f429.json"; start_fake "$WORK/f429.json"
-run eddie-otts-trading '[]'
+run jane-doe-trading '[]'
 check "first request 429, retried: ok" test "$(res .status)" = '"ok"'
 fixture | jq -c '.fail.always_500 = true' > "$WORK/f500.json"; start_fake "$WORK/f500.json"
-run eddie-otts-trading '[]'
+run jane-doe-trading '[]'
 check "persistent 500: error, no emails" test "$(res '[.status, .emails]')" = '["error",[]]'
 fixture | jq -c '.token = "pit-someone-else"' > "$WORK/fbad.json"; start_fake "$WORK/fbad.json"
-run eddie-otts-trading '[]'
+run jane-doe-trading '[]'
 check "rejected token: error, no emails" test "$(res '[.status, .emails]')" = '["error",[]]'
 
 echo "== 7. the token is never printed"

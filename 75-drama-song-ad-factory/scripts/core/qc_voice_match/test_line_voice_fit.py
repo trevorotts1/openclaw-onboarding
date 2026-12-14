@@ -37,10 +37,10 @@ def tone(hz, secs=0.6):
 
 
 def test_line_voice_fit():
-    CH = {"kiesett": {"gender": "female"}, "stale": {"gender": "male"}}
-    LINE = {"line_id": "V1", "onscreen": "kiesett", "start_s": 0.0, "end_s": 0.6}
+    CH = {"sample": {"gender": "female"}, "stale": {"gender": "male"}}
+    LINE = {"line_id": "V1", "onscreen": "sample", "start_s": 0.0, "end_s": 0.6}
 
-    # 1. the Kiesett case: 72 Hz over the woman's face -> mismatch, numbers present
+    # 1. the Sample case: 72 Hz over the woman's face -> mismatch, numbers present
     r = v.measure_line(LINE, CH, tone(72))
     assert r["code"] == v.CODE and r["verdict"] == "redo", r
     assert 60 < r["median_hz"] < 85 and r["deviation_pct"] > 10, r
