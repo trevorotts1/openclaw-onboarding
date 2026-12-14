@@ -1082,7 +1082,7 @@ def _env_shared_digests():
     try: d = json.loads(os.environ.get("READY_CHECK_SHARED_DIGESTS") or "{}")
     except ValueError: return {}
     return d if isinstance(d, dict) else {}
-def snapshot(root, roll_id):
+def snapshot(root, roll_id, out=None):
     roll_id = roll_id or os.environ.get("BFR_ROLL_ID") or os.environ.get("READY_CHECK_ROLL_ID") or ""
     live, w1 = live_of(root); table = table_of(root); customs, w2 = customs_of(root, table)
     kept, w3 = kept_of(root); trees = trees_of(root); warns = [w for w in (w1, w2, w3) if w]
@@ -1099,7 +1099,7 @@ def snapshot(root, roll_id):
         pass  # Z22: intentionally absent or not yet built -- not a warning
     else: warns.append("no Command Center database found")
     _jb = _jobs_bindings_snapshot(root)
-    return {"tool": TOOL, "version": VERSION, "mode": "snapshot", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    snap = {"tool": TOOL, "version": VERSION, "mode": "snapshot", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "roll_id": roll_id or "", "root": str(root), "digests": digests(root, trees), "sop_row_ids": ids, "cc_db_path": dbp,
             "sop_company_map": smap, "client_files": client_files(root, trees),
             "deployment": dep,
@@ -1122,13 +1122,57 @@ def snapshot(root, roll_id):
             "shared_digests_external": bool(_env_shared_digests()),
             "job_owners": _jb[0], "bindings": _jb[1],
             "hash_set": hash_set(root, trees), "warnings": warns}
+    # Z24 B1: restore source + stable id + first-baseline pointer. Recorded
+    # after the main dict is built so no existing key changes shape.
+    snap["restore_source"] = {"root": str(root), "cc_db_path": dbp,
+                              "archived_scope": str(root / "agents-retired"),
+                              "access": "read-only snapshot; the box is never written by this tool"}
+    if out is not None: snap["first_baseline"] = _first_baseline_of(out, roll_id)
+    snap["snapshot_id"] = _snapshot_id(snap)
+    return snap
 def _pins_of():
-    """The pin identity this snapshot is bound to, from the caller's env."""
+    """The pin identity this snapshot is bound to, from the caller's env.
+    Z07 keys kept; Z24 keys added. An absent pin stays an explicit null (never
+    fabricated) so verify can name it; absent pins compare equal across passes."""
     out = {}
-    for k, e in (("onboarding_sha", "READY_CHECK_ONBOARDING_SHA"), ("roll_id", "READY_CHECK_ROLL_ID")):
-        v = os.environ.get(e)
-        if v: out[k] = v
+    for k, envs in (("onboarding_sha", ("BFR_ONBOARDING_SHA", "READY_CHECK_ONBOARDING_SHA")),
+                    ("ninerouter_target", ("BFR_NINE_TARGET", "READY_CHECK_NINE_TARGET")),
+                    ("roll_id", ("READY_CHECK_ROLL_ID", "BFR_ROLL_ID")),
+                    ("cc_identity", ("READY_CHECK_CC_IDENTITY",))):
+        v = next((os.environ[e].strip() for e in envs if os.environ.get(e) and os.environ[e].strip()), "")
+        out[k] = v or None
     return out
+def _snapshot_id(snap):
+    # Z24 B1: stable identity over everything except the wall clock and the
+    # first-baseline pointer, so two passes over an unchanged box share one id.
+    body = {k: v for k, v in snap.items() if k not in ("created_at", "snapshot_id", "first_baseline")}
+    return sha_text(json.dumps(body, ensure_ascii=False, sort_keys=True, default=str))
+def _roll_base(roll_id):
+    # Z24-D02: a retry bumps the attempt suffix (-a1, -a2); the first baseline
+    # belongs to the un-suffixed roll, so both sides strip a trailing -aN.
+    return re.sub(r"-a\d+$", "", str(roll_id or ""))
+def _first_baseline_of(out, roll_id):
+    # Z24 B1: the FIRST baseline of a roll is preserved across retry. A later
+    # snapshot under a new name records the original file+id and never rewrites
+    # it; an unreadable or foreign sibling is skipped, never silently adopted.
+    out, keep, prior = Path(out), None, None
+    for p in sorted(out.parent.glob("*before*.json")):
+        try:
+            if p.resolve() == out.resolve(): continue
+        except OSError: continue
+        try: d = load(p)
+        except (OSError, ValueError): continue
+        if not isinstance(d, dict) or d.get("tool") != TOOL: continue
+        if _roll_base(d.get("roll_id")) != _roll_base(roll_id): continue
+        rec = {"file": str(p), "snapshot_id": d.get("snapshot_id") or _snapshot_id(d), "created_at": d.get("created_at") or ""}
+        fb = d.get("first_baseline")
+        if isinstance(fb, dict) and fb.get("file"):
+            rec = {"file": str(fb.get("file")), "snapshot_id": fb.get("snapshot_id") or rec["snapshot_id"],
+                   "created_at": fb.get("created_at") or rec["created_at"]}
+        if prior is None: prior = rec
+        if not keep or (rec["created_at"] and (not keep["created_at"] or rec["created_at"] < keep["created_at"])):
+            keep = rec
+    return keep or prior
 def _optional_absent_of():
     """Parsed READY_CHECK_OPTIONAL_ABSENT: key=reason pairs, comma-separated,
     e.g. 'cc_health=CC health probe retired pre-migration 2026-12-01'."""
@@ -1138,11 +1182,48 @@ def _optional_absent_of():
             k, v = row.split("=", 1)
             if k.strip() and v.strip(): out[k.strip()] = v.strip()
     return out
-def http_ok(url):
+def http_probe(url):
+    """(status, parsed json body or None). One read; unread is (0, None)."""
     try:
-        with urllib.request.urlopen(url, timeout=10) as r: return r.status
-    except urllib.error.HTTPError as e: return e.code
-    except (urllib.error.URLError, OSError, ValueError): return 0
+        with urllib.request.urlopen(url, timeout=10) as r:
+            st, raw = r.status, r.read(65536)
+    except urllib.error.HTTPError as e:
+        return e.code, None
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, None
+    try: return st, json.loads(raw.decode("utf-8", "replace"))
+    except (ValueError, UnicodeDecodeError): return st, None
+def http_ok(url):
+    return http_probe(url)[0]
+def _cc_identity_of(body):
+    # Z24 B3: the identity a Command Center health body carries. companyScope
+    # (src/lib/company-scope.ts) is the one existing shape: configured + majority.
+    if not isinstance(body, dict): return None
+    c = body.get("company") if isinstance(body.get("company"), dict) else {}
+    vals = [str(c.get(k)) for k in ("configured", "majority") if c.get(k)]
+    for k in ("companyId", "company_id"):
+        if body.get(k): vals.append(str(body[k]))
+    return vals or None
+# Z24-D06: ONE sample producer only -- bfr-roll.py PROBE appends to
+# health-<roll>.journal. Verify consumes PROBE samples via read_journal below;
+# no second producer mode lives in this tool.
+def _read_journal(journal):
+    rows = []
+    try: lines = Path(journal).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError: return rows
+    for ln in lines:
+        parts = ln.split("|")
+        if len(parts) < 4: continue
+        try: ts = _epoch_of(parts[0])
+        except ValueError: continue
+        if ts is None: continue
+        rows.append({"ts": ts, "at": parts[0], "url": parts[1], "status": parts[2], "identity": parts[3]})
+    return rows
+def _epoch_of(s):
+    import calendar as _cal
+    m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z$", s or "")
+    if not m: raise ValueError("ts")
+    return _cal.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S"))
 def _optional_reason(before, key):
     """Z07/B3: the recorded pre-migration reason for an OPTIONAL absence, or
     None. Absence is optional only when the snapshot carries an explicit
@@ -1303,15 +1384,60 @@ def verify(a):
         except (OSError, ValueError) as e: fails.append("2 box-healthy: channels unread (%s)" % type(e).__name__)
     else: fails.append("2 box-healthy: openclaw CLI not on PATH (channels unproven)")
     cc_url = a.cc_health_url or os.environ.get("READY_CHECK_CC_HEALTH_URL")
+    _cc_optional = bool(_optional_reason(before, "cc_health"))
     if cc_url:
-        st = http_ok(cc_url)
+        st, _cc_body = http_probe(cc_url)
         if st != 200: fails.append("2 box-healthy: Command Center health %s" % (st or "unreachable"))
-    elif _optional_reason(before, "cc_health"): print("OPTIONAL-ABSENT cc_health: %s" % _optional_reason(before, "cc_health"))
+        elif _cc_body is not None:
+            # Z24 B3 layered on Z07: a 200 whose body was read must prove THIS
+            # box. A body that cannot be read (non-JSON 200) stays the Z07
+            # bare-200 proof -- identity is enforced only on read bodies, so
+            # existing callers/tests serving plain "ok" keep their verdict.
+            cc_ident = (getattr(a, "cc_identity", None) or os.environ.get("READY_CHECK_CC_IDENTITY") or "").strip()
+            ok_ids = _cc_identity_of(_cc_body)
+            if not cc_ident:
+                fails.append("2 box-healthy: Command Center identity not supplied (a bare 200 cannot prove this box)")
+            elif not ok_ids:
+                fails.append("2 box-healthy: Command Center 200 carries no company identity (%s)" % cc_url)
+            elif cc_ident not in ok_ids:
+                fails.append("2 box-healthy: Command Center identity %s is not this box (body says %s)" % (cc_ident, ",".join(ok_ids)))
+    elif _cc_optional: print("OPTIONAL-ABSENT cc_health: %s" % _optional_reason(before, "cc_health"))
     else: fails.append("2 box-healthy: CC health url not supplied (Command Center unproven)")
     if a.downtime_seconds is None:
-        if _optional_reason(before, "downtime"): print("OPTIONAL-ABSENT downtime: %s" % _optional_reason(before, "downtime"))
+        _hj_early = getattr(a, "health_journal", None) or os.environ.get("READY_CHECK_HEALTH_JOURNAL")
+        if _hj_early and Path(_hj_early).is_file():
+            pass  # Z24 journal below supplies downtime evidence; its gaps rule decides
+        elif _optional_reason(before, "downtime"): print("OPTIONAL-ABSENT downtime: %s" % _optional_reason(before, "downtime"))
         else: fails.append("2 box-healthy: downtime seconds not supplied (downtime unproven)")
     elif a.downtime_seconds > 300: fails.append("2 box-healthy: gateway down %ss (>300)" % a.downtime_seconds)
+    # Z24 B3 journal-gap rule, layered on Z07 fail-closed: when a journal is
+    # supplied it must hold 200 samples of THIS box's CC with no gap >300s.
+    # No journal supplied keeps the main verdict untouched (no new fail).
+    hj = getattr(a, "health_journal", None) or os.environ.get("READY_CHECK_HEALTH_JOURNAL")
+    if hj:
+        rows = _read_journal(hj)
+        if not rows: fails.append("2 box-healthy: health journal %s has no readable sample" % hj)
+        else:
+            want = (cc_url or "http://127.0.0.1:%s/api/health" % (getattr(a, "cc_port", None) or os.environ.get("READY_CHECK_CC_PORT") or "4000"))
+            mine = [r for r in rows if r["url"].rstrip("/") == want.rstrip("/")]
+            if not mine: fails.append("2 box-healthy: health journal holds no sample of this box's CC (%s)" % want)
+            bad = [r for r in mine if r["status"] != "200"]
+            if bad: fails.append("2 box-healthy: %d CC health sample(s) were not 200 (first %s %s)" % (len(bad), bad[0]["at"], bad[0]["status"]))
+            _jident = (getattr(a, "cc_identity", None) or before.get("pins", {}).get("cc_identity") if isinstance(before.get("pins"), dict) else None) or os.environ.get("READY_CHECK_CC_IDENTITY") or ""
+            _jident = str(_jident).strip()
+            if _jident:
+                other = [r for r in mine if r["identity"] == "-" or _jident not in r["identity"].split(",")]
+                if other: fails.append("2 box-healthy: %d CC health sample(s) were not this box (first %s says %s)" % (len(other), other[0]["at"], other[0]["identity"]))
+            gap, prev = 0.0, None
+            for r in mine:
+                if prev is not None: gap = max(gap, r["ts"] - prev)
+                prev = r["ts"]
+            if gap > 300: fails.append("2 box-healthy: CC health gap %ds (>300) inside the journal" % int(gap))
+    elif cc_url and not _cc_optional:
+        # A live CC probe with no continuous evidence is unproven only when an
+        # identity claim is in play; a plain legacy 200 keeps Z07's verdict.
+        _anyident = (getattr(a, "cc_identity", None) or os.environ.get("READY_CHECK_CC_IDENTITY") or "")
+        if str(_anyident).strip(): fails.append("2 box-healthy: health journal not supplied (continuous CC health unproven; a bare 200 cannot prove this box)")
     # 3 counts
     specs, heads, spec_names = shipped(table); customs = set(before.get("custom_departments") or [])
     dept_now = set()
@@ -1435,9 +1561,48 @@ def verify(a):
                     fails.append("4 idempotent: pass files name roll %s but snapshot names none (wrong schema or attempt)" % ",".join(sorted(_ids - {""}))[:60])
             if _wrong: fails.append("4 idempotent: %s not a %s snapshot of this roll %s (wrong schema or attempt)"
                                     % ("/".join(_wrong), TOOL, _br or "?"))
+            # Z24 B4 additions, layered on Z07/B4 above (never replacing it):
+            # a reused file, a pin drift or a stale ordering is named by reason.
+            _pre = []
+            try:
+                if Path(_p1).resolve() == Path(_p2).resolve():
+                    _pre.append("pass2 is pass1 (same file %s); one completed pass cannot prove idempotence" % _p1)
+            except OSError: pass
+            for _nm, _d in (("pass1", _d1), ("pass2", _d2)):
+                if isinstance(_d, dict):
+                    _bp = before.get("pins") if isinstance(before.get("pins"), dict) else None
+                    _pp = _d.get("pins") if isinstance(_d.get("pins"), dict) else None
+                    if _bp is not None and _pp is not None and _pp != _bp:
+                        _ch = [k for k in sorted(set(_pp) | set(_bp)) if _pp.get(k) != _bp.get(k)]
+                        _pre.append("%s pins differ from the original baseline (%s)" % (_nm, ", ".join(_ch)))
+            _t0, _t1, _t2 = before.get("created_at"), _d1.get("created_at") if isinstance(_d1, dict) else None, _d2.get("created_at") if isinstance(_d2, dict) else None
+            if _t1 and _t0 and str(_t1) < str(_t0): _pre.append("pass1 (%s) predates the original baseline (%s)" % (_t1, _t0))
+            if _t1 and _t2 and str(_t2) < str(_t1): _pre.append("pass2 (%s) predates pass1 (%s)" % (_t2, _t1))
+            if _pre: fails.append("4 idempotent: %s" % "; ".join(_pre))
             diffs = [k for k in ("agents", "departments", "personas") if h1.get(k) != h2.get(k)]
-            if diffs: fails.append("4 idempotent: pass1/pass2 differ: %s" % ", ".join(diffs))
+            _named = False
+            for k in ("agents", "departments", "personas"):
+                if h1.get(k) == h2.get(k): continue
+                for sub in sorted(set((h1.get(k) or {})) | set((h2.get(k) or {}))):
+                    a1, a2 = (h1.get(k) or {}).get(sub), (h2.get(k) or {}).get(sub)
+                    if a1 == a2: continue
+                    _named = True
+                    if isinstance(a1, dict) and isinstance(a2, dict):
+                        moved = sorted(r for r in set(a1) | set(a2) if a1.get(r) != a2.get(r))
+                        reason = "roster" if k == "agents" else ("plugin" if any("plugin" in r.lower() for r in moved) else "files")
+                        fails.append("4 idempotent: %s changed in %s%s by %s: %s" % (
+                            reason, k, (" (" + sub + ")") if k != "agents" else "",
+                            "id " + sub if k == "agents" else "path",
+                            ", ".join(moved[:5])))
+                    else:
+                        reason = "roster" if k == "agents" else "files"
+                        fails.append("4 idempotent: %s changed: %s entry %s present in one pass only" % (reason, k, sub))
+            if diffs and not _named: fails.append("4 idempotent: pass1/pass2 differ: %s" % ", ".join(diffs))
             if not h1 or not h2: fails.append("4 idempotent: pass snapshot carries no hash_set (blank output)")
+            elif not _pre and not diffs:
+                _id1 = (_d1.get("snapshot_id") if isinstance(_d1, dict) else None) or _snapshot_id(_d1 if isinstance(_d1, dict) else {})
+                _id2 = (_d2.get("snapshot_id") if isinstance(_d2, dict) else None) or _snapshot_id(_d2 if isinstance(_d2, dict) else {})
+                print("IDEMPOTENT-OK: two distinct completed passes (ids %s, %s) on identical pins" % (str(_id1)[:12], str(_id2)[:12]))
         except (OSError, ValueError) as e: fails.append("4 idempotent: pass snapshots unread (%s)" % type(e).__name__)
     else: fails.append("4 idempotent: pass1/pass2 not supplied (second pass unproven)")
     # 5 reasoning guard (G1/G3): never READY with stripped reasoning.
@@ -1700,6 +1865,7 @@ def main(argv=None):
     v = sub.add_parser("verify"); v.add_argument("--before", required=True); v.add_argument("--root")
     v.add_argument("--updater-rc", type=int, default=None); v.add_argument("--downtime-seconds", type=float, default=None)
     v.add_argument("--health-url"); v.add_argument("--cc-health-url"); v.add_argument("--pass1"); v.add_argument("--pass2")
+    v.add_argument("--cc-identity"); v.add_argument("--cc-port"); v.add_argument("--health-journal")
     v.add_argument("--rollout", action="store_true", help="also require the future retrieval and edit proof (Z09 B4)")
     v.add_argument("--roll-id", default="", help="attempt/roll id both pass files must carry")
     v.add_argument("--json", action="store_true", help="also print the versioned verify result as JSON")
@@ -1717,8 +1883,11 @@ def main(argv=None):
         out = Path(a.out)
         if out.exists(): print("%s: snapshot refused, exists (never reused): %s" % (TOOL, out)); return 2
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(snapshot(root_of(a), a.roll_id), indent=1, sort_keys=True), encoding="utf-8")
-        print("%s: snapshot written to %s" % (TOOL, out)); return 0
+        _snap = snapshot(root_of(a), a.roll_id, out=out)
+        out.write_text(json.dumps(_snap, indent=1, sort_keys=True), encoding="utf-8")
+        print("%s: snapshot written to %s" % (TOOL, out))
+        if _snap.get("first_baseline"): print("FIRST-BASELINE=%s" % json.dumps(_snap["first_baseline"], sort_keys=True))
+        return 0
     if a.mode == "verify": return verify(a)
     p.print_help(); return 2
 if __name__ == "__main__": raise SystemExit(main())

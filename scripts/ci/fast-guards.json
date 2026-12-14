@@ -5091,6 +5091,7 @@
      "23-ai-workforce-blueprint/department-groups.json",
      ".github/workflows/fast-guards.yml",
      "tests/unit/fable-f4-ready-check.test.py",
+     "tests/unit/z24-interruption-and-double-pass.test.py",
      "tests/unit/z35-readiness-decision-map.test.py",
      "docs/Z35-READINESS-DECISION-MAP.md"
     ]
@@ -5110,6 +5111,7 @@
      "23-ai-workforce-blueprint/department-groups.json",
      ".github/workflows/fast-guards.yml",
      "tests/unit/fable-f4-ready-check.test.py",
+     "tests/unit/z24-interruption-and-double-pass.test.py",
      "tests/unit/z35-readiness-decision-map.test.py",
      "docs/Z35-READINESS-DECISION-MAP.md"
     ]
