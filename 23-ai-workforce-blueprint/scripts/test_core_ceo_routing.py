@@ -893,24 +893,64 @@ class CeoRouting(unittest.TestCase):
         self.assertFalse(set(folded) & live, "a worked fold was undone")
         self.assertEqual(self.state(root).get("rosterModel"), "core-v1")  # every department reaches a live head
 
-    def test_a_department_with_no_live_agent_gets_its_old_agent_back(self):
-        root = self.fresh("gapfix")
-        folded = self.seed_folded_agents(root)
+    def _walk_after_dropping_head(self, tag, head_filter):
+        """Convert, drop one head from the live config, clear the switch, run the REAL walk."""
+        root = self.fresh(tag)
+        self.seed_folded_agents(root)
         self.assert_converted(self.run_conv(root))
+        rows = self.receipt(root)["retired"]
+        used = {r.get("head") for r in rows if r.get("done") and r.get("head")}
+        head = sorted(h for h in HEAD_IDS if head_filter(h in used))[0]
+        cfg = self.cfg(root)
+        del cfg["agents"]["entries"][head]
+        write_json(Path(root) / "openclaw.json", cfg)
+        st = Path(root) / "workspace" / ".workforce-build-state.json"
+        state = json.loads(st.read_text())
+        state.pop("rosterModel", None)
+        write_json(st, state)
         saved = dict(os.environ)
         os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root),
                           STUB_JOBS=str(self.stub / "jobs.json"),
                           PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
         try:
-            conv = _load("t_conv_gap", "core-company-convert.py")
-            box = conv.Box(Path(root)) if hasattr(conv, "Box") else None
-            calls = []
-            conv._routing_unresolved = lambda b, _c=calls: ["dept-fake"] if not _c else []
-            conv._fix_routing_link = lambda b, r, spec: calls.append(spec) or True
-            self.assertTrue(conv._routing_walk_and_switch(box, {}))
-            self.assertEqual(calls, ["dept-fake"])
+            conv = _load("t_conv_" + tag, "core-company-convert.py")
+            box = conv.Box(Path(root))
+            ok = conv._routing_walk_and_switch(box, box.rc())
         finally:
             os.environ.clear(); os.environ.update(saved)
+        return root, head, rows, ok
+
+    def test_a_department_with_no_live_agent_gets_its_old_agent_back_with_its_folder(self):
+        root, head, rows, ok = self._walk_after_dropping_head("gapfix", lambda used: used)
+        self.assertTrue(ok)
+        mine = [r["id"] for r in rows if r.get("head") == head and r.get("done")]
+        live = set(self.cfg(root)["agents"]["entries"])
+        back = [a for a in mine if a in live]
+        self.assertEqual(len(back), 1, "only one old agent per failing department comes back: %s" % mine)
+        for aid in back:
+            self.assertTrue((Path(root) / "agents" / aid).is_dir(), "registered but folder still parked: " + aid)
+            self.assertFalse((Path(root) / "agents-retired" / aid).exists(), aid)
+        for aid in set(mine) - set(back):
+            self.assertTrue((Path(root) / "agents-retired" / aid).is_dir(), aid)
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+
+    def test_departments_the_box_never_had_do_not_hold_the_switch_off(self):
+        # a head-only department (no old agent was ever folded into it) is not on the box's
+        # roster, so its missing head is not a gap; every folded department still reaches a live head
+        root, head, rows, ok = self._walk_after_dropping_head("neverhad", lambda used: not used)
+        self.assertTrue(ok)
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+
+    def test_same_failure_with_the_agent_id_in_the_message_still_stops_early(self):
+        tries = []
+        def patch(conv):
+            def bad_delete(agent_id, *a, **k):
+                tries.append(agent_id)
+                return False, "gateway refuses delete of %s (request %d)" % (agent_id, len(tries) * 7919)
+            conv.gateway_delete = bad_delete
+        root, folded, rc = self._forced_convert("samefailid", patch)
+        self.assertEqual(rc, 3)
+        self.assertLessEqual(len(tries), 6, tries)
 
     def test_same_failure_for_every_fold_stops_after_two_agents(self):
         tries = []

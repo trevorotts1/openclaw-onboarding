@@ -6007,6 +6007,9 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         _restore_delegation_refs(cfg, row)
         return True
 
+    # Folder first (same order as do_rollback): once the entry is live the
+    # protected-id guard refuses to move the folder back out of agents-retired.
+    _restore_archived_folder(box, agent_id, row.get("archived_to"))
     try:
         _config_write(box, back)
     except (Failed, ValueError):
@@ -6015,7 +6018,6 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         _bindings_undo(box, agent_id, moved_b)
     except (Failed, ValueError):
         pass
-    _restore_archived_folder(box, agent_id, row.get("archived_to"))
     # F1: entry is live again; a leftover retiring row would crash-loop the
     # gateway on next start. Clear it (row-only) before jobs move back.
     try:
@@ -6028,6 +6030,13 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
             _cron_repoint(key, agent_id, box)
     row["done"] = False
     row["restored"] = True
+
+
+def _failure_kind(why, agent_id):
+    """The reason with this agent's id and any numbers (request ids, ports) dropped, so
+    the same refusal for two agents compares equal."""
+    text = str(why).split(": ", 1)[-1].replace(str(agent_id), "")
+    return _re.sub(r"[0-9a-f]{8,}|\d+", "#", text).strip().lower()
 
 
 FOLD_TRIES = 3  # Trevor's decision (Dec 15 2026): a failed step retries up to 3 times in one run
@@ -6063,10 +6072,21 @@ def _routing_unresolved(box):
     out = []
     live = set(_live_ids(cfg))
     tbl = _table()
+    # Only departments this box had (a receipted old agent or its head): shipped ids it
+    # never had must not hold the switch off. A department is whole when its head or
+    # any of its agents is live; the board walk below adds the Command Center's groups.
+    rows = [r for r in (box.rc().get("retired") or []) if isinstance(r, dict)]
+    had = {str(r.get("id") or "") for r in rows} | {str(r.get("head") or "") for r in rows if r.get("head")}
+    by_head = {}
     for spec in sorted(roster.shipped_agent_ids(tbl)):
-        head = _head_for(spec[5:] if spec.startswith("dept-") else spec, tbl)
-        if spec not in live and head not in live and spec not in FORBIDDEN:
-            out.append(spec)
+        if spec in FORBIDDEN:
+            continue
+        by_head.setdefault(_head_for(spec[5:] if spec.startswith("dept-") else spec, tbl), []).append(spec)
+    for head, specs in sorted(by_head.items()):
+        if not (had & set(specs + [head])) or head in live or live & set(specs):
+            continue
+        mine = [x for x in specs if x in had and x != head]
+        out += mine[:1] or [head]  # one live agent makes the department whole
     if repair is not None:
         db = repair.find_cc_db(box.root, box.st())
         if db:
@@ -6538,7 +6558,8 @@ def do_convert(box):
                 step_failed[agent_id] = why
                 # Same refusal for a second agent, or an unreadable gateway:
                 # more tries cost hours; stop and let the next run finish (rule 8).
-                _same = [w for a, w in step_failed.items() if a != agent_id and w.split(": ", 1)[-1] == str(why).split(": ", 1)[-1]]
+                _same = [w for a, w in step_failed.items() if a != agent_id
+                         and _failure_kind(w, a) == _failure_kind(why, agent_id)]
                 if _same or "unreadable" in str(why):
                     fold_stop.append(str(why))
 
