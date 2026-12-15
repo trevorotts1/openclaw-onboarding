@@ -737,23 +737,73 @@ def consolidate_homes(root, depts_root, tbl=None):
 SHARED = ("AGENTS.md", "TOOLS.md", "USER.md")
 
 
-def unify_shared(root, cfg, state, tbl=None, dry=False):
-    """Make every shipped agent's shared files byte-identical to the CEO workspace's.
+_GUARD_PROBE = """
+import { openRootFile } from %s;
+import path from "node:path";
+const [ws, link] = process.argv.slice(1);
+const r = await openRootFile({ absolutePath: path.join(ws, link), rootPath: ws, boundaryLabel: "workspace root" });
+process.exit(r.ok ? 0 : 3);
+"""
+_GUARD_CACHE = {}
 
-    Real copies, never symlinks (the workspace-root guard rejects a link that
-    leaves the reader's workspace). A differing copy is kept beside as
-    ``<name>.bak-unify-<sha8>`` first. A head with no copy gets one. Only the CEO, the eleven heads and the
-    kept three are touched; a client's own agent never is. Returns changed paths.
-    ``dry=True`` only lists the copies that differ from the canonical one (drift).
+
+def guard_accepts_links():
+    """True only when the installed gateway's own workspace read guard (fs-safe
+    ``openRootFile``, what bootstrap reads call) opens a symlink whose target lies
+    outside the reader's workspace. Proven live: on OpenClaw 2026.12.8 it rejects
+    every final-component symlink, so agents would read AGENTS/TOOLS/USER as missing.
+    Any doubt (no gateway, no node, probe error) answers False and copies are used.
+    ``OC_REPAIR_LINK_GUARD=accept|reject`` forces the answer (tests)."""
+    forced = os.environ.get("OC_REPAIR_LINK_GUARD")
+    if forced in ("accept", "reject"):
+        return forced == "accept"
+    if "v" in _GUARD_CACHE:
+        return _GUARD_CACHE["v"]
+    ok = False
+    exe, node = shutil.which("openclaw"), shutil.which("node")
+    if exe and node:
+        pkg = Path(os.path.realpath(exe)).parent
+        while pkg != pkg.parent and not (pkg / "node_modules" / "@openclaw" / "fs-safe" / "dist" / "advanced.js").is_file():
+            pkg = pkg.parent
+        mod = pkg / "node_modules" / "@openclaw" / "fs-safe" / "dist" / "advanced.js"
+        if mod.is_file():
+            import subprocess
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                ws, canon = Path(tmp) / "ws", Path(tmp) / "canon"
+                ws.mkdir(), canon.mkdir()
+                (canon / "AGENTS.md").write_text("x")
+                os.symlink(canon / "AGENTS.md", ws / "AGENTS.md")
+                try:
+                    ok = subprocess.run([node, "--input-type=module", "-e", _GUARD_PROBE % json.dumps(mod.as_uri()),
+                                         str(ws), "AGENTS.md"], capture_output=True, timeout=30).returncode == 0
+                except (OSError, subprocess.SubprocessError):
+                    ok = False
+    _GUARD_CACHE["v"] = ok
+    return ok
+
+
+def unify_shared(root, cfg, state, tbl=None, dry=False):
+    """One canonical AGENTS.md / TOOLS.md / USER.md (the CEO workspace's); every
+    other shipped agent workspace holds a SYMLINK to it (Trevor, Dec 15 2026), never
+    a copy, and keeps its own real MEMORY.md / SOUL.md / IDENTITY.md (never touched).
+
+    When the installed workspace guard rejects links (``guard_accepts_links``) a
+    link would blind the agent, so the same call keeps byte-identical real copies
+    instead and turns any link there back into a copy. A differing real file is kept
+    beside as ``<name>.bak-unify-<sha8>`` first. Only the CEO, the eleven heads and
+    the kept three are touched; a client's own agent never is. Returns changed
+    paths; ``dry=True`` only lists them (drift).
     """
     tbl = tbl or table()
     ceo = roster.resolve_ceo_id(cfg)
     cands = [Path(CEO_WS()) if CEO_WS is not None and CEO_WS() else None,
              head_workspace(cfg, ceo), Path(root) / "agents" / ceo]
     ws = next((c for c in cands if c is not None and c.is_dir() and all(
-        (c / n).is_file() and (c / n).stat().st_size > 0 for n in SHARED)), None)
+        (c / n).is_file() and not (c / n).is_symlink() and (c / n).stat().st_size > 0 for n in SHARED)), None)
     if ws is None:
         return []
+    link = guard_accepts_links()
     changed = []
     ids = {roster.resolve_ceo_id(cfg)} | set(head_map(tbl)) | set(KEPT_IDS)
     for aid in sorted(ids & set(_rows(cfg))):
@@ -766,28 +816,35 @@ def unify_shared(root, cfg, state, tbl=None, dry=False):
         for name in SHARED:
             mine, canon = folder / name, ws / name
             if mine.is_symlink():
-                continue
-            if mine.is_file():
-                if mine.read_bytes() == canon.read_bytes():
+                if link and os.path.realpath(mine) == os.path.realpath(canon):
                     continue
-                if dry:
-                    changed.append(str(mine))
-                    continue
-                data = mine.read_bytes()
-                mine.with_name("%s.bak-unify-%s" % (name, hashlib.sha256(data).hexdigest()[:8])).write_bytes(data)
-            if dry:
                 changed.append(str(mine))
-                continue
-            mine.write_bytes(canon.read_bytes())
-            changed.append(str(mine))
+                if not dry:
+                    mine.unlink()   # never write through a link
+            elif mine.is_file():
+                if not link and mine.read_bytes() == canon.read_bytes():
+                    continue
+                changed.append(str(mine))
+                if not dry:
+                    data = mine.read_bytes()
+                    if data != canon.read_bytes():
+                        mine.with_name("%s.bak-unify-%s" % (name, hashlib.sha256(data).hexdigest()[:8])).write_bytes(data)
+                    mine.unlink()
+            else:
+                changed.append(str(mine))
+            if not dry:
+                if link:
+                    os.symlink(os.path.realpath(canon), mine)
+                else:
+                    mine.write_bytes(canon.read_bytes())
     return changed
 
 
 def shared_drift(root, cfg, state=None, tbl=None):
     """Paths whose AGENTS/TOOLS/USER copy differs from (or is missing against) the
     CEO's canonical one. Read-only; the converter treats drift as repair-due and
-    the repair re-syncs it (Trevor, 2026-12-15: byte-identical real copies, re-synced
-    on every updater run and drift-checked after the marker lands)."""
+    the repair re-links (or, when the guard rejects links, re-copies) it on every
+    updater run, and drift is checked after the marker lands (Trevor, 2026-12-15)."""
     return unify_shared(root, cfg, state or {}, tbl, dry=True)
 
 
@@ -860,6 +917,7 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
     report["files"] = regenerate_files(root, cfg, state, tbl)
     report["shared_drift"] = shared_drift(root, cfg, state, tbl)   # reported, then re-synced
     report["shared"] = unify_shared(root, cfg, state, tbl)
+    report["shared_mode"] = "link" if guard_accepts_links() else "copy"
     if depts_root:
         report["homes"] = consolidate_homes(root, depts_root, tbl)
         retry = bool(((receipt or {}).get("repair") or {}).get("reindex", {}).get("pending"))

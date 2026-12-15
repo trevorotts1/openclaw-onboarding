@@ -6123,7 +6123,7 @@ def _repair_step(box, state, receipt):
     receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],
-                         "shared_unified": report.get("shared"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
+                         "shared_unified": report.get("shared"), "shared_mode": report.get("shared_mode"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
                          "cc": report.get("cc"), "error": report.get("error"),
                          "reindex": report.get("reindex"), "sop_gap": report.get("sop_gap"),
                          "persona_context": report.get("persona_context")}

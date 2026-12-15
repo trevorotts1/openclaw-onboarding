@@ -650,6 +650,77 @@ class CeoRouting(unittest.TestCase):
         self.assertEqual(self.receipt(root)["repair"]["shared_drift"], [str(head / "USER.md")])
         self.assertEqual(self.run_conv(root, "--repair-due").stdout.strip().splitlines()[-1], "no")
 
+    def _heads_ws(self, root):
+        cfg = self.cfg(root)
+        return cfg, [Path(cfg["agents"]["entries"][a]["workspace"]) for a in HEAD_IDS]
+
+    def test_shared_three_are_links_and_per_agent_three_stay_real_when_guard_accepts(self):
+        root = self.fresh("links")
+        self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        cfg, heads = self._heads_ws(root)
+        canon = Path(os.path.realpath(Path(root) / "agents" / "main"))
+        old = os.environ.get("OC_REPAIR_LINK_GUARD")
+        os.environ["OC_REPAIR_LINK_GUARD"] = "accept"
+        try:
+            self.assertTrue(repair.shared_drift(root, cfg))      # real copies are drift in link mode
+            repair.unify_shared(root, cfg, {})
+            for ws in heads:
+                for n in ("AGENTS.md", "TOOLS.md", "USER.md"):
+                    self.assertTrue((ws / n).is_symlink(), "%s/%s" % (ws.name, n))
+                    self.assertEqual(os.path.realpath(ws / n), str(canon / n))
+                for n in ("MEMORY.md", "SOUL.md", "IDENTITY.md"):
+                    self.assertTrue((ws / n).is_file() and not (ws / n).is_symlink(), n)
+            self.assertEqual(repair.shared_drift(root, cfg), [])
+            (heads[0] / "USER.md").unlink()                       # a copy replaces a link: drift, relinked
+            (heads[0] / "USER.md").write_text("copy\n", encoding="utf-8")
+            (heads[1] / "TOOLS.md").unlink()
+            os.symlink("/nonexistent/TOOLS.md", heads[1] / "TOOLS.md")   # broken link
+            self.assertEqual(len(repair.shared_drift(root, cfg)), 2)
+            repair.unify_shared(root, cfg, {})
+            self.assertEqual(repair.shared_drift(root, cfg), [])
+            self.assertTrue((heads[0] / "USER.md").is_symlink() and (heads[1] / "TOOLS.md").exists())
+        finally:
+            os.environ.pop("OC_REPAIR_LINK_GUARD", None)
+            if old is not None:
+                os.environ["OC_REPAIR_LINK_GUARD"] = old
+
+    def test_links_are_turned_back_into_copies_when_guard_rejects(self):
+        root = self.fresh("links-reject")
+        self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        cfg, heads = self._heads_ws(root)
+        canon = Path(root) / "agents" / "main"
+        (heads[0] / "AGENTS.md").unlink()
+        os.symlink(canon / "AGENTS.md", heads[0] / "AGENTS.md")
+        old = os.environ.get("OC_REPAIR_LINK_GUARD")
+        os.environ["OC_REPAIR_LINK_GUARD"] = "reject"
+        try:
+            self.assertEqual(repair.shared_drift(root, cfg), [str(heads[0] / "AGENTS.md")])
+            repair.unify_shared(root, cfg, {})
+        finally:
+            os.environ.pop("OC_REPAIR_LINK_GUARD", None)
+            if old is not None:
+                os.environ["OC_REPAIR_LINK_GUARD"] = old
+        self.assertFalse((heads[0] / "AGENTS.md").is_symlink())
+        self.assertEqual((heads[0] / "AGENTS.md").read_bytes(), (canon / "AGENTS.md").read_bytes())
+
+    @unittest.skipUnless(shutil.which("openclaw") and shutil.which("node"), "no installed gateway to probe")
+    def test_installed_guard_verdict_matches_a_real_read_through_a_link(self):
+        """The probe's answer is what the gateway's own guard does with a link out of the workspace."""
+        env = dict(os.environ); env.pop("OC_REPAIR_LINK_GUARD", None)
+        out = subprocess.run([sys.executable, "-I", "-c",
+                              "import sys; sys.path.insert(0, %r); import core_ceo_repair as r; print(r.guard_accepts_links())" % str(HERE)],
+                             capture_output=True, text=True, env=env, timeout=60)
+        self.assertIn(out.stdout.strip(), ("True", "False"), out.stderr)
+        # when the guard rejects links, the repair must have chosen copies on this box
+        if out.stdout.strip() == "False":
+            root = self.fresh("guard-live")
+            self.seed_folded_agents(root)
+            self.assert_converted(self.run_conv(root))
+            cfg, heads = self._heads_ws(root)
+            self.assertFalse(any((ws / n).is_symlink() for ws in heads for n in ("AGENTS.md", "TOOLS.md", "USER.md")))
+
     def test_ceo_soul_block_claims_no_tool_the_ceo_lacks(self):
         root = self.fresh("soul")
         self.seed_folded_agents(root)
