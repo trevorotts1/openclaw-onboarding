@@ -241,7 +241,7 @@ class TestZ053SecondPassAndNames(unittest.TestCase):
             self.assertEqual(ids.count("dept-master-orchestrator"), 1, name)
             mo = [r for r in rows if r["id"] == "dept-master-orchestrator"]
             self.assertEqual(mo[0]["kind"], "kept", name)
-            self.assertEqual(mo[0]["name"], "CEO / Master Orchestrator", name)
+            self.assertEqual(mo[0]["name"], "Master Orchestrator Desk (Leadership & Planning)", name)
 
     def test_second_pass_over_the_persisted_plan_is_stable(self):
         state = _state(canonicalReconciliation={
