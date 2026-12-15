@@ -79,6 +79,8 @@ Exit codes: `0` all PASS · `2` any FAIL · `3` any UNKNOWN · `4` sweep refused
 }
 ```
 
+> On a box with a tenant registry, a loopback call also needs the box's public `Host` header (else `403 unverified_tenant_registration`); see [Calling the Command Center from the box itself](../32-command-center-setup/TENANT-CONFIGURATION.md#calling-the-command-center-from-the-box-itself).
+
 Every field except `repo_dir` is **mandatory**.
 
 `openclaw_recorded_version` is what **the fleet record claims** these boxes are on — not a floor, and not

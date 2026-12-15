@@ -60,6 +60,8 @@ byte-for-byte identical to `route-presentation.sh`**):
 | `MC_ROUTE_MAX_RETRIES` | `2` |
 | `MC_ROUTE_API_BASE` (department check and `existing` mode) | `MC_ROUTE_INGEST_URL` without `/api/tasks/ingest` |
 
+> On a box with a tenant registry, a loopback call also needs the box's public `Host` header (else `403 unverified_tenant_registration`); see [Calling the Command Center from the box itself](../32-command-center-setup/TENANT-CONFIGURATION.md#calling-the-command-center-from-the-box-itself).
+
 Exit `0` on a 2xx ingest; non-zero on failure. On non-zero the helper prints an
 `ESCALATE_TO_OPERATOR:` line — the CEO must tell the owner it is escalating (never
 self-intake, never ask intake questions, never retry forever). On a 2xx whose
