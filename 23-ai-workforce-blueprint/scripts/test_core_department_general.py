@@ -297,9 +297,17 @@ class TestElevenDepartments(unittest.TestCase):
         # department, never "custom": a specialty that fell to custom would be
         # silently re-filed on the next build.
         known = set(COMMITTED)
+        # The CEO's own identities belong to the main agent above the departments.
+        ceo_owned = set(groups.ceo_identities())
+        self.assertEqual(ceo_owned, {"master-orchestrator", "ai-ceo"})
+        for identity in ceo_owned:
+            self.assertEqual(groups.owner_of(identity), "ceo")
+            self.assertEqual(groups.department_of(identity), "leadership-planning")
         for key in groups.LISTS:
             for dept_id, card in COMMITTED.items():
                 for identity in card.get(key) or []:
+                    if identity in ceo_owned:
+                        continue
                     resolved = groups.owner_of(identity)
                     with self.subTest(identity=identity, key=key):
                         self.assertIn(resolved, known,

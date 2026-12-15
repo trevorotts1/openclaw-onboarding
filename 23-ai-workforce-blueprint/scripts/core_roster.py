@@ -291,6 +291,12 @@ def shipped_slugs(table=None):
     return out
 
 
+def ceo_identities(table=None):
+    """Identities the main (CEO) agent owns (top-level ``ceo`` block)."""
+    table = table if table is not None else department_table()
+    return [str(x) for x in (table.get("ceo") or {}).get("identities", [])]
+
+
 def shipped_agent_ids(table=None):
     """Every agent id the repository itself ships (plan 13.4 line 1).
 
@@ -308,6 +314,7 @@ def shipped_agent_ids(table=None):
     for alias in (table.get("aliases") or {}):
         ids.add("dept-%s" % alias)
     ids.add(GENERAL_ID)
+    ids |= {"dept-%s" % name for name in ceo_identities(table)}
     return ids
 
 
@@ -845,6 +852,8 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
 
     _result = {
         "ceo": {"id": CEO_ID,
+                "default": True,
+                "routes_to": list((table.get("ceo") or {}).get("routes_to", [])),
                 "name": _effective_name(ceo_display_name(names.get("ceo")),
                                         _live_name(live_by_id, CEO_ID), CEO_ID)},
         "heads": heads,
@@ -874,6 +883,8 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
 def _head_for(table, custom, agent_id, head_ids=None):
     """The department head a shipped specialty agent folds into."""
     specialty = agent_id[5:] if agent_id.startswith("dept-") else agent_id
+    if specialty in ceo_identities(table):
+        return CEO_ID  # the CEO is above the departments: its old agents fold into main
     detail = department_for_specialty(specialty, table)
     if detail:
         dept_id, dept = detail

@@ -294,7 +294,7 @@ class TestMoves(unittest.TestCase):
         for row in out["move_bindings"]:
             moved.setdefault(row["agent"], set()).add(row["head"])
         self.assertEqual(moved["dept-marketing"], {"dept-marketing-growth"})
-        self.assertEqual(moved["dept-ai-ceo"], {"dept-leadership-planning"})
+        self.assertEqual(moved["dept-ai-ceo"], {"main"})  # the CEO folds into main, above the departments
         self.assertEqual(len([r for r in out["move_bindings"]
                               if r["agent"] == "dept-ai-ceo"]), 70)
         self.assertEqual(len(out["move_bindings"]), 71)

@@ -25,6 +25,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FRAGMENTS_DIR = ROOT / "department-groups.d"
+# The main (CEO) agent is a top-level role ABOVE the departments, never one of
+# them. Its fragment lives beside, not inside, the eleven department fragments.
+CEO_FRAGMENT = FRAGMENTS_DIR / "top-level" / "ceo.json"
 OUTPUT = ROOT / "department-groups.json"
 
 # The two verified aliases resolve before lookup (master document section 2).
@@ -53,6 +56,10 @@ def _build():
     for path in sorted(FRAGMENTS_DIR.glob("*.json")):
         frag = json.loads(path.read_text(encoding="utf-8"))
         data["departments"][frag["id"]] = frag
+    # The CEO routes to every department head: derived, so it cannot drift.
+    ceo = json.loads(CEO_FRAGMENT.read_text(encoding="utf-8"))
+    ceo["routes_to"] = sorted(d["agent"] for d in data["departments"].values())
+    data["ceo"] = ceo
     return (json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -109,8 +116,16 @@ def department_of(identity):
     return PHYSICAL_HOME.get(identity) or _lookup().get(identity, "custom")
 
 
+def ceo_identities():
+    """Identities the main (CEO) agent owns; their FOLDERS stay in physical_home."""
+    return list(_groups_data().get("ceo", {}).get("identities", []))
+
+
 def owner_of(identity):
     """Return the department that OWNS this identity's work, or "custom".
+
+    The CEO's own identities (master-orchestrator, ai-ceo) answer "ceo": the
+    work belongs to the main agent, not to Leadership & Planning.
 
     The table answer: General Task is owned by ``general``. department_of answers
     where the folder lives; this answers who is accountable for the work. Both
@@ -120,6 +135,8 @@ def owner_of(identity):
     identity = normalise_identity(identity)
     if identity in _groups_data()["departments"]:
         return identity
+    if identity in ceo_identities():
+        return "ceo"
     return _lookup().get(identity, "custom")
 
 

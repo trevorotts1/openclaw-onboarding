@@ -1126,6 +1126,138 @@ def _rename_ceo(cfg, state):
     return old
 
 
+# ─── the CEO is the MAIN agent, above the eleven departments ───────────────
+# Consolidation folded the CEO into Leadership & Planning on some boxes. The
+# main agent is never removed, renamed, folded or rebound: if a box arrives
+# without it, it is restored from the box's saved copy, else recreated from the
+# repository's CEO template (department-groups.json ``ceo``).
+CEO_ROUTING_FILE = "CEO-ROUTING.md"
+
+
+def _ceo_names(state):
+    state = state if isinstance(state, dict) else {}
+    names = state.get("company", {}).get("agentNames") if isinstance(
+        state.get("company"), dict) else None
+    if not isinstance(names, dict):
+        names = state.get("agentNames")
+    return names if isinstance(names, dict) else {}
+
+
+def _ceo_routing_text():
+    """The CEO's routing instructions, naming every department head."""
+    table = _table()
+    ceo = table.get("ceo") or {}
+    lines = ["# CEO routing", "",
+             "I am the main agent. I sit above every department and route each piece "
+             "of work to the one department head who owns it. I am never one of the "
+             "departments.", "", "## Department heads", ""]
+    for dept_id, dept in sorted((table.get("departments") or {}).items()):
+        lines.append("- %s (`%s`): %s" % (dept.get("label") or dept_id,
+                                          dept.get("agent") or "dept-%s" % dept_id,
+                                          dept.get("charter") or ""))
+    lines += ["", "## Standards", ""] + ["- %s" % x for x in
+                                          (ceo.get("soul") or {}).get("standards", [])]
+    return "\n".join(lines) + "\n"
+
+
+def _main_default_ok(cfg):
+    """main is the default agent. True when something changed.
+
+    A shipped dept- agent holding the flag gives it up; a client's own custom
+    agent holding it is the client's choice and stands (main is then left alone).
+    """
+    entry = _entry(cfg, CEO_ID)
+    if not isinstance(entry, dict):
+        return False
+    others = [(str(i), r) for i, r in _live_rows(cfg) if isinstance(r, dict) and r is not entry]
+    changed = False
+    for i, r in others:
+        if r.get("default") is True and i.startswith("dept-"):
+            r.pop("default", None)
+            changed = True
+    if entry.get("default") is not True and not any(r.get("default") is True for _i, r in others):
+        entry["default"] = True
+        changed = True
+    return changed
+
+
+def _restore_main_cfg(cfg, saved, fresh, rebind):
+    """Pure settings step: main present and default; else restored. Returns a note.
+
+    ``saved`` is the box's own earlier main entry (or None), ``fresh`` the
+    template entry, ``rebind`` the receipt's binding rows once moved off the
+    CEO's old agent onto a head (index/key/to), which go back to main.
+    """
+    if isinstance(_entry(cfg, CEO_ID), dict):
+        return "default" if _main_default_ok(cfg) else ""  # present: never replaced
+    entry = json.loads(json.dumps(saved if isinstance(saved, dict) else fresh))
+    entry.pop("id", None)
+    _put_entry(cfg, CEO_ID, entry)
+    _main_default_ok(cfg)
+    live = cfg.get("bindings") or []
+    back = 0
+    for r in rebind or ():
+        idx = r.get("index")
+        if isinstance(idx, int) and 0 <= idx < len(live) and isinstance(live[idx], dict) \
+                and _binding_key(live[idx]) == str(r.get("key") or "") \
+                and str(live[idx].get("agentId") or "") == str(r.get("to") or "\0"):
+            live[idx]["agentId"] = CEO_ID
+            back += 1
+    return "restored:%s:%d" % ("saved" if isinstance(saved, dict) else "template", back)
+
+
+def _ensure_main_agent(box, state, receipt):
+    """Make sure the box has its main (CEO) agent. Returns a note ("" = untouched)."""
+    saved_path = box.receipt.with_name(".core-company-convert.main-agent.saved.json")
+    cfg = box.cfg()
+    live = _entry(cfg, CEO_ID)
+    if isinstance(live, dict):
+        blob = json.dumps(live, sort_keys=True, indent=1)
+        try:
+            if not saved_path.is_file() or saved_path.read_text(encoding="utf-8") != blob:
+                _write_bytes_if_changed(saved_path, blob.encode("utf-8"))
+        except OSError:
+            pass
+        note = []
+        _config_write(box, lambda c: bool(note.append(_restore_main_cfg(c, None, None, None))) or True)
+        return note[0] if note else ""
+    saved = None
+    before = box.receipt.with_suffix(".config.before.json")
+    for src in (saved_path, before):
+        try:
+            data = json.loads(src.read_text(encoding="utf-8")) if src.is_file() else None
+        except (OSError, ValueError):
+            data = None
+        if src is before and isinstance(data, dict):
+            data = _entry(data, CEO_ID)
+        if isinstance(data, dict) and data:
+            saved = data
+            break
+    names = _ceo_names(state)
+    ws = _ceo_workspace(box, cfg)
+    fresh = {"name": roster.ceo_display_name(names.get("ceo")) if roster else "CEO / Master Orchestrator",
+             "workspace": str(ws), "agentDir": str(box.agents / CEO_ID),
+             "default": True, "subagents": {"allowAgents": ["*"]}}
+    rebind = []
+    ceo_ids = {"dept-%s" % x for x in (_table().get("ceo") or {}).get("identities", [])}
+    for row in (receipt or {}).get("retired") or ():
+        if isinstance(row, dict) and str(row.get("id") or "") in ceo_ids:
+            rebind += [dict(r, to=r.get("to") or row.get("head")) for r in row.get("bindings_moved") or ()
+                       if isinstance(r, dict)]
+    note = []
+    _config_write(box, lambda c: bool(note.append(_restore_main_cfg(c, saved, fresh, rebind))) or True)
+    # Create-only files: the workspace, the agent folder and the routing card.
+    Path(ws).mkdir(parents=True, exist_ok=True)
+    (box.agents / CEO_ID).mkdir(parents=True, exist_ok=True)
+    routing = Path(ws) / CEO_ROUTING_FILE
+    if not routing.exists():
+        routing.write_text(_ceo_routing_text(), encoding="utf-8")
+    if isinstance(receipt, dict):
+        receipt["ceo_restored"] = note[0] if note else ""
+        flush_receipt(box, receipt)
+    return note[0] if note else ""
+
+
 def _ceo_write(cfg, state, seen):
     """One settings write: the CEO's name (row A4) then its controls (item 9).
 
@@ -4278,6 +4410,9 @@ def _head_for(name, table=None):
     """The department head a shipped specialty folds into (alias-aware)."""
     table = table if table is not None else _table()
     name = str(name or "").lower()
+    # The CEO sits above the departments: its old agents fold into main.
+    if name in {str(x).lower() for x in (table.get("ceo") or {}).get("identities", [])}:
+        return CEO_ID
     for dept_id, dept in sorted((table.get("departments") or {}).items()):
         for key in SHIPPED_LISTS:
             if name in {str(x).lower() for x in (dept.get(key) or ())}:
@@ -5372,6 +5507,7 @@ def do_add(box):
         print("%s memory paths refreshed for existing head(s): %s" % (P, ",".join(_mem_changed_add)))
     # Row A4: the CEO's name and its controls, in one write; the replaced name
     # is recorded once on the receipt so --rollback can put it back.
+    _ensure_main_agent(box, state, receipt)
     ceo_seen = []
     receipt["ceo_name_before"] = receipt.get("ceo_name_before", "")
     receipt["delegation_before"] = receipt.get("delegation_before") or _delegation_capture(load_config_strict(box.config))
@@ -6084,6 +6220,10 @@ def do_convert(box):
     before_verdict = receipt.get("verdict_before") or verdict(state)
     receipt["verdict_before"] = before_verdict
     _before_copy(box, receipt)
+    # The CEO is the main agent: present, default and in place before any fold.
+    _note = _ensure_main_agent(box, state, receipt)
+    if _note:
+        print("%s main agent: %s" % (P, _note))
     # Z11 B1: capture delegation settings before anything is folded, so the
     # record is the client's own values, not a half-converted state.
     receipt["delegation_before"] = _delegation_capture(box.cfg())
@@ -6119,6 +6259,12 @@ def do_convert(box):
             folds_by_dept.setdefault("__placeholder__", []).append(agent_id)
             continue
         head_id = _head_for(name, table)
+        if head_id == CEO_ID:
+            # The CEO's old agents (dept-ai-ceo) fold into main, which sits
+            # above the departments. main is never added here, only folded into.
+            heads_by_dept.setdefault("__ceo__", {"id": CEO_ID, "department": "__ceo__"})
+            folds_by_dept.setdefault("__ceo__", []).append(agent_id)
+            continue
         if not head_id or head_id in FORBIDDEN:
             continue  # no head to fold into: the agent stays, never folded blind
         for dept_id, head in heads_by_dept.items():
