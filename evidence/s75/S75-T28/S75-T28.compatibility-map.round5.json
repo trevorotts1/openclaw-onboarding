@@ -298,14 +298,14 @@
  ],
  "precursors_consumed": {
   "S75-T01": {
-   "attested_artifact": "/Volumes/mac mini m4/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/S75-T01-reconciliation.json",
+   "attested_artifact": "<drive>/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/S75-T01-reconciliation.json",
    "sha256": "95b56db995b1e43dcbaf0586a0a804c461c62292f53432c32c1fc8996aaa718a",
    "bytes": 18717,
    "verdict": "PASS",
    "verdict_file": "evidence/S75-T01.verdict.json",
    "verdict_digest_match": "sha256 matches the digest quoted inside S75-T01.verdict.json",
    "second_census_same_unit": {
-    "path": "/Volumes/mac mini m4/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/source-reconciliation.json",
+    "path": "<drive>/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/source-reconciliation.json",
     "generated_at": "2026-10-24T20:50:17Z",
     "note": "Wider T01 derivation at ONB origin/main f0a9c80e076e5a6cf8e293acdcaad9f2f72ea82b; NOT the attested head. Used only for its branch/lease census, which is labelled as of that head.",
     "branch_census": {
@@ -317,7 +317,7 @@
    }
   },
   "S75-T03": {
-   "build_artifact": "/Volumes/mac mini m4/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/S75-T03-build.json",
+   "build_artifact": "<drive>/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/S75-T03-build.json",
    "sha256": "557f4e5c1055733a6cc49bacaea5b5a5623bec841c5fa1d6f12382a6ee4125dd",
    "bytes": 1814,
    "candidate_head": "b7cfa96c877c931c3833e651cc21735c7f99edb0",
@@ -592,7 +592,7 @@
     ]
    },
    {
-    "root": "/Volumes/mac mini m4/Downloads/git trees and automations/scratch/s75-intake-20261024",
+    "root": "<drive>/Downloads/git trees and automations/scratch/s75-intake-20261024",
     "role": "SYNTHETIC build/QC fixtures created during this package's own intake work — NOT client runs",
     "card_answers_count": 380,
     "cohort_breakdown": {
@@ -632,7 +632,7 @@
   {
    "claim": "No file on disk carries the emergency handoff task id 01a16e50-177f-7476-8bf1-dbd252a75030 as an artifact of the handoff itself.",
    "sources_searched": [
-    "grep -rl '01a16e50-177f-7476-8bf1-dbd252a75030' '/Volumes/mac mini m4/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024' -> 14 files, ALL package documents or derived evidence (BATCH-MERGE.md, DECISIONS.md, DEPENDENCIES-AND-OWNERSHIP.md, DISCOVERIES.md, evidence/emergency-owner-handoff.json, evidence/S75-T01-reconciliation.json, evidence/source-reconciliation.json, MIGRATION-AND-COMPATIBILITY.md, README.md, SPEC.md, state/prebuilder-loop-prompt.txt, SWARM-MANAGEMENT.md, task-ledger.json, TERMINAL-KICKOFF.md). No handoff receipt, no owner name, no per-file sign-off.",
+    "grep -rl '01a16e50-177f-7476-8bf1-dbd252a75030' '<drive>/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024' -> 14 files, ALL package documents or derived evidence (BATCH-MERGE.md, DECISIONS.md, DEPENDENCIES-AND-OWNERSHIP.md, DISCOVERIES.md, evidence/emergency-owner-handoff.json, evidence/S75-T01-reconciliation.json, evidence/source-reconciliation.json, MIGRATION-AND-COMPATIBILITY.md, README.md, SPEC.md, state/prebuilder-loop-prompt.txt, SWARM-MANAGEMENT.md, task-ledger.json, TERMINAL-KICKOFF.md). No handoff receipt, no owner name, no per-file sign-off.",
     "grep -rl '01a16e50-177f-7476-8bf1-dbd252a75030' <operator-home>/skill75-repair <operator-home>/drama-song-factory-build -> 0 files"
    ],
    "not_checked": "Client boxes, Contabo/VPS hosts, and remote branches outside the three local clones. This is a named-source result, not proof the handoff never happened."
@@ -1211,7 +1211,7 @@
   "handoff_NOT_HANDED_OFF": {
    "claim": "The handoff state is NOT_HANDED_OFF.",
    "verified": true,
-   "artifact": "/Volumes/mac mini m4/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/emergency-owner-handoff.json",
+   "artifact": "<drive>/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/emergency-owner-handoff.json",
    "sha256": "9a4965e2f3d3a8ccf767f7918349ff62e433522a92b63b0f4dd1d17bb553d96e",
    "state": "NOT_HANDED_OFF",
    "receipt_search": "grep -rl '01a16e50-177f-7476-8bf1-dbd252a75030' over the package root => 16 files, all package documents or derived evidence; none is a handoff receipt, owner sign-off or per-file handoff. Searched package root only; client boxes and remote branches were not checked."
@@ -1324,7 +1324,7 @@
    "severity": "MEDIUM",
    "class": "round-1 undercount",
    "finding": "Round 1 recorded '40+ (39 synthetic under the package scratch; 2 real under client-a-eoe-emeralds-20261013 and 2 under wantedwoman-book-test)' script-approval.json files.",
-   "evidence": "find <operator-home> '/Volumes/mac mini m4/Downloads' -type f -name 'script-approval.json' | wc -l => 306. Breakdown: 299 under /Volumes/mac mini m4/Downloads/git trees and automations/scratch (synthetic package scratch), 1 under /Volumes/mac mini m4/Downloads/s75x-owner-test-20261024, 2 under <operator-home>/skill75-repair/lanes, 2 under <operator-home>/scratch/client-a-drama-diag (both real: eoe-emeralds-20261013/creative and eoe-emeralds-20261016-60s/creative), 2 under <operator-home>/drama-song-factory-build/qualification/wantedwoman-book-test/run/creative (one in run/creative and one in run/creative/pre-restart3).",
+   "evidence": "find <operator-home> '<drive>/Downloads' -type f -name 'script-approval.json' | wc -l => 306. Breakdown: 299 under <drive>/Downloads/git trees and automations/scratch (synthetic package scratch), 1 under <drive>/Downloads/s75x-owner-test-20261024, 2 under <operator-home>/skill75-repair/lanes, 2 under <operator-home>/scratch/client-a-drama-diag (both real: eoe-emeralds-20261013/creative and eoe-emeralds-20261016-60s/creative), 2 under <operator-home>/drama-song-factory-build/qualification/wantedwoman-book-test/run/creative (one in run/creative and one in run/creative/pre-restart3).",
    "corrected_statement": "306 script-approval.json files on disk: 302 synthetic or repair-lane copies, 4 real client-run approvals (2 a client runs, 2 wantedwoman-book-test paths)."
   },
   {
@@ -1361,7 +1361,7 @@
  "emergency_owner_handoff_CORRECTED": {
   "task_id": "01a16e50-177f-7476-8bf1-dbd252a75030",
   "doctrine": "DEC-19 and DEPENDENCIES-AND-OWNERSHIP.md:59 require an exact file-by-file handoff before S75-T13 may edit factory/approval wiring.",
-  "artifact": "/Volumes/mac mini m4/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/emergency-owner-handoff.json",
+  "artifact": "<drive>/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/emergency-owner-handoff.json",
   "artifact_sha256": "9a4965e2f3d3a8ccf767f7918349ff62e433522a92b63b0f4dd1d17bb553d96e",
   "state": "NOT_HANDED_OFF",
   "held_file_inventory_corrected": [
@@ -1597,7 +1597,7 @@
      "wav": 79
     }
    },
-   "retention_risk": "Take bytes are referenced by CLIENT-BOX-ABSOLUTE paths (/Users/jennjack/...). Those paths do not exist on this machine, so the local copy is metadata-only unless the client box still holds the audio.",
+   "retention_risk": "Take bytes are referenced by CLIENT-BOX-ABSOLUTE paths (<client-home>/...). Those paths do not exist on this machine, so the local copy is metadata-only unless the client box still holds the audio.",
    "would_create_if_absent": "n/a — exists"
   },
   "images": {
@@ -1915,7 +1915,7 @@
   "Whether remote origin/main of either repository is still aa3d43d7f (ONB) or 6e4d3b419 (N999) now. No fetch was run; both are reads of the local clone's existing ref.",
   "CC half of SFR-005. trevorotts1/blackceo-command-center was not read in this pass.",
   "The visible articulating lip-sync share of the accepted Spaulding 150 s delivery. No media was decoded; C4 stays a flag.",
-  "Whether the client-box audio/image bytes referenced by /Users/jennjack/... still exist.",
+  "Whether the client-box audio/image bytes referenced by <client-home>/... still exist.",
   "Whether any of the 380 synthetic card-answers.json files under the package scratch contains a copy of real client answers. Counted and cohort-labelled, not read one by one.",
   "The count of unmerged S75 branches today.",
   "Whether the per-ad waiver in RECEIPT-v1.md was also recorded in a machine-readable field.",
@@ -1924,7 +1924,7 @@
   "The four held files' CONTENT equality beyond the zero-path diff between dccd68117 and origin/main was not separately hashed."
  ],
  "round_1_integrity_proof": {
-  "round_1_path": "/Volumes/mac mini m4/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/S75-T28.compatibility-map.json",
+  "round_1_path": "<drive>/Downloads/git trees and automations/S75_Story_First_Full_Cast_Build_20261024/evidence/S75-T28.compatibility-map.json",
   "sha256_before_round_3_work": "e9ab7ac031706ceeec6c460959eea9a0bb4267106ef398f2b74370565eaeee19",
   "bytes_before_round_3_work": 53195,
   "sha256_measured_at_artifact_build": "e9ab7ac031706ceeec6c460959eea9a0bb4267106ef398f2b74370565eaeee19",
