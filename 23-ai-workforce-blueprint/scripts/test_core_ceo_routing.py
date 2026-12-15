@@ -204,11 +204,33 @@ class CeoRouting(unittest.TestCase):
             self.assertIn("Departments folded into mine", ident)
             self.assertIn("I report to %s" % entries[ceo_id]["name"], ident)
             self.assertTrue((ws / "governing-personas.md").is_file(), aid)  # 10: personas live on the head
-        ceo_ws = repair.CEO_WS() if repair.CEO_WS else None
+        # 1/2: the CEO's own three files list all eleven heads with their scopes
+        ceo_ws = repair.head_workspace(cfg, ceo_id) or Path(root) / "workspace"
+        for fname in ("IDENTITY.md", "SOUL.md", "MEMORY.md"):
+            text = (ceo_ws / fname).read_text()
+            for hid, dept in repair.head_map(TABLE).items():
+                self.assertIn(str(dept.get("charter")), text, "%s: %s scope missing from CEO %s" % (hid, hid, fname))
         # nothing in agents-retired was deleted
         retired = Path(root) / "agents-retired"
         for aid in folded:
             self.assertTrue((retired / aid).is_dir() or not (Path(root) / "agents" / aid).exists(), aid)
+
+    def test_routing_role_sentence_stays_deleted(self):
+        for f in [HERE.parent / "department-groups.json", *HERE.parent.glob("department-groups*/**/*.json")]:
+            self.assertNotIn("routing role", f.read_text().lower(), f.name)
+
+    def test_master_orchestrator_named_ceo_is_relabelled_not_a_duplicate(self):
+        # c43b3d742 named dept-master-orchestrator "CEO / Master Orchestrator" too.
+        root = self.fresh("mo-named-ceo")
+        cfg = self.cfg(root)
+        cfg["agents"]["entries"]["dept-master-orchestrator"]["name"] = CEO_NAME
+        cfg["agents"]["entries"]["main"]["name"] = ""
+        write_json(Path(root) / "openclaw.json", cfg)
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        self.assert_end_state(root, "main", folded)
+        self.assertEqual(self.cfg(root)["agents"]["entries"]["dept-master-orchestrator"]["name"],
+                         roster.KEPT_LABELS["dept-master-orchestrator"])
 
     # ── (a) clean pre-consolidation box ────────────────────────────────────
     def test_a_clean_box_converts_to_ceo_and_eleven_heads(self):

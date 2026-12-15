@@ -84,8 +84,9 @@ def desired_names(cfg, state, tbl=None):
         # A kept specialist is renamed only off a shipped placeholder: the
         # head's own "Head Of ..." label (the duplicate), its bare id, or a
         # blank. A client's own name stands.
-        if aid in rows and aid != ceo and (live(aid).startswith("Head Of ")
-                                           or live(aid).strip() in ("", aid)):
+        # is_shipped_default_name also covers "CEO / Master Orchestrator" left on
+        # a kept agent by the older build (it would duplicate the CEO's name).
+        if aid in rows and aid != ceo and roster.is_shipped_default_name(live(aid), aid):
             want[aid] = roster._effective_name(label, live(aid), aid)
     return want
 
