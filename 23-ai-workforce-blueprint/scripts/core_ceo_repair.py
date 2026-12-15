@@ -417,6 +417,9 @@ def regenerate_files(root, cfg, state, tbl=None):
         if aid not in rows or aid == ceo or ws is None or not ws.is_dir():
             continue
         display = names.get(aid) or live_name(aid)
+        # General's workspace is the real general-task specialty folder: its
+        # MEMORY.md is client memory under the moved-digest proof, never stamped.
+        general = aid == GENERAL_HEAD
         try:
             out.update(files.write_head_files(dept, ws, display))
         except Exception as exc:  # noqa: BLE001 - named, never silent
@@ -424,6 +427,8 @@ def regenerate_files(root, cfg, state, tbl=None):
             continue
         library = ", ".join(files.library(dept, ws)) or "none yet"
         for kind, fname in (("IDENTITY", "IDENTITY.md"), ("SOUL", "SOUL.md"), ("MEMORY", "MEMORY.md")):
+            if general and kind == "MEMORY":
+                continue
             begin, end = _scope_markers(kind)
             body = begin + "\n" + _scope_text(kind, dept, display, ceo_name, peers, library) + end + "\n"
             out[str(ws / fname) + "#scope"] = _put_block(ws / fname, begin, end, body)
