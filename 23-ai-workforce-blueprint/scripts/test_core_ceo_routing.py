@@ -865,8 +865,64 @@ class CeoRouting(unittest.TestCase):
         for aid in folded:
             self.assertTrue((Path(root) / "agents-retired" / aid).is_dir(), aid)
         self.assertIn("meta", self.receipt(root).get("settings_proof_failure", ""))
-        self.assertIsNone(self.state(root).get("rosterModel"))
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")  # rule 6: walk is whole, switch on
         self.assert_converted(self.run_conv(root))  # the next run reads the receipt and finishes
+
+    def _forced_convert(self, tag, patch):
+        root = self.fresh(tag)
+        folded = self.seed_folded_agents(root)
+        saved = dict(os.environ)
+        os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root),
+                          STUB_JOBS=str(self.stub / "jobs.json"),
+                          PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
+        try:
+            conv = _load("t_conv_" + tag, "core-company-convert.py")
+            patch(conv)
+            rc = conv.main(["--root", str(root), "--apply", "--phase", "convert"])
+        finally:
+            os.environ.clear(); os.environ.update(saved)
+        return root, folded, rc
+
+    def test_memory_proof_failure_still_walks_and_switches_routing_on(self):
+        def patch(conv):
+            conv._moved_digests_ok = lambda *a, **k: (False, "memory hash changed (forced)")
+        root, folded, rc = self._forced_convert("memfail", patch)
+        self.assertEqual(rc, 4)  # failed, honestly named
+        live = set(self.cfg(root)["agents"]["entries"])
+        self.assertTrue(set(HEAD_IDS) <= live)
+        self.assertFalse(set(folded) & live, "a worked fold was undone")
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")  # every department reaches a live head
+
+    def test_a_department_with_no_live_agent_gets_its_old_agent_back(self):
+        root = self.fresh("gapfix")
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        saved = dict(os.environ)
+        os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root),
+                          STUB_JOBS=str(self.stub / "jobs.json"),
+                          PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
+        try:
+            conv = _load("t_conv_gap", "core-company-convert.py")
+            box = conv.Box(Path(root)) if hasattr(conv, "Box") else None
+            calls = []
+            conv._routing_unresolved = lambda b, _c=calls: ["dept-fake"] if not _c else []
+            conv._fix_routing_link = lambda b, r, spec: calls.append(spec) or True
+            self.assertTrue(conv._routing_walk_and_switch(box, {}))
+            self.assertEqual(calls, ["dept-fake"])
+        finally:
+            os.environ.clear(); os.environ.update(saved)
+
+    def test_same_failure_for_every_fold_stops_after_two_agents(self):
+        tries = []
+        def patch(conv):
+            def bad_delete(agent_id, *a, **k):
+                tries.append(agent_id)
+                return False, "gateway refuses delete"
+            conv.gateway_delete = bad_delete
+        root, folded, rc = self._forced_convert("samefail", patch)
+        self.assertEqual(rc, 3)
+        self.assertLessEqual(len(tries), 6, tries)  # 2 agents x 3 tries, then the next run finishes
+        self.assertIn("not tried", " ".join(self.receipt(root).get("pending", {}).values()))
 
     def test_manual_rollback_still_brings_folded_folders_back(self):
         root = self.fresh("rb")

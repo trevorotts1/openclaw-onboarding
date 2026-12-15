@@ -4723,7 +4723,12 @@ def client_note(box, receipt):
     return CLIENT_REORG_SENTENCE
 
 
+_OPERATOR_NOTES = []  # rule 9: loud lines that must reach the one operator status line
+
+
 def _emit(box, status, reason="-", plan=None):
+    if _OPERATOR_NOTES:
+        reason = "; ".join(([reason] if reason and reason != "-" else []) + _OPERATOR_NOTES)
     try:
         live, expected, added, retired, kept = _counts(box, plan)
     except Exception:  # noqa: BLE001 - the last line must always print
@@ -6047,6 +6052,7 @@ def _note_step_failures(receipt, failed):
         now[aid] = {"runs": n, "why": str(why)}
         if n >= 3:
             print("%s FLAG FOR TREVOR: %s failed %d runs in a row: %s" % (P, aid, n, why))
+            _OPERATOR_NOTES.append("FLAG FOR TREVOR: %s failed %d runs in a row" % (aid, n))
     receipt["step_failures"] = now
 
 
@@ -6066,6 +6072,41 @@ def _routing_unresolved(box):
         if db:
             out += ["board:%s" % s for s in repair.board_unresolved(db, cfg)]
     return out
+
+
+def _fix_routing_link(box, receipt, spec):
+    """Rule 6: bring ONE department back to a live agent. Restore its still-
+    receipted old agent (done fold, entry kept); the head add is the caller's."""
+    tbl = _table()
+    head = _head_for(spec[5:] if spec.startswith("dept-") else spec, tbl)
+    rows = [r for r in receipt.get("retired") or [] if isinstance(r, dict)
+            and isinstance(r.get("entry"), dict) and r.get("done")
+            and not isinstance(_entry(box.cfg(), r.get("id")), dict)]
+    row = next((r for r in rows if r.get("id") == spec), None) \
+        or next((r for r in rows if r.get("head") == head), None)
+    if row is None:
+        return False
+    _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
+    flush_receipt(box, receipt)
+    return True
+
+
+def _routing_walk_and_switch(box, receipt, phase="added"):
+    """Rule 6, run at every exit after the folds: walk every department; fix a
+    failing department's link; switch routing on when the walk is empty."""
+    gap = _routing_unresolved(box)
+    for spec in [g for g in gap if not g.startswith("board:")]:
+        try:
+            if _fix_routing_link(box, receipt, spec):
+                print("%s routing walk: restored the old agent for %s" % (P, spec))
+        except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
+            print("%s routing walk: could not restore %s: %s" % (P, spec, exc))
+    gap = _routing_unresolved(box) if gap else gap
+    if gap:
+        print("%s routing walk: no live agent for %s" % (P, ", ".join(gap)))
+        return False
+    _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: st.get(PHASE_KEY) or phase}))
+    return True
 
 
 def _add_head(box, receipt, row, depts_root=None):
@@ -6381,6 +6422,7 @@ def do_convert(box):
     deferred_heads = []
     pending_detail = []
     step_failed = {}
+    fold_stop = []  # set once the failure is the same for every fold: next run finishes
 
     def add_head_now(dept_id, head):
         """Register one head when the budget allows; defer it otherwise (item 10)."""
@@ -6472,6 +6514,10 @@ def do_convert(box):
                 continue
             if not isinstance(_entry(box.cfg(), head_id), dict):
                 break
+            if fold_stop:
+                pending = pending or fold_stop[0]
+                pending_detail.append((agent_id, "not tried: " + fold_stop[0]))
+                continue
             word, why = _fold_one(box, receipt, agent_id, head_id)
             tries = 1
             while word == "failed" and tries < FOLD_TRIES:
@@ -6490,6 +6536,11 @@ def do_convert(box):
                 pending = pending or why
                 pending_detail.append((agent_id, why))
                 step_failed[agent_id] = why
+                # Same refusal for a second agent, or an unreadable gateway:
+                # more tries cost hours; stop and let the next run finish (rule 8).
+                _same = [w for a, w in step_failed.items() if a != agent_id and w.split(": ", 1)[-1] == str(why).split(": ", 1)[-1]]
+                if _same or "unreadable" in str(why):
+                    fold_stop.append(str(why))
 
     # Pass 1, id order: departments that fold agents, each head registered then
     # its specialties folded one at a time, so the count never rises past
@@ -6604,6 +6655,7 @@ def do_convert(box):
             # tell the operator (the receipt carries it).
             receipt["settings_proof_failure"] = why
             print("%s settings proof failure recorded, nothing written back: %s" % (P, why))
+            _OPERATOR_NOTES.append("settings proof failure recorded: %s" % why)
         else:
             receipt.pop("settings_proof_failure", None)
         # F2 (rerun2 item 3b): a refusal from an earlier run must not survive
@@ -6645,6 +6697,7 @@ def do_convert(box):
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
+    _routing_ok = _routing_walk_and_switch(box, receipt)
     plan2 = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
     live_now = _live_ids(box.cfg())
     expected_now = set((plan2 or {}).get("expected_agents") or [])
@@ -6678,19 +6731,9 @@ def do_convert(box):
         return _emit(box, "consolidated", plan=plan2)
     receipt["completed"] = False
     _note_step_failures(receipt, step_failed)
-    partial = (bool(pending) and not failure and ok_memory and ok_verdict and jobs_ok
-               and fold_supported and ok_heads and bool(expected_now) and not _blockers)
-    if partial:
-        # Decision 6: walk every department; if each reaches a live agent
-        # (new head or still-live old agent) the routing switch goes on even
-        # while a department waits. Otherwise the marker stays off.
-        _gap = _routing_unresolved(box)
-        if _gap:
-            print("%s routing walk: no live agent for %s" % (P, ", ".join(_gap)))
-        else:
-            _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "added"}))
-            print("%s routing switch on with work left: %s" % (P, "; ".join(
-                "%s (%s)" % (a, w) for a, w in pending_detail) or pending))
+    if _routing_ok and pending:
+        print("%s routing switch on with work left: %s" % (P, "; ".join(
+            "%s (%s)" % (a, w) for a, w in pending_detail) or pending))
     if failure or not ok_memory or not ok_verdict:
         if not ok_memory:
             receipt["refused"] = why_memory or "memory hash changed during convert"
