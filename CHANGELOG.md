@@ -1,3 +1,10 @@
+## [v28.0.7]  -  2026-12-15  -  Batch release #4604, #4605, #4609, #4611 (ready-check trees_of reads clawd and in-root master-files department trees; Skill 38 to v2.0.227 CHANGELOG backfill; Command Center pin v8.0.36 -> v8.0.37; Skill 23 transcript reader falls back to the legacy interview key)
+
+- #4611: the Skill 23 interview transcript reader falls back to the legacy key when the v2 key file is absent; a corrupt v2 key file fails closed like crypto.ts and the legacy key is not tried.
+- #4604: `scripts/ready-check.py` `trees_of()` reads the clawd and in-root master-files department trees.
+- #4605: Skill 38 to v2.0.227 with CHANGELOG backfill for 2.0.223-2.0.226.
+- #4609: Command Center pin follows v8.0.37 (pinnedTag v8.0.36 -> v8.0.37).
+
 ## [v28.0.6]  -  2026-12-14  -  Items 4-7 main-green fixes via #4602 (ready-check master-files departments, cc-paths single resolver, whole retired-folder archive, stale consolidation tests)
 
 - Item 4 (CRITICAL): `scripts/ready-check.py` `trees_of()` now resolves the company departments tree the way the converter does (`companyRoot` from build state, master-files Mac `~/Downloads/openclaw-master-files/zero-human-company/<company>/departments` and Docker `/data/openclaw-master-files/zero-human-company/<company>/departments`, workspace `zero-human-company` by slug, then the classic `<root>/workspace/departments` / `<root>/departments`); an unresolved departments tree is a FAIL, not a warning, so SOP/memory/custom-department loss reads NOT READY instead of READY. Regression: 12-department master-files fixture intact reads READY; deleting SOPs, memory files and a custom department fails.
