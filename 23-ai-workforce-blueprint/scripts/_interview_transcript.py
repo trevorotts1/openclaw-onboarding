@@ -32,7 +32,9 @@ is genuinely impossible, not a bug to paper over):
   3. Per-box key file ~/.openclaw/.interview-key-salt.v2 (64 bytes: 32 salt
      bytes followed by the 32-byte key; written by the Node side on first
      use). Bytes 32 to 63 ARE the key — the machine name takes no part.
-  4. LEGACY, older boxes: ~/.openclaw/.interview-key-salt (exactly 32 bytes)
+  4. LEGACY (ALSO tried after 1/2/3 fail, never skipped because a v2 file
+     exists — a transcript encrypted before v2 was generated must still open):
+     ~/.openclaw/.interview-key-salt (exactly 32 bytes)
      + socket.gethostname(), SHA-256(hostname bytes + salt) -> 32 bytes. Read
      only; the Node side writes the v2 file and re-encrypts on its first
      successful decrypt. A legacy file whose box was renamed cannot open its
@@ -127,48 +129,65 @@ def _read_key_file(path: Path, expected_bytes: int, label: str) -> tuple:
     return data, None
 
 
-def resolve_interview_key() -> tuple:
+def resolve_interview_keys() -> tuple:
     """
-    Resolve the 32-byte chacha20-poly1305 key using the EXACT same priority
-    order as crypto.ts resolveInterviewKey(), but READ-ONLY: this side never
-    creates key material (only the Node encrypt path writes key files).
+    Every usable key, in the SAME order as crypto.ts decryptEnvelope(): the
+    env secret OR the v2 key file first, then the legacy hostname+salt key.
+    A v2 salt that exists never hides the legacy key: a transcript encrypted
+    before the v2 file was generated still opens (the Node reader does this).
 
-    The v2 key file carries the key itself (bytes 32 to 63), so the machine
-    name is not part of the derivation and a renamed box still reads its own
-    answers (WF-011). A LEGACY 32-byte salt file is still accepted with today's
-    hostname derivation, for answers encrypted before v2 existed.
-
-    Returns (key: bytes|None, reason: str). key is None iff no key material
-    could be resolved (reason explains which sources were tried and why each
-    failed) — this is a normal, expected outcome on a box with no encryption
-    configured, NOT a crash.
+    READ-ONLY: never creates or rewrites key material or the transcript.
+    Returns (keys: list[bytes], reason: str). keys is empty iff nothing could be
+    resolved; reason then explains why (or, when keys exist, names the sources).
+    A v2 key file that exists but is unusable (wrong size/unreadable) returns
+    ([], reason) at once and the legacy key is NOT tried, exactly like crypto.ts
+    (readV2Key throws InterviewKeyUnavailable). A missing v2 file falls through
+    to legacy.
     """
+    keys: list = []
+    labels: list = []
+    problems: list = []
+
     from_env = (os.environ.get("MC_INTERVIEW_SECRET") or os.environ.get("MC_BOX_SECRET") or "").strip()
-    if from_env:
-        return hashlib.sha256(from_env.encode("utf-8")).digest(), "env"
-
     v2_path = _v2_key_path()
-    material, reason = _read_key_file(v2_path, V2_FILE_BYTES, "v2 interview key file")
-    if reason is not None:
-        return None, reason
-    if material is not None:
-        return material[32:64], "key-file-v2"
+    if from_env:
+        keys.append(hashlib.sha256(from_env.encode("utf-8")).digest())
+        labels.append("env")
+    else:
+        material, reason = _read_key_file(v2_path, V2_FILE_BYTES, "v2 interview key file")
+        if reason is not None:
+            # crypto.ts readV2Key() throws here and never tries legacy: fail closed.
+            return [], reason
+        if material is not None:
+            keys.append(material[32:64])
+            labels.append("key-file-v2")
 
     legacy_path = _legacy_salt_path()
     salt, reason = _read_key_file(legacy_path, LEGACY_FILE_BYTES, "legacy interview salt file")
     if reason is not None:
-        return None, reason
-    if salt is not None:
+        problems.append(reason)
+    elif salt is not None:
         hostname = socket.gethostname() or "unknown-box"
-        return hashlib.sha256(hostname.encode("utf-8") + salt).digest(), "legacy-salt-file"
+        keys.append(hashlib.sha256(hostname.encode("utf-8") + salt).digest())
+        labels.append("legacy-salt-file")
 
-    return None, (
+    if keys:
+        return keys, "+".join(labels)
+    if problems:
+        return [], problems[0]
+    return [], (
         f"no key material: MC_INTERVIEW_SECRET/MC_BOX_SECRET unset and neither "
         f"{v2_path} nor {legacy_path} exists (the Node encrypter creates the v2 "
         f"file on first use — its absence means either encryption never ran on "
         f"this box, or this reader is running as a different user/HOME than the "
         f"encrypter)"
     )
+
+
+def resolve_interview_key() -> tuple:
+    """First key of resolve_interview_keys() (kept for older callers). (key|None, reason)."""
+    keys, reason = resolve_interview_keys()
+    return (keys[0], reason) if keys else (None, reason)
 
 
 def is_encrypted_envelope(value: str | None) -> bool:
@@ -195,8 +214,8 @@ def decrypt_envelope(envelope: str) -> tuple:
     if not is_encrypted_envelope(envelope):
         return None, "malformed-envelope: missing 'enc:v1:' prefix"
 
-    key, key_reason = resolve_interview_key()
-    if key is None:
+    keys, key_reason = resolve_interview_keys()
+    if not keys:
         return None, key_reason
 
     try:
@@ -211,13 +230,15 @@ def decrypt_envelope(envelope: str) -> tuple:
     tag = raw[NONCE_BYTES:NONCE_BYTES + TAG_BYTES]
     ciphertext = raw[NONCE_BYTES + TAG_BYTES:]
 
-    try:
-        aead = ChaCha20Poly1305(key)
-        # Node's envelope orders (nonce, tag, ciphertext); the `cryptography`
-        # AEAD API expects ciphertext with the tag APPENDED at the end.
-        plaintext = aead.decrypt(nonce, ciphertext + tag, None)
-        return plaintext.decode("utf-8"), "ok"
-    except Exception:  # noqa: BLE001
+    for key in keys:  # v2/env first, then legacy (mirrors crypto.ts)
+        try:
+            # Node's envelope orders (nonce, tag, ciphertext); the `cryptography`
+            # AEAD API expects ciphertext with the tag APPENDED at the end.
+            plaintext = ChaCha20Poly1305(key).decrypt(nonce, ciphertext + tag, None)
+            return plaintext.decode("utf-8"), "ok"
+        except Exception:  # noqa: BLE001
+            continue
+    else:
         # Wrong key, tampered envelope, or corrupt data all land here. Do NOT
         # distinguish further — leaking "tag mismatch" vs "wrong key" timing/
         # detail is an unnecessary oracle, and the caller only needs "it did

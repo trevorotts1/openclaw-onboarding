@@ -2,6 +2,10 @@
 <!-- ^ Standing current-floor sentinel enforced by scripts/check-floor-count-consistency.py (OQ-7 drift-guard): this number MUST equal the floor derived live from department-naming-map.json (24 mandatory + 6 universal-primary = 30). Historical, version-scoped floor entries below are FROZEN and intentionally NOT rewritten. -->
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
+## 28.0.7 - 2026-12-14 - fix(interview): the transcript reader falls back to the legacy key
+
+`_interview_transcript.py` returned the v2 key whenever `.interview-key-salt.v2` existed and never tried the legacy key (SHA-256 of hostname plus `.interview-key-salt`). A transcript encrypted before a v2 salt was generated on a fleet box showed "undecryptable: decrypt-failed" in `qc-interview-completion.py`, so `update-interview-state.sh --complete` refused with exit 87 forever. The reader now tries v2 (or the env secret) first, then the legacy key, in the same order and with the same derivation as the Command Center's `decryptEnvelope()`. It stays read-only: nothing is re-encrypted or written. Every caller routes through `decrypt_envelope()`, so there is one place for the rule. Pinned by `scripts/test-interview-key-legacy-fallback.py` (legacy key with v2 salt present, v2 key, wrong key everywhere).
+
 ## Unreleased - 2026-11-10
 
 - fix(update-interview-state): the internal build kick is never sent to the client's own chat, even when the operator chat setting points there. The send is skipped with a warning and the resume cron drives the build.
