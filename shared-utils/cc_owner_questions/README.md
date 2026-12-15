@@ -31,6 +31,8 @@ Token and address use the same order as `scripts/mc-route.sh`: `MC_API_TOKEN` fr
 the live environment (never printed). Base URL: `CC_OWNER_QUESTIONS_URL`, else `MC_ROUTE_INGEST_URL` minus
 `/api/tasks/ingest`, else `MISSION_CONTROL_URL`, else `http://127.0.0.1:4000`.
 
+> On a box with a tenant registry, a loopback call also needs the box's public `Host` header (else `403 unverified_tenant_registration`); see [Calling the Command Center from the box itself](../../32-command-center-setup/TENANT-CONFIGURATION.md#calling-the-command-center-from-the-box-itself).
+
 | Exit | Meaning |
 |---|---|
 | 0 | success |

@@ -36,6 +36,14 @@
 # OS-aware via the helpers it calls. Requires curl + jq for live calls (both
 # degrade to an honest no-op when absent). set -uo pipefail (fail-soft, not -e).
 
+# Registry boxes refuse a loopback Command Center call that does not name the box's
+# public host (403 unverified_tenant_registration). shared-utils/cc-loopback-host.sh
+# adds that Host; when it is not found, calls go out exactly as before.
+for _cc_lb_dir in "$(dirname "${BASH_SOURCE[0]}")/../.." "$(dirname "${BASH_SOURCE[0]}")/.." "$HOME/.openclaw/skills" /data/.openclaw/skills; do
+  if [ -f "$_cc_lb_dir/shared-utils/cc-loopback-host.sh" ]; then . "$_cc_lb_dir/shared-utils/cc-loopback-host.sh"; break; fi
+done
+type cc_loopback_host_args >/dev/null 2>&1 || { cc_loopback_host() { :; }; cc_loopback_host_args() { :; }; }
+
 set -uo pipefail
 
 GHL_P="[skill 39][ghl]"
@@ -253,6 +261,7 @@ cc_move() {
   http="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 12 \
     -X PATCH "$base/api/tasks/$task_id" \
     -H "Authorization: Bearer $MC_API_TOKEN" \
+    $(cc_loopback_host_args "$base") \
     -H "Content-Type: application/json" \
     --data "$body" 2>/dev/null)" || http="000"
   case "$http" in

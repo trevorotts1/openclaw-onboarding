@@ -43,6 +43,13 @@ REASON="${2:-}"   # optional free-text reason for the `fail` subcommand
 
 BASE_URL="${MISSION_CONTROL_URL:-http://localhost:4000}"
 BASE_URL="${BASE_URL%/}"
+# Registry boxes refuse a loopback Command Center call that does not name the box's
+# public host (403 unverified_tenant_registration). shared-utils/cc-loopback-host.sh
+# adds that Host; when it is not found, calls go out exactly as before.
+for _cc_lb_dir in "$(dirname "${BASH_SOURCE[0]}")/../.." "$(dirname "${BASH_SOURCE[0]}")/.." "$HOME/.openclaw/skills" /data/.openclaw/skills; do
+  if [ -f "$_cc_lb_dir/shared-utils/cc-loopback-host.sh" ]; then . "$_cc_lb_dir/shared-utils/cc-loopback-host.sh"; break; fi
+done
+type cc_loopback_host_args >/dev/null 2>&1 || { cc_loopback_host() { :; }; cc_loopback_host_args() { :; }; }
 TOKEN="${MC_API_TOKEN:-}"
 
 CREATOR_ID="${MC_SKILL38_AGENT_ID:-}"   # created_by_agent_id (UUID) if supplied
@@ -70,11 +77,13 @@ _api() {
   if [ -n "$body" ]; then
     out="$(curl -s -m 12 -w $'\n%{http_code}' -X "$method" \
       -H "Authorization: Bearer ${TOKEN}" \
+      $(cc_loopback_host_args "$BASE_URL") \
       -H "Content-Type: application/json" \
       --data "$body" "${BASE_URL}${path}" 2>/dev/null)" || out=""
   else
     out="$(curl -s -m 12 -w $'\n%{http_code}' -X "$method" \
       -H "Authorization: Bearer ${TOKEN}" \
+      $(cc_loopback_host_args "$BASE_URL") \
       "${BASE_URL}${path}" 2>/dev/null)" || out=""
   fi
   HTTP_CODE="${out##*$'\n'}"
