@@ -2,7 +2,7 @@
   "id": "leadership-planning",
   "label": "Leadership & Planning",
   "charter": "Company priorities, research, project design and oversight.",
-  "boundary": "Keep local research specialists in their teams. The master orchestrator retains its routing role.",
+  "boundary": "Keep local research specialists in their teams. The master orchestrator and ai-ceo folders are homed here for layout only; the CEO (main agent, top level) owns the routing and sits above this department.",
   "agent": "dept-leadership-planning",
   "specialties": [
     "research",
