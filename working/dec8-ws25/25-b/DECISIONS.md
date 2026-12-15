@@ -289,7 +289,7 @@ Applied in doc: n/a (recorded here December 8 2026 from the audit's own header)
 
 ## D46 | 4:48 PM Eastern, December 7 | from: the build room, on Trevor's order to merge on this Mac | source: ~/.claude/tools/mainmac-merge-tick.sh, block headed "4:48 PM Dec 7"
 Verbatim: no Trevor quote in that block. The recorded decision, quoted contiguous from the script's comment lines (it wraps at "1796679122"): "command-center + 999 drivers also run HERE (the client's SMB flock EIO crashed drivers and lost hand-ins 1796679122" … "and 1796679453). Same rule as onboarding: drive an OPEN run, else start a pool driver (--repo), which claims the inbox."
-What it changes: the blackceo-command-center and 999-setup batch-merge drivers run on this Mac as well as onboarding, each started only when no driver for that repository is alive; undo is deleting the block and unloading com.blackceo.eddie-tick-remote.plist.
+What it changes: the blackceo-command-center and 999-setup batch-merge drivers run on this Mac as well as onboarding, each started only when no driver for that repository is alive; undo is deleting the block and unloading the remote tick plist.
 Record: ~/.claude/tools/mainmac-merge-tick.sh (read-only on the operator Mac; no ORDER- file was written)
 Applied in doc: n/a (recorded here December 8 2026 from the script's own header)
 

@@ -82,7 +82,7 @@ DENYLIST_H2_PREFIXES = (
     "How to use this file",
     "Local — Mac mini",
     "Client VPSes",
-    "Client VPS (",
+    "Client VPS (Lyric's",
     "Contabo VPS clients",
     "Management Plan Designations",
     "Quick reference table",

@@ -1337,7 +1337,7 @@ Released by the merge train as one batch. Each merged pull request's own CHANGEL
 
 Three small fleet fixes, each at its root cause.
 
-- **D18 (skill 32 `run-full-install.sh`):** `cc_install_locked_dependencies` ran `npm ci` with whatever node was first on PATH, so `better-sqlite3` could be built for the wrong module ABI (a client, a client, a client: built for Node 26 while the server runs Node 24/25, database dead at the next restart). It now resolves node through `$DASHBOARD_DIR/scripts/lib/node-runtime.sh` and leads PATH with that node's directory for the `npm ci` subshell only. A checkout without the resolver, or a resolver failure, keeps the ambient node and logs a WARN.
+- **D18 (skill 32 `run-full-install.sh`):** `cc_install_locked_dependencies` ran `npm ci` with whatever node was first on PATH, so `better-sqlite3` could be built for the wrong module ABI (built for Node 26 while the server runs Node 24/25, database dead at the next restart). It now resolves node through `$DASHBOARD_DIR/scripts/lib/node-runtime.sh` and leads PATH with that node's directory for the `npm ci` subshell only. A checkout without the resolver, or a resolver failure, keeps the ambient node and logs a WARN.
 - **D19 (skill 38 `04-register-crons.sh`):** "already registered, skipping" never looked at the job's agent. An existing agent-message cron whose `agentId` is not in `agents.entries` / `agents.list` (a missing `agentId` counts as `main`) is now re-bound with `openclaw cron edit <id> --agent $ROUTING_AGENT_ID`. Healthy jobs and boxes with no readable roster are untouched. Seen on a client: `agent is unavailable: main`.
 - **D20 (skill 70 `install-weekly-cron.sh`):** when the box has no OpenRouter twin, the weekly job was created with no `--fallbacks`. It now uses the box's own `agents.defaults.model.fallbacks` (only ids on the box's model list, never Anthropic/Claude, never the primary); with none, behavior is unchanged. Drift detection compares the full fallback list.
 
@@ -10057,7 +10057,7 @@ Unit 1.3 of the podcast publish fix train, QC-passed (Opus re-review 2026-08-04 
 
 ### What changed
 
-- **Alias-major credential resolution (F1 fix).** ghl_credential_gate.py's _resolve now iterates aliases outer, stores inner — so PODCAST_ENGINE_GHL_PIT / PODCAST_ENGINE_GHL_LOCATION_ID found in ANY store (including a later ~/.openclaw/secrets/.env) win over a generic GOHIGHLEVEL_API_KEY in the live process env. This closes the exact a client-incident shape: a box with GOHIGHLEVEL_* set but PODCAST_ENGINE_GHL_* only in secrets/.env now resolves the engine tenant correctly. Selftest case 14 (two-store incident repro) passes; gate selftest 16/16.
+- **Alias-major credential resolution (F1 fix).** ghl_credential_gate.py's _resolve now iterates aliases outer, stores inner — so PODCAST_ENGINE_GHL_PIT / PODCAST_ENGINE_GHL_LOCATION_ID found in ANY store (including a later ~/.openclaw/secrets/.env) win over a generic GOHIGHLEVEL_API_KEY in the live process env. This closes the exact client-incident shape: a box with GOHIGHLEVEL_* set but PODCAST_ENGINE_GHL_* only in secrets/.env now resolves the engine tenant correctly. Selftest case 14 (two-store incident repro) passes; gate selftest 16/16.
 - **field_layer engine aliases (F2 fix).** caf/field_layer/constants.py prepends the engine PIT and LOCATION_ID aliases; resolver._resolve_one is alias-major, so the Step 14-17 write-back path resolves the engine tenant first. Three new resolver tests including the two-store shape. field_layer 10/10.
 - **Typo fixed (F3).** No stray CJxAT reference anywhere.
 
@@ -14907,7 +14907,7 @@ never the CC shell. The design was correct. Nothing implemented it. Three gaps, 
    from the box's own owner-identity (`openclaw.json` `meta.ownerName` / `owner.name` /
    `wizard.ownerName` / etc., the same field order as `install.sh`'s `resolve_owner_name()`) and
    bootstraps the locked shell anyway. Operator ruling: default PERMANENTLY to the name-derived
-   slug — A client's production slug is literally `jennifer`, derived this same way, and has
+   slug — A client's production slug is a name-derived slug, derived this same way, and has
    been fine in production. No rename/migration path is built; the name-derived slug is final.
 
 3. `install.sh` Steps 15/15b only ever COPIED `run-full-install.sh` into place for LATER use

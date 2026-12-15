@@ -10084,7 +10084,7 @@ install_run_full_install_sh
 # box's own owner-identity (resolve_owner_name, already used above for the
 # Telegram kickoff message) — the same name-derived-slug convention
 # update-skills.sh's F10 branch uses, and the operator's ruling for this
-# repo: A client's production slug is literally "jennifer", derived this
+# repo: A client's production slug is a name-derived slug, derived this
 # same way. No rename/migration path is built; the name-derived slug is the
 # final answer for this box.
 # ----------------------------------------------------------

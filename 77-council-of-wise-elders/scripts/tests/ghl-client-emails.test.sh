@@ -73,8 +73,8 @@ echo "== 2. a host named after a business is matched by company name"
 run jane-doe-trading '[]'
 check "company 'Jane Doe Trading, LLC' matches slug jane-doe-trading" test "$(res '[.status, .emails]')" = '["ok",["jane.trading@example.test","jane@example.test"]]'
 check "a company that only contains the name ('... Fans') is not a match" bash -c "! grep -q stranger '$OUT'"
-run eddie '[]'
-check "first name alone never matches (slug eddie)" test "$(res '[.status, .emails]')" = '["none",[]]'
+run sam '[]'
+check "first name alone never matches (slug sam)" test "$(res '[.status, .emails]')" = '["none",[]]'
 run fiona-sample '[]'
 check "full name alone never matches (slug fiona-sample, no company)" test "$(res '[.status, .emails]')" = '["none",[]]'
 

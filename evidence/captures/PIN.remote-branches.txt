@@ -163,7 +163,7 @@ aa46ba4cf4dd7134134a1af0ed92c16966f5bc89	refs/heads/batch/wave-2-merge
 89f238ec835bacdfecc64590d1e12e864c06a151	refs/heads/batch/wer026-runner
 5370c1d546e58be76edc75664adfc3d071e5d475	refs/heads/batch/wer027-windows-observers
 5053802be04c9a676fc8ead865e4d38b07bac824	refs/heads/batch/wer028-receipt
-544ff025ac2e80d6cec0ec992ac1faa8d2807b42	refs/heads/box32-erin-install-mode
+544ff025ac2e80d6cec0ec992ac1faa8d2807b42	refs/heads/box32-client-install-mode
 6a312efef902115afe28ffa7dc333988cbdb4a6d	refs/heads/builder-unit16-6a312efe
 83a0cca704b4b4d56e6dc96e802933ed83bcf49e	refs/heads/candidate-main
 9f4b6e3a3ffbd6318d40a858cca04f8b9dbfcdd6	refs/heads/changelog-v25.1.90
@@ -467,7 +467,7 @@ d7663b907cbc71fd421c91aad4c4b68165db3986	refs/heads/fix/issue58-pin-schema-2026-
 4874b20e4c51465dd1772a5431c74fa044f8f604	refs/heads/fix/issue58-podcast-activation-train
 095ae69527577504ea26988c842781521ebee40a	refs/heads/fix/item14-prebuilt-index-v242-guard
 242d89195bc43c4594bf2acc682aa6446a64b7f5	refs/heads/fix/item2-anthology-standing-gate
-fbbd4a5a0be0edd498b181f0f35a9eb42c61356b	refs/heads/fix/janet-timeout-doctor-jq-bootstrap
+fbbd4a5a0be0edd498b181f0f35a9eb42c61356b	refs/heads/fix/client-timeout-doctor-jq-bootstrap
 1236f38572d8a8d1b1861f03a90481bbb8bd44fa	refs/heads/fix/kie-25-dead-video-client
 c678211ed68ae3a3fc79c39097933172d4c005f5	refs/heads/fix/kie-28-dead-endpoints
 41dd02981733e450e0dcd2a49aeaee66dc86df05	refs/heads/fix/kie-38-stale-model-refs
@@ -723,7 +723,7 @@ c8c9469d8686f206d1096cc72924a71c3cf04adb	refs/heads/fix/skill23-canonical-role-f
 f2aade1979c158897ad3d764c198442788efb667	refs/heads/fix/skill23-durable-jq-path
 ffb402497ac491d7661e0da2e5285091d382e43e	refs/heads/fix/skill23-identity-canonical-mandatory-fields
 e23ab4a7d5bb4d0f62b064c195ac69e4bb8e538f	refs/heads/fix/skill23-interview-completion-path
-0cf3a737f4038d53988401a0615ecb26758f2587	refs/heads/fix/skill23-interview-link-janet
+0cf3a737f4038d53988401a0615ecb26758f2587	refs/heads/fix/skill23-interview-link-client
 6703046d2dad55dc0eb4b94e5e061cf0fe86813a	refs/heads/fix/skill23-invitation-recovery-20261016
 bba2aee400485506a3600c3f079b1730b8d33655	refs/heads/fix/skill23-pending-sops-runner
 6059546e25c7b9a6f02d6c6615fa144f7047f49c	refs/heads/fix/skill23-role-workspace-symlink-root

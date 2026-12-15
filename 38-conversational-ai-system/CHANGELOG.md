@@ -1,3 +1,7 @@
+## [2.0.228] - 2026-12-14 - scrub client names from comments, reference text and a cron label
+
+Text-only change: `references/HOSTINGER-DOCKER-ENV.md` and a comment in `scripts/04-register-crons.sh` no longer name individual clients. No behavior changed. Version stamp (skill-version.txt and SKILL.md frontmatter) as the G3 version-bump gate requires.
+
 ## [2.0.227] - 2026-12-14 - changelog backfill only
 
 Changelog backfill only: adds the missing 2.0.223 to 2.0.226 entries below. Version stamp only (skill-version.txt and SKILL.md frontmatter), as the G3 version-bump gate requires when a skill folder file changes. No skill 38 code changed.
