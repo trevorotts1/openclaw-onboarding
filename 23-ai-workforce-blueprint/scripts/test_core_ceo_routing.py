@@ -197,8 +197,6 @@ class CeoRouting(unittest.TestCase):
                              env=dict(os.environ, HOME=str(Path(root).parent)))
         self.assertEqual(json.JSONDecoder().raw_decode(chk.stdout)[0]["not_shared"], 0, chk.stdout[-1500:] + chk.stderr)
         for aid in HEAD_IDS:
-            if aid == "dept-general-task":
-                continue
             ws = Path(entries[aid]["workspace"])
             for fname in ("IDENTITY.md", "SOUL.md", "MEMORY.md"):
                 self.assertTrue((ws / fname).is_file(), "%s/%s" % (aid, fname))
@@ -622,6 +620,39 @@ class CeoRouting(unittest.TestCase):
             home = index.get(aid[5:])
             self.assertIn(home, live_departments, aid)
             self.assertEqual(roster._head_for(TABLE, {}, aid), TABLE["departments"][home]["agent"])
+
+    def test_failed_final_proof_keeps_a_consistent_forward_state(self):
+        root = self.fresh("failproof")
+        folded = self.seed_folded_agents(root)
+        saved = dict(os.environ)
+        os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root),
+                          STUB_JOBS=str(self.stub / "jobs.json"),
+                          PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
+        try:
+            conv = _load("t_conv_fail", "core-company-convert.py")
+            conv._prove_settings = lambda *a, **k: (False, "settings section changed: plugins (forced)")
+            self.assertEqual(conv.main(["--root", str(root), "--apply", "--phase", "convert"]), 4)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        cfg = self.cfg(root)
+        live = set(cfg["agents"]["entries"])
+        self.assertTrue(set(HEAD_IDS) <= live, "heads dropped by the failed proof")
+        self.assertFalse(set(folded) & live)
+        self.assertEqual([b["agentId"] for b in cfg.get("bindings") or [] if b.get("agentId") not in live], [])
+        self.assertIsNone(self.state(root).get("rosterModel"))
+        self.assertTrue(all((Path(root) / "agents-retired" / a).is_dir() for a in folded))
+        self.assert_converted(self.run_conv(root))
+
+    def test_repair_due_clears_with_an_uncarriable_operator_retired_folder(self):
+        root = self.fresh("uncarriable")
+        self.assert_converted(self.run_conv(root))
+        odd = Path(root) / "agents-retired" / "podcast-sandbox-canary"
+        odd.mkdir(parents=True)
+        (odd / "MEMORY.md").write_text("operator scratch memory\n", encoding="utf-8")
+        proc = self.run_conv(root, "--repair-due")
+        self.assertEqual(proc.stdout.strip().splitlines()[-1], "no", proc.stdout + proc.stderr)
+        self.assertTrue(odd.is_dir())
 
 
 if __name__ == "__main__":

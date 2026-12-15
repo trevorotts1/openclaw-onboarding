@@ -3789,8 +3789,13 @@ def _memory_uncarried(box):
         return []
     cfg = box.maybe_cfg() or {}
     try:
+        # Only folders that CAN be carried count: a non-shipped id has no head and
+        # an operator retirement (retire-receipt.json) is never folded, so counting
+        # them kept repair-due at "yes" forever. The sweep gate stays strict.
+        tbl = repair.table()
         return [aid for aid, folder in repair.retired_sources(box.root, cfg, None).items()
-                if not repair.memory_carried(box.root, cfg, aid, folder)]
+                if repair._head_for(aid, tbl) and not (Path(folder) / "retire-receipt.json").is_file()
+                and not repair.memory_carried(box.root, cfg, aid, folder, tbl)]
     except Exception:  # noqa: BLE001 - unreadable: say nothing is proven carried
         return ["unreadable"]
 
@@ -6554,10 +6559,14 @@ def do_convert(box):
             {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | set(_repair_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11)
         if not ok_settings:
-            _restore_owned_sections(
-                box, box.receipt.with_suffix(".config.before.json"),
-                keep_out={r.get("id") for r in receipt.get("retired") or []
-                          if r.get("done") and r.get("id") != CEO_ID})
+            # All-or-nothing: with no fold done the pre-convert roster goes back
+            # whole. Once a fold is done its agent is retired and carried, so
+            # putting the old roster back would strip the heads and leave the
+            # bindings on agents that no longer exist; the forward state stays
+            # (marker off) and the next run finishes it.
+            if not any(r.get("done") and r.get("id") != CEO_ID
+                       for r in receipt.get("retired") or []):
+                _restore_owned_sections(box, box.receipt.with_suffix(".config.before.json"))
             receipt["completed"] = False
             receipt["refused"] = why
             flush_receipt(box, receipt)

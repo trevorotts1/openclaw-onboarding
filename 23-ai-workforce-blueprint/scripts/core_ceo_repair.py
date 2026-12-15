@@ -416,8 +416,6 @@ def regenerate_files(root, cfg, state, tbl=None):
         ws = head_workspace(cfg, aid)
         if aid not in rows or aid == ceo or ws is None or not ws.is_dir():
             continue
-        if aid == GENERAL_HEAD:
-            continue  # its workspace IS the real general-task specialty folder: client memory, never rewritten
         display = names.get(aid) or live_name(aid)
         try:
             out.update(files.write_head_files(dept, ws, display))

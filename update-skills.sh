@@ -5331,7 +5331,7 @@ PYEOF
 _oc_repair_due() {
   local py="${OC_CONVERTER_PY:-}" word
   { [ -n "$py" ] && [ -f "$py" ] && command -v python3 >/dev/null 2>&1; } || { printf 'no'; return 0; }
-  word="$(python3 "$py" --repair-due 2>/dev/null | tail -1)" || word=""
+  word="$(python3 "$py" --root "$(_oc_root_dir)" --repair-due 2>/dev/null | tail -1)" || word=""
   [ "$word" = "yes" ] && printf 'yes' || printf 'no'
 }
 
