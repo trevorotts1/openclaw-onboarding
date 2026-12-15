@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""H7 protected names + approved-words captions (Part H, Kiesett Stop Stale).
+"""H7 protected names + approved-words captions (Part H, a client Stop Stale).
 
 Failure this prevents: Suno was handed "the house went still" where the
 packet said "Stale" (136 request files), Suno sang it, and the caption copied

@@ -5,7 +5,7 @@ The library health gate (library-gate-check.sh) and the placeholder repair
 (23-ai-workforce-blueprint/scripts/repair/repair-placeholder-sops.py, which the updater front
 door runs with NO arguments) both import this file. Before it existed the gate read
 <workspace>/departments while the repair defaulted to detect_platform's company_dir/departments,
-so on the operator Mac Mini and on Monique Tucker's box the repair fixed one tree and the gate
+so on the operator Mac Mini and on a client's box the repair fixed one tree and the gate
 checked another. A checker that does not measure the tree the repairer maintains cannot audit
 the repair.
 

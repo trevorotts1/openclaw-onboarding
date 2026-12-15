@@ -2438,7 +2438,7 @@ date = re.compile(r'((?:update-skills\.sh|update applied) on )\d{4}-\d{2}-\d{2}'
 # Pass 1 (previous version -> new) stamps the releases-since list, the changed
 # skills and the new-skills csv; pass 2 (stamp already current, old==new)
 # stamps none of them. Treating that as a change rewrote canonical AGENTS.md
-# and sent every department copy back out for BACKUP+COPY (Monique pass 2).
+# and sent every department copy back out for BACKUP+COPY (a client pass 2).
 # Ignore the skills csv value, the whole summary block between that line and
 # the next "### How to process" heading, and the trailing "Skills activated:"
 # list. The version itself (heading + "- Onboarding version:") still counts,
@@ -5172,7 +5172,7 @@ _oc_receipt_path() {
 # _oc_retired_ids: ids the convert receipt records as planned retirements.
 # _fold_one flushes the row ({"id","entry","head"}) BEFORE removing the agent
 # and flips done=true only after the delete proves out, so a run killed or
-# failed mid-fold (phase=convert, completed=false -- Monique roll-4) leaves
+# failed mid-fold (phase=convert, completed=false -- a client roll-4) leaves
 # already-gone agents as done=false rows. A done=true-only gate counted
 # those converter folds as IDENTITY LOSS (rc=78) on Docker. A row excuses a
 # loss only when it records the planned fold (entry+head present) and was
@@ -5449,7 +5449,7 @@ PYEOF
 
 # _oc_catchup_pending_with_retired_marker: "yes" when catch-up is due AND
 # the build-state marker already reads core-v1/retired, regardless of the
-# receipt completed flag. Receipt-GATE dead zone (k7): a Monique-shaped
+# receipt completed flag. Receipt-GATE dead zone (k7): a client-shaped
 # receipt (completed=false, refused -- memory hash changed) beside a
 # retired marker reads _oc_already_converted=no AND _oc_half_converted=no,
 # so the k6 yields (already-converted AND catchup-due) never fired -- and
@@ -6798,7 +6798,7 @@ wire_ghl_mcp() {
 
   # _RET_KIND: "" = nothing to run; "retire" = the full transaction; "finalise"
   # = every surface is already off but an earlier run never wrote the
-  # VERIFIED_OFF receipt (FR5, Monique Tucker roll 2026-12-06: the stale
+  # VERIFIED_OFF receipt (FR5, a client roll 2026-12-06: the stale
   # MIGRATION_FAILED receipt kept every later roll at exit 2, and this function
   # used to skip --retire because --status already read off).
   local _RET_KIND="" _CALLERS=""
@@ -7852,7 +7852,7 @@ oc_dec8_core_files_step() {
 # H7 (2026-12-11): SOP gap -> run the CC checkout's own
 # scripts/backfill-sop-embeddings.ts (missing-only by its own contract: a
 # normal run skips rows already on the active model; --force is never passed).
-# Mac canary had 1 SOP without a vector, Monique 688; the step used to only
+# Mac canary had 1 SOP without a vector, a client 688; the step used to only
 # report that gap. Detection reads the health JSON's cc_sop index
 # (live_sops_without_vector / missing_ids + cc_db_path/cc_db_state from the
 # one resolver); a stale/unread DB is named, never backfilled. Invocation is
@@ -8504,8 +8504,8 @@ _oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
 # BC1: the proof before-state, taken BEFORE the converter applies.
 # consolidation-proof.py verify consumes --before and reads UNREAD (rc 2)
 # forever when that file is missing or not a proof snapshot, so converting
-# first loses the proof permanently (Monique 2026-12-11: the snapshot had to
-# be hand-written to /data/.openclaw/state-snapshots/monique-before-20261211.json
+# first loses the proof permanently (a client 2026-12-11: the snapshot had to
+# be hand-written to /data/.openclaw/state-snapshots/client-before-20261211.json
 # because the roll never took one). Writes the same shape under the box root:
 # <root>/state-snapshots/updater-before-<yyyymmddTHHMMSSZ>.json (N1O: updater-
 # owned name ONLY -- consolidation-before-* belongs to the roll tool, whose
@@ -8616,7 +8616,7 @@ oc_convert_core_company() {
     _cc_catchup_due="$(OC_CONVERTER_PY="$py" _oc_retired_catchup_due)"
   fi
   # k7 RECEIPT-GATE: a completed=false receipt beside a retired marker
-  # (Monique: refused -- memory hash changed, marker done) reads
+  # (a client: refused -- memory hash changed, marker done) reads
   # already=no AND half=no -- the dead zone the AND-gate above misses.
   # Catch-up needs no completed flag, so a retired marker + pending
   # shaped folders yields here too. _oc_already_converted itself is
@@ -15049,7 +15049,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   #
   # Bug E (superseded 2026-12-11, round 6 M4): $HOME/.openclaw/onboarding was
   # DELIBERATELY EXCLUDED here because nothing refreshed its CONTENT — it was
-  # written once by install.sh and froze (Monique: skill 61 stuck at v1.0.0,
+  # written once by install.sh and froze (a client: skill 61 stuck at v1.0.0,
   # Oct 20, while the live skill ran v1.1.6; agents read stale code from it).
   # The fix is to actually refresh it, not to keep excluding it: below, every
   # numbered skill dir ALREADY PRESENT under the sibling onboarding tree is
@@ -15069,7 +15069,7 @@ with open('${_MANIFEST_TMP}', 'w') as f:
   fi
   # Round-6 M4: refresh the sibling onboarding copy's skill trees from the
   # bundle so agents never read a frozen skill (61-loop-protection-system
-  # v1.0.0 vs installed v1.1.6 on Monique). Only numbered skill dirs already
+  # v1.0.0 vs installed v1.1.6 on a client). Only numbered skill dirs already
   # present are replaced; the onboarding dir is never created, and nothing
   # outside those skill dirs is touched. Non-fatal: a failed refresh leaves
   # the old tree and its old stamp honest.
@@ -15802,7 +15802,7 @@ PYEOF
 
     # W3: collapse pre-existing duplicate weekly-onboarding-update jobs.
     # Command path (oc_box_update_cron_ensure) already removes leftovers; this
-    # agent-prompt fallback kept every copy forever and each fired (Monique:
+    # agent-prompt fallback kept every copy forever and each fired (a client:
     # x2). Keep first id (the refresh target below), rm extras BY ID (`cron
     # delete --name` does not exist on current CLIs). Best-effort: failures
     # warn and retry next run; the kept job is never touched. $1 = cron list
@@ -17535,7 +17535,7 @@ except Exception:
   # CANARY-R6-M3: latch a failed convert so the final verdict cannot exit 0.
   # oc_convert_core_company records refusals only as warnings and always
   # returns 0 ("roll continues"); without this latch the roll saw updater_rc=0
-  # and reported `updated` while the converter had FAILED (Monique canary5
+  # and reported `updated` while the converter had FAILED (a client canary5
   # pass 1: STATUS=failed rc=4, receipt completed=false). Default-deny
   # (round 1, QC): latch UNLESS the word is a clean success
   # (consolidated|not-applicable|added|retired) or the convert never ran

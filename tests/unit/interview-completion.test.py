@@ -259,7 +259,7 @@ class InstalledLayout(unittest.TestCase):
     """Installed boxes: shared-utils under <root>/skills/, the reader under <root>/scripts/.
 
     install.sh and update-skills.sh never create <root>/skills/scripts/, so the
-    reader must be found one level up (Cheryl, Donna, Trina and the operator box
+    reader must be found one level up (three client boxes and the operator box
     answered UNKNOWN before this fix).
     """
     MODULES = ('interview_completion.py', 'resolve_db.py', 'service_env.py')

@@ -918,15 +918,15 @@ def selftest():
     import os
     import tempfile
     fx = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                      "fixtures", "leanne-soft-life-sheet.txt")
+                      "fixtures", "soft-life-sheet.txt")
     with open(fx, encoding="utf-8") as f:
-        leanne = f.read()
-    r2 = build_sheet(leanne, 90)
-    expect("leanne-budget", r2["spoken_blocks"] <= 3,
+        softlife = f.read()
+    r2 = build_sheet(softlife, 90)
+    expect("softlife-budget", r2["spoken_blocks"] <= 3,
            "got %d" % r2["spoken_blocks"])
-    expect("leanne-lint", r2["lint"]["verdict"] == "PASS",
+    expect("softlife-lint", r2["lint"]["verdict"] == "PASS",
            "; ".join(r2["lint"]["reasons"]))
-    expect("leanne-chain", r2["lint"].get("word_chain_intact") is True)
+    expect("softlife-chain", r2["lint"].get("word_chain_intact") is True)
 
     # 6. malformed input raises
     for bad in (None, "", 5, [], {}):

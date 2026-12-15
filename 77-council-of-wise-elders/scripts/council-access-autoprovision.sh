@@ -105,7 +105,7 @@ fi
 export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
 # COUNCIL_ACCESS_EXCLUDE: the same exclude source in every entry path. The env-file
 # line is read even when the credentials came from the environment (the file is
-# parsed for that one key, never executed), so an excluded host (karen-vaughn) is
+# parsed for that one key, never executed), so an excluded host (jane-doe) is
 # skipped by step 1 and step 2 alike; the environment still wins when set.
 if [ -z "${COUNCIL_ACCESS_EXCLUDE:-}" ] && [ -r "$ENV_FILE" ]; then
   _ex="$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?COUNCIL_ACCESS_EXCLUDE=//p" "$ENV_FILE" | tail -n1 | tr -d '\r')"

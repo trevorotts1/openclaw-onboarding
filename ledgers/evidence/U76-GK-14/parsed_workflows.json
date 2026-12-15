@@ -3723,7 +3723,7 @@
   ]
  },
  {
-  "name": "leanne pine cone",
+  "name": "client pine cone",
   "id": "Ly9324XxbrkTwQ5D",
   "active": false,
   "declared_count": 1,
@@ -3731,7 +3731,7 @@
    {
     "id": "ERR-001",
     "severity": "Medium",
-    "finding": "No error handling in workflow \"leanne pine cone\"",
+    "finding": "No error handling in workflow \"client pine cone\"",
     "node": "\u2014",
     "fix": "Review"
    }

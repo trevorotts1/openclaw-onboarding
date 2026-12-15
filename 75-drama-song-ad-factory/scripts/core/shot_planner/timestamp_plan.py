@@ -1,6 +1,6 @@
 """timestamp_plan.py: Part H H5 - pictures are planned from the REAL song timing.
 
-Kiesett's Stop Stale ad: pictures were made at 4-5 s each BEFORE the song
+A client's Stop Stale ad: pictures were made at 4-5 s each BEFORE the song
 existed, then slowed 1.26-1.8x to fill it; 8 of 17 shots did not match the
 line being heard. Fixes here (stdlib only):
 

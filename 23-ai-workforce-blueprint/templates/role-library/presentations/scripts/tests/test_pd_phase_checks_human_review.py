@@ -115,7 +115,7 @@ def test_a2_passing_verdict_passes_and_report_bytes_unchanged(tmp_path):
     report = run / "working" / "qc" / "prompt_qc_report.json"
     before = _sha(report)
 
-    _verdict(run, CASTING_REL, **{"pass": True, "reviewed_by": "jill-bulluck",
+    _verdict(run, CASTING_REL, **{"pass": True, "reviewed_by": "reviewer-one",
                                   "reviewed_at": "2026-11-12 4:40 PM Eastern",
                                   "note": "reads as the client's own audience"})
 
@@ -129,7 +129,7 @@ def test_a2_passing_grounding_verdict_passes(tmp_path):
     run = _seed_run(tmp_path)
     report = run / "working" / "qc" / "image_qc_report.json"
     before = _sha(report)
-    _verdict(run, GROUNDING_REL, **{"pass": True, "reviewed_by": "coach-kaz",
+    _verdict(run, GROUNDING_REL, **{"pass": True, "reviewed_by": "reviewer-two",
                                     "reviewed_at": "2026-11-12 4:41 PM Eastern",
                                     "note": ""})
     ok, reasons = _reviewed("_verify_image_grounding")(run)
@@ -142,7 +142,7 @@ def test_a2_passing_grounding_verdict_passes(tmp_path):
 # ---------------------------------------------------------------------------
 def test_a3_failing_verdict_fails_with_the_note(tmp_path):
     run = _seed_run(tmp_path)
-    _verdict(run, CASTING_REL, **{"pass": False, "reviewed_by": "jill-bulluck",
+    _verdict(run, CASTING_REL, **{"pass": False, "reviewed_by": "reviewer-one",
                                   "note": "slide 4 shows a different audience"})
     ok, reasons = _reviewed("_verify_representation_casting")(run)
     assert ok is False

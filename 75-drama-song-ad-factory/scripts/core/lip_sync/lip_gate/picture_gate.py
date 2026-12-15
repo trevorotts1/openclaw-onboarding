@@ -34,7 +34,7 @@ Three verdicts: PASS, ACCEPT_WITH_FLAG (goes to Kling, flags are written to the
 receipt), FAIL (refused). FAIL is for clear problems only: face count not 1, a
 tiny face, a side profile, a strong tilt, a wide-open mouth, a very soft image.
 Smile, teeth, a smaller face, a mild tilt or turn are FLAGS, never a paid
-regeneration on their own. Calibrated on the Trevor-approved Kiesett version 2
+regeneration on their own. Calibrated on the Trevor-approved client version 2
 and the client's lip-sync pictures (the table is in the PR body).
 
 Trevor 2026-10-13, one exception to that loosening and only for a lip-sync

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R6-M2: live appends to specialty MEMORY.md never abort convert; tamper still fails.
 
-Monique canary shape (roll-5 receipt): 8454 memory keys, exactly one
+Jane canary shape (roll-5 receipt): 8454 memory keys, exactly one
 changed mid-run -- leadership-planning/master-orchestrator/MEMORY.md, a
 non-moved specialty index a live session appended to while the converter
 ran. The old guard compared full hashes and aborted rc=4

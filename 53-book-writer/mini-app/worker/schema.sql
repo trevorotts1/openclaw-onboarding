@@ -24,7 +24,7 @@
 --   {
 --     "client_id":    string,   -- e.g. "client_FAKE_A"  (never a GHL location id in the request)
 --     "location_id":  string,   -- GHL location bound server-side; NEVER read from the request
---     "slug":         string,   -- fleet client slug, e.g. "karen-vaughn"
+--     "slug":         string,   -- fleet client slug, e.g. "jane-doe"
 --     "phase_id":     string,   -- "P0-INTAKE" | "GATE-1-title" | "GATE-2-outline" |
 --                               -- "GATE-3-approval" | "GATE-4-approval-r2" | "GATE-433"
 --     "mode":         string,   -- "full" | "4x3x3"  (P0-INTAKE only, else null)

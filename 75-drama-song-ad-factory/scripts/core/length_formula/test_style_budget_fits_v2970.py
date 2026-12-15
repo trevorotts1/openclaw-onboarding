@@ -3,7 +3,7 @@
 
 Before: plan(60, style_id="soul-ballad") gave 66 words that words_fit.preflight
 priced at 65.7 s against a 58 s card -> WORDS_DO_NOT_FIT, so stage 3 could
-never pass (Laya Kelley 9 h, Jennifer Allen 54/136 min agents).
+never pass (Gina Sample 9 h, Fiona Sample 54/136 min agents).
 Run: python3 core/length_formula/test_style_budget_fits_v2970.py
 """
 # --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---

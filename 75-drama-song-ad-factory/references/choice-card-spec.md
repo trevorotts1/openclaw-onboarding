@@ -794,7 +794,7 @@ can release the whole album.
 ## Suno song recipe (applies to every Suno music style above)
 
 Every Suno music style (Soul Ballad, R&B Flow, Soul Rise, and any Suno style
-added later) follows this recipe by default. It is what made the Kiesett and
+added later) follows this recipe by default. It is what made the client and
 the client songs land. The code is `scripts/core/suno_recipe/`; every Suno
 request goes through `suno_recipe.prepare()` and the `music_director` seam
 refuses a raw Suno style that skipped it.

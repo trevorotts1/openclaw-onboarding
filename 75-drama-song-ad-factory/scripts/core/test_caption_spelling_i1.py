@@ -37,7 +37,7 @@ import checks as C  # noqa: E402
 
 SITE = "wakeuphappysis.com"
 SHEET = ["[Chorus]", "Wake up, happy sis", "Go to wakeuphappysis.com", "She is running home"]
-BRIEF = {"website": SITE, "characters": ["Laya"]}
+BRIEF = {"website": SITE, "characters": ["Dana"]}
 PROT = P.protected_list(BRIEF)
 
 
@@ -62,7 +62,7 @@ class Spelling(unittest.TestCase):
         self.assertIn("hapy", P.check_spelling(sheet, PROT)[0])
 
     def test_protected_name_and_sung_filler_pass(self):
-        self.assertEqual(P.check_spelling(["Laya sings ooh, don't stop, yeah 2024"], PROT), [])
+        self.assertEqual(P.check_spelling(["Dana sings ooh, don't stop, yeah 2024"], PROT), [])
 
     def test_website_verbatim_everywhere(self):
         ok = P.check_website(SITE, lyrics=SHEET, captions=SHEET, end_card=["Visit " + SITE])

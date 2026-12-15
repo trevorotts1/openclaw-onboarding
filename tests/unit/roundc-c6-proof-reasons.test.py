@@ -14,7 +14,7 @@ Mac final3 (snapshot mac-boxcontrol-livecc-before-20261212T0300Z):
  E4 3 heads -> root memory/ never required; specialty memory still required.
  D4 (live DB) -> '' group = custom pass; NULL = fail.
  S4 -> genuine warnings, stays fail (asserted structurally).
-Monique: D4 ''=custom, P2 home=custom, D5 unsigned=unread (see live probes).
+Jane: D4 ''=custom, P2 home=custom, D5 unsigned=unread (see live probes).
 Run: python3 -I tests/unit/roundc-c6-proof-reasons.test.py
 """
 from __future__ import annotations

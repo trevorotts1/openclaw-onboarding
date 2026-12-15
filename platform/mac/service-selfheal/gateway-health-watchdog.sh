@@ -126,7 +126,7 @@ now() { date +%s; }
 # container rebind (scripts/oc-atomic-upgrade.sh --rebind-workspaces), which is
 # deliberately holding the gateway down while `openclaw doctor --fix` rebinds
 # the moved department workspaces. Acting here would `docker restart` the
-# container mid-doctor (2026-12-06, Monique Tucker's box: the first doctor was
+# container mid-doctor (2026-12-06, a client's box: the first doctor was
 # killed exactly that way). Stale rule mirrors the maintenance lock below so a
 # relay that died can never disarm this watchdog permanently.
 # The watchdog owns NO pause file: it only reads one. On a Mac and inside a

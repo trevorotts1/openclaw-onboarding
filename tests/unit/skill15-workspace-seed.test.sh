@@ -103,7 +103,7 @@ OUT="$(run_inst --check)"
 [ ! -e "$RR/IDENTITY.md" ] && pass "t7 --check wrote no seed file" || fail "t7 --check wrote IDENTITY.md"
 [[ "$OUT" == *"seed-needed"* ]] && pass "t7 --check reports seed-needed" || fail "t7 --check did not report seed-needed: $(printf '%s' "$OUT" | grep seed | head -2)"
 
-# --- 8. the QC gate: fails a LeAnne-shaped workspace, passes a seeded one ----
+# --- 8. the QC gate: fails a Hana-shaped workspace, passes a seeded one ----
 qc_line() { HOME="$H" PATH="$TMP/bin:$PATH" bash "$QC" 2>&1 | grep -i "remote-rescue workspace" | head -1; }
 fresh_box t8
 HOME="$H" PATH="$TMP/bin:$PATH" bash "$INST" --repair >/dev/null 2>&1   # wires the config entry and seeds

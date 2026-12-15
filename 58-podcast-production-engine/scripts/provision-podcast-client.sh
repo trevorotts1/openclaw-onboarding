@@ -723,7 +723,7 @@ provision_roster_rows() {
   # payload email lowercased against the row email, so use the first client
   # email, lowercased. Last name: stored as given (trim only; the gates compare
   # it case-insensitively). Default last name: the pre-@ part of that email
-  # before any + alias tag, e.g. "leanne" for leanne+show@domain.com.
+  # before any + alias tag, e.g. "jane" for jane+show@domain.com.
   local roster_email roster_last i
   roster_email="$(printf '%s' "${ALL_EMAILS[0]-}" | tr '[:upper:]' '[:lower:]')"
   roster_last="${PODCAST_CLIENT_LAST_NAME:-}"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """H10: each line's voice must fit the character ON SCREEN (Part H, 2026-10-08).
 
-Kiesett's sung verses came back at 70-86 Hz (a low voice) over the woman's
+A client's sung verses came back at 70-86 Hz (a low voice) over the woman's
 face. qc_voice_match checks a per-line wav against the SPEAKER's gender; this
 module measures the line inside the vocal stem and judges it against the
 declared voice of the character whose face is shown, then regenerates that

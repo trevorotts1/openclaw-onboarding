@@ -112,11 +112,11 @@ B="$T/ro"; build_box "$B"; before="$(find "$B" -type f -o -type l | sort | xargs
 after="$(find "$B" -type f -o -type l | sort | xargs ls -ld 2>/dev/null | cksum)"
 [ "$before" = "$after" ] && ok "check writes nothing" || bad "check modified the box"
 
-# 14b-14h. TEN-DEPARTMENT LAYOUT (FR5, Monique Tucker roll 2026-12-06). After the
+# 14b-14h. TEN-DEPARTMENT LAYOUT (FR5, Jane Doe roll 2026-12-06). After the
 # consolidation a specialty lives in departments/<department>/<specialty>/ and the old
 # departments/<specialty> is a link to it. The gate used to examine every specialty twice
 # (through the link and inside the container) and to score each specialty inside a
-# container as a ROLE of the container ("missing how-to.md"): 121 of Monique's 245.
+# container as a ROLE of the container ("missing how-to.md"): 121 of Jane's 245.
 build_ten_box() {  # build_ten_box <dir> : flat "sales" + container customer-success with two specialties
   local b="$1" c sp
   build_box "$b"; rm -rf "$b/departments/support"

@@ -21,7 +21,7 @@ site counts read from each version's real dist … all-or-nothing, never touchin
 | 2026.11.8 | others | |
 | 2026.11.10 | others | |
 | 2026.11.13 | others | |
-| 2026.12.1 | 1 (LeAnne Dolce, 84 agents, crash-looped 639 times) | measured by Trevor |
+| 2026.12.1 | 1 (a client, 84 agents, crash-looped 639 times) | measured by Trevor |
 | 2026.12.2 | others | |
 | 2026.12.4 | others | |
 | 2026.12.5 | the only version PR 4203 accepted | measured by the 4203 fixtures |
@@ -60,7 +60,7 @@ pending      maxPendingOpens:\s*(\d+)\s*\}
 10 × `maxStores:64`, 20 × `stores.values(),64`, 10 × `maxPendingOpens:64`. The 5 const sites
 split 3 minified (`MAX_STORES=64;`) + 2 spaced (`MAX_STORES = 64;`), which is the 3 Trevor saw
 minified plus the 2 unminified bundles. Confirmed in the fixture test
-`T1_LeAnneDolce.test_real_12_1_carries_trevors_measured_counts`.
+`T1_ClientBox.test_real_12_1_carries_trevors_measured_counts`.
 
 `2026.11.3` and `2026.11.4` have **no `reserveSqliteWorkerClient` call at all**. They define
 `const MAX_STORES = 64;` in nine files each and apply the cap with
@@ -133,14 +133,14 @@ are references, not sites, and are never rewritten.
 
 | id | test | proves |
 |---|---|---|
-| t1 | `T1_LeAnneDolce.test_real_12_1_*` | 2026.12.1 carries 5/10/20/10; 84-agent box patched fully; the 3-minified + 2-spaced split |
+| t1 | `T1_ClientBox.test_real_12_1_*` | 2026.12.1 carries 5/10/20/10; 84-agent box patched fully; the 3-minified + 2-spaced split |
 | t2 | `T2_TwentyTwoBoxes.test_11_3_*` | the 22-box family (guard shape, no reserve call) recognised and patched |
 | t3 | `T3_EveryFamily.*` | all nine families recognised and patched; table covers every family; 11.5/11.8 alias is a site |
 | t4 | `Refusals.test_zero_sites_*` | zero-site layout refused, bytes identical |
-| t5 | `T1_LeAnneDolce.test_all_or_nothing_*` | one unattachable site refuses the whole dist, every byte identical |
+| t5 | `T1_ClientBox.test_all_or_nothing_*` | one unattachable site refuses the whole dist, every byte identical |
 | t6 | `Refusals.test_someone_elses_number_at_or_above_*` | a site already at 200 is byte-identical, the rest patch |
-| t7 | `T1_LeAnneDolce.test_second_run_changes_nothing` | idempotent (mtime and hash) |
-| t8 | `T1_LeAnneDolce.test_check_reports_and_writes_nothing` | --check writes nothing; --json shape and site totals |
+| t7 | `T1_ClientBox.test_second_run_changes_nothing` | idempotent (mtime and hash) |
+| t8 | `T1_ClientBox.test_check_reports_and_writes_nothing` | --check writes nothing; --json shape and site totals |
 
 Plus the original 12.5 v1 suite (ApplyPatch, Refusals, SettingSupported, Restart,
 FunctionalBroker) runs unchanged against the new engine.
@@ -160,4 +160,4 @@ size), and the representative files for the rest. Every fixture is verified by
 ## Reported per box (unchanged)
 
 `--check` still prints `real_peak_need` and `need_over_200=true`; the number written is always
-exactly 200 (Trevor's order). LeAnne Dolce at 84 agents: 2×84+32 = 200, sits exactly on budget.
+exactly 200 (Trevor's order). A client at 84 agents: 2×84+32 = 200, sits exactly on budget.

@@ -730,31 +730,31 @@ check "--all: a local-managed Command Center gets a dedicated tunnel plan, not s
 echo "== 7c. --all classifies by service and names every skip"
 ATID="$(printf '%032x' "$((0x0123456789abcdef + 1))")"; BTID="$(printf '%032x' "$((0x0123456789abcdef + 2))")"
 LTID="llllllllllllllllllllllllllllllll"
-fixture alpha beta monique convoplay | jq -c --arg z "$Z" --arg t "$ATID" --arg l "$LTID" '
-  .dns += ([ "alpha-openclawdashboard", "flows", "n8n-star-bobatoon", "audio", "emptyhost" ] | map({id:("x-"+.),type:"CNAME",name:(.+"."+$z),content:($t+".cfargotunnel.com"),proxied:true}))
+fixture alpha beta jane convoplay | jq -c --arg z "$Z" --arg t "$ATID" --arg l "$LTID" '
+  .dns += ([ "alpha-openclawdashboard", "flows", "n8n-star-sample", "audio", "emptyhost" ] | map({id:("x-"+.),type:"CNAME",name:(.+"."+$z),content:($t+".cfargotunnel.com"),proxied:true}))
   | .dns += [{id:"x-lod",type:"CNAME",name:("beta-openclawdashboard."+$z),content:($l+".cfargotunnel.com"),proxied:true}]
   | .tunnels[$l] = {source:"local",config:null}
   | .tunnels[$t].config.ingress = ([
       {hostname:("alpha-openclawdashboard."+$z),service:"http://127.0.0.1:18789"},
       {hostname:("flows."+$z),service:"http://localhost:5678"},
-      {hostname:("n8n-star-bobatoon."+$z),service:"http://localhost:5678"},
+      {hostname:("n8n-star-sample."+$z),service:"http://localhost:5678"},
       {hostname:("audio."+$z),service:"http://localhost:8080"}] + .tunnels[$t].config.ingress)
-  | (.dns[] | select(.name == ("monique."+$z)) | .content | sub("\\.cfargotunnel\\.com$"; "")) as $m
+  | (.dns[] | select(.name == ("jane."+$z)) | .content | sub("\\.cfargotunnel\\.com$"; "")) as $m
   | .tunnels[$m].config.ingress[0].service = "http://172.16.1.2:4000"
   | (.dns[] | select(.name == ("convoplay."+$z)) | .content | sub("\\.cfargotunnel\\.com$"; "")) as $c
   | .tunnels[$c].config.ingress = [{hostname:("convoplay."+$z),path:"^/hooks",service:"http://127.0.0.1:18789"}] + .tunnels[$c].config.ingress' > "$WORK/f.json"
 start_fake "$WORK/f.json"
 run_script --all --apply
-for h in alpha-openclawdashboard flows n8n-star-bobatoon audio emptyhost beta-openclawdashboard; do
+for h in alpha-openclawdashboard flows n8n-star-sample audio emptyhost beta-openclawdashboard; do
   check "$h is SKIPPED_NOT_CC and named in the output" bash -c "grep -q '^COUNCIL_ACCESS: $h.$Z SKIPPED_NOT_CC' '$OUT'"
 done
 check "skip reasons name the service (n8n :5678, empty ingress)" bash -c "grep -q 'flows.$Z SKIPPED_NOT_CC.*http://localhost:5678' '$OUT' && grep -q 'emptyhost.$Z SKIPPED_NOT_CC.*no ingress rule' '$OUT'"
 check "an -openclawdashboard host on a local-managed tunnel is skipped, never given a tunnel" bash -c "grep -q 'beta-openclawdashboard.$Z SKIPPED_NOT_CC' '$OUT' && ! grep -q 'council-beta-openclawdashboard' '$OUT'"
 check "no <x>-openclawdashboard-council record or council tunnel is ever created" test "$(state '[(.dns[] | select(.name|test("openclawdashboard-council"))), (.tunnels[] | select((.name // "")|test("openclawdashboard")))] | length')" = 0
-check "monique (docker-bridge origin, remote-managed): the container shape reaches the dedicated path and ends CONNECTOR_PENDING" bash -c "grep -q '^COUNCIL_ACCESS: monique.$Z CONNECTOR_PENDING' '$OUT'"
+check "jane (docker-bridge origin, remote-managed): the container shape reaches the dedicated path and ends CONNECTOR_PENDING" bash -c "grep -q '^COUNCIL_ACCESS: jane.$Z CONNECTOR_PENDING' '$OUT'"
 check "convoplay (path rule first) is PROVISIONED" bash -c "grep -q '^COUNCIL_ACCESS: convoplay.$Z PROVISIONED' '$OUT'"
 check "alpha and beta PROVISIONED; exit 0" bash -c "test '$RC' = 0 && grep -q '^COUNCIL_ACCESS: alpha.$Z PROVISIONED' '$OUT' && grep -q '^COUNCIL_ACCESS: beta.$Z PROVISIONED' '$OUT'"
-check "exactly 12 writes (alpha 3, beta 3, convoplay 3, monique 3 app+tunnel+ingress, no DNS before its connector)" test "$(nonget_count)" = 12
+check "exactly 12 writes (alpha 3, beta 3, convoplay 3, jane 3 app+tunnel+ingress, no DNS before its connector)" test "$(nonget_count)" = 12
 
 echo "== 7d. default excludes skip the test tenants"
 fixture alpha acme-dental-c436 smoke probe > "$WORK/f.json"; start_fake "$WORK/f.json"
@@ -794,7 +794,7 @@ check "no request touches the wrong zone id" bash -c "! grep -q wrong-zone '$LOG
 check "every zone-scoped request uses the id from the name lookup" bash -c "grep '/zones/' '$LOG' | grep -v '^GET /client/v4/zones?name=' | grep -qv '/zones/zone-real/' && exit 1; grep -q '/zones/zone-real/' '$LOG'"
 
 echo "== 8b. regression guard: the four live container hosts keep ALREADY_PROVISIONED exactly as today"
-# evelyn, bethune-publishing-house-inc, drstephaniebrown, monique: remote-managed CC
+# june, sample-publishing-house-inc, drcarolsample, jane: remote-managed CC
 # tunnel with a private-bridge CC rule on :4000, an existing council-<slug> tunnel with
 # the exact rule, its CNAME, and both Access apps. Two of them also carry a
 # bridge-pattern sibling rule (evidence), two do not; the result line is identical.
@@ -803,7 +803,7 @@ container_live_fixture() {
   local s i=0 ct kt sib
   for s in "$@"; do
     i=$((i + 1)); ct="$(printf 'c%031x' "$i")"; kt="$(printf 'k%031x' "$i")"; sib=0
-    case "$s" in evelyn|monique) sib=1 ;; esac
+    case "$s" in june|jane) sib=1 ;; esac
     out="$(jq -c --arg s "$s" --arg ct "$ct" --arg kt "$kt" --arg z "$Z" --argjson sib "$sib" '
       .dns += [{id:("d-"+$s),type:"CNAME",name:($s+"."+$z),content:($ct+".cfargotunnel.com"),proxied:true},
                {id:("dc-"+$s),type:"CNAME",name:($s+"-council."+$z),content:($kt+".cfargotunnel.com"),proxied:true}]
@@ -822,14 +822,14 @@ container_live_fixture() {
   done
   printf '%s' "$out"
 }
-container_live_fixture evelyn bethune-publishing-house-inc drstephaniebrown monique > "$WORK/live.json"; start_fake "$WORK/live.json"
-for s in evelyn bethune-publishing-house-inc drstephaniebrown monique; do
+container_live_fixture june sample-publishing-house-inc drcarolsample jane > "$WORK/live.json"; start_fake "$WORK/live.json"
+for s in june sample-publishing-house-inc drcarolsample jane; do
   run_script "$s.$Z" --apply
   check "$s: ALREADY_PROVISIONED exactly as today, zero writes" bash -c "test '$RC' = 0 && test '$(nonget_count)' = 0 && test \"\$(tail -n1 '$OUT')\" = 'COUNCIL_ACCESS: $s.$Z ALREADY_PROVISIONED'"
 done
 start_fake "$WORK/live.json"
-TEST_CONTAINER_HOSTS="evelyn,monique" run_script evelyn.$Z --apply
-check "evelyn with COUNCIL_CONTAINER_HOSTS evidence: same ALREADY_PROVISIONED line" bash -c "test '$RC' = 0 && test \"\$(tail -n1 '$OUT')\" = 'COUNCIL_ACCESS: evelyn.$Z ALREADY_PROVISIONED'"
+TEST_CONTAINER_HOSTS="june,jane" run_script june.$Z --apply
+check "june with COUNCIL_CONTAINER_HOSTS evidence: same ALREADY_PROVISIONED line" bash -c "test '$RC' = 0 && test \"\$(tail -n1 '$OUT')\" = 'COUNCIL_ACCESS: june.$Z ALREADY_PROVISIONED'"
 
 echo "== 8c. FIX W68: an existing council ingress rule keeps its own port (never rewritten)"
 # (a) rule already at 8788 (a box whose client webhook owns 8787: the Council

@@ -1,4 +1,6 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.34 - 2026-12-14 - comment wording only: client names removed from comments (no behavior change)
+
 ## v13.2.33 - 2026-12-09 - Opus QC round 2 (qc4-onb-4284): merge re-stamp after batch #4323
 - Merged `origin/main` (batch #4323, which had independently renumbered skill 37 to v13.2.32) into `dec8/ROW-L6` keeping both sides: main's L7/fleet-sweep and qc-static changes plus this PR's L6 supplied-sound step. Version markers re-bumped to a single v13.2.33 so SKILL.md frontmatter, skill-version.txt and this changelog agree and the G3 bump gate sees the bump.
 

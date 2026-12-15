@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # canary-r3-f7-idempotent-rerun.test.sh (CANARY R3 F7, rerun2 item 7)
 #
-# THE DEFECT. On Monique's Docker box (openclaw-jdbv) pass 1 took 75 min
+# THE DEFECT. On Jane's Docker box (openclaw-box1) pass 1 took 75 min
 # (limit 60) and pass 2 repeated the same work: no end-of-run record proved
 # pass 1 finished, so the roll re-ran the whole updater. The rerun spent its
 # time re-doing converged work instead of skipping it:
@@ -13,7 +13,7 @@
 # that is the 75-minute furnace ledger item 7 names.
 #
 # WHAT THIS PROVES (fails on origin/main before this fix):
-#   A. A fixture in the Monique /data shape (65 registered agents, canonical
+#   A. A fixture in the Jane /data shape (65 registered agents, canonical
 #      at /data-style workspace, dept folders under departments/<dept>/<role>)
 #      with N role AGENTS.md/TOOLS.md/USER.md already byte-identical to
 #      canonical and M changed: run 1 backs up+copies ONLY the M changed
@@ -40,7 +40,7 @@ SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/f7-idempotent.XXXXXX")"
 [ -n "${KEEP_SANDBOX:-}" ] || trap 'rm -rf "$SANDBOX"' EXIT
 
 # ------------------------------------------------------------ fixture ------
-# Monique /data shape: oc-root holds openclaw.json + workspace (canonical)
+# Jane /data shape: oc-root holds openclaw.json + workspace (canonical)
 # + workspaces/departments/<dept>/<role> role folders. 12 roles: 10 already
 # identical to canonical (pass 1 converged them), 2 divergent.
 H="$SANDBOX/home"; WS="$H/ws"; DEPTS="$H/departments"

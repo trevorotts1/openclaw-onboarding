@@ -115,7 +115,7 @@ DESK_AGENT = "dept-rescue-rangers"
 DESK_JOB_PREFIXES = ("rr-repair-desk-", "rr-check-", "rr-wake-")
 DESK_REASON = "operator rescue desk"
 SHARED_FILES = ("AGENTS.md", "TOOLS.md", "USER.md")
-# N3 (Monique B2): link-shared restamps moved shared copies to canonical
+# N3 (client B2): link-shared restamps moved shared copies to canonical
 # workspace bytes (old bytes kept in <name>.bak-unify-* beside). Those
 # basenames pass the moved-digest proof when equal to the canonical copy;
 # every other basename keeps the strict recorded-digest proof.
@@ -544,7 +544,7 @@ def _additive_only(before, after):
 def _gateway_channels_only(before, after):
     """True when the only ``channels`` change is the gateway's own materialization.
 
-    F5 (Monique, CANARY-RERUN-PROBLEMS item 6): the running gateway rewrites
+    F5 (a client, CANARY-RERUN-PROBLEMS item 6): the running gateway rewrites
     the channels section during a convert run (telegram account defaults
     materialize into openclaw.json), and the whole-file proof failed every
     run with ``settings section changed: channels`` — then the caller
@@ -557,7 +557,7 @@ def _gateway_channels_only(before, after):
     ``accounts.default.{botToken,allowFrom,dmPolicy,mediaMaxMb}`` copied
     from the legacy top-level telegram fields, ``defaultAccount``,
     ``mediaMaxMb``, ``streaming``/``network`` channel defaults. F5 rejected
-    every ``accounts.*`` addition, so Monique still failed identically.
+    every ``accounts.*`` addition, so a client still failed identically.
 
     The gateway owns this section, so the proof is now: every value that
     existed before survives (deep-equal, or recursively additive inside a
@@ -1357,7 +1357,7 @@ def _reachability_report(cfg, successors=None):
 def _run(args, timeout=120, env_extra=None):
     """(rc, text): stdout verbatim; stderr appended only as a tail on failure.
 
-    M1 (roll-5 Monique, ``gateway list unreadable after 300s wait`` rc=4):
+    M1 (roll-5 a client, ``gateway list unreadable after 300s wait`` rc=4):
     on Docker the CLI wrapper prints ``openclaw: Retrying with "...cached
     OpenClaw runtime..."`` to STDERR before the JSON body on STDOUT.
     Merging stderr into stdout made every ``json.loads`` fail, so a healthy
@@ -1396,7 +1396,7 @@ def _cron_env(box=None):
     the converter's cwd — and the converter runs from the updater with none
     of them set, so ``openclaw cron list --json`` read the wrong (empty)
     store and every run ended ``retire-pending: scheduled jobs unread``
-    (Monique, CANARY-RERUN-PROBLEMS item 6). Point the CLI at the box root
+    (a client, CANARY-RERUN-PROBLEMS item 6). Point the CLI at the box root
     it is converting, derived from ``--root`` (``resolve_root``: an explicit
     --root, OPENCLAW_ROOT, /data/.openclaw, else ~/.openclaw). An env value
     the caller already set wins — an explicit state dir is never overridden.
@@ -1671,7 +1671,7 @@ def _custom_head_ids(rows):
 def _ensure_custom_workspace_tree(box, state, plan=None):
     """B2: a custom department is always present in the workspace tree.
 
-    Final2 (Monique VPS): ``dept-fish-audio`` exists and its folder holds
+    Final2 (a client VPS): ``dept-fish-audio`` exists and its folder holds
     199 files under the master-files tree, but
     ``<root>/workspace/departments/fish-audio`` is absent -- the converter
     registers custom heads at their master folder and TOP1 then forbids
@@ -1699,7 +1699,7 @@ def _ensure_custom_workspace_tree(box, state, plan=None):
         same_tree = False
     if same_tree or not src_root.is_dir():
         return []
-    # C1R (final3): roster custom_heads alone missed Monique. Her build
+    # C1R (final3): roster custom_heads alone missed a client. Her build
     # state carries no customDepartments row and no fish-audio department
     # row (m5 interview rows: 34 shipped-match slugs only), so
     # core_roster._custom_departments never yields dept-fish-audio even
@@ -2636,7 +2636,7 @@ def _parity_lost_ids(marker_path):
 def _archive_stale_parity_marker(box, consolidated=False):
     """Archive a stale registry-parity marker; print the outcome line.
 
-    N5 (Monique B1): the Dec 11 marker lost only dept-graphics, a
+    N5 (client B1): the Dec 11 marker lost only dept-graphics, a
     receipt-retired id -- intended consolidation, not identity loss -- yet
     nothing ever cleared it, so the updater skipped the Docker restart
     proof forever. Stale when every lost id is receipt-retired, or when the
@@ -4752,7 +4752,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     memory is live-agent territory; only converter-written files are proof.
     Returns (ok, reason); reason names the first missing/mismatched file.
 
-    N3 (Monique B2): a moved shared-core file (AGENTS.md/TOOLS.md/USER.md/
+    N3 (client B2): a moved shared-core file (AGENTS.md/TOOLS.md/USER.md/
     ROSTER.md) also passes when its live digest equals the canonical
     workspace copy (link-shared restamp; old bytes in .bak-unify beside).
     Requires ``box``; legacy callers without it keep the strict proof.
@@ -4806,7 +4806,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
 def _dedupe_added(receipt):
     """One row per head id in ``receipt["added"]`` (first row wins), in place.
 
-    F5 (Monique): a settings-proof failure restored the before-config while
+    F5 (a client): a settings-proof failure restored the before-config while
     the receipt kept its ``added`` rows, so every retry re-registered the
     same heads and recorded them again — ``added=10, then 20, then 30``.
     The counter must be a set of heads, never a run log: dedupe on every
@@ -5302,7 +5302,7 @@ def do_add(box):
             receipt.setdefault("added", []).append({"id": agent_id, "entry": entry,
                                                     "recovered": True})
             recorded_ids.add(agent_id)
-    # C12 (Monique 54/10/1): the receipt alone never decides the work list.
+    # C12 (a client 54/10/1): the receipt alone never decides the work list.
     # A failed proof or a roll restart restores the pre-add config while the
     # receipt keeps its added rows, so receipt-listed heads can be missing
     # from the live registry. plan_add already yields exactly the heads with
@@ -5764,10 +5764,10 @@ def _fold_one(box, receipt, agent_id, head_id):
     # Z11-D1: NO delegation write here. The retarget lands only after the
     # delete and _bindings_prove succeed (below, beside row["done"]=True), so
     # a deferral at any return before that keeps naming this still-live agent.
-    # BOX-HOTFIX H3 (Monique 38 lost): never delete an agent whose jobs are
+    # BOX-HOTFIX H3 (a client 38 lost): never delete an agent whose jobs are
     # not provably moved. _move_jobs proved the move; re-list now and refuse
     # the delete if any job still names this agent (a cascade delete would
-    # take the jobs with it -- exactly the 38 lost on Monique). Z06 B1/B2: the
+    # take the jobs with it -- exactly the 38 lost on a client). Z06 B1/B2: the
     # re-list is the same cross-checked inventory, so a short or disagreeing
     # read can never prove "no job left" and license the delete.
     _jobs_now, _jobs_ok_now, _jobs_why_now = _cron_inventory(box)
@@ -5989,7 +5989,7 @@ def do_convert(box):
         if not ok_moved:
             return _emit(box, "failed", reason=why_moved, plan=plan)
         # N3: proof passed on a consolidated box; clear a stale
-        # completed=false/refused (Monique B2) instead of leaving the
+        # completed=false/refused (client B2) instead of leaving the
         # updater to re-enter convert forever. Bounded: moved files
         # plus at most the shared-core canonical copies, no live-tree hash.
         _pre.setdefault("version", 1)
@@ -6068,7 +6068,7 @@ def do_convert(box):
     # run recomputes them and starts files_moved empty, so only files THIS
     # run moves are accounted.
     # C3R: a completed receipt is finished, never resumable. Reusing its
-    # before-proof made Monique's second --apply fail "memory hash changed"
+    # before-proof made a client's second --apply fail "memory hash changed"
     # whenever this run was not a pure no-op (a fold deferral kept the stale
     # baseline, and drift since the finished run read as tamper). A finished
     # box re-baselines at run start; in-run tamper still fails against it.
