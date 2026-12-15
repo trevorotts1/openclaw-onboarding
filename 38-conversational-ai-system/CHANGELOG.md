@@ -1,3 +1,23 @@
+## [2.0.227] - 2026-12-14 - changelog backfill only
+
+Changelog backfill only: adds the missing 2.0.223 to 2.0.226 entries below. Version stamp only (skill-version.txt and SKILL.md frontmatter), as the G3 version-bump gate requires when a skill folder file changes. No skill 38 code changed.
+
+## [2.0.226] - 2026-12-07 - FLEETFIX ONB-UNIFYORDER: unify department AGENTS.md copies once, after the canonical file is final
+
+Commit 263735d92. The unify step ran before the roll finished editing the canonical AGENTS.md, and the skill 07/38/64 installers and the UPDATE PENDING notice rewrote it on every roll, so 1,972 department copies were rewritten every update and each one appended a PRESERVED block to IDENTITY.md. Skill 38's `scripts/05-update-agents-md.sh` now puts its stanzas in front of the trailing UPDATE PENDING notice. What the files say is unchanged; only when and how often they are written.
+
+## [2.0.225] - 2026-11-09 - fold: GPT Image 2.6 Sunburst as image default, owner cap 20000
+
+Commit 5263f7967. `protocols/workflow-visual-protocol.md` now names the `gpt-image-2-6/sunburst-*` family (was `gpt-image-2-5-sunburst-*`) as the AGENTS.md N43 image default. Version stamp and protocol text only, no script changed.
+
+## [2.0.224] - 2026-11-06 - Tunnels: refuse a second connector that would take a box's live tunnel
+
+Commit b0970ac59. `scripts/13-create-cloudflare-tunnel.sh` now calls the new shared `shared-utils/tunnel-takeover-guard.sh` before it persists the connector token. The guard is a read-only preflight: if a hostname this install serves currently points at a different tunnel, the install is refused with exit 11 and the hostnames that would go dark are named. `FORCE_TUNNEL_TAKEOVER=1` allows deliberate displacement. It never prints a token. Covered by `tests/unit/tunnel-takeover-guard.test.sh`.
+
+## [2.0.223] - 2026-10-29 - fix(no-anthropic-rule): clear the CI reds the rule removal left behind
+
+Version stamp 5ca3edf75 (v2.0.222 -> v2.0.223) records skill 38 code changes shipped by commit 865a16465 (2026-10-29, no-anthropic-rule removal). `scripts/15-configure-hooks-mappings.sh` no longer defines or calls `reject_anthropic()`, the hard `exit 7` refusal of Anthropic-family model ids, and a comment in `scripts/19-configure-dreaming-embeddings.sh` was reworded. The stamp itself touched only `skill-version.txt` and the SKILL.md frontmatter, as the G3 version-bump gate requires.
+
 ## [2.0.222] - 2026-10-28
 
 Carries the PBB-177 T-04 operator-path redaction onto live main: every operator volume root in `evidence/storage-and-resource-receipt.json` becomes the `<PATH>` placeholder (118 sites), plus the two remaining operator-home strings on added lines (the HOME entry in the launchd observed block and the internal-root probe path in the ledger-guard command), matching the unit's second commit. Changelog lines on main already carried the redacted text, so no changelog replay was needed beyond this stamp. Verifies clean against the skill-38 suite.
