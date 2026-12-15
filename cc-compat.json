@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "onboardingVersion": "v28.0.6",
+  "onboardingVersion": "v28.0.7",
   "commandCenter": {
     "minVersion": "v7.4.0",
     "maxVersion": null,
