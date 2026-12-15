@@ -15,7 +15,7 @@
 # _CC_CONVERT_FATAL latch at the WS20 site carries the verdict.
 #
 # RECEIPT-GATE: _oc_already_converted requires completed==True, so a
-# a client-shaped receipt (completed=false, marker retired) read
+# client-shaped receipt (completed=false, marker retired) read
 # already=no AND half=no and the k6 yields (already AND due) never
 # fired. do_catchup_retired needs no completed flag. Fix: yield sites
 # (oc_convert_core_company, oc_dec8_core_company_step) additionally

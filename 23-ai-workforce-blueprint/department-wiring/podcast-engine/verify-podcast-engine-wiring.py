@@ -77,7 +77,7 @@ EXPECTED_AUDIO_SUPPORT = {"podcast-editor", "podcast-producer", "audio-mastering
 # and NO poller scheduler (the act-2 controller daemon was excluded as a design
 # violation), so podcast_controller.py and podcast_scheduler.py are not part of
 # the contract and must never be required here. These three scripts are what turn
-# an accepted intake into a running flow. a client's ticket: without them, intake
+# an accepted intake into a running flow. A client's ticket: without them, intake
 # and publish work but queued flows never execute the 18 steps.
 ACTIVATION_SCRIPTS_DIR = os.path.join(REPO, "58-podcast-production-engine", "scripts")
 ACTIVATION_SCRIPTS = ("register-podcast-hook.sh", "webhook/intake_handler.py", "install-podcast-department.sh")

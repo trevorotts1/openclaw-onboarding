@@ -4924,7 +4924,7 @@ fi
 # copy and need no manifest entry of their own. The historical failure mode is
 # a PARTIAL copy: a box ends up with the skill docs but not the activation
 # layer, and nothing notices until a client episode silently never runs (the
-# a client-ticket failure class). This block is the belt-and-suspenders
+# client-ticket failure class). This block is the belt-and-suspenders
 # guarantee on top of the wholesale copy: each activation file is verified
 # present at its destination and, if missing, copied individually (cp never
 # truncates an existing destination file, so a partial prior copy is repaired,

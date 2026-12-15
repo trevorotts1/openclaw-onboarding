@@ -160,4 +160,4 @@ size), and the representative files for the rest. Every fixture is verified by
 ## Reported per box (unchanged)
 
 `--check` still prints `real_peak_need` and `need_over_200=true`; the number written is always
-exactly 200 (Trevor's order). a client at 84 agents: 2×84+32 = 200, sits exactly on budget.
+exactly 200 (Trevor's order). A client at 84 agents: 2×84+32 = 200, sits exactly on budget.

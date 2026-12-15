@@ -1336,7 +1336,7 @@ a FAKE Skill 74 runner -- no adapter call is made).
 ## v2.9.70 - 2026-10-20 - stage-3 script-lyrics deadlock: three gates that contradicted each other
 
 A 60 s / 90 s run sat in script-lyrics for hours and never reached the song:
-a client's Voyage To Virtue run (about 9 hours, 321 shell calls, 1.84 M
+A client's Voyage To Virtue run (about 9 hours, 321 shell calls, 1.84 M
 output tokens) and a client's runs (54-minute and 136-minute agents on
 the same errors). The agent is told to iterate until every gate passes and
 never edit a validator, and three shipped gates could not all pass at once:
@@ -3361,7 +3361,7 @@ uses the same band. No new gate or framework.
 <!-- #1638 -->
 ### #1638: [v2.6.4] - 2026-10-08 - Part H H7: captions use the approved words + protected names
 
-a client's Stop Stale ad captioned "the house went still" for "Stale": the lyric
+A client's Stop Stale ad captioned "the house went still" for "Stale": the lyric
 sheet itself said "still" (136 Suno requests), Suno sang it, the caption copied
 the sheet. Fixed at the source.
 
@@ -3475,7 +3475,7 @@ The client's website was misspelled in the captions ("wakeuphappysis.com").
 
 ### #1648: [v2.6.4] - 2026-10-08 - Part H H7: captions use the approved words + protected names
 
-a client's Stop Stale ad captioned "the house went still" for "Stale": the lyric
+A client's Stop Stale ad captioned "the house went still" for "Stale": the lyric
 sheet itself said "still" (136 Suno requests), Suno sang it, the caption copied
 the sheet. Fixed at the source.
 
