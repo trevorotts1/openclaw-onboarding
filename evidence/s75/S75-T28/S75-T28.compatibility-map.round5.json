@@ -553,7 +553,7 @@
    },
    {
     "root": "<operator-home>/scratch/client-a-drama-diag/tx/Documents/drama-song-runs",
-    "role": "Diagnostic copy of a real client's run store (home layout -Users-jennjack preserved)",
+    "role": "Diagnostic copy of a real client's run store (home layout -Users-client-home preserved)",
     "runs": [
      "eoe-emeralds-20261013",
      "eoe-emeralds-20261016-60s"
