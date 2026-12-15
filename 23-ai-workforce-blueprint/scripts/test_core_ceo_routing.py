@@ -111,8 +111,9 @@ class CeoRouting(unittest.TestCase):
         env["PATH"] = str(self.stub) + os.pathsep + env.get("PATH", "")
         env["STUB_BOX"] = str(root)
         env["STUB_JOBS"] = str(self.stub / "jobs.json")
-        for key in ("STUB_DELETE_SLEEP", "STUB_MUTATE_MEMORY", "STUB_NO_DELETE"):
+        for key in ("STUB_DELETE_SLEEP", "STUB_MUTATE_MEMORY", "STUB_NO_DELETE", "STUB_FAIL_DELETE", "STUB_FAIL_LOG"):
             env.pop(key, None)
+        env.update(getattr(self, "env_extra", {}))
         args = [sys.executable, "-I", str(CONVERTER), "--root", str(root)]
         args += list(extra) if extra else ["--apply", "--phase", "convert"]
         return subprocess.run(args, capture_output=True, text=True, timeout=600, env=env)
@@ -790,7 +791,7 @@ class CeoRouting(unittest.TestCase):
                           PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
         try:
             conv = _load("t_conv_fail", "core-company-convert.py")
-            conv._prove_settings = lambda *a, **k: (False, "settings section changed: plugins (forced)")
+            conv._prove_settings = lambda *a, **k: (False, "settings section changed: meta (forced)")
             conv.main(["--root", str(root), "--apply", "--phase", "convert"])
         finally:
             os.environ.clear()
@@ -843,9 +844,9 @@ class CeoRouting(unittest.TestCase):
         self.assertEqual(proc.stdout.strip().splitlines()[-1], "no", proc.stdout + proc.stderr)
         self.assertTrue(odd.is_dir())
 
-    def test_final_proof_failure_rollback_brings_folded_folders_back(self):
-        root = self.fresh("rb")
-        pre = sorted(self.cfg(root)["agents"]["entries"])
+    def test_failed_proof_with_blockers_never_rolls_back_and_the_next_run_finishes(self):
+        # Trina-like: the settings proof fails (meta) AND the box is not yet consistent.
+        root = self.fresh("norollback")
         folded = self.seed_folded_agents(root)
         saved = dict(os.environ)
         os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root),
@@ -853,19 +854,69 @@ class CeoRouting(unittest.TestCase):
                           PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
         try:
             conv = _load("t_conv_rb", "core-company-convert.py")
-            conv._prove_settings = lambda *a, **k: (False, "forced")
+            conv._prove_settings = lambda *a, **k: (False, "settings section changed: meta (forced)")
             conv._repair_blockers = lambda box: ["forced-blocker"]
-            rc = conv.main(["--root", str(root), "--apply", "--phase", "convert"])
+            conv.main(["--root", str(root), "--apply", "--phase", "convert"])
         finally:
             os.environ.clear(); os.environ.update(saved)
-        live = sorted(self.cfg(root)["agents"]["entries"])
-        self.assertNotEqual(rc, 0)
-        self.assertEqual(live, pre)
-        for aid in live:  # no registered agent has its folder parked in agents-retired
-            self.assertFalse((Path(root) / "agents-retired" / aid).is_dir(), aid)
+        live = set(self.cfg(root)["agents"]["entries"])
+        self.assertTrue(set(HEAD_IDS) <= live, "a head was undone")
+        self.assertFalse(set(folded) & live, "a worked fold was undone")
+        for aid in folded:
+            self.assertTrue((Path(root) / "agents-retired" / aid).is_dir(), aid)
+        self.assertIn("meta", self.receipt(root).get("settings_proof_failure", ""))
+        self.assertIsNone(self.state(root).get("rosterModel"))
+        self.assert_converted(self.run_conv(root))  # the next run reads the receipt and finishes
+
+    def test_manual_rollback_still_brings_folded_folders_back(self):
+        root = self.fresh("rb")
+        pre = sorted(self.cfg(root)["agents"]["entries"])
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        self.run_conv(root, "--rollback", "--remove-heads")
+        self.assertEqual(sorted(self.cfg(root)["agents"]["entries"]), pre)
         for aid in folded:
             self.assertTrue((Path(root) / "agents" / aid).is_dir(), aid)
         self.assertIsNone(self.state(root).get("rosterModel"))
+
+    def test_one_failed_department_stays_live_the_rest_convert_and_routing_switches_on(self):
+        root = self.fresh("partial")
+        folded = self.seed_folded_agents(root)
+        bad = folded[0]
+        log = self.tmp / "partial-fail.log"
+        log.write_text("")
+        self.env_extra = {"STUB_FAIL_DELETE": bad, "STUB_FAIL_LOG": str(log)}
+        try:
+            proc = self.run_conv(root)
+            self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)  # retire-pending, not failed
+            self.assertNotIn("rolling", proc.stdout)
+            self.assertEqual(log.read_text().split(), [bad] * 3, "retry up to 3 times in the same run")
+            live = set(self.cfg(root)["agents"]["entries"])
+            self.assertIn(bad, live)                                   # old agent stays live
+            self.assertTrue((Path(root) / "agents" / bad).is_dir())    # with its own folder
+            self.assertFalse((Path(root) / "agents-retired" / bad).exists())
+            others = [a for a in folded if a != bad]
+            self.assertFalse(set(others) & live, "another department was undone or skipped")
+            self.assertTrue(set(HEAD_IDS) <= live)
+            self.assertEqual([b["agentId"] for b in self.cfg(root).get("bindings") or []
+                              if b.get("agentId") not in live], [])  # no binding left dangling
+            st = self.state(root)
+            self.assertEqual(st.get("rosterModel"), "core-v1")        # switch on while one waits
+            self.assertEqual(st.get("coreCompanyPhase"), "added")
+            rc = self.receipt(root)
+            self.assertIs(rc.get("completed"), False)                 # so no sweep
+            self.assertIn(bad, rc.get("pending") or {})
+            self.assertEqual(rc["step_failures"][bad]["runs"], 1)
+            for _ in range(2):
+                proc = self.run_conv(root)
+            self.assertIn("FLAG FOR TREVOR", proc.stdout)             # third run in a row
+            # failure goes away: the next run does only what is left
+            self.env_extra = {}
+            self.assert_converted(self.run_conv(root))
+            self.assertNotIn(bad, self.cfg(root)["agents"]["entries"])
+            self.assertEqual(self.receipt(root).get("step_failures"), {})
+        finally:
+            self.env_extra = {}
 
     def test_board_has_one_answer_per_resolver_rank_with_legacy_rows(self):
         root = self.fresh("cc2")

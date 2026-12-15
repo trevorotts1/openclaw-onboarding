@@ -5545,7 +5545,8 @@ def do_add(box):
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
                                            load_config_strict(box.config), allowed, s11)
         if not ok_settings:
-            _restore_owned_sections(box, before_copy)
+            # Never an automatic rollback: the heads that went in stay, the
+            # marker stays off, the next run finishes (Trevor, Dec 15 2026).
             _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
             receipt["completed"] = False
             receipt["refused"] = why
@@ -5559,7 +5560,6 @@ def do_add(box):
     ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents, box=box)
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
-        _restore_config(box, receipt)
         _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
         receipt["completed"] = False
         receipt["refused"] = detail if not ok_validate else (
@@ -5580,22 +5580,6 @@ def do_add(box):
     flush_receipt(box, receipt)
     print("%s added %d head(s)" % (P, len(receipt["added"])))
     return _emit(box, "added", plan=plan)
-
-
-def _restore_config(box, receipt):
-    """Put the exact pre-add config bytes back; never delete a file."""
-    sha = receipt.get("config_sha256_before") or ""
-    backup = box.receipt.with_suffix(".config.before.json")
-    if backup.is_file() and (not sha or _sha(backup) == sha):
-        _restore_owned_sections(box, backup)
-        return
-
-    def strip(cfg):
-        for row in receipt.get("added") or []:
-            _del_entry(cfg, str(row.get("id") or ""))
-        return True
-
-    _config_write(box, strip)
 
 
 # ─── the planner: CORE-04 and only CORE-04 (WS1 item 2) ────────────────────
@@ -6041,6 +6025,49 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
     row["restored"] = True
 
 
+FOLD_TRIES = 3  # Trevor's decision (Dec 15 2026): a failed step retries up to 3 times in one run
+
+
+def _undo_failed_fold(box, receipt, agent_id):
+    """Undo ONLY this one step: a still-live agent gets its bindings, jobs and
+    folder back. A fold that already deleted the agent (done) is never undone."""
+    row = next((r for r in receipt.get("retired") or [] if r.get("id") == agent_id), None)
+    if not row or row.get("done") or not isinstance(_entry(box.cfg(), agent_id), dict):
+        return
+    _restore_fold(box, row, agent_id, row.get("bindings_moved") or [], row.get("jobs_moved") or [])
+    flush_receipt(box, receipt)
+
+
+def _note_step_failures(receipt, failed):
+    """Count runs in a row each step failed; the third raises a loud flag."""
+    prev = receipt.get("step_failures") if isinstance(receipt.get("step_failures"), dict) else {}
+    now = {}
+    for aid, why in sorted(failed.items()):
+        n = int((prev.get(aid) or {}).get("runs") or 0) + 1
+        now[aid] = {"runs": n, "why": str(why)}
+        if n >= 3:
+            print("%s FLAG FOR TREVOR: %s failed %d runs in a row: %s" % (P, aid, n, why))
+    receipt["step_failures"] = now
+
+
+def _routing_unresolved(box):
+    """Walk every department: [slug] that no live agent answers (its new head
+    or its still-live old agent). Empty means routing is whole."""
+    cfg = box.maybe_cfg() or {}
+    out = []
+    live = set(_live_ids(cfg))
+    tbl = _table()
+    for spec in sorted(roster.shipped_agent_ids(tbl)):
+        head = _head_for(spec[5:] if spec.startswith("dept-") else spec, tbl)
+        if spec not in live and head not in live and spec not in FORBIDDEN:
+            out.append(spec)
+    if repair is not None:
+        db = repair.find_cc_db(box.root, box.st())
+        if db:
+            out += ["board:%s" % s for s in repair.board_unresolved(db, cfg)]
+    return out
+
+
 def _add_head(box, receipt, row, depts_root=None):
     # G8: never register a head with no real workspace (placeholder rows and
     # folder-miss rows carry workspace "None" text). Skip with a receipt note;
@@ -6353,6 +6380,7 @@ def do_convert(box):
     failure = None
     deferred_heads = []
     pending_detail = []
+    step_failed = {}
 
     def add_head_now(dept_id, head):
         """Register one head when the budget allows; defer it otherwise (item 10)."""
@@ -6445,15 +6473,23 @@ def do_convert(box):
             if not isinstance(_entry(box.cfg(), head_id), dict):
                 break
             word, why = _fold_one(box, receipt, agent_id, head_id)
+            tries = 1
+            while word == "failed" and tries < FOLD_TRIES:
+                _undo_failed_fold(box, receipt, agent_id)
+                tries += 1
+                word, why = _fold_one(box, receipt, agent_id, head_id)
             if word == "ok":
                 folded += 1
             elif word == "retire-pending":
                 pending = pending or why
                 pending_detail.append((agent_id, why))
             else:
-                failure = failure or why
+                # Decision 5: after the retries, undo only THIS step; every
+                # other department stays converted and the run goes on.
+                _undo_failed_fold(box, receipt, agent_id)
+                pending = pending or why
                 pending_detail.append((agent_id, why))
-                break
+                step_failed[agent_id] = why
 
     # Pass 1, id order: departments that fold agents, each head registered then
     # its specialties folded one at a time, so the count never rises past
@@ -6466,7 +6502,10 @@ def do_convert(box):
         if head and head_id not in ADD_GUARD and not isinstance(_entry(box.cfg(), head_id), dict):
             word = add_head_now(dept_id, head)
             if word not in ("ok", "exists", "no budget", "folder missing"):
-                failure = failure or word
+                pending = pending or word
+                pending_detail.append((head_id, word))
+                step_failed[head_id] = word
+                continue
             if word == "folder missing":
                 pending = pending or "department folder missing: %s" % dept_id
                 continue
@@ -6474,21 +6513,18 @@ def do_convert(box):
                 deferred_heads.append(dept_id)
                 continue
         fold_dept(dept_id)
-        if failure:
-            break
     # Pass 2: the head-only departments, in id order, after the folds freed room.
-    if not failure:
-        for dept_id in sorted(deferred_heads):
-            word = add_head_now(dept_id, heads_by_dept[dept_id])
-            if word not in ("ok", "exists"):
-                if word != "no budget":
-                    failure = failure or word
-                else:
-                    pending = pending or "count would rise past %d: %s" % (limit, dept_id)
-                continue
-            fold_dept(dept_id)
-            if failure:
-                break
+    for dept_id in sorted(deferred_heads):
+        word = add_head_now(dept_id, heads_by_dept[dept_id])
+        if word not in ("ok", "exists"):
+            if word != "no budget":
+                pending = pending or word
+                pending_detail.append((str(heads_by_dept[dept_id].get("id")), word))
+                step_failed[str(heads_by_dept[dept_id].get("id"))] = word
+            else:
+                pending = pending or "count would rise past %d: %s" % (limit, dept_id)
+            continue
+        fold_dept(dept_id)
 
     # Canary problem 4: a head registered by an earlier killed run may hold no
     # shared copies; pass 1 never calls add_head_now for it, so the heads
@@ -6563,41 +6599,13 @@ def do_convert(box):
             {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | set(_repair_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11)
         if not ok_settings:
-            # All-or-nothing: with no fold done the pre-convert roster goes back
-            # whole. Once a fold is done its agent is retired and carried, so
-            # putting the old roster back would strip the heads and leave the
-            # bindings on agents that no longer exist; the forward state stays
-            # (marker off) and the next run finishes it.
-            if not any(r.get("done") and r.get("id") != CEO_ID
-                       for r in receipt.get("retired") or []):
-                _restore_owned_sections(box, box.receipt.with_suffix(".config.before.json"))
-            else:
-                # Folds are done: land everything or roll everything back.
-                _plan_x = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
-                _exp_x = set((_plan_x or {}).get("expected_agents") or [])
-                if (not pending and _exp_x and set(_live_ids(box.cfg())) == _exp_x
-                        and not _repair_blockers(box)):
-                    # Forward roster is consistent: write the marker so Command
-                    # Center resolves every retired specialty now; the proof
-                    # failure stays on the receipt. No retired-folder sweep.
-                    _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
-                    receipt["completed"] = True
-                    receipt["pending"] = {}
-                    receipt["settings_proof_failure"] = why
-                    flush_receipt(box, receipt)
-                    print("%s converted with a settings proof failure recorded: %s" % (P, why))
-                    return _emit(box, "consolidated", plan=_plan_x)
-                receipt["completed"] = False
-                receipt["refused"] = why
-                flush_receipt(box, receipt)
-                print("%s failed, rolling everything back: %s" % (P, why))
-                do_rollback(box, remove_heads=True)
-                return _emit(box, "failed", reason=why, plan=plan)
-            receipt["completed"] = False
-            receipt["refused"] = why
-            flush_receipt(box, receipt)
-            print("%s failed: %s" % (P, why))
-            return _emit(box, "failed", reason=why, plan=plan)
+            # Decision: never write a saved copy back and never roll back. A
+            # section the converter does not own changed; record it, finish,
+            # tell the operator (the receipt carries it).
+            receipt["settings_proof_failure"] = why
+            print("%s settings proof failure recorded, nothing written back: %s" % (P, why))
+        else:
+            receipt.pop("settings_proof_failure", None)
         # F2 (rerun2 item 3b): a refusal from an earlier run must not survive
         # a run whose fresh settings proof passes against the live config.
         # The stale "settings agents.defaults changed" value kept printing
@@ -6660,6 +6668,7 @@ def do_convert(box):
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
         receipt["completed"] = True
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
+        receipt["step_failures"] = {}
         receipt["finished_phase"] = "convert"
         client_note(box, receipt)
         flush_receipt(box, receipt)
@@ -6668,6 +6677,20 @@ def do_convert(box):
         _archive_stale_parity_marker(box, consolidated=True)  # N5
         return _emit(box, "consolidated", plan=plan2)
     receipt["completed"] = False
+    _note_step_failures(receipt, step_failed)
+    partial = (bool(pending) and not failure and ok_memory and ok_verdict and jobs_ok
+               and fold_supported and ok_heads and bool(expected_now) and not _blockers)
+    if partial:
+        # Decision 6: walk every department; if each reaches a live agent
+        # (new head or still-live old agent) the routing switch goes on even
+        # while a department waits. Otherwise the marker stays off.
+        _gap = _routing_unresolved(box)
+        if _gap:
+            print("%s routing walk: no live agent for %s" % (P, ", ".join(_gap)))
+        else:
+            _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "added"}))
+            print("%s routing switch on with work left: %s" % (P, "; ".join(
+                "%s (%s)" % (a, w) for a, w in pending_detail) or pending))
     if failure or not ok_memory or not ok_verdict:
         if not ok_memory:
             receipt["refused"] = why_memory or "memory hash changed during convert"
