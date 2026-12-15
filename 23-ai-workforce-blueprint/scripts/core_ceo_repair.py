@@ -39,6 +39,7 @@ INLINE_LIMIT = 4000          # bigger carried files keep an excerpt + a full cop
 EXCERPT = 1500
 KEPT_IDS = tuple(roster.KEPT_LABELS)
 GENERAL_HEAD = roster.GENERAL_ID
+MAIN_LABEL = "Main Agent"   # ``main`` once it is no longer the CEO
 
 
 def table():
@@ -88,7 +89,21 @@ def desired_names(cfg, state, tbl=None):
         # a kept agent by the older build (it would duplicate the CEO's name).
         if aid in rows and aid != ceo and roster.is_shipped_default_name(live(aid), aid):
             want[aid] = roster._effective_name(label, live(aid), aid)
+    # The old converter named ``main`` the CEO. Once the CEO is another agent,
+    # main must not keep that name (two agents on one name).
+    if "main" in rows and ceo != "main" and _carries_ceo_name(live("main")):
+        want["main"] = roster._effective_name(MAIN_LABEL, live("main"), "main")
     return want
+
+
+def owned_ids(ceo, tbl=None):
+    """Ids this repair may rename: the CEO, the eleven heads, the kept three and
+    ``main`` (the old converter's CEO, which may still hold the CEO name)."""
+    return {ceo, "main"} | set(head_map(tbl)) | set(KEPT_IDS)
+
+
+def _carries_ceo_name(name):
+    return str(name or "").strip().lower().startswith(roster.CEO_DISPLAY_NAME.lower())
 
 
 def _fill_delegation(entry):
@@ -121,8 +136,7 @@ def repair_cfg(cfg, state, tbl=None):
             isinstance(e, dict) and e.get("default") is True for e in rows.values()):
         rows[ceo]["default"] = True
         changed.add(ceo)
-    owned = {ceo} | set(head_map(tbl)) | set(KEPT_IDS)
-    for aid in owned:
+    for aid in {ceo} | set(head_map(tbl)) | set(KEPT_IDS):
         entry = rows.get(aid)
         if isinstance(entry, dict) and _fill_delegation(entry):
             changed.add(aid)
@@ -208,11 +222,14 @@ def problems(cfg, state, tbl=None):
         return ["no CEO agent registered"]
     if not str(rows[ceo].get("name") or "").strip() or str(rows[ceo].get("name")).strip() == ceo:
         out.append("ceo-unnamed:%s" % ceo)
+    elif roster.is_shipped_default_name(rows[ceo].get("name"), ceo) and not _carries_ceo_name(rows[ceo].get("name")):
+        # e.g. the "Master Orchestrator Desk" or "Head Of ..." label on the agent the owner talks to
+        out.append("ceo-label:%s" % ceo)
     for name, ids in duplicate_names(cfg):
         # Only ids this repair owns (the CEO, the eleven heads, the kept three)
         # can be renamed; a client's own agent never is, so a clash with one is
         # reported by duplicate_names() but never blocks the marker.
-        owned = {ceo} | set(head_map(tbl)) | set(KEPT_IDS)
+        owned = owned_ids(ceo, tbl)
         if all(i in owned for i in ids) and any(
                 roster.is_shipped_default_name((rows.get(i) or {}).get("name"), i) for i in ids):
             out.append("duplicate-name:%s:%s" % (name, ",".join(ids)))
@@ -699,13 +716,14 @@ def consolidate_homes(root, depts_root, tbl=None):
 SHARED = ("AGENTS.md", "TOOLS.md", "USER.md")
 
 
-def unify_shared(root, cfg, state, tbl=None):
+def unify_shared(root, cfg, state, tbl=None, dry=False):
     """Make every shipped agent's shared files byte-identical to the CEO workspace's.
 
     Real copies, never symlinks (the workspace-root guard rejects a link that
     leaves the reader's workspace). A differing copy is kept beside as
     ``<name>.bak-unify-<sha8>`` first. A head with no copy gets one. Only the CEO, the eleven heads and the
     kept three are touched; a client's own agent never is. Returns changed paths.
+    ``dry=True`` only lists the copies that differ from the canonical one (drift).
     """
     tbl = tbl or table()
     ceo = roster.resolve_ceo_id(cfg)
@@ -722,7 +740,8 @@ def unify_shared(root, cfg, state, tbl=None):
         folder = head_workspace(cfg, aid)
         if folder is None or folder == ws:
             continue
-        folder.mkdir(parents=True, exist_ok=True)
+        if not dry:
+            folder.mkdir(parents=True, exist_ok=True)
         for name in SHARED:
             mine, canon = folder / name, ws / name
             if mine.is_symlink():
@@ -730,11 +749,25 @@ def unify_shared(root, cfg, state, tbl=None):
             if mine.is_file():
                 if mine.read_bytes() == canon.read_bytes():
                     continue
+                if dry:
+                    changed.append(str(mine))
+                    continue
                 data = mine.read_bytes()
                 mine.with_name("%s.bak-unify-%s" % (name, hashlib.sha256(data).hexdigest()[:8])).write_bytes(data)
+            if dry:
+                changed.append(str(mine))
+                continue
             mine.write_bytes(canon.read_bytes())
             changed.append(str(mine))
     return changed
+
+
+def shared_drift(root, cfg, state=None, tbl=None):
+    """Paths whose AGENTS/TOOLS/USER copy differs from (or is missing against) the
+    CEO's canonical one. Read-only; the converter treats drift as repair-due and
+    the repair re-syncs it (Trevor, 2026-12-15: byte-identical real copies, re-synced
+    on every updater run and drift-checked after the marker lands)."""
+    return unify_shared(root, cfg, state or {}, tbl, dry=True)
 
 
 # ─── SOP placement proof, reindex, persona context ────────────────────────
@@ -804,6 +837,7 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
     tbl = tbl or table()
     report = {"carried": carry_memories(root, cfg, state, receipt, tbl)}
     report["files"] = regenerate_files(root, cfg, state, tbl)
+    report["shared_drift"] = shared_drift(root, cfg, state, tbl)   # reported, then re-synced
     report["shared"] = unify_shared(root, cfg, state, tbl)
     if depts_root:
         report["homes"] = consolidate_homes(root, depts_root, tbl)

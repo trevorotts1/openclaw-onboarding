@@ -232,6 +232,36 @@ class CeoRouting(unittest.TestCase):
         self.assertEqual(self.cfg(root)["agents"]["entries"]["dept-master-orchestrator"]["name"],
                          roster.KEPT_LABELS["dept-master-orchestrator"])
 
+    # ── e: converted by the old converter (main was the CEO), Telegram on dept-master-orchestrator ──
+    def _old_converted_shape(self, mo_name):
+        root = self.fresh("old-%d" % (abs(hash(mo_name)) % 10 ** 6))
+        make_cc_db(root)
+        self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))   # main is CEO, named, marker written
+        cfg = self.cfg(root)
+        cfg["agents"]["entries"]["dept-master-orchestrator"]["name"] = mo_name
+        cfg["bindings"] = [b for b in cfg["bindings"] if b.get("agentId") != "main"]
+        cfg["bindings"].insert(0, {"agentId": "dept-master-orchestrator", "match": {"channel": "telegram"}})
+        write_json(Path(root) / "openclaw.json", cfg)
+        return root
+
+    def test_e_old_converted_box_with_bound_master_orchestrator_ends_with_one_ceo_name(self):
+        for mo_name in (CEO_NAME, "Head Of Leadership & Planning",
+                        roster.KEPT_LABELS["dept-master-orchestrator"]):
+            root = self._old_converted_shape(mo_name)
+            cfg = self.cfg(root)
+            self.assertEqual(roster.resolve_ceo_id(cfg), "dept-master-orchestrator")
+            self.assertTrue(repair.problems(cfg, self.state(root)), mo_name)
+            self.assertEqual(self.run_conv(root, "--repair-due").stdout.strip().splitlines()[-1], "yes", mo_name)
+            self.assert_converted(self.run_conv(root))
+            entries = self.cfg(root)["agents"]["entries"]
+            self.assertEqual(entries["dept-master-orchestrator"]["name"], CEO_NAME, mo_name)
+            self.assertNotEqual(entries["main"]["name"], CEO_NAME, mo_name)
+            self.assertEqual(repair.duplicate_names(self.cfg(root)), [], mo_name)
+            self.assertEqual(repair.problems(self.cfg(root), self.state(root)), [], mo_name)
+            self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+            self.assertEqual(self.run_conv(root, "--repair-due").stdout.strip().splitlines()[-1], "no", mo_name)
+
     # ── (a) clean pre-consolidation box ────────────────────────────────────
     def test_a_clean_box_converts_to_ceo_and_eleven_heads(self):
         root = self.fresh("a")
@@ -584,6 +614,20 @@ class CeoRouting(unittest.TestCase):
         self.assertEqual((head / "TOOLS.md").read_bytes(), (ceo_ws / "TOOLS.md").read_bytes())
         self.assertTrue(list(head.glob("USER.md.bak-unify-*")))
         self.assertEqual(len(changed), 2)
+
+    def test_shared_drift_after_the_marker_is_due_then_resynced_and_reported(self):
+        root = self.fresh("shared-drift")
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        self.assertEqual(self.run_conv(root, "--repair-due").stdout.strip().splitlines()[-1], "no")
+        head = Path(self.cfg(root)["agents"]["entries"]["dept-sales-partnerships"]["workspace"])
+        (head / "USER.md").write_text("drifted after the marker\n", encoding="utf-8")
+        self.assertEqual(len(repair.shared_drift(root, self.cfg(root))), 1)
+        self.assertEqual(self.run_conv(root, "--repair-due").stdout.strip().splitlines()[-1], "yes")
+        self.assert_converted(self.run_conv(root))
+        self.assertEqual((head / "USER.md").read_bytes(), (Path(root) / "agents" / "main" / "USER.md").read_bytes())
+        self.assertEqual(self.receipt(root)["repair"]["shared_drift"], [str(head / "USER.md")])
+        self.assertEqual(self.run_conv(root, "--repair-due").stdout.strip().splitlines()[-1], "no")
 
     def test_ceo_soul_block_claims_no_tool_the_ceo_lacks(self):
         root = self.fresh("soul")

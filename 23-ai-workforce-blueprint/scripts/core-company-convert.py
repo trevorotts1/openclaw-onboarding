@@ -6123,7 +6123,7 @@ def _repair_step(box, state, receipt):
     receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],
-                         "shared_unified": report.get("shared"), "homes_merged": report.get("homes"),
+                         "shared_unified": report.get("shared"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
                          "cc": report.get("cc"), "error": report.get("error"),
                          "reindex": report.get("reindex"), "sop_gap": report.get("sop_gap"),
                          "persona_context": report.get("persona_context")}
@@ -6142,6 +6142,10 @@ def _repair_blockers(box):
         if item.startswith("completion-path"):
             continue  # a client's own restriction; recorded, never blocks
         out.append(item)
+    try:
+        out += ["shared-drift:%s" % d for d in repair.shared_drift(box.root, cfg, box.st())]
+    except Exception:  # noqa: BLE001 - a read error never blocks; the repair run reports it
+        pass
     return out
 
 
