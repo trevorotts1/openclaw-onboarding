@@ -9,7 +9,7 @@
 #                      listed), never a failure -- in any department, shipped
 #                      or custom, marked or unmarked (canary round 3 F4,
 #                      Trevor decision 2026-12-11; supersedes the C6/R5
-#                      mark preconditions, which still FAILed Monique's 11
+#                      mark preconditions, which still FAILed a client's 11
 #                      unmarked how-to stubs). Thin, empty, missing and
 #                      unreadable playbooks are not placeholder text and
 #                      still FAIL under placeholder-files.
@@ -85,7 +85,7 @@ ROLES_FROM = re.compile(r"^roles--from-.+", re.IGNORECASE)
 CORE = {"AGENTS.md", "TOOLS.md", "USER.md", "IDENTITY.md", "SOUL.md", "MEMORY.md", "HEARTBEAT.md", "DREAMS.md", "ROSTER.md"}
 DIRECTOR = re.compile(r"director|head-of|chief-.+-officer|ai-ceo", re.IGNORECASE)
 SHOW = 15
-CUSTOM_WARN_SHOW = 50   # marked-stub warnings: name every file (Monique's 6), never truncate quietly
+CUSTOM_WARN_SHOW = 50   # marked-stub warnings: name every file (a client's 6), never truncate quietly
 
 ap = argparse.ArgumentParser(prog="library-gate-check.sh")
 ap.add_argument("--departments-dir")
@@ -132,13 +132,13 @@ ws = _where["workspace"]
 company_root = _where["company_root"]
 dd = _where["departments_dir"]
 
-# ---- the departments, in EVERY layout (FR5, Monique Tucker roll 2026-12-06) ----
+# ---- the departments, in EVERY layout (FR5, a client roll 2026-12-06) ----
 # After the ten-department consolidation a box holds departments/<department>/<specialty>/
 # and every old departments/<specialty> is a symbolic link to the new folder (see
 # 23-ai-workforce-blueprint/scripts/department_layout.py). Walking the top level naively
 # counted every specialty TWICE (once through its link, once inside the container) and
 # scored each specialty inside a container as a ROLE of the container ("missing
-# how-to.md"). On Monique's box that was 121 of the 245 reported files. Now:
+# how-to.md"). On a client's box that was 121 of the 245 reported files. Now:
 #   * one folder is examined once: the key is its resolved real path;
 #   * a container's specialty children are departments of their own, never its roles;
 #   * the container's own role folders (00-director-of-<department>/...) stay its roles.
@@ -212,8 +212,8 @@ def _is_side_dir(r):
 
 
 def _is_runtime_media_dir(r):
-    """media/ holding an inbound/ folder is the runtime's staging area for received files (Monique
-    Tucker's leadership-planning/master-orchestrator/media), not a role. An old installer bug gave it
+    """media/ holding an inbound/ folder is the runtime's staging area for received files (a client
+    a client's leadership-planning/master-orchestrator/media), not a role. An old installer bug gave it
     a role scaffold; create_role_workspaces.py never augments it now. Same test as
     repair-placeholder-sops.py is_runtime_media_dir."""
     return r.name.lower() == "media" and (r / "inbound").is_dir()
@@ -394,7 +394,7 @@ for _p, _why in sorted(files.items()):
         continue
     # Canary round 3 F4 (Trevor decision): ANY placeholder-text stub warns,
     # never fails -- no mark, record or naming-map precondition (C6/R5
-    # superseded; R5 still FAILed Monique's 11 unmarked stubs, updater rc=2).
+    # superseded; R5 still FAILed a client's 11 unmarked stubs, updater rc=2).
     # Thin/empty/missing/unreadable are not placeholder text: still FAIL.
     if _why == "placeholder text":
         stub_warnings.append((_p, _why))

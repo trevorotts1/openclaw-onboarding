@@ -48,7 +48,7 @@ def check(name, cond, detail=""):
 
 
 # The real O3 prompts that carried face wording under pain lines
-# (qualification/wuhs-leanne-soft-life/redo-v3-20261008/pics/reuse/req).
+# (qualification/client-soft-life/redo-v3-20261008/pics/reuse/req).
 O3_K08 = ("She strides confidently toward the camera through the corridor, "
           "the plum cape flowing behind her, nods politely to a passing "
           "colleague with a professional smile. Camera tracks backward. "

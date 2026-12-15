@@ -69,7 +69,7 @@ def test_engine_location_alias_wins_over_generic(clean_env):
 
 def test_engine_pit_alias_wins_over_generic_in_later_store(clean_env, monkeypatch):
     """F2 incident shape: a generic GOHIGHLEVEL_API_KEY in the LIVE env (seeded
-    from openclaw.json — Leanne's box) must NOT outrank PODCAST_ENGINE_GHL_PIT
+    from openclaw.json — Hana's box) must NOT outrank PODCAST_ENGINE_GHL_PIT
     sitting in a LATER env store. The field-layer resolver is alias-major, so the
     engine alias found in a later store wins."""
     clean_env.setenv("GOHIGHLEVEL_API_KEY", "pit-livegeneric1")

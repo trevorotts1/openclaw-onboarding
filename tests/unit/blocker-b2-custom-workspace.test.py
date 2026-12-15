@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """B2: custom department always present in the workspace tree.
 
-Final2 shape (Monique VPS, FINAL-PROOF-PROBLEMS-20261212): 199 files under
+Final2 shape (Jane VPS, FINAL-PROOF-PROBLEMS-20261212): 199 files under
 ``/data/openclaw-master-files/.../departments/fish-audio``, folder absent in
 ``/data/.openclaw/workspace/departments``, agent ``dept-fish-audio`` exists.
 Root cause: the converter registers a custom head at its master-files

@@ -4,8 +4,8 @@
 # CI guard (D23): scripts/repair-model-sovereignty.sh must NEVER truncate a
 # box's fallback chain. It used to cap agents.defaults.model.fallbacks (and the
 # subagents + agents.list[*] chains) to 3 entries on every roll, silently
-# deleting operator-ordered outage backups: on Dr. Stephanie Brown's box
-# (openclaw-a3go) the 4th fallback openrouter/z-ai/glm-5.3-flash was dropped at
+# deleting operator-ordered outage backups: on Carol Sample's box
+# (openclaw-box1) the 4th fallback openrouter/z-ai/glm-5.3-flash was dropped at
 # 13:17Z by the roll that ran this script.
 #
 #   N1  4 default fallbacks (last one OpenRouter), defaults + subagents: the

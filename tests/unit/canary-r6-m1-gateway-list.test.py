@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""CANARY R6 M1: gateway list unreadable after 300s wait (Monique Docker).
+"""CANARY R6 M1: gateway list unreadable after 300s wait (Jane Docker).
 
-Roll-5 (openclaw-jdbv, oc-monique-tucker): core-company-convert.py ended
+Roll-5 (openclaw-box1, oc-jane-doe): core-company-convert.py ended
 STATUS=failed rc=4, live=54 expected=26, reason "gateway list unreadable
 after 300s wait". Eight minutes later `openclaw agents list` answered in
 8s — the gateway was healthy; the read path was broken.

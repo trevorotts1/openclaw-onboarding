@@ -385,7 +385,7 @@ fi
 #      the package tree under a gateway that launchd KeepAlive keeps
 #      respawning, the respawn imports a half-written tree ("Cannot find module
 #      .../openclaw/dist/index.js"), dies, respawns, and the box never settles
-#      (Sonatta: rolled back, then dark). The Sunday content update delivers
+#      (a client: rolled back, then dark). The Sunday content update delivers
 #      the atomic tool (update-skills.sh); the next Saturday then upgrades
 #      through it. A box left one build stale is recoverable.
 #   3. anything else -- legacy key present, unreadable config, no python3,

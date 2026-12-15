@@ -2,7 +2,7 @@
 
 ## v13.1.107 - 2026-12-13 - fix(32): B18 — invite stage no longer delivers on a repair re-run; log states what happened
 
-- Cause (Angela Tennison Mac, 12:19 PM Eastern): run-full-install invite stage ran sender unconditionally, delivered interview link to owner Telegram (accepted receipt, messageId recorded), then startability log claimed invitation minted and ticket discarded (nothing sent).
+- Cause (a client Mac, 12:19 PM Eastern): run-full-install invite stage ran sender unconditionally, delivered interview link to owner Telegram (accepted receipt, messageId recorded), then startability log claimed invitation minted and ticket discarded (nothing sent).
 - Fix: interview-launch invite defaults send=False (mint-only proof, ticket discarded, no ledger line, no delivery); delivery requires explicit --send-interview-link flag plumbed interview-launch.py --send-interview-link <- cc_launch_stage <- run-full-install.sh --send-interview-link. Already-accepted receipts honoured without re-sending; expired still renewal-required. Installer end line now names the mode actually taken and matches send log/receipt.
 - Test: tests/unit/interview-launch.test.py test_no_send_invite_mints_without_delivering (stub sender proves mint-only only, no receipt, minted/not-attempted) + existing delivery path kept under send=True.
 

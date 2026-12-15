@@ -3,7 +3,7 @@
 
 Row P2 (FLEET-READY-REPO-FIXES-20261211.md): the ten new heads have no
 ``governing-personas.md`` on either box (Mac snapshot: 0 of 11 head folders;
-Monique: 0 of 10). The generator ``generate-governing-personas.sh`` runs only
+Jane: 0 of 10). The generator ``generate-governing-personas.sh`` runs only
 in the Skill 23 build; the converter never calls it. Prescription: convert
 after head files (``_head_own_files`` / ``write_head_files`` call site) or
 backfill for already-registered heads, per head folder.

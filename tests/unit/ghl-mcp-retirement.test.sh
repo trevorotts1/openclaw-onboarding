@@ -407,7 +407,7 @@ OUT="$(run_verify "$BOX")"; RC=$?
   || fail "(M3) a re-installed probe schedule was not caught (rc=$RC)"
 rm -f "$BOX/cron/table"
 
-# ── N. FR5 (Monique Tucker roll 2026-12-06): an UNFINISHED retirement on a box
+# ── N. FR5 (Jane Doe roll 2026-12-06): an UNFINISHED retirement on a box
 #      whose surfaces are all off NOW. Her 2026-11-05 run stopped at verify-off
 #      (cron unreadable then) and left a MIGRATION_FAILED receipt, an archive and
 #      the install tree. Later every surface read off, so --status said
@@ -433,7 +433,7 @@ RCPT
 BOX5="$WORK/box5"; make_unfinished "$BOX5"
 OUT="$(run_verify "$BOX5")"; RC=$?
 [ "$RC" = "3" ] && printf '%s' "$OUT" | grep -qF 'final_state=MIGRATION_FAILED' \
-  && pass "(N) control: the unfinished box fails the verifier exactly as Monique's did (rc=3)" \
+  && pass "(N) control: the unfinished box fails the verifier exactly as Jane's did (rc=3)" \
   || fail "(N) control: expected rc=3 with the stale MIGRATION_FAILED receipt, got rc=$RC"
 OUT="$(run_as "$BOX5" "" --status)"; S="$(status_of "$OUT")"
 case "$S" in

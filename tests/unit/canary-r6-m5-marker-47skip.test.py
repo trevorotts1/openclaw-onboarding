@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M5 (rerun4 item 3, Monique roll-5): stale needs_host_restart marker +
+"""M5 (rerun4 item 3, Jane roll-5): stale needs_host_restart marker +
 47-movie-producer Docker apt-offline.
 
 Defect (a): /data/.openclaw/fleet-refresh/needs_host_restart (stamped

@@ -246,7 +246,7 @@ else
 fi
 
 # -- act-6: activation-layer health gate --------------------------------------
-# The fleet-safety net for the Leanne incident: intake and publish worked but
+# The fleet-safety net for the client incident: intake and publish worked but
 # queued flows never ran because the activation layer
 # (register-podcast-hook.sh, webhook/intake_handler.py,
 # install-podcast-department.sh) was absent from the build and from the box,

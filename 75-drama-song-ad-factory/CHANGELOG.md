@@ -708,7 +708,7 @@ The persistent timer (`timer-artifacts/run-timer.sh`) demanded `machine.url` and
 `machine.key` in section 4 and only evaluated the optional Studio capability in
 section 6b. A chat-only or disabled installation therefore refused every tick
 with "this computer is not paired" instead of staying quiet: on Mac box
-`rescue-maria-anderson` the launchd job produced 5,326 identical lines /
+`a client box` the launchd job produced 5,326 identical lines /
 569,882 bytes before the repair, one every 120 seconds.
 
 The canonical `capability.json` record (`disabled | needs-enrollment | ready |
@@ -1262,8 +1262,8 @@ not a tolerance to tighten. Tracked, not shipped.
 v2.9.70 opened the script gate. Both clients then hit the music stage and
 stopped there: on a clean install NOT ONE paid music job could be dispatched and
 the bare `song_choices.py generate` CLI refused every run. Five defects, each
-proven on real client data (Laya Kelley's Voyage To Virtue run, 2026-10-19;
-Jennifer Allen's runs of 2026-10-16/17, FAILURE-ANALYSIS-20261017 section 4.5).
+proven on real client data (a client's Voyage To Virtue run, 2026-10-19;
+a client's runs of 2026-10-16/17, FAILURE-ANALYSIS-20261017 section 4.5).
 Laya's box agent hand-patched five files between 09:56 and 10:25 EDT and her
 takes and word timings came back; this release carries the same repairs, with the
 tests the patch never had.
@@ -1322,9 +1322,9 @@ tests the patch never had.
    and `build_pace_plan`. The `generate` CLI wires them itself; the programmatic
    refusal for None stays exactly as it was.
 
-Evidence (Laya Kelley, Voyage To Virtue): req.json -> CARD_UNANSWERED before the
+Evidence (a client, Voyage To Virtue): req.json -> CARD_UNANSWERED before the
 receipt is attached, None after; her 88 s sheet is satisfiable. Evidence
-(Jennifer Allen, 2026-10-16/17): five throwaway `driver_dispatch*.py` files were
+(a client, 2026-10-16/17): five throwaway `driver_dispatch*.py` files were
 written to work around exactly these five walls; none is needed now.
 
 `scripts/core/test_music_clean_install_v2971.py` proves all five here (the real
@@ -1336,8 +1336,8 @@ a FAKE Skill 74 runner -- no adapter call is made).
 ## v2.9.70 - 2026-10-20 - stage-3 script-lyrics deadlock: three gates that contradicted each other
 
 A 60 s / 90 s run sat in script-lyrics for hours and never reached the song:
-Laya Kelley's Voyage To Virtue run (about 9 hours, 321 shell calls, 1.84 M
-output tokens) and Jennifer Allen's runs (54-minute and 136-minute agents on
+a client's Voyage To Virtue run (about 9 hours, 321 shell calls, 1.84 M
+output tokens) and a client's runs (54-minute and 136-minute agents on
 the same errors). The agent is told to iterate until every gate passes and
 never edit a validator, and three shipped gates could not all pass at once:
 
@@ -3135,7 +3135,7 @@ No version bump. Replaces onboarding #1697, #1698, #1699 (999-setup #72, #73, #8
 
 Owner order (Trevor, 2026-10-08). No version bump. Two close-ups (30-Day Reset: face 28%, smile 0.62; Perfect Daughter: face 34%, teeth, roll -7.8) were never measured before paid Kling lip-sync.
 - `lip_gate/picture_gate.py` + `picture_measure.py`: real mediapipe measurement, sha256 receipt (`<dir>/.lipgate/<sha256>.json`), one free crop, at most 2 paid regenerations through `kie_dispatch` (ledger cap, `load_governor.kie_request`), upload bound to the measured bytes. Same files, constants block and test as the 999-setup copy.
-- LPG003 loosened the rules (Trevor: "loosen the checks so it's not as strict"): PASS / ACCEPT_WITH_FLAG / FAIL. FAIL only for face count not 1, face under 20%, |roll| over 20, |yaw| over 0.25, jawOpen over 0.30, sharpness under 60. Smile, teeth, small face, mild tilt are flags, never a paid regeneration. Calibrated so every Trevor-approved Kiesett version 2 and client picture passes or flags.
+- LPG003 loosened the rules (Trevor: "loosen the checks so it's not as strict"): PASS / ACCEPT_WITH_FLAG / FAIL. FAIL only for face count not 1, face under 20%, |roll| over 20, |yaw| over 0.25, jawOpen over 0.30, sharpness under 60. Smile, teeth, small face, mild tilt are flags, never a paid regeneration. Calibrated so every Trevor-approved a client version 2 and client picture passes or flags.
 - LPG003 F14: `kling/ai-avatar-standard` (the locked lip-sync model) no longer hits `MODEL_NOT_ON_MENU`; it passes the F14 video lock and goes to the picture gate.
 - `kie_dispatch.dispatch` hard-blocks lip-sync models without a PASS or ACCEPT_WITH_FLAG receipt (`LIPSYNC_PICTURE_NOT_GATED`).
 - `lip_gate/install_face_model.py` + PREREQS entries + INSTALL step 2b: mediapipe and Google's `face_landmarker.task` (pinned sha256) ship with the skill; a missing/corrupt model refuses and names the install command.
@@ -3284,7 +3284,7 @@ uses the same band. No new gate or framework.
   now carries `produced_by` (module `final_assembler.assembler`) and
   `master_sha256`; `check_master_provenance(run_dir, master)` FAILS a run whose
   master has no matching skill receipt, or whose run folder holds a script that
-  calls ffmpeg or writes captions itself (the Kiesett `edit/final.py` case).
+  calls ffmpeg or writes captions itself (the client `edit/final.py` case).
   `master_provenance_qc_record` emits the `final_edit` record for `qc_gate`.
 - Test: `scripts/core/final_assembler/test_master_provenance_h12.py`.
 
@@ -3293,7 +3293,7 @@ uses the same band. No new gate or framework.
 
 - New `scripts/core/lip_sync/stem_offset/`: `measure_offset` (envelope
   cross-correlation, offset > 0 = the vocal stem runs LATE vs the full mix;
-  Kiesett measured +0.066 s) and `cut_plan` (cut the stem at mix word start +
+  a client measured +0.066 s) and `cut_plan` (cut the stem at mix word start +
   offset minus lead-in; place the clip at the line's real Suno start minus
   the lead-in, never re-timed).
 - `final_assembler.validate_lipsync_placement` (gate `LIPSYNC_RETIMED`): a
@@ -3355,13 +3355,13 @@ uses the same band. No new gate or framework.
 - Assembler: `face_speaks_gate` runs when timeline `lines` carry `speaker`;
   segments then declare `faces_on_screen` (and `speaking_faces`), a missing
   declaration fails closed `FACE_DATA_MISSING`.
-- Test: `shot_planner/test_face_speaks_h4.py` (Kiesett S01/S02/S08 flagged,
+- Test: `shot_planner/test_face_speaks_h4.py` (client S01/S02/S08 flagged,
   planner reaches the target, band measured, assembler gate).
 
 <!-- #1638 -->
 ### #1638: [v2.6.4] - 2026-10-08 - Part H H7: captions use the approved words + protected names
 
-Kiesett's Stop Stale ad captioned "the house went still" for "Stale": the lyric
+a client's Stop Stale ad captioned "the house went still" for "Stale": the lyric
 sheet itself said "still" (136 Suno requests), Suno sang it, the caption copied
 the sheet. Fixed at the source.
 
@@ -3475,7 +3475,7 @@ The client's website was misspelled in the captions ("wakeuphappysis.com").
 
 ### #1648: [v2.6.4] - 2026-10-08 - Part H H7: captions use the approved words + protected names
 
-Kiesett's Stop Stale ad captioned "the house went still" for "Stale": the lyric
+a client's Stop Stale ad captioned "the house went still" for "Stale": the lyric
 sheet itself said "still" (136 Suno requests), Suno sang it, the caption copied
 the sheet. Fixed at the source.
 

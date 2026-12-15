@@ -356,7 +356,7 @@ Joke bot. Joke agent,qQfkNGweT5dSNbBz,False,CRED-001,Medium,Hardcoded email dete
 Joke bot. Joke agent,qQfkNGweT5dSNbBz,False,ERR-001,Medium,"No error handling in workflow ""Joke bot. Joke agent""",—,Review,NEW-UNIT-RECOMMENDED,NEW-U121 (instance-wide error-handling coverage)
 Joke bot. Joke agent,qQfkNGweT5dSNbBz,False,RETENTION-001,Low,"Excessive data retention in workflow ""Joke bot. Joke agent""",—,User action,NEW-UNIT-RECOMMENDED,NEW-U122 (instance-wide execution-data-retention configuration)
 lead magnet generator,BPLmsKak4tzssX7Y,False,ERR-001,Medium,"No error handling in workflow ""lead magnet generator""",—,Review,NEW-UNIT-RECOMMENDED,NEW-U121 (instance-wide error-handling coverage)
-leanne pine cone,Ly9324XxbrkTwQ5D,False,ERR-001,Medium,"No error handling in workflow ""leanne pine cone""",—,Review,NEW-UNIT-RECOMMENDED,NEW-U121 (instance-wide error-handling coverage)
+client pine cone,Ly9324XxbrkTwQ5D,False,ERR-001,Medium,"No error handling in workflow ""client pine cone""",—,Review,NEW-UNIT-RECOMMENDED,NEW-U121 (instance-wide error-handling coverage)
 main image workflow,hMOLVmSnCperst59,False,WEBHOOK-001,Medium,"Unauthenticated webhook: ""Get Request""",Get Request,Auto-fix,NEW-UNIT-RECOMMENDED,NEW-U120 (instance-wide unauthenticated-webhook remediation)
 main image workflow,hMOLVmSnCperst59,False,ERR-001,Medium,"No error handling in workflow ""main image workflow""",—,Review,NEW-UNIT-RECOMMENDED,NEW-U121 (instance-wide error-handling coverage)
 mark1,72X9nBwGkPO8TDdM,False,ERR-001,Medium,"No error handling in workflow ""mark1""",—,Review,NEW-UNIT-RECOMMENDED,NEW-U121 (instance-wide error-handling coverage)

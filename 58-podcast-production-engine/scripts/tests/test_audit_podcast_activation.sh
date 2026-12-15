@@ -86,7 +86,7 @@ cat > "$ROOT_HEALTHY/openclaw.json" <<EOF
 {"hooks": {"enabled": true, "token": "${SECRET_CANARY}", "mappings": []}}
 EOF
 
-# Broken box: repo present, but the on-box layer is dead (the Leanne case).
+# Broken box: repo present, but the on-box layer is dead (the Hana case).
 ROOT_BROKEN="$WORK/oc-broken"
 make_guard_dir "$ROOT_BROKEN"
 cat > "$ROOT_BROKEN/skills/58-podcast-production-engine/scripts/guard-activation-health.py" <<'EOF'

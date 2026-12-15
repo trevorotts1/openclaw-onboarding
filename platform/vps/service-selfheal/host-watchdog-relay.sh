@@ -14,7 +14,7 @@
 #   (v1.7.0) stops the gateway on purpose while `openclaw doctor --fix` rebinds
 #   moved department workspaces. The host gateway watchdog sees the stopped
 #   gateway and `docker restart`s the container, killing doctor (2026-12-06,
-#   Monique Tucker's box). So the rebind asks the host first:
+#   a client's box). So the rebind asks the host first:
 #
 #     request  <root>/fleet-refresh/host-watchdog/request   (in the container's
 #              HOME as the container sees it, i.e. the path <root> names)

@@ -186,7 +186,7 @@ dashboard-design.md Section 5.2 and enforced by podcast_state.py.
   present and the floor count unchanged at 28; `verify-podcast-engine-wiring.py`
   returns rc 0; `check-skill-department-map.py` returns only the expected skill 58
   coverage line until the skill directory co-lands.
-- Activation-layer proof (Leanne's ticket): the enforcement pointer also asserts the
+- Activation-layer proof (a client's ticket): the enforcement pointer also asserts the
   ACTIVATION layer, the production processor that runs queued flows through the
   18-step pipeline. All three scripts must exist under the scripts directory of the
   58-podcast-production-engine skill: `register-podcast-hook.sh`,

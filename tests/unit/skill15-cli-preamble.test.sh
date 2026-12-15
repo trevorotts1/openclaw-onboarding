@@ -3,7 +3,7 @@
 # REAL `openclaw config validate --json` verdict and find the installed OpenClaw
 # resolver, on a Mac whose first node on PATH is below the OpenClaw floor.
 #
-# THE LIVE BUG (Nicole Hill's Mac, Big Fleet Roll 20261029, OpenClaw 2026.10.8):
+# THE LIVE BUG (Dana Sample's Mac, Big Fleet Roll 20261029, OpenClaw 2026.10.8):
 #   1. With a below-floor node first on PATH every `openclaw` call prints
 #        openclaw: Retrying with "<cli-node>/node" (cached OpenClaw runtime;
 #        current Node failed runtime admission).

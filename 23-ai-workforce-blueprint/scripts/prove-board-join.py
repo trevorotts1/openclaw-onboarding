@@ -359,7 +359,7 @@ def _container_director_names():
     the compatibility link at the top of the departments dir points at the same
     folder. It is a ROLE of the container, never a department the client chose:
     counting it produced 10 phantom PROVISIONED_NOT_CHOSEN / PROVISIONED_NOT_DISPLAYED
-    entries (ZHE-DRIFT: Donna Izzard, 30 chosen vs 77 provisioned = 30 + 37 stray
+    entries (ZHE-DRIFT: a client, 30 chosen vs 77 provisioned = 30 + 37 stray
     + 10 director folders). Only the ten containers that exist on disk are used
     (``physical_container_ids``: not ``general``, which has no folder); a client's own
     folder is still counted."""

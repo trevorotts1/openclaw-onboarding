@@ -578,7 +578,7 @@ class G7DoneWhen(unittest.TestCase):
             self.assertTrue(res["pass"], (pct, res["detail"]))
             self.assertEqual(res["evidence"]["first_sung_band"], want)
         r = full_answered_receipt()
-        r["FIRST_SUNG"]["first_sung_pct"] = 3.3     # Kiesett v3: late
+        r["FIRST_SUNG"]["first_sung_pct"] = 3.3     # Sample v3: late
         res = dc.evaluate(r)
         self.assertEqual(res["repair_scope"], ["FIRST_SUNG"])
         r["FIRST_SUNG"].pop("detector")

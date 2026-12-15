@@ -2,7 +2,7 @@
 # tests/unit/canary-rerun-r5-library-gate.test.sh
 #
 # CANARY RERUN R5 (VPS problem 5, Trevor decision 1): C6's library-gate fix
-# does not cover Monique's 6 stubs -- the updater still exits 2. C6 downgraded
+# does not cover Jane's 6 stubs -- the updater still exits 2. C6 downgraded
 # only a stub that is (a) in a CUSTOM department AND (b) marked (ROUTED notice
 # or open SOP-NEEDED record). The real layout from section 5:
 #   departments/aim-apparel, content, finance,
@@ -18,7 +18,7 @@
 # Trevor decision 2026-12-11): ANY placeholder stub is a WARNING (named in
 # the log/receipt, updater continues rc=0 on this item alone) in any
 # department, shipped or custom, marked or unmarked -- the gaps-mark /
-# ROUTED precondition below is removed, because R5 still FAILed Monique's
+# ROUTED precondition below is removed, because R5 still FAILed Jane's
 # 11 unmarked stubs on the 2026-12-11 rerun. Cases (b), (d2) and (e) now
 # assert the round-3 decision. Non-placeholder failures still FAIL.
 # Never writes client SOP content. Never touches a real box: every run
@@ -86,7 +86,7 @@ mkdir -p "$B/departments/operations-delivery/operations/00-director-of-operation
 body > "$B/departments/operations-delivery/operations/00-director-of-operations/how-to.md"
 stub "$B/departments/operations-delivery/operations/01-specialist/how-to.md"
 # master-orchestrator/media ROUTED stub (the sixth). media/inbound marks the
-# runtime staging folder (the real Monique layout); without it the gate scores
+# runtime staging folder (the real Jane layout); without it the gate scores
 # media/ as a role of its own.
 mkdir -p "$B/departments/master-orchestrator/00-director-of-master-orchestrator" "$B/departments/master-orchestrator/media/inbound"
 body > "$B/departments/master-orchestrator/00-director-of-master-orchestrator/how-to.md"
