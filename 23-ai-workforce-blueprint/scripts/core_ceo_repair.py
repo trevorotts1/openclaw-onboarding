@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+"""Consolidation repair: the CEO role, one name per agent, delegation, memory,
+per-head files and the Command Center board, all idempotent.
+
+The converter (``core-company-convert.py``) calls these on every convert and on
+``--apply --phase repair``. Every function is safe to run twice and on a box
+that is already half converted. None of them registers a retired agent again,
+deletes a folder, or writes outside the markers it owns.
+
+The CEO is a ROLE above the eleven departments: the agent the owner's channel
+reaches (``core_roster.resolve_ceo_id``), not the literal id ``main``.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import sqlite3
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def _load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, str(HERE / filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+roster = _load("cer_roster", "core_roster.py")
+files = _load("cer_files", "core_agent_files.py")
+
+CARRY_BEGIN = "<!-- CORE-05:BEGIN CARRIED:%s -->"
+CARRY_END = "<!-- CORE-05:END CARRIED:%s -->"
+INLINE_LIMIT = 4000          # bigger carried files keep an excerpt + a full copy
+EXCERPT = 1500
+KEPT_IDS = tuple(roster.KEPT_LABELS)
+GENERAL_HEAD = roster.GENERAL_ID
+
+
+def table():
+    return roster.department_table()
+
+
+def _rows(cfg):
+    return dict(roster.read_live_roster(cfg))
+
+
+def _names(state):
+    return roster._agent_names(state if isinstance(state, dict) else {})
+
+
+def head_map(tbl=None):
+    """{agent id: department row} for the shipped eleven heads."""
+    tbl = tbl or table()
+    return {str(d.get("agent") or "dept-%s" % k): d
+            for k, d in (tbl.get("departments") or {}).items()}
+
+
+# ─── names and delegation (criteria 1, 5, 6) ───────────────────────────────
+def desired_names(cfg, state, tbl=None):
+    """{id: name} the live shipped-default names should read as. Client names win."""
+    tbl = tbl or table()
+    rows = _rows(cfg)
+    ceo = roster.resolve_ceo_id(cfg)
+    names = _names(state)
+    want = {}
+
+    def live(aid):
+        entry = rows.get(aid)
+        return str(entry.get("name") or "") if isinstance(entry, dict) else ""
+
+    if ceo in rows:
+        want[ceo] = roster._effective_name(roster.ceo_display_name(names.get("ceo")), live(ceo), ceo)
+    for key, dept in (tbl.get("departments") or {}).items():
+        aid = str(dept.get("agent") or "dept-%s" % key)
+        if aid in rows and aid != ceo:
+            computed = roster.head_display_name(dept.get("label") or key, names.get(key))
+            want[aid] = roster._effective_name(computed, live(aid), aid)
+    for aid, label in roster.KEPT_LABELS.items():
+        # A kept specialist is renamed only off a shipped placeholder: the
+        # head's own "Head Of ..." label (the duplicate), its bare id, or a
+        # blank. A client's own name stands.
+        if aid in rows and aid != ceo and (live(aid).startswith("Head Of ")
+                                           or live(aid).strip() in ("", aid)):
+            want[aid] = roster._effective_name(label, live(aid), aid)
+    return want
+
+
+def _fill_delegation(entry):
+    """True when allowAgents was added. Never narrows or rewrites an existing one."""
+    sub = entry.get("subagents")
+    if sub is None:
+        entry["subagents"] = {"allowAgents": ["*"]}
+        return True
+    if isinstance(sub, dict) and "allowAgents" not in sub:
+        sub["allowAgents"] = ["*"]
+        return True
+    return False
+
+
+def repair_cfg(cfg, state, tbl=None):
+    """Mutate ``cfg``: CEO and head names, unique kept labels, allowAgents for
+    every head. Returns the sorted ids it changed (the converter proves them)."""
+    tbl = tbl or table()
+    rows = _rows(cfg)
+    ceo = roster.resolve_ceo_id(cfg)
+    changed = set()
+    for aid, name in desired_names(cfg, state, tbl).items():
+        entry = rows.get(aid)
+        if isinstance(entry, dict) and name and str(entry.get("name") or "") != name:
+            entry["name"] = name
+            changed.add(aid)
+    # The owner's channel must have one default agent: the CEO, unless a
+    # client already chose another default (never taken from them).
+    if isinstance(rows.get(ceo), dict) and not any(
+            isinstance(e, dict) and e.get("default") is True for e in rows.values()):
+        rows[ceo]["default"] = True
+        changed.add(ceo)
+    owned = {ceo} | set(head_map(tbl)) | set(KEPT_IDS)
+    for aid in owned:
+        entry = rows.get(aid)
+        if isinstance(entry, dict) and _fill_delegation(entry):
+            changed.add(aid)
+    return sorted(changed)
+
+
+def duplicate_names(cfg):
+    seen = {}
+    for aid, entry in _rows(cfg).items():
+        name = str(entry.get("name") or "").strip().lower() if isinstance(entry, dict) else ""
+        if name:
+            seen.setdefault(name, []).append(aid)
+    return sorted((n, sorted(ids)) for n, ids in seen.items() if len(ids) > 1)
+
+
+def completion_path(cfg, head_id):
+    """(ok, why): can ``head_id`` hand a finished task to the CEO, and does the
+    CEO reach the owner? Owner channel -> CEO -> head and head -> CEO."""
+    rows = _rows(cfg)
+    ceo = roster.resolve_ceo_id(cfg)
+    if ceo not in rows:
+        return False, "no CEO agent is registered"
+    if head_id not in rows:
+        return False, "%s is not registered" % head_id
+    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+    a2a = tools.get("agentToAgent") if isinstance(tools.get("agentToAgent"), dict) else {}
+    allow = a2a.get("allow")
+    sessions = tools.get("sessions") if isinstance(tools.get("sessions"), dict) else {}
+    if a2a.get("enabled") is not True:
+        return False, "tools.agentToAgent is not enabled"
+    if isinstance(allow, list) and "*" not in allow and not {ceo, head_id} <= set(map(str, allow)):
+        return False, "agentToAgent.allow excludes the CEO or %s" % head_id
+    if sessions.get("visibility") != "all":
+        return False, "tools.sessions.visibility is not all"
+
+    def allows(src, dst):
+        sub = rows[src].get("subagents") if isinstance(rows[src].get("subagents"), dict) else {}
+        listed = sub.get("allowAgents")
+        return isinstance(listed, list) and ("*" in listed or dst in listed)
+
+    if not allows(ceo, head_id):
+        return False, "the CEO may not delegate to %s" % head_id
+    if not allows(head_id, ceo):
+        return False, "%s may not report to the CEO" % head_id
+    owner = [b for b in (cfg.get("bindings") or ())
+             if isinstance(b, dict) and not (b.get("match") or {}).get("peer")]
+    if owner and not any(str(b.get("agentId")) == ceo for b in owner):
+        return False, "no owner-channel binding reaches the CEO %s" % ceo
+    return True, "ok"
+
+
+def problems(cfg, state, tbl=None):
+    """Everything that stops the marker: [] means the converted state is consistent."""
+    tbl = tbl or table()
+    rows = _rows(cfg)
+    ceo = roster.resolve_ceo_id(cfg)
+    out = []
+    if ceo not in rows:
+        return ["no CEO agent registered"]
+    if not str(rows[ceo].get("name") or "").strip() or str(rows[ceo].get("name")).strip() == ceo:
+        out.append("ceo-unnamed:%s" % ceo)
+    for name, ids in duplicate_names(cfg):
+        # Only ids this repair owns (the CEO, the eleven heads, the kept three)
+        # can be renamed; a client's own agent never is, so a clash with one is
+        # reported by duplicate_names() but never blocks the marker.
+        owned = {ceo} | set(head_map(tbl)) | set(KEPT_IDS)
+        if all(i in owned for i in ids) and any(
+                roster.is_shipped_default_name((rows.get(i) or {}).get("name"), i) for i in ids):
+            out.append("duplicate-name:%s:%s" % (name, ",".join(ids)))
+    for aid in sorted(head_map(tbl)):
+        if aid in rows and aid != ceo:
+            ok, why = completion_path(cfg, aid)
+            if not ok:
+                out.append("completion-path:%s:%s" % (aid, why))
+    for aid in sorted(set(KEPT_IDS) | {ceo}):
+        entry = rows.get(aid)
+        sub = entry.get("subagents") if isinstance(entry, dict) else None
+        if isinstance(entry, dict) and (sub is None or (isinstance(sub, dict) and "allowAgents" not in sub)):
+            out.append("delegation-missing:%s" % aid)
+    return out
+
+
+# ─── carry folded agents' memory into the right head's MEMORY.md (criterion 9) ─
+def _sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _head_for(agent_id, tbl):
+    sid = str(agent_id)
+    if sid in KEPT_IDS or sid in head_map(tbl):
+        return ""
+    return roster._head_for(tbl, {}, sid)
+
+
+def _memory_files(src):
+    out = []
+    for path in sorted(Path(src).rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(src)
+        if path.name == "MEMORY.md" or ("memory" in rel.parts[:-1] and path.suffix in (".md", ".txt")):
+            out.append((str(rel), path))
+    return out
+
+
+def retired_sources(root, cfg, receipt=None):
+    """{agent id: folder} for folded agents whose own folder still holds memory:
+    agents-retired/<id>, plus a receipt-retired id's agents/<id> that is not live."""
+    root = Path(root)
+    live = {k.lower() for k in _rows(cfg)}
+    found = {}
+    base = root / "agents-retired"
+    if base.is_dir():
+        for child in sorted(base.iterdir()):
+            if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
+                found[child.name] = child
+    for row in ((receipt or {}).get("retired") or ()):
+        aid = str(row.get("id") or "") if isinstance(row, dict) else ""
+        folder = root / "agents" / aid
+        if aid and aid.lower() not in live and aid not in found and folder.is_dir() and not folder.is_symlink():
+            found[aid] = folder
+    return found
+
+
+# The converter installs these so every write stays under the given root
+# (a copy's config may still name the live home's absolute workspace).
+HEAD_WS = None   # callable(head_id) -> Path | None
+CEO_WS = None    # callable() -> Path | None
+
+
+def head_workspace(cfg, head_id):
+    if HEAD_WS is not None:
+        path = HEAD_WS(head_id)
+        return Path(path) if path else None
+    entry = _rows(cfg).get(head_id)
+    ws = entry.get("workspace") if isinstance(entry, dict) else None
+    return Path(os.path.expanduser(str(ws))) if ws else None
+
+
+def carry_block(agent_id, head_label, items):
+    lines = [CARRY_BEGIN % agent_id,
+             "## Carried memory: %s (folded into %s)" % (agent_id, head_label)]
+    for rel, digest, body, copy in items:
+        lines.append("### %s (sha256 %s)" % (rel, digest[:16]))
+        if copy:
+            lines.append("Full copy: %s" % copy)
+        lines.append(body.rstrip())
+    lines.append(CARRY_END % agent_id)
+    return "\n".join(lines) + "\n"
+
+
+def _put_block(path, begin, end, rendered):
+    """Create, replace between our markers, or append. Text outside never changes.
+    Returns created|updated|appended|unchanged."""
+    path = Path(path)
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(rendered, encoding="utf-8")
+        return "created"
+    current = path.read_text(encoding="utf-8", errors="replace")
+    start, stop = current.find(begin), current.find(end)
+    if start >= 0 and stop > start:
+        merged = current[:start] + rendered.strip() + current[stop + len(end):]
+        status = "updated"
+    else:
+        merged = current.rstrip("\n") + "\n\n" + rendered if current.strip() else rendered
+        status = "appended"
+    if merged == current:
+        return "unchanged"
+    path.write_text(merged, encoding="utf-8")
+    return status
+
+
+def carry_memories(root, cfg, state, receipt=None, tbl=None):
+    """Write every retired agent's memory into its head's MEMORY.md carried block.
+    Returns [{id, head, files}] for what is now carried (all of it, idempotent)."""
+    tbl = tbl or table()
+    root = Path(root)
+    done = []
+    for agent_id, folder in retired_sources(root, cfg, receipt).items():
+        head = _head_for(agent_id, tbl)
+        ws = head_workspace(cfg, head) if head else None
+        memory_files = _memory_files(folder)
+        if not head or ws is None or not ws.is_dir() or not memory_files:
+            continue
+        label = str(head_map(tbl).get(head, {}).get("label") or head)
+        items = []
+        for rel, path in memory_files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            copy = ""
+            if len(text) > INLINE_LIMIT:
+                dst = root / "workspace" / "memory" / "r1-carry" / head / agent_id / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if not dst.is_file() or dst.read_bytes() != path.read_bytes():
+                    shutil.copyfile(str(path), str(dst))
+                copy = str(dst)
+                body = text[:EXCERPT].rstrip() + "\n[excerpt; the full text is the copy above]"
+            else:
+                body = text
+            items.append((rel, _sha(text), body, copy))
+        rendered = carry_block(agent_id, label, items)
+        _put_block(ws / "MEMORY.md", CARRY_BEGIN % agent_id, CARRY_END % agent_id, rendered)
+        done.append({"id": agent_id, "head": head, "files": [i[0] for i in items]})
+    return done
+
+
+def memory_carried(root, cfg, agent_id, folder=None, tbl=None):
+    """True when every memory file of retired ``agent_id`` is in its head's MEMORY.md.
+    No memory to carry also reads True. This is the sweep's gate (criterion 9)."""
+    tbl = tbl or table()
+    folder = Path(folder) if folder else Path(root) / "agents-retired" / agent_id
+    memory_files = _memory_files(folder) if folder.is_dir() else []
+    if not memory_files:
+        return True
+    head = _head_for(agent_id, tbl)
+    ws = head_workspace(cfg, head) if head else None
+    if ws is None or not (ws / "MEMORY.md").is_file():
+        return False
+    text = (ws / "MEMORY.md").read_text(encoding="utf-8", errors="replace")
+    if CARRY_BEGIN % agent_id not in text:
+        return False
+    return all(("sha256 %s" % _sha(p.read_text(encoding="utf-8", errors="replace"))[:16]) in text
+               for _rel, p in memory_files)
+
+
+# ─── per-head and CEO files (criterion 8) ──────────────────────────────────
+SCOPE = "SCOPE"
+
+
+def _scope_markers(kind):
+    return ("<!-- CORE-05:BEGIN %s-%s -->" % (SCOPE, kind), "<!-- CORE-05:END %s-%s -->" % (SCOPE, kind))
+
+
+def _scope_text(kind, dept, display, ceo_name, peers, library):
+    folded = ", ".join(str(x) for x in (dept.get("specialties") or ())) or "none"
+    lines = []
+    if kind == "IDENTITY":
+        lines += ["## Scope (consolidated)",
+                  "Departments folded into mine: %s." % folded,
+                  "I report to %s. I never message the owner; the CEO does." % ceo_name,
+                  "Hand-offs: work outside my scope goes to the CEO, who routes it to: %s." % peers]
+    elif kind == "SOUL":
+        lines += ["## How I work with what I own",
+                  "SOPs, roles and libraries I own: %s." % library,
+                  "Each specialty folder holds its procedures; I open the folder, pick the role, follow its how-to.",
+                  "When a task is finished I report the result to %s, not to the owner." % ceo_name]
+    else:
+        lines += ["## Scope index",
+                  "Folded departments: %s." % folded,
+                  "Memory carried from folded agents is in the CARRIED sections of this file."]
+    return "\n".join(lines) + "\n"
+
+
+def regenerate_files(root, cfg, state, tbl=None):
+    """Rewrite each live head's IDENTITY/SOUL/MEMORY from the table plus its folded
+    departments; the CEO's three files list all heads and scopes. AGENTS/TOOLS/USER
+    are never touched here: they stay ONE shared copy. Returns {path: word}."""
+    tbl = tbl or table()
+    rows = _rows(cfg)
+    ceo = roster.resolve_ceo_id(cfg)
+    names = desired_names(cfg, state, tbl)
+    live_name = lambda aid: str((rows.get(aid) or {}).get("name") or names.get(aid) or aid)  # noqa: E731
+    ceo_name = names.get(ceo) or live_name(ceo)
+    heads = head_map(tbl)
+    peers = ", ".join("%s (%s)" % (d.get("label"), live_name(a)) for a, d in sorted(heads.items()) if a in rows)
+    out = {}
+    for aid, dept in sorted(heads.items()):
+        ws = head_workspace(cfg, aid)
+        if aid not in rows or aid == ceo or ws is None or not ws.is_dir():
+            continue
+        if aid == GENERAL_HEAD:
+            continue  # its workspace IS the real general-task specialty folder: client memory, never rewritten
+        display = names.get(aid) or live_name(aid)
+        try:
+            out.update(files.write_head_files(dept, ws, display))
+        except Exception as exc:  # noqa: BLE001 - named, never silent
+            out[str(ws)] = "error: %s" % exc
+            continue
+        library = ", ".join(files.library(dept, ws)) or "none yet"
+        for kind, fname in (("IDENTITY", "IDENTITY.md"), ("SOUL", "SOUL.md"), ("MEMORY", "MEMORY.md")):
+            begin, end = _scope_markers(kind)
+            body = begin + "\n" + _scope_text(kind, dept, display, ceo_name, peers, library) + end + "\n"
+            out[str(ws / fname) + "#scope"] = _put_block(ws / fname, begin, end, body)
+    ws = Path(CEO_WS()) if CEO_WS is not None and CEO_WS() else head_workspace(cfg, ceo)
+    if ws is not None and ws.is_dir():
+        scopes = "\n".join("- %s (%s): %s" % (d.get("label"), live_name(a), d.get("charter"))
+                           for a, d in sorted(heads.items()) if a in rows)
+        for kind, fname in (("IDENTITY", "IDENTITY.md"), ("SOUL", "SOUL.md"), ("MEMORY", "MEMORY.md")):
+            begin, end = _scope_markers(kind)
+            body = "\n".join([begin, "## %s: my departments" % ceo_name,
+                              "I am the CEO / Master Orchestrator, above the departments. The heads and scopes:",
+                              scopes, end]) + "\n"
+            if fname == "IDENTITY.md" and not (ws / fname).is_file():
+                body = "# %s\n\n%s" % (ceo_name, body)
+            out[str(ws / fname)] = _put_block(ws / fname, begin, end, body)
+        # An already-stamped CEO SOUL block is refreshed (it once claimed a spawn
+        # tool the CEO's allow list never carried); one never stamped is left to
+        # core_files, which owns first stamping.
+        soul = ws / "SOUL.md"
+        text = soul.read_text(encoding="utf-8", errors="replace") if soul.is_file() else ""
+        if files.BLOCK % files.CEO_BLOCK in text:
+            goals = re.search(r"\*\*The owner's goals:\*\* (.*)", text)
+            when = re.search(r"once a day at (.*?), never twice", text)
+            goal_text = goals.group(1).strip() if goals else ""
+            try:
+                out[str(soul) + "#ceo-block"] = files.write_ceo_soul(
+                    soul, "" if goal_text == "none recorded yet" else goal_text,
+                    when.group(1) if when else "the morning report time",
+                    [{"department": d.get("id"), "name": live_name(a)}
+                     for a, d in sorted(heads.items()) if a in rows])
+            except Exception as exc:  # noqa: BLE001 - named, never silent
+                out[str(soul) + "#ceo-block"] = "error: %s" % exc
+    return out
+
+
+# ─── Command Center board (criterion 4) ────────────────────────────────────
+def find_cc_db(root, state=None):
+    for cand in (os.environ.get("OC_CC_DB"), os.environ.get("DASHBOARD_DB_PATH"), os.environ.get("DATABASE_PATH")):
+        if cand and Path(os.path.expanduser(cand)).is_file():
+            return Path(os.path.expanduser(cand))
+    state = state if isinstance(state, dict) else {}
+    for base in (state.get("commandCenterRoot"), Path(root).parent / "command-center",
+                 Path(root).parent / "projects" / "command-center"):
+        if base and (Path(str(base)) / "mission-control.db").is_file():
+            return Path(str(base)) / "mission-control.db"
+    return None
+
+
+def _cols(db, table_name):
+    return [r[1] for r in db.execute("PRAGMA table_info(%s)" % table_name)]
+
+
+def reconcile_cc(db_path, cfg, state, tbl=None):
+    """Make the board match the live roster; never deletes a row.
+
+    - every workspace row filed under a shipped department gets its
+      ``department_group`` (so the resolver reaches the live head);
+    - a workspace row exists for every live head's department;
+    - an agent row bound to a retired runtime id is re-bound to its head;
+    - the master (CEO) card carries the CEO name and the CEO's runtime id.
+    Returns a dict of counts (all zero on a reconciled board)."""
+    tbl = tbl or table()
+    rows = _rows(cfg)
+    live = {k for k in rows}
+    ceo = roster.resolve_ceo_id(cfg)
+    heads = head_map(tbl)
+    result = {"grouped": 0, "head_rows": 0, "rebound": 0, "ceo_card": 0}
+    db = sqlite3.connect(str(db_path))
+    try:
+        ws_cols, ag_cols = _cols(db, "workspaces"), _cols(db, "agents")
+        if not ws_cols:
+            return result
+        with db:
+            if "department_group" in ws_cols:
+                where = " WHERE archived_at IS NULL" if "archived_at" in ws_cols else ""
+                for wid, slug, group in db.execute(
+                        "SELECT id, slug, department_group FROM workspaces" + where).fetchall():
+                    if str(group or "").strip():
+                        continue
+                    found = roster.department_for_specialty(str(slug or "").replace("dept-", "", 1), tbl)
+                    if found:
+                        db.execute("UPDATE workspaces SET department_group=? WHERE id=?", (found[0], wid))
+                        result["grouped"] += 1
+                existing = {str(r[0] or "").lower() for r in db.execute(
+                    "SELECT slug FROM workspaces" + where)}
+                company = db.execute("SELECT company_id FROM workspaces WHERE company_id IS NOT NULL LIMIT 1").fetchone() \
+                    if "company_id" in ws_cols else None
+                for dept_id, dept in sorted((tbl.get("departments") or {}).items()):
+                    agent = str(dept.get("agent") or "dept-%s" % dept_id)
+                    if agent not in live or dept_id in existing:
+                        continue
+                    cols = ["id", "name", "slug", "department_group"]
+                    vals = ["dept-%s" % dept_id, str(dept.get("label") or dept_id), dept_id, dept_id]
+                    if "company_id" in ws_cols and company:
+                        cols.append("company_id")
+                        vals.append(company[0])
+                    db.execute("INSERT OR IGNORE INTO workspaces (%s) VALUES (%s)" % (
+                        ",".join(cols), ",".join("?" * len(cols))), vals)
+                    result["head_rows"] += 1
+            if "openclaw_agent_id" in ag_cols:
+                for aid, bound in db.execute(
+                        "SELECT id, openclaw_agent_id FROM agents").fetchall():
+                    if bound and bound in live:
+                        continue
+                    if not bound and aid in live:
+                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (aid, aid))
+                        result["rebound"] += 1
+                        continue
+                    head = _head_for(bound, tbl) if bound else ""
+                    if head and head in live:
+                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (head, aid))
+                        result["rebound"] += 1
+                # a row per head: the runtime id and the workspace's head_agent_id
+                if "department_group" in ws_cols:
+                    for dept_id, dept in sorted((tbl.get("departments") or {}).items()):
+                        agent = str(dept.get("agent") or "dept-%s" % dept_id)
+                        if agent not in live or agent == ceo:
+                            continue
+                        got = db.execute("SELECT id FROM workspaces WHERE slug=?", (dept_id,)).fetchone()
+                        if not got:
+                            continue
+                        wid = got[0]
+                        row = db.execute("SELECT id FROM agents WHERE openclaw_agent_id=? AND workspace_id=?",
+                                         (agent, wid)).fetchone() \
+                            or db.execute("SELECT id FROM agents WHERE id=?", ("head-agent-%s" % wid,)).fetchone()
+                        if row:
+                            db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=? AND "
+                                       "(openclaw_agent_id IS NULL OR openclaw_agent_id='')", (agent, row[0]))
+                            hid = row[0]
+                        else:
+                            hid = "head-agent-%s" % wid
+                            db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, "
+                                       "openclaw_agent_id) VALUES (?,?,?,?,0,?)",
+                                       (hid, wid, str((rows.get(agent) or {}).get("name") or dept.get("label")),
+                                        "Head Of %s" % dept.get("label"), agent))
+                            result["head_rows"] += 1
+                        if "head_agent_id" in ws_cols:
+                            db.execute("UPDATE workspaces SET head_agent_id=? WHERE department_group=? AND "
+                                       "(head_agent_id IS NULL OR head_agent_id='')", (hid, dept_id))
+            # persona assignments keyed to a retired department follow it to the group
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='persona_assignment'").fetchone():
+                pa = _cols(db, "persona_assignment")
+                if "department_id" in pa:
+                    cat = "task_category" in pa
+                    for pid, dept_key, category in db.execute(
+                            "SELECT id, department_id, %s FROM persona_assignment" % ("task_category" if cat else "''")).fetchall():
+                        found = roster.department_for_specialty(str(dept_key or "").replace("dept-", "", 1), tbl)
+                        if not found or found[0] == dept_key:
+                            continue
+                        clash = db.execute("SELECT 1 FROM persona_assignment WHERE department_id=?%s" % (
+                            " AND task_category=?" if cat else ""), (found[0], category) if cat else (found[0],)).fetchone()
+                        if not clash:
+                            db.execute("UPDATE persona_assignment SET department_id=? WHERE id=?", (found[0], pid))
+                            result["personas"] = result.get("personas", 0) + 1
+            if "is_master" in ag_cols:
+                want = desired_names(cfg, state, tbl).get(ceo) or str(rows[ceo].get("name") or "")
+                for aid, name, bound in db.execute(
+                        "SELECT id, name, %s FROM agents WHERE is_master=1" % (
+                            "openclaw_agent_id" if "openclaw_agent_id" in ag_cols else "''")).fetchall():
+                    if want and roster.is_shipped_default_name(name, aid) and name != want:
+                        db.execute("UPDATE agents SET name=? WHERE id=?", (want, aid))
+                        result["ceo_card"] += 1
+                    if "openclaw_agent_id" in ag_cols and not bound:
+                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (ceo, aid))
+                        result["ceo_card"] += 1
+    finally:
+        db.close()
+    return result
+
+
+def board_unresolved(db_path, cfg, tbl=None):
+    """Workspace rows no live agent answers: [slug]. Mirrors the Command Center
+    resolver: its own agent, else the live head of its department_group."""
+    tbl = tbl or table()
+    live = set(_rows(cfg))
+    heads = head_map(tbl)
+    db = sqlite3.connect(str(db_path))
+    try:
+        cols = _cols(db, "workspaces")
+        where = " WHERE archived_at IS NULL" if "archived_at" in cols else ""
+        out = []
+        for slug, group in db.execute("SELECT slug, %s FROM workspaces%s" % (
+                "department_group" if "department_group" in cols else "NULL", where)):
+            slug = str(slug or "")
+            if slug == "default":
+                continue
+            if "dept-%s" % slug in live or slug in live:
+                continue
+            head = heads.get("dept-%s" % group) and "dept-%s" % group
+            if group == "general":
+                head = "dept-general-task"
+            if head and head in live:
+                continue
+            out.append(slug)
+        return out
+    finally:
+        db.close()
+
+
+# ─── one home per specialty (SOP placement) ────────────────────────────────
+PHYSICAL_HOME = {"general-task": "operations-delivery"}
+
+
+def consolidate_homes(root, depts_root, tbl=None):
+    """Every shipped specialty folder lives under exactly one group.
+
+    A half-converted box: presentations under four groups, ``billing`` beside
+    ``billing-finance``, ``legal`` beside ``legal-compliance``. A duplicate is
+    merged into the home folder without losing a byte (missing files copied,
+    a differing file kept beside as ``<name>.from-<group>-<sha8>``) and the
+    emptied duplicate is MOVED to ``workspace/.consolidated-duplicates``,
+    never deleted. A folder that names no shipped specialty (a client's own)
+    is never touched. Returns [(from, to)].
+    """
+    tbl = tbl or table()
+    depts = Path(depts_root)
+    groups = set((tbl.get("departments") or {}))
+    aliases = {str(k): str(v) for k, v in (tbl.get("aliases") or {}).items()}
+    archive = Path(root) / "workspace" / ".consolidated-duplicates"
+    moves = []
+    if not depts.is_dir():
+        return moves
+    for group in sorted(g for g in groups if (depts / g).is_dir() and not (depts / g).is_symlink()):
+        for folder in sorted((depts / group).iterdir()):
+            if not folder.is_dir() or folder.is_symlink() or folder.name.startswith("."):
+                continue
+            name = aliases.get(folder.name, folder.name)
+            found = roster.department_for_specialty(name, tbl)
+            if not found or name in groups:
+                continue
+            home = PHYSICAL_HOME.get(name, found[0])
+            target = depts / home / name
+            if folder == target:
+                continue
+            if not target.exists():
+                if not (depts / home).is_dir():
+                    continue
+                folder.rename(target)
+                moves.append((str(folder), str(target)))
+                continue
+            for path in sorted(folder.rglob("*")):
+                if path.is_symlink() or not path.is_file():
+                    continue
+                rel = path.relative_to(folder)
+                dst = target / rel
+                data = path.read_bytes()
+                if dst.is_file() and dst.read_bytes() == data:
+                    continue
+                if dst.exists():
+                    dst = dst.with_name("%s.from-%s-%s%s" % (dst.stem, group, hashlib.sha256(data).hexdigest()[:8], dst.suffix))
+                    if dst.exists():
+                        continue
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
+            keep = archive / ("%s-%s" % (group, folder.name))
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            n = 1
+            while keep.exists():
+                n += 1
+                keep = archive / ("%s-%s-%d" % (group, folder.name, n))
+            shutil.move(str(folder), str(keep))
+            moves.append((str(folder), str(target)))
+    return moves
+
+
+# ─── one shared copy of AGENTS.md / TOOLS.md / USER.md ─────────────────────
+SHARED = ("AGENTS.md", "TOOLS.md", "USER.md")
+
+
+def unify_shared(root, cfg, state, tbl=None):
+    """Make every shipped agent's shared files byte-identical to the CEO workspace's.
+
+    Real copies, never symlinks (the workspace-root guard rejects a link that
+    leaves the reader's workspace). A differing copy is kept beside as
+    ``<name>.bak-unify-<sha8>`` first. Only the CEO, the eleven heads and the
+    kept three are touched; a client's own agent never is. Returns changed paths.
+    """
+    tbl = tbl or table()
+    ws = Path(CEO_WS()) if CEO_WS is not None and CEO_WS() else head_workspace(cfg, roster.resolve_ceo_id(cfg))
+    if ws is None or not all((ws / n).is_file() and (ws / n).stat().st_size > 0 for n in SHARED):
+        return []
+    changed = []
+    ids = {roster.resolve_ceo_id(cfg)} | set(head_map(tbl)) | set(KEPT_IDS)
+    for aid in sorted(ids & set(_rows(cfg))):
+        folder = Path(root) / "agents" / aid
+        if not folder.is_dir():
+            continue
+        for name in SHARED:
+            mine, canon = folder / name, ws / name
+            if mine.is_symlink() or not mine.is_file() or mine.read_bytes() == canon.read_bytes():
+                continue
+            data = mine.read_bytes()
+            mine.with_name("%s.bak-unify-%s" % (name, hashlib.sha256(data).hexdigest()[:8])).write_bytes(data)
+            mine.write_bytes(canon.read_bytes())
+            changed.append(str(mine))
+    return changed
+
+
+# ─── the one call the converter makes ──────────────────────────────────────
+def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
+    """Non-config steps of the repair (the config step is ``repair_cfg`` inside the
+    converter's own locked write): memory carry, per-head files, CC board."""
+    tbl = tbl or table()
+    report = {"carried": carry_memories(root, cfg, state, receipt, tbl)}
+    report["files"] = regenerate_files(root, cfg, state, tbl)
+    report["shared"] = unify_shared(root, cfg, state, tbl)
+    if depts_root:
+        report["homes"] = consolidate_homes(root, depts_root, tbl)
+    db = find_cc_db(root, state)
+    report["cc"] = reconcile_cc(db, cfg, state, tbl) if db else {"skipped": "no Command Center database"}
+    return report

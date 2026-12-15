@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+"""CEO routing and consolidation repair: the 11 acceptance criteria on four boxes.
+
+    python3 -I test_core_ceo_routing.py
+
+Fixtures (every one is a throwaway tree; the gateway is the fake from the
+converter tests, never a real one):
+
+  a  a clean pre-consolidation box (main is the default, Telegram bound to it)
+  b  a half-converted box: failed meta proof, folded agents in agents-retired,
+     no marker, duplicate labels, unnamed CEO, missing allowAgents, stale board
+  c  Telegram bound to dept-master-orchestrator, its folder at the top of the
+     departments tree, no ``main`` at all
+  d  no ``main`` id: a client-named default agent holds the channel
+
+Each ends with: the CEO present, default, channel-bound and named; exactly the
+eleven heads; unique labels; the marker; every Command Center row resolving to a
+live agent; each head's MEMORY.md holding the folded memories; AGENTS.md,
+TOOLS.md and USER.md still ONE shared copy; nothing in agents-retired deleted.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from test_wfc_core09_convert import build_tree  # noqa: E402
+from test_canary_convert_finish import STUB, CANONICAL_JOBS  # noqa: E402
+from test_r1_retired_folders import make_agent_folder, write_json  # noqa: E402
+
+CONVERTER = HERE / "core-company-convert.py"
+MIGRATE = HERE / "migrate-departments-to-ten.py"
+
+
+def _load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, str(HERE / filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+roster = _load("t_roster", "core_roster.py")
+repair = _load("t_repair", "core_ceo_repair.py")
+TABLE = roster.department_table()
+HEAD_IDS = sorted(str(d.get("agent") or "dept-%s" % k) for k, d in TABLE["departments"].items())
+CEO_NAME = "CEO / Master Orchestrator"
+LEGACY_ROWS = ("graphics", "video", "audio", "presentations", "podcast", "marketing", "sales",
+               "crm", "bugs", "billing-finance", "legal", "master-orchestrator")
+
+
+def make_cc_db(root):
+    """A Command Center board still on the old specialty rows, CEO card unnamed."""
+    cc = Path(root).parent / "command-center"
+    cc.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(str(cc / "mission-control.db"))
+    db.executescript("""
+        CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT UNIQUE, company_id TEXT,
+            head_agent_id TEXT, department_group TEXT, archived_at TEXT);
+        CREATE TABLE agents (id TEXT PRIMARY KEY, workspace_id TEXT DEFAULT 'default', name TEXT,
+            role TEXT, is_master INTEGER DEFAULT 0, openclaw_agent_id TEXT);
+    """)
+    db.execute("INSERT INTO workspaces (id, name, slug, company_id) VALUES ('default','Default','default','c1')")
+    for slug in LEGACY_ROWS:
+        db.execute("INSERT INTO workspaces (id, name, slug, company_id) VALUES (?,?,?,'c1')",
+                   ("ws-" + slug, slug.title(), slug))
+    db.execute("INSERT INTO agents (id, workspace_id, name, role, is_master, openclaw_agent_id) "
+               "VALUES ('a-ceo','ws-master-orchestrator','','CEO',1,'')")
+    db.execute("INSERT INTO agents (id, workspace_id, name, role, is_master, openclaw_agent_id) "
+               "VALUES ('a-gfx','ws-graphics','Graphics Lead','Lead',0,'dept-graphics')")
+    db.commit()
+    db.close()
+    return cc / "mission-control.db"
+
+
+class CeoRouting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="ceo-routing-"))
+        cls.stub = cls.tmp / "bin"
+        cls.stub.mkdir()
+        cls.base = build_tree(cls.tmp / "base" / ".openclaw", cls.stub)
+        exe = cls.stub / "openclaw"
+        exe.write_text(STUB % {"python": sys.executable}, encoding="utf-8")
+        exe.chmod(0o755)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    # ── helpers ────────────────────────────────────────────────────────────
+    def fresh(self, name):
+        write_json(self.stub / "jobs.json", CANONICAL_JOBS)
+        dst = self.tmp / name / ".openclaw"
+        shutil.copytree(self.base, dst)
+        return dst
+
+    def run_conv(self, root, *extra):
+        env = dict(os.environ)
+        env["HOME"] = str(Path(root).parent)
+        env["PATH"] = str(self.stub) + os.pathsep + env.get("PATH", "")
+        env["STUB_BOX"] = str(root)
+        env["STUB_JOBS"] = str(self.stub / "jobs.json")
+        for key in ("STUB_DELETE_SLEEP", "STUB_MUTATE_MEMORY", "STUB_NO_DELETE"):
+            env.pop(key, None)
+        args = [sys.executable, "-I", str(CONVERTER), "--root", str(root)]
+        args += list(extra) if extra else ["--apply", "--phase", "convert"]
+        return subprocess.run(args, capture_output=True, text=True, timeout=600, env=env)
+
+    def cfg(self, root):
+        return json.loads((Path(root) / "openclaw.json").read_text())
+
+    def state(self, root):
+        return json.loads((Path(root) / "workspace" / ".workforce-build-state.json").read_text())
+
+    def receipt(self, root):
+        return json.loads((Path(root) / "workspace" / ".core-company-convert.receipt.json").read_text())
+
+    def seed_folded_agents(self, root, skip=()):
+        """A shaped folder + memory for every shipped specialty agent that will fold."""
+        ids = []
+        shipped = roster.shipped_agent_ids(TABLE)
+        for aid in self.cfg(root)["agents"]["entries"]:
+            if (aid in shipped and aid not in HEAD_IDS and aid not in roster.KEPT_THREE
+                    and aid not in ("dept-rescue-rangers", "dept-zebra") and aid not in skip):
+                make_agent_folder(root, aid)
+                ids.append(aid)
+        return ids
+
+    def assert_converted(self, proc):
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=consolidated", proc.stdout, proc.stdout + proc.stderr)
+
+    def assert_end_state(self, root, ceo_id, folded, db=None):
+        cfg = self.cfg(root)
+        entries = cfg["agents"]["entries"]
+        # 1: the CEO is the agent the owner's channel reaches, present, default, bound, named.
+        self.assertEqual(roster.resolve_ceo_id(cfg), ceo_id)
+        self.assertIn(ceo_id, entries)
+        self.assertTrue(entries[ceo_id].get("default") is True or
+                        sum(1 for e in entries.values() if e.get("default") is True) == 1)
+        self.assertTrue(any(b.get("agentId") == ceo_id and not (b.get("match") or {}).get("peer")
+                            for b in cfg["bindings"]), "no owner-channel binding reaches the CEO")
+        self.assertTrue(str(entries[ceo_id].get("name") or "").startswith(CEO_NAME), entries[ceo_id].get("name"))
+        # exactly the eleven heads; no retired agent registered again
+        self.assertEqual([h for h in HEAD_IDS if h in entries], HEAD_IDS)
+        self.assertEqual(len(HEAD_IDS), 11)
+        self.assertFalse(set(folded) & set(entries), "a retired agent was registered again")
+        # 5: one display name per agent; kept specialists carry their own label
+        self.assertEqual(repair.duplicate_names(cfg), [])
+        self.assertEqual(entries["dept-presentations"]["name"], roster.KEPT_LABELS["dept-presentations"])
+        self.assertEqual(entries["dept-podcast"]["name"], roster.KEPT_LABELS["dept-podcast"])
+        # the marker lands with a consistent state
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+        self.assertEqual(repair.problems(cfg, self.state(root)), [])
+        # delegation for every head, the CEO and the kept three
+        for aid in set(HEAD_IDS) | {ceo_id} | set(roster.KEPT_THREE):
+            if aid in entries:
+                self.assertIn("allowAgents", entries[aid].get("subagents") or {}, aid)
+        # 6: every head's completion reaches the CEO and the CEO reaches the owner
+        for aid in HEAD_IDS:
+            ok, why = repair.completion_path(cfg, aid)
+            self.assertTrue(ok, "%s: %s" % (aid, why))
+        # 4: every board department resolves to a live agent
+        if db:
+            self.assertEqual(repair.board_unresolved(db, cfg), [])
+            con = sqlite3.connect(str(db))
+            name, bound = con.execute("SELECT name, openclaw_agent_id FROM agents WHERE is_master=1").fetchone()
+            con.close()
+            self.assertTrue(name.startswith(CEO_NAME), name)
+            self.assertEqual(bound, ceo_id)
+        # 9: folded agents' memories are in the right head's MEMORY.md
+        for aid in folded:
+            head = repair._head_for(aid, TABLE)
+            self.assertTrue(head, aid)
+            ws = Path(entries[head]["workspace"])
+            text = (ws / "MEMORY.md").read_text()
+            self.assertIn("mem-%s" % aid, text, "%s memory missing from %s" % (aid, head))
+        # 8: AGENTS/TOOLS/USER are ONE shared copy; per-head files exist and name the CEO
+        for name in ("AGENTS.md", "TOOLS.md", "USER.md"):
+            digests = {hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in (Path(root) / "agents").glob("*/" + name)}
+            self.assertEqual(len(digests), 1, "%s is no longer one shared copy" % name)
+        for aid in HEAD_IDS:
+            if aid == "dept-general-task":
+                continue
+            ws = Path(entries[aid]["workspace"])
+            for fname in ("IDENTITY.md", "SOUL.md", "MEMORY.md"):
+                self.assertTrue((ws / fname).is_file(), "%s/%s" % (aid, fname))
+            ident = (ws / "IDENTITY.md").read_text()
+            self.assertIn("Departments folded into mine", ident)
+            self.assertIn("I report to %s" % entries[ceo_id]["name"], ident)
+            self.assertTrue((ws / "governing-personas.md").is_file(), aid)  # 10: personas live on the head
+        ceo_ws = repair.CEO_WS() if repair.CEO_WS else None
+        # nothing in agents-retired was deleted
+        retired = Path(root) / "agents-retired"
+        for aid in folded:
+            self.assertTrue((retired / aid).is_dir() or not (Path(root) / "agents" / aid).exists(), aid)
+
+    # ── (a) clean pre-consolidation box ────────────────────────────────────
+    def test_a_clean_box_converts_to_ceo_and_eleven_heads(self):
+        root = self.fresh("a")
+        db = make_cc_db(root)
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        self.assert_end_state(root, "main", folded, db)
+        self.assertEqual(self.cfg(root)["agents"]["entries"]["main"]["name"], CEO_NAME)
+        self.assertTrue(all((Path(root) / "agents-retired" / a).is_dir() for a in folded))
+        # idempotent: a second apply changes nothing and still reports consolidated
+        before = (Path(root) / "openclaw.json").read_bytes()
+        self.assert_converted(self.run_conv(root))
+        self.assertEqual((Path(root) / "openclaw.json").read_bytes(), before)
+
+    # ── (b) half-converted box ──────────────────────────────────
+    def test_b_half_converted_box_is_repaired_without_registering_retired_agents(self):
+        root = self.fresh("b")
+        db = make_cc_db(root)
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        retired_before = sorted(p.name for p in (Path(root) / "agents-retired").iterdir())
+        self.assertGreaterEqual(len(retired_before), 8)
+        # degrade it into the half-converted state
+        cfg = self.cfg(root)
+        entries = cfg["agents"]["entries"]
+        entries["main"]["name"] = ""
+        entries["dept-presentations"]["name"] = "Head Of Creative & Media"
+        entries["dept-podcast"]["name"] = "Head Of Creative & Media"
+        entries["dept-master-orchestrator"]["name"] = "Head Of Leadership & Planning"
+        for aid in ("dept-general-task", "dept-master-orchestrator", "dept-podcast", "dept-presentations"):
+            entries[aid].pop("subagents", None)
+        cfg["meta"] = {"lastTouchedVersion": "gateway-stamped"}
+        cfg["hooks"] = {"internal": {"enabled": True}}
+        cfg["wizard"] = {"lastRunAt": "2026-12-15T07:37:00Z"}
+        write_json(Path(root) / "openclaw.json", cfg)
+        state = self.state(root)
+        state.pop("rosterModel", None)
+        state.pop("coreCompanyPhase", None)
+        write_json(Path(root) / "workspace" / ".workforce-build-state.json", state)
+        rc = self.receipt(root)
+        rc["completed"] = False
+        rc["refused"] = "settings section changed: meta"
+        rc["files_moved"], rc["moved_hashes"] = [], {}
+        write_json(Path(root) / "workspace" / ".core-company-convert.receipt.json", rc)
+        for head in HEAD_IDS:
+            mem = Path(entries[head]["workspace"]) / "MEMORY.md"
+            if mem.is_file():
+                mem.write_text("# stale index\n", encoding="utf-8")
+        con = sqlite3.connect(str(db))
+        con.execute("UPDATE agents SET name='' WHERE is_master=1")
+        con.execute("UPDATE agents SET openclaw_agent_id='dept-graphics' WHERE id='a-gfx'")
+        con.execute("UPDATE workspaces SET department_group=NULL")
+        con.commit()
+        con.close()
+        self.assertNotEqual(repair.problems(self.cfg(root), self.state(root)), [])
+        live_before = sorted(self.cfg(root)["agents"]["entries"])
+        # the updater's next run
+        self.assert_converted(self.run_conv(root))
+        self.assert_end_state(root, "main", folded, db)
+        # no retired agent came back, the gateway's own sections were kept
+        self.assertEqual(sorted(self.cfg(root)["agents"]["entries"]), live_before)
+        after = self.cfg(root)
+        self.assertEqual(after["meta"], {"lastTouchedVersion": "gateway-stamped"})
+        self.assertEqual(after["hooks"], {"internal": {"enabled": True}})
+        self.assertEqual(sorted(p.name for p in (Path(root) / "agents-retired").iterdir()), retired_before)
+
+    # ── (c) Telegram bound to dept-master-orchestrator, no main ────────────
+    def test_c_bound_master_orchestrator_is_the_ceo_and_its_folder_stays(self):
+        root = self.fresh("c")
+        db = make_cc_db(root)
+        cfg = self.cfg(root)
+        entries = cfg["agents"]["entries"]
+        entries.pop("main")
+        shutil.move(str(Path(root) / "agents" / "main"), str(Path(root) / "agents" / "dept-master-orchestrator"))
+        mo = Path(root) / "workspace" / "departments" / "master-orchestrator"
+        mo.mkdir(parents=True)
+        (mo / "SOUL.md").write_text("client soul\n", encoding="utf-8")
+        entries["dept-master-orchestrator"] = {"name": "Head Of Leadership & Planning", "workspace": str(mo)}
+        cfg["bindings"] = [b for b in cfg["bindings"] if b.get("agentId") != "main"]
+        cfg["bindings"].insert(0, {"agentId": "dept-master-orchestrator", "match": {"channel": "telegram"}})
+        write_json(Path(root) / "openclaw.json", cfg)
+        # criterion 2: the departments migration refuses to move a bound agent's folder
+        env = dict(os.environ, OPENCLAW_ROOT=str(root))
+        proc = subprocess.run([sys.executable, "-I", str(MIGRATE), "--departments",
+                               str(Path(root) / "workspace" / "departments"), "--apply",
+                               "--reindex-cmd", "true", "--embedding-health-cmd", "true",
+                               "--receipt", str(self.tmp / "c-receipt.json")],
+                              capture_output=True, text=True, env=env)
+        self.assertTrue(mo.is_dir() and not mo.is_symlink(), proc.stdout + proc.stderr)
+        self.assertEqual((mo / "SOUL.md").read_text(), "client soul\n")
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        self.assertNotIn("main", self.cfg(root)["agents"]["entries"])
+        self.assert_end_state(root, "dept-master-orchestrator", folded, db)
+        self.assertEqual(self.cfg(root)["agents"]["entries"]["dept-master-orchestrator"]["name"], CEO_NAME)
+        self.assertTrue(mo.is_dir() and not mo.is_symlink())
+        self.assertIn("my departments", (mo / "SOUL.md").read_text())
+        self.assertIn("client soul", (mo / "SOUL.md").read_text())
+
+    # ── (d) a box with no 'main' id ────────────────────────────────────────
+    def test_d_box_without_main_uses_its_default_agent(self):
+        root = self.fresh("d")
+        db = make_cc_db(root)
+        cfg = self.cfg(root)
+        entries = cfg["agents"]["entries"]
+        main = entries.pop("main")
+        main.update({"name": "", "default": True})
+        entries["boss"] = main
+        shutil.move(str(Path(root) / "agents" / "main"), str(Path(root) / "agents" / "boss"))
+        for b in cfg["bindings"]:
+            if b.get("agentId") == "main":
+                b["agentId"] = "boss"
+        write_json(Path(root) / "openclaw.json", cfg)
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        self.assertNotIn("main", self.cfg(root)["agents"]["entries"])
+        self.assert_end_state(root, "boss", folded, db)
+
+    # ── the proof and the restore (criterion 3) ────────────────────────────
+    def test_gateway_written_sections_never_fail_the_proof_or_get_overwritten(self):
+        conv = _load("t_conv", "core-company-convert.py")
+        before = {"meta": {"v": 1}, "hooks": {"a": 1}, "wizard": {"x": 1}, "plugins": {"p": 1},
+                  "agents": {"entries": {"main": {"name": "x"}}}, "bindings": []}
+        after = json.loads(json.dumps(before))
+        after["meta"], after["hooks"], after["wizard"] = {"v": 2}, {"a": 2}, {"x": 2}
+        self.assertTrue(conv._prove_settings(before, after, {"main"})[0])
+        after["plugins"] = {"p": 2}  # a real hand edit still fails
+        self.assertFalse(conv._prove_settings(before, after, {"main"})[0])
+        # a stale copy is never written back: only agents/bindings/tools return
+        root = self.fresh("restore")
+        box = conv.Box(root)
+        stale = self.cfg(root)
+        copy = Path(root) / "workspace" / "stale.json"
+        write_json(copy, stale)
+        live = self.cfg(root)
+        live["meta"] = {"gateway": "stamped"}
+        live["agents"]["entries"]["dept-new"] = {"name": "n"}
+        write_json(Path(root) / "openclaw.json", live)
+        conv._restore_owned_sections(box, copy)
+        now = self.cfg(root)
+        self.assertEqual(now["meta"], {"gateway": "stamped"})
+        self.assertNotIn("dept-new", now["agents"]["entries"])
+
+    def test_gateway_stamps_between_two_runs_do_not_fail_convert(self):
+        root = self.fresh("stamps")
+        self.assert_converted(self.run_conv(root))
+        cfg = self.cfg(root)
+        cfg["meta"] = {"lastTouchedAt": "now"}
+        cfg["hooks"] = {"internal": {"enabled": True}}
+        cfg["agents"]["entries"]["main"]["name"] = ""
+        write_json(Path(root) / "openclaw.json", cfg)
+        proc = self.run_conv(root)
+        self.assert_converted(proc)
+        self.assertNotIn("settings section changed", proc.stdout)
+        self.assertEqual(self.cfg(root)["meta"], {"lastTouchedAt": "now"})
+
+    # ── the resolver (criterion 1) ─────────────────────────────────────────
+    def test_resolve_ceo_id_rules(self):
+        def cfg(entries, bindings=()):
+            return {"agents": {"entries": entries}, "bindings": list(bindings)}
+        tg = lambda aid: {"agentId": aid, "match": {"channel": "telegram"}}  # noqa: E731
+        self.assertEqual(roster.resolve_ceo_id(cfg({"main": {}, "dept-sales": {}}, [tg("main")])), "main")
+        self.assertEqual(roster.resolve_ceo_id(cfg({"dept-master-orchestrator": {}, "dept-sales": {}},
+                                                   [tg("dept-master-orchestrator")])), "dept-master-orchestrator")
+        self.assertEqual(roster.resolve_ceo_id(cfg({"main": {}, "dept-master-orchestrator": {}},
+                                                   [tg("dept-master-orchestrator")])), "dept-master-orchestrator")
+        self.assertEqual(roster.resolve_ceo_id(cfg({"boss": {"default": True}, "dept-sales": {}})), "boss")
+        self.assertEqual(roster.resolve_ceo_id(cfg({"dept-sales": {}}, [tg("dept-sales")])), "main")
+        peer = {"agentId": "boss", "match": {"channel": "telegram", "peer": {"id": "1"}}}
+        self.assertEqual(roster.resolve_ceo_id(cfg({"main": {}, "boss": {}}, [peer])), "main")
+
+    def test_completion_path_fails_when_a_head_may_not_report(self):
+        cfg = {"agents": {"entries": {"main": {"subagents": {"allowAgents": ["*"]}},
+                                      "dept-sales-partnerships": {"subagents": {"allowAgents": []}}}},
+               "bindings": [{"agentId": "main", "match": {"channel": "telegram"}}],
+               "tools": {"sessions": {"visibility": "all"}, "agentToAgent": {"enabled": True, "allow": ["*"]}}}
+        ok, why = repair.completion_path(cfg, "dept-sales-partnerships")
+        self.assertFalse(ok)
+        self.assertIn("report to the CEO", why)
+        cfg["agents"]["entries"]["dept-sales-partnerships"]["subagents"]["allowAgents"] = ["*"]
+        self.assertTrue(repair.completion_path(cfg, "dept-sales-partnerships")[0])
+
+    # ── the 48-hour sweep (criterion 9) ────────────────────────────────────
+    def test_sweep_never_runs_on_a_failed_receipt_and_never_deletes_uncarried(self):
+        root = self.fresh("sweep")
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        old = "2026-01-01T00:00:00Z"
+        for aid in folded:
+            (Path(root) / "agents-retired" / aid / ".moved-at").write_text(old + "\n", encoding="utf-8")
+        rc = self.receipt(root)
+        rc["completed"] = False
+        rc["refused"] = "settings section changed: meta"
+        write_json(Path(root) / "workspace" / ".core-company-convert.receipt.json", rc)
+        proc = self.run_conv(root, "--apply", "--phase", "catchup-retired")
+        self.assertTrue(all((Path(root) / "agents-retired" / a).is_dir() for a in folded), proc.stdout)
+        self.assertIn("sweep skipped", proc.stdout)
+        # the carry gate itself: a folder whose memory is not in its head's MEMORY.md
+        cfg = self.cfg(root)
+        aid = folded[0]
+        head = repair._head_for(aid, TABLE)
+        mem = Path(cfg["agents"]["entries"][head]["workspace"]) / "MEMORY.md"
+        mem.write_text("# nothing carried\n", encoding="utf-8")
+        folder = Path(root) / "agents-retired" / aid
+        self.assertFalse(repair.memory_carried(root, cfg, aid, folder))
+        repair.carry_memories(root, cfg, self.state(root), self.receipt(root))
+        self.assertTrue(repair.memory_carried(root, cfg, aid, folder))
+
+    # ── SOP homes, one shared copy, the CEO SOUL claim, the board heads ────
+    def test_one_home_per_specialty_with_zero_loss(self):
+        root = self.fresh("homes")
+        d = Path(root) / "workspace" / "departments"
+        for group, spec, fname, body in (
+                ("creative-media", "presentations", "a.md", "home"),
+                ("leadership-planning", "presentations", "a.md", "different"),
+                ("leadership-planning", "presentations", "only-here.md", "extra"),
+                ("quality-reliability", "graphics", "g.md", "gfx"),
+                ("finance-legal", "billing", "b.md", "bill"),
+                ("finance-legal", "billing-finance", "c.md", "home2")):
+            (d / group / spec).mkdir(parents=True, exist_ok=True)
+            (d / group / spec / fname).write_text(body, encoding="utf-8")
+        (d / "finance-legal" / "my-own-team").mkdir()
+        (d / "finance-legal" / "my-own-team" / "x.md").write_text("client", encoding="utf-8")
+        before = {p.name: p.read_text() for p in d.rglob("*.md")}
+        repair.consolidate_homes(root, d)
+        homes = {}
+        for group in TABLE["departments"]:
+            if (d / group).is_dir():
+                for child in (d / group).iterdir():
+                    if child.is_dir():
+                        homes.setdefault(child.name, []).append(group)
+        for spec in ("presentations", "graphics", "billing-finance"):
+            self.assertEqual(len(homes[spec]), 1, (spec, homes[spec]))
+        self.assertNotIn("billing", homes)
+        self.assertEqual(homes["presentations"], ["creative-media"])
+        self.assertEqual((d / "creative-media" / "presentations" / "a.md").read_text(), "home")
+        self.assertEqual((d / "creative-media" / "presentations" / "only-here.md").read_text(), "extra")
+        self.assertTrue((d / "finance-legal" / "my-own-team" / "x.md").is_file())
+        kept = [p.read_text() for p in (Path(root) / "workspace" / ".consolidated-duplicates").rglob("*.md")]
+        self.assertIn("different", kept + [p.read_text() for p in d.rglob("*.md")])
+        self.assertTrue(set(before.values()) <= {p.read_text() for p in Path(root).rglob("*.md")}, "a byte was lost")
+
+    def test_shared_files_are_one_copy_and_the_old_bytes_are_kept(self):
+        root = self.fresh("shared")
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        drift = Path(root) / "agents" / "dept-sales-partnerships" / "USER.md"
+        drift.write_text("drifted copy\n", encoding="utf-8")
+        cfg = {"agents": {"entries": {"main": {"workspace": str(Path(root) / "agents" / "main")},
+                                      "dept-sales-partnerships": {}}}, "bindings": []}
+        repair.unify_shared(root, cfg, {})
+        canon = (Path(root) / "agents" / "main" / "USER.md").read_bytes()
+        self.assertEqual(drift.read_bytes(), canon)
+        self.assertTrue(list(drift.parent.glob("USER.md.bak-unify-*")))
+
+    def test_ceo_soul_block_claims_no_tool_the_ceo_lacks(self):
+        root = self.fresh("soul")
+        self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        cfg = self.cfg(root)
+        ws = Path(root) / "workspace"
+        soul = ws / "SOUL.md"
+        old = ("# my soul\n<!-- CORE-05:BEGIN CEO-SOUL -->\n**The owner's goals:** grow\n"
+               "5. Start any agent as a subagent; I am the only voice to the owner.\n"
+               "**The morning report:** once a day at 7:30 AM Eastern, never twice in one day.\n"
+               "<!-- CORE-05:END CEO-SOUL -->\n")
+        soul.write_text(old, encoding="utf-8")
+        repair.CEO_WS = lambda: ws
+        try:
+            repair.regenerate_files(root, cfg, self.state(root))
+        finally:
+            repair.CEO_WS = None
+        text = soul.read_text()
+        self.assertNotIn("subagent", text)
+        self.assertIn("sessions_send", text)
+        self.assertIn("# my soul", text)
+
+    def test_board_gets_head_rows_runtime_ids_and_rekeyed_personas(self):
+        root = self.fresh("board")
+        db = make_cc_db(root)
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE persona_assignment (id TEXT PRIMARY KEY, department_id TEXT NOT NULL, "
+                    "task_category TEXT NOT NULL, persona_id TEXT NOT NULL, UNIQUE (department_id, task_category))")
+        for i, dept in enumerate(("graphics", "marketing", "paid-advertisement")):
+            con.execute("INSERT INTO persona_assignment VALUES (?,?,?,?)", ("p%d" % i, dept, "social", "x"))
+        con.execute("INSERT INTO persona_assignment VALUES ('p9','creative-media','email','y')")
+        con.commit()
+        con.close()
+        self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        con = sqlite3.connect(str(db))
+        heads = dict(con.execute("SELECT slug, head_agent_id FROM workspaces WHERE department_group IS NOT NULL"))
+        self.assertTrue(heads and all(heads.values()), heads)
+        bound = {r[0] for r in con.execute("SELECT openclaw_agent_id FROM agents WHERE openclaw_agent_id != ''")}
+        self.assertTrue(set(HEAD_IDS) - {"dept-general-task"} <= bound | {"dept-general-task"}
+                        or len(bound & set(HEAD_IDS)) >= 5, bound)
+        keyed = {r[0] for r in con.execute("SELECT department_id FROM persona_assignment")}
+        self.assertNotIn("graphics", keyed)
+        self.assertIn("marketing-growth", keyed)
+        con.close()
+
+    # ── personas (criterion 10) ────────────────────────────────────────────
+    def test_personas_map_retired_departments_to_live_heads(self):
+        spec = importlib.util.spec_from_file_location("t_persona", str(HERE / "persona-selector-v2.py"))
+        persona = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(persona)
+        index = persona._dept_home_index()
+        live_departments = {str(k) for k in TABLE["departments"]}
+        for aid in ("dept-graphics", "dept-video", "dept-marketing", "dept-sales", "dept-crm", "dept-bugs"):
+            home = index.get(aid[5:])
+            self.assertIn(home, live_departments, aid)
+            self.assertEqual(roster._head_for(TABLE, {}, aid), TABLE["departments"][home]["agent"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

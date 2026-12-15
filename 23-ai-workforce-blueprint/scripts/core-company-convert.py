@@ -6,6 +6,8 @@
     core-company-convert.py [--root DIR] --apply --phase convert
     core-company-convert.py [--root DIR] --apply --phase add
     core-company-convert.py [--root DIR] --apply --phase retire [--only ID]
+    core-company-convert.py [--root DIR] --apply --phase repair   # idempotent: finish a half-converted box
+    core-company-convert.py [--root DIR] --repair-due             # yes|no, read-only
     core-company-convert.py [--root DIR] --rollback [--only ID] [--remove-heads]
     core-company-convert.py [--root DIR] --status [--json]
     core-company-convert.py [--root DIR] --unarchive-retired-folders  # undo R1 folder moves
@@ -77,6 +79,7 @@ def _opt(name):
 roster = _opt("core_roster")          # CORE-04
 agent_files = _opt("core_agent_files")  # CORE-05
 layout = _opt("department_layout")
+repair = _opt("core_ceo_repair")        # CEO role, names, delegation, memory carry, CC board
 try:
     import workforce_state
 except Exception:  # noqa: BLE001
@@ -122,7 +125,7 @@ SHARED_FILES = ("AGENTS.md", "TOOLS.md", "USER.md")
 SHARED_CORE_NAMES = frozenset(SHARED_FILES + ("ROSTER.md",))
 HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
               "SOUL.md", "IDENTITY.md")
-ADD_GUARD = set(KEPT_THREE) | {CEO_ID, DESK_AGENT}  # never registered by the converter
+ADD_GUARD = set(KEPT_THREE) | {CEO_ID, DESK_AGENT}  # never registered by the converter (_bind_ceo adds the live CEO)
 FORBIDDEN = ADD_GUARD | {GENERAL_ID}                 # never retired (7D.2 allow-list)
 P = "core-convert:"
 BUILDING = ("building", "running", "in_progress")
@@ -150,6 +153,65 @@ STATUS_LINE = ("core-convert: STATUS=%s live=%d expected=%d added=%d retired=%d 
                "kept=%d reason=%s")
 EXIT = {"consolidated": 0, "not-applicable": 0, "work": 1, "refused": 2,
         "retire-pending": 3, "failed": 4, "added": 0, "retired": 0}
+
+
+def _bind_ceo(box):
+    """Bind CEO_ID to the agent the owner's channel reaches (never assume ``main``).
+
+    Boxes bound this way have no ``main`` at all: Telegram is bound to
+    dept-master-orchestrator. The planner's resolver is the one rule; every
+    function below reads the module global at call time. ponytail: one
+    process-wide id, resolved once per run before anything else reads it.
+    """
+    global CEO_ID
+    if roster is None or not hasattr(roster, "resolve_ceo_id"):
+        return CEO_ID
+    try:
+        CEO_ID = roster.resolve_ceo_id(box.maybe_cfg() or {})
+    except Exception:  # noqa: BLE001 - an unreadable config keeps the legacy id
+        pass
+    ADD_GUARD.add(CEO_ID)
+    FORBIDDEN.add(CEO_ID)
+    if repair is not None:
+        repair.HEAD_WS = lambda head_id: _head_workspace(box, head_id)
+        repair.CEO_WS = lambda: _ceo_workspace(box)
+    return CEO_ID
+
+
+# Sections the running gateway (not this converter) writes: stamps, hooks,
+# wizard markers. They never belong to the convert proof (a half-converted box: "settings
+# section changed: meta" failed a correct convert and a stale copy was written
+# back over the gateway's own write).
+GATEWAY_STAMP_SECTIONS = ("meta", "hooks", "wizard")
+OWNED_ROOT_KEYS = ("bindings", "tools")
+
+
+def _restore_owned_sections(box, before_path):
+    """Put back ONLY what this converter owns (agents roster, bindings, tools).
+
+    Never writes the stale copy over the file: every other section (the
+    gateway's meta/hooks/wizard stamps included) stays as the live file has it.
+    """
+    before = load_config_strict(before_path)
+
+    def mutate(cfg):
+        b_agents = before.get("agents") if isinstance(before.get("agents"), dict) else {}
+        c_agents = cfg.get("agents")
+        if not isinstance(c_agents, dict):
+            c_agents = cfg["agents"] = {}
+        for key in ("entries", "list"):
+            if key in b_agents:
+                c_agents[key] = json.loads(json.dumps(b_agents[key]))
+            else:
+                c_agents.pop(key, None)
+        for key in OWNED_ROOT_KEYS:
+            if key in before:
+                cfg[key] = json.loads(json.dumps(before[key]))
+            else:
+                cfg.pop(key, None)
+        return True
+
+    _config_write(box, mutate)
 
 
 def _env_seconds(name, default, floor):
@@ -636,10 +698,10 @@ def _prove_settings(before, after, allowed_ids, successors=None):
     as its approved successor and nothing else.
     """
     for key in before:
-        if key not in after:
+        if key not in after and key not in GATEWAY_STAMP_SECTIONS:
             return False, "settings lost top-level key %s" % key
     for key in set(before) | set(after):
-        if key in ("agents", "bindings"):
+        if key in ("agents", "bindings") or key in GATEWAY_STAMP_SECTIONS:
             continue
         if key == "tools":
             if not _ceo_tools_only(before, after, successors):
@@ -3711,6 +3773,41 @@ def _classify_obligation(box, folder, name, row, now):
     return row
 
 
+def _memory_uncarried(box):
+    """Ids of retired folders whose memory is not yet in their head's MEMORY.md."""
+    if repair is None:
+        return []
+    cfg = box.maybe_cfg() or {}
+    try:
+        return [aid for aid, folder in repair.retired_sources(box.root, cfg, None).items()
+                if not repair.memory_carried(box.root, cfg, aid, folder)]
+    except Exception:  # noqa: BLE001 - unreadable: say nothing is proven carried
+        return ["unreadable"]
+
+
+_SWEEP_OK = False  # set only by do_convert once every proof passed in this run
+
+
+def _receipt_allows_sweep(box, receipt):
+    """The 48-hour sweep never runs on a failed or partial conversion.
+
+    It needs the marker (phase added or retired) and a receipt that is not
+    refused or marked incomplete. Anything else keeps every archived folder.
+    """
+    try:
+        state = box.st()
+        rc = receipt if isinstance(receipt, dict) else box.rc()
+    except Exception:  # noqa: BLE001
+        return False
+    if "refused" in rc:
+        return False
+    if _SWEEP_OK:
+        return True
+    if state.get(MARKER_KEY) != MARKER or str(state.get(PHASE_KEY) or "") not in ("added", "retired"):
+        return False
+    return rc.get("completed") is not False
+
+
 def _pending_retention_sweep(box):
     """Read-only: [(id, epoch, age_seconds)] for agents-retired/ folders
     whose valid .moved-at stamp is >48h old AND whose frozen obligation is
@@ -3805,6 +3902,8 @@ def _obligation_ready_to_sweep(box, folder, aid, now, prev_row=None):
             return False, "retention not elapsed", row
         if not Path(folder).is_dir() or Path(folder).is_symlink():
             return False, "destination unreadable at delete boundary", row
+        if repair is not None and not repair.memory_carried(box.root, box.maybe_cfg() or {}, aid, folder):
+            return False, "memory not carried into the head's MEMORY.md", row
         row = _classify_obligation(box, folder, aid, row, now)
         rows = _json(Path(box.retired_receipt)).get(RETIRED_OBLIGATIONS_KEY) or {}
         if isinstance(rows, dict):
@@ -3840,6 +3939,16 @@ def _sweep_retired_folders(box, receipt=None, now=None):
     base = Path(box.agents_retired)
     now = float(time.time()) if now is None else float(now)
     deleted, kept, warnings = [], [], []
+    if not _receipt_allows_sweep(box, receipt):
+        print("%s retention sweep skipped: the conversion is not complete" % P)
+        return deleted
+    if repair is not None:
+        # Carry first: a folder whose memory is not in its head's MEMORY.md is
+        # never deleted (the gate below re-checks it per folder).
+        try:
+            repair.carry_memories(box.root, box.maybe_cfg() or {}, box.st(), receipt)
+        except Exception as exc:  # noqa: BLE001
+            print("%s retention sweep carry failed: %s" % (P, exc))
     try:
         entries = sorted(base.iterdir(), key=lambda q: q.name)
     except OSError:
@@ -4708,6 +4817,8 @@ def consolidated_now(box, plan=None):
         return False
     if _carry_migration_pending(box):
         return False
+    if _repair_blockers(box) or _memory_uncarried(box):
+        return False  # a converted box with defects is repaired by the next apply
     # R1 retention: a due sweep (>48h stamps) is pending work for the same
     # reason -- the updater only applies when the check says work, and the
     # sweep runs inside --apply catch-up. Read-only; deletes nothing.
@@ -5383,11 +5494,11 @@ def do_add(box):
     flush_receipt(box, receipt)
     before_copy = box.receipt.with_suffix(".config.before.json")
     if before_copy.is_file():
-        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
+        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(receipt.get("repair_changed") or ()) | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
                                            load_config_strict(box.config), allowed, s11)
         if not ok_settings:
-            _write_bytes_if_changed(box.config, before_copy.read_bytes())
+            _restore_owned_sections(box, before_copy)
             _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
             receipt["completed"] = False
             receipt["refused"] = why
@@ -5429,7 +5540,7 @@ def _restore_config(box, receipt):
     sha = receipt.get("config_sha256_before") or ""
     backup = box.receipt.with_suffix(".config.before.json")
     if backup.is_file() and (not sha or _sha(backup) == sha):
-        _write_bytes_if_changed(box.config, backup.read_bytes())
+        _restore_owned_sections(box, backup)
         return
 
     def strip(cfg):
@@ -5929,6 +6040,62 @@ def _canary_gate(box):
     return "canary not proven: %s" % why
 
 
+def _repair_step(box, state, receipt):
+    """The idempotent repair of a converted or half-converted box.
+
+    CEO named, one display name per agent, allowAgents for every head (one
+    locked settings write), then folded memories carried into the right head's
+    MEMORY.md, per-head and CEO files regenerated, the Command Center board
+    reconciled. Never registers a retired agent, never deletes a folder.
+    Returns the ids the settings write changed (the settings proof allows them).
+    """
+    if repair is None:
+        return []
+    changed = []
+    _config_write(box, lambda cfg: bool(changed.extend(repair.repair_cfg(cfg, state))) or True)
+    # Files an earlier run recorded and nobody has touched since: our own
+    # rewrite below may change them, and only those get a fresh digest. A file
+    # already altered by someone else keeps its old digest and still fails.
+    clean = []
+    try:
+        dr, ad = Path(departments_root(box, box.st())), box.agents
+        recorded = receipt.get("moved_hashes") if isinstance(receipt.get("moved_hashes"), dict) else {}
+        for raw in receipt.get("files_moved") or ():
+            text = str(raw)
+            wanted = {recorded[k] for k in _rel_keys(text, dr, ad) if k in recorded}
+            if Path(text).is_file() and _sha(text) in wanted:
+                clean.append(text)
+    except Exception:  # noqa: BLE001 - nothing provable: re-baseline nothing
+        clean = []
+    try:
+        report = repair.finish(box.root, box.cfg(), state, receipt,
+                               depts_root=departments_root(box, box.st()))
+    except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
+        report = {"error": str(exc)}
+        print("%s warn: repair step failed: %s" % (P, exc))
+    receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
+    receipt["repair"] = {"changed": sorted(set(changed)),
+                         "carried": [c.get("id") for c in report.get("carried") or ()],
+                         "shared_unified": report.get("shared"), "homes_merged": report.get("homes"),
+                         "cc": report.get("cc"), "error": report.get("error")}
+    if clean:
+        _record_moved(receipt, clean, dr, ad)
+    return list(receipt["repair_changed"])
+
+
+def _repair_blockers(box):
+    """What keeps the marker off: unnamed CEO, shipped-name duplicates, missing delegation."""
+    if repair is None:
+        return []
+    cfg = box.maybe_cfg() or {}
+    out = []
+    for item in repair.problems(cfg, box.st()):
+        if item.startswith("completion-path"):
+            continue  # a client's own restriction; recorded, never blocks
+        out.append(item)
+    return out
+
+
 def do_convert(box):
     canary_refusal = _canary_gate(box)
     if canary_refusal:
@@ -6332,6 +6499,7 @@ def do_convert(box):
     _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
     if ceo_seen and ceo_seen[0]:
         receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
+    _repair_changed = _repair_step(box, state, receipt)
     s11 = _retarget_successors(receipt)
     receipt["delegation_reachability"] = _reachability_report(load_config_strict(box.config), s11)
     flush_receipt(box, receipt)
@@ -6339,12 +6507,10 @@ def do_convert(box):
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
         touched = {r.get("id") for r in receipt.get("added") or []} | \
-            {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
+            {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | set(_repair_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11)
         if not ok_settings:
-            _write_bytes_if_changed(
-                box.config,
-                box.receipt.with_suffix(".config.before.json").read_bytes())
+            _restore_owned_sections(box, box.receipt.with_suffix(".config.before.json"))
             receipt["completed"] = False
             receipt["refused"] = why
             flush_receipt(box, receipt)
@@ -6392,10 +6558,15 @@ def do_convert(box):
     plan2 = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
     live_now = _live_ids(box.cfg())
     expected_now = set((plan2 or {}).get("expected_agents") or [])
+    _blockers = _repair_blockers(box)
+    if _blockers:
+        print("%s consistency: %s" % (P, "; ".join(_blockers)))
     done = (not failure and not pending and ok_memory and ok_verdict and jobs_ok
             and fold_supported and ok_heads and bool(expected_now)
-            and set(live_now) == expected_now)
+            and set(live_now) == expected_now and not _blockers)
     if done:
+        global _SWEEP_OK
+        _SWEEP_OK = True
         try:
             _catchup_retired_folders(box, receipt)
         except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
@@ -6442,6 +6613,8 @@ def do_convert(box):
         reason = "heads proof: %s" % (why_heads or "failed")
     elif not expected_now:
         reason = "planner has no expected_agents"
+    elif _blockers:
+        reason = "consistency: %s" % _blockers[0]
     else:
         reason = "%d live, %d expected" % (len(live_now), len(expected_now))
     pending_rows = {}
@@ -6814,12 +6987,14 @@ def main(argv=None):
     parser.add_argument("--root", help="OpenClaw root (default: /data/.openclaw or ~/.openclaw)")
     parser.add_argument("--apply", action="store_true", help="write; without it, plan only")
     parser.add_argument("--check", action="store_true", help="alias of the read-only plan")
-    parser.add_argument("--phase", choices=("convert", "add", "retire", "catchup-retired"), default="convert")
+    parser.add_argument("--phase", choices=("convert", "add", "retire", "catchup-retired", "repair"), default="convert")
     parser.add_argument("--only", help="with --phase retire or --rollback: one agent id")
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--remove-heads", action="store_true",
                         help="with --rollback: also take the added heads off (their files stay)")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--repair-due", action="store_true",
+                        help="print yes/no: a converted box still has CEO, label, delegation or carry defects")
     parser.add_argument("--archive-stale-parity-marker", action="store_true", help="archive a stale registry-parity refusal marker (N5); rc0 when clear, rc3 when stands")
     parser.add_argument("--unarchive-retired-folders", action="store_true",
                         help="undo R1 folder moves (folders back; config untouched)")
@@ -6837,6 +7012,7 @@ def main(argv=None):
     except ValueError as exc:
         print("%s refused: %s" % (P, exc))
         return _emit(box, "refused", reason="openclaw.json is not strict JSON")
+    _bind_ceo(box)
     try:
         if args.rollback:
             return do_rollback(box, args.remove_heads, args.only)
@@ -6844,6 +7020,11 @@ def main(argv=None):
             return do_archive_stale_parity_marker(box)
         if args.unarchive_retired_folders:
             return do_unarchive_retired(box)
+        if args.repair_due:
+            due = bool(_repair_blockers(box) or _memory_uncarried(box)) and \
+                box.st().get(MARKER_KEY) == MARKER
+            print("yes" if due else "no")
+            return 0
         if args.status:
             return do_status(box, args.json)
         if not args.apply:

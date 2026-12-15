@@ -60,9 +60,18 @@ CONFIG_CANDIDATES = ("/data/.openclaw/openclaw.json", "~/.openclaw/openclaw.json
 # The three agents kept for one release: code in both repositories calls them
 # by name (plan section 4.1, row 13). They are never retired and never renamed.
 KEPT_THREE = ("dept-presentations", "dept-podcast", "dept-master-orchestrator")
-CEO_ID = "main"
+CEO_ID = "main"  # the legacy default; the live CEO is resolve_ceo_id()
 CEO_DISPLAY_NAME = "CEO / Master Orchestrator"
 GENERAL_ID = "dept-general-task"
+# Agents an owner's channel may be bound to and still be the CEO (never a head).
+CEO_CAPABLE_DEPT_IDS = ("dept-master-orchestrator", "dept-ceo")
+# Kept specialists get their own label under their group, never the head's
+# "Head Of <group>" (two agents on one display name was defect C).
+KEPT_LABELS = {
+    "dept-presentations": "Presentations Specialist (Creative & Media)",
+    "dept-podcast": "Podcast Specialist (Creative & Media)",
+    "dept-master-orchestrator": "Master Orchestrator Desk (Leadership & Planning)",
+}
 
 # D15, operator rescue desk.
 DESK_AGENT = "dept-rescue-rangers"
@@ -252,6 +261,59 @@ def ceo_display_name(given_name=None):
     return "%s - %s" % (CEO_DISPLAY_NAME, given) if given else CEO_DISPLAY_NAME
 
 
+def kept_display_name(agent_id):
+    """The distinct specialist label of a kept agent, or "" when it has none."""
+    return KEPT_LABELS.get(str(agent_id), "")
+
+
+def resolve_ceo_id(config, live=None):
+    """The agent the owner's channel reaches: bound first, then default, then main.
+
+    1. an account-level (no peer filter) binding, Telegram first, whose agent is
+       CEO capable: ``main``, ``dept-master-orchestrator``, ``dept-ceo`` or any
+       agent that is not a ``dept-`` specialty/head;
+    2. the live entry carrying ``default: true`` (same capability test);
+    3. ``main`` when live; 4. ``dept-master-orchestrator`` / ``dept-ceo`` when live;
+    5. the legacy id ``main``.
+    The CEO is a role above the eleven departments, not the literal id ``main``.
+    """
+    config = config if isinstance(config, dict) else {}
+    rows = live if live is not None else read_live_roster(config)
+    by_id = {str(rid).lower(): (str(rid), entry) for rid, entry in rows}
+
+    def capable(agent_id):
+        low = str(agent_id).lower()
+        if low not in by_id:
+            return ""
+        real = by_id[low][0]
+        if real.lower() == "main" or real.lower() in CEO_CAPABLE_DEPT_IDS:
+            return real
+        if is_operator_desk(real):
+            return ""
+        return "" if real.lower().startswith("dept-") else real
+
+    ranked = []
+    for index, binding in enumerate(config.get("bindings") or ()):
+        match = binding.get("match") if isinstance(binding, dict) and isinstance(binding.get("match"), dict) else None
+        if match is None or match.get("peer") or match.get("guildId") or match.get("teamId"):
+            continue
+        ranked.append((0 if str(match.get("channel") or "").lower() == "telegram" else 1,
+                       index, binding.get("agentId")))
+    for _rank, _index, agent_id in sorted(ranked, key=lambda r: (r[0], r[1])):
+        real = capable(agent_id)
+        if real:
+            return real
+    for rid, entry in rows:
+        if isinstance(entry, dict) and entry.get("default") is True:
+            real = capable(rid)
+            if real:
+                return real
+    for candidate in ("main",) + CEO_CAPABLE_DEPT_IDS:
+        if candidate in by_id:
+            return by_id[candidate][0]
+    return CEO_ID
+
+
 def is_shipped_default_name(name, agent_id=""):
     """True when a live name is empty or one the build itself would write.
 
@@ -263,6 +325,8 @@ def is_shipped_default_name(name, agent_id=""):
     if agent_id and value.lower() == str(agent_id).strip().lower():
         return True
     if value.startswith("Head Of "):
+        return True
+    if value in KEPT_LABELS.values():
         return True
     if value.lower() == CEO_DISPLAY_NAME.lower() or value.lower().startswith(
             CEO_DISPLAY_NAME.lower() + " - "):
@@ -659,6 +723,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     removed = _removed_departments(state)
     custom = _custom_departments(state, table)
     shipped = shipped_agent_ids(table)
+    ceo_id = resolve_ceo_id(config, live)
     live_ids = {rid.lower() for rid, _ in live}
     live_by_id = {rid.lower(): (rid, entry) for rid, entry in live}
     client_owned = _client_owned_ids(state, live_by_id)
@@ -695,7 +760,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     for agent_id in sorted(client_owned):
         if agent_id in {h["id"] for h in heads + custom_heads}:
             continue
-        if agent_id.lower() in (CEO_ID.lower(), GENERAL_ID.lower()) or is_operator_desk(agent_id):
+        if agent_id.lower() in (ceo_id.lower(), GENERAL_ID.lower()) or is_operator_desk(agent_id):
             continue
         slug = agent_id[5:] if agent_id.lower().startswith("dept-") else agent_id
         if slug in removed or is_placeholder_department(slug):
@@ -716,7 +781,10 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     custom_agent_ids = {h["id"] for h in custom_heads}
     kept, kept_ids = [], set()
     for agent_id in KEPT_THREE:
-        kept.append({"id": agent_id, "kind": "agent", "reason": KEPT_BY_NAME})
+        if agent_id == ceo_id:
+            continue  # the CEO is the top-level role, not a kept specialist
+        kept.append({"id": agent_id, "kind": "agent", "reason": KEPT_BY_NAME,
+                     "label": kept_display_name(agent_id)})
         kept_ids.add(agent_id)
     # D15 is operator-only: the desk is kept where it lives, never added. The
     # build registers every agent on `kept_agents`, so a desk listed on a client
@@ -745,7 +813,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
                 held.append({"id": real_id, "reason": "shipped and client evidence",
                              "kept_reason": client_owned[real_id]})
             continue
-        if real_id in (CEO_ID, GENERAL_ID) or real_id in head_ids or real_id in kept_ids:
+        if real_id in (ceo_id, GENERAL_ID) or real_id in head_ids or real_id in kept_ids:
             continue
         if is_operator_desk(real_id):
             continue
@@ -832,7 +900,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     # A custom head joins only once it is live: it is the client's, "exactly as
     # it is" (rule 4), so a build-record row whose department has no agent yet
     # never inflates the count (operator Mac: 34, not 35).
-    expected = {CEO_ID}
+    expected = {ceo_id}
     for agent_id in live_ids:
         real_id = live_by_id[agent_id][0]
         if real_id not in fold_ids:
@@ -844,9 +912,11 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     expected |= {row["id"] for row in kept if row.get("kind") == "agent"}
 
     _result = {
-        "ceo": {"id": CEO_ID,
+        "ceo": {"id": ceo_id,
+                "default": True,
+                "routes_to": sorted(h["id"] for h in heads + custom_heads),
                 "name": _effective_name(ceo_display_name(names.get("ceo")),
-                                        _live_name(live_by_id, CEO_ID), CEO_ID)},
+                                        _live_name(live_by_id, ceo_id), ceo_id)},
         "heads": heads,
         "kept": kept,
         "custom_heads": custom_heads,
