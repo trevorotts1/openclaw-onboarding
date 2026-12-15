@@ -8,6 +8,7 @@ tries v2 then legacy, like crypto.ts decryptEnvelope(); it never writes.
   L1  legacy-encrypted + v2 salt present -> reader decrypts, qc PASSes (rc=0)
   L2  v2-encrypted + legacy salt present -> still decrypts, qc PASSes
   L3  neither key matches -> fails cleanly ('undecryptable', qc rc=1)
+  L5  corrupt (wrong-size) v2 file + valid legacy salt -> fails closed, legacy not tried
   L4  the reader never wrote anything (files and dir listing unchanged)
 
 Hermetic: fake $HOME under a tempdir. Usage: python3 test-interview-key-legacy-fallback.py
@@ -81,6 +82,16 @@ def main():
                 check(qc.returncode == 1 and "undecryptable" in (qc.stdout + qc.stderr),
                       f"qc rc=1 undecryptable (got {qc.returncode})")
             check(snapshot(home) == before, "reader wrote nothing")
+        print("\n[L5 corrupt v2 file, legacy-encrypted]")
+        envelope = enc(transcript, legacy_key)
+        home = fixture("L5", envelope)
+        (home / ".openclaw" / ".interview-key-salt.v2").write_bytes(os.urandom(10))
+        os.environ["HOME"] = str(home)
+        text, reason = T.decrypt_envelope(envelope)
+        check(text is None and reason.startswith("no key material") and "10 bytes" in reason,
+              f"corrupt v2 fails closed, legacy not tried (got {text and 'plaintext'!r}, {reason[:60]!r})")
+        qc = U.run_qc(home, None)
+        check(qc.returncode != 0, f"qc fails on corrupt v2 (rc={qc.returncode})")
     finally:
         if saved_home is not None:
             os.environ["HOME"] = saved_home

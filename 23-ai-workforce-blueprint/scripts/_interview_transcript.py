@@ -139,8 +139,10 @@ def resolve_interview_keys() -> tuple:
     READ-ONLY: never creates or rewrites key material or the transcript.
     Returns (keys: list[bytes], reason: str). keys is empty iff nothing could be
     resolved; reason then explains why (or, when keys exist, names the sources).
-    A key file that exists but is unusable is reported and never guessed around;
-    it does not stop a later source from being tried when an earlier one is fine.
+    A v2 key file that exists but is unusable (wrong size/unreadable) returns
+    ([], reason) at once and the legacy key is NOT tried, exactly like crypto.ts
+    (readV2Key throws InterviewKeyUnavailable). A missing v2 file falls through
+    to legacy.
     """
     keys: list = []
     labels: list = []
@@ -154,8 +156,9 @@ def resolve_interview_keys() -> tuple:
     else:
         material, reason = _read_key_file(v2_path, V2_FILE_BYTES, "v2 interview key file")
         if reason is not None:
-            problems.append(reason)
-        elif material is not None:
+            # crypto.ts readV2Key() throws here and never tries legacy: fail closed.
+            return [], reason
+        if material is not None:
             keys.append(material[32:64])
             labels.append("key-file-v2")
 
