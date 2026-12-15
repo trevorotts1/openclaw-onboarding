@@ -779,7 +779,7 @@ class CeoRouting(unittest.TestCase):
             self.assertIn(home, live_departments, aid)
             self.assertEqual(roster._head_for(TABLE, {}, aid), TABLE["departments"][home]["agent"])
 
-    def test_failed_final_proof_keeps_a_consistent_forward_state(self):
+    def test_failed_final_proof_lands_consistent_forward_state_with_marker(self):
         root = self.fresh("failproof")
         folded = self.seed_folded_agents(root)
         saved = dict(os.environ)
@@ -789,7 +789,7 @@ class CeoRouting(unittest.TestCase):
         try:
             conv = _load("t_conv_fail", "core-company-convert.py")
             conv._prove_settings = lambda *a, **k: (False, "settings section changed: plugins (forced)")
-            self.assertEqual(conv.main(["--root", str(root), "--apply", "--phase", "convert"]), 4)
+            conv.main(["--root", str(root), "--apply", "--phase", "convert"])
         finally:
             os.environ.clear()
             os.environ.update(saved)
@@ -798,9 +798,38 @@ class CeoRouting(unittest.TestCase):
         self.assertTrue(set(HEAD_IDS) <= live, "heads dropped by the failed proof")
         self.assertFalse(set(folded) & live)
         self.assertEqual([b["agentId"] for b in cfg.get("bindings") or [] if b.get("agentId") not in live], [])
-        self.assertIsNone(self.state(root).get("rosterModel"))
+        # all-or-nothing: the forward roster is consistent, so the marker lands
+        # and the failure is on the receipt; retired folders are not swept.
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+        rc = json.loads((Path(root) / "workspace" / ".core-company-convert.receipt.json").read_text())
+        self.assertIn("forced", rc.get("settings_proof_failure", ""))
         self.assertTrue(all((Path(root) / "agents-retired" / a).is_dir() for a in folded))
         self.assert_converted(self.run_conv(root))
+
+    def test_custom_client_agent_shares_the_three_files(self):
+        root = self.fresh("customshare")
+        cfg = self.cfg(root)
+        ws = Path(root) / "workspace" / "departments" / "zebra-team"
+        ws.mkdir(parents=True)
+        for n in ("AGENTS.md", "TOOLS.md", "USER.md"):
+            (ws / n).write_text("old drifted %s\n" % n)
+        (ws / "SOUL.md").write_text("zebra soul\n")
+        cfg["agents"]["entries"]["dept-zebra"] = dict(cfg["agents"]["entries"].get("dept-zebra") or {"name": "Zebra"}, workspace=str(ws))
+        write_json(Path(root) / "openclaw.json", cfg)
+        self.seed_folded_agents(root)
+        self.run_conv(root)
+        canon = (Path(root) / "agents" / "main" / "AGENTS.md").read_bytes()
+        self.assertEqual((ws / "AGENTS.md").read_bytes(), canon)
+        chk = subprocess.run([sys.executable, "-I", str(HERE / "core_files.py"), "--check", "--json",
+                              "--root", str(Path(root) / "workspace"),
+                              "--config", str(Path(root) / "openclaw.json"),
+                              "--state", str(Path(root) / "workspace" / ".workforce-build-state.json")],
+                             capture_output=True, text=True, timeout=120,
+                             env=dict(os.environ, HOME=str(Path(root).parent)))
+        self.assertEqual(json.JSONDecoder().raw_decode(chk.stdout)[0]["not_shared"], 0, chk.stdout[-1500:])
+        self.assertEqual((ws / "SOUL.md").read_text(), "zebra soul\n")
+        self.assertFalse((ws / "SOUL.md").is_symlink())
+        self.assertEqual(self.run_conv(root, "--repair-due").stdout.strip().splitlines()[-1], "no")
 
     def test_repair_due_clears_with_an_uncarriable_operator_retired_folder(self):
         root = self.fresh("uncarriable")

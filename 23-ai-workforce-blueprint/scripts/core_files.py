@@ -452,7 +452,13 @@ def canonical_shared(root, config):
     """The box's canonical shared files: the CEO workspace's, else each agent's."""
     out = {}
     real_id, entry = entry_of(config, ceo_id_of(config))
+    # Same chain as the converter's _ceo_workspace (which the repair syncs to):
+    # the CEO entry, then agents.defaults.workspace, then <root>/workspace.
     ws = workspace_of(entry)
+    if ws is None:
+        defaults = (config.get("agents") or {}).get("defaults") if isinstance(config, dict) else None
+        raw = defaults.get("workspace") if isinstance(defaults, dict) else None
+        ws = Path(os.path.expanduser(str(raw))) if raw else (Path(root) / "workspace" if root else None)
     if ws is not None:
         for name in SHARED_NAMES:
             path = ws / name

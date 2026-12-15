@@ -6571,6 +6571,28 @@ def do_convert(box):
             if not any(r.get("done") and r.get("id") != CEO_ID
                        for r in receipt.get("retired") or []):
                 _restore_owned_sections(box, box.receipt.with_suffix(".config.before.json"))
+            else:
+                # Folds are done: land everything or roll everything back.
+                _plan_x = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
+                _exp_x = set((_plan_x or {}).get("expected_agents") or [])
+                if (not pending and _exp_x and set(_live_ids(box.cfg())) == _exp_x
+                        and not _repair_blockers(box)):
+                    # Forward roster is consistent: write the marker so Command
+                    # Center resolves every retired specialty now; the proof
+                    # failure stays on the receipt. No retired-folder sweep.
+                    _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
+                    receipt["completed"] = True
+                    receipt["pending"] = {}
+                    receipt["settings_proof_failure"] = why
+                    flush_receipt(box, receipt)
+                    print("%s converted with a settings proof failure recorded: %s" % (P, why))
+                    return _emit(box, "consolidated", plan=_plan_x)
+                receipt["completed"] = False
+                receipt["refused"] = why
+                flush_receipt(box, receipt)
+                print("%s failed, rolling everything back: %s" % (P, why))
+                do_rollback(box, remove_heads=True)
+                return _emit(box, "failed", reason=why, plan=plan)
             receipt["completed"] = False
             receipt["refused"] = why
             flush_receipt(box, receipt)

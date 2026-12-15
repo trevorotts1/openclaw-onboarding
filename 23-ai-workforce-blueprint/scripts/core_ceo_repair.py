@@ -791,8 +791,8 @@ def unify_shared(root, cfg, state, tbl=None, dry=False):
     When the installed workspace guard rejects links (``guard_accepts_links``) a
     link would blind the agent, so the same call keeps byte-identical real copies
     instead and turns any link there back into a copy. A differing real file is kept
-    beside as ``<name>.bak-unify-<sha8>`` first. Only the CEO, the eleven heads and
-    the kept three are touched; a client's own agent never is. Returns changed
+    beside as ``<name>.bak-unify-<sha8>`` first. Every registered agent with a
+    workspace is covered. Returns changed
     paths; ``dry=True`` only lists them (drift).
     """
     tbl = tbl or table()
@@ -805,8 +805,10 @@ def unify_shared(root, cfg, state, tbl=None, dry=False):
         return []
     link = guard_accepts_links()
     changed = []
-    ids = {roster.resolve_ceo_id(cfg)} | set(head_map(tbl)) | set(KEPT_IDS)
-    for aid in sorted(ids & set(_rows(cfg))):
+    # Every registered agent that has a workspace (client agents and subagents
+    # included): Trevor, Dec 15 2026, "all of her agents, subagents included".
+    ids = set(_rows(cfg))
+    for aid in sorted(ids):
         # the agent's WORKSPACE (what core_files.py --check reads), not agents/<id>
         folder = head_workspace(cfg, aid)
         if folder is None or folder == ws:
