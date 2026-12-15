@@ -259,17 +259,19 @@ TAGGED_TOP = re.compile(
 SELF_TOP = re.compile(
     r"\b(?:You are|I am)\s+([A-Z][\w.'’-]*),?\s+the\s+AI\s+CEO\b")
 
-# Where the bloat comes from, with both files and the exact lines that append.
-# --check reports this; --apply never edits either file.
+# Where the bloat comes from. Anchor by symbol/content, never a raw line
+# number: files grow and the pin rots (item 7a). --check reports this;
+# --apply never edits either file.
 CAUSE = {
     "step": "shared-files unify (link_shared_core_files) used to append a divergent "
             "shared file's unique blocks into that agent's own IDENTITY.md; ROW A15 "
             "archives them to identity-archive/PRESERVED.<stamp>.md instead",
     "rule": "repo AGENTS.md rule N29",
-    "update-skills.sh": "shared-files PRESERVE block, lines 3926-3947 "
-                        "(it used to append '<!-- PRESERVED FROM ... -->' to IDENTITY.md; "
-                        "ROW A15 makes it archive to identity-archive/PRESERVED.<stamp>.md instead)",
-    "install.sh": "the same block, lines 3312-3333 (fixed the same way by ROW A15)",
+    "update-skills.sh": "shared-files PRESERVE block (link_shared_core_files; "
+                        "'<!-- PRESERVED FROM' archive marker -> "
+                        "identity-archive/PRESERVED.<stamp>.md, never IDENTITY.md)",
+    "install.sh": "the same block (link_shared_core_files; "
+                  "'<!-- PRESERVED FROM' archive marker, ROW A15)",
     "measured_operator_mac": "dept-ai-ceo/IDENTITY.md: 386,546 characters; 13 PRESERVED "
                              "markers; 384,451 characters follow the first one",
 }

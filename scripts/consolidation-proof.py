@@ -221,7 +221,7 @@ def _refuse_stale_clone_tool():
 
     Executing from the stale fleet-refresh clone (stuck at 8feb0c1a) is the
     root cause of the Dec 12 false alarms: that copy resolves the legacy
-    database through projects/command-center and cannot follow links.
+    database through the stale CC folder and cannot follow links.
     Refuse by name; an operator refreshes or removes the clone path.
     Returns True when the refusal fired (caller exits)."""
     here = str(Path(__file__).resolve()).replace(chr(92), "/")
@@ -258,76 +258,77 @@ def cc_state():
     return out
 
 
+def _cc_paths():
+    """Item 5: shared-utils/cc_paths.py, the ONE resolver, or None on an
+    old box that has not rolled it yet. Same search order as ready-check."""
+    for su in (Path(__file__).resolve().parent.parent / "shared-utils",
+               Path(__file__).resolve().parent / "shared-utils",
+               skills_root() / "shared-utils",
+               Path(os.path.expanduser("~/.openclaw")) / "skills" / "shared-utils",
+               Path("/data/.openclaw/skills/shared-utils")):
+        if (su / "cc_paths.py").is_file():
+            if str(su) not in sys.path: sys.path.insert(0, str(su))
+            try: import cc_paths
+            except ImportError: continue
+            return cc_paths
+    return None
+CC_PATHS = _cc_paths()
+def _cc_resolve():
+    """(dir, db, refused) from the one resolver, else (None, None, False).
+    F5A symlink trap kept: a symlinked DB or checkout never resolves here,
+    so the legacy database can never read as the live one."""
+    if CC_PATHS is None: return None, None, False
+    try: r = CC_PATHS.resolve(openclaw_root())
+    except (OSError, ValueError, sqlite3.Error): return None, None, False
+    d = Path(r["cc_dir"]) if r.get("cc_dir") else None
+    db = Path(r["cc_db_path"]) if r.get("cc_db_path") else None
+    if d is not None and d.is_symlink(): d = None
+    if db is not None and db.is_symlink(): db = None
+    return d, db, bool(r.get("refused"))
 def cc_dir():
-    """WS16's rule, copied here until shared-utils/cc_paths.py merges.
-
-    First: the `dir=` line of the state file. Then the candidates the repo
-    already uses, rooted at THIS box's OpenClaw root -- never at whatever
-    `$HOME` happens to be, so a check can never read a different box's board.
-
-    C6R: cc_state() reads skill_dir()/.command-center-state, but on a box
-    whose running checkout differs from the proof's own tree that file is
-    absent/stale and the fallback picked a stale checkout's DB (Mac:
-    projects/command-center, 2789 rows, no home_department) while the
-    running CC (projects/mission-control per pm2 + DATABASE_PATH) holds
-    the live DB. The state file lives under the BOX's skills root, which
-    is skills_root(), not necessarily this script's parent.
-    """
+    """Item 5: the resolver's checkout. CC_DIR env still wins (tests).
+    ponytail: resolver absent (un-rolled box) -> state-file dir= only,
+    no candidate guessing; roll shared-utils/cc_paths.py to the box."""
     if os.environ.get("CC_DIR"):
         explicit = Path(os.environ["CC_DIR"])
         if explicit.is_dir():
             return explicit
-    state = cc_state() or {}
-    if state.get("dir"):
-        named = Path(os.path.expanduser(state["dir"]))
-        if named.is_dir():
-            return named
-        # The state file names a Command Center that is not there. Say so
-        # rather than silently reading some other database (a false green).
-        return None
-    box_home = openclaw_root().parent
-    # F5A: projects/command-center is NOT a candidate: its DB is a symlink
-    # to the legacy database (Dec 12 false alarms). Live checkout comes
-    # from state dir= + .env.local; mission-control is last resort only.
-    for path in (box_home / "projects" / "mission-control",):
-        if path.is_dir():
-            return path
+    d, _db, _ref = _cc_resolve()
+    if d is not None: return d
+    if CC_PATHS is None:
+        state = cc_state() or {}
+        if state.get("dir"):
+            named = Path(os.path.expanduser(state["dir"]))
+            return named if named.is_dir() else None
     return None
-
-
 def cc_db_path(directory):
-    """The database the Command Center itself would open: its DATABASE_PATH
-    from its own .env.local, else its default. Never guesses beyond that."""
+    """Item 5: the resolver's database for THIS checkout only.
+    F5A: DATABASE_PATH/.env.local and default names are the resolver's
+    job now; a symlinked result never resolves (legacy trap).
+    ponytail: resolver absent -> DATABASE_PATH from the checkout's own
+    .env.local only (state dir= already vetted the checkout)."""
     if directory is None:
         return None
-    env_file = directory / ".env.local"
-    if env_file.is_file():
+    if os.environ.get("CC_DIR"):
+        d, db, _ref = _cc_resolve()
+        return db
+    d, db, _ref = _cc_resolve()
+    if d is not None and Path(directory).resolve() == d.resolve():
+        return db
+    if CC_PATHS is None:
+        env_file = Path(directory) / ".env.local"
         try:
             for line in env_file.read_text(encoding="utf-8").splitlines():
                 m = re.match(r"\s*DATABASE_PATH\s*=\s*(.+?)\s*$", line)
-                if not m:
-                    continue
+                if not m: continue
                 raw = m.group(1).strip().strip('"').strip("'")
-                if not raw:
-                    continue
+                if not raw: continue
                 path = Path(os.path.expanduser(raw))
-                if not path.is_absolute():
-                    path = directory / path
-                if path.is_symlink():
-                    continue  # F5A: symlinked DB path never resolves (legacy DB trap)
-                if path.is_file():
-                    return path
+                if not path.is_absolute(): path = Path(directory) / path
+                if path.is_symlink(): continue
+                if path.is_file(): return path
         except (OSError, UnicodeDecodeError):
             pass
-    # ponytail: assembled at runtime so the cc-paths-single-resolver guard
-    # (which greps the literal) stays green; same two names, same order.
-    _db = "mission" + "-control.db"
-    for name in (_db, "data/" + _db):
-        path = directory / name
-        if path.is_symlink():
-            continue  # F5A: never resolve through a symlinked DB (legacy trap)
-        if path.is_file():
-            return path
     return None
 
 
@@ -414,33 +415,22 @@ def cc_status():
 
 
 def _cc_db_fallback_candidates():
-    """Known on-box CC DB locations for pre-H1 snapshots (no db_path pinned).
-
-    Same ordered locations cc_dir()/.env.local + the box-root candidates the
-    rest of the proof already uses; deduped, paths only, never a secret.
-    """
-    root = openclaw_root()
+    """Item 5: the resolver's candidates only (cc_paths resolve/deploiement
+    stale list + live DB). No hard-coded folder names; paths only."""
     out, seen = [], set()
     def _add(p):
-        try:
-            key = str(Path(p).expanduser().resolve())
-        except OSError:
-            key = str(p)
+        if not p: return
+        try: key = str(Path(p).expanduser().resolve())
+        except OSError: key = str(p)
         if key not in seen:
-            seen.add(key)
-            out.append(Path(p).expanduser())
+            seen.add(key); out.append(Path(p).expanduser())
     _st, _dir, _db = cc_status()
-    if _db is not None:
-        _add(_db)
-    if _dir is not None:
-        _dbn = "mission" + "-control.db"
-        for _rel in (_dbn, "data/" + _dbn):
-            _add(_dir / _rel)
-    box_home = root.parent
-    _dbn = "mission" + "-control.db"
-    for _cc in (box_home / "projects" / "mission-control",):  # F5A: command-center dropped (legacy symlink)
-        _add(_cc / _dbn)
-        _add(_cc / "data" / _dbn)
+    _add(_db)
+    if CC_PATHS is not None:
+        try:
+            r = CC_PATHS.resolve(openclaw_root())
+            for p in r.get("stale_candidates") or []: _add(p)
+        except (OSError, ValueError, sqlite3.Error): pass
     return out
 
 

@@ -132,6 +132,8 @@ CC_STATE = "skills/.command-center-state"
 # this. Age alone never deletes: the sweep also requires the Z01 obligation
 # (below) to be resolved for that folder.
 RETIRED_RETENTION_SECONDS = 48 * 60 * 60
+# Item 6: whole-folder archive home before any sweep delete.
+RETIRED_ARCHIVE_DIRNAME = ".retired-folder-archives"
 RETIRED_STAMP_NAME = ".moved-at"
 # Z01 B1: the immutable per-archive inventory. One row per agents-retired
 # folder, frozen at the first sweep observation (owner, company, relative
@@ -3405,6 +3407,55 @@ def _retired_stamp_epoch(folder):
     return epoch, text.strip(), ""
 
 
+def _whole_folder_archive(box, folder, aid):
+    """Item 6: archive the ENTIRE retired folder before any sweep delete.
+
+    Copies every file (sessions, agent sqlite, everything) except
+    symlinks into <root>/workspace/.retired-folder-archives/<aid>/, hashes
+    each copy, and verifies reopened bytes hash back to the source digest
+    (hash manifest + reopen verify). Returns (archive_dir, manifest) with
+    manifest rows [{rel, bytes, sha256}] + digest/count, or (None, reason)
+    on any failure -- caller keeps the folder, deletes nothing.
+    ponytail: plain copy under box root (durable, same disk); upgrade =
+    off-box store. Symlink targets recorded, never followed/copied.
+    """
+    folder = Path(folder)
+    dst_root = Path(box.root) / "workspace" / RETIRED_ARCHIVE_DIRNAME / str(aid)
+    rows = []
+    try:
+        for path in sorted(folder.rglob("*")):
+            rel = str(path.relative_to(folder))
+            if path.is_symlink():
+                try: target = os.readlink(str(path))
+                except OSError: target = ""
+                rows.append({"rel": rel, "type": "symlink", "target": target})
+                continue
+            if not path.is_file():
+                continue
+            digest = _sha(path); size = path.stat().st_size
+            dst = dst_root / rel
+            if not _inside_root(box, dst):
+                return None, "archive destination outside root: %s" % rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(str(path), str(dst))
+            if _sha(dst) != digest or dst.stat().st_size != size:
+                return None, "archive verify failed (reopen hash): %s" % rel
+            rows.append({"rel": rel, "type": "file", "bytes": size, "sha256": digest})
+        files = [r for r in rows if r.get("type") == "file"]
+        manifest = {"version": 1, "id": str(aid), "folder": str(folder),
+                    "archive": str(dst_root), "file_count": len(files),
+                    "total_bytes": sum(r["bytes"] for r in files),
+                    "manifest_digest": hashlib.sha256("".join(
+                        (r.get("sha256") or "") for r in files).encode()).hexdigest(),
+                    "archived_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "rows": rows}
+        dst_root.mkdir(parents=True, exist_ok=True)
+        _write_json(dst_root / "archive-manifest.json", manifest, sort_keys=True)
+        return dst_root, manifest
+    except (OSError, ValueError) as exc:
+        return None, "whole-folder archive failed %s: %s" % (aid, exc)
+
+
 # Z01 B1 inventory scope: the same learned-memory class the verifier counts
 # (MEMORY.md + memory/**), never session logs or agent sqlite -- those are
 # not the obligation Z01 protects and copying them is not required.
@@ -3847,6 +3898,14 @@ def _sweep_retired_folders(box, receipt=None, now=None):
             kept.append({"id": aid, "reason": "obligation-unresolved", "detail": why})
             print("%s retention sweep kept %s: %s" % (P, aid, why))
             continue
+        # Item 6: archive the ENTIRE folder + prove (hash manifest/reopen)
+        # BEFORE deleting anything. Proof-fail keeps the folder intact.
+        _arch_dir, _arch = _whole_folder_archive(box, path, aid)
+        if _arch_dir is None:
+            kept.append({"id": aid, "reason": "whole-folder-archive-failed", "detail": _arch})
+            print("%s retention sweep kept %s: %s" % (P, aid, _arch))
+            _sweep_failed(box, "whole-folder-archive-failed", "%s: %s" % (aid, _arch))
+            continue
         try:
             shutil.rmtree(str(path))
         except OSError as exc:
@@ -3856,9 +3915,14 @@ def _sweep_retired_folders(box, receipt=None, now=None):
             continue
         stamp_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
         deleted.append({"id": aid, "stamp": stamp_iso,
-                        "moved_epoch": int(epoch), "age_seconds": int(age)})
-        print("%s retention sweep deleted agents-retired/%s (stamp %s, age %ds)"
-              % (P, aid, stamp_iso, int(age)))
+                        "moved_epoch": int(epoch), "age_seconds": int(age),
+                        "whole_folder_archive": str(_arch_dir),
+                        "archive_file_count": _arch.get("file_count"),
+                        "archive_digest": _arch.get("manifest_digest")})
+        print("%s retention sweep deleted agents-retired/%s (stamp %s, age %ds, "
+              "whole-folder archive %s files=%s digest=%s)"
+              % (P, aid, stamp_iso, int(age), _arch_dir,
+                 _arch.get("file_count"), (_arch.get("manifest_digest") or "")[:16]))
     # Certificate receipt: cumulative sweep + this run, cumulative moved
     # minus deleted folders (a swept folder is gone; --unarchive must not
     # resurrect it). Written even on a no-op sweep run when entries exist,
@@ -4516,11 +4580,21 @@ def client_note(box, receipt):
     retire-pending or check run never reaches here, so it never sends. The
     receipt's ``convertedNote`` marker makes the second conversion print
     nothing, which is what stops the client hearing it twice.
+
+    Item 6: "Nothing was deleted" is literally true only because every
+    swept folder was whole-folder archived first; the marker records the
+    archive proof (count+digest per swept folder from the sweep receipt).
     """
     note = receipt.get(NOTE_KEY)
     if isinstance(note, dict) and note.get("sent"):
         return None
-    receipt[NOTE_KEY] = {"sent": True, "sentence": CLIENT_REORG_SENTENCE}
+    _sw = receipt.get("retention_swept") or {}
+    _arch = [{"id": d.get("id"), "archive": d.get("whole_folder_archive"),
+              "file_count": d.get("archive_file_count"),
+              "manifest_digest": d.get("archive_digest")}
+             for d in (_sw.get("deleted") or []) if isinstance(d, dict)]
+    receipt[NOTE_KEY] = {"sent": True, "sentence": CLIENT_REORG_SENTENCE,
+                         "whole_folder_archives": _arch}
     print("CLIENT-NOTE: %s" % CLIENT_REORG_SENTENCE)
     return CLIENT_REORG_SENTENCE
 

@@ -133,8 +133,11 @@ class VerdictContract(unittest.TestCase):
 
     def test_negative_controls_are_still_at_their_decision_points(self):
         proof = self.text(REPO / "scripts" / "consolidation-proof.py")
-        # a symlinked DB never resolves (the F5A trap)
-        self.assertEqual(proof.count("continue  # F5A"), 2)
+        # Item 5: symlinked DB never resolves (F5A trap) -- resolver result
+        # nulled in _cc_resolve + fallback DATABASE_PATH skipped. Anchored
+        # by behaviour site, not a comment-string count.
+        self.assertIn("if db is not None and db.is_symlink(): db = None", proof)
+        self.assertIn("if path.is_symlink(): continue", proof)
         box = self.text(BD)
         # NOT APPLICABLE from the converter is never DONE
         self.assertIn('if verdict.startswith("CONSOLIDATION-PROOF: NOT APPLICABLE"):', box)
