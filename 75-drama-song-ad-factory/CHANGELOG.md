@@ -1264,7 +1264,7 @@ stopped there: on a clean install NOT ONE paid music job could be dispatched and
 the bare `song_choices.py generate` CLI refused every run. Five defects, each
 proven on real client data (a client's Voyage To Virtue run, 2026-10-19;
 a client's runs of 2026-10-16/17, FAILURE-ANALYSIS-20261017 section 4.5).
-Laya's box agent hand-patched five files between 09:56 and 10:25 EDT and her
+A client's box agent hand-patched five files between 09:56 and 10:25 EDT and the client's
 takes and word timings came back; this release carries the same repairs, with the
 tests the patch never had.
 
@@ -1281,7 +1281,7 @@ tests the patch never had.
    already carries its own receipt keeps it. `song_transports.make_timings`
    passes the same receipt to the word-timing step, which forwards it on its own
    paid sub-call.
-   *Proof*: Laya's `probe/req.json` -> `CARD_UNANSWERED`; the same request with
+   *Proof*: A client's `probe/req.json` -> `CARD_UNANSWERED`; the same request with
    her `probe/card-receipt-block.json` attached -> `None`.
 2. **`script_words` was fed the wrong text.** `song_choices.cmd_generate` passed
    `script_words=spec["client_text"]` -- the 247-word market-offer research
@@ -1291,7 +1291,7 @@ tests the patch never had.
    approved sheet's LYRIC LINES only (`_sheet_lyric_words`), falling back to
    `sheet_text`; bracket headers are directions to Suno and are excluded.
    `client_text` stays the hook-vocabulary source in `build_requests`.
-   *Proof*: on Laya's sheet the gate wants 55 words and a take singing that
+   *Proof*: on that client's sheet the gate wants 55 words and a take singing that
    sheet misses none; against the old `client_text` the same take misses 95.
 3. **An empty `callBackUrl` was sent.** `audio_c3.lyric_timing` emitted
    `"callBackUrl": ""` when a track carried no callback, and Skill 74's
@@ -1343,7 +1343,7 @@ never edit a validator, and three shipped gates could not all pass at once:
 
 1. `lyric_writer` refused every non-CTA line without I/me/my/we
    (`line-not-first-person`) while `suno_recipe.check_hook` REQUIRES the hook
-   to be the client's own words. Laya's hook "Virtue isn't something you have /
+   to be the client's own words. The client's hook "Virtue isn't something you have /
    it's something you choose" could never pass both. A line that is a
    contiguous run of at least 3 words of the client's own brief text (offer,
    website, claims, packet lines) is now exempt from first-person. Invented
@@ -3135,7 +3135,7 @@ No version bump. Replaces onboarding #1697, #1698, #1699 (999-setup #72, #73, #8
 
 Owner order (Trevor, 2026-10-08). No version bump. Two close-ups (30-Day Reset: face 28%, smile 0.62; Perfect Daughter: face 34%, teeth, roll -7.8) were never measured before paid Kling lip-sync.
 - `lip_gate/picture_gate.py` + `picture_measure.py`: real mediapipe measurement, sha256 receipt (`<dir>/.lipgate/<sha256>.json`), one free crop, at most 2 paid regenerations through `kie_dispatch` (ledger cap, `load_governor.kie_request`), upload bound to the measured bytes. Same files, constants block and test as the 999-setup copy.
-- LPG003 loosened the rules (Trevor: "loosen the checks so it's not as strict"): PASS / ACCEPT_WITH_FLAG / FAIL. FAIL only for face count not 1, face under 20%, |roll| over 20, |yaw| over 0.25, jawOpen over 0.30, sharpness under 60. Smile, teeth, small face, mild tilt are flags, never a paid regeneration. Calibrated so every Trevor-approved a client version 2 and client picture passes or flags.
+- LPG003 loosened the rules (Trevor: "loosen the checks so it's not as strict"): PASS / ACCEPT_WITH_FLAG / FAIL. FAIL only for face count not 1, face under 20%, |roll| over 20, |yaw| over 0.25, jawOpen over 0.30, sharpness under 60. Smile, teeth, small face, mild tilt are flags, never a paid regeneration. Calibrated so every Trevor-approved client version 2 and client picture passes or flags.
 - LPG003 F14: `kling/ai-avatar-standard` (the locked lip-sync model) no longer hits `MODEL_NOT_ON_MENU`; it passes the F14 video lock and goes to the picture gate.
 - `kie_dispatch.dispatch` hard-blocks lip-sync models without a PASS or ACCEPT_WITH_FLAG receipt (`LIPSYNC_PICTURE_NOT_GATED`).
 - `lip_gate/install_face_model.py` + PREREQS entries + INSTALL step 2b: mediapipe and Google's `face_landmarker.task` (pinned sha256) ship with the skill; a missing/corrupt model refuses and names the install command.

@@ -217,7 +217,7 @@ def _py(script, *args, tmp):
     return r.returncode, (r.stderr or "") + (r.stdout or "")
 
 
-class NicoleFrontDoorOrder(unittest.TestCase):
+class ClientFrontDoorOrder(unittest.TestCase):
     """Hint-free front-door order on a client's real departments: repair with no hint
     argument, then the author step in the front door's own mode."""
 

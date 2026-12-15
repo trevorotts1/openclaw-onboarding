@@ -66,14 +66,14 @@ fi
 
 # Make it a standalone script whose BASH_SOURCE is inside $WORK (so the
 # bootstrap.sh-derived candidate resolves to a temp dir with nothing in it —
-# faithful to the temp-file bootstrap that Lyric's updater actually used).
+# faithful to the temp-file bootstrap that a client's updater actually used).
 mkdir -p "$WORK/snip/scripts"
 {
     printf '%s\n' "$SNIP_BODY"
     printf 'printf "%%s\\n" "${_PR_LIB:-}"\n'
 } > "$WORK/snip/scripts/resolve.sh"
 
-# ---- Fake client box that reproduces Lyric's measured layout ----------------
+# ---- Fake client box that reproduces a client's measured layout ----------------
 # $BOX plays $HOME. The library exists ONLY under $BOX/.openclaw.
 # $BOX/platform does NOT exist — exactly the measured box.
 BOX="$WORK/box"

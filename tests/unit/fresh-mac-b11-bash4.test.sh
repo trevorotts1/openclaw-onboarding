@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# tests/unit/angela-b11-bash4-fresh-mac.test.sh
+# tests/unit/fresh-mac-b11-bash4.test.sh
 # ─────────────────────────────────────────────────────────────────────────────
-# Regression lock for ANGELA B11 (13 Dec 2026 order) — "Command Center
+# Regression lock for FRESH-MAC B11 (13 Dec 2026 order) — "Command Center
 # bootstrap fails on a fresh Mac: no bash 4+ for atomic-deploy.sh at Step 15c".
 #
-# Root cause (measured on Angela's fresh Mac): install.sh Step 15c invokes
+# Root cause (measured on a client's fresh Mac): install.sh Step 15c invokes
 # 32-command-center-setup/scripts/run-full-install.sh, whose fresh deploy
 # (cc_fresh_deploy_atomic, phase 6) requires bash 4+ to run CC's
 # scripts/atomic-deploy.sh. A fresh Mac ships only /bin/bash 3.2 and nothing
@@ -43,7 +43,7 @@ FAIL=0
 pass() { echo "  PASS: $1"; PASS=$((PASS+1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 
-echo "=== angela-b11-bash4-fresh-mac.test.sh (B11) ==="
+echo "=== fresh-mac-b11-bash4.test.sh (B11) ==="
 
 [ -f "$RFI" ] || { echo "  FAIL: required file not found: $RFI"; exit 1; }
 [ -f "$INSTALL_SH" ] || { echo "  FAIL: required file not found: $INSTALL_SH"; exit 1; }

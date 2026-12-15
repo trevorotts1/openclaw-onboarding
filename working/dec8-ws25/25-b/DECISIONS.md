@@ -106,22 +106,22 @@ What it changes: short-tool test attempted twice (runs wf_0b7d3794-7f0 and wf_0a
 Order files: control/ORDER-SHORT-TOOLS-20261206.md
 Applied in doc: not yet (test instrument blocked by harness registry snapshot; next session start may clear it)
 
-## D17 | 11:56 AM Eastern, December 7 | from: Trevor (via cc+999 Eddie subagent) | source: control/ORDER-999-JOIN-F5-F8-20261207.md
+## D17 | 11:56 AM Eastern, December 7 | from: Trevor (via cc+999 the client subagent) | source: control/ORDER-999-JOIN-F5-F8-20261207.md
 Verbatim: "Go carry out all of it." (Fable plan step 3)
 What it changes: 999-setup #522 F8, #523 F6, #524 F7, #526 F5 become ONE joined pull request on branch dec6/F-999-join off main, with ONE release-pin re-mint and ONE bundle-digest re-mint, ONE QC by a DIFFERENT model than the builder (DeepSeek builds, Opus checks), ONE hand-in. Do NOT hand those four in separately again. Do NOT push to their branches. Real merges only - never rebase, squash or force-push. On CONTROL/release-pin.json, bundle-digests.json and bundled-components.json keep main's side during merges and re-mint once at the end. Fix the two known reds on the join (Skill 75 isolation entry in test files; one drama-song skill version across skill-version.txt/SKILL.md/CHANGELOG). When the result reads MERGED, close #522/#523/#524/#526 (+#521 if folded) with "Landed via #<N> (joined F5-F8, one release-pin re-mint)".
 Order file: control/ORDER-999-JOIN-F5-F8-20261207.md
 Result so far: PR #538 built at ce307a11fdd8 (branch dec6/F-999-join off c9b86080, non-draft, base main, MERGEABLE, 1 pass / 4 pending), Opus QC stage running in wf_a6174cac-6ba.
 Applied in doc: n/a (a build order, not a doc change)
 
-## D18 | 11:56 AM Eastern, December 7 | from: Trevor (via cc+999 Eddie subagent) | source: control/ORDER-CC-REHAND-AND-FIXES-20261207.md
+## D18 | 11:56 AM Eastern, December 7 | from: Trevor (via cc+999 the client subagent) | source: control/ORDER-CC-REHAND-AND-FIXES-20261207.md
 Verbatim: "Go carry out all of it." (Fable plan step 2, command-center)
-What it changes: (a) the Eddie subagent re-hands #896 #898 #914 #928 #931 #932 #934 ITSELF - this room must NOT re-hand those and must NOT push to their branches; (b) this room's code fixes are #894 LINK-C and #910 F10 (U55 CEO-hero red, green on main), #918 RR-E16 (B.1 deep-health red, green on main), the QC.md version-count drift (own PR), and #931 Next.js route exports if still present; (c) every fix needs builder fixes, a DIFFERENT model QC, and a NEW request with qc {sha: full 40-hex head, ticket}; (d) batch #942 is in flight with 19 members; (e) caution: every cc merge is followed by a bot Auto-tag commit that runs no checks, so cc main reads blind to red until qc-cc is re-dispatched on the new head - Eddie does that re-dispatch.
+What it changes: (a) the client subagent re-hands #896 #898 #914 #928 #931 #932 #934 ITSELF - this room must NOT re-hand those and must NOT push to their branches; (b) this room's code fixes are #894 LINK-C and #910 F10 (U55 CEO-hero red, green on main), #918 RR-E16 (B.1 deep-health red, green on main), the QC.md version-count drift (own PR), and #931 Next.js route exports if still present; (c) every fix needs builder fixes, a DIFFERENT model QC, and a NEW request with qc {sha: full 40-hex head, ticket}; (d) batch #942 is in flight with 19 members; (e) caution: every cc merge is followed by a bot Auto-tag commit that runs no checks, so cc main reads blind to red until qc-cc is re-dispatched on the new head - the client does that re-dispatch.
 Order file: control/ORDER-CC-REHAND-AND-FIXES-20261207.md
 Result so far: #918 B.1 already green at 923f7950 (notice cited a stale head); #931 nextjs verified clean (both files IMPORT the symbols, never export them); U55 red pinned to 10 failing registry-identity/Access-issuance subtests and under fix; version-count proven member-only (main EXIT=0, six members EXIT=1) and its carry fix is with the verloc fixer.
 Applied in doc: n/a (a build order, not a doc change)
 
 ## D19 | 12:15 PM Eastern, December 7 | from: supervisor (Trevor's 15-min check) | source: this window's chat
-Verbatim: "onb #4154 now shows 1 FAIL (wfc-consolidation-guard), the blocking chain - read the log and fix or re-run now with a fixer. cc #942 has 3 fails ... give Static call-site guard its own fixer. Eddie is 87% idle, keep every open fix on its own workflow. Do not touch merger or Docker."
+Verbatim: "onb #4154 now shows 1 FAIL (wfc-consolidation-guard), the blocking chain - read the log and fix or re-run now with a fixer. cc #942 has 3 fails ... give Static call-site guard its own fixer. the client is 87% idle, keep every open fix on its own workflow. Do not touch merger or Docker."
 What it changes: (a) the wfc-consolidation-guard main-red gets a THIRD racer as the doc requires for main-red; (b) the cc #942 Static call-site guard gets its OWN fixer and re-QC; (c) the version-locations red is fixed by the CARRY rule - the QC.md count travels in whichever member adds the LAST migration; (d) every open fix must have its own live agent; (e) still no touching the merger, drivers or Docker.
 Order file: none (an in-window order over existing rules)
 Result so far: third racer wf_0c2e90de-8da on fix/wfc-guard-main-r3; call-site guard FIXED at 9ce3dfde2254 on #933 (owner-morning-report.ts:411 passed requester_chat_id:null purely to satisfy a signature); verloc fixer live.
@@ -259,7 +259,7 @@ Applied in doc: n/a (recorded here December 8 2026 from the order file)
 
 ## D41 | about 8:50 AM Eastern, December 7 | from: Trevor | source: control/ORDER-ENDGAME-MAX-SWARM-20261207.md
 Verbatim: "Plan out the agents to get the build done as fast as humanly possible. Maximize the use of the swarm." plus standing "MAXIMISE THE USE OF THE SWARM AND THE BUILDERS" / "LETS GET THE BUILD TO 100 PERCENT AS FAST AS HUMAN POSSIBLE".
-What it changes: the endgame caps — up to 16 agents in total, split any way the work needs (builders and fixers up to 8), the one-launch-per-minute pacing lifted while the gate stays GREEN; RR-E15a is raced by a second opus-chain agent in its own lane copy; RR-E15d's QC runs now; fixers chain and a QC FAIL relaunches a fixer within the minute; PASS is handed in at once; Eddie Mac Mini Docker checks read each loop; at 75 of 75 the build report is written and the final merge waits for Trevor's word.
+What it changes: the endgame caps — up to 16 agents in total, split any way the work needs (builders and fixers up to 8), the one-launch-per-minute pacing lifted while the gate stays GREEN; RR-E15a is raced by a second opus-chain agent in its own lane copy; RR-E15d's QC runs now; fixers chain and a QC FAIL relaunches a fixer within the minute; PASS is handed in at once; the client Mac Mini Docker checks read each loop; at 75 of 75 the build report is written and the final merge waits for Trevor's word.
 Order file: control/ORDER-ENDGAME-MAX-SWARM-20261207.md
 Applied in doc: n/a (recorded here December 8 2026 from the order file)
 
@@ -288,7 +288,7 @@ Record: control/LOST-WORK-AUDIT-20261207.md (no ORDER- file was written)
 Applied in doc: n/a (recorded here December 8 2026 from the audit's own header)
 
 ## D46 | 4:48 PM Eastern, December 7 | from: the build room, on Trevor's order to merge on this Mac | source: ~/.claude/tools/mainmac-merge-tick.sh, block headed "4:48 PM Dec 7"
-Verbatim: no Trevor quote in that block. The recorded decision, quoted contiguous from the script's comment lines (it wraps at "1796679122"): "command-center + 999 drivers also run HERE (Eddie's SMB flock EIO crashed drivers and lost hand-ins 1796679122" … "and 1796679453). Same rule as onboarding: drive an OPEN run, else start a pool driver (--repo), which claims the inbox."
+Verbatim: no Trevor quote in that block. The recorded decision, quoted contiguous from the script's comment lines (it wraps at "1796679122"): "command-center + 999 drivers also run HERE (the client's SMB flock EIO crashed drivers and lost hand-ins 1796679122" … "and 1796679453). Same rule as onboarding: drive an OPEN run, else start a pool driver (--repo), which claims the inbox."
 What it changes: the blackceo-command-center and 999-setup batch-merge drivers run on this Mac as well as onboarding, each started only when no driver for that repository is alive; undo is deleting the block and unloading com.blackceo.eddie-tick-remote.plist.
 Record: ~/.claude/tools/mainmac-merge-tick.sh (read-only on the operator Mac; no ORDER- file was written)
 Applied in doc: n/a (recorded here December 8 2026 from the script's own header)

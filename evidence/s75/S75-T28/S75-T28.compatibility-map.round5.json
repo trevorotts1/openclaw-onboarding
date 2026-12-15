@@ -223,13 +223,13 @@
   },
   {
    "id": "S4",
-   "round_1_claim": "asset_classes.raw_answers.retention_risk - 'jen 60s run: 14 rows, 6 with value:null'.",
+   "round_1_claim": "asset_classes.raw_answers.retention_risk - 'client-a 60s run: 14 rows, 6 with value:null'.",
    "superseded_by": "CORRECTION-2",
    "why": "7 of 14 rows carry value:null (length, music, look, model, storyboard, song, script); round 1's own sentence enumerated seven while stating six. The data-fidelity substance is unchanged and is carried."
   },
   {
    "id": "S5",
-   "round_1_claim": "asset_classes.approved_artifacts.counts_observed.script_approval_json_total_on_disk - '40+ (39 synthetic under the package scratch; 2 real under jen-eoe-emeralds-20261013 and 2 under wantedwoman-book-test)'.",
+   "round_1_claim": "asset_classes.approved_artifacts.counts_observed.script_approval_json_total_on_disk - '40+ (39 synthetic under the package scratch; 2 real under client-a-eoe-emeralds-20261013 and 2 under wantedwoman-book-test)'.",
    "superseded_by": "NEW-2",
    "why": "The count is 306 files on disk (299 package-scratch synthetic, 1 owner-test, 2 repair-lane, 2 real a client runs, 2 real wantedwoman-book-test paths). Round 1's figure is an undercount."
   },
@@ -552,7 +552,7 @@
     ]
    },
    {
-    "root": "<operator-home>/scratch/jen-drama-diag/tx/Documents/drama-song-runs",
+    "root": "<operator-home>/scratch/client-a-drama-diag/tx/Documents/drama-song-runs",
     "role": "Diagnostic copy of a real client's run store (home layout -Users-jennjack preserved)",
     "runs": [
      "eoe-emeralds-20261013",
@@ -560,7 +560,7 @@
     ]
    },
    {
-    "root": "<operator-home>/scratch/laya-drama-diag/x/drama-song-runs",
+    "root": "<operator-home>/scratch/client-b-drama-diag/x/drama-song-runs",
     "role": "Diagnostic copy of a real client's run store",
     "runs": [
      "voyage-to-virtue"
@@ -965,11 +965,11 @@
   {
    "id": "CORRECTION-2",
    "topic": "null-value count in real card answers",
-   "round_1_claim": "In real runs, value is null for length, music, look, model, storyboard, song and script (jen 60s run: 14 rows, 6 with value:null).",
+   "round_1_claim": "In real runs, value is null for length, music, look, model, storyboard, song and script (client-a 60s run: 14 rows, 6 with value:null).",
    "verifier_claim_tested": "14 rows, SEVEN carry value null: length, music, look, model, storyboard, song, script. Round 1's own sentence enumerates seven while stating six.",
    "my_verification": {
     "result": "VERIFIER CORRECT. The count is 7 of 14 and round 1 was internally inconsistent.",
-    "file_counted": "<operator-home>/scratch/jen-drama-diag/tx/Documents/drama-song-runs/eoe-emeralds-20261016-60s/card-answers.json",
+    "file_counted": "<operator-home>/scratch/client-a-drama-diag/tx/Documents/drama-song-runs/eoe-emeralds-20261016-60s/card-answers.json",
     "file_bytes": 2154,
     "file_mtime": "2026-10-16 12:32",
     "shape": "v1 bare list of 14 rows",
@@ -1221,7 +1221,7 @@
    "verified": true,
    "dialect_A_current": {
     "shape": "v1 bare list or v2 envelope of {id, n, text, value}; value may be null",
-    "example_file": "jen eoe-emeralds-20261016-60s/card-answers.json",
+    "example_file": "client-a eoe-emeralds-20261016-60s/card-answers.json",
     "rows": 14,
     "writer": "script_approval/card_answers.py write() as v2 {schema_version: 2, answers: [...]}"
    },
@@ -1312,19 +1312,19 @@
    "class": "round-1 factual error, not tested by the verifier",
    "finding": "Round 1 said the spend database that links provider task ids to money is empty or missing in three real runs and that 'what was paid, for which task' cannot be reconstructed from the local copies alone. That is wrong for two of the three.",
    "evidence": [
-    "jen eoe-emeralds-20261016-60s: control/spend.sqlite3 is 0 bytes (round 1 correct), BUT the run-root spend.sqlite3 is 454656 bytes with tables runs, jobs (509 rows), receipts (508 rows), events, results. jobs carries estimated_cost, actual_cost and remote_task_id; sum(actual_cost)=2406 minor units. Example rows link remote_task_id a9406d57c64ef8ae088ddef4325476b2 to song/warm-live-band at actual_cost 12.",
-    "jen eoe-emeralds-20261013: control/spend.sqlite3 is missing (round 1 correct), BUT the run-root spend.sqlite3 is 200704 bytes with 198 jobs and 197 receipts; sum(actual_cost)=1795.",
+    "client-a eoe-emeralds-20261016-60s: control/spend.sqlite3 is 0 bytes (round 1 correct), BUT the run-root spend.sqlite3 is 454656 bytes with tables runs, jobs (509 rows), receipts (508 rows), events, results. jobs carries estimated_cost, actual_cost and remote_task_id; sum(actual_cost)=2406 minor units. Example rows link remote_task_id a9406d57c64ef8ae088ddef4325476b2 to song/warm-live-band at actual_cost 12.",
+    "client-a eoe-emeralds-20261013: control/spend.sqlite3 is missing (round 1 correct), BUT the run-root spend.sqlite3 is 200704 bytes with 198 jobs and 197 receipts; sum(actual_cost)=1795.",
     "wantedwoman-book-test: run/spend.sqlite3 is 0 bytes (round 1 correct).",
-    "laya voyage-to-virtue: no spend.sqlite3 at either path (round 1 correct)."
+    "client-b voyage-to-virtue: no spend.sqlite3 at either path (round 1 correct)."
    ],
-   "corrected_statement": "The money-to-task link survives at the RUN-ROOT spend.sqlite3 for the client eoe-emeralds-20261016-60s run (509 jobs, 508 receipts, actual_cost total 2406) and the eoe-emeralds-20261013 run (198 jobs, 197 receipts, actual_cost total 1795). It does not survive for wantedwoman-book-test (0 bytes) or Laya's voyage-to-virtue (absent). The correct risk is 'two of four real runs retain the money-to-task link', not 'the link is lost in three of three'."
+   "corrected_statement": "The money-to-task link survives at the RUN-ROOT spend.sqlite3 for the client eoe-emeralds-20261016-60s run (509 jobs, 508 receipts, actual_cost total 2406) and the eoe-emeralds-20261013 run (198 jobs, 197 receipts, actual_cost total 1795). It does not survive for wantedwoman-book-test (0 bytes) or a client's voyage-to-virtue (absent). The correct risk is 'two of four real runs retain the money-to-task link', not 'the link is lost in three of three'."
   },
   {
    "id": "NEW-2",
    "severity": "MEDIUM",
    "class": "round-1 undercount",
-   "finding": "Round 1 recorded '40+ (39 synthetic under the package scratch; 2 real under jen-eoe-emeralds-20261013 and 2 under wantedwoman-book-test)' script-approval.json files.",
-   "evidence": "find <operator-home> '/Volumes/mac mini m4/Downloads' -type f -name 'script-approval.json' | wc -l => 306. Breakdown: 299 under /Volumes/mac mini m4/Downloads/git trees and automations/scratch (synthetic package scratch), 1 under /Volumes/mac mini m4/Downloads/s75x-owner-test-20261024, 2 under <operator-home>/skill75-repair/lanes, 2 under <operator-home>/scratch/jen-drama-diag (both real: eoe-emeralds-20261013/creative and eoe-emeralds-20261016-60s/creative), 2 under <operator-home>/drama-song-factory-build/qualification/wantedwoman-book-test/run/creative (one in run/creative and one in run/creative/pre-restart3).",
+   "finding": "Round 1 recorded '40+ (39 synthetic under the package scratch; 2 real under client-a-eoe-emeralds-20261013 and 2 under wantedwoman-book-test)' script-approval.json files.",
+   "evidence": "find <operator-home> '/Volumes/mac mini m4/Downloads' -type f -name 'script-approval.json' | wc -l => 306. Breakdown: 299 under /Volumes/mac mini m4/Downloads/git trees and automations/scratch (synthetic package scratch), 1 under /Volumes/mac mini m4/Downloads/s75x-owner-test-20261024, 2 under <operator-home>/skill75-repair/lanes, 2 under <operator-home>/scratch/client-a-drama-diag (both real: eoe-emeralds-20261013/creative and eoe-emeralds-20261016-60s/creative), 2 under <operator-home>/drama-song-factory-build/qualification/wantedwoman-book-test/run/creative (one in run/creative and one in run/creative/pre-restart3).",
    "corrected_statement": "306 script-approval.json files on disk: 302 synthetic or repair-lane copies, 4 real client-run approvals (2 a client runs, 2 wantedwoman-book-test paths)."
   },
   {
@@ -1570,7 +1570,7 @@
     }
    },
    "example": {
-    "path": "<operator-home>/scratch/jen-drama-diag/tx/Documents/drama-song-runs/eoe-emeralds-20261016-60s/creative/script-approval.json",
+    "path": "<operator-home>/scratch/client-a-drama-diag/tx/Documents/drama-song-runs/eoe-emeralds-20261016-60s/creative/script-approval.json",
     "status": "approved",
     "approved_at": "2026-10-16T21:33:39Z",
     "approved_by": "a client (Telegram 8606145708)",
@@ -1636,7 +1636,7 @@
     "credits_consumed": 12.0,
     "adapter_mode": "active"
    },
-   "retention_risk_corrected": "Provider ids survive in JSON. The spend database that links them to money survives at the RUN ROOT for two of the four real runs: eoe-emeralds-20261016-60s spend.sqlite3 = 454656 bytes (jobs 509, receipts 508, sum(actual_cost)=2406, remote_task_id populated) and eoe-emeralds-20261013 spend.sqlite3 = 200704 bytes (jobs 198, receipts 197, sum(actual_cost)=1795). It does NOT survive for wantedwoman-book-test (run/spend.sqlite3 0 bytes) or voyage-to-virtue (absent). control/spend.sqlite3 is 0 bytes in jen 60s and missing elsewhere, so a consumer that reads only control/ would wrongly conclude the money link is gone.",
+   "retention_risk_corrected": "Provider ids survive in JSON. The spend database that links them to money survives at the RUN ROOT for two of the four real runs: eoe-emeralds-20261016-60s spend.sqlite3 = 454656 bytes (jobs 509, receipts 508, sum(actual_cost)=2406, remote_task_id populated) and eoe-emeralds-20261013 spend.sqlite3 = 200704 bytes (jobs 198, receipts 197, sum(actual_cost)=1795). It does NOT survive for wantedwoman-book-test (run/spend.sqlite3 0 bytes) or voyage-to-virtue (absent). control/spend.sqlite3 is 0 bytes in client-a 60s and missing elsewhere, so a consumer that reads only control/ would wrongly conclude the money link is gone.",
    "would_create_if_absent": "n/a — exists"
   },
   "decision_history": {
@@ -1688,7 +1688,7 @@
  "old_run_fields_found_CARRIED": {
   "card_answers_dialect_A_current": {
    "shape": "list of {n:int, value:any|null, text:str, id:str} or v2 envelope with the same rows",
-   "seen_in": "jen eoe-emeralds-20261013 and -20261016-60s, laya voyage-to-virtue, wantedwoman-book-test"
+   "seen_in": "client-a eoe-emeralds-20261013 and -20261016-60s, client-b voyage-to-virtue, wantedwoman-book-test"
   },
   "card_answers_dialect_B_legacy": {
    "shape": "list of {id:str, text:str, n:int} where n carries the numeric answer (length 180)",
@@ -1721,7 +1721,7 @@
     "provenance{at,channel,who,note,unknown}",
     "required"
    ],
-   "seen_in": "jen 60s (3 offered), laya (empty), wantedwoman (empty)"
+   "seen_in": "client-a 60s (3 offered), client-b (empty), wantedwoman (empty)"
   },
   "script_approval": {
    "fields": [
@@ -1732,14 +1732,14 @@
     "approved_by",
     "note"
    ],
-   "seen_in": "jen 60s, wantedwoman"
+   "seen_in": "client-a 60s, wantedwoman"
   },
   "dispatch_envelope": {
    "fields": [
     "evidence{task_id, saved_paths[], actual_cost, credits_consumed, adapter_mode, accepted_submit_at, terminal_at, retries, warnings[], prompt_caps[]}",
     "variant_id"
    ],
-   "seen_in": "jen 60s music takes"
+   "seen_in": "client-a 60s music takes"
   },
   "music_qc_receipt": {
    "fields": [
@@ -1747,7 +1747,7 @@
     "saved{stem}",
     "variant_id"
    ],
-   "seen_in": "jen 60s music takes"
+   "seen_in": "client-a 60s music takes"
   }
  },
  "conflicts_with_merged_units_CARRIED": [
@@ -1822,7 +1822,7 @@
    "conflict": "S75-T10's script_writer refuses to dispatch without a complete foundation and a dispatch seam (NO_DISPATCH), while every real old run carries hand-authored creative artifacts.",
    "evidence": [
     "T10 build evidence: 'The writer refuses before any dispatch when the foundation, cast, identities, world, beats or scene plan is missing, stale or schema-defective' and 'write() requires a callable dispatch seam (NO_DISPATCH)'.",
-    "Old runs carry creative/story.json, creative/script.json, creative/lyrics.json (wantedwoman creative-alt3; jen eoe runs) and the Spaulding run keeps lyrics-before-coworker-recast.txt / LYRICS-SHEET-before-coworker-recast.md.",
+    "Old runs carry creative/story.json, creative/script.json, creative/lyrics.json (wantedwoman creative-alt3; client-a eoe runs) and the Spaulding run keeps lyrics-before-coworker-recast.txt / LYRICS-SHEET-before-coworker-recast.md.",
     "No old run observed here contains a cast manifest, world, or scene plan in the new contract shape."
    ],
    "impact": "Correct for NEW output per the old-run matrix. It becomes a regression only if T29/T30 route CONTINUATION through the new writer.",
@@ -1880,7 +1880,7 @@
    "conflict": "story_first_contracts mandates music AFTER package_approval and refuses 'music before whole-package approval'; the real old runs have no package-approval artifact at all.",
    "evidence": [
     "T03 build: mandated_order[5] = 'music', preceded by 'package_approval'; explicit refusal 'music before whole-package approval'.",
-    "All four real runs: song style chosen at the card (music preference) with no package-approval record; jan jen 20261013 receipt shows length changed AFTER the receipt (length_changed_at), and no approval digest exists anywhere in the run.",
+    "All four real runs: song style chosen at the card (music preference) with no package-approval record; jan client-a 20261013 receipt shows length changed AFTER the receipt (length_changed_at), and no approval digest exists anywhere in the run.",
     "story_first_contracts.py is import-only / stdlib-only and is consumed only by package_flavor_adapter.py (itself consumed only by its test) and script_writer.py — so it is not yet enforced in any live path."
    ],
    "impact": "No live override today. If wired as a preflight, every legacy run becomes uncontinuable and the matrix's 'preserve the preference, present the existing review at the correct point' behaviour is lost unless implemented.",

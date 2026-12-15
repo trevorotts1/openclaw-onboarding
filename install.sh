@@ -3569,7 +3569,7 @@ note "Log file: ${LOG_FILE:-(not set — check platform bootstrap)}"
 # ----------------------------------------------------------
 # CLI Scope Auto-Repair (v10.0.3)
 # ----------------------------------------------------------
-# Per a Mac client (Floyd) reproduction documented at:
+# Per a Mac client reproduction documented at:
 #   https://github.com/trevorotts1/openclaw-onboarding/issues
 # Fresh OpenClaw pairings can leave the CLI device with only
 # [operator.read, operator.pairing] — missing operator.write/admin.
@@ -3582,7 +3582,7 @@ note "Log file: ${LOG_FILE:-(not set — check platform bootstrap)}"
 #
 # Auto-repair strategy:
 #   PLAN A: openclaw devices rotate --token <master> (sanctioned CLI path)
-#   PLAN B: direct edit of ~/.openclaw/devices/paired.json (proven on Floyd's
+#   PLAN B: direct edit of ~/.openclaw/devices/paired.json (proven on that client's
 #           machine; uses OpenClaw's own state files — schema verified live
 #           against 2026.5.x).
 # Both end with `openclaw gateway restart` + verification via Capability check.
@@ -3687,7 +3687,7 @@ except Exception: pass
         warn "Plan A insufficient (rotate/approve via CLI didn't restore write capability)."
     fi
 
-    # ─── PLAN B: direct paired.json edit (Floyd's proven approach) ───
+    # ─── PLAN B: direct paired.json edit (that client's proven approach) ───
     note "Plan B: editing $HOME/.openclaw/devices/paired.json directly..."
     paired_file="$HOME/.openclaw/devices/paired.json"
     pending_file="$HOME/.openclaw/devices/pending.json"
@@ -4493,7 +4493,7 @@ send_telegram_progress "📦 Extracted onboarding package. ${SKILL_COUNT} skills
 # (scripts/run-with-deadline.py, ships in the package, kills the process
 # group, rc 124 on timeout) -> GNU timeout/gtimeout -> perl alarm (ships with
 # macOS; exec form, SIGALRM kills the child, shell sees 142). NEVER bare:
-# a verify with no deadline is what stalled Angela's install for 17+ min.
+# a verify with no deadline is what stalled a client's install for 17+ min.
 # Sets _VT_RC. Usage: _oc_run_verify_bounded <secs> <logfile|-> <cmd...>
 _oc_run_verify_bounded() {
     _bv_secs="$1"; _bv_log="$2"; shift 2
@@ -7036,7 +7036,7 @@ step "Step 10: Writing UPDATE PENDING Flag to AGENTS.md"
 # Mac workspace resolver (v10.13.9 — Clawd is dead).
 # OpenClaw agents read core .md files from agents.defaults.workspace OR a
 # per-agent override at agents.list[*].workspace. Writing to the wrong path
-# means the agent never sees the UPDATE PENDING flag (this was Floyd's bug
+# means the agent never sees the UPDATE PENDING flag (this was that client's bug
 # AND a v10.13.8 Mac bug — install.sh wrote to ~/clawd, agent read from
 # ~/.openclaw/workspace, install looked silently broken).
 # Resolution priority:
@@ -10084,7 +10084,7 @@ install_run_full_install_sh
 # box's own owner-identity (resolve_owner_name, already used above for the
 # Telegram kickoff message) — the same name-derived-slug convention
 # update-skills.sh's F10 branch uses, and the operator's ruling for this
-# repo: Jennifer's production slug is literally "jennifer", derived this
+# repo: A client's production slug is literally "jennifer", derived this
 # same way. No rename/migration path is built; the name-derived slug is the
 # final answer for this box.
 # ----------------------------------------------------------
@@ -10103,8 +10103,8 @@ unset _bash_ver _hb_bash _c
 
 step "Step 15c: Bootstrapping the locked Command Center shell (OQ-1 shell-first)"
 
-# _bccs_ensure_bash4 — ANGELA B11 (13 Dec 2026): guarantee a bash 4+ before
-# Step 15c invokes run-full-install.sh. Measured on Angela's fresh Mac:
+# _bccs_ensure_bash4 — FRESH-MAC B11 (13 Dec 2026): guarantee a bash 4+ before
+# Step 15c invokes run-full-install.sh. Measured on a client's fresh Mac:
 # only /bin/bash 3.2 existed, nothing in the install path ever installed a
 # newer bash, and phase 6 of run-full-install.sh died with "no bash 4+
 # available to run atomic-deploy.sh". Homebrew is already present by now

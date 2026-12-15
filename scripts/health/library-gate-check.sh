@@ -212,8 +212,8 @@ def _is_side_dir(r):
 
 
 def _is_runtime_media_dir(r):
-    """media/ holding an inbound/ folder is the runtime's staging area for received files (a client
-    a client's leadership-planning/master-orchestrator/media), not a role. An old installer bug gave it
+    """media/ holding an inbound/ folder is the runtime's staging area for received files (a client's
+    leadership-planning/master-orchestrator/media), not a role. An old installer bug gave it
     a role scaffold; create_role_workspaces.py never augments it now. Same test as
     repair-placeholder-sops.py is_runtime_media_dir."""
     return r.name.lower() == "media" and (r / "inbound").is_dir()

@@ -21,11 +21,11 @@ printf 'OTHER=1\n$(touch %s)\nexport GOHIGHLEVEL_API_KEY="%s"\n' "$WORK/pwned" "
 fixture() {
   jq -cn --arg t "$TOKEN" --arg l "$LOC" '
     {token:$t, location:$l, fail:{}, contacts:([
-      {id:"c1", firstName:"Jennifer", lastName:"Allen", email:"jen@example.test", phone:"+1 (555) 010-0001",
-       additionalEmails:["jen.allen@example.test","jen+promo@example.test","team@blackceo.com","op@example.test","not-an-email"]},
-      {id:"c2", firstName:"jennifer", lastName:"ALLEN", email:"jallen-alt@example.test", phone:"5550100001"},
-      {id:"c3", firstName:"Jennifer", lastName:"Allen", email:"jallen-other@example.test", phone:"5550109999"},
-      {id:"c4", firstName:"Jennifer", lastName:"Brown", email:"jbrown@example.test", phone:"5550100001"},
+      {id:"c1", firstName:"Taylor", lastName:"Rivers", email:"tay@example.test", phone:"+1 (555) 010-0001",
+       additionalEmails:["tay.rivers@example.test","tay+promo@example.test","team@blackceo.com","op@example.test","not-an-email"]},
+      {id:"c2", firstName:"taylor", lastName:"RIVERS", email:"trivers-alt@example.test", phone:"5550100001"},
+      {id:"c3", firstName:"Taylor", lastName:"Rivers", email:"trivers-other@example.test", phone:"5550109999"},
+      {id:"c4", firstName:"Taylor", lastName:"Brown", email:"tbrown@example.test", phone:"5550100001"},
       {id:"c5", firstName:"Jane", lastName:"Doe", email:"jane@example.test", phone:"5550200002",
        companyName:"Jane Doe Trading, LLC", additionalEmails:["jane.trading@example.test"]},
       {id:"c6", firstName:"Ann", lastName:"Lee", email:"ann@example.test", phone:"5550300003", companyName:"Twin Peaks Consulting"},
@@ -60,12 +60,12 @@ try: urllib.request.urlopen(r, timeout=5); sys.exit(1)
 except urllib.error.HTTPError as e: sys.exit(0 if e.code == 403 else 1)\""
 
 echo "== 1. seed email match, same name + same phone merged, nothing else"
-run jennifer '["jen@example.test"]'
+run taylor '["tay@example.test"]'
 check "status ok" test "$(res .status)" = '"ok"'
-check "adds the seed contact's other email and the same-name same-phone duplicate only" test "$(res .emails)" = '["jallen-alt@example.test","jen.allen@example.test"]'
-check "same name but a different phone is not merged" bash -c "! grep -q jallen-other '$OUT'"
-check "same first name (and same phone), different last name is never merged" bash -c "! grep -q jbrown '$OUT'"
-check "plus-address, blackceo.com, operator, malformed and the seed itself are never returned" bash -c "! grep -Eq 'jen\\+promo|blackceo|op@|not-an-email|\"jen@' '$OUT'"
+check "adds the seed contact's other email and the same-name same-phone duplicate only" test "$(res .emails)" = '["tay.rivers@example.test","trivers-alt@example.test"]'
+check "same name but a different phone is not merged" bash -c "! grep -q trivers-other '$OUT'"
+check "same first name (and same phone), different last name is never merged" bash -c "! grep -q tbrown '$OUT'"
+check "plus-address, blackceo.com, operator, malformed and the seed itself are never returned" bash -c "! grep -Eq 'tay\\+promo|blackceo|op@|not-an-email|\"tay@' '$OUT'"
 check "the env file is parsed, never executed" test ! -e "$WORK/pwned"
 check "GET only" bash -c "! grep -qv '^GET ' '$LOG'"
 
@@ -81,7 +81,7 @@ check "full name alone never matches (slug fiona-sample, no company)" test "$(re
 echo "== 3. ambiguity adds nothing"
 run twin-peaks '[]'
 check "two people (different phones) under one company: ambiguous, no emails" test "$(res '[.status, .emails]')" = '["ambiguous",[]]'
-run jennifer '["jen@example.test","jallen-other@example.test"]'
+run taylor '["tay@example.test","trivers-other@example.test"]'
 check "seeds landing on two contacts with different phones: ambiguous" test "$(res '[.status, .emails]')" = '["ambiguous",[]]'
 
 echo "== 3b. a company match never stands in for a name match"
@@ -106,9 +106,9 @@ check "...and the helper asked for page 2" grep -q 'page=2' "$LOG"
 
 echo "== 5. no credentials or location: silent skip, zero requests"
 start_fake "$WORK/f.json"
-run jennifer '["jen@example.test"]' ""
+run taylor '["tay@example.test"]' ""
 check "no location id: skipped" test "$(res .status)" = '"skipped"'
-run jennifer '["jen@example.test"]' "$LOC" "$WORK/missing.env"
+run taylor '["tay@example.test"]' "$LOC" "$WORK/missing.env"
 check "no token: skipped" test "$(res .status)" = '"skipped"'
 check "skipped runs sent zero requests" test ! -s "$LOG"
 

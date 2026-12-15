@@ -5449,7 +5449,7 @@ PYEOF
 
 # _oc_catchup_pending_with_retired_marker: "yes" when catch-up is due AND
 # the build-state marker already reads core-v1/retired, regardless of the
-# receipt completed flag. Receipt-GATE dead zone (k7): a a client-shaped
+# receipt completed flag. Receipt-GATE dead zone (k7): a client-shaped
 # receipt (completed=false, refused -- memory hash changed) beside a
 # retired marker reads _oc_already_converted=no AND _oc_half_converted=no,
 # so the k6 yields (already-converted AND catchup-due) never fired -- and

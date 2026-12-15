@@ -83,7 +83,7 @@ def load_module(name, path):
     return module
 
 
-class C1RjaneShape(unittest.TestCase):
+class C1RClientShape(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._saved_home = os.environ.get("HOME")

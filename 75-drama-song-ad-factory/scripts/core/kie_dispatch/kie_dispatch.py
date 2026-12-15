@@ -737,7 +737,7 @@ _MUSIC_CUES = ("music", "suno", "audio", "tts", "speech", "elevenlabs",
 
 # F10 placeholder tokens. Case-insensitive: {{ }} and the bracketed TODO /
 # PLACEHOLDER markers a template leaves behind. Case-sensitive: the bare
-# a client-incident tokens, so ordinary prose ("todo list", "Keyframe: 12")
+# client-incident tokens, so ordinary prose ("todo list", "Keyframe: 12")
 # never trips them. The bare "<" is deliberately excluded - real prompts
 # contain "<" as prose every day.
 _PLACEHOLDER_CI = ("{{", "}}", "<todo", "<placeholder")

@@ -5,9 +5,9 @@
 - Item 6: the retired-agent sweep archives the ENTIRE retired agent folder (sessions and every file) to `workspace/.retired-folder-archives/<id>/` with `archive-manifest.json` and a reopen-and-hash proof BEFORE deleting anything; a failed proof keeps the folder. The client note "Nothing was deleted" is now backed by the archive plus receipt.
 - Item 7: `test_core_files.py::test_cause_names_the_file_and_line` no longer pins a raw line number in `update-skills.sh` (anchors by content); `test_department_floor_core_roster.py` test G fixed with evidence (the cron stub advertised no `--all`, so the planner kept `dept-marketing` fail-closed by design; stub now advertises `--all`, planner unchanged) and the file is registered in CI (`core-files-guard`). Version markers moved v28.0.5 -> v28.0.6 via `scripts/bump-version.sh`. Risk: LOW.
 
-## [v28.0.5]  -  2026-12-14  -  Batch release (Angela fresh-Mac install fixes B10-B21 via #4529; ZHC integration D-027/D-031/D-037/D-040 via #4589/#4590; Command Center pins v8.0.34 -> v8.0.35)
+## [v28.0.5]  -  2026-12-14  -  Batch release (fresh-Mac install fixes B10-B21 via #4529; ZHC integration D-027/D-031/D-037/D-040 via #4589/#4590; Command Center pins v8.0.34 -> v8.0.35)
 
-- Batch release: #4529 fix(install) Angela fresh-Mac bugs B1-B13; #4534 chore(cc-pin) follow Command Center v8.0.34; #4535 fix(skill-57) re-pin drifted prompt hashes, re-mint golden certs (B16); #4536 fix(54) reconcile anthology-writer version surfaces at v2.0.10 (B15); #4537 fix(B12) verify-routing fresh-install noise; #4538 fix(cc) write owner company name to CC config on fresh install (B19); #4539 fix(skill71) preflight dry run follows spec CTA map (B20); #4540 fix(apply-fleet-standards) redact secret fields in BEFORE/AFTER dumps (B10); #4541 fix(32) B18 invite stage no-send on repair rerun; #4542 fix(skill52) golden image prompts meet 16k band (B14); #4543 fix(installer) B13 small fresh-Mac defects; #4544 fix(B17) publish pydeps folder on interpreter path, pin reportlab<5 on Python 3.9 venvs; #4545 fix(angela-b11) install bash 4+ via Homebrew before CC atomic deploy on fresh Macs; #4546 fix(skill-83) B21 stale interface pins/SOP receipts, price-cache seed, bounded installer; #4578 fix(mainred) preserve explicit workspace pins under K3 containment; #4587 chore(cc-pin) follow Command Center v8.0.35; #4591 [D-037] O-go3 group: Z05 Z18 Z31; #4589 and #4590 ZHC integration-d011-go2 merges (D-027 composed group, D-031 CONT, D-035, D-039, D-040 repair). Version markers moved v28.0.4 -> v28.0.5. Annotated tag `v28.0.5` cut on the batch merge commit `68c20ecd6` (Merge pull request #4596). Risk: LOW.
+- Batch release: #4529 fix(install) fresh-Mac bugs B1-B13; #4534 chore(cc-pin) follow Command Center v8.0.34; #4535 fix(skill-57) re-pin drifted prompt hashes, re-mint golden certs (B16); #4536 fix(54) reconcile anthology-writer version surfaces at v2.0.10 (B15); #4537 fix(B12) verify-routing fresh-install noise; #4538 fix(cc) write owner company name to CC config on fresh install (B19); #4539 fix(skill71) preflight dry run follows spec CTA map (B20); #4540 fix(apply-fleet-standards) redact secret fields in BEFORE/AFTER dumps (B10); #4541 fix(32) B18 invite stage no-send on repair rerun; #4542 fix(skill52) golden image prompts meet 16k band (B14); #4543 fix(installer) B13 small fresh-Mac defects; #4544 fix(B17) publish pydeps folder on interpreter path, pin reportlab<5 on Python 3.9 venvs; #4545 fix(fresh-mac-b11) install bash 4+ via Homebrew before CC atomic deploy on fresh Macs; #4546 fix(skill-83) B21 stale interface pins/SOP receipts, price-cache seed, bounded installer; #4578 fix(mainred) preserve explicit workspace pins under K3 containment; #4587 chore(cc-pin) follow Command Center v8.0.35; #4591 [D-037] O-go3 group: Z05 Z18 Z31; #4589 and #4590 ZHC integration-d011-go2 merges (D-027 composed group, D-031 CONT, D-035, D-039, D-040 repair). Version markers moved v28.0.4 -> v28.0.5. Annotated tag `v28.0.5` cut on the batch merge commit `68c20ecd6` (Merge pull request #4596). Risk: LOW.
 
 ## [v28.0.4]  -  2026-12-13  -  Remove shared-catalog department that shipped one client brand to every box; batch release #4517-#4531 (G1 reasoning guard, G5 provider-health, K11 pin-blind writers, W3 stale-duplicate cleanup, D1 CEO display, W4 link-shared hash reuse)
 
@@ -7453,18 +7453,18 @@ on canonical runs.
   blocked there on real AF-PROMPT-FLOOR content-verifier findings, an unrelated and pre-existing gate,
   unaffected by this change).
 
-## [v22.0.62]  -  2026-08-20  -  fix: bound openclaw doctor --fix (timeout 45) in cron heal paths; jq PATH bootstrap in ZHC closeout scripts (Janet)
+## [v22.0.62]  -  2026-08-20  -  fix: bound openclaw doctor --fix (timeout 45) in cron heal paths; jq PATH bootstrap in ZHC closeout scripts (a client)
 
 - `23-ai-workforce-blueprint/scripts/resume-workforce-build.sh` (line ~544), `scripts/resume-onboarding.sh`
   (line ~311), `scripts/watchdog-onboarding-loop.sh` (line ~251): the heal step is now
-  `timeout 45 openclaw doctor --fix`. On Janet's box an unbounded `doctor --fix` hung ~133s and the
+  `timeout 45 openclaw doctor --fix`. On a client's box an unbounded `doctor --fix` hung ~133s and the
   cron runner killed the fire, freezing the cron queue; 45s is ample for a real heal, and the existing
   `|| true` semantics are unchanged.
 - `37-zhc-closeout/scripts/resume-closeout-cron.sh` (~line 48), `wire-n8n-closeout.sh` (~line 24),
   `run-closeout.sh` (~line 49): durable jq PATH resolution mirroring 23-ai-workforce-blueprint — a
   static jq at `~/.openclaw/bin/jq` (or `/data/.openclaw/bin/jq`) is prepended to PATH when `command -v jq`
   fails. Cron shells lack the PATH entry that reaches the persistent copy, so every closeout fire
-  aborted "jq not found" on boxes whose jq lives only there (Janet's closeout cron was dead).
+  aborted "jq not found" on boxes whose jq lives only there (a client's closeout cron was dead).
 
 ## [v22.0.61]  -  2026-08-20  -  fix: loop_escalate DEFAULT_WEBHOOK old relay -> canonical rr-v2-intake (escalation lane dead without it)
 
@@ -14907,7 +14907,7 @@ never the CC shell. The design was correct. Nothing implemented it. Three gaps, 
    from the box's own owner-identity (`openclaw.json` `meta.ownerName` / `owner.name` /
    `wizard.ownerName` / etc., the same field order as `install.sh`'s `resolve_owner_name()`) and
    bootstraps the locked shell anyway. Operator ruling: default PERMANENTLY to the name-derived
-   slug — Jennifer's production slug is literally `jennifer`, derived this same way, and has
+   slug — A client's production slug is literally `jennifer`, derived this same way, and has
    been fine in production. No rename/migration path is built; the name-derived slug is final.
 
 3. `install.sh` Steps 15/15b only ever COPIED `run-full-install.sh` into place for LATER use
@@ -14921,7 +14921,7 @@ never the CC shell. The design was correct. Nothing implemented it. Three gaps, 
 `blackceo-command-center`: verified, no change needed. Its `/interview` lock middleware (P0-5 /
 WG-9, `src/middleware.ts`) already 302-redirects every non-`/interview`, non-`/onboarding` page
 while `interviewComplete` is false, exactly as OQ-1 requires — confirmed by reading the live
-logic on that repo's `origin/main` and by Jennifer's own 302 in production. The gap was entirely
+logic on that repo's `origin/main` and by that client's own 302 in production. The gap was entirely
 upstream of the shell ever being deployed in the first place; once deployed, the existing
 middleware already does the rest correctly.
 
@@ -18332,7 +18332,7 @@ P3-02 (c)2: the shipped webhook intake mapper (`58-podcast-production-engine/scr
 
 P3-02 (c)6 grounding (verified, not claimed): `onb58-podcast` (E6 `model_router.py`, E7 `podcast_state.py` `REQUIRED_OUTPUTS`) is already an ancestor of `main` with byte-identical content — no train action needed. The snapshot-provisioner repo hooks named in (c)5/(c)6 (`shared-utils/fire-provision-snapshot.sh`, anthology `step_snapshot()` 7.5a/7.5b, podcast `provision_snapshot()`, the anthology-snapshot-contract.json two-branch doctrine, `qc-snapshot-contract.sh`) were already merged and released (v19.19.0) — re-verified end to end against a local mock server (2xx accept, 409 fail-closed advisory exit 0), no live host touched. One surviving doc-drift residue closed: `provision-anthology-client.sh`'s `print_plan()` step-7.5 summary line still said "NO agency->subaccount push (REJECTED...)", contradicting the correctly-amended two-branch doctrine 20 lines above it in the same file — rewritten to name both branches; `qc-snapshot-contract.sh` still PASSES.
 
-Deferred (require live credentials / a real box or GHL UI outside this repo-only build's scope, per the never-touch-a client box rule): (c)3 operator-box provisioning (`provision-podcast-client.sh` requires a live `CLOUDFLARE_API_TOKEN` even under `--dry-run`) and (c)4 the snapshot v2 re-cut (a GHL UI action; the spec directs this to Section 9 as D-4, non-blocking) — recorded for the operator, not silently dropped.
+Deferred (require live credentials / a real box or GHL UI outside this repo-only build's scope, per the never-touch-a-client-box rule): (c)3 operator-box provisioning (`provision-podcast-client.sh` requires a live `CLOUDFLARE_API_TOKEN` even under `--dry-run`) and (c)4 the snapshot v2 re-cut (a GHL UI action; the spec directs this to Section 9 as D-4, non-blocking) — recorded for the operator, not silently dropped.
 
 - **Version roll** — repo rolled v19.58.0 → **v19.59.0** via `scripts/bump-version.sh` (all 11 markers in lockstep, verified). No role/SOP/persona content changed by this merge (only `58-podcast-production-engine/scripts/`, `58-podcast-production-engine/tests/`, and `59-anthology-engine/scripts/` touched, none of which are part of the role-library/SOP/persona content manifest), so no `hash-content-manifest.py` restamp was required — verified via `hash-content-manifest.py --check` PASS post-merge (433 roles + 132 sops + 19 personas, all shas match). Annotated tag `v19.59.0` cut on the release merge commit. No client names, no secret values, no roster human names in the diff.
 
@@ -20884,7 +20884,7 @@ All three markers match the `prove-zhe.py` `AGENTS_DOCTRINE` regex patterns exac
 
 ### What changed
 
-**+11 new dual-mode book personas (54 → 65).** Eleven new coaching + leadership blueprints ship in this release, each with both Section 3 (Coaching Mode / founder-facing) and Section 4 (Leadership/Task Mode / agent-governance) fully authored: `cancel-conversational-marketing` (David Cancel), `wickman-rocket-fuel` (Gino Wickman), `ries-lean-startup` (Eric Ries), `kaufman-personal-mba` (Josh Kaufman), `budelmann-brand-identity-essentials` (Kevin Budelmann et al.), `opara-color-works` (a client Opara), `walker-launch` (Jeff Walker), `miller-marketing-made-simple` (Donald Miller), `suby-sell-like-crazy` (Sabri Suby), `erikson-surrounded-by-idiots` (Thomas Erikson), `gitomer-sales-bible` (Jeffrey Gitomer). All six coupled artifacts move together (blueprint + SET + incremental index + manifest + qmd + re-wire): `persona-categories.json` updated to 65 keys; `build-and-publish.sh` ran incrementally (HASH-SKIP, no furnace) → prebuilt-index-v2.2.0 published (65 personas, 4574 chunks); `INDEX-MANIFEST.json` bumped (`persona_count: 65`, `canonical_persona_count: 65`, `persona_set_md5: e7b29db3e82b056a484cba2114fcf77f`); matcher resolves all 11 new slugs; governing-personas.md regenerated across all 56 department folders; qmd coaching-personas collection re-pointed to canonical path. Persona-SET count triad (N38): 65 == 65 == 65. Skill 22 version: v6.12.7 → v6.13.0.
+**+11 new dual-mode book personas (54 → 65).** Eleven new coaching + leadership blueprints ship in this release, each with both Section 3 (Coaching Mode / founder-facing) and Section 4 (Leadership/Task Mode / agent-governance) fully authored: `cancel-conversational-marketing` (David Cancel), `wickman-rocket-fuel` (Gino Wickman), `ries-lean-startup` (Eric Ries), `kaufman-personal-mba` (Josh Kaufman), `budelmann-brand-identity-essentials` (Kevin Budelmann et al.), `opara-color-works` (Eddie Opara), `walker-launch` (Jeff Walker), `miller-marketing-made-simple` (Donald Miller), `suby-sell-like-crazy` (Sabri Suby), `erikson-surrounded-by-idiots` (Thomas Erikson), `gitomer-sales-bible` (Jeffrey Gitomer). All six coupled artifacts move together (blueprint + SET + incremental index + manifest + qmd + re-wire): `persona-categories.json` updated to 65 keys; `build-and-publish.sh` ran incrementally (HASH-SKIP, no furnace) → prebuilt-index-v2.2.0 published (65 personas, 4574 chunks); `INDEX-MANIFEST.json` bumped (`persona_count: 65`, `canonical_persona_count: 65`, `persona_set_md5: e7b29db3e82b056a484cba2114fcf77f`); matcher resolves all 11 new slugs; governing-personas.md regenerated across all 56 department folders; qmd coaching-personas collection re-pointed to canonical path. Persona-SET count triad (N38): 65 == 65 == 65. Skill 22 version: v6.12.7 → v6.13.0.
 
 The presentation department's purpose was re-chartered from "produce a branded deck" to "engineer a priority shift." Every existing engine (hooks, pricing, arc, research, imagery) is kept and re-ordered under this single true goal. No machinery was rebuilt; it was elevated.
 

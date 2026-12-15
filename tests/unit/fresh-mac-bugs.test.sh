@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# angela-fresh-mac-bugs.test.sh — regression checks for ORDER-ANGELA-MAC-INSTALL-BUGS-20261213 (B1,B2,B3,B6,B7,B8)
-# Fails before the fix, passes after. Repo-root relative; run from repo root: bash tests/unit/angela-fresh-mac-bugs.test.sh
+# fresh-mac-bugs.test.sh — regression checks for ORDER-FRESH-MAC-INSTALL-BUGS-20261213 (B1,B2,B3,B6,B7,B8)
+# Fails before the fix, passes after. Repo-root relative; run from repo root: bash tests/unit/fresh-mac-bugs.test.sh
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 fails=0

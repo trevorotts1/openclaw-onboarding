@@ -88,7 +88,7 @@ class TestC8RHelpers(unittest.TestCase):
         print("P3 label: %s | %s" % (ws, mf))
 
 
-class TestjaneShape(unittest.TestCase):
+class TestClientShape(unittest.TestCase):
     """Build the Jane shape, snapshot with the OLD rules stated inline,
     then prove the NEW manifests/checks read zero false loss."""
 

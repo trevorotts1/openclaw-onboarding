@@ -1631,8 +1631,8 @@ _cc_resolve_bash4() {
   return 1
 }
 
-# _cc_brew_install_bash — ANGELA B11 (13 Dec 2026): install bash 4+ via
-# Homebrew when none exists. Measured on Angela's fresh Mac: only /bin/bash
+# _cc_brew_install_bash — FRESH-MAC B11 (13 Dec 2026): install bash 4+ via
+# Homebrew when none exists. Measured on a client's fresh Mac: only /bin/bash
 # 3.2 was present, nothing in the install path ever installed a newer bash,
 # and phase 6 died with "no bash 4+ available to run atomic-deploy.sh".
 # Homebrew is already present by Step 15c (Step 6.5 used it). Honors

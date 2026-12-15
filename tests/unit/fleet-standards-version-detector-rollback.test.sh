@@ -56,7 +56,7 @@ export CEO_CONSENT_FILE="$HOME/.openclaw/state/ceo-consent.json"
 CFG="$HOME/.openclaw/openclaw.json"
 
 # Stub CLI. Version line shape is parameterised by $1: "banner" (banner on
-# stderr, version on stdout line 2 — the a client box shape), "silent" (no
+# stderr, version on stdout line 2 — the client box shape), "silent" (no
 # version at all — the unknown branch), "line1" (version on line 1).
 write_stub() {
   local shape="$1"

@@ -286,7 +286,7 @@ def seed_cron_db(root, jobs):
     con.close()
 
 
-class janeConverter(unittest.TestCase):
+class ClientConverter(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="canary-r3-f5-"))
