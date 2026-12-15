@@ -122,7 +122,7 @@
 #      and its removal is VERIFIED (a lock still on disk is reported loudly, never silently left).
 #
 # TWO MORE (v1.9.0, canary C11: Docker boxes, Dec 10 2026)
-# cold a client's Contabo container took about 4.5 minutes to cold-boot, so a 5-minute
+# Cold, a client's Contabo container took about 4.5 minutes to cold-boot, so a 5-minute
 #      down budget cannot hold on that box however fast the steps run. Docker upgrades now
 #      record coldBootSeconds=270 (env OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS overrides) in the
 #      result file and the gateway-down step, and print it in the summary. The budget rule
@@ -2963,7 +2963,7 @@ _refuse_banner() {
 # doctor   OpenClaw 2026.11.3 has no exclude for doctor's pre-repair capture (dist/doctor-original-capture-*.mjs:
 #          a fixed 600 s bound, then "Original state capture was unavailable ... Doctor will continue"), and no
 #          scoped fix (--only/--skip need --lint). So nothing is excluded; doctor's own 600 s cap bounds the
-#          capture. a client's doctor ran ~63 minutes, so the container default bound is 5400 s.
+#          capture. A client's doctor ran ~63 minutes, so the container default bound is 5400 s.
 #
 # rc 0 rebound (or nothing to do) and the state database shows 0 repointed, gateway answering /healthz;
 # 78 refused or rolled back (gateway answering again); 70 the gateway could not be brought back; 71 doctor
