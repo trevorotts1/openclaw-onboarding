@@ -6878,6 +6878,8 @@ def do_rollback(box, remove_heads=False, only=None):
                     cfg.setdefault("cron", {}).setdefault("jobs", []).append(job)
             return True
 
+        # Folder first: once the entry is live again the protected-id guard would refuse it.
+        _restore_archived_folder(box, agent_id, row.get("archived_to"))
         _config_write(box, put)
         # Z06 B4: every original id comes back at most once, by key, skipping
         # exact successes and holding a row a later edit owns.
@@ -6885,7 +6887,6 @@ def do_rollback(box, remove_heads=False, only=None):
             _bindings_undo(box, agent_id, moved)
         except (Failed, ValueError):
             pass
-        _restore_archived_folder(box, agent_id, row.get("archived_to"))
         for moved in row.get("jobs_moved") or []:
             key = moved.get("id") if isinstance(moved, dict) else None
             if key and _openclaw() is not None:

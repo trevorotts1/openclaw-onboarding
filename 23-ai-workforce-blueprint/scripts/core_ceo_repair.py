@@ -594,8 +594,6 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                                          (agent, wid)).fetchone() \
                             or db.execute("SELECT id FROM agents WHERE id=?", ("head-agent-%s" % wid,)).fetchone()
                         if row:
-                            db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=? AND "
-                                       "(openclaw_agent_id IS NULL OR openclaw_agent_id='')", (agent, row[0]))
                             hid = row[0]
                         else:
                             hid = "head-agent-%s" % wid
@@ -604,9 +602,23 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                                        (hid, wid, str((rows.get(agent) or {}).get("name") or dept.get("label")),
                                         "Head Of %s" % dept.get("label"), agent))
                             result["head_rows"] += 1
+                        # The Command Center resolver holds a task when two live rows share one runtime id
+                        # (or one rank answers twice): the head row owns the id, legacy rows are cleared.
+                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (agent, hid))
+                        for other, in db.execute(
+                                "SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                                "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.id<>?" + (
+                                    " AND w.company_id IS (SELECT company_id FROM workspaces WHERE id=?)"
+                                    if "company_id" in ws_cols else ""),
+                                (agent, hid) + ((wid,) if "company_id" in ws_cols else ())).fetchall():
+                            db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=?", (other,))
+                            result["rebound"] += 1
                         if "head_agent_id" in ws_cols:
-                            db.execute("UPDATE workspaces SET head_agent_id=? WHERE department_group=? AND "
-                                       "(head_agent_id IS NULL OR head_agent_id='')", (hid, dept_id))
+                            # one answer per rank: only the group's own workspace names the head
+                            db.execute("UPDATE workspaces SET head_agent_id=? WHERE id=? AND "
+                                       "(head_agent_id IS NULL OR head_agent_id='')", (hid, wid))
+                            db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE department_group=? AND id<>? "
+                                       "AND head_agent_id=?", (dept_id, wid, hid))
             # persona assignments keyed to a retired department follow it to the group
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='persona_assignment'").fetchone():
                 pa = _cols(db, "persona_assignment")
@@ -638,6 +650,37 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
     return result
 
 
+def _ambiguous_groups(db, ws_cols, live, heads):
+    """The Command Center resolver (resolveDepartmentHead) holds a task when a rank
+    answers twice. Replays its three ranks per company and group: runtime-id binding,
+    group head, slug head. Returns ["<group>:ambiguous"] for each group held."""
+    ag = _cols(db, "agents")
+    if not {"company_id", "department_group", "head_agent_id"} <= set(ws_cols) or "openclaw_agent_id" not in ag:
+        return []
+    live_w = " AND w.archived_at IS NULL" if "archived_at" in ws_cols else ""
+    out = []
+    for co, in db.execute("SELECT DISTINCT company_id FROM workspaces WHERE company_id IS NOT NULL").fetchall():
+        for rid, dept in sorted(heads.items()):
+            if rid not in live:
+                continue
+            gid = dept.get("id")
+            ranks = (
+                ("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id WHERE lower(a.openclaw_agent_id)=? "
+                 "AND w.company_id=?" + live_w + " LIMIT 2", (rid.lower(), co)),
+                ("SELECT a.id FROM workspaces w JOIN agents a ON a.id=w.head_agent_id WHERE w.company_id=?" + live_w +
+                 " AND lower(w.department_group)=? LIMIT 3", (co, str(gid).lower())),
+                ("SELECT a.id FROM workspaces w JOIN agents a ON a.id=w.head_agent_id WHERE w.company_id=?" + live_w +
+                 " AND (lower(w.slug)=? OR lower(w.id)=?) LIMIT 3", (co, str(gid).lower(), str(gid).lower())))
+            for sql, args in ranks:
+                got = db.execute(sql, args).fetchall()
+                if len(got) == 1:
+                    break
+                if len(got) > 1:
+                    out.append("%s:ambiguous" % gid)
+                    break
+    return out
+
+
 def board_unresolved(db_path, cfg, tbl=None):
     """Workspace rows no live agent answers: [slug]. Mirrors the Command Center
     resolver: its own agent, else the live head of its department_group."""
@@ -648,7 +691,7 @@ def board_unresolved(db_path, cfg, tbl=None):
     try:
         cols = _cols(db, "workspaces")
         where = " WHERE archived_at IS NULL" if "archived_at" in cols else ""
-        out = []
+        out = _ambiguous_groups(db, cols, live, heads)
         for slug, group in db.execute("SELECT slug, %s FROM workspaces%s" % (
                 "department_group" if "department_group" in cols else "NULL", where)):
             slug = str(slug or "")

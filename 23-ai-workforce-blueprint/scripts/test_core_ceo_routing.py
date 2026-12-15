@@ -757,8 +757,10 @@ class CeoRouting(unittest.TestCase):
         self.seed_folded_agents(root)
         self.assert_converted(self.run_conv(root))
         con = sqlite3.connect(str(db))
-        heads = dict(con.execute("SELECT slug, head_agent_id FROM workspaces WHERE department_group IS NOT NULL"))
-        self.assertTrue(heads and all(heads.values()), heads)
+        # one answer per group: exactly one workspace names the head
+        per_group = dict(con.execute("SELECT department_group, COUNT(head_agent_id) FROM workspaces "
+                                     "WHERE department_group IS NOT NULL AND head_agent_id != '' GROUP BY department_group"))
+        self.assertTrue(per_group and set(per_group.values()) == {1}, per_group)
         bound = {r[0] for r in con.execute("SELECT openclaw_agent_id FROM agents WHERE openclaw_agent_id != ''")}
         self.assertTrue(set(HEAD_IDS) - {"dept-general-task"} <= bound | {"dept-general-task"}
                         or len(bound & set(HEAD_IDS)) >= 5, bound)
@@ -840,6 +842,46 @@ class CeoRouting(unittest.TestCase):
         proc = self.run_conv(root, "--repair-due")
         self.assertEqual(proc.stdout.strip().splitlines()[-1], "no", proc.stdout + proc.stderr)
         self.assertTrue(odd.is_dir())
+
+    def test_final_proof_failure_rollback_brings_folded_folders_back(self):
+        root = self.fresh("rb")
+        pre = sorted(self.cfg(root)["agents"]["entries"])
+        folded = self.seed_folded_agents(root)
+        saved = dict(os.environ)
+        os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root),
+                          STUB_JOBS=str(self.stub / "jobs.json"),
+                          PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
+        try:
+            conv = _load("t_conv_rb", "core-company-convert.py")
+            conv._prove_settings = lambda *a, **k: (False, "forced")
+            conv._repair_blockers = lambda box: ["forced-blocker"]
+            rc = conv.main(["--root", str(root), "--apply", "--phase", "convert"])
+        finally:
+            os.environ.clear(); os.environ.update(saved)
+        live = sorted(self.cfg(root)["agents"]["entries"])
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(live, pre)
+        for aid in live:  # no registered agent has its folder parked in agents-retired
+            self.assertFalse((Path(root) / "agents-retired" / aid).is_dir(), aid)
+        for aid in folded:
+            self.assertTrue((Path(root) / "agents" / aid).is_dir(), aid)
+        self.assertIsNone(self.state(root).get("rosterModel"))
+
+    def test_board_has_one_answer_per_resolver_rank_with_legacy_rows(self):
+        root = self.fresh("cc2")
+        db = make_cc_db(root)
+        self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        con = sqlite3.connect(str(db))
+        for head in HEAD_IDS:
+            n = con.execute("SELECT COUNT(*) FROM agents WHERE lower(openclaw_agent_id)=?", (head,)).fetchone()[0]
+            self.assertLessEqual(n, 1, head)
+        # replaying the reconcile changes nothing and keeps one answer
+        before = con.execute("SELECT id, openclaw_agent_id FROM agents ORDER BY id").fetchall()
+        repair.reconcile_cc(db, self.cfg(root), self.state(root))
+        self.assertEqual(before, con.execute("SELECT id, openclaw_agent_id FROM agents ORDER BY id").fetchall())
+        con.close()
+        self.assertEqual(repair.board_unresolved(db, self.cfg(root)), [])
 
 
 if __name__ == "__main__":
