@@ -55,7 +55,7 @@ fi
 #              3. GoHighLevel (Convert and Flow), READ ONLY, via ghl-client-emails.py:
 #                 contacts of the Black CEO LLC location that carry one of the emails
 #                 above, or whose company name IS the slug read as a business name
-#                 (eddie-otts-trading = "Eddie Otts Trading LLC"), plus the same person's
+#                 (jane-doe-trading = "a client Trading LLC"), plus the same person's
 #                 duplicate contacts (same full name AND same phone). Strict: never a
 #                 first or full name alone (no one-word slug, no company that is only the
 #                 contact's own name), never fuzzy; two different people matched =

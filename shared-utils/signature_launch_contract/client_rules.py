@@ -14,7 +14,7 @@ client's preferences as another client's rules.
 
 SCOPE AND PRECEDENCE (F19 item 10)
 ----------------------------------
-Leanne's palette, business name, fonts and personal punctuation are examples
+A client's palette, business name, fonts and personal punctuation are examples
 of a CLIENT-SCOPED rule file. This module carries NO default rule set:
 ``DEFAULT_RULES`` is None. A rules document must name its client. A document
 without a client identity is refused, because a global default is exactly the
@@ -387,19 +387,19 @@ def _selftest() -> int:
         pass
 
     rules = load_client_rules({
-        "schema": SCHEMA, "client_id": "leanne-example",
+        "schema": SCHEMA, "client_id": "client-example",
         "rules": [
             {"id": "p1", "kind": "banned_phrase", "values": ["world-class"],
              "applies_to": ["visible_text", "reports"]},
             {"id": "p2", "kind": "banned_punctuation", "values": ["—", "!"]},
-            {"id": "p3", "kind": "required_content", "values": ["Leanne's Bakery"]},
+            {"id": "p3", "kind": "required_content", "values": ["Sample Bakery"]},
             {"id": "p4", "kind": "approved_price", "values": ["$97"]},
             {"id": "p5", "kind": "truthful_proof", "values": ["guaranteed"]},
             {"id": "t1", "kind": "presentation", "no_exclamation": True,
-             "require_business_name": "Leanne's Bakery",
+             "require_business_name": "Sample Bakery",
              "applies_to": ["reports", "response_templates"]},
         ]})
-    bad = ("Leanne's Bakery is world-class! Only $47, guaranteed. "
+    bad = ("Sample Bakery is world-class! Only $47, guaranteed. "
            "See https://example.test/world-class and sha256:" + "a" * 64)
     found = rule_fails(visible_text(bad, file_name="x.html"), rules)
     kinds = {f["rule_id"] for f in found}
@@ -410,12 +410,12 @@ def _selftest() -> int:
         fails.append("required content fired despite the business name being present")
 
     # Exclusions: code/URL/hash/legal quote text is never treated as prose.
-    excluded = ('<p>Leanne\'s Bakery</p><code>world-class!</code>'
+    excluded = ('<p>Sample Bakery</p><code>world-class!</code>'
                 '<script>world-class!</script>'
                 '<blockquote class="legal">world-class!</blockquote>')
     if rule_fails(visible_text(excluded, file_name="p.html"), rules):
         fails.append("code/script/legal-quote text leaked into the visible sweep")
-    md = "Leanne's Bakery\n\n```\nworld-class!\n```\n\n> world-class!\n"
+    md = "Sample Bakery\n\n```\nworld-class!\n```\n\n> world-class!\n"
     if rule_fails(visible_text(md, file_name="p.md"), rules):
         fails.append("fenced code or a quoted line leaked into the markdown sweep")
 
@@ -423,9 +423,9 @@ def _selftest() -> int:
         base = Path(tmp)
         (base / "nested" / "deep").mkdir(parents=True)
         (base / "nested" / "deep" / "new.html").write_text(
-            "<p>Leanne's Bakery offers a world-class result</p>", encoding="utf-8")
+            "<p>Sample Bakery offers a world-class result</p>", encoding="utf-8")
         (base / "report.json").write_text(json.dumps(
-            {"headline": "Leanne's Bakery!", "sha256": "b" * 64,
+            {"headline": "Sample Bakery!", "sha256": "b" * 64,
              "url": "https://example.test/world-class"}), encoding="utf-8")
         report = sweep_tree(base, rules)
         files = {f["file"] for f in report["findings"]}

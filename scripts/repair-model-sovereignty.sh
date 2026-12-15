@@ -292,7 +292,7 @@ def _process_model_field(holder, key, location, dept_hint,
 
     # (4) NO depth cap (D23). This used to truncate fallbacks[] to 3 entries on
     #     every roll, which silently deleted operator-ordered outage backups (the
-    #     4th entry, an OpenRouter model, on Dr. Stephanie Brown's box). The
+    #     4th entry, an OpenRouter model, on a client's box). The
     #     runaway 33-deep cascades it was written for were forbidden/preview
     #     slugs, which step (1) already scrubs. This script never ADDS a
     #     fallback, so there is nothing of its own to cap: a roll may only

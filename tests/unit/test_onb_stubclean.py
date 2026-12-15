@@ -185,7 +185,7 @@ class Box(unittest.TestCase):
 
     # ---- fixtures ----
     def director_with_old_sop_scaffold(self, dept="creative-media"):
-        """Donna Izzard's shape: container + director role + the director's own SOP/ folder that an old
+        """John Roe's shape: container + director role + the director's own SOP/ folder that an old
         installer augmented as a role, + the compat link at the top of the tree."""
         director = f"00-director-of-{dept}"
         d = self.depts / dept / director
@@ -898,7 +898,7 @@ class TestRound6PersonaSlotsAndOneDecisionPerFile(Box):
 
 
 class TestRound7OneDecisionPerRealFile(Box):
-    """Round 6 QC: Donna's box has ~60 top-level compat links, so the main loop reaches one real how-to.md twice, once as
+    """Round 6 QC: John's box has ~60 top-level compat links, so the main loop reaches one real how-to.md twice, once as
     a role (departments/<dept>/<role>) and once as an aggregate (departments/<role>, a link to it). The first visit decides
     (REVIEW, AWAITING, HAND OFF, FILL, DELETE) and every later visit to the same real path does nothing. Each test
     here reaches the one-decision guard or the matcher it names and fails without it (proved by deleting it); the
@@ -1031,7 +1031,7 @@ class TestRound8RecordsMatchByResolvedRealPath(Box):
         return [r["id"] for r in json.loads(self.manifest.read_text()).get("records", [])
                 if r.get("status") != "authored" and not Path(r.get("how_to_path", "")).exists()]
 
-    def test_donnaseq_records_stored_under_the_link_path_are_withdrawn_when_reached_by_the_real_path(self):
+    def test_johnseq_records_stored_under_the_link_path_are_withdrawn_when_reached_by_the_real_path(self):
         d, sop = self.director_with_old_sop_scaffold()
         link_sop = self.depts / "00-director-of-creative-media" / "SOP"
         self.assertTrue(link_sop.is_dir())
@@ -1082,7 +1082,7 @@ class TestRound8RecordsMatchByResolvedRealPath(Box):
         self.records(self.rec("sop-needed-0001", role, stored, stored / "how-to.md"))
         return f
 
-    def test_qc6_case_3_and_donnaanth_rec_link_sorting_before_its_department(self):
+    def test_qc6_case_3_and_johnanth_rec_link_sorting_before_its_department(self):
         for sub in ("aaa-xylophone-zz", "anthology"):
             for where in ("link", "real"):
                 with self.subTest(sub=sub, stored=where):
@@ -1106,7 +1106,7 @@ class TestRound8RecordsMatchByResolvedRealPath(Box):
         self.assertNotIn("sop-needed-0008 (Done)", out, "an authored record is closed, not an orphan")
         self.assertEqual(json.loads(out.strip().splitlines()[-1])["orphan_records"], 1)
 
-    def test_monique_media_cases_record_under_the_link_path_or_the_real_path(self):
+    def test_jane_media_cases_record_under_the_link_path_or_the_real_path(self):
         for link in ("media", "aaa-media"):
             for where in ("link", "real"):
                 with self.subTest(link=link, stored=where):

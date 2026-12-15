@@ -3,7 +3,7 @@
 # while the converter FAILED and consolidation did not happen. A failed
 # convert must never be reported updated/green.
 #
-# Root cause (canary5, Monique openclaw-jdbv): oc_convert_core_company records
+# Root cause (canary5, Jane openclaw-box1): oc_convert_core_company records
 # refused/retire-pending/failed only as run-record warnings and always
 # returns 0 ("roll continues"). The roll (bfr-roll.py) reads updater_rc and
 # reports `updated` only on 0 -- so a failed convert with updater_rc=0 was
@@ -28,7 +28,7 @@
 # This test sources the REAL oc_convert_core_company / oc_run_warn /
 # oc_run_record_write plus the REAL latch case block and the REAL final
 # verdict block out of update-skills.sh, driven by a scripted converter.
-# Snapshot-shaped inputs: live=54 expected=26 (Monique canary5: 54 agents,
+# Snapshot-shaped inputs: live=54 expected=26 (Jane canary5: 54 agents,
 # expected 26), converter receipt completed=false.
 set -u
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -118,7 +118,7 @@ PY
 }
 
 # ---- BEFORE (the false green): converter FAILED, updater exit was 0 -------
-# Monique canary5 pass 1 shape: plan STATUS=failed rc=4. Before the fix the
+# Jane canary5 pass 1 shape: plan STATUS=failed rc=4. Before the fix the
 # updater recorded the word yet returned 0, and the roll said `updated`.
 : > "$T/fake.log"
 OUT="$(run_case full FAKE_WORD=failed FAKE_RC=4)"; rc=$?

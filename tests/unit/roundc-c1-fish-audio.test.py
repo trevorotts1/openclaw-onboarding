@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""C1R: B2 missed Monique (final3). Live-only custom head must link.
+"""C1R: B2 missed Jane (final3). Live-only custom head must link.
 
 Final3 evidence (FINAL-PROOF-PROBLEMS-20261212 lines 25, 40): fish-audio
 199 files only under /data/openclaw-master-files/.../departments/fish-audio,
 absent in /data/.openclaw/workspace/departments, agent dept-fish-audio live.
 
-M5 snapshot shape (state-snapshots/monique-20261212T000901Z-m5):
+M5 snapshot shape (state-snapshots/jane-20261212T000901Z-m5):
 - agent-ids.json: dept-fish-audio workspace=master/.../fish-audio
 - interview-state-dept-rows.json: companySlug=aim-global-strategies-girl-overdue,
   departments = 34 shipped-match slugs, NO fish-audio row
@@ -13,7 +13,7 @@ M5 snapshot shape (state-snapshots/monique-20261212T000901Z-m5):
   companyRoot ABSENT, no customDepartments key
 
 B2's test shape set companyRoot + customDepartments explicitly, so B2
-passed hermetically yet never linked on Monique: roster custom_heads is
+passed hermetically yet never linked on Jane: roster custom_heads is
 empty for her state, and departments_root falls back to the workspace
 tree when HOME/Downloads misses. Two seams fixed in
 ``_ensure_custom_workspace_tree`` + ``_pending_custom_workspace_links``:
@@ -83,7 +83,7 @@ def load_module(name, path):
     return module
 
 
-class C1RMoniqueShape(unittest.TestCase):
+class C1RClientShape(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._saved_home = os.environ.get("HOME")
@@ -96,7 +96,7 @@ class C1RMoniqueShape(unittest.TestCase):
         exe.chmod(0o755)
         # Fake HOME carrying the Docker /data master layout under
         # Downloads (departments_root's first slug candidate), so no
-        # companyRoot is needed, exactly as on Monique.
+        # companyRoot is needed, exactly as on Jane.
         cls.home = cls.tmp / "home"
         cls.home_master = (cls.home / "Downloads" / "openclaw-master-files"
                            / "zero-human-company" / SLUG / "departments")
@@ -132,7 +132,7 @@ class C1RMoniqueShape(unittest.TestCase):
             [sys.executable, "-I", str(CONVERTER), "--root", str(root), *args],
             capture_output=True, text=True, timeout=600, env=env)
 
-    def monique_shape(self, root):
+    def jane_shape(self, root):
         """M5 shape: slug only, no companyRoot, no customDepartments,
         no fish-audio department row; live agent at master folder."""
         master = self.home_master
@@ -187,7 +187,7 @@ class C1RMoniqueShape(unittest.TestCase):
 
     def test_live_only_custom_linked_byte_identical(self):
         root = self.fresh("link")
-        fish, pre, ws_depts = self.monique_shape(root)
+        fish, pre, ws_depts = self.jane_shape(root)
         self.assertFalse((ws_depts / "fish-audio").exists())
         module = load_module("cc_c1r_unit", CONVERTER)
         state = json.loads((Path(root) / "workspace" / ".workforce-build-state.json").read_text())
@@ -195,7 +195,7 @@ class C1RMoniqueShape(unittest.TestCase):
         plan = module.plan_roster(state, json.loads((Path(root) / "openclaw.json").read_text()))
         self.assertIsNotNone(plan)
         self.assertEqual(plan.get("custom_heads"), [],
-                         "Monique roster carries no fish-audio custom head")
+                         "Jane roster carries no fish-audio custom head")
         before_fish = tree_hashes(fish)
         before_pre = tree_hashes(pre)
         proc = self.run_conv(root, "--apply", "--phase", "convert")
@@ -219,7 +219,7 @@ class C1RMoniqueShape(unittest.TestCase):
         with a pending link must not read consolidated (final3 path).
         """
         root = self.fresh("pending")
-        fish, pre, ws_depts = self.monique_shape(root)
+        fish, pre, ws_depts = self.jane_shape(root)
         state_path = Path(root) / "workspace" / ".workforce-build-state.json"
         state = json.loads(state_path.read_text())
         state["rosterModel"] = "core-v1"
@@ -262,7 +262,7 @@ class C1RMoniqueShape(unittest.TestCase):
 
     def test_existing_workspace_folder_never_overwritten(self):
         root = self.fresh("keep")
-        fish, pre, ws_depts = self.monique_shape(root)
+        fish, pre, ws_depts = self.jane_shape(root)
         (ws_depts / "fish-audio").mkdir(parents=True)
         (ws_depts / "fish-audio" / "keep.md").write_text("mine\n", encoding="utf-8")
         module = load_module("cc_c1r_keep", CONVERTER)
@@ -297,7 +297,7 @@ class C1RMoniqueShape(unittest.TestCase):
         candidate: only roster custom heads link, shipped layout is the
         converter's own work."""
         root = self.fresh("shipped")
-        fish, pre, ws_depts = self.monique_shape(root)
+        fish, pre, ws_depts = self.jane_shape(root)
         module = load_module("cc_c1r_shipped", CONVERTER)
         _root = Path(root)
         cfg_path = _root / "openclaw.json"

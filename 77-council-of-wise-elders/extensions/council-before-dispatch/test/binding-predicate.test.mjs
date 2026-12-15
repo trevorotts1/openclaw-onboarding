@@ -41,7 +41,7 @@ const rescuePeer = {
   match: { channel: "telegram", peer: { kind: "direct", id: RESCUE_DM } },
 };
 
-test("Aurelia shape: channel catch-all + allowlisted DM resolves to dept-ceo", () => {
+test("Nina shape: channel catch-all + allowlisted DM resolves to dept-ceo", () => {
   const result = resolveCouncilBinding({
     cfg: config([channelCatchAll, rescuePeer]),
     channel: "telegram",

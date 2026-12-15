@@ -32,7 +32,7 @@ provider records or operator evidence first.
 
 F10 (manual 02): a request whose JSON still carries an unfilled placeholder
 (``{{``, ``}}``, ``<TODO``, ``<PLACEHOLDER`` - any case - or the bare tokens
-``TODO``, ``PLACEHOLDER``, ``KEYFRAME:`` from the Kiesett incident) is refused
+``TODO``, ``PLACEHOLDER``, ``KEYFRAME:`` from the client incident) is refused
 at submission with reason ``REQUEST_PLACEHOLDER`` before anything is reserved
 or sent. Any failed task is reported within one poll: the wait path fails on
 the FIRST poll answer reading ``fail`` (stage evidence row + ``failure_poll``
@@ -737,7 +737,7 @@ _MUSIC_CUES = ("music", "suno", "audio", "tts", "speech", "elevenlabs",
 
 # F10 placeholder tokens. Case-insensitive: {{ }} and the bracketed TODO /
 # PLACEHOLDER markers a template leaves behind. Case-sensitive: the bare
-# Kiesett-incident tokens, so ordinary prose ("todo list", "Keyframe: 12")
+# client-incident tokens, so ordinary prose ("todo list", "Keyframe: 12")
 # never trips them. The bare "<" is deliberately excluded - real prompts
 # contain "<" as prose every day.
 _PLACEHOLDER_CI = ("{{", "}}", "<todo", "<placeholder")

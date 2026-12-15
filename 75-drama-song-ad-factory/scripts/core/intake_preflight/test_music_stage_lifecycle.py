@@ -134,7 +134,7 @@ def main():
     assert rw["row"]["state"] == "WAITING_APPROVAL" and rw["row"]["owner"] == W, rw
     print("ok: SONG APPROVAL run without a pick -> WAITING_APPROVAL, not COMPLETE")
 
-    # the Jennifer symptom: `next` now moves past music
+    # the client symptom: `next` now moves past music
     p = cli_command("next", "--run-dir", str(run))
     env = json.loads(p.stdout)
     assert env["data"].get("stage") == "continuity-bible", (p.returncode, env)

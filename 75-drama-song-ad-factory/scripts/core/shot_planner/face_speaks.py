@@ -2,7 +2,7 @@
 """face_speaks.py: Part H H4 -- every speaking face is a lip-sync clip, and
 lip-sync coverage hits a target band.
 
-Evidence (Kiesett "Stop Stale" ad, 2026-10-08): 19 s of the 63 s ad showed a
+Evidence (a client "Stop Stale" ad, 2026-10-08): 19 s of the 63 s ad showed a
 character's face with a moving mouth while the words heard were not hers,
 and only 9.6 s carried lip-sync against the then 15-20 s rule. Part E E6
 (final_assembler/lipsync_coverage.py) counts seconds and lines only; it

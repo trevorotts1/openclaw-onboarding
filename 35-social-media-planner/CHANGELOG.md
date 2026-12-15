@@ -1,4 +1,8 @@
 # Changelog - Social Media Planner (Skill 35)
+## [3.9.22] - 2026-12-14 - scrub a client name from a changelog line
+
+Text-only change: one 3.9.x changelog line no longer names a client box. No behavior changed. Version stamp (skill-version.txt and SKILL.md frontmatter) as the G3 version-bump gate requires.
+
 ## [3.9.21] - 2026-12-06 - loop-6 escalation speaks the client's plain stop message (DEC6 E9)
 
 - `INSTRUCTIONS.md` N6 line: loop 6 no longer escalates to the owner via Telegram; it tells the client in the chat the client is using, using `PLAIN_STOP_MESSAGE_V1` (what happened, why it matters, Best next step, one or two other choices; never a code).
@@ -517,7 +521,7 @@ Builds on v2.9.17 (=IMAGE() rendering). Addresses the seven findings from the Sk
 
 ### Added
 - **QC completeness — image rendering checks.** Added a "Google Sheet Image Rendering" section to QC.md: "Image cells use =IMAGE() formula" and "Image columns ≥100px wide, data rows ≥130px tall" (plus a permanent-host check). (Finding 3)
-- **n8n workflow JSON.** Skill 35 referenced the `social-planner-sheet-create` and `social-planner-row-append` webhooks but no workflow JSON existed in the repo. The live workflows could not be exported (operator/Maria boxes unreachable), so added reconstructed-from-contract placeholders under `config/n8n/` (`social-planner-sheet-create.json`, `social-planner-row-append.json`, `README.md`) documenting the expected node graph, payload contracts, `=IMAGE()`/`USER_ENTERED` handling, and 108px/133px sizing — with instructions to replace via a real `n8n export`. (Finding 4)
+- **n8n workflow JSON.** Skill 35 referenced the `social-planner-sheet-create` and `social-planner-row-append` webhooks but no workflow JSON existed in the repo. The live workflows could not be exported (operator and client boxes unreachable), so added reconstructed-from-contract placeholders under `config/n8n/` (`social-planner-sheet-create.json`, `social-planner-row-append.json`, `README.md`) documenting the expected node graph, payload contracts, `=IMAGE()`/`USER_ENTERED` handling, and 108px/133px sizing — with instructions to replace via a real `n8n export`. (Finding 4)
 - **Image production path.** Documented the three production paths (kie.ai direct = default; Agnes Skill 63/64 = opt-in; Graphics department handoff = Section 19a gate) in a decision table with working curl examples in `references/playbook.md` Section 8, plus a discoverability pointer in SKILL.md Phase 2. (Finding 5)
 - **Sheet handling in the orchestrator.** Documented the manual webhook call sequence (sheet-create once at install, row-append every cycle) in `run-publishing-cycle.sh` --help and a NOTE comment, clarifying the orchestrator intentionally does not create/populate sheets. (Finding 6)
 

@@ -808,7 +808,7 @@
    ],
    "fix_rounds": 0,
    "join": null,
-   "note": "paired-red blocked; Eddie owner re-hands",
+   "note": "paired-red blocked; the client owner re-hands",
    "owner": null,
    "parents": [],
    "pr": 898,
@@ -1546,7 +1546,7 @@
     "CORE-18"
    ],
    "track": "core",
-   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: Eddie Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
+   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: the client Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
    "eject": "FIXED 20261207-docker",
    "qc": "PASS (CORE-20-937)",
    "qc_sha": "454fcc24afa39f5cc3ec18545c78ef56d214f3b3",

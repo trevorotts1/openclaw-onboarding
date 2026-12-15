@@ -314,7 +314,7 @@ def test_qc_no_direct_kie():
     with open(os.path.join(bad, "rogue_caller.py"), "w") as f:
         f.write('URL = "https://api.kie.ai/api/v1/jobs/createTask"\n'
                 'import urllib.request  # direct KIE submit, bypassing the\n'
-                '                       # dispatcher (the F14 Kiesett bug)\n')
+                '                       # dispatcher (the F14 Sample bug)\n')
     env2 = subprocess.run(
         ["bash", scan], capture_output=True, text=True,
         env=dict(os.environ, DRAMA75_CORE=os.path.dirname(bad),

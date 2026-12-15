@@ -230,8 +230,8 @@ def _wav_dur(path):
 QUAL = os.environ.get("SINGING_QUAL_DIR", "/nonexistent/qualification")  # real stems only on the build box
 BSW = QUAL + "/bsw-power-in-the-climb/ch-successful-and-struggling/audio/vocals.wav"
 BSW_LINES = QUAL + "/bsw-power-in-the-climb/ch-successful-and-struggling/audio/lines-final.json"
-O3 = QUAL + "/wuhs-leanne-soft-life/redo-v3-20261008/audio/O3a-vocal-stem.mp3"
-O3_LINES = QUAL + "/wuhs-leanne-soft-life/redo-v3-20261008/audio/O3-line-measure.json"
+O3 = QUAL + "/client-soft-life/redo-v3-20261008/audio/O3a-vocal-stem.mp3"
+O3_LINES = QUAL + "/client-soft-life/redo-v3-20261008/audio/O3-line-measure.json"
 
 _have = {"bsw": _wav_dur(BSW), "o3": _wav_dur(O3)}
 _sung_lines = _spoken_lines = None

@@ -10,7 +10,7 @@
 // owned by whatever created it. So a copy whose version carriers were updated
 // while its .skill archive stayed behind can only ever fail the gate, and the
 // box could only reach readiness by a human rsync (measured on
-// rescue-eddie-otts: version 1.0.80 everywhere, archive 33e4063d from the
+// a client box: version 1.0.80 everywhere, archive 33e4063d from the
 // previous release).
 //
 // This is the missing install step, not a relaxation: wire.sh converges the

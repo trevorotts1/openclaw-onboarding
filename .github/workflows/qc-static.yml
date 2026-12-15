@@ -304,7 +304,7 @@ jobs:
           #     Content-Type header → Raw Body JSON → manual Custom-Webhook fill
           #     steps → post-build verification → Workflow-AI prompt
           #   • the create-tags-FIRST instruction (+ Settings → Tags pointer): tags
-          #     must exist before the workflow is built (Teresa: Build-with-AI made a
+          #     must exist before the workflow is built (a client: Build-with-AI made a
           #     "does not contain <blank>" filter against a never-created tag)
           #   • the POST-BUILD verification section (verify trigger/tag-exists +
           #     custom webhook + Published-not-Draft AFTER Build with AI runs)
@@ -499,7 +499,7 @@ jobs:
           # statically asserts that scripts/22-notify-client-doc.sh exists, sends
           # via the gateway (never curl api.telegram.org), DISCOVERS the chat from
           # the TRANSCRIPTS (agents/*/sessions/*.jsonl — the four shapes, most-
-          # frequent non-operator id — the Teresa lesson, NOT just sessions.json
+          # frequent non-operator id — that client lesson, NOT just sessions.json
           # keys), LOUD-fails (clientDocDelivered=false + non-zero) when no chat is
           # found, and is wired into INSTRUCTIONS.md + the v6.0 playbook + the comms
           # standard. BASH (grep/awk core) — respects the .py claude-/anthropic ban.

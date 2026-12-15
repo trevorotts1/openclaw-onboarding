@@ -106,7 +106,7 @@ echo "[apply-fleet-standards] backed up to: $OC_BACKUP"
 # FLEET_OC_VERSION_OVERRIDE pins the version for deterministic tests (bypasses the
 # live binary). Mirrors smoke-test-provider-capabilities.sh's detector.
 #
-# DETECTOR DEFECT (2026-11-06, measured on oc-janet-pinkney, OpenClaw 2026.10.8):
+# DETECTOR DEFECT (2026-11-06, measured on a client box, OpenClaw 2026.10.8):
 #   the CLI shim writes an admission banner to STDERR before the version line:
 #     line 1 (stderr): openclaw: Retrying with ".../node" (cached OpenClaw runtime; ...)
 #     line 2 (stdout): OpenClaw 2026.10.8 (dc2523e)
@@ -366,7 +366,7 @@ def deep_merge(dst, src):
 #
 # D23 (2026-10-12). That translation is now the defect. OpenClaw 2026.10.1's
 # own `openclaw doctor --fix` migrates {security, ask} UP into tools.exec.mode
-# (seen on Dr. Stephanie Brown's box, openclaw-a3go), and every roll then
+# (seen on a client's box, openclaw-<box-id>), and every roll then
 # rewrote the legacy keys back: a doctor migration undone on every update, one
 # config mutation plus a reload per roll, forever. So the direction is reversed:
 # when tools.exec.mode is present the box is on the mode schema, and this
@@ -4656,7 +4656,7 @@ fi
 unset _BP_LIB
 
 # ─── 5z. Operator-box notes into the core files the agents actually LOAD ─────
-# ROW-Q6 (DEC8 order Q6, audit P10#59). The Eddie's-Mac-mini section was written
+# ROW-Q6 (DEC8 order Q6, audit P10#59). The client's-Mac-mini section was written
 # by hand into <root>/workspace/AGENTS.md + TOOLS.md, a folder no agent on this
 # box loads (agents.defaults.workspace is elsewhere), so 67 of 70 agents had
 # zero lines about it and a wipe would remove it again. The driver refuses on

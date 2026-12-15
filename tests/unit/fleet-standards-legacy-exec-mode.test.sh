@@ -7,8 +7,8 @@
 #
 # D23 (2026-10-12) REVERSED THE DIRECTION of the 2026-09-17 fix. That fix
 # translated tools.exec.mode DOWN to the legacy {security, ask} pair on every
-# roll, which undid `openclaw doctor --fix` on OpenClaw 2026.10.1 (Dr. Stephanie
-# Brown's box). Now: a box that has tools.exec.mode keeps it (set to the fleet
+# roll, which undid `openclaw doctor --fix` on OpenClaw 2026.10.1 (a client's
+# box). Now: a box that has tools.exec.mode keeps it (set to the fleet
 # standard "full") and gets NO legacy security/ask; only a legacy-schema box (no
 # mode key) still gets security=full / ask=off.
 #

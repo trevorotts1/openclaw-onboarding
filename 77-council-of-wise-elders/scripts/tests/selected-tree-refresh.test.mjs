@@ -1,6 +1,6 @@
 // Selected-tree refresh (scripts/selected-tree-refresh.mjs): the install step
 // that was missing. The gate was right to refuse a resolver-selected copy
-// carrying the PREVIOUS release's archive — measured on rescue-eddie-otts,
+// carrying the PREVIOUS release's archive — measured on a client box,
 // where four copies all reported skill-version 1.0.80 but the agent-resolved
 // copy still carried archive 33e4063d while the release generated 4d921542.
 // wire.sh now converges that copy from the shipped tree and re-runs the SAME

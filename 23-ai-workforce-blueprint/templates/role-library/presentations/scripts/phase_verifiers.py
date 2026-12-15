@@ -5516,7 +5516,7 @@ def _selftest() -> None:
             fails.append("T10: recording a human verdict must never edit the graded report")
         # pass:false fails with the reviewer's note; a builder byline is refused.
         (hdir / "representation_casting.json").write_text(json.dumps({
-            "pass": False, "reviewed_by": "jill-bulluck",
+            "pass": False, "reviewed_by": "reviewer-one",
             "note": "slide 4 shows a different audience"}))
         ok_f, reasons_f = verify("P-PROMPT-QC", t10rd)
         if ok_f or not any("slide 4 shows a different audience" in r for r in reasons_f):

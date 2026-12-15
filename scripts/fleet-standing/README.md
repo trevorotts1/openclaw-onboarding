@@ -60,7 +60,7 @@ update, on all 38 boxes, the instant that path is hit.
 
 The `boxName` field in a rescue escalation payload is free text an LLM fills in from a
 hint ("Hostname or compose-project label"), and **three** slug conventions exist across
-the fleet for the same box — a short hash-style id (e.g. `openclaw-0ht9`), a VPS
+the fleet for the same box — a short hash-style id (e.g. `openclaw-<box-id>`), a VPS
 container name derived from the client's business, and a rescue SSH alias derived from
 the client's own name. An exact `box_slug` match returns `unmatched`, and `unmatched`
 **PROCEEDS**, so the gate silently blocks nobody while appearing to work.

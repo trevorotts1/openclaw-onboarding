@@ -148,7 +148,7 @@ done
 
 # GATEWAY-FIRST (2026-10-12): on openclaw 2026.10.1 an `openclaw` CLI call made while NO gateway
 # owns the state database takes the offline "sqlite-maintenance" lock, and the gateway then dies
-# at bootstrap ("state ... is undergoing offline maintenance"; seen on Beverly Grandison, a
+# at bootstrap ("state ... is undergoing offline maintenance"; seen on a client, a
 # crash loop). So nothing that may call the CLI starts until the gateway answers /healthz 200.
 # Pure bash (no curl, no openclaw CLI). GW_READY_CAP seconds (default 180) bounds the wait.
 GW_PORT="${OPENCLAW_GATEWAY_PORT:-18789}"

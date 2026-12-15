@@ -190,8 +190,8 @@ class MatcherAliases(_Sandbox):
         self.assertIn("no comparable template", how)
 
 
-# Nicole Hill's real stubs (diagnosis 2026-12-07): container, department, folder, title on disk.
-NICOLE = [
+# Dana Sample's real stubs (diagnosis 2026-12-07): container, department, folder, title on disk.
+ROSTER = [
     ("creative-media", "presentations", "35-infographic-checklist", "Infographic Checklist"),
     ("customer-success", "account-management", "03-email-deliverability",
      "Email Deliverability"),
@@ -201,7 +201,7 @@ NICOLE = [
     ("technology-automation", "engineering", "17-brainstorming-buddy-app-development",
      "Brainstorming Buddy (NEW -- v12.1.0)"),
 ]
-FILLED = NICOLE[1:]  # the four checked for exact template identity below; infographic-checklist is filled too (ONB-SOPGATE made its template real)
+FILLED = ROSTER[1:]  # the four checked for exact template identity below; infographic-checklist is filled too (ONB-SOPGATE made its template real)
 
 
 def _routed(title, dept):
@@ -217,8 +217,8 @@ def _py(script, *args, tmp):
     return r.returncode, (r.stderr or "") + (r.stdout or "")
 
 
-class NicoleFrontDoorOrder(unittest.TestCase):
-    """Hint-free front-door order on Nicole's real departments: repair with no hint
+class ClientFrontDoorOrder(unittest.TestCase):
+    """Hint-free front-door order on a client's real departments: repair with no hint
     argument, then the author step in the front door's own mode."""
 
     def setUp(self):
@@ -226,7 +226,7 @@ class NicoleFrontDoorOrder(unittest.TestCase):
         self.base = Path(self._t.name)
         self.manifest = self.base / "SOP-NEEDED.json"
         self.roles = {}
-        for container, dept, folder, title in NICOLE:
+        for container, dept, folder, title in ROSTER:
             d = self.base / "departments" / container / dept / folder
             _write(d / "how-to.md", _routed(title, dept))
             self.roles[folder] = (container, dept, d)
@@ -235,7 +235,7 @@ class NicoleFrontDoorOrder(unittest.TestCase):
         self._t.cleanup()
 
     def test_repair_then_author_fills_all_five_including_infographic(self):
-        for container, dept, folder, _t in NICOLE:
+        for container, dept, folder, _t in ROSTER:
             rc, out = _py("repair/repair-placeholder-sops.py", "--departments-dir",
                           str(self.base / "departments" / container),
                           "--sop-needed", str(self.manifest), tmp=self.base)
@@ -270,7 +270,7 @@ class NicoleFrontDoorOrder(unittest.TestCase):
         import re
         # The real layout: each specialty is linked at the top of departments/ next to
         # the ten containers (the old path), so a whole-folder walk reaches its roles.
-        for container, dept, _f, _t in NICOLE:
+        for container, dept, _f, _t in ROSTER:
             os.symlink(f"{container}/{dept}", self.base / "departments" / dept,
                        target_is_directory=True)
         rc, out = _py("repair/repair-placeholder-sops.py", "--departments-dir",
@@ -298,13 +298,13 @@ class NicoleFrontDoorOrder(unittest.TestCase):
     def test_author_step_fills_template_records_without_any_model_call(self):
         """NOT mocked: records the installer left open are filled from the real templates."""
         recs = []
-        for n, (container, dept, folder, title) in enumerate(NICOLE):
+        for n, (container, dept, folder, title) in enumerate(ROSTER):
             recs.append({"id": f"SOPN-{n}", "role": title, "department": dept,
                          "role_folder": str(self.roles[folder][2]), "status": "open",
                          "reason": "no template matched"})
         self.manifest.write_text(json.dumps({"records": recs}), encoding="utf-8")
         mod = _load("author_missing_sops_under_test", "author-missing-sops.py")
-        for rec, (_c, _d, folder, _t) in zip(recs, NICOLE):
+        for rec, (_c, _d, folder, _t) in zip(recs, ROSTER):
             ok, why = mod.deterministic_fill(rec, None)
             self.assertTrue(ok, why)
             self.assertIn("deterministic fill via", why)

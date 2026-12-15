@@ -66,9 +66,9 @@ Run this, in this order, EVERY time before you conclude a key/env value is missi
 ```bash
 # Step 1 — find the container + derive the project name
 docker ps --format "{{.Names}}"
-#   e.g. output:  openclaw-hy5t-openclaw-1
-#   the project is the part BEFORE  -openclaw-1  →  openclaw-hy5t
-#   so the host env dir is:  /docker/openclaw-hy5t/
+#   e.g. output:  openclaw-<box-id>-openclaw-1
+#   the project is the part BEFORE  -openclaw-1  →  openclaw-<box-id>
+#   so the host env dir is:  /docker/openclaw-<box-id>/
 
 # (confirm the project dir exists)
 ls -d /docker/*/
@@ -81,7 +81,7 @@ grep -oE "^[A-Z_]+=" /docker/<project>/.env | sort -u
 # Step 3 — ground-truth: what the live process actually sees (key NAMES only —
 #   cut strips the value before grep ever sees it, so no secret is printed)
 docker exec <container> printenv | cut -d= -f1 | grep -E "API_KEY|TOKEN"
-#   <container> is the name from Step 1, e.g. openclaw-hy5t-openclaw-1
+#   <container> is the name from Step 1, e.g. openclaw-<box-id>-openclaw-1
 ```
 
 If a key you need shows up in Step 2 or Step 3 → use it. If it does NOT show up but OTHER keys do →

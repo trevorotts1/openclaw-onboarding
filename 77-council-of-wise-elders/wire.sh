@@ -794,7 +794,7 @@ PREV_SHA="$(jget "$P/service.json" launcher_sha256)"
 # ------------------------------------- 7c. active pointer / service / process
 # A NOOP build is not a reconciled box. The active pointer, service.json, the
 # generated launcher and the RUNNING process can disagree even when the release
-# bytes did not change: observed on the Leanne box, active.json named
+# bytes did not change: observed on the client box, active.json named
 # rel-f39b7a232ccc while service.json and the live launchd process still ran
 # rel-1a68d8052f35, so the old process served no /report.pdf route. The running
 # command is the only witness that proves which release is actually serving.

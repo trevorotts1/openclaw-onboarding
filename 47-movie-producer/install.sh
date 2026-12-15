@@ -37,7 +37,7 @@ OPENMONTAGE_PINNED_SHA="${OPENCLAW_OPENMONTAGE_SHA:-ce11f6a24f5c92e97d1461ffe1cd
 # are missing AND this box cannot install them (Linux; no apt-get, or no rights to run it,
 # or apt-get update itself fails, e.g. a container). Exit 1 in every other case, so a real
 # failure on a box that CAN install them is still a failure.
-# M5 (rerun4 item 3): a container whose apt network is OFFLINE (Monique:
+# M5 (rerun4 item 3): a container whose apt network is OFFLINE (a client:
 # "apt-get update offline in container") is the same platform limitation,
 # not a transient mirror blip: the box has no apt network by construction
 # and every roll would retry and fail forever. Container shape is proven

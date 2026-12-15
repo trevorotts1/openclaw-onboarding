@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""CANARY R4 G5: Monique converter still fails channels + gateway unreadable.
+"""CANARY R4 G5: Jane converter still fails channels + gateway unreadable.
 
 Roll-4 item 5 (/data, live=55 expected=26 added=10 retired=0 kept=4):
   STATUS=failed reason=settings section changed: channels
   second call: gateway list unreadable ... OpenClaw took too long to respond
 
 F5 (#4378) proof only allowed top-level telegram.defaultAccount/mediaMaxMb.
-Real gateway materialization on Monique shape (repo-proven forms):
+Real gateway materialization on Jane shape (repo-proven forms):
   channels.telegram = {enabled, allowFrom, groupAllowFrom, botToken}
 becomes under gateway boot/restart:
   + defaultAccount, + mediaMaxMb (top), + accounts.default.{botToken,allowFrom,dmPolicy,mediaMaxMb}
@@ -26,7 +26,7 @@ Cases:
            and completes (env-shortened budgets keep test fast).
   gwtimout agents list never readable: fails honestly with gateway wait reason.
 
-Run: python3 -I tests/unit/canary-r4-g5-monique-channels.test.py
+Run: python3 -I tests/unit/canary-r4-g5-client-channels.test.py
 """
 from __future__ import annotations
 import json, os, shutil, subprocess, sys, tempfile, unittest
@@ -172,7 +172,7 @@ def write_json(p, v):
     p = Path(p); p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(v, indent=2), encoding="utf-8")
 
-class G5Monique(unittest.TestCase):
+class G5Jane(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="canary-r4-g5-"))
@@ -188,7 +188,7 @@ class G5Monique(unittest.TestCase):
         write_json(self.stub / "jobs.json", CANONICAL_JOBS)
         dst = self.tmp / name / ".openclaw"
         shutil.copytree(self.base, dst)
-        # Monique shape: rich telegram (top-level token/allow) + operator account
+        # Jane shape: rich telegram (top-level token/allow) + operator account
         cfgp = Path(dst) / "openclaw.json"
         cfg = json.loads(cfgp.read_text())
         cfg["channels"] = {

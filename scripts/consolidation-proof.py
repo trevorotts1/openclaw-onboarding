@@ -1055,7 +1055,7 @@ def _walk_follow(base, skip_dot=True):
 
     The department migrator turns old folders into links into the ten-
     department layout, so a link-blind walk reports every file under them
-    as gone (Monique S3, 87 paths). seen holds realpaths already walked;
+    as gone (client S3, 87 paths). seen holds realpaths already walked;
     a link back to an ancestor stops there instead of looping.
     """
     seen = set()
@@ -1093,7 +1093,7 @@ def _tree_label(tree):
 
 def _shared_restamp(rel_or_path):
     """True for re-stamped shared copies: AGENTS.md / TOOLS.md at any depth
-    (deep role copies included -- the stamp rewrites them all, Monique P3
+    (deep role copies included -- the stamp rewrites them all, client P3
     6,485). The generated MEMORY.md index is separate (content-guarded
     by _is_generated_memory_index). Name match is exact: a real authored
     TOOLS.md.bak, AGENTS2.md or how-to.md still counts."""
@@ -1123,7 +1123,7 @@ def _digest_shortage(prev_digests, now_values):
 
     Two identical before-files need two identical now-files. The old
     set-membership test passed when one duplicate was deleted and its twin
-    survived, masking genuine loss (S3 Monique norm templates, P3 how-to).
+    survived, masking genuine loss (S3 a client norm templates, P3 how-to).
     Moves still pass: counts are per digest, blind to path spelling."""
     have = {}
     for d in now_values:
@@ -1162,7 +1162,7 @@ def is_runtime_file(rel_path):
     # digest search over the remaining files; the index itself is derived.
     if parts[-1] == "ROSTER.md":
         return True
-    # C8R (Monique P3, data-safety verdict): every AGENTS.md/TOOLS.md copy
+    # C8R (client P3, data-safety verdict): every AGENTS.md/TOOLS.md copy
     # under departments/ is re-stamped from the shared core on each roll
     # (old bytes kept as .bak-unify-* beside it): 6,485 of 6,486 P3 lines.
     # Same derived class as ROSTER.md above, exact basename at any depth
@@ -2748,7 +2748,7 @@ def routing_dry_check(directory):
         return "unread", "Command Center not answering on loopback (%s)" % type(exc).__name__
     # C6R D5: CC ingest requires HMAC(WEBHOOK_SECRET) in production; Bearer
     # alone 401s. If the running CC holds no webhook secret the probe cannot
-    # be signed -- UNREAD, never a department fail. (Monique: pm2 env has
+    # be signed -- UNREAD, never a department fail. (a client: pm2 env has
     # MC_API_TOKEN, no WEBHOOK_SECRET -> 6x 401 in final3.)
     _w = _cc_live_secret("WEBHOOK_SECRET", env_file)
     if not _w:

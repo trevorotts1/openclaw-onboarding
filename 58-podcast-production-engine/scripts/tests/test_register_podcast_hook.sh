@@ -526,7 +526,7 @@ fi
 # 21. Service-env: heal on rerun. The route is already registered exactly
 #     (config merge no-op), but the service-env file is missing the labels;
 #     re-running the registrar appends them without rewriting the config or
-#     adding a backup (the Leanne's-box state).
+#     adding a backup (the Hana's-box state).
 # --------------------------------------------------------------------------- #
 rm -rf "$(dirname "$FLEET_ENV")"
 mkdir -p "$(dirname "$FLEET_ENV")"

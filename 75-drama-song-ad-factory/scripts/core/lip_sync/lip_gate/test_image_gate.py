@@ -96,7 +96,7 @@ def test_each_rule_refuses_with_its_own_code():
         assert code in codes(size, a), (code, codes(size, a))
 
 
-def test_leanne_control_numbers_pass_with_flags():
+def test_client_control_numbers_pass_with_flags():
     # Trevor-approved close-ups that synced: face 21-27% of height, roll 10.5, smile .82
     a = with_(face_h_pct=21.4, roll_deg=10.5, smile=0.82, inner_gap_pct=3.5)
     r, nums = G.check_image((720, 1280), a)

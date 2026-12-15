@@ -4,7 +4,7 @@
 # roll-3-install-path: install.sh must GUARANTEE that the Podcast Production
 # Engine (skill 58) activation layer lands in the skills dir on every fresh
 # install, so a client box can never silently end up without the activation
-# scripts (the Leanne-ticket failure class).
+# scripts (the Hana-ticket failure class).
 #
 # Contract (act-8 gate alignment): the activation layer is NO-DAEMON. Exactly
 # three build files are guaranteed: register-podcast-hook.sh,

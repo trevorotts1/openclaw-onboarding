@@ -4,7 +4,7 @@
 # CANARY ROUND 3 F4 (rerun2 item 5, Trevor decision this round): ANY
 # placeholder stub is a WARNING, never a blocker, in any department
 # (shipped or custom, marked or unmarked). The round-2 R5 rule downgraded
-# only marked stubs and still FAILed Monique Tucker's 11 how-to stubs on
+# only marked stubs and still FAILed Jane Doe's 11 how-to stubs on
 # 2026-12-11 (updater rc=2):
 #   aim-apparel/sops/how-to.md
 #   content/sops/how-to.md
@@ -52,8 +52,8 @@ run() { # run <box> [extra-env...]
   OUT="$(env TMPDIR="$T" HOME="$T/home" "$@" bash "$CHECK" --workspace "$b" --departments-dir "$b/departments" --company-config "$b/company-config.json" 2>&1)"; RC=$?
 }
 
-# ---- case 1: Monique's exact 11 stubs, NO marks of any kind -----------------
-B="$T/monique11"; mkdir -p "$B" "$T/home"
+# ---- case 1: Jane's exact 11 stubs, NO marks of any kind -----------------
+B="$T/jane11"; mkdir -p "$B" "$T/home"
 echo '{"yearlyRevenueGoal": 1000}' > "$B/company-config.json"
 for d in aim-apparel content finance web-funnel; do
   dept_with_director "$B" "$d"
@@ -85,7 +85,7 @@ for rel in \
   fi
 done
 run "$B" WORKFORCE_DEPARTMENT_GROUPS=none
-if [ "$RC" = 0 ]; then ok "(1) Monique 11 unmarked stubs -> rc 0"; else bad "(1) rc=$RC, want 0"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
+if [ "$RC" = 0 ]; then ok "(1) Jane 11 unmarked stubs -> rc 0"; else bad "(1) rc=$RC, want 0"; printf '%s\n' "$OUT" | sed 's/^/      /'; fi
 for want in "aim-apparel/sops/how-to.md" "content/sops/how-to.md" "finance/sops/how-to.md" \
             "operations-delivery/operations/sops/how-to.md" "web-funnel/sops/how-to.md" \
             "customer-success/client-experience-booking/identity-archive/how-to.md" \

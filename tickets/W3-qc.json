@@ -70,7 +70,7 @@
     "pr_specific_checks": "guards (updater-installer, box-safety, agent-runtime, skills, command-center-workforce), QC static invariants, G3, bump-version --check, G1b all PASS"
   },
   "not_verified": [
-    "Live fleet effect (real Monique duplicate cron removal, real box snapshot pruning) — unit fixtures only, by design",
+    "Live fleet effect (real a client duplicate cron removal, real box snapshot pruning) — unit fixtures only, by design",
     "G2/G2-EXT will remain red until the merge train cuts the v28.0.3 CHANGELOG entry (main-side release step, outside this lane's scope)"
   ],
   "verdict_basis": "All builder audit claims spot-checked true against code; 3 targeted tests PASS head / FAIL base as claimed; rerun-twice converges; 9 neighbor suites repass; no data-loss path introduced; no secret printed; no dec8-fixes files. Only red checks are the pre-existing main-side v28.0.3 CHANGELOG gap, identical on base."
