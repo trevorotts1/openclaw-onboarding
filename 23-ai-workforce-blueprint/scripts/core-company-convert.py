@@ -186,7 +186,7 @@ GATEWAY_STAMP_SECTIONS = ("meta", "hooks", "wizard")
 OWNED_ROOT_KEYS = ("bindings", "tools")
 
 
-def _restore_owned_sections(box, before_path):
+def _restore_owned_sections(box, before_path, keep_out=()):
     """Put back ONLY what this converter owns (agents roster, bindings, tools).
 
     Never writes the stale copy over the file: every other section (the
@@ -204,6 +204,16 @@ def _restore_owned_sections(box, before_path):
                 c_agents[key] = json.loads(json.dumps(b_agents[key]))
             else:
                 c_agents.pop(key, None)
+        # a folded agent whose folder already sits in agents-retired is never
+        # registered again by a write-back
+        gone = set(keep_out)
+        if gone:
+            if isinstance(c_agents.get("entries"), dict):
+                for aid in gone:
+                    c_agents["entries"].pop(aid, None)
+            if isinstance(c_agents.get("list"), list):
+                c_agents["list"] = [r for r in c_agents["list"]
+                                    if not (isinstance(r, dict) and r.get("id") in gone)]
         for key in OWNED_ROOT_KEYS:
             if key in before:
                 cfg[key] = json.loads(json.dumps(before[key]))
@@ -5321,6 +5331,37 @@ def _head_own_files(box, row):
     return paths
 
 
+def _rebase_unowned(box, before_copy, receipt):
+    """Keep the frozen copy's owned sections (roster, bindings, tools: what a
+    rollback restores) but take every other section from the live file, so
+    drift since the first run (agents.defaults, models, plugins) is not
+    judged by the settings proof as if this converter had caused it."""
+    try:
+        frozen = load_config_strict(before_copy)
+        live = load_config_strict(box.config)
+    except Exception:
+        return
+    merged = json.loads(json.dumps(live))
+    f_agents = frozen.get("agents") if isinstance(frozen.get("agents"), dict) else {}
+    m_agents = merged.get("agents")
+    if not isinstance(m_agents, dict):
+        m_agents = merged["agents"] = {}
+    for key in ("entries", "list"):
+        if key in f_agents:
+            m_agents[key] = f_agents[key]
+        else:
+            m_agents.pop(key, None)
+    for key in OWNED_ROOT_KEYS:
+        if key in frozen:
+            merged[key] = frozen[key]
+        else:
+            merged.pop(key, None)
+    if merged == frozen:
+        return
+    _write_bytes_if_changed(before_copy, (json.dumps(merged, indent=2) + "\n").encode("utf-8"))
+    receipt["config_sha256_before"] = _sha(before_copy)
+
+
 def _before_copy(box, receipt):
     """Item 9: the byte copy is written ONCE per conversion, never overwritten.
 
@@ -5335,6 +5376,7 @@ def _before_copy(box, receipt):
             raise Failed("before copy does not match the receipt; refusing to overwrite")
         if not sha:
             receipt["config_sha256_before"] = _sha(before_copy)
+        _rebase_unowned(box, before_copy, receipt)
         return before_copy
     if box.config.is_file():
         _write_bytes_if_changed(before_copy, box.config.read_bytes())
@@ -6077,7 +6119,9 @@ def _repair_step(box, state, receipt):
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],
                          "shared_unified": report.get("shared"), "homes_merged": report.get("homes"),
-                         "cc": report.get("cc"), "error": report.get("error")}
+                         "cc": report.get("cc"), "error": report.get("error"),
+                         "reindex": report.get("reindex"), "sop_gap": report.get("sop_gap"),
+                         "persona_context": report.get("persona_context")}
     if clean:
         _record_moved(receipt, clean, dr, ad)
     return list(receipt["repair_changed"])
@@ -6510,7 +6554,10 @@ def do_convert(box):
             {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | set(_repair_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11)
         if not ok_settings:
-            _restore_owned_sections(box, box.receipt.with_suffix(".config.before.json"))
+            _restore_owned_sections(
+                box, box.receipt.with_suffix(".config.before.json"),
+                keep_out={r.get("id") for r in receipt.get("retired") or []
+                          if r.get("done") and r.get("id") != CEO_ID})
             receipt["completed"] = False
             receipt["refused"] = why
             flush_receipt(box, receipt)

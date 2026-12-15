@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import sqlite3
 from pathlib import Path
 
@@ -170,6 +171,30 @@ def completion_path(cfg, head_id):
     if owner and not any(str(b.get("agentId")) == ceo for b in owner):
         return False, "no owner-channel binding reaches the CEO %s" % ceo
     return True, "ok"
+
+
+def completion_messages(cfg, head_id, card):
+    """The messages a head's finished card produces, from the box's own wiring.
+
+    One into the CEO's session (``agent:<ceo>:main``, the shape Command Center's
+    requester-session uses) and one to the owner on the channel the CEO's
+    owner-binding reaches. Empty if ``completion_path`` fails: a head that may not
+    report produces nothing, never a second or a misrouted message. A model of
+    the delivery graph, not a live send (that needs a gateway and Command Center).
+    """
+    ok, _why = completion_path(cfg, head_id)
+    if not ok:
+        return []
+    ceo = roster.resolve_ceo_id(cfg)
+    bind = next(b for b in (cfg.get("bindings") or ())
+                if isinstance(b, dict) and not (b.get("match") or {}).get("peer")
+                and str(b.get("agentId")) == ceo)
+    match = bind.get("match") or {}
+    return [
+        {"to": "ceo-session", "session": "agent:%s:main" % ceo, "from": head_id, "card": card},
+        {"to": "owner", "channel": match.get("channel"), "account": match.get("accountId"),
+         "via": ceo, "from": head_id, "card": card},
+    ]
 
 
 def problems(cfg, state, tbl=None):
@@ -675,28 +700,97 @@ def unify_shared(root, cfg, state, tbl=None):
 
     Real copies, never symlinks (the workspace-root guard rejects a link that
     leaves the reader's workspace). A differing copy is kept beside as
-    ``<name>.bak-unify-<sha8>`` first. Only the CEO, the eleven heads and the
+    ``<name>.bak-unify-<sha8>`` first. A head with no copy gets one. Only the CEO, the eleven heads and the
     kept three are touched; a client's own agent never is. Returns changed paths.
     """
     tbl = tbl or table()
-    ws = Path(CEO_WS()) if CEO_WS is not None and CEO_WS() else head_workspace(cfg, roster.resolve_ceo_id(cfg))
-    if ws is None or not all((ws / n).is_file() and (ws / n).stat().st_size > 0 for n in SHARED):
+    ceo = roster.resolve_ceo_id(cfg)
+    cands = [Path(CEO_WS()) if CEO_WS is not None and CEO_WS() else None,
+             head_workspace(cfg, ceo), Path(root) / "agents" / ceo]
+    ws = next((c for c in cands if c is not None and c.is_dir() and all(
+        (c / n).is_file() and (c / n).stat().st_size > 0 for n in SHARED)), None)
+    if ws is None:
         return []
     changed = []
     ids = {roster.resolve_ceo_id(cfg)} | set(head_map(tbl)) | set(KEPT_IDS)
     for aid in sorted(ids & set(_rows(cfg))):
-        folder = Path(root) / "agents" / aid
-        if not folder.is_dir():
+        # the agent's WORKSPACE (what core_files.py --check reads), not agents/<id>
+        folder = head_workspace(cfg, aid)
+        if folder is None or folder == ws:
             continue
+        folder.mkdir(parents=True, exist_ok=True)
         for name in SHARED:
             mine, canon = folder / name, ws / name
-            if mine.is_symlink() or not mine.is_file() or mine.read_bytes() == canon.read_bytes():
+            if mine.is_symlink():
                 continue
-            data = mine.read_bytes()
-            mine.with_name("%s.bak-unify-%s" % (name, hashlib.sha256(data).hexdigest()[:8])).write_bytes(data)
+            if mine.is_file():
+                if mine.read_bytes() == canon.read_bytes():
+                    continue
+                data = mine.read_bytes()
+                mine.with_name("%s.bak-unify-%s" % (name, hashlib.sha256(data).hexdigest()[:8])).write_bytes(data)
             mine.write_bytes(canon.read_bytes())
             changed.append(str(mine))
     return changed
+
+
+# ─── SOP placement proof, reindex, persona context ────────────────────────
+def sop_placement_gap(depts_root, tbl=None):
+    """Specialties that do not sit under exactly one group (or under a retired
+    alias name): [(specialty, [groups])]. Empty means the placement gap is 0."""
+    tbl = tbl or table()
+    depts = Path(depts_root)
+    groups = set((tbl.get("departments") or {}))
+    aliases = {str(k) for k in (tbl.get("aliases") or {})}
+    seen, gap = {}, []
+    for group in sorted(g for g in groups if (depts / g).is_dir() and not (depts / g).is_symlink()):
+        for child in sorted((depts / group).iterdir()):
+            if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
+                seen.setdefault(child.name, []).append(group)
+    for name, where in sorted(seen.items()):
+        known = roster.department_for_specialty(name, tbl)
+        if known and (len(where) > 1 or name in aliases or where[0] != PHYSICAL_HOME.get(name, known[0])):
+            gap.append((name, where))
+    return gap
+
+
+def reindex_after_moves(depts_root, moved):
+    """Re-index the departments tree once SOP folders moved or merged, via the
+    migration tool's own command (``OC_REPAIR_REINDEX_CMD`` overrides, with
+    ``{path}``). Returns {"ran", "rc", "reason", "pending"}; a failure leaves
+    ``pending`` so the next repair run tries again."""
+    if not moved:
+        return {"ran": False, "pending": False}
+    try:
+        migrate = _load("cer_migrate", "migrate-departments-to-ten.py")
+        rc, reason = migrate.run_reindex_once(os.environ.get("OC_REPAIR_REINDEX_CMD") or None, path=str(depts_root))
+    except Exception as exc:  # noqa: BLE001 - recorded, retried next run
+        return {"ran": True, "rc": 127, "reason": str(exc), "pending": True}
+    return {"ran": True, "rc": rc, "reason": reason, "pending": rc != 0}
+
+
+def persona_context(db):
+    """Write/verify MC_PERSONA_COMPANY_CONTEXTS_JSON for every company id the board
+    uses (including ``default``) with the fleet's own tool. (rc, message)."""
+    app = Path(db).parent
+    if not (app / ".env.local").is_file():
+        return 4, "no Command Center .env.local"
+    for base in (HERE.parent.parent / "shared-utils", HERE.parent / "shared-utils"):
+        if (base / "ensure_persona_contexts.py").is_file():
+            sys.path.insert(0, str(base))
+            try:
+                tool = _load_path("cer_persona_ctx", base / "ensure_persona_contexts.py")
+                oc = Path(os.environ.get("OPENCLAW_ROOT") or app.parent / ".openclaw")
+                return tool.run(app, oc)
+            finally:
+                sys.path.remove(str(base))
+    return 4, "ensure_persona_contexts.py not installed"
+
+
+def _load_path(name, path):
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 # ─── the one call the converter makes ──────────────────────────────────────
@@ -709,6 +803,11 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
     report["shared"] = unify_shared(root, cfg, state, tbl)
     if depts_root:
         report["homes"] = consolidate_homes(root, depts_root, tbl)
+        retry = bool(((receipt or {}).get("repair") or {}).get("reindex", {}).get("pending"))
+        report["reindex"] = reindex_after_moves(depts_root, report["homes"] or retry)
+        report["sop_gap"] = sop_placement_gap(depts_root, tbl)
     db = find_cc_db(root, state)
     report["cc"] = reconcile_cc(db, cfg, state, tbl) if db else {"skipped": "no Command Center database"}
+    if db:
+        report["persona_context"] = persona_context(db)
     return report

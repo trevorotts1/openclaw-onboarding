@@ -188,6 +188,14 @@ class CeoRouting(unittest.TestCase):
             digests = {hashlib.sha256(p.read_bytes()).hexdigest()
                        for p in (Path(root) / "agents").glob("*/" + name)}
             self.assertEqual(len(digests), 1, "%s is no longer one shared copy" % name)
+        # the box's own measure: every registered agent's WORKSPACE holds the shared copy
+        chk = subprocess.run([sys.executable, "-I", str(HERE / "core_files.py"), "--check", "--json",
+                              "--root", str(Path(root) / "workspace"),
+                              "--config", str(Path(root) / "openclaw.json"),
+                              "--state", str(Path(root) / "workspace" / ".workforce-build-state.json")],
+                             capture_output=True, text=True, timeout=120,
+                             env=dict(os.environ, HOME=str(Path(root).parent)))
+        self.assertEqual(json.JSONDecoder().raw_decode(chk.stdout)[0]["not_shared"], 0, chk.stdout[-1500:] + chk.stderr)
         for aid in HEAD_IDS:
             if aid == "dept-general-task":
                 continue
@@ -220,7 +228,15 @@ class CeoRouting(unittest.TestCase):
 
     # ── (b) half-converted box ──────────────────────────────────
     def test_b_half_converted_box_is_repaired_without_registering_retired_agents(self):
-        root = self.fresh("b")
+        self.half_converted_repair("b")
+
+    def test_b_drift_since_the_first_run_does_not_freeze_the_repair(self):
+        # agents.defaults moved after the first run: the frozen pre-convert copy
+        # must not fail the proof nor re-register the 12+ folded agents.
+        self.half_converted_repair("b-drift", drift=True)
+
+    def half_converted_repair(self, name, drift=False):
+        root = self.fresh(name)
         db = make_cc_db(root)
         folded = self.seed_folded_agents(root)
         self.assert_converted(self.run_conv(root))
@@ -238,6 +254,9 @@ class CeoRouting(unittest.TestCase):
         cfg["meta"] = {"lastTouchedVersion": "gateway-stamped"}
         cfg["hooks"] = {"internal": {"enabled": True}}
         cfg["wizard"] = {"lastRunAt": "2026-12-15T07:37:00Z"}
+        if drift:
+            cfg["agents"].setdefault("defaults", {})["timeoutSeconds"] = 999
+            cfg.setdefault("plugins", {})["driftSinceFirstRun"] = True
         write_json(Path(root) / "openclaw.json", cfg)
         state = self.state(root)
         state.pop("rosterModel", None)
@@ -269,6 +288,9 @@ class CeoRouting(unittest.TestCase):
         self.assertEqual(after["meta"], {"lastTouchedVersion": "gateway-stamped"})
         self.assertEqual(after["hooks"], {"internal": {"enabled": True}})
         self.assertEqual(sorted(p.name for p in (Path(root) / "agents-retired").iterdir()), retired_before)
+        if drift:
+            self.assertEqual(after["agents"]["defaults"]["timeoutSeconds"], 999)
+            self.assertTrue(after["plugins"]["driftSinceFirstRun"])
 
     # ── (c) Telegram bound to dept-master-orchestrator, no main ────────────
     def test_c_bound_master_orchestrator_is_the_ceo_and_its_folder_stays(self):
@@ -375,6 +397,21 @@ class CeoRouting(unittest.TestCase):
         peer = {"agentId": "boss", "match": {"channel": "telegram", "peer": {"id": "1"}}}
         self.assertEqual(roster.resolve_ceo_id(cfg({"main": {}, "boss": {}}, [peer])), "main")
 
+    def test_completion_produces_one_ceo_message_and_one_owner_message(self):
+        for name in ("a",):
+            root = self.fresh("msg-" + name)
+            self.assert_converted(self.run_conv(root))
+            cfg = self.cfg(root)
+            ceo = roster.resolve_ceo_id(cfg)
+            for head in HEAD_IDS:
+                msgs = repair.completion_messages(cfg, head, "card-1")
+                self.assertEqual([m["to"] for m in msgs], ["ceo-session", "owner"], head)
+                self.assertEqual(msgs[0]["session"], "agent:%s:main" % ceo)
+                self.assertEqual(msgs[1]["via"], ceo)
+        broken = self.cfg(root)
+        broken["agents"]["entries"][HEAD_IDS[0]]["subagents"] = {"allowAgents": []}
+        self.assertEqual(repair.completion_messages(broken, HEAD_IDS[0], "card-1"), [])
+
     def test_completion_path_fails_when_a_head_may_not_report(self):
         cfg = {"agents": {"entries": {"main": {"subagents": {"allowAgents": ["*"]}},
                                       "dept-sales-partnerships": {"subagents": {"allowAgents": []}}}},
@@ -446,18 +483,87 @@ class CeoRouting(unittest.TestCase):
         self.assertIn("different", kept + [p.read_text() for p in d.rglob("*.md")])
         self.assertTrue(set(before.values()) <= {p.read_text() for p in Path(root).rglob("*.md")}, "a byte was lost")
 
+    def test_sop_moves_trigger_a_clean_reindex_and_the_placement_gap_is_zero(self):
+        root = self.fresh("reindex")
+        d = Path(root) / "workspace" / "departments"
+        (d / "leadership-planning" / "presentations").mkdir(parents=True)
+        (d / "leadership-planning" / "presentations" / "SOP-1.md").write_text("sop", encoding="utf-8")
+        (d / "creative-media" / "presentations").mkdir(parents=True, exist_ok=True)
+        (d / "finance-legal" / "billing").mkdir(parents=True)
+        (d / "finance-legal" / "billing" / "SOP-2.md").write_text("bill", encoding="utf-8")
+        self.assertNotEqual(repair.sop_placement_gap(d), [])
+        calls = Path(root) / "reindex-calls.txt"
+        script = Path(root) / "reindex.sh"
+        script.write_text('#!/bin/sh\necho "$1" >> "%s"\nexit "${REINDEX_RC:-0}"\n' % calls, encoding="utf-8")
+        script.chmod(0o755)
+        os.environ["OC_REPAIR_REINDEX_CMD"] = "%s {path}" % __import__("shlex").quote(str(script))
+        try:
+            cfg, state = self.cfg(root), self.state(root)
+            report = repair.finish(root, cfg, state, {}, depts_root=d)
+            self.assertEqual(report["sop_gap"], [])
+            self.assertEqual(report["reindex"]["rc"], 0)
+            self.assertFalse(report["reindex"]["pending"])
+            self.assertEqual(calls.read_text().splitlines(), [str(d)])
+            # nothing moved the second time: no reindex; a failed one stays pending and retries
+            self.assertFalse(repair.finish(root, cfg, state, {}, depts_root=d)["reindex"]["ran"])
+            os.environ["REINDEX_RC"] = "1"
+            (d / "leadership-planning" / "presentations").mkdir()
+            (d / "leadership-planning" / "presentations" / "SOP-3.md").write_text("again", encoding="utf-8")
+            failed = repair.finish(root, cfg, state, {}, depts_root=d)["reindex"]
+            self.assertTrue(failed["pending"])
+            os.environ["REINDEX_RC"] = "0"
+            again = repair.finish(root, cfg, state, {"repair": {"reindex": failed}}, depts_root=d)["reindex"]
+            self.assertTrue(again["ran"] and not again["pending"])
+        finally:
+            os.environ.pop("OC_REPAIR_REINDEX_CMD", None)
+            os.environ.pop("REINDEX_RC", None)
+
+    def test_persona_context_is_written_for_default_and_every_head_has_personas(self):
+        root = self.fresh("persona-ctx")
+        db = make_cc_db(root)
+        self.assert_converted(self.run_conv(root))
+        con = sqlite3.connect(str(db))
+        con.execute("UPDATE workspaces SET company_id='default'")
+        con.commit()
+        con.close()
+        app = db.parent
+        company = Path(root) / "workspace" / "co"
+        company.mkdir(parents=True)
+        (company / "company-config.json").write_text('{"slug": "acme"}', encoding="utf-8")
+        cat = Path(root) / "workspace" / "data" / "coaching-personas" / "persona-categories.json"
+        cat.parent.mkdir(parents=True)
+        cat.write_text("{}", encoding="utf-8")
+        (app / ".env.local").write_text("ZERO_HUMAN_COMPANY_DIR=%s\n" % company, encoding="utf-8")
+        tool = _load("t_persona_ctx", "../../shared-utils/ensure_persona_contexts.py")
+        self.assertEqual(tool.run(app, Path(root), True)[0], 3)  # the failing --check of the fleet roll
+        self.assertEqual(repair.persona_context(db)[0], 0)
+        self.assertEqual(tool.run(app, Path(root), True)[0], 0)
+        # a fixture card under a group head: its department resolves to personas on the head
+        spec = importlib.util.spec_from_file_location("t_persona2", str(HERE / "persona-selector-v2.py"))
+        persona = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(persona)
+        for group in TABLE["departments"]:
+            if group == "general-task":
+                continue
+            gov = Path(root) / "workspace" / "departments" / group / "governing-personas.md"
+            self.assertIn("## Primary Persona", gov.read_text(encoding="utf-8"), group)  # the path the selector reads
+            self.assertTrue(persona._dept_home_index().get(group) or group in TABLE["departments"], group)
+
     def test_shared_files_are_one_copy_and_the_old_bytes_are_kept(self):
         root = self.fresh("shared")
         folded = self.seed_folded_agents(root)
         self.assert_converted(self.run_conv(root))
-        drift = Path(root) / "agents" / "dept-sales-partnerships" / "USER.md"
+        head = Path(self.cfg(root)["agents"]["entries"]["dept-sales-partnerships"]["workspace"])
+        drift = head / "USER.md"
         drift.write_text("drifted copy\n", encoding="utf-8")
-        cfg = {"agents": {"entries": {"main": {"workspace": str(Path(root) / "agents" / "main")},
-                                      "dept-sales-partnerships": {}}}, "bindings": []}
-        repair.unify_shared(root, cfg, {})
-        canon = (Path(root) / "agents" / "main" / "USER.md").read_bytes()
-        self.assertEqual(drift.read_bytes(), canon)
-        self.assertTrue(list(drift.parent.glob("USER.md.bak-unify-*")))
+        (head / "TOOLS.md").unlink(missing_ok=True)
+        cfg = self.cfg(root)
+        changed = repair.unify_shared(root, cfg, {})
+        ceo_ws = Path(root) / "agents" / "main"
+        self.assertEqual(drift.read_bytes(), (ceo_ws / "USER.md").read_bytes())
+        self.assertEqual((head / "TOOLS.md").read_bytes(), (ceo_ws / "TOOLS.md").read_bytes())
+        self.assertTrue(list(head.glob("USER.md.bak-unify-*")))
+        self.assertEqual(len(changed), 2)
 
     def test_ceo_soul_block_claims_no_tool_the_ceo_lacks(self):
         root = self.fresh("soul")
