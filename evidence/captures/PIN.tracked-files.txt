@@ -9749,7 +9749,7 @@
 75-drama-song-ad-factory/scripts/core/lyric_writer/__init__.py
 75-drama-song-ad-factory/scripts/core/lyric_writer/fixtures/campaign.json
 75-drama-song-ad-factory/scripts/core/lyric_writer/fixtures/coverage-gap.json
-75-drama-song-ad-factory/scripts/core/lyric_writer/fixtures/leanne-soft-life-sheet.txt
+75-drama-song-ad-factory/scripts/core/lyric_writer/fixtures/soft-life-sheet.txt
 75-drama-song-ad-factory/scripts/core/lyric_writer/fixtures/missing-critical.json
 75-drama-song-ad-factory/scripts/core/lyric_writer/fixtures/multi-idea.json
 75-drama-song-ad-factory/scripts/core/lyric_writer/fixtures/not-first-person.json

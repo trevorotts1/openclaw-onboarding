@@ -203,7 +203,7 @@ latest_ok() { git -C "$1" merge-base --is-ancestor "$(git -C "$SEED" rev-parse m
 hdr "D0 - the gate markers exist in update-skills.sh"
 if [ -n "$GATE_BLOCK" ] && [ -n "$DIRTY_FN" ]; then ok "D0: gate block found"; else bad "D0: no CC-GATE markers (the gate cannot run the recovery)"; fi
 
-hdr "D1 - Donna Izzard's shape: staged cron-prompt edit + conflicted file + untracked .npmrc; origin later deletes cron-prompt.txt"
+hdr "D1 - a client's shape: staged cron-prompt edit + conflicted file + untracked .npmrc; origin later deletes cron-prompt.txt"
 make_stash_pop_conflict
 printf 'cron prompt CLIENT STAGED EDIT\nline two\n' > "$CO/cron-prompt.txt"; git -C "$CO" add cron-prompt.txt
 add_untracked "$CO"

@@ -175,11 +175,11 @@ cat > "$WORK/bin/launchctl" <<'SL'
 # "absent" mode: the approved label is NOT loaded, but a neighbouring
 # openclaw-ish label IS -- the ladder must not fall back to it.
 if [ "${OC_FIX_SVC:-}" = "absent" ]; then
-  if [ "${1:-}" = "list" ]; then printf '%s\n' $'-\t0\tai.openclaw.donna-gw-tunnel'; exit 0; fi
+  if [ "${1:-}" = "list" ]; then printf '%s\n' $'-\t0\tai.openclaw.alpha-gw-tunnel'; exit 0; fi
   echo "Could not find service" >&2; exit 1
 fi
 if [ "${1:-}" = "list" ]; then
-  printf '%s\n' $'-\t0\tai.openclaw.donna-gw-tunnel' $'-\t0\tai.openclaw.janet-gw-tunnel' \
+  printf '%s\n' $'-\t0\tai.openclaw.alpha-gw-tunnel' $'-\t0\tai.openclaw.beta-gw-tunnel' \
     $'1232\t0\tai.openclaw.gateway' $'-\t0\tai.openclaw.gateway-watchdog' $'-\t0\tai.openclaw.other'
   exit 0
 fi
@@ -225,7 +225,7 @@ d="$(detail_of "$r")"
   && ok "exact approved label running + app ready -> CLEAN" \
   || bad "exact target: $(verdict_of "$r") rc=$(rc_of "$r") $d"
 case "$d" in
-  *donna-gw-tunnel*|*janet*) bad "selected a NEIGHBOURING service label (first-substring-match regression)" ;;
+  *alpha-gw-tunnel*|*beta*) bad "selected a NEIGHBOURING service label (first-substring-match regression)" ;;
   *) ok "never selected a neighbouring openclaw-ish label" ;;
 esac
 

@@ -2,7 +2,7 @@
 # W3 stale-duplicate cleanup: pre-existing duplicate
 # weekly-onboarding-update agent-prompt crons collapse to one.
 #
-# Shape: Monique box carried the name twice; oc_box_update_cron_ensure
+# Shape: Jane box carried the name twice; oc_box_update_cron_ensure
 # (command path) already removes leftovers, but when command jobs are
 # unavailable (rc 1) update-skills.sh falls to the agent-prompt path which
 # only refreshed the FIRST job and left every duplicate firing forever.

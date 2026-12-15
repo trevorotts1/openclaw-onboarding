@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""FINAL C12: converter add-heads step is idempotent on a Monique-shaped box.
+"""FINAL C12: converter add-heads step is idempotent on a Jane-shaped box.
 
 Row C12 (FLEET-READY-REPO-FIXES-20261211.md line 72; CANARY-RERUN4 item 3):
-on Monique's Contabo box the converter reported ``added=10 retired=1`` with
+on Jane's Contabo box the converter reported ``added=10 retired=1`` with
 54 live agents and never finished. The state snapshot
-(``state-snapshots/monique-20261212T000901Z-m5``, read-only) shows why:
+(``state-snapshots/jane-20261212T000901Z-m5``, read-only) shows why:
 
   * live roster: 54 agents, of the 10 receipt heads only
     ``dept-creative-media`` is actually registered;
@@ -31,12 +31,12 @@ head even when the receipt already lists it, without appending a second
 receipt row. The one unguarded append in ``add_head_now`` (workspace
 repair) gets the same id guard.
 
-This test builds the shipped fixture box, then reshapes it to the Monique
+This test builds the shipped fixture box, then reshapes it to the Jane
 snapshot counts: 54 live agents (24 fixture + 30 inert client agents), the
 10 receipt heads with only ``dept-creative-media`` live, ``retired=1``.
 
 Cases:
-  monique   convert x3: run 1 registers the 9 missing heads and finishes;
+  jane   convert x3: run 1 registers the 9 missing heads and finishes;
             runs 2-3 add 0, receipt byte-identical after run 1, heads live.
   addphase  add x3 with the pre-add config restored between runs (the
             restore interleave): every run re-registers the missing heads,
@@ -91,8 +91,8 @@ class C12AddedIdempotent(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def fresh_monique(self, name):
-        """Fixture box reshaped to the Monique snapshot: 54 live agents,
+    def fresh_jane(self, name):
+        """Fixture box reshaped to the Jane snapshot: 54 live agents,
         receipt added=10 completed=false refused=memory, retired=1, only
         dept-creative-media of the receipt heads actually live."""
         dst = self.tmp / name / ".openclaw"
@@ -100,7 +100,7 @@ class C12AddedIdempotent(unittest.TestCase):
         cfg_path = dst / "openclaw.json"
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         entries = cfg["agents"]["entries"]
-        # 24 fixture agents + 30 inert client agents = Monique's live 54.
+        # 24 fixture agents + 30 inert client agents = Jane's live 54.
         head = "dept-creative-media"
         entries[head] = {"name": "Creative Media",
                          "workspace": str(dst / "workspace" / "departments" / "creative-media"),
@@ -127,7 +127,7 @@ class C12AddedIdempotent(unittest.TestCase):
         # The before-copy on a real half-converted box already holds all 54
         # live agents (item 9 snapshots the config once per conversion, at
         # first-add time, not the pristine fixture). Seed it from the
-        # Monique-shaped config so the proof measures only this run's writes.
+        # Jane-shaped config so the proof measures only this run's writes.
         before_copy = dst / "workspace" / ".core-company-convert.receipt.config.before.json"
         before_copy.write_bytes(cfg_path.read_bytes())
         receipt["config_sha256_before"] = hashlib.sha256(before_copy.read_bytes()).hexdigest()
@@ -167,8 +167,8 @@ class C12AddedIdempotent(unittest.TestCase):
                          "added rows duplicated: %r" % (ids,))
         return ids
 
-    def test_monique_convert_x3_idempotent(self):
-        root = self.fresh_monique("monique")
+    def test_jane_convert_x3_idempotent(self):
+        root = self.fresh_jane("jane")
         self.assertEqual(len(self.live_heads(root)), 1)
         proc1 = self.run_conv(root, "convert")
         self.assertIn("STATUS=consolidated", proc1.stdout,
@@ -191,7 +191,7 @@ class C12AddedIdempotent(unittest.TestCase):
             bytes_prev = now
 
     def test_add_phase_restore_interleave(self):
-        root = self.fresh_monique("addphase")
+        root = self.fresh_jane("addphase")
         before = (self.tmp / "base" / ".openclaw" / "openclaw.json").read_bytes()
         prev = None
         for i in (1, 2, 3):
@@ -226,7 +226,7 @@ class C12AddedIdempotent(unittest.TestCase):
         self.assertTrue(before)  # fixture anchor, keeps linters honest
 
     def test_partial_restart_resumes_without_duplicates(self):
-        root = self.fresh_monique("partial")
+        root = self.fresh_jane("partial")
         # Kill-equivalent: one head folder unwritable (a file where the
         # folder must be) makes the add loop fail mid-run, after earlier
         # heads registered and flushed.

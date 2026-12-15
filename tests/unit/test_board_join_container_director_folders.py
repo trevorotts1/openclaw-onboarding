@@ -223,7 +223,7 @@ class ContainerDirectorFolders(unittest.TestCase):
 
 class ContainerDirectorFoldersMigratedLayout(ContainerDirectorFolders):
     """The same 30 chosen / 77 on-disk shape in the migrated layout: ten container
-    folders holding the trees, with top-level links into them (Donna's box)."""
+    folders holding the trees, with top-level links into them (John's box)."""
     MIGRATED = True
 
     def test_layout_is_really_migrated(self):

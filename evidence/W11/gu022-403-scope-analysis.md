@@ -48,10 +48,10 @@ per-client stores) was enumerated and tested with the **same** credential:
 | `XCgFTEA1oDvsPnTqqgoB` | `~/.openclaw/secrets/.env:GOHIGHLEVEL_LOCATION_ID`, `GOHIGHLEVEL_ALLOWED_LOCATION_IDS`, `CAF_ALLOWED_LOCATION_IDS`, `~/.openclaw/secrets/secrets.env` |
 | `CjxATjhv9Gt21qSqURIt` | `PODCAST_ENGINE_GHL_LOCATION_ID` |
 | `w4A5LiurmAjBbvJOXmyz` | `OLD_PODCAST_GHL_LOCATION_ID` |
-| `mQeLerCLRJzGKzAQoY2Y` | `STAR_BOBATOON_GHL_LOCATION_ID` |
-| `rvAsxGJTII3XpEKIFQ5T` | `DRTOLA_GHL_LOCATION_ID` |
-| `B47go0z6UyNoPESI9G4L` | `~/.openclaw/secrets/donna-izzard.env:GOHIGHLEVEL_LOCATION_ID` |
-| `tWMezdePuWYFZrrUMw16` | `~/.openclaw/secrets/janet-pinkney.env:GOHIGHLEVEL_LOCATION_ID` |
+| `mQeLerCLRJzGKzAQoY2Y` | `CLIENT_A_GHL_LOCATION_ID` |
+| `rvAsxGJTII3XpEKIFQ5T` | `CLIENT_B_GHL_LOCATION_ID` |
+| `B47go0z6UyNoPESI9G4L` | `~/.openclaw/secrets/john-roe.env:GOHIGHLEVEL_LOCATION_ID` |
+| `tWMezdePuWYFZrrUMw16` | `~/.openclaw/secrets/mary-major.env:GOHIGHLEVEL_LOCATION_ID` |
 
 No value of `GOHIGHLEVEL_API_KEY` is shared with any other named PIT on the box (compared by
 equality in the shell, never printed), so no alias inference is possible: the token is not a
@@ -174,8 +174,8 @@ through; the credential fix alone does not make the client path live.
 ## 7. Sources checked, and what was not
 
 Checked: `~/.openclaw/secrets/.env`, `~/.openclaw/.env`, `~/.openclaw/secrets/secrets.env`,
-`~/.openclaw/service-env/ai.openclaw.gateway.env`, `~/.openclaw/secrets/donna-izzard.env`,
-`~/.openclaw/secrets/janet-pinkney.env`; `public/auth.py`, `public/aliases.py`,
+`~/.openclaw/service-env/ai.openclaw.gateway.env`, `~/.openclaw/secrets/john-roe.env`,
+`~/.openclaw/secrets/mary-major.env`; `public/auth.py`, `public/aliases.py`,
 `public/operations.py`, `public/capability.py`, `public/adapter.py`; the official HighLevel
 OpenAPI documents `apps/locations.json`, `apps/contacts.json`, `apps/users.json` and
 `docs/oauth/Scopes.md`.

@@ -4,7 +4,7 @@ Trevor's order, 2026-10-15. This protocol exists because a workstream sat stalle
 
 ## The loop
 
-Martin runs a supervision loop every 10 minutes over every active department subchat. Active set as of 2026-10-15: Presentation Department, Skill 72 Motion Graphics V2, Skill 77 Council of Wise Elders, Simulator Room, Star Bobatoon workstream. A room leaves the set only when its work is verified complete. Room-internal loops (build loops, completion loops) are worker cadence; this loop is the supervisor of record above them.
+Martin runs a supervision loop every 10 minutes over every active department subchat. Active set as of 2026-10-15: Presentation Department, Skill 72 Motion Graphics V2, Skill 77 Council of Wise Elders, Simulator Room, a client workstream. A room leaves the set only when its work is verified complete. Room-internal loops (build loops, completion loops) are worker cadence; this loop is the supervisor of record above them.
 
 ## What the loop checks, every cycle, for every room
 

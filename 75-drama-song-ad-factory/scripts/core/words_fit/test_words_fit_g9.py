@@ -63,7 +63,7 @@ def check(name, cond, detail=""):
 # Client fixture: ~220 lyric words, 90 s card, 55% sung (review G7 / order 1150).
 # Split 55/45 of the WORDS (worst case for a ballad: the slow sung rate eats
 # the clock) -> 121 sung, 99 spoken.
-LEANNE_SUNG, LEANNE_SPOKEN = 121, 99
+HANA_SUNG, HANA_SPOKEN = 121, 99
 
 # Reference sheet: the measured prototype shape at 300 s. Word mix chosen so
 # the implied sung share of VOICE time lands on the default 77.5% target
@@ -71,8 +71,8 @@ LEANNE_SUNG, LEANNE_SPOKEN = 121, 99
 REF_SUNG, REF_SPOKEN = 56, 30
 
 
-def test_leanne_90s_infeasible_with_three_options():
-    r = W.preflight(90, LEANNE_SUNG, LEANNE_SPOKEN,
+def test_hana_90s_infeasible_with_three_options():
+    r = W.preflight(90, HANA_SUNG, HANA_SPOKEN,
                     sung_target_pct=55.0, style="Soul Ballad")
     check("client90s is waiting (not ok)",
           r["outcome"] == "waiting", r.get("outcome"))
@@ -252,7 +252,7 @@ def test_bad_input_raises():
 
 
 def main():
-    test_leanne_90s_infeasible_with_three_options()
+    test_hana_90s_infeasible_with_three_options()
     test_reference_300s_passes()
     test_suno_duration_headroom()
     test_band_comes_from_spoken_share()

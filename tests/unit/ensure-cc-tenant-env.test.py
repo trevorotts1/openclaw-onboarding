@@ -196,12 +196,12 @@ class PrivateHosts(unittest.TestCase):
     def check(self, registry):
         with tempfile.TemporaryDirectory() as td:
             return E.check_tenant_registry(box(td, env=self.env(registry)))
-    def test_monique_exact_shape_passes(self):
-        reg = {"monique.example.test": self.full, "localhost": self.ident, "127.0.0.1": self.ident, "172.16.1.2": self.ident}
+    def test_jane_exact_shape_passes(self):
+        reg = {"jane.example.test": self.full, "localhost": self.ident, "127.0.0.1": self.ident, "172.16.1.2": self.ident}
         self.assertEqual(self.check(reg)[0], 0)
     def test_public_host_missing_audience_still_fails(self):
         bad = dict(self.full); del bad["audience"]
-        rc, msg = self.check({"monique.example.test": bad, "172.16.1.2": self.ident})
+        rc, msg = self.check({"jane.example.test": bad, "172.16.1.2": self.ident})
         self.assertEqual(rc, 3); self.assertTrue(msg.startswith("CC_TENANT_REGISTRY_ACCESS_MISSING"))
         self.assertIn("1 public host", msg)
     def test_every_private_form_is_skipped(self):

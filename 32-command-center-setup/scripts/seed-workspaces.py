@@ -187,7 +187,7 @@ def _zhc_root_candidates():
         roots.append(canonical)
     roots.extend([
         # OpenClaw boxes keep the company tree under the agent WORKSPACE, not
-        # under ~/clawd (verified 2026-10-13 on rescue-shantia-whitfield:
+        # under ~/clawd (verified 2026-10-13 on a client box:
         # ~/.openclaw/workspace/zero-human-company/<slug>/departments.json exists
         # while ~/clawd/zero-human-company does not exist at all). Without these
         # two roots apply-routing-fix.sh L4 dies with "No departments found" even

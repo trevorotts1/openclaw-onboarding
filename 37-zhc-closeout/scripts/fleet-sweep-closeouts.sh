@@ -214,7 +214,7 @@ if [[ "$LOCAL_MODE" -eq 1 ]]; then
 
   # v12.34.0 (ZHC-EXPERIENCE fix Fix 4): assert files+crons+state WIRING before
   # reading closeout legs. A box can have every file + a clean state and STILL
-  # never deliver a closeout because no trigger cron is registered (the Jennifer
+  # never deliver a closeout because no trigger cron is registered (the client
   # ENOENT class + the hot-patch-no-cron class). qc-closeout-wiring.sh fails loud
   # on that so this sweep reports files-but-no-trigger, not just in-flight stalls.
   WIRING_GATE="$SCRIPT_DIR/qc-closeout-wiring.sh"

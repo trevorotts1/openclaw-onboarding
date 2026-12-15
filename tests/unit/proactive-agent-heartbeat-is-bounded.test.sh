@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # D13: the skill 18 heartbeat checklist must be bounded and report-only. The old open-ended one
 # ("Diagnose & Fix", "Not allowed to answer: Nothing comes to mind", proactive work) made heartbeat runs
-# wander for ~60 tool calls, hit the 600 s cap, and (Corey Sams) reach the client's chat.
+# wander for ~60 tool calls, hit the 600 s cap, and (Mark Sample) reach the client's chat.
 # Runs the real INSTALL.md copy step into a temp HOME and checks what lands. Hermetic.
 set -u
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"

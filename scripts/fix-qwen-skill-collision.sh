@@ -127,7 +127,7 @@ for ENTRY in $PLUGINS; do
 
     # ---- Step 1: rename / migrate the skill directory ----------------------
     # Candidates in priority order: canonical (done), upstream "skill",
-    # legacy "${PLUGIN}-skill" (Beverly Sanders box / old script runs).
+    # legacy "${PLUGIN}-skill" (a client box / old script runs).
     if [ -d "$NEW_DIR" ]; then
         if [ "$SKILL_NAME" != "skill" ] && [ -e "$PLUGIN_DIR/skill" ]; then
             echo "  ERROR: both $SKILL_NAME/ and skill/ exist under $PLUGIN_DIR — refusing to guess which holds the skill"

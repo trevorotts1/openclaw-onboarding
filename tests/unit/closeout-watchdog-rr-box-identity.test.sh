@@ -3,7 +3,7 @@
 #
 # D17: closeout-readiness-watchdog.sh posted its Rescue Rangers escalation with no box
 # identity, so the RR-01 intake rejected every one as invalid_payload "unresolvable box"
-# (Lyric Hawkins, every weekly escalation since Sep 6). The post must carry the canonical
+# (Ivy Sample, every weekly escalation since Sep 6). The post must carry the canonical
 # fleet slug as boxName/box plus a non-empty message, and with no slug it must NOT post.
 #
 # HERMETIC: a COPY of the watchdog runs in a private sandbox with a fake `curl` that
@@ -61,7 +61,7 @@ STATE
 }
 
 echo "--- with a fleet slug: the intake's required fields are present ---"
-_run_box with-slug FLEET_STANDING_BOX_SLUG=lyric-hawkins
+_run_box with-slug FLEET_STANDING_BOX_SLUG=ivy-sample
 B="$SANDBOX/with-slug/body.json"
 if [[ -s "$B" ]]; then
   pass "1a: an escalation was POSTed to the webhook"
@@ -69,7 +69,7 @@ if [[ -s "$B" ]]; then
 import json, sys
 p = json.load(open(sys.argv[1]))
 sys.exit(0 if p.get("action") == "escalate"
-         and p.get("boxName") == "lyric-hawkins" and p.get("box") == "lyric-hawkins"
+         and p.get("boxName") == "ivy-sample" and p.get("box") == "ivy-sample"
          and str(p.get("message") or "").strip() else 1)
 PY
   then pass "1b: payload carries boxName/box=<slug> and a non-empty message"

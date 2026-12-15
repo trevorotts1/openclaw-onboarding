@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """N5: stale registry-parity refusal marker must not block Docker proof forever.
 
-Real failure (MONIQUE-OPUS-FIX B1): marker written Dec 11 for lost id
+Real failure (JANE-OPUS-FIX B1): marker written Dec 11 for lost id
 dept-graphics; that id is receipt-retired (intended consolidation), box is
 consolidated live==expected. Nothing clears marker, so every later run skips
 Docker recreate proof. Fix: archive marker as stale (MOVE to
@@ -77,7 +77,7 @@ def archived(root):
     return sorted(d.glob(".openclaw-registry-parity-refused.stale-archived-*")) if d.is_dir() else []
 
 LIVE = ["main", "dept-general-task", "dept-sales"]
-# (a) Monique shape: lost dept-graphics is receipt-retired
+# (a) Jane shape: lost dept-graphics is receipt-retired
 root = make_box("a", LIVE, ["dept-graphics"], [retired_row("dept-graphics")])
 r = run_conv(root)
 print("[a]", r.stdout.strip().splitlines()[-3:] if r.stdout else "", r.stderr[-500:])

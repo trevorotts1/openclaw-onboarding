@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""CANARY R3 F5: Monique Docker /data layout — channels churn, cron unread, added growth.
+"""CANARY R3 F5: Jane Docker /data layout — channels churn, cron unread, added growth.
 
 Reproduces CANARY-RERUN-PROBLEMS-20261210 item 6 (still live on current main
-per CANARY-RERUN2 item 5 / Monique pass logs: 65 agents, never consolidated):
+per CANARY-RERUN2 item 5 / Jane pass logs: 65 agents, never consolidated):
 
   * first convert call STATUS=failed rc=4 "settings section changed: channels"
     (live=55 expected=65 shape) — the gateway rewrites the channels section
@@ -30,7 +30,7 @@ test_canary_convert_finish.STUB) that:
   * STUB_MUTATE_CHANNELS=1: on the first agents.delete, deletes the whole
     channels section (a real user/operator edit) — must still fail closed;
   * cron list succeeds ONLY when OPENCLAW_STATE_DIR == STUB_BOX (the /data
-    layout: the CLI resolves its state per box), else rc=2 — the Monique
+    layout: the CLI resolves its state per box), else rc=2 — the Jane
     "scheduled jobs unread" condition. With STUB_CRON_DB=1 the CLI fails
     outright and the jobs live in <root>/state/openclaw.sqlite
     (cron_jobs table), which the converter must fall back to.
@@ -44,10 +44,10 @@ Cases:
              the box root): one run consolidates.
   crondb     CLI cron list dead, jobs in the state sqlite: one run
              consolidates.
-  dup        receipt pre-seeded with duplicate added rows (the Monique
+  dup        receipt pre-seeded with duplicate added rows (the Jane
              10/20/30 shape): a run dedupes them and registers nothing new.
 
-Run: python3 -I tests/unit/canary-r3-f5-monique-converter.test.py
+Run: python3 -I tests/unit/canary-r3-f5-client-converter.test.py
 """
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def cron_ok_env():
 
 def churn_channels():
     # The gateway materializes its telegram account defaults into
-    # openclaw.json while the converter runs (Monique 2026-12-10/11).
+    # openclaw.json while the converter runs (Jane 2026-12-10/11).
     cfg = load(CFG)
     tg = (cfg.get("channels") or {}).setdefault("telegram", {})
     tg["defaultAccount"] = "default"
@@ -286,7 +286,7 @@ def seed_cron_db(root, jobs):
     con.close()
 
 
-class MoniqueConverter(unittest.TestCase):
+class ClientConverter(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="canary-r3-f5-"))
@@ -342,7 +342,7 @@ class MoniqueConverter(unittest.TestCase):
     def test_gateway_channels_churn_consolidates_and_keeps_channels(self):
         root = self.fresh("channels")
         # State dir preset: isolates the channels proof (the cron cases below
-        # leave it unset, which is the Monique condition).
+        # leave it unset, which is the Jane condition).
         proc = self.run_conv(root, {"STUB_GATEWAY_CHANNELS": "1",
                                      "OPENCLAW_STATE_DIR": str(root)})
         self.assert_consolidated(proc)
@@ -395,7 +395,7 @@ class MoniqueConverter(unittest.TestCase):
 
     def test_duplicate_added_rows_dedupe_without_new_registrations(self):
         root = self.fresh("dup")
-        # The Monique shape: three runs each recorded the same 10 heads.
+        # The Jane shape: three runs each recorded the same 10 heads.
         rec = root / "workspace" / ".core-company-convert.receipt.json"
         rec.parent.mkdir(parents=True, exist_ok=True)
         row = {"id": "dept-creative-media",

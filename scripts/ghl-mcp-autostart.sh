@@ -618,7 +618,7 @@ _ghl_ret_is_off() {
 }
 
 # What a box that is OFF still carries from an UNFINISHED transaction (FR5,
-# Monique Tucker roll 2026-12-06). Her 2026-11-05 run stopped at verify-off
+# a client roll 2026-12-06). Her 2026-11-05 run stopped at verify-off
 # (cron was unreadable then); every surface verified off later, so --status
 # said VERIFIED_OFF, the updater skipped --retire, --retire itself said
 # "nothing to retire" and wrote nothing, and the runtime gate kept failing on
@@ -1708,7 +1708,7 @@ PROBE="$(
 # gw_up: rc 0 ONLY when the OpenClaw gateway answers GET /healthz with 200.
 # NEVER uses the openclaw CLI. On 2026.10.1 a CLI call while the gateway is down
 # takes the offline sqlite-maintenance lock and the gateway dies at bootstrap
-# (Beverly Grandison crash loop, RestartCount 13). Every CLI call in this script
+# (a client crash loop, RestartCount 13). Every CLI call in this script
 # is gated on it. Port = gateway.port from openclaw.json (default 18789).
 gw_up() {
   command -v curl >/dev/null 2>&1 || return 1
