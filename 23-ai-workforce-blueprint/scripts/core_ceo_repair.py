@@ -140,7 +140,29 @@ def repair_cfg(cfg, state, tbl=None):
         entry = rows.get(aid)
         if isinstance(entry, dict) and _fill_delegation(entry):
             changed.add(aid)
+    if _rebind_owner_channel(cfg, ceo, rows, tbl):
+        changed.add(ceo)
     return sorted(changed)
+
+
+def _rebind_owner_channel(cfg, ceo, rows, tbl):
+    """A bound specialty that folded had its binding moved to a head, so no
+    channel reaches the CEO: point the first account-level binding (Telegram
+    first) back at the CEO. Only a binding naming a shipped head or kept id is
+    touched; a client's own agent never is."""
+    if ceo not in rows:
+        return False
+    owner = [(0 if str((b.get("match") or {}).get("channel") or "").lower() == "telegram" else 1, i, b)
+             for i, b in enumerate(cfg.get("bindings") or ())
+             if isinstance(b, dict) and isinstance(b.get("match"), dict)
+             and not any(b["match"].get(k) for k in ("peer", "guildId", "teamId"))]
+    if not owner or any(str(b.get("agentId")) == ceo for _r, _i, b in owner):
+        return False
+    first = min(owner, key=lambda r: (r[0], r[1]))[2]
+    if str(first.get("agentId")) not in (set(head_map(tbl)) | set(KEPT_IDS)):
+        return False
+    first["agentId"] = ceo
+    return True
 
 
 def duplicate_names(cfg):
@@ -484,15 +506,14 @@ def regenerate_files(root, cfg, state, tbl=None):
 
 # ─── Command Center board (criterion 4) ────────────────────────────────────
 def find_cc_db(root, state=None):
-    for cand in (os.environ.get("OC_CC_DB"), os.environ.get("DASHBOARD_DB_PATH"), os.environ.get("DATABASE_PATH")):
-        if cand and Path(os.path.expanduser(cand)).is_file():
-            return Path(os.path.expanduser(cand))
-    state = state if isinstance(state, dict) else {}
-    for base in (state.get("commandCenterRoot"), Path(root).parent / "command-center",
-                 Path(root).parent / "projects" / "command-center"):
-        if base and (Path(str(base)) / "mission-control.db").is_file():
-            return Path(str(base)) / "mission-control.db"
-    return None
+    """The board the running Command Center opens, by the repo's shared
+    resolver (env, .env.local DATABASE_PATH, ~/data/mission-control.db); a
+    0-byte layout file never wins. None when the resolver finds no file."""
+    path = HERE.parent.parent / "shared-utils" / "resolve_db.py"
+    if not path.is_file():
+        return None
+    found = _load_path("cer_resolve_db", path).resolve_cc_db()
+    return found if str(found) not in ("", ".") and found.is_file() else None
 
 
 def _cols(db, table_name):

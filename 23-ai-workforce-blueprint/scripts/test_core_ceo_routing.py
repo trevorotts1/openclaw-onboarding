@@ -58,8 +58,11 @@ LEGACY_ROWS = ("graphics", "video", "audio", "presentations", "podcast", "market
 
 def make_cc_db(root):
     """A Command Center board still on the old specialty rows, CEO card unnamed."""
-    cc = Path(root).parent / "command-center"
+    cc = Path(root).parent / "data"   # the live path the shared resolver returns
     cc.mkdir(parents=True, exist_ok=True)
+    decoy = Path(root).parent / "command-center"   # a 0-byte file the old finder returned
+    decoy.mkdir(parents=True, exist_ok=True)
+    (decoy / "mission-control.db").touch()
     db = sqlite3.connect(str(cc / "mission-control.db"))
     db.executescript("""
         CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT UNIQUE, company_id TEXT,
@@ -393,6 +396,24 @@ class CeoRouting(unittest.TestCase):
         self.assert_converted(self.run_conv(root))
         self.assertNotIn("main", self.cfg(root)["agents"]["entries"])
         self.assert_end_state(root, "boss", folded, db)
+
+    # ── no main, Telegram bound to a shipped specialty that folds ─────────
+    def test_f_no_main_owner_channel_bound_to_folding_specialty_reaches_ceo(self):
+        root = self.fresh("f")
+        make_cc_db(root)
+        cfg = self.cfg(root)
+        entries = cfg["agents"]["entries"]
+        entries.pop("main", None)
+        shutil.rmtree(str(Path(root) / "agents" / "main"), ignore_errors=True)
+        entries.setdefault("dept-account-management", {"name": "Account Management", "workspace": str(Path(root) / "agents" / "dept-account-management")})
+        cfg["bindings"] = [{"agentId": "dept-account-management", "match": {"channel": "telegram"}}]
+        write_json(Path(root) / "openclaw.json", cfg)
+        folded = self.seed_folded_agents(root)
+        self.assert_converted(self.run_conv(root))
+        cfg = self.cfg(root)
+        self.assertEqual(cfg["bindings"][0]["agentId"], roster.resolve_ceo_id(cfg))
+        ok, why = repair.completion_path(cfg, "dept-customer-success")
+        self.assertTrue(ok, why)
 
     # ── the proof and the restore (criterion 3) ────────────────────────────
     def test_gateway_written_sections_never_fail_the_proof_or_get_overwritten(self):

@@ -6139,7 +6139,7 @@ def _repair_blockers(box):
     cfg = box.maybe_cfg() or {}
     out = []
     for item in repair.problems(cfg, box.st()):
-        if item.startswith("completion-path"):
+        if item.startswith("completion-path") and "owner-channel binding" not in item:
             continue  # a client's own restriction; recorded, never blocks
         out.append(item)
     try:
