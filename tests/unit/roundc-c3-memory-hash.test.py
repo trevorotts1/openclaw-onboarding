@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ROUND C3R: Monique second --apply must not fail on its own stale baseline.
+"""ROUND C3R: Jane second --apply must not fail on its own stale baseline.
 
 Final3 (final3-convert2.txt):
 
@@ -20,7 +20,7 @@ receipt re-baselines at run start (fresh memory snapshot, empty
 files_moved). In-run external tamper still fails against that snapshot;
 an incomplete killed run keeps its original before-proof.
 
-Cases (C1 harness, Monique shape: refresh fires + one fold this run):
+Cases (C1 harness, Jane shape: refresh fires + one fold this run):
 
   finished-clean  completed receipt + corrupted before-hash + refresh +
                   one fold, no in-run tamper -> consolidated.
@@ -50,13 +50,13 @@ def _wj(path, value):
 
 
 class RoundCMemoryHash(_c1.CanaryConvertFinish):
-    def _monique_shape(self, name):
+    def _jane_shape(self, name):
         """Consolidate once, then rebuild the final3 second-run state."""
         root = self.fresh(name)
         self.assert_consolidated(self.run_conv(root))
         cfg_path = root / "openclaw.json"
         cfg = json.loads(cfg_path.read_text())
-        # H3/E4 refresh must fire for exactly the Monique heads.
+        # H3/E4 refresh must fire for exactly the Jane heads.
         for hid in ("dept-finance-legal", "dept-quality-reliability"):
             entry = cfg["agents"]["entries"].get(hid)
             if entry and isinstance(entry.get("memory"), dict):
@@ -87,7 +87,7 @@ class RoundCMemoryHash(_c1.CanaryConvertFinish):
         return root
 
     def test_finished_box_refresh_and_fold_consolidates(self):
-        root = self._monique_shape("c3rclean")
+        root = self._jane_shape("c3rclean")
         proc = self.run_conv(root)
         out = proc.stdout + proc.stderr
         self.assertIn(
@@ -100,7 +100,7 @@ class RoundCMemoryHash(_c1.CanaryConvertFinish):
     def test_finished_box_in_run_tamper_still_fails(self):
         # Fable F1: non-moved in-run tamper no longer fails; moved overwrite does
         # (covered in fable-f1 test). Here the fold still consolidates.
-        root = self._monique_shape("c3rtamper")
+        root = self._jane_shape("c3rtamper")
         victim = (root / "workspace" / "departments" / "creative-media"
                   / "graphics" / "MEMORY.md")
         proc = self.run_conv(root, {"STUB_MUTATE_MEMORY": str(victim)})

@@ -6,7 +6,7 @@ All notable changes to this skill are documented here.
 
 ## [1.0.6] - 2026-12-08 - the pointer audit works with mawk (Debian and Ubuntu containers)
 
-- `scripts/pointer-audit.sh` found headings with the awk pattern `/^#{1,6} /`. mawk, the default awk in the Debian-based client containers, does not support `{1,6}` and reads it as literal text, so no heading was ever found, the whole file became one block, and the pointer-audit fixture test ("bloat block is listed as a candidate") failed there. The QC (`qc-70-lean-core-file-system.sh`) therefore left skill 70 NOT verified on Donna Izzard's Contabo box. The pattern is now written without an interval expression. Output on awk that supports intervals is unchanged.
+- `scripts/pointer-audit.sh` found headings with the awk pattern `/^#{1,6} /`. mawk, the default awk in the Debian-based client containers, does not support `{1,6}` and reads it as literal text, so no heading was ever found, the whole file became one block, and the pointer-audit fixture test ("bloat block is listed as a candidate") failed there. The QC (`qc-70-lean-core-file-system.sh`) therefore left skill 70 NOT verified on a client's Contabo box. The pattern is now written without an interval expression. Output on awk that supports intervals is unchanged.
 
 ## [1.0.4] - 2026-10-13 - model doctrine cleanup
 

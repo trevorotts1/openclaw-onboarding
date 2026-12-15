@@ -52,7 +52,7 @@ echo "== open and decided seams =="
 # BoundToDispatchTests cases each run a real dispatch+assemble (~15-30s per
 # case on a loaded Mac), so the suite legitimately takes tens of minutes —
 # but one case wedged at 100% CPU for 17+ minutes straight on a fresh-Mac
-# install (Angela Tennison second run, 2026-12-13), stalling the installer
+# install (a client second run, 2026-12-13), stalling the installer
 # with no diagnosis. Diagnosis: no unbounded loop exists in launcher_core
 # (code-scanned); every case passes alone and in pairs; the wedge is
 # CPU-starvation/slowness compounding under Python 3.9 + shared dispatch,

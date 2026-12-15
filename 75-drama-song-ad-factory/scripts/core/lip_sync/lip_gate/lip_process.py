@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""lip_process.py: the approved lip-sync PROCESS (Trevor, 2026-10-08, Stephanie
-Brown ads). One place, six rules; every later run follows it.
+"""lip_process.py: the approved lip-sync PROCESS (Trevor, 2026-10-08, client
+ads). One place, six rules; every later run follows it.
 
   1. REUSE FIRST   re-measure every take on disk for the segment, keep the
                    best: SYNCED, then WEAK, then NOT_SYNCED, then corr; a take

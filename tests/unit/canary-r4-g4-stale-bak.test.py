@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """CANARY R4 G4 (rerun3 items 4+7): stale openclaw.json.bak resurrects retired agents.
 
-Fixture uses real box shape from 2026-12-11 roll-4 logs (Monique Tucker,
-openclaw-jdbv): converter folds dept-audio (pass 1) / dept-graphics (pass 2)
+Fixture uses real box shape from 2026-12-11 roll-4 logs (Jane Doe,
+openclaw-box1): converter folds dept-audio (pass 1) / dept-graphics (pass 2)
 in gateway state; OpenClaw size-drop recovery then restores the stale
 openclaw.json.bak (still listing the retired agent) over the converter's
 config; gateway refuses every start: "OpenClaw agent database is unavailable

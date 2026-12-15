@@ -1140,11 +1140,11 @@ Workflows scanned: 286 | Scan duration: 41.3s
 |----|----------|---------|------|-----|
 | ERR-001 | Medium | No error handling in workflow "lead magnet generator" | — | Review |
 
-### "leanne pine cone" (id: Ly9324XxbrkTwQ5D) — 1 finding
+### "client pine cone" (id: Ly9324XxbrkTwQ5D) — 1 finding
 
 | ID | Severity | Finding | Node | Fix |
 |----|----------|---------|------|-----|
-| ERR-001 | Medium | No error handling in workflow "leanne pine cone" | — | Review |
+| ERR-001 | Medium | No error handling in workflow "client pine cone" | — | Review |
 
 ### "main image workflow" (id: hMOLVmSnCperst59) — 2 findings
 

@@ -11,7 +11,7 @@ process.stdin.resume();
 JS
 echo 'process.exit(3)' > "$T/exit3.mjs"
 command -v node >/dev/null || { echo "SKIP: no node"; exit 0; }
-# Case 1: stdin-held-open hang (the Sheila bug). Parent feeds an open pipe; RB must close it.
+# Case 1: stdin-held-open hang (the kara bug). Parent feeds an open pipe; RB must close it.
 start=$SECONDS
 bash "$RB" 20 node "$T/hang.mjs" >"$T/out" 2>&1 < <(sleep 30)
 elapsed=$((SECONDS-start))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""H13 tests: cross-fades vs words (Part H, Kiesett Stop Stale ad).
+"""H13 tests: cross-fades vs words (Part H, Sample Stop Stale ad).
 
 stdlib only, zero paid calls, no ffmpeg binary required.
 

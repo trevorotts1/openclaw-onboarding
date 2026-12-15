@@ -57,7 +57,7 @@ ACCEPTED_MASTER_RATES = (24, 30)
 SEGMENT_DUP_CAP = 2.0
 TIMELINE_SEGMENT_DUP_FRAMES = "TIMELINE_SEGMENT_DUP_FRAMES"
 
-# Native output rate per generator (measured on Kiesett's ad: Kling 3/3 at
+# Native output rate per generator (measured on a client's ad: Kling 3/3 at
 # 30, MiniMax H3 13/13 at 24). A segment may carry "fps" itself (wins) or
 # a "model" name matched here by substring.
 # "agnes": measured, trial A (RESEARCH.md 10 / SPEC A8): agnes-video-2.5-flash

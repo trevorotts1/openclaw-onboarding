@@ -511,7 +511,7 @@ class Family(Base):
         return sorted({n[2] for i in scan.values() for n in i["numeric"]})
 
 
-class T1_LeAnneDolce(Family):
+class T1_ClientBox(Family):
     """t1: 2026.12.1 with 84 agents -- the box that crash-looped 639 times on the 64 cap."""
 
     VERSION = "2026.12.1"

@@ -197,7 +197,7 @@ echo "== 8. reconcile edge cases + GoHighLevel lookup (fake GHL API)"
 GTOK="pit-qc-GHL-TOKEN-0002"
 printf 'GOHIGHLEVEL_API_KEY=%s\n' "$GTOK" > "$WORK/ghl.env"
 jq -cn --arg t "$GTOK" '{token:$t, location:"LOC-qc-9", contacts:[
-  {id:"g1", firstName:"Eddie", lastName:"Otts", email:"eddie@example.test", phone:"5550200002", companyName:"Eddie Otts Trading LLC"},
+  {id:"g1", firstName:"Jane", lastName:"Doe", email:"jane@example.test", phone:"5550200002", companyName:"Jane Doe Trading LLC"},
   {id:"g2", firstName:"Tok", lastName:"Owner", email:"owner-tok@cx-test.example", phone:"5550400004", additionalEmails:["owner-tok2@example.test"]},
   {id:"g3", firstName:"Ann", lastName:"Lee", email:"ann@example.test", phone:"5550300003", companyName:"Twin Peaks"},
   {id:"g4", firstName:"Bob", lastName:"Lee", email:"bob@example.test", phone:"5550300004", companyName:"Twin Peaks Inc"}]}' > "$WORK/ghl.json"
@@ -210,7 +210,7 @@ JSON
 fixture8() {
   local out='{"token":"'"$TOKEN"'","account":"qc-acct","zone":{"id":"zone-real","name":"'"$Z"'"},"dns":[],"tunnels":{},"apps":[],"policies":{},"idps":[{"id":"idp-otp","type":"onetimepin","name":"otp"}],"fail":{}}'
   local s i=40 tid
-  for s in tokbox reusebox nonidbox eddie-otts-trading twin-peaks; do
+  for s in tokbox reusebox nonidbox jane-doe-trading twin-peaks; do
     i=$((i + 1)); tid="$(printf '%032x' "$((0x0123456789abcdef + i))")"
     out="$(jq -c --arg s "$s" --arg t "$tid" --arg z "$Z" '
       .dns += [{id:("d-"+$s),type:"CNAME",name:($s+"."+$z),content:($t+".cfargotunnel.com"),proxied:true}]
@@ -239,7 +239,7 @@ fixture8 > "$WORK/f8r.json"; start_fake "$WORK/f8r.json"
 run8
 check "dry-run: exit 0, GET only on Cloudflare and on GoHighLevel" bash -c "test '$RC' = 0 && ! grep -Ev '^GET ' '$LOG' && ! grep -Ev '^GET ' '$GLOG'"
 check "dry-run: tokbox would add 3 (operator ops2, file owner, GoHighLevel duplicate email), counts only" line_has tokbox "PLANNED dry-run: would add 3 email(s) (1 operator, 2 client; client source: file+ghl)"
-check "dry-run: business-named host matched by company name in GoHighLevel" line_has eddie-otts-trading "PLANNED .*client source: ghl"
+check "dry-run: business-named host matched by company name in GoHighLevel" line_has jane-doe-trading "PLANNED .*client source: ghl"
 check "reusable allow policy: DRIFT" line_has reusebox "DRIFT .*reusable"
 check "only a non_identity policy: DRIFT (no allow policy)" line_has nonidbox "DRIFT .*no allow policy"
 check "two people under one company: NEEDS_EMAIL, nothing added" line_has twin-peaks NEEDS_EMAIL
@@ -252,9 +252,9 @@ check "tokbox RECONCILED" line_has tokbox RECONCILED
 check "tokbox: email (original case), service token and domain rules kept in order; 3 emails appended" test "$(state '.policies["app-tok"][0].include')" = '[{"email":{"email":"OPS@cx-test.example"}},{"service_token":{"token_id":"st-1"}},{"email_domain":{"domain":"partner.example"}},{"email":{"email":"ops2@cx-test.example"}},{"email":{"email":"owner-tok2@example.test"}},{"email":{"email":"owner-tok@cx-test.example"}}]'
 check "tokbox: name, decision, precedence, exclude, require, session untouched; non_identity policy untouched" test "$(state '[.policies["app-tok"][0] | .name, .decision, .precedence, .exclude, .require, .session_duration, .reusable, .created_at] + [.policies["app-tok"][1]]')" = '["Allowed users","allow",1,[{"email":{"email":"banned@cx-test.example"}}],[],"24h",false,"2026-01-01T00:00:00Z",{"id":"pt2","name":"Machines","decision":"non_identity","precedence":2,"reusable":false,"include":[{"service_token":{"token_id":"st-2"}}]}]'
 check "PUT body carries no read-only field" test "$(state '[.put_bodies[] | keys[] | select(IN("id","created_at","updated_at","reusable","app_count","uid"))] | length')" = 0
-check "writes: one PUT (tokbox) + one POST (eddie-otts-trading); reusable, non_identity, ambiguous hosts untouched" bash -c "test \"\$(grep -Ev '^GET ' '$LOG' | sort | tr '\n' '|')\" = 'POST /client/v4/accounts/qc-acct/access/apps|PUT /client/v4/accounts/qc-acct/access/apps/app-tok/policies/pt1|'"
+check "writes: one PUT (tokbox) + one POST (jane-doe-trading); reusable, non_identity, ambiguous hosts untouched" bash -c "test \"\$(grep -Ev '^GET ' '$LOG' | sort | tr '\n' '|')\" = 'POST /client/v4/accounts/qc-acct/access/apps|PUT /client/v4/accounts/qc-acct/access/apps/app-tok/policies/pt1|'"
 check "reusable policy untouched" test "$(state '.policies["app-reuse"][0].include | length')" = 1
-check "eddie-otts-trading app lets in the operators and the GoHighLevel client email" test "$(state '.policies[.apps[] | select(.domain=="eddie-otts-trading.'$Z'") | .id][0].include | map(.email.email) | sort')" = '["eddie@example.test","ops2@cx-test.example","ops@cx-test.example"]'
+check "jane-doe-trading app lets in the operators and the GoHighLevel client email" test "$(state '.policies[.apps[] | select(.domain=="jane-doe-trading.'$Z'") | .id][0].include | map(.email.email) | sort')" = '["jane@example.test","ops2@cx-test.example","ops@cx-test.example"]'
 check "no app for the ambiguous host" test "$(app_count twin-peaks)" = 0
 cp "$STATE" "$WORK/after8.json"; start_fake "$WORK/after8.json"
 run8 --apply

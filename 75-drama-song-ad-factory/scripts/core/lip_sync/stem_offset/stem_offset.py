@@ -2,7 +2,7 @@
 """Part H H1: stem-vs-mix offset, measured per track and compensated.
 
 The separated vocal stem ran 0.066 s LATE against the full mix in the
-Kiesett ad: a clip cut from the stem at time T and placed at T on the mix
+client ad: a clip cut from the stem at time T and placed at T on the mix
 timeline showed every word 0.066 s late. Sign convention used everywhere:
 offset > 0 means the STEM is LATE (a sound at mix time t is at stem time
 t + offset).

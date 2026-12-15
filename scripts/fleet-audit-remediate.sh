@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/fleet-audit-remediate.sh — Fleet audit remediation (U126)
-# 30-box fleet audit (Maria + 29) — one-shot remediation script.
+# 30-box fleet audit (all boxes) — one-shot remediation script.
 # Addresses 7 finding categories. Dry-run by default; --apply enables mutations.
 set -euo pipefail
 

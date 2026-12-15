@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as td:
     ws = root / "workspace"; cc = root / "command-center"
     ws.mkdir(parents=True); (cc / "config").mkdir(parents=True); (cc / "public").mkdir(parents=True)
     (ws / ".workforce-build-state.json").write_text(json.dumps(
-        {"companyName": "Angela Tennison", "companySlug": "angela-tennison", "clientSlug": "angela-tennison"}))
+        {"companyName": "Ellen Sample", "companySlug": "ellen-sample", "clientSlug": "ellen-sample"}))
     (cc / "config/company-config.json").write_text(json.dumps({"companyName": "Your Company", "industry": ""}))
     (cc / "config/departments.json").write_text("[]\n")
     (cc / "public/logo-config.json").write_text("{}\n")
@@ -40,8 +40,8 @@ with tempfile.TemporaryDirectory() as td:
                        capture_output=True, text=True)
     company = json.loads((cc / "config/company-config.json").read_text())
     print("reconciler rc=", r.returncode, (r.stdout + r.stderr).strip()[:300])
-    if company.get("companyName") != "Angela Tennison":
-        fails.append(f"companyName={company.get('companyName')!r} expected 'Angela Tennison' (B19 reproduced)")
+    if company.get("companyName") != "Ellen Sample":
+        fails.append(f"companyName={company.get('companyName')!r} expected 'Ellen Sample' (B19 reproduced)")
 
 # --- 2. reachability: BLOCK A call before interview-gate exit ---
 src = (repo / "32-command-center-setup/scripts/run-full-install.sh").read_text()
@@ -93,7 +93,7 @@ else:
         ws = root / "workspace"; cc = root / "command-center"
         ws.mkdir(parents=True); (cc / "config").mkdir(parents=True); (cc / "public").mkdir(parents=True)
         (ws / ".workforce-build-state.json").write_text(json.dumps(
-            {"companyName": "Angela Tennison", "companySlug": "angela-tennison", "clientSlug": "angela-tennison"}))
+            {"companyName": "Ellen Sample", "companySlug": "ellen-sample", "clientSlug": "ellen-sample"}))
         (cc / "config/company-config.json").write_text(json.dumps({"companyName": "Your Company", "industry": ""}))
         (cc / "config/departments.json").write_text("[]\n")
         (cc / "public/logo-config.json").write_text("{}\n")
@@ -125,10 +125,10 @@ else:
         if hr.returncode != 0:
             fails.append(f"BLOCK A harness function exited {hr.returncode}")
         company = json.loads((cc / "config/company-config.json").read_text())
-        if company.get("companyName") != "Angela Tennison":
+        if company.get("companyName") != "Ellen Sample":
             fails.append(
                 f"BLOCK A harness: companyName={company.get('companyName')!r} expected "
-                f"'Angela Tennison' (shipped function did not apply identity)"
+                f"'Ellen Sample' (shipped function did not apply identity)"
             )
 
 for f in fails:

@@ -4324,7 +4324,7 @@
    "reason": "Byte-identical on both sides; no action for the box roll."
   },
   {
-   "path": "scripts/core/lyric_writer/fixtures/leanne-soft-life-sheet.txt",
+   "path": "scripts/core/lyric_writer/fixtures/soft-life-sheet.txt",
    "disposition": "identical",
    "canonical_sha256": "270b9e97db6a7a1c80adb89423da216c94de4b635e7dd73a100454fffdec1dee",
    "packaged_sha256": "270b9e97db6a7a1c80adb89423da216c94de4b635e7dd73a100454fffdec1dee",

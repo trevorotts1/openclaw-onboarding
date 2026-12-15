@@ -2,7 +2,7 @@
 
 ## v15.2.14 - 2026-12-11 - M5: Docker apt-offline is a skip-with-warning, not a failure
 
-- `skill47_render_libs_not_installable_here`: after the existing retries, a container-proven box (`/.dockerenv`, `/run/.containerenv`, or `/data/.openclaw`) whose `apt-get update` still fails is classified a platform limitation (render step skipped with a warning, Steps 4-8 still run, exit 78). Off-container, the identical apt failure stays an honest failure. Monique rerun4 item 3: `apt-get update offline in container` previously withheld `.wired` and failed the roll every pass.
+- `skill47_render_libs_not_installable_here`: after the existing retries, a container-proven box (`/.dockerenv`, `/run/.containerenv`, or `/data/.openclaw`) whose `apt-get update` still fails is classified a platform limitation (render step skipped with a warning, Steps 4-8 still run, exit 78). Off-container, the identical apt failure stays an honest failure. A client rerun4 item 3: `apt-get update offline in container` previously withheld `.wired` and failed the roll every pass.
 
 ## v15.2.6 - 2026-11-14 - PD-027 repair lane superseded PR #3420 (rebase onto main be80ff86d; no content change)
 

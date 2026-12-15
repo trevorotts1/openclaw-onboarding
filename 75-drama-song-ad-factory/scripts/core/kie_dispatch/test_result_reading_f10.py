@@ -4,7 +4,7 @@
 Unit W-F-U10 (manual 02 Part F F10, High). Proves:
   1. a request whose JSON still carries an unfilled placeholder refuses at
      submission with reason REQUEST_PLACEHOLDER - before the ledger is
-     touched and before any Skill 74 call (Kiesett's 9 x 422 loop must die);
+     touched and before any Skill 74 call (Sample's 9 x 422 loop must die);
   2. a task failing at poll 1 is reported at poll 1 - not later - with its
      task id, the outcome and a receipt row (dispatch evidence + ledger row).
 
@@ -207,11 +207,11 @@ def test_placeholder_tokens_matrix():
         ("angle-placeholder", "/input/lyrics",
          "Verse: <placeholder>"),
         ("bare-todo", "/input/prompt",
-         "Shot of TODO at the shop door."),        # Kiesett incident token
+         "Shot of TODO at the shop door."),        # Sample incident token
         ("bare-placeholder", "/input/style",
          "PLACEHOLDER until the card is answered."),
         ("bare-keyframe", "/input/prompt",
-         "KEYFRAME: name the subject here."),      # Kiesett incident token
+         "KEYFRAME: name the subject here."),      # Sample incident token
     ]
     for name, path, frag in bad:
         req = {"model": "m",

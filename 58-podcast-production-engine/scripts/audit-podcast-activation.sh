@@ -3,7 +3,7 @@
 # audit-podcast-activation.sh  (fleet-wide podcast activation health audit)
 # =============================================================================
 # WHAT
-#   Answers "who else has Leanne's problem". Leanne's ticket proved a client
+#   Answers "who else has a client's problem". A client's ticket proved a client
 #   box can be provisioned (edge live, dashboard up) and STILL never get the
 #   podcast processor activated on the box. That failure is invisible per box
 #   until an episode is submitted, so this audit sweeps EVERY box in the fleet
@@ -106,7 +106,7 @@
 #
 # USAGE
 #   bash 58-podcast-production-engine/scripts/audit-podcast-activation.sh
-#   bash 58-podcast-production-engine/scripts/audit-podcast-activation.sh --box openclaw-hy5t
+#   bash 58-podcast-production-engine/scripts/audit-podcast-activation.sh --box openclaw-<box-id>
 #   bash 58-podcast-production-engine/scripts/audit-podcast-activation.sh --registry FILE
 #   bash 58-podcast-production-engine/scripts/audit-podcast-activation.sh --boxes FILE
 #

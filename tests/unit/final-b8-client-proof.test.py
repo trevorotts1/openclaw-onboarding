@@ -1,5 +1,5 @@
 #!/usr/bin/env python3 -I
-"""B8 Monique proof reasons: fixture + Monique snapshot proof (structural only).
+"""B8 Jane proof reasons: fixture + Jane snapshot proof (structural only).
 
 Proves repo causes fixed:
  D1-D4  updater passes --merge-differing (H9 flag existed, never wired)
@@ -7,7 +7,7 @@ Proves repo causes fixed:
  E4     converter refresh unions tree/<dept> folder (proof mirror)
  F1     core_files refreshes stale CORE-05 spans (IDENTITY + head SOUL)
  F2     second oc_core_files pass after link_shared_core_files
-Before counts from FINAL-PROOF-PROBLEMS-20261212.md Monique line; after = same
+Before counts from FINAL-PROOF-PROBLEMS-20261212.md Jane line; after = same
 fixtures through patched code; rerun = zero changes.
 """
 import importlib.util, json, sys, tempfile, unittest
@@ -71,8 +71,8 @@ class TestB8(unittest.TestCase):
         self.assertIn("KEEPME", s2); self.assertLess(len(s2), len(soul_stale))
         print(f"F1: stale IDENTITY {len(stale)}->{len(swapped)}, SOUL {len(soul_stale)}->{len(s2)}, tails kept")
 
-    def test_monique_snapshot_sizes(self):
-        # Monique snapshot proof (structural, from H11 lane real-folder listing):
+    def test_jane_snapshot_sizes(self):
+        # Jane snapshot proof (structural, from H11 lane real-folder listing):
         # patched generator stacked <=1200 for marketing/ops; general soul fresh <=1800.
         caf = load("b8caf2", ROOT/"23-ai-workforce-blueprint/scripts/core_agent_files.py")
         cf = load("b8cf", ROOT/"23-ai-workforce-blueprint/scripts/core_files.py")
@@ -81,11 +81,11 @@ class TestB8(unittest.TestCase):
             dept = groups[did]; dn = caf.head_display_name(dept["label"])
             ident = caf.render_identity(dn, dept)
             stacked = cf.put_section(ident, cf.role_card("head", dept, dn))
-            print(f"Monique {did} IDENTITY stacked generic {before} -> {len(stacked)} (limit 1200)")
+            print(f"Jane {did} IDENTITY stacked generic {before} -> {len(stacked)} (limit 1200)")
             self.assertLessEqual(len(stacked), 1200)
         dept = groups["general"]; dn = caf.head_display_name(dept["label"])
         soul = caf.render_head_soul(dn, dept)
-        print(f"Monique general SOUL fresh {len(soul)} (limit 1800; box 3193 = stale span, healed by swap)")
+        print(f"Jane general SOUL fresh {len(soul)} (limit 1800; box 3193 = stale span, healed by swap)")
         self.assertLessEqual(len(soul), 1800)
 
 if __name__ == "__main__":

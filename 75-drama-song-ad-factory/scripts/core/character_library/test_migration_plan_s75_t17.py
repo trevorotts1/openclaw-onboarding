@@ -308,7 +308,7 @@ class MigrationPlan(unittest.TestCase):
         extra = os.path.join(self.tmp, "extra.png")
         with open(extra, "wb") as handle:
             handle.write(b"\x89PNG-extra")
-        CL.save_character(self.client, "Kofi", "New arrival.", [extra])
+        CL.save_character(self.client, "Kwame", "New arrival.", [extra])
         before = tree_snapshot(self.client)
         with self.assertRaises(MIG.StalePlan):
             MIG.apply(plan, confirm=True)

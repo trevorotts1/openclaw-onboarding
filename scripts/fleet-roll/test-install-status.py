@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """test-install-status.py -- what a test install on a named box actually proved, from the roll's own receipts.
 
-P11's order ("test installs on Monique Tucker's, Donna Izzard's and Nicole Hill's boxes") was closed
+P11's order ("test installs on a client's, a client's and a client's boxes") was closed
 as UNVERIFIED because no receipt was read and no client box may be read. Every fact needed is already
 in the operator's roll folders: each roll writes `<roll>/receipts/<slug>.json` and appends `verify`
 and `end` lines to `<roll>/LEDGER.md`. This script reads those files, read-only, and states one

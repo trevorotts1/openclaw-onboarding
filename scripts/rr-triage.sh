@@ -1423,11 +1423,11 @@ JSON
 #!/bin/bash
 if [ "${1:-}" = "list" ]; then
   printf '%s\n' \
-    $'-\t0\tai.openclaw.donna-gw-tunnel' \
-    $'-\t0\tai.openclaw.janet-gw-tunnel' \
+    $'-\t0\tai.openclaw.alpha-gw-tunnel' \
+    $'-\t0\tai.openclaw.beta-gw-tunnel' \
     $'-\t0\tai.openclaw.gateway-watchdog' \
     $'1232\t0\tai.openclaw.gateway' \
-    $'-\t0\tai.openclaw.janet-watchdog'
+    $'-\t0\tai.openclaw.beta-watchdog'
   exit 0
 fi
 if [ "${1:-}" = "print" ]; then
@@ -1477,7 +1477,7 @@ STUB_CURL
     JSON_MODE=1; PROBLEM_BITS=0; UNDETERMINED_COUNT=0; RESULTS=""
     PATH="$sbx/bin:$PATH" OC_FIXTURE_SVC=crash OC_FIXTURE_HEALTHY=1 step1; crash=$?
     v4="$(printf '%s\n' "$RESULTS" | awk -F'|' 'NR==1{print $3}')"
-    case "$d1" in *donna-gw-tunnel*|*janet*) printf 'selected-a-neighbour-label'; return 1 ;; esac
+    case "$d1" in *alpha-gw-tunnel*|*beta*) printf 'selected-a-neighbour-label'; return 1 ;; esac
     if [ "$v1" = "CLEAN" ] && [ "$alive" -eq 0 ] \
        && [ "$v2" = "PROBLEM" ] && [ "$notre" -ne 0 ] \
        && [ "$v3" = "PROBLEM" ] && [ "$stale" -ne 0 ] \

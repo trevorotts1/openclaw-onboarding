@@ -6,7 +6,7 @@
 # WHY THIS EXISTS (see ZHC-EXPERIENCE-DIAGNOSIS Part 3 Fix 4):
 #   "files on disk = installed" was a lie. A box could have every Skill 37 file
 #   and still NEVER deliver a closeout because no trigger cron was registered
-#   (the Jennifer ENOENT class + the hot-patch-no-cron class). This gate fails
+#   (the client ENOENT class + the hot-patch-no-cron class). This gate fails
 #   LOUD (non-zero) with a precise reason whenever the closeout would silently
 #   never fire, so the fleet sweep / installer can detect + repair it.
 #
@@ -69,7 +69,7 @@ STATE_FILE="${ZHC_STATE_FILE:-$OC_ROOT/workspace/.workforce-build-state.json}"
 FAILURES=()
 fail() { FAILURES+=("$1"); }
 
-# --- C1: SKILL.md present (prevents the Jennifer ENOENT silently) ---
+# --- C1: SKILL.md present (prevents the client ENOENT silently) ---
 if [[ ! -f "$SKILL37/SKILL.md" ]]; then
   fail "C1 SKILL.md MISSING at $SKILL37/SKILL.md — Skill 37 was never copied to this box (stale/never-run install)."
 fi

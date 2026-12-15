@@ -12,10 +12,10 @@
     {"location_id": "XCgFTEA1oDvsPnTqqgoB", "source": "~/.openclaw/secrets/.env:GOHIGHLEVEL_LOCATION_ID", "alias_also": "GOHIGHLEVEL_ALLOWED_LOCATION_IDS, CAF_ALLOWED_LOCATION_IDS, ~/.openclaw/secrets/secrets.env", "owner_hint": "operator default pair"},
     {"location_id": "CjxATjhv9Gt21qSqURIt", "source": "~/.openclaw/secrets/.env:PODCAST_ENGINE_GHL_LOCATION_ID", "owner_hint": "podcast engine"},
     {"location_id": "w4A5LiurmAjBbvJOXmyz", "source": "~/.openclaw/secrets/.env:OLD_PODCAST_GHL_LOCATION_ID", "owner_hint": "retired podcast"},
-    {"location_id": "mQeLerCLRJzGKzAQoY2Y", "source": "~/.openclaw/secrets/.env:STAR_BOBATOON_GHL_LOCATION_ID", "owner_hint": "Star Bobatoon"},
-    {"location_id": "rvAsxGJTII3XpEKIFQ5T", "source": "~/.openclaw/secrets/.env:DRTOLA_GHL_LOCATION_ID", "owner_hint": "Dr. Tola"},
-    {"location_id": "B47go0z6UyNoPESI9G4L", "source": "~/.openclaw/secrets/donna-izzard.env:GOHIGHLEVEL_LOCATION_ID", "owner_hint": "Donna Izzard"},
-    {"location_id": "tWMezdePuWYFZrrUMw16", "source": "~/.openclaw/secrets/janet-pinkney.env:GOHIGHLEVEL_LOCATION_ID", "owner_hint": "Janet Pinkney"}
+    {"location_id": "mQeLerCLRJzGKzAQoY2Y", "source": "~/.openclaw/secrets/.env:CLIENT_A_GHL_LOCATION_ID", "owner_hint": "a client"},
+    {"location_id": "rvAsxGJTII3XpEKIFQ5T", "source": "~/.openclaw/secrets/.env:CLIENT_B_GHL_LOCATION_ID", "owner_hint": "a client"},
+    {"location_id": "B47go0z6UyNoPESI9G4L", "source": "~/.openclaw/secrets/john-roe.env:GOHIGHLEVEL_LOCATION_ID", "owner_hint": "a client"},
+    {"location_id": "tWMezdePuWYFZrrUMw16", "source": "~/.openclaw/secrets/mary-major.env:GOHIGHLEVEL_LOCATION_ID", "owner_hint": "a client"}
   ],
   "company_id": {"value": "DAD7unnJpNUFc36952Xp", "source": "~/.openclaw/secrets/.env:GHL_COMPANY_ID"},
   "documented_scope": {

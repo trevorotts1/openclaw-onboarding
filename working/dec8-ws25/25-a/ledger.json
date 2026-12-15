@@ -830,7 +830,7 @@
    "join": null,
    "merge_commit": "35702951f99588099b9276857c285c6e81cd9fb6",
    "merged_at": "2026-12-07T19:21:57Z",
-   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: Eddie Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
+   "note": "7D; departments route, sidebar, overview card | BUILT 2923a5b83ecc PR 931 | 1:14 PM handed r1 <drive>/the-boss/batch-merge-room/inbox/dec6-ai-workforce-CORE-20-1796648567.json | 9:31 AM: the client Docker POOL check ejected its build steps (TS2344 on non-route exports departmentHeadRuntimeId/latestMorningReport) -> fixer+QC launched wf_038eb2ff; hand-in follows the next cc batch | 9:37 AM: eject fixer PASS 454fcc24afa3 (13 turns: non-route exports moved to src/lib, tests updated); handed with ABS ticket path -> rides next cc batch",
    "owner": "7e3d1122-cac9-4a6e-8f5d-ec8e4ebb3c04:wf_038eb2ff (eject fixer: non-route exports out of route.ts/page.tsx)",
    "parents": [
     "CORE-01",
@@ -2067,7 +2067,7 @@
    "join": null,
    "merge_commit": "92378f07093232ee9b287d6dfc92afa0aee1f703",
    "merged_at": "2026-12-07T21:55:08Z",
-   "note": "paired-red blocked; Eddie owner re-hands",
+   "note": "paired-red blocked; the client owner re-hands",
    "owner": null,
    "parents": [],
    "pr": 898,

@@ -3,7 +3,7 @@
 # G3 (round 4, CANARY-RERUN3 item 3): registry-parity gate on a Docker box
 # refused rc=78 counting converter folds as identity loss, while the same
 # retirements pass on Mac. Roll-4 evidence (fleet-roll-20261211T174724Z-
-# bfr-canary4, Monique openclaw-jdbv): receipt at
+# bfr-canary4, Jane openclaw-box1): receipt at
 # /data/.openclaw/workspace/.core-company-convert.receipt.json with
 # phase=convert, completed=false; pre=65 post=55, the 10 missing ids are the
 # fold list the converter recorded before removing each one.
@@ -16,7 +16,7 @@
 #
 # This suite extracts the REAL gate functions verbatim from update-skills.sh
 # (brace-matched, same technique as registry-parity-gate.test.sh) and drives
-# pre/post pairs with the Monique input shape: entries registry, folders for
+# pre/post pairs with the Jane input shape: entries registry, folders for
 # every pre id, a convert-phase receipt whose fold rows carry entry+head
 # with done=false (killed mid-fold), plus the journal fallback.
 # Acceptance rule under test: a missing id is an expected absence only when
@@ -55,7 +55,7 @@ for fn in $FUNCS; do
 done
 bash -n "$WORK/gate.inc" || { echo "FATAL: extracted gate syntax"; exit 2; }
 
-# The 10 fold ids from rerun3 item 3 (Monique pass 1: 65 -> 55).
+# The 10 fold ids from rerun3 item 3 (Jane pass 1: 65 -> 55).
 FOLDS="dept-audio,dept-customer-success,dept-finance-legal,dept-leadership-planning,dept-marketing-growth,dept-operations-delivery,dept-personal-assistance,dept-quality-reliability,dept-sales-partnerships,dept-technology-automation"
 KEPT="main,dept-ceo,dept-general-task,dept-creative-media,dept-hr"
 

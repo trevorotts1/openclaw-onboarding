@@ -5,7 +5,7 @@ PROBLEM
     OpenClaw admits at most 64 open SQLite stores through its worker broker
     (SqliteWorkerBroker) on every version this fleet runs (2026.11.3 through 2026.12.8). Every
     agent has its own agents/<id>/agent/openclaw-agent.sqlite, and this fleet gives every box
-    ~54 department agents plus main and others (the operator Mac has 70; LeAnne Dolce's box has
+    ~54 department agents plus main and others (the operator Mac has 70; a client's box has
     84). A model-runtime reload for all agents re-opens every agent database while the
     old runtime generation still holds its handles, so the cap is crossed and every open fails
     with  "SqliteWorkerError: SQLite worker store capacity reached: code=overloaded"
