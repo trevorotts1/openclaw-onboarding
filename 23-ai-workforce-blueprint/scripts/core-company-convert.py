@@ -4606,6 +4606,13 @@ def _cron_repoint(job_id, head_id, box=None):
             code, out = _run([exe, "cron", "edit", str(job_id), flag, str(head_id)],
                              timeout=30, env_extra=env)
             if code == 0:
+                # The CLI edit can leave the store's own row (job_json + agent_id)
+                # on the old owner; the post-move proof reads that row, so write it too.
+                root = Path(box.root) if box is not None else resolve_root(None)
+                stored, sok = _cron_jobs_from_db(root)
+                row = next((j for j in stored if _job_key(j) == str(job_id)), None)
+                if sok and row is not None and _job_agent(row) != str(head_id):
+                    _cron_repoint_db(root, job_id, head_id)
                 return True, (out or "cron edit")[-200:]
         else:
             # No agent flag on this build: not movable by the CLI. Fall
@@ -6220,6 +6227,9 @@ def _fix_board_link(box, receipt, slug):
             if has_group else None
     finally:
         con.close()
+    if not has_group:  # the department the specialty belongs to, as migration 182 fills it
+        spec = roster.department_for_specialty(slug, repair.table())
+        found = [spec[0]] if spec else None
     group = str((found or [None])[0] or slug)
     head = "dept-general-task" if group == "general" else "dept-%s" % group
     changed = False

@@ -97,6 +97,41 @@ class LegacyBoard(unittest.TestCase):
             conv.repair.find_cc_db = real
 
 
+    def test_d2_legacy_specialty_row_reaches_its_folded_head(self):
+        con = sqlite3.connect(str(self.db))
+        con.execute("INSERT INTO workspaces VALUES ('ws-eng','Engineering','engineering')")
+        con.commit(); con.close()
+        cfg = {"agents": {"entries": {"main": {}, "dept-technology-automation": {}}}}
+        self.assertEqual(repair.board_unresolved(self.db, cfg), [])
+        cfg["agents"]["entries"].pop("dept-technology-automation")
+        self.assertEqual(repair.board_unresolved(self.db, cfg), ["engineering"])
+
+
+class MovedJobStore(unittest.TestCase):
+    def test_d1_cli_edit_that_leaves_the_store_row_is_still_proven(self):
+        tmp = Path(tempfile.mkdtemp(prefix="d1m-"))
+        root = tmp / ".openclaw"
+        (root / "state").mkdir(parents=True)
+        j = dict(job(1), agentId="dept-funnels")
+        con = sqlite3.connect(str(root / "state" / "openclaw.sqlite"))
+        con.execute("create table cron_jobs (job_id text, sort_order int, agent_id text, job_json text)")
+        con.execute("insert into cron_jobs values (?,?,?,?)", (j["id"], 0, "dept-funnels", json.dumps(j)))
+        con.commit(); con.close()
+        exe = tmp / "bin" / "openclaw"  # the edit succeeds but never touches the store row
+        exe.parent.mkdir()
+        exe.write_text("#!%s\nimport sys\nif '--help' in sys.argv: print('--agent')\n"
+                       "else: print('{\"jobs\": [], \"hasMore\": false}')\n" % sys.executable)
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        saved = os.environ.get("PATH", "")
+        os.environ["PATH"] = str(exe.parent) + os.pathsep + saved
+        try:
+            ok, why, moved = conv._move_jobs(conv.Box(root), "dept-funnels", "dept-web")
+        finally:
+            os.environ["PATH"] = saved
+        self.assertTrue(ok, why)
+        self.assertEqual(len(moved), 1)
+
+
 class ModelsProof(unittest.TestCase):
     BEFORE = {"models": {"providers": {"p": {"x": 1}}},
               "agents": {"entries": {"main": {"model": "m1"}, "dept-a": {"model": "m2"}}}}

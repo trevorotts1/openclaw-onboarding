@@ -791,6 +791,11 @@ def board_unresolved(db_path, cfg, tbl=None):
                 continue
             if slug.lower() == "ceo" and roster.resolve_ceo_id(cfg) in live:
                 continue  # the CEO card answers from the live CEO (no department group on older boards)
+            if "department_group" not in cols:
+                # Older board: the group is the department the slug's specialty belongs to
+                # (what migration 182 fills), not the slug itself.
+                found = roster.department_for_specialty(slug, tbl)
+                group = found[0] if found else None
             own = [x for x in ("dept-%s" % slug, slug) if x in live]
             if own and (bound is None or {x.lower() for x in own} & bound):
                 continue
