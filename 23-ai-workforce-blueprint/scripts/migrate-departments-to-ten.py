@@ -661,50 +661,6 @@ def old_path_for(departments_root, specialty):
     return root / specialty
 
 
-def channel_bound_workspaces(departments_root):
-    """Real paths of every workspace a channel binding (or the CEO) points at.
-
-    A box can bind Telegram to dept-master-orchestrator; moving its
-    folder into leadership-planning left a link and re-pointed the workspace
-    (WORKSPACE_ALIAS_REPOINTED). A bound agent's folder is never moved or
-    linked: plan_moves skips any entry that is, or holds, such a workspace.
-    """
-    cfg_path = None
-    for parent in Path(os.path.abspath(str(departments_root))).parents:
-        if (parent / "openclaw.json").is_file():
-            cfg_path = parent / "openclaw.json"
-            break
-    if cfg_path is None:
-        given = _given_oc_root()
-        if given and (Path(given) / "openclaw.json").is_file():
-            cfg_path = Path(given) / "openclaw.json"
-    if cfg_path is None:
-        return set()
-    try:
-        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-        import importlib.util as _ilu
-        spec = _ilu.spec_from_file_location("mig_core_roster", str(Path(__file__).resolve().parent / "core_roster.py"))
-        roster = _ilu.module_from_spec(spec)
-        spec.loader.exec_module(roster)
-        rows = dict(roster.read_live_roster(cfg))
-        ids = {str(b.get("agentId")) for b in (cfg.get("bindings") or ()) if isinstance(b, dict) and b.get("agentId")}
-        ids.add(roster.resolve_ceo_id(cfg, list(rows.items())))
-    except Exception:  # noqa: BLE001 - unreadable settings: nothing proven bound
-        return set()
-    out = set()
-    for agent_id in ids:
-        entry = rows.get(agent_id)
-        ws = entry.get("workspace") if isinstance(entry, dict) else None
-        if ws:
-            out.add(os.path.realpath(os.path.expanduser(str(ws))))
-    return out
-
-
-def _holds_bound_workspace(entry, bound):
-    real = os.path.realpath(str(entry))
-    return any(b == real or b.startswith(real + os.sep) for b in bound)
-
-
 def is_preserved_name(name):
     """F-01: a top-level entry that must stay exactly where it is.
 
@@ -745,14 +701,8 @@ def plan_moves(departments_root, preserved=None, refused=None):
     moves = []
     if not root.is_dir():
         return moves
-    bound = channel_bound_workspaces(root)
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
         if entry.is_symlink() or not entry.is_dir():
-            continue
-        if entry.name not in ids and bound and _holds_bound_workspace(entry, bound):
-            if preserved is not None:
-                preserved.append({"name": entry.name, "path": str(entry),
-                                  "reason": "channel-bound agent workspace"})
             continue
         if entry.name in ids:
             if not department_layout.is_department_container(entry):

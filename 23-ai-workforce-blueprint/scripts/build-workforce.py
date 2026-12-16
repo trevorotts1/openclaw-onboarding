@@ -9176,13 +9176,11 @@ def core_roster_entries(build_state=None):
             # The three kept agents read their department's folder; the operator
             # rescue desk keeps its own (D15: never moved, renamed or rebound).
             dept = str(row["id"]).replace("dept-", "", 1)
-            _kept_name = row.get("label") or (
-                _core_roster_module.kept_display_name(row["id"])
-                if _core_roster_module is not None else None) or None
+            _kept_name = ("CEO / Master Orchestrator"
+                          if row["id"] == "dept-master-orchestrator" else None)
             rows.append({"id": row["id"], "name": _kept_name, "department": dept,
                          "workspace": dept, "origin": "kept", "kind": "kept"})
-    rows.append({"id": (result.get("ceo") or {}).get("id") or "main",
-                 "name": (result.get("ceo") or {}).get("name"),
+    rows.append({"id": "main", "name": (result.get("ceo") or {}).get("name"),
                  "department": None, "workspace": None, "origin": "ceo", "kind": "ceo"})
     return rows
 
