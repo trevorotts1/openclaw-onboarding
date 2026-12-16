@@ -26,8 +26,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FRAGMENTS_DIR = ROOT / "department-groups.d"
 OUTPUT = ROOT / "department-groups.json"
-# The CEO is a top-level role ABOVE the eleven departments, never one of them.
-CEO_FRAGMENT = FRAGMENTS_DIR / "top-level" / "ceo.json"
 
 # The two verified aliases resolve before lookup (master document section 2).
 ALIASES = {
@@ -55,10 +53,6 @@ def _build():
     for path in sorted(FRAGMENTS_DIR.glob("*.json")):
         frag = json.loads(path.read_text(encoding="utf-8"))
         data["departments"][frag["id"]] = frag
-    # The CEO routes to every head: derived, so it cannot drift from the table.
-    ceo = json.loads(CEO_FRAGMENT.read_text(encoding="utf-8"))
-    ceo["routes_to"] = sorted(d["agent"] for d in data["departments"].values())
-    data["ceo"] = ceo
     return (json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
 
