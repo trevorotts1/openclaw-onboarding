@@ -238,15 +238,16 @@ class OperatorBox(unittest.TestCase):
     # (6) a client's own team head is counted apart from the eleven
     def test_6_custom_team_head_is_not_a_twelfth_head(self):
         table = roster.department_table()
-        entries = {"main": {}, "dept-black-woman-ink": {"workspace": "/x/black-woman-ink", "createdBy": "client"}}
+        entries = {"main": {}, "dept-custom-team": {"workspace": "/x/custom-team", "createdBy": "client"},
+                   "dept-custom-two": {"workspace": "/x/custom-two", "createdBy": "client"}}
         for d in table["departments"].values():
             entries[d["agent"]] = {"workspace": "/x/" + d["agent"]}
         state = {"company": {"agentNames": {}}, "departments": [],
-                 "canonicalReconciliation": {"decisions": {}, "customDepartments": [{"name": "Black Woman Ink"}]}}
+                 "canonicalReconciliation": {"decisions": {}, "customDepartments": [{"name": "Custom Team"}, {"name": "Custom Two"}]}}
         plan = roster.roster(state, config={"agents": {"entries": entries}}, jobs=[])
         core, custom = conv.head_counts(entries, plan)
         self.assertEqual(core, 11)
-        self.assertEqual(custom, ["dept-black-woman-ink"])
+        self.assertEqual(sorted(custom), ["dept-custom-team", "dept-custom-two"])
 
 
 if __name__ == "__main__":

@@ -1078,7 +1078,7 @@ def cc_app_dir(db):
     return None
 
 
-def persona_context(db):
+def persona_context(db, root=None):
     """Write/verify MC_PERSONA_COMPANY_CONTEXTS_JSON for every company id the board
     uses (including ``default``) with the fleet's own tool. (rc, message). A box
     whose Command Center has no ``.env.local`` anywhere has nothing to write: rc 0."""
@@ -1090,7 +1090,7 @@ def persona_context(db):
             sys.path.insert(0, str(base))
             try:
                 tool = _load_path("cer_persona_ctx", base / "ensure_persona_contexts.py")
-                oc = Path(os.environ.get("OPENCLAW_ROOT") or Path.home() / ".openclaw")
+                oc = Path(root or os.environ.get("OPENCLAW_ROOT") or Path.home() / ".openclaw")
                 return tool.run(app, oc)
             finally:
                 sys.path.remove(str(base))
@@ -1123,5 +1123,5 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
     db = find_cc_db(root, state)
     report["cc"] = reconcile_cc(db, cfg, state, tbl) if db else {"skipped": "no Command Center database"}
     if db:
-        report["persona_context"] = persona_context(db)
+        report["persona_context"] = persona_context(db, root)
     return report

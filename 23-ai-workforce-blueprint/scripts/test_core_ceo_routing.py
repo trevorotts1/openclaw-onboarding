@@ -611,7 +611,7 @@ class CeoRouting(unittest.TestCase):
         (app / ".env.local").write_text("ZERO_HUMAN_COMPANY_DIR=%s\n" % company, encoding="utf-8")
         tool = _load("t_persona_ctx", "../../shared-utils/ensure_persona_contexts.py")
         self.assertEqual(tool.run(app, Path(root), True)[0], 3)  # the failing --check of the fleet roll
-        self.assertEqual(repair.persona_context(db)[0], 0)
+        self.assertEqual(repair.persona_context(db, root)[0], 0)
         self.assertEqual(tool.run(app, Path(root), True)[0], 0)
         # a fixture card under a group head: its department resolves to personas on the head
         spec = importlib.util.spec_from_file_location("t_persona2", str(HERE / "persona-selector-v2.py"))
