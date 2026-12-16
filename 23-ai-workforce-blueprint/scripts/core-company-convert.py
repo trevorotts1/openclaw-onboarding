@@ -721,6 +721,12 @@ def _prove_settings(before, after, allowed_ids, successors=None):
             if not _gateway_channels_only(before, after):
                 return False, "settings section changed: channels"
             continue
+        if key == "models":
+            # A planned head added with no model key may add to this section; every
+            # value that existed before must survive byte-identical.
+            if not _additive_only(before.get(key), after.get(key)):
+                return False, "settings section changed: models"
+            continue
         if before.get(key) != after.get(key):
             return False, "settings section changed: %s" % key
     if before.get("agents") != after.get("agents"):
@@ -736,6 +742,10 @@ def _prove_settings(before, after, allowed_ids, successors=None):
         for agent_id in set(b_entries) | set(a_entries):
             if b_entries.get(agent_id) == a_entries.get(agent_id):
                 continue
+            # A touched agent that already existed never has its model changed.
+            if (isinstance(b_entries.get(agent_id), dict) and isinstance(a_entries.get(agent_id), dict)
+                    and b_entries[agent_id].get("model") != a_entries[agent_id].get("model")):
+                return False, "settings section changed: models"
             if agent_id in allowed_ids:
                 continue
             # Z11 B2: a head outside the plan may differ only by a retired id
@@ -4528,6 +4538,13 @@ def _cron_list(box=None):
                 break
             offset, page = nxt, page + 1
         if ok:
+            # A build whose CLI list is short (disabled or later-page jobs left out, no
+            # switch to ask for them) is completed from the store, the authority for
+            # which jobs exist: retire/retarget must see every job, never a partial read.
+            store_jobs, store_ok = _cron_list_from_db(box)
+            if store_ok:
+                have = {_job_key(j) for j in jobs}
+                jobs += [j for j in store_jobs if _job_key(j) not in have]
             return jobs, True
     return _cron_list_from_db(box)
 
@@ -6197,7 +6214,10 @@ def _fix_board_link(box, receipt, slug):
         return False
     con = sqlite3.connect(str(db))
     try:
-        found = con.execute("SELECT department_group FROM workspaces WHERE slug = ?", (slug,)).fetchone()
+        # An older Command Center board has no department_group: the row is its own group.
+        has_group = any(r[1] == "department_group" for r in con.execute("PRAGMA table_info(workspaces)"))
+        found = con.execute("SELECT department_group FROM workspaces WHERE slug = ?", (slug,)).fetchone() \
+            if has_group else None
     finally:
         con.close()
     group = str((found or [None])[0] or slug)

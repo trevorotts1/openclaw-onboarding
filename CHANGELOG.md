@@ -1,3 +1,10 @@
+## [v28.0.11]  -  2026-12-16  -  The Skill 23 converter finishes on older boxes: whole cron list, older Command Center boards, no false models proof
+
+- Scheduled jobs: when the CLI list is short (disabled or later-page jobs left out), `_cron_list` completes it from the state store, so retire and retarget see every job and `retire-pending ... list incomplete` no longer holds a box.
+- Command Center: a board without `workspaces.department_group` is handled (the routing walk, the board fix and the group release no longer raise), and the CEO board row resolves to the live CEO.
+- Settings proof: a planned head added with no model key no longer trips `settings section changed: models`; a changed value in `models` or a changed model on an existing agent still fails, so the run goes on to add every head.
+- New `test_core_convert_three_defects.py` (wired into the core-files guard): one fixture per defect, failing on main 94bfe8afa and passing now. Risk: LOW.
+
 ## [Unreleased]  -  2026-12-15  -  Loopback Command Center calls send the box's public Host (no more 403 unverified_tenant_registration on registry boxes)
 
 - Root cause (proven on a client box 2026-12-15): on a box with a tenant registry (`MC_TENANT_REGISTRY_JSON`) and no loopback entry, the Command Center only answers a registered hostname, so a bearer call to `http://localhost:4000` gets `403 unverified_tenant_registration`. The gate is correct and is NOT changed; callers now send the box's public host as `Host`.

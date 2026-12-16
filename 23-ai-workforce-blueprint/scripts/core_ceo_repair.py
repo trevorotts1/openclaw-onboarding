@@ -698,8 +698,9 @@ def release_group(db_path, cfg, group, head, was):
             # a specialty row of the group whose old agent is live but carries no agent row gets one
             rows = _rows(cfg)
             arch = " AND archived_at IS NULL" if "archived_at" in cols else ""
-            for wid, slug in db.execute("SELECT id, slug FROM workspaces WHERE lower(department_group)=lower(?) "
-                                        "AND id<>?" + arch, (group, gid)).fetchall():
+            for wid, slug in (db.execute("SELECT id, slug FROM workspaces WHERE lower(department_group)=lower(?) "
+                                         "AND id<>?" + arch, (group, gid)).fetchall()
+                              if "department_group" in cols else ()):
                 old = next((x for x in ("dept-%s" % slug, str(slug)) if x in live), None)
                 if old and not db.execute(
                         "SELECT 1 FROM agents a JOIN workspaces w ON w.id=a.workspace_id WHERE lower(a.openclaw_agent_id)=lower(?)"
@@ -788,6 +789,8 @@ def board_unresolved(db_path, cfg, tbl=None):
             slug = str(slug or "")
             if slug == "default":
                 continue
+            if slug.lower() == "ceo" and roster.resolve_ceo_id(cfg) in live:
+                continue  # the CEO card answers from the live CEO (no department group on older boards)
             own = [x for x in ("dept-%s" % slug, slug) if x in live]
             if own and (bound is None or {x.lower() for x in own} & bound):
                 continue
