@@ -7079,6 +7079,24 @@ _oc_catchup_before_ghl_exit() {
   fi
   return 0
 }
+# ZHC update welcome (shared-utils/zhc_welcome): once per box, after the consolidation is verified
+# complete (rosterModel core-v1 + phase retired + finished receipt), the CEO tells the owner about the
+# update and asks for names. The script gates, locks and keeps its own once-only marker; this only
+# calls it. Never fatal, never blocks the verdict. OC_ZHC_WELCOME=0 turns it off.
+oc_zhc_welcome_step() {
+  [ "${OC_ZHC_WELCOME:-1}" = "0" ] && return 0
+  _oc_copy_mode && return 0  # a copy run must never message the live owner or burn the once-only marker
+  command -v python3 >/dev/null 2>&1 || return 0
+  local _zw="" _zc
+  for _zc in "${SKILLS_DIR:-}/shared-utils/zhc_welcome/zhc_welcome.py" \
+             "${EXTRACTED_DIR:-}/shared-utils/zhc_welcome/zhc_welcome.py" \
+             "${_SCRIPT_DIR:-}/shared-utils/zhc_welcome/zhc_welcome.py"; do
+    [ -f "$_zc" ] && { _zw="$_zc"; break; }
+  done
+  [ -n "$_zw" ] || return 0
+  python3 "$_zw" --root "$(_oc_root_dir)" start 2>&1 | sed 's/^/  [zhc-welcome] /' || true
+  return 0
+}
 _content_current_exit() {
   # k7 ORDER: pending retired-folder catch-up runs here, BEFORE
   # wire_ghl_mcp decides the exit code. The stamp-current fast path used
@@ -7106,6 +7124,7 @@ _content_current_exit() {
   # (rerun4 item 3) -- content currency here is the "nothing owed" proof the
   # full-pass sweep gates on registry-parity for.
   _m5_marker_sweep || true
+  oc_zhc_welcome_step || true
   wire_ghl_mcp "36-ghl-mcp-setup"
   rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
   if [ "${GHL_MCP_RUNTIME_FATAL:-no}" = "yes" ]; then
@@ -18769,6 +18788,7 @@ BACKUP_BLOCK
   # the clean-rerun path, whose content-currency check is the equivalent
   # "nothing owed" proof.
   _m5_marker_sweep
+  oc_zhc_welcome_step || true
 
   if [ "${_U6D_CC_RUNTIME_FATAL:-no}" = "yes" ]; then
     {
