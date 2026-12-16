@@ -893,10 +893,12 @@ class CeoRouting(unittest.TestCase):
         self.assertFalse(set(folded) & live, "a worked fold was undone")
         self.assertEqual(self.state(root).get("rosterModel"), "core-v1")  # every department reaches a live head
 
-    def _walk_after_dropping_head(self, tag, head_filter):
+    def _walk_after_dropping_head(self, tag, head_filter, cc=False):
         """Convert, drop one head from the live config, clear the switch, run the REAL walk."""
         root = self.fresh(tag)
         self.seed_folded_agents(root)
+        if cc:
+            make_cc_db(root)
         self.assert_converted(self.run_conv(root))
         rows = self.receipt(root)["retired"]
         used = {r.get("head") for r in rows if r.get("done") and r.get("head")}
@@ -916,6 +918,7 @@ class CeoRouting(unittest.TestCase):
             conv = _load("t_conv_" + tag, "core-company-convert.py")
             box = conv.Box(Path(root))
             ok = conv._routing_walk_and_switch(box, box.rc())
+            self.board_gap = [g for g in conv._routing_unresolved(box) if g.startswith("board:")]
         finally:
             os.environ.clear(); os.environ.update(saved)
         return root, head, rows, ok
@@ -939,6 +942,42 @@ class CeoRouting(unittest.TestCase):
         # roster, so its missing head is not a gap; every folded department still reaches a live head
         root, head, rows, ok = self._walk_after_dropping_head("neverhad", lambda used: not used)
         self.assertTrue(ok)
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+
+    def test_with_a_command_center_board_a_dropped_head_is_put_back_and_the_board_walk_is_empty(self):
+        for tag, flt in (("ccgap", lambda used: used), ("ccneverhad", lambda used: not used)):
+            root, head, rows, ok = self._walk_after_dropping_head(tag, flt, cc=True)
+            self.assertTrue(ok, tag)
+            self.assertEqual(self.board_gap, [], tag)
+            self.assertIn(head, set(self.cfg(root)["agents"]["entries"]), tag)
+            self.assertEqual(self.state(root).get("rosterModel"), "core-v1", tag)
+
+    def test_folds_stop_before_the_deferred_heads_are_added_and_routing_still_switches_on(self):
+        # first fold works, every later delete fails: head-only departments never get added
+        root = self.fresh("stopearly")
+        folded = self.seed_folded_agents(root)
+        make_cc_db(root)
+        tries = []
+        def patch(conv):
+            real = conv.gateway_delete
+            def bad(agent_id, *a, **k):
+                tries.append(agent_id)
+                return real(agent_id, *a, **k) if len(tries) == 1 else (False, "still on the gateway list; last error: Gateway call failed: timeout")
+            conv.gateway_delete = bad
+        saved = dict(os.environ)
+        os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root), STUB_JOBS=str(self.stub / "jobs.json"),
+                          PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
+        try:
+            conv = _load("stopearly", "core-company-convert.py")
+            patch(conv)
+            rc = conv.main(["--root", str(root), "--apply", "--phase", "convert"])
+            gap = conv._routing_unresolved(conv.Box(root))
+        finally:
+            os.environ.clear(); os.environ.update(saved)
+        live = set(self.cfg(root)["agents"]["entries"])
+        self.assertEqual(rc, 3)
+        self.assertEqual(len([a for a in folded if a not in live]), 1, "exactly the first fold worked")
+        self.assertEqual(gap, [])
         self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
 
     def test_same_failure_with_the_agent_id_in_the_message_still_stops_early(self):

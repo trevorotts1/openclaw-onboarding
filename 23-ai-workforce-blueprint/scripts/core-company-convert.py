@@ -6111,6 +6111,43 @@ def _fix_routing_link(box, receipt, spec):
     return True
 
 
+def _fix_board_link(box, receipt, slug):
+    """Rule 6 for a Command Center row: put its group's head back from the receipt
+    (folder and own files must be there), else every folded old agent of the group.
+    The group's own row is answered only by the head."""
+    import sqlite3
+    db = repair.find_cc_db(box.root, box.st()) if repair is not None else None
+    if not db:
+        return False
+    con = sqlite3.connect(str(db))
+    try:
+        found = con.execute("SELECT department_group FROM workspaces WHERE slug = ?", (slug,)).fetchone()
+    finally:
+        con.close()
+    group = str((found or [None])[0] or slug)
+    head = "dept-general-task" if group == "general" else "dept-%s" % group
+    changed = False
+    added = next((r for r in receipt.get("added") or [] if isinstance(r, dict) and r.get("id") == head
+                  and isinstance(r.get("entry"), dict)), None)
+    if added and not isinstance(_entry(box.cfg(), head), dict) and Path(str(added["entry"].get("workspace") or "")).is_dir():
+        ent = added["entry"]
+        try:
+            _add_head(box, receipt, {"id": head, "name": ent.get("name") or head,
+                                     "workspace": ent["workspace"], "agentDir": ent.get("agentDir") or str(box.agents / head)})
+            changed = True
+        except HeadFilesFailed as exc:
+            print("%s routing walk: head %s files missing, restoring its old agents: %s" % (P, head, exc))
+    if isinstance(_entry(box.cfg(), head), dict):
+        return changed
+    for row in [r for r in receipt.get("retired") or [] if isinstance(r, dict) and r.get("head") == head
+                and isinstance(r.get("entry"), dict) and r.get("done")
+                and not isinstance(_entry(box.cfg(), r.get("id")), dict)]:
+        _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
+        flush_receipt(box, receipt)
+        changed = True
+    return changed
+
+
 def _routing_walk_and_switch(box, receipt, phase="added"):
     """Rule 6, run at every exit after the folds: walk every department; fix a
     failing department's link; switch routing on when the walk is empty."""
@@ -6121,6 +6158,13 @@ def _routing_walk_and_switch(box, receipt, phase="added"):
                 print("%s routing walk: restored the old agent for %s" % (P, spec))
         except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
             print("%s routing walk: could not restore %s: %s" % (P, spec, exc))
+    gap = _routing_unresolved(box) if gap else gap
+    for slug in [g[6:] for g in gap if g.startswith("board:")]:
+        try:
+            if _fix_board_link(box, receipt, slug):
+                print("%s routing walk: restored a live agent for board row %s" % (P, slug))
+        except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
+            print("%s routing walk: could not fix board row %s: %s" % (P, slug, exc))
     gap = _routing_unresolved(box) if gap else gap
     if gap:
         print("%s routing walk: no live agent for %s" % (P, ", ".join(gap)))
