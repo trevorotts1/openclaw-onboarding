@@ -1155,6 +1155,43 @@ class CeoRouting(unittest.TestCase):
         self.assertTrue(row[0])
         self.assertEqual(row[1], repair.RELEASE_REASON)
 
+    def test_operator_archived_group_row_is_not_bound_into_and_the_walk_restores_old_agents(self):
+        # rule 6 + 9: an operator archives the converter-made group row after a clean convert; the
+        # next convert must not put the head into the archived workspace, and every board row must
+        # still reach a live agent (the group's old agents come back), with the switch on.
+        root = self.fresh("oparch")
+        db = make_cc_db(root)
+        self.seed_folded_agents(root)
+        con = sqlite3.connect(str(db))
+        con.execute("ALTER TABLE workspaces ADD COLUMN archived_reason TEXT")
+        con.commit(); con.close()
+        self.assert_converted(self.run_conv(root))
+        con = sqlite3.connect(str(db))
+        con.execute("UPDATE workspaces SET archived_at='2026-12-15', archived_reason='operator' WHERE id='dept-creative-media'")
+        con.execute("UPDATE agents SET openclaw_agent_id='' WHERE workspace_id='dept-creative-media'")
+        con.commit(); con.close()
+        st = Path(root) / "workspace" / ".workforce-build-state.json"
+        state = json.loads(st.read_text()); state.pop("rosterModel", None); write_json(st, state)
+        p = self.run_conv(root)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)  # honest: old agents stay live, convert is not whole
+        self.assertIn("STATUS=retire-pending", p.stdout)
+        cfg, live = self.cfg(root), set(self.cfg(root)["agents"]["entries"])
+        con = sqlite3.connect(str(db))
+        self.assertEqual(con.execute("SELECT archived_at, archived_reason FROM workspaces WHERE id='dept-creative-media'"
+                                     ).fetchone(), ("2026-12-15", "operator"))
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM agents WHERE workspace_id='dept-creative-media' "
+                                     "AND openclaw_agent_id<>''").fetchone()[0], 0)
+        for slug in ("graphics", "video", "audio"):
+            ids = [r[0] for r in con.execute(
+                "SELECT a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                "WHERE w.slug=? AND w.archived_at IS NULL", (slug,))]
+            self.assertEqual(ids, ["dept-" + slug], slug)
+            self.assertIn("dept-" + slug, live, slug)
+        con.close()
+        self.assertEqual(repair.board_unresolved(db, cfg), [])
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+        self.assertIn("archived", p.stdout)
+
     def test_board_unresolved_needs_an_agent_row_carrying_the_old_runtime_id(self):
         # graphics: old agent live, but no non-archived agents row carries its runtime id, and no group head
         root = self.fresh("unres")

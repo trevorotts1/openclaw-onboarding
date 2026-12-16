@@ -6138,7 +6138,14 @@ def _fix_board_link(box, receipt, slug):
         except HeadFilesFailed as exc:
             print("%s routing walk: head %s files missing, restoring its old agents: %s" % (P, head, exc))
     if isinstance(_entry(box.cfg(), head), dict):
-        return changed
+        if not repair.group_row_archived(db, group):
+            return changed
+        # Rule 9: the group row was archived by someone else, so the head has no workspace to answer
+        # from and nothing may be bound into an archived workspace. The old agents answer instead.
+        msg = "board row %s: its group row is archived (not by the converter); old agents of %s kept live" % (slug, group)
+        print("%s routing walk: %s" % (P, msg))
+        if msg not in _OPERATOR_NOTES:
+            _OPERATOR_NOTES.append(msg)
     for row in [r for r in receipt.get("retired") or [] if isinstance(r, dict) and r.get("head") == head
                 and isinstance(r.get("entry"), dict) and r.get("done")
                 and not isinstance(_entry(box.cfg(), r.get("id")), dict)]:

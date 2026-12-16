@@ -571,6 +571,20 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                     db.execute("INSERT OR IGNORE INTO workspaces (%s) VALUES (%s)" % (
                         ",".join(cols), ",".join("?" * len(cols))), vals)
                     result["head_rows"] += 1
+            held = set()  # live heads whose group row an operator (or dedupe) archived: nothing is bound into it
+            if "department_group" in ws_cols and "archived_at" in ws_cols:
+                for dept_id, dept in sorted((tbl.get("departments") or {}).items()):
+                    agent = str(dept.get("agent") or "dept-%s" % dept_id)
+                    if agent not in live or agent == ceo:
+                        continue
+                    if "archived_reason" in ws_cols:
+                        # only our own release comes back; an operator or dedupe archive stays archived
+                        db.execute("UPDATE workspaces SET archived_at=NULL, archived_reason=NULL WHERE id=? "
+                                   "AND archived_at IS NOT NULL AND archived_reason=?",
+                                   ("dept-%s" % dept_id, RELEASE_REASON))
+                    if db.execute("SELECT 1 FROM workspaces WHERE slug=? AND archived_at IS NOT NULL", (dept_id,)).fetchone():
+                        held.add(agent)
+            result["held"] = sorted(held)
             if "openclaw_agent_id" in ag_cols:
                 for aid, bound in db.execute(
                         "SELECT id, openclaw_agent_id FROM agents").fetchall():
@@ -581,7 +595,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         result["rebound"] += 1
                         continue
                     head = _head_for(bound, tbl) if bound else ""
-                    if head and head in live:
+                    if head and head in live and head not in held:
                         was.setdefault(aid, bound)
                         db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (head, aid))
                         result["rebound"] += 1
@@ -589,17 +603,12 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                 if "department_group" in ws_cols:
                     for dept_id, dept in sorted((tbl.get("departments") or {}).items()):
                         agent = str(dept.get("agent") or "dept-%s" % dept_id)
-                        if agent not in live or agent == ceo:
+                        if agent not in live or agent == ceo or agent in held:
                             continue
                         got = db.execute("SELECT id FROM workspaces WHERE slug=?", (dept_id,)).fetchone()
                         if not got:
                             continue
                         wid = got[0]
-                        if "archived_at" in ws_cols and "archived_reason" in ws_cols:
-                            # only our own release comes back; an operator or dedupe archive stays archived
-                            db.execute("UPDATE workspaces SET archived_at=NULL, archived_reason=NULL WHERE id=? "
-                                       "AND archived_at IS NOT NULL AND archived_reason=?",
-                                       ("dept-%s" % dept_id, RELEASE_REASON))
                         row = db.execute("SELECT id FROM agents WHERE openclaw_agent_id=? AND workspace_id=?",
                                          (agent, wid)).fetchone() \
                             or db.execute("SELECT id FROM agents WHERE id=?", ("head-agent-%s" % wid,)).fetchone()
@@ -735,6 +744,17 @@ def _ambiguous_groups(db, ws_cols, live, heads):
     return out
 
 
+def group_row_archived(db_path, group):
+    """True when the group's own workspace row is archived (an operator's call, or a dedupe)."""
+    db = sqlite3.connect(str(db_path))
+    try:
+        if "archived_at" not in _cols(db, "workspaces"):
+            return False
+        return bool(db.execute("SELECT 1 FROM workspaces WHERE slug=? AND archived_at IS NOT NULL", (group,)).fetchone())
+    finally:
+        db.close()
+
+
 def board_unresolved(db_path, cfg, tbl=None):
     """Workspace rows no live agent answers: [slug]. Mirrors the Command Center
     resolver: its own agent, else the live head of its department_group."""
@@ -750,6 +770,12 @@ def board_unresolved(db_path, cfg, tbl=None):
         bound = {str(r[0] or "").lower() for r in db.execute(
             "SELECT a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id" + where.replace(
                 "archived_at", "w.archived_at"))} if "openclaw_agent_id" in _cols(db, "agents") else None
+        # resolver rank 2: a live workspace of the group must name the head. A group row archived
+        # by someone else leaves the head with no workspace to answer from.
+        group_named = "head_agent_id" in cols and "department_group" in cols
+        named = {str(r[0] or "").lower() for r in db.execute(
+            "SELECT department_group FROM workspaces%s%s head_agent_id IS NOT NULL AND head_agent_id<>''" % (
+                where, " AND" if where else " WHERE"))} if group_named else set()
         for slug, group in db.execute("SELECT slug, %s FROM workspaces%s" % (
                 "department_group" if "department_group" in cols else "NULL", where)):
             slug = str(slug or "")
@@ -761,7 +787,7 @@ def board_unresolved(db_path, cfg, tbl=None):
             head = heads.get("dept-%s" % group) and "dept-%s" % group
             if group == "general":
                 head = "dept-general-task"
-            if head and head in live:
+            if head and head in live and (not group_named or str(group or "").lower() in named):
                 continue
             out.append(slug)
         return out
