@@ -110,6 +110,23 @@ class OperatorBox(unittest.TestCase):
             self.assertIn("default markers need owners", why)
             self.assertEqual(os.listdir(tmp), [])   # the private copy is gone
 
+    def test_1_no_validator_never_writes_a_default_marker_into_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = SimpleNamespace(root=Path(tmp))
+            good = operator_cfg()
+            bad = operator_cfg()
+            bad["agents"]["entries"]["main"]["default"] = True
+            old = os.environ["PATH"]
+            os.environ["PATH"] = tmp          # no openclaw anywhere
+            try:
+                self.assertEqual(conv._config_still_valid(box, good, json.loads(json.dumps(good))), (True, ""))
+                self.assertFalse(conv._config_still_valid(box, good, bad)[0])
+            finally:
+                os.environ["PATH"] = old
+        cfg = {"agents": {"entries": {"main": {"name": CEO_NAME}}}, "bindings": []}   # no ownership key
+        repair.repair_cfg(cfg, {})
+        self.assertNotIn("default", cfg["agents"]["entries"]["main"])
+
     # (2) the CEO's routing text names the consolidated heads
     def test_2_routing_table_names_heads_not_retired_departments(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -130,8 +147,21 @@ class OperatorBox(unittest.TestCase):
             self.assertIn("intro `graphics` stays here", text)
             self.assertEqual(repair.routing_text(cfg), [])   # second run changes nothing
 
+    def test_2_the_generator_template_names_heads_at_the_source(self):
+        # apply-fleet-standards.sh stamps this block on every update and by five installers
+        # with no repair run after it, so the template itself must name the heads.
+        afs = (HERE.parent.parent / "scripts" / "apply-fleet-standards.sh").read_text()
+        block = afs.split("<<'SKILL_REFLEX_V1'\n", 1)[1].split("\nSKILL_REFLEX_V1\n", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "clawd"
+            ws.mkdir()
+            (ws / "AGENTS.md").write_text(block)
+            self.assertEqual(repair.routing_text(operator_cfg(str(ws)), dry=True), [])
+        self.assertIn("| `Creative & Media` (graphics) |", block)
+
     # (3) the retired-folder catch-up reads the gateway list, or falls back to the config
     def test_3_gateway_list_with_a_notice_before_the_json_is_read(self):
+        # extra tolerance only; the live refusal came from the invalid config (defect 1)
         body = ("print('[plugins] webhooks removed')\n"
                 "import json;print(json.dumps([{'id':'main'},{'id':'dept-x'}]))\n")
         with PathStub(body):
@@ -144,7 +174,8 @@ class OperatorBox(unittest.TestCase):
         conv._folder_lease_live = lambda box, aid: False
         conv._active_recently = lambda ids: (set(), False)
         try:
-            with PathStub("import sys\nsys.exit(1)\n"):
+            # the real cause: an invalid config makes `openclaw agents list --json` exit 1
+            with PathStub("import sys\nsys.stderr.write('Legacy agents.entries default markers need explicit surface owners')\nsys.exit(1)\n"):
                 ok, why = conv._archive_precondition(box, "dept-gone")
                 self.assertNotIn("unreadable", why)
                 self.assertTrue(ok, why)
@@ -183,12 +214,15 @@ class OperatorBox(unittest.TestCase):
                 for n in repair.SHARED:
                     (ws / n).write_text("canonical %s\n" % n)
                 cfg = operator_cfg(str(ws))
-                # the second agent spells the same folder differently
-                cfg["agents"]["entries"]["trevors-voice"]["workspace"] = str(ws) + "/../clawd"
+                # as on the operator box: the second agent is written exactly like main, and a
+                # side-channel bot holds its own different files (the old code made it the master)
+                other.mkdir()
+                for n in repair.SHARED:
+                    (other / n).write_text("rescue copy %s\n" % n)
                 cfg["agents"]["entries"]["rescue-rangers"]["workspace"] = str(other)
                 cfg["agents"]["entries"]["ollama-local"]["workspace"] = str(other) + "-ol"
                 keep = repair.CEO_WS
-                repair.CEO_WS = lambda: ws
+                repair.CEO_WS = None
                 os.environ["OC_REPAIR_LINK_GUARD"] = mode
                 try:
                     repair.unify_shared(tmp, cfg, {})

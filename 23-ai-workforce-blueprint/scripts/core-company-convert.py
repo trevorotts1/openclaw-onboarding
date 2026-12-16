@@ -1689,6 +1689,15 @@ def _config_still_valid(box, before, after):
     """(ok, why). A repair never writes a config the gateway's own validator
     rejects: refused when ``after`` has an issue ``before`` did not already have."""
     bad = _config_issues(box, after)
+    if bad is None:
+        # No validator verdict (no CLI, unreadable output): never fail open. The one
+        # rule the gateway is known to reject is a default marker in agents.entries.
+        def _marks(c):
+            ents = (c.get("agents") or {}).get("entries")
+            return {k for k, e in (ents.items() if isinstance(ents, dict) else ())
+                    if isinstance(e, dict) and isinstance(e.get("default"), bool)}
+        new = sorted(_marks(after) - _marks(before))
+        return (False, "default marker in agents.entries for %s (validator unavailable)" % ", ".join(new)) if new else (True, "")
     if not bad:
         return True, ""
     old = _config_issues(box, before) or set()
@@ -6343,8 +6352,11 @@ def _repair_step(box, state, receipt):
         return False
 
     _config_write(box, _mutate)
+    if not refused:
+        receipt.pop("repair_config_refused", None)   # a later clean run reports no old refusal
     if refused:
         receipt["repair_config_refused"] = refused[0]
+        _RUN_FAILED["repair-config"] = refused[0]    # counts toward the 3-run flag
         print("%s warn: repair settings change refused, openclaw config validate rejects it: %s" % (P, refused[0]))
     # Files an earlier run recorded and nobody has touched since: our own
     # rewrite below may change them, and only those get a fresh digest. A file

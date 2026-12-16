@@ -134,7 +134,9 @@ def repair_cfg(cfg, state, tbl=None):
     # client already chose another default (never taken from them).
     # A box with explicit surface owners (agents.ownership) names the owner by
     # binding; a default marker there is a legacy key the gateway rejects.
-    legacy = (cfg.get("agents") or {}).get("ownership") != "explicit"
+    # The gateway rejects any default marker inside agents.entries, so only the list shape gets one.
+    legacy = ((cfg.get("agents") or {}).get("ownership") != "explicit"
+              and not isinstance((cfg.get("agents") or {}).get("entries"), dict))
     if legacy and isinstance(rows.get(ceo), dict) and not any(
             isinstance(e, dict) and e.get("default") is True for e in rows.values()):
         rows[ceo]["default"] = True
