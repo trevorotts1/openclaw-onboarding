@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.7"
+ONBOARDING_VERSION="v28.0.10"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2869,7 +2869,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.7 - safe_json_edit
+# v28.0.10 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -5334,6 +5334,18 @@ PYEOF
   return 0
 }
 
+# _oc_repair_due: "yes" when the converter says a converted (or half-converted)
+# box still has CEO/label/delegation defects or folded memory that is not in
+# its head's MEMORY.md. Read-only (--repair-due prints one word). A due repair
+# must NOT skip: the converter --apply finishes it (idempotent, never
+# re-registers a retired agent). Needs OC_CONVERTER_PY.
+_oc_repair_due() {
+  local py="${OC_CONVERTER_PY:-}" word
+  { [ -n "$py" ] && [ -f "$py" ] && command -v python3 >/dev/null 2>&1; } || { printf 'no'; return 0; }
+  word="$(python3 "$py" --root "$(_oc_root_dir)" --repair-due 2>/dev/null | tail -1)" || word=""
+  [ "$word" = "yes" ] && printf 'yes' || printf 'no'
+}
+
 # _oc_retired_sweep_due: "yes" when <root>/agents-retired/ holds a folder
 # whose .moved-at stamp is parseable and >48h old AND whose Z01 obligation
 # is resolved, or still 'archive' (unclassified: converter classifies at sweep boundary).
@@ -7673,6 +7685,7 @@ oc_dec8_core_company_step() {
      && [ "$(_oc_already_converted)" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
           || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
+     && [ "$(OC_CONVERTER_PY="$_py" _oc_repair_due)" != "yes" ] \
      && [ "$_d8_catchup_due" != "yes" ]; then
     _OC_CC_STATUS="consolidated"
     oc_dec8_step core-company consolidated "already converted (marker core-v1/retired + receipt completed); skipped"
@@ -8680,6 +8693,7 @@ oc_convert_core_company() {
      && [ "$(_oc_already_converted)" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
           || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
+     && [ "$(OC_CONVERTER_PY="$py" _oc_repair_due)" != "yes" ] \
      && [ "$_cc_catchup_due" != "yes" ]; then
     _OC_CC_STATUS="consolidated"
     echo "  [core-company] already consolidated (converter marker + completed receipt) -- consolidation skipped"

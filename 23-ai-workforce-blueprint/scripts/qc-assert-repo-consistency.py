@@ -1522,7 +1522,15 @@ def evaluate_artifact_coverage(skill_dir):
                 # dept slugs are emitted as backticked `<slug>` tokens in the
                 # department column — pick the block with the most of them.
                 best = max(blocks, key=lambda b: len(re.findall(r"`[a-z][a-z0-9-]+`", b)))
-                routed = set(re.findall(r"`([a-z][a-z0-9-]+)`", best))
+                # Rows name the head with the specialty in parentheses: `Creative & Media` (graphics).
+                routed = set(re.findall(r"`([a-z][a-z0-9-]+)`", best)) | set(re.findall(r"\(([a-z][a-z0-9-]+)\)", best))
+                # A row that still ends in a bare retired slug sends work to a department that no longer exists.
+                _dg = json.loads((repo.skill_dir / "department-groups.json").read_text(encoding="utf-8"))
+                _folded = {sp for d in _dg.get("departments", {}).values() for sp in d.get("specialties", [])}
+                for _ln in best.split("\n"):
+                    _m = re.search(r"\|\s*`([a-z0-9-]+)`\s*\|\s*$", _ln)
+                    if _m and _m.group(1) in _folded:
+                        map_problems.append(f"[layer-c] reflex row routes to retired department `{_m.group(1)}`: name its head")
                 missing = sorted(d for d in owning_depts if d not in routed)
                 if missing:
                     map_problems.append(
