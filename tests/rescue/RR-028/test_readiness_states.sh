@@ -680,7 +680,7 @@ grep -qF 'ARGV 1 [semi;colon]' "$ARGV_OUT" 2>/dev/null \
 # CONTROL: the naive string/eval form of the SAME payload DOES execute it, so
 # the assertion above can actually fail (it is not vacuously true).
 rm -f "$CANARY"
-bash -c 'X="'"$CANARY"'"; v="\$(touch $X)"; eval "echo $v" >/dev/null 2>&1; :' || true
+bash -c 'X="'"$CANARY"'"; v="\$(touch \"\$X\")"; eval "echo $v" >/dev/null 2>&1; :' || true
 if [ -e "$CANARY" ]; then
   ok "control: the naive eval/string form DOES execute the payload (the guard discriminates)"
   rm -f "$CANARY"
