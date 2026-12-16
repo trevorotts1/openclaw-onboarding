@@ -325,15 +325,26 @@ exists on it, so the next roll is what re-applies the rename).
 **Symptom:** `oc-atomic-upgrade.sh` installs the new build, `doctor --fix` is killed at the 300 s rule, the box is rolled
 back (an outage for nothing). Seen on boxes with 59 to 82 agent databases or about 12 GB under `agents/`.
 
-**Root cause (measured 2026-12-16 on a 72-database box):** 75 s quiesce proof plus the upgrader's own FTS5 integrity scan
-(about 130 s) had used 213 s before doctor began. The scan now runs read-only BEFORE the stop (v1.10.0), and every window
-phase logs its seconds since the stop. What remains is doctor's own "Preserve original state" capture (OpenClaw allows it
-up to 20 minutes; it scales with database bytes). OpenClaw reuses an earlier capture only when no database page changed
-since, so it cannot be taken ahead of time while the gateway serves.
+**Root cause (measured 2026-12-16):** the upgrader's own pre-doctor work was never the main cost: on one box the FTS5 scan
+took about 1 s, on two others everything before doctor took 92 s and 97 s (75 s of it the quiesce proof). What ran past
+200 s was `doctor --fix` itself, still inside its migration steps (Gateway config, Database engines, Provider catalog
+projection, Runtime tool schemas, Codex session routes, Telegram topic conversations, Chat history headers/labels, Config
+audit) when the 300 s rule killed it; a fourth box (72 databases) was killed in "Preserve original state". Boxes that were
+upgraded the same day with a larger budget were down 726 s to 786 s. OpenClaw has no flag that moves doctor's migration out
+of the stopped window, and it reuses an earlier original-state capture only when no database page changed since.
 
-**Mitigation:** none from this repo. A box whose window logs show doctor alone over the budget needs OpenClaw's own
-`openclaw update` (it rehearses the migration on private copies while the old gateway serves), or a deliberate, attended
-`OC_ATOMIC_DOWN_BUDGET_SECONDS` above 300. The 300 s rule itself is unchanged.
+**What the upgrader does (v1.11.0, launchd Macs):** the FTS5 scan runs read-only before the stop, and then the NEW build's
+doctor is REHEARSED on an APFS clone of the state in OpenClaw's own rehearsal posture (private HOME/state/config, channels,
+providers and cron skipped, no service repair) while the old gateway still serves, bounded to the 300 s rule minus the
+quiesce proof and a start margin. A rehearsal that finishes proves the window can afford the migration. One that is still
+migrating at the bound means the real window would be killed too, so the run refuses BEFORE the stop (exit 78), puts the
+previous build back with the gateway still running, and prints the rehearsal's last lines (the step it was in). That turns
+"outage, then rollback" into "no outage". It does not make a slow migration fast.
+
+**Remaining:** a box whose rehearsal does not fit still cannot be upgraded inside 300 s by this script; it needs a deliberate,
+attended `OC_ATOMIC_DOWN_BUDGET_SECONDS` above 300. The rehearsal is skipped (the in-window doctor decides, as before) when the
+state cannot be APFS-cloned or doctor exits non-zero on the clone. `OC_ATOMIC_DOCTOR_REHEARSAL=0` turns it off. The 300 s rule
+itself is unchanged.
 
 ---
 

@@ -16,8 +16,9 @@
 #     itself cannot own the install.
 #   * DOCTOR OVER THE 300 s BUDGET. The FTS5 integrity scan (130 s of the 213 s a 72-database 12 GB box spent before
 #     doctor began) now runs read-only BEFORE the stop; the stopped window skips it only when every database was
-#     proven clean. Every window phase logs its seconds since the stop. Doctor's own original-state capture (up to
-#     20 minutes, scales with database bytes) cannot be moved out of the window from here: see KNOWN-ISSUES.
+#     proven clean. Every window phase logs its seconds since the stop. v1.11.0: doctor's own migration steps (the real
+#     cost on large boxes) cannot be moved out of the window, so the NEW doctor is REHEARSED on an APFS clone while the old
+#     gateway serves; a rehearsal that cannot finish inside the budget refuses BEFORE the stop (no outage). See KNOWN-ISSUES.
 #
 # THE ONLY SAFE WAY TO MOVE A BOX ONTO A NEW OPENCLAW BUILD.
 #
@@ -2518,6 +2519,55 @@ _fts_prescan() {
   return 0
 }
 
+# v1.11.0 DOCTOR REHEARSAL (U3). `doctor --fix` runs ONCE, on real state, inside the stopped window, and on a large box it
+# alone outran the 300 s rule (measured 2026-12-16 on three boxes: still in its migration steps - Gateway config, Database
+# engines, Provider catalog projection, Runtime tool schemas, Codex session routes, Telegram topic conversations, Chat
+# history headers/labels, Config audit - after 200 s; a fourth was killed in "Preserve original state"). OpenClaw has no
+# flag that moves that work out of the window, but it DOES define a rehearsal posture (HOME/state/config/workspace all inside
+# one private root, channels/providers/cron skipped, update-in-progress, no service repair), which is how its own updater
+# rehearses on private copies while the old gateway serves. This runs the NEW build's doctor in exactly that posture on an APFS
+# clone of the state while the OLD gateway serves, bounded by what the window can afford (budget - quiesce proof - start
+# margin). Fits: the window is proven to be affordable and the real doctor runs unchanged. Killed at the bound: the real
+# window would be killed at the rule too, so the run is REFUSED before the stop (exit 78; no outage, the old build is put
+# back with the gateway still running). Any other outcome (no clone, doctor refuses on the copy) is UNDETERMINED: the
+# in-window doctor decides, exactly as before.
+# rc 0 = proceed; rc 1 = does not fit (DOCTOR_WHY set); the caller refuses.
+_doctor_rehearsal() {
+  local rh out rc t0 el bound name ent
+  [ "${OC_ATOMIC_DOCTOR_REHEARSAL:-1}" = "1" ] || return 0
+  bound=$(( DOWN_BUDGET - QUIESCE_PROOF_SECONDS - 45 )); [ "$bound" -lt 30 ] && bound=30
+  bound="$(_uint "${OC_ATOMIC_DOCTOR_REHEARSAL_SECONDS:-}" "$bound")"; [ "$bound" -ge 1 ] || bound=1
+  rh="$(mktemp -d "${OC_ROOT_DIR}.rehearsal.XXXXXX" 2>/dev/null)" || { _warn "doctor rehearsal UNDETERMINED: no private directory beside $OC_ROOT_DIR"; return 0; }
+  _say "doctor rehearsal (gateway still serving, private APFS clone of the state, bound ${bound}s = the ${DOWN_BUDGET}s rule minus the ${QUIESCE_PROOF_SECONDS}s quiesce proof and a start margin) ..."
+  for ent in "$OC_ROOT_DIR"/* "$OC_ROOT_DIR"/.[!.]*; do
+    [ -e "$ent" ] || continue; name="${ent##*/}"
+    case "$name" in git-install|logs|scratch-upg|backups|media|workspace*|*.rehearsal.*|*.update-captures|.git*) continue ;; esac
+    if ! cp -cR "$ent" "$rh/" >/dev/null 2>&1; then
+      rm -rf "$rh"; _warn "doctor rehearsal UNDETERMINED: could not clone $name (APFS clone only, never a full copy that could fill the disk) - the in-window doctor decides"; return 0
+    fi
+  done
+  out="$(mktemp "${TMPDIR:-/tmp}/oc-rehearsal.XXXXXX")" || { rm -rf "$rh"; return 0; }
+  t0="$(_now)"
+  # The posture OpenClaw's own rehearsal recognises (buildUpdateRehearsalPathEnv + the three refusals of live access).
+  OPENCLAW_HOME="$rh" HOME="$rh" TMPDIR="$rh" USERPROFILE="$rh" OPENCLAW_STATE_DIR="$rh" OPENCLAW_CONFIG_PATH="$rh/openclaw.json" \
+    OPENCLAW_WORKSPACE_DIR="$rh/workspace" XDG_CONFIG_HOME="$rh/config" XDG_CACHE_HOME="$rh/cache" XDG_DATA_HOME="$rh/data" XDG_STATE_HOME="$rh/state" \
+    OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_SKIP_PROVIDERS=1 OPENCLAW_SKIP_CRON=1 OPENCLAW_SKIP_GMAIL_WATCHER=1 OPENCLAW_SKIP_CANVAS_HOST=1 \
+    OPENCLAW_SKIP_BROWSER_CONTROL_SERVER=1 OPENCLAW_SKIP_STARTUP_MODEL_PREWARM=1 OPENCLAW_NO_AUTO_UPDATE=1 NODE_DISABLE_COMPILE_CACHE=1 \
+    OPENCLAW_UPDATE_IN_PROGRESS=1 OPENCLAW_SERVICE_REPAIR_POLICY=external OPENCLAW_UPDATE_PARENT_ALLOWS_GATEWAY_SERVICE_REPAIR=0 \
+    OPENCLAW_UPDATE_PARENT_ALLOWS_GATEWAY_ACTIVATION=0 \
+    _run_bounded "$bound" "$out" openclaw doctor --fix --non-interactive; rc=$?
+  el=$(( $(_now) - t0 ))
+  tail -n 12 "$out" | _mask_secrets | sed 's/^/    rehearsal| /'
+  rm -f "$out"; rm -rf "$rh"
+  if [ "$rc" -eq 124 ]; then
+    DOCTOR_WHY="the doctor rehearsal on a private clone was still migrating after ${el}s (bound ${bound}s = the ${DOWN_BUDGET}s rule minus the quiesce proof and start margin); the real window would be killed at the rule too, so the gateway was NOT stopped (last rehearsal lines above name the step it was in)"
+    return 1
+  fi
+  if [ "$rc" -eq 0 ]; then _ok "doctor rehearsal: finished in ${el}s (bound ${bound}s) - the stopped window can afford the migration"
+  else _warn "doctor rehearsal UNDETERMINED: it exited $rc after ${el}s on the private clone (output above) - the in-window doctor decides"; fi
+  return 0
+}
+
 # One line per stopped-window phase: seconds since the stop, so the next over-budget run says where the time went.
 _down_phase() {
   [ -n "$DOWN_STARTED" ] || return 0
@@ -3700,15 +3750,22 @@ do_rebind_container() {
 #   4. restarts the gateway ONCE (the only outage, measured stop -> first /healthz 200) and proves the new
 #      release is the one answering. OpenClaw's launcher is the rollback.
 RELEASE_PREPARE_TIMEOUT="$(_uint "${OC_ATOMIC_RELEASE_PREPARE_TIMEOUT:-}" 1800)"
-_release_json_field() {
+# The dry-run verdict from the REAL OpenClaw shape (previewUpdateCommand): {runId, run, dryRun:true, installKind, mode,
+# actions, notes, [failures]} with NO top-level `status` (the run's own status is the nested {status:skipped,reason:dry-run}).
+# Prints "ok" or the reason it is not accepted. A legacy top-level status is still honoured (skipped/failed/error reject).
+_release_dry_verdict() {
   python3 -I -c 'import json,sys
 t = sys.stdin.read()
 try:
     d = json.loads(t[t.index("{"):])
-    v = d.get(sys.argv[1])
-    print("" if v is None else v)
 except Exception:
-    print("")' "$1"
+    print("no JSON from the dry run"); sys.exit(0)
+st = d.get("status")
+if st in ("skipped", "failed", "error"): print("status " + str(st) + ", reason " + str(d.get("reason") or "none"))
+elif d.get("failures"): print("preflight failures: " + "; ".join(str((f or {}).get("reason") or f) for f in d["failures"])[:300])
+elif d.get("installKind") in (None, "", "unknown") and st is None: print("install kind " + str(d.get("installKind") or "unreported"))
+elif d.get("dryRun") is not True and st is None: print("not a dry-run report")
+else: print("ok")'
 }
 # The release folder `update --no-restart` just prepared: a releases/<id>/openclaw at the target that is not the selected one.
 _release_pending_dir() {
@@ -3724,7 +3781,7 @@ for d in sorted(glob.glob(os.path.join(gi, "releases", "*", "openclaw"))):
 sys.exit(1)' "$1" "$TARGET_VERSION"
 }
 _release_launcher_upgrade() {
-  local gi node cli out tag chosen="" rc st reason pending hw
+  local gi node cli out tag chosen="" rc st pending hw
   gi="$(dirname "$SUP_ENTRY")"; cli="$gi/openclaw/openclaw.mjs"
   node="$(python3 "$SUP_HELPER" node 2>/dev/null)"; [ -n "$node" ] || node="$(command -v node 2>/dev/null)"
   if [ "$SUPERVISOR" != "launchd" ] || [ ! -f "$cli" ] || [ -z "$node" ]; then
@@ -3738,12 +3795,12 @@ _release_launcher_upgrade() {
   out="$(mktemp "${TMPDIR:-/tmp}/oc-release.XXXXXX")" || return 78
   for tag in "v$TARGET_VERSION" "$TARGET_VERSION"; do
     _run_bounded 300 "$out" "$node" "$cli" update --dry-run --json --yes --tag "$tag"; rc=$?
-    st="$(_release_json_field status < "$out")"; reason="$(_release_json_field reason < "$out")"
-    if [ "$rc" -eq 0 ] && [ -n "$st" ] && [ "$st" != "skipped" ] && [ "$st" != "failed" ] && [ "$st" != "error" ]; then chosen="$tag"; break; fi
+    st="$(_release_dry_verdict < "$out")"
+    if [ "$rc" -eq 0 ] && [ "$st" = "ok" ]; then chosen="$tag"; break; fi
   done
   rm -f "$out"
   if [ -z "$chosen" ]; then
-    _refuse_banner "OpenClaw's own updater will not update this release install to $TARGET_VERSION (dry run: status '${st:-none}', reason '${reason:-none}'). A release folder it cannot trace to a package manager or a checkout is 'unmanaged'." \
+    _refuse_banner "OpenClaw's own updater will not update this release install to $TARGET_VERSION (dry run: ${st:-no answer}). A release folder it cannot trace to a package manager or a checkout is 'unmanaged'." \
       "Nothing was changed. The documented way to give it an owner is \`openclaw update --channel stable\` (git checkout -> npm package install); this script does not switch install types unasked."
     return 78
   fi
@@ -4189,6 +4246,7 @@ do_upgrade() {
     echo "    2. STOP GUARD: refuse to stop the gateway unless the target build's package.json under the running gateway's prefix already shows $TARGET_VERSION; then bootout $SELFHEAL_LABEL, then bootout $GATEWAY_LABEL (NOT kickstart)"
     echo "    2a. (launchd) BEFORE the gateway bootout: if the OpenClaw Mac app runs (now: $(_app_running && echo "yes, $(_app_version "$(_app_main | cut -f2)")" || echo no)), quit it (AppleScript quit, bounded 20s; then SIGTERM to that exact pid) so its openclaw-node-worker lets go of the state database; it is reopened at the end and on any rollback, after Sparkle finishes a staged app update"
     echo "    2b. (launchd) stop any ORPHAN gateway (not the job's pid) that holds the state database, by identity, and log it"
+    echo "    2c. (launchd, v1.11.0) with the gateway still serving: the FTS5 pre-scan, then a doctor REHEARSAL (the new build's doctor --fix on a private APFS clone of the state, bounded to what the ${DOWN_BUDGET}s rule can afford); a rehearsal that does not finish refuses (78) BEFORE the stop and puts the previous build back"
     echo "    3. prove quiescence: no pid, and config sha stable for ${QUIESCE_PROOF_SECONDS}s"
     echo "    4. back up the config"
     echo "    5. $NPM_BIN install -g ${SUP_PREFIX:+--prefix $SUP_PREFIX }openclaw@$TARGET_VERSION   — normally ALREADY DONE at 1b with the gateway up; a reinstall taken here (only under OC_ATOMIC_ALLOW_STOP_BEFORE_INSTALL=1) runs with the job booted out for the whole window, and the package must measure complete before anything is started"
@@ -4266,6 +4324,22 @@ do_upgrade() {
     return 78
   fi
   [ "$SUPERVISOR" = "launchd" ] && _fts_prescan
+  if [ "$SUPERVISOR" = "launchd" ] && [ "$MODE" != "rebind" ]; then
+    if ! _doctor_rehearsal; then
+      # Refuse BEFORE the stop: put the previous build back with the gateway still running (the same prefix-only
+      # install the forward step made), so the box loses no uptime. A reinstall that cannot be proven goes to the rollback.
+      _err "$DOCTOR_WHY"
+      if [ "$OLD_VERSION" != "$TARGET_VERSION" ] && _npm_run_capture "$OLD_VERSION" && [ "$(_measured_version)" = "$OLD_VERSION" ] && _package_complete; then
+        _lock_release
+        _refuse_banner "REFUSING: the new build's doctor migration does not fit the ${DOWN_BUDGET}s down-time rule on this box ($DOCTOR_WHY). The previous build $OLD_VERSION is back on disk and the gateway kept serving." \
+          "No outage. Re-run only with an attended OC_ATOMIC_DOWN_BUDGET_SECONDS above $DOWN_BUDGET, or after the state is smaller."
+        return 78
+      fi
+      STATE_QUIESCED=1
+      _rollback "the doctor rehearsal showed the migration does not fit the ${DOWN_BUDGET}s rule and the previous build could not be put back in place"
+      return $?
+    fi
+  fi
   if ! _quiesce; then
     _rollback "the gateway could not be stopped"; return $?
   fi

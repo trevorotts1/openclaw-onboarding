@@ -220,7 +220,8 @@ case "\$1" in
     echo "release-cli \$*" >> "$st/calls"
     if [ "\$1" = "update" ]; then
       case " \$* " in
-        *" --dry-run "*) echo '{"status":"$2","reason":"fixture"}'; exit 0 ;;
+        *" --dry-run "*) if [ "$2" = ok ]; then echo '{"runId":"r1","run":{"status":"skipped","reason":"dry-run"},"dryRun":true,"root":"$gi/openclaw","installKind":"package","mode":"npm","actions":[],"notes":[]}'
+                         else echo '{"runId":"r1","dryRun":true,"installKind":"unknown","mode":"unknown","actions":[],"notes":[],"failures":[{"reason":"unmanaged"}]}'; fi; exit 0 ;;
         *) mkdir -p "$gi/releases/r-new/openclaw/dist"; printf '{"name":"openclaw","version":"$NEW_V"}\n' > "$gi/releases/r-new/openclaw/package.json"
            printf 'const MAX_STORES = 64;\n' > "$gi/releases/r-new/openclaw/dist/store-x.mjs"; echo '{"status":"ok"}'; exit 0 ;;
       esac
@@ -264,7 +265,7 @@ ok_if "U2d prepared with the gateway serving: update --no-restart ran BEFORE the
 ok_if "U2e the store cap is already at the target in the PREPARED release (a stock 64 build was raised before the restart)" 'grep -q "MAX_STORES = 200" "$H2/.openclaw/git-install/releases/r-new/openclaw/dist/store-x.mjs"'
 ok_if "U2f an outage was measured and recorded" 'grep -q "downMeasured\":true" "$H2/.openclaw/logs/oc-atomic-upgrade.result.json"'
 
-H3="$SB/h3"; mkdir -p "$H3/.openclaw"; make_release_box "$H3" "$OLD_V"; D3="$(rel_stubs "$H3" skipped)"
+H3="$SB/h3"; mkdir -p "$H3/.openclaw"; make_release_box "$H3" "$OLD_V"; D3="$(rel_stubs "$H3" unmanaged)"
 OUT="$(run_rel "$H3" "$D3" --upgrade --target-version "$NEW_V")"; RC=$?
 ok_if "U2g an install OpenClaw's own updater skips as unmanaged refuses (rc 78) naming the documented conversion" \
   '[ "$RC" -eq 78 ] && echo "$OUT" | grep -q "update --channel stable"'
@@ -320,7 +321,12 @@ EOF
 case "\${1:-} \${2:-}" in
   "config schema") echo '{"properties":{"agents":{"additionalProperties":false,"properties":{"defaults":{},"entries":{}}},"skills":{"properties":{"workshop":{"additionalProperties":false,"properties":{"autonomous":{"properties":{"mode":{"enum":["off","auto"]}}}}}}}}}' ;;
   "config validate") echo '{"ok":true,"valid":true}' ;;
-  "doctor --fix") echo "doctor: ok" ;;
+  "doctor --fix")
+    if [ "\${OPENCLAW_UPDATE_IN_PROGRESS:-}" = "1" ]; then
+      echo "rehearsal state=\$OPENCLAW_STATE_DIR home=\$HOME gateway_loaded=\$([ -f "$st/loaded" ] && echo yes || echo no) clone_has_config=\$([ -f "\$OPENCLAW_STATE_DIR/openclaw.json" ] && echo yes || echo no)" >> "$st/calls"
+      [ -f "$st/slow" ] && { echo "Database engines ..."; sleep 20; }
+    else echo "doctor live gateway_stopped=\$([ -f "$st/loaded" ] && echo no || echo yes)" >> "$st/calls"; fi
+    echo "doctor: ok" ;;
 esac
 exit 0
 EOF
@@ -348,6 +354,21 @@ H6="$SB/h6"; make_npm_box "$H6" clean
 OUT="$(OC_ATOMIC_FTS_PRESCAN=0 run_npm "$H6" --upgrade --target-version "$NEW_V")"; RC=$?
 ok_if "U3f mutation: with the pre-scan switched off the scan is back inside the window - so U3c is caused by the pre-scan" \
   '[ "$RC" -eq 0 ] && grep -q "^fts check_only=0 gateway_loaded=no" "$H6/.state/calls"'
+
+# U3 doctor rehearsal: the migration is proven affordable on a private clone while the old gateway serves.
+ok_if "U3g doctor ran on a private clone of the state (not the live dir) BEFORE the stop, with the gateway serving" \
+  'grep -q "^rehearsal state=.*\.rehearsal\..* gateway_loaded=yes clone_has_config=yes" "$H4/.state/calls" && ! grep -q "^rehearsal state=$H4/.openclaw " "$H4/.state/calls"'
+ok_if "U3h the live doctor still ran once, with the gateway stopped, and the clone was removed" \
+  '[ "$(grep -c "^doctor live gateway_stopped=yes" "$H4/.state/calls")" = "1" ] && ! ls -d "$H4/.openclaw.rehearsal."* >/dev/null 2>&1'
+H7="$SB/h7"; make_npm_box "$H7" clean; touch "$H7/.state/slow"
+OUT="$(OC_ATOMIC_DOCTOR_REHEARSAL_SECONDS=2 run_npm "$H7" --upgrade --target-version "$NEW_V")"; RC=$?
+ok_if "U3i a migration that does not fit the budget refuses (rc 78) BEFORE any stop: gateway still loaded and healthy, previous build back, live doctor never ran (rc=$RC)" \
+  '[ "$RC" -eq 78 ] && [ -f "$H7/.state/loaded" ] && [ "$(cat "$H7/.state/health")" = 1 ] && [ "$(pkgv "$H7/sup/lib/node_modules/openclaw/package.json")" = "$OLD_V" ] && ! grep -q "^doctor live" "$H7/.state/calls"'
+[ "$RC" -eq 78 ] || echo "$OUT" | tail -15
+H8="$SB/h8"; make_npm_box "$H8" clean; touch "$H8/.state/slow"
+OUT="$(OC_ATOMIC_DOCTOR_REHEARSAL=0 run_npm "$H8" --upgrade --target-version "$NEW_V")"; RC=$?
+ok_if "U3j mutation: with the rehearsal off the same slow-state box goes into the window - so U3i is caused by the rehearsal (rc=$RC)" \
+  '[ "$RC" -eq 0 ] && grep -q "^doctor live gateway_stopped=yes" "$H8/.state/calls" && ! grep -q "^rehearsal" "$H8/.state/calls"'
 
 echo ""
 echo "=== oc-atomic-layouts: $PASS passed, $FAIL failed ==="

@@ -36,6 +36,9 @@
 # CI workflow runs this file under both.
 
 set -uo pipefail
+# v1.11.0: this suite exercises the IN-WINDOW doctor (slow, refusing, looping stand-ins). The pre-stop doctor rehearsal would
+# run those same stand-ins before the stop, so it is off here; oc-atomic-layouts.test.sh (U3g-U3j) covers the rehearsal.
+export OC_ATOMIC_DOCTOR_REHEARSAL=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
