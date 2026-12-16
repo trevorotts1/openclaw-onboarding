@@ -51,8 +51,9 @@ WFU_FLAGS=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --onboarding-only) WFU_FLAGS="--onboarding-only" ;;
+    --foreground) WFU_FOREGROUND=1 ;;
     --help|-h)
-      echo "Usage: weekly-full-update.sh [--onboarding-only]"
+      echo "Usage: weekly-full-update.sh [--onboarding-only] [--foreground]"
       echo "  (no flag)          The FULL update path (default, same as the operator's roll)"
       echo "  --onboarding-only  ONLY the onboarding stage (skip the shared tail)"
       exit 0 ;;
@@ -60,6 +61,117 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+
+# ── DETACH FROM THE GATEWAY (Eddie Otts, 2026-12-15) ─────────────────────────
+# The box's cron job runs this script as a CHILD of the OpenClaw gateway. The
+# departments step stops the gateway on purpose (workspace rebind), which killed
+# this updater mid-run and left onboarding-last-run.json "running" with a dead pid.
+# So when a gateway process is an ancestor, re-launch a private copy of this script
+# fully detached (own session; on macOS a launchd one-shot) and return at once;
+# the copy logs to the same .update-log. Foreground when WFU_FOREGROUND=1, when
+# --foreground is given, under self-update, or when no gateway is an ancestor
+# (terminal runs, tests). WFU_DETACH=1 forces it.
+# A gateway ancestor is recognised by its argument vector, the same parser as
+# oc-atomic-upgrade.sh _gateway_cmdline_entry (copied: that script cannot be sourced without running).
+# shortcut: no marker from the cron runner; upgrade path: have it export one.
+# ps first; a slim container without procps has only /proc, so read that when ps gives nothing.
+_wfu_pid_args() {
+  local _wa; _wa="$(ps -o args= -p "$1" 2>/dev/null)"
+  [ -n "$_wa" ] || _wa="$( { tr '\0' ' ' < "/proc/$1/cmdline"; } 2>/dev/null)"
+  printf '%s' "$_wa"
+}
+# Parent pid: ps, else field 4 of /proc/<pid>/stat (taken after the last ")" because the command name may hold spaces).
+_wfu_pid_ppid() {
+  local _wp; _wp="$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')"
+  [ -n "$_wp" ] || _wp="$(sed -e 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f2)"
+  printf '%s' "$_wp"
+}
+_wfu_is_gateway_pid() (
+  local args tok seen=0 first=""
+  args="$(_wfu_pid_args "$1")"
+  [ -n "$args" ] || exit 1
+  case "$args" in *.app/*|*.app\ *) exit 1 ;; esac
+  set -f
+  for tok in $args; do
+    if [ -z "$first" ]; then
+      first="$tok"
+      case "$tok" in openclaw-gateway|*/openclaw-gateway) exit 0 ;; esac
+    fi
+    if [ "$seen" = "0" ]; then
+      case "$tok" in
+        -*) ;;
+        node|*/node|nodejs|*/nodejs) ;;
+        openclaw|*/openclaw|openclaw.mjs|*/openclaw.mjs|*/openclaw.real|*/openclaw/dist/*.js|*/openclaw/dist/*.mjs) seen=1 ;;
+        *) exit 1 ;;
+      esac
+      continue
+    fi
+    case "$tok" in -*) continue ;; esac
+    [ "$tok" = "gateway" ] && exit 0
+    exit 1
+  done
+  exit 1
+)
+_wfu_gateway_ancestor() {
+  local cur="$$" n=0
+  while [ -n "$cur" ] && [ "$cur" -gt 1 ] 2>/dev/null && [ "$n" -lt 64 ]; do
+    _wfu_is_gateway_pid "$cur" && return 0
+    cur="$(_wfu_pid_ppid "$cur")"
+    n=$((n + 1))
+  done
+  # Neither ps nor /proc could even describe this shell: detection is blind, so say so instead of silently running in the foreground.
+  [ -n "$(_wfu_pid_args "$$")" ] || echo "[weekly-full-update] WARNING: cannot read process information (no ps, no /proc): gateway-ancestor detection is blind; set WFU_DETACH=1 to force detaching" >&2
+  return 1
+}
+_wfu_detach_self() {
+  local root dir copy log cmd label how envf v ran
+  root="${OPENCLAW_ROOT:-}"
+  [ -n "$root" ] || { if [ -d /data/.openclaw ]; then root=/data/.openclaw; else root="$HOME/.openclaw"; fi; }
+  dir="$root/fleet-refresh/detached"; log="${OPENCLAW_UPDATE_LOG:-$HOME/.openclaw/skills/.update-log}"
+  mkdir -p "$dir" "$(dirname "$log")" 2>/dev/null && copy="$dir/weekly-full-update.$$.sh" || return 1
+  if [ -f "$0" ]; then cp "$0" "$copy" 2>/dev/null || return 1
+  else
+    # bash <(curl ...) / piped: $0 is /dev/fd/N and holds only the part bash has not read yet, so copying it
+    # gives a truncated script that dies in the detached run while this caller prints a false success.
+    # Re-fetch the whole script instead; if that fails or looks incomplete, return 1 (run in the foreground).
+    curl -fsSL --max-time 60 "${WFU_SELF_URL:-https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh}" -o "$copy" 2>/dev/null \
+      && grep -q '^set -uo pipefail' "$copy" && grep -q '^REPO_URL=' "$copy" && bash -n "$copy" 2>/dev/null || { rm -f "$copy"; return 1; }
+  fi
+  label="com.openclaw.weekly-update.$$"
+  # The cron's --timeout-seconds only covers this wrapper, so the detached copy carries its own overall deadline
+  # (default 2 h, WFU_MAX_SECONDS; TERM first, KILL only after WFU_KILL_GRACE, default 120 s, so a live oc-atomic window can finish its gateway restart proof and release its lock): a future hang must not hold the lease for ever. "set -m" gives the updater its
+  # own process group, and the deadline signals the WHOLE group, so update-skills.sh (which inherited the lease)
+  # dies with the shell whose EXIT trap releases it: no second updater can start beside a live child.
+  # shortcut: a child that ignores TERM can outlive the owner (whose trap frees the lock) for up to WFU_KILL_GRACE; upgrade: signal children before the owner.
+  local maxs="${WFU_MAX_SECONDS:-7200}"; case "$maxs" in ''|*[!0-9]*) maxs=7200 ;; esac
+  # The one-shot starts with launchd's bare environment, so the box's own settings travel in a
+  # 0600 file (never on a command line, where ps would show them) that the wrapper sources and deletes at the end.
+  envf="$dir/weekly-full-update.$$.env"
+  ( umask 077; { printf 'export HOME=%q PATH=%q\n' "$HOME" "$PATH"
+      for v in $(compgen -e); do
+        case "$v" in OPENCLAW_*|OC_*|FLEET_*|ONBOARDING_*|BFX_*|SELF_UPDATE_*|WFU_*|RESCUE_RANGERS_*|BLACKCEO_*|WEEKLY_FULL_UPDATE_*|ONLY_SKILLS) printf 'export %s=%q\n' "$v" "${!v}" ;; esac
+      done; echo 'export WFU_DETACHED=1'; } > "$envf" ) 2>/dev/null || return 1
+  # launchctl submit ALWAYS keeps a job alive (a job that exits 0 is re-run every ~10 s) and only the final
+  # "launchctl remove" stops it. If this wrapper dies from a signal first, launchd re-runs it with a bare
+  # environment: the .ran marker makes that re-run clean up and remove the job instead of running the updater
+  # twice, and the env file lives until the end so a re-run never starts without the box's settings.
+  ran="$dir/weekly-full-update.$$.ran"
+  cmd="set -m; if [ -e $(printf '%q' "$ran") ]; then rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; exit 0; fi; : > $(printf '%q' "$ran"); . $(printf '%q' "$envf"); bash $(printf '%q' "$copy") $WFU_FLAGS </dev/null >>$(printf '%q' "$log") 2>&1 & p=\$!; ( sleep $maxs; echo \"[weekly-full-update] DEADLINE ${maxs}s reached - stopping the detached updater so it cannot hold the lease forever\" >>$(printf '%q' "$log"); kill -TERM -- -\$p; sleep \${WFU_KILL_GRACE:-120}; kill -KILL -- -\$p ) >/dev/null 2>&1 & w=\$!; wait \$p; rc=\$?; kill \$w >/dev/null 2>&1; echo \"[weekly-full-update \$(date '+%Y-%m-%d %H:%M:%S')] detached updater exited rc=\$rc\" >>$(printf '%q' "$log"); rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; true"
+  if [ "$(uname -s)" = "Darwin" ] && command -v launchctl >/dev/null 2>&1 \
+     && launchctl submit -l "$label" -- /bin/bash -c "$cmd" >/dev/null 2>&1; then how="launchd one-shot $label"
+  elif command -v setsid >/dev/null 2>&1; then
+    setsid /bin/bash -c "$cmd" </dev/null >/dev/null 2>&1 & how="setsid"
+  elif command -v python3 >/dev/null 2>&1 \
+     && python3 -c 'import subprocess,sys;subprocess.Popen(["/bin/bash","-c",sys.argv[1]],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)' "$cmd"; then how="python session leader"
+  else nohup /bin/bash -c "$cmd" </dev/null >/dev/null 2>&1 & how="nohup"; fi
+  echo "[weekly-full-update $(date '+%Y-%m-%d %H:%M:%S')] DETACHED from the gateway process tree ($how); progress and result in $log"
+  return 0
+}
+if [ "${WFU_DETACHED:-0}" != 1 ] && [ "${WFU_FOREGROUND:-0}" != 1 ] && [ "${SELF_UPDATE_RUN:-0}" != 1 ] \
+   && { [ "${WFU_DETACH:-0}" = 1 ] || _wfu_gateway_ancestor; }; then
+  if _wfu_detach_self; then exit 0; fi
+  echo "[weekly-full-update] could not detach (copy or launch failed) — running in the foreground" >&2
+fi
 
 # >>> RELEASE-PIN BEGIN (approved immutable release identity) >>>
 # One approved, immutable release identity governs the whole update path.

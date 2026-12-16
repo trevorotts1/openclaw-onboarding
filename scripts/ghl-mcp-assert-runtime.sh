@@ -358,8 +358,12 @@ _HAVE_PM2=0
 if command -v pm2 >/dev/null 2>&1; then
   if pm2 describe "$PM2_APP" >/dev/null 2>&1; then _HAVE_PM2=1
   else
+    # /home is an autofs automount on macOS: expanding /home/* blocks forever in opendir
+    # (Kofi Bryant, 2026-12-15). Only Linux has real home dirs there.
+    _pm2_homes=""
+    [ "$(uname -s 2>/dev/null)" = "Darwin" ] || _pm2_homes="$(printf '%s\n' /home/*/.pm2 2>/dev/null)"
     for _h in $(ps -eo args 2>/dev/null | sed -n 's/.*God Daemon (\(.*\))$/\1/p') \
-              /root/.pm2 /home/*/.pm2 /data/.pm2 "${OC_ROOT:-}/.pm2"; do
+              /root/.pm2 $_pm2_homes /data/.pm2 "${OC_ROOT:-}/.pm2"; do
       [ -r "$_h/pm2.pid" ] || continue
       [ "$_h" = "${PM2_HOME:-}" ] && continue
       if PM2_HOME="$_h" pm2 describe "$PM2_APP" >/dev/null 2>&1; then

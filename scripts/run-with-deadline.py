@@ -64,7 +64,12 @@ def main():
                     # Never treat a still-running child as successfully stopped.
                     if proc.poll() is None:
                         raise
-                proc.wait()
+                # A child in uninterruptible kernel sleep (autofs opendir) ignores SIGKILL: stop
+                # waiting after 5 s and abandon it, so the caller always returns.
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    status, rc = 'timeout', 124
     receipt = dict(status=status, exitCode=rc, deadlineSeconds=seconds,
                    elapsedSeconds=round(time.monotonic() - started, 3))
     receipt_path = folder / 'status.json'

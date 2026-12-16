@@ -352,7 +352,7 @@ if [ "\${1:-}" = "install" ]; then
   if [ -n "\$PFX" ]; then
     mkdir -p "\$PFX/lib/node_modules/openclaw"
     printf '{"name":"openclaw","version":"%s"}\n' "\$VER" > "\$PFX/lib/node_modules/openclaw/package.json"
-    mkdir -p "\$PFX/lib/node_modules/openclaw/dist"; : > "\$PFX/lib/node_modules/openclaw/dist/index.js"   # a complete install ships the file the gateway launches
+    mkdir -p "\$PFX/lib/node_modules/openclaw/dist"; echo "const MAX_STORES=64;" > "\$PFX/lib/node_modules/openclaw/dist/index.js"   # a complete install ships the file the gateway launches; one stock store-cap site so the post-install cap step has something to raise
     [ -f "\$STATE/split" ] || printf '%s' "\$VER" > "\$STATE/version"
   elif [ -n "\$VER" ]; then
     printf '%s' "\$VER" > "\$STATE/version"
@@ -363,6 +363,10 @@ if [ "\${1:-}" = "install" ]; then
   if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/npm_half_new" ]; then rm -f "\$ENTRY"; echo "npm ERR! killed" >&2; exit 1; fi
   # a reinstall of the OLD build that leaves the same half-written tree
   if [ "\$VER" = "$OLD_V" ] && [ -f "\$STATE/half_old_install" ]; then rm -f "\$ENTRY"; fi
+  # Kofi Bryant 2026-12-15: the respawned NEW gateway is migrating agent databases, so it stops answering /healthz
+  if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/npm_kills_gateway_health" ]; then touch "\$STATE/healthz_down"; fi
+  # npm_respawns_gateway: the install made launchd respawn the gateway ONCE (a new pid, as the new build starting).
+  if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/npm_respawns_gateway" ]; then printf '%s' "\$(( \$(cat "\$STATE/pid" 2>/dev/null) + 1 ))" > "\$STATE/pid"; fi
   # after the NEW install, launchd stops honouring bootout (the rollback cannot hold the job stopped)
   if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/arm_bootout_noop_after_install" ]; then touch "\$STATE/bootout_noop"; fi
   exit 0
@@ -431,6 +435,12 @@ case "\${1:-}" in
     rm -f "\$STATE/loaded_\$LBL"
     exit 0
     ;;
+  kill)
+    # \`launchctl kill KILL gui/<uid>/<label>\`: the SIGKILL escalation. Unloads the job only when asked to.
+    LBL="\$(basename "\${3:-}")"
+    if [ -f "\$STATE/kill_unloads" ]; then rm -f "\$STATE/loaded_\$LBL"; fi
+    exit 0
+    ;;
   bootstrap)
     _assert_domain "\${2:-}"
     LBL="\$(basename "\${3:-}" .plist)"
@@ -439,6 +449,7 @@ case "\${1:-}" in
     if [ -f "\$STATE/bootstrap_fail_once" ]; then rm -f "\$STATE/bootstrap_fail_once"; exit 1; fi    # the first start fails, the next works
     [ -f "\$STATE/loaded_\$LBL" ] && exit 17     # already loaded / still tearing down
     touch "\$STATE/loaded_\$LBL"
+    [ -f "\$STATE/bootstrap_clears_health" ] && rm -f "\$STATE/healthz_down"   # a started gateway answers again
     rm -f "\$STATE/ps_etime"                    # a (re)started gateway is a brand-new process
     exit 0
     ;;
@@ -1079,6 +1090,67 @@ esac
 grep -q 'healthz' "$ST11B/events" 2>/dev/null \
   && pass "11d: /healthz was actually queried during the rollback" \
   || fail "11d: the rollback never queried /healthz"
+
+# 11m. A gateway that IGNORES the stop (bootout never unloads it) is SIGKILLed through launchctl after the
+# bounded wait, and the upgrade goes on -- it neither refuses ("STILL LOADED") nor kills a bare pid.
+H11M="$(make_box b11m legacy)"; S11M="$SANDBOX/stubs11m"; ST11M="$SANDBOX/state11m"
+make_stubs "$S11M" "$ST11M" versioned
+touch "$ST11M/bootout_noop" "$ST11M/kill_unloads"
+OUT11M="$(T_BOOTOUT_TIMEOUT=3 run_atomic "$H11M" "$S11M" "$ST11M")"; RC11M=$?
+if [ "$RC11M" -eq 0 ] && grep -q 'launchctl kill KILL gui/501/ai.openclaw.gateway' "$ST11M/events" && [ -f "$ST11M/npm_installs" ]; then
+  pass "11m: a gateway that ignores the stop is killed via launchctl after the wait and the upgrade completes (rc=0)"
+else
+  fail "11m: stop-ignoring gateway was not escalated (rc=$RC11M). Output: $OUT11M"
+fi
+
+# 11n. A rollback that fails its first gateway restore (/healthz down) gets one last-ditch restart, and the
+# gateway comes back instead of "ROLLBACK FAILED - needs a human" (rc 70). /healthz recovers 4 s after the
+# rollback's first bootstrap, i.e. after the first 3 s restore proof gave up.
+H11N="$(make_box b11n legacy)"; S11N="$SANDBOX/stubs11n"; ST11N="$SANDBOX/state11n"
+make_stubs "$S11N" "$ST11N" versioned 1
+touch "$ST11N/healthz_down"
+( for _ in $(seq 1 600); do [ "$(grep -c 'launchctl bootstrap.*ai.openclaw.gateway' "$ST11N/events" 2>/dev/null)" -ge 1 ] && break; sleep 0.1; done
+  sleep 4; rm -f "$ST11N/healthz_down" ) &
+OUT11N="$(T_HEALTH_TIMEOUT=3 run_atomic "$H11N" "$S11N" "$ST11N")"; RC11N=$?
+wait
+case "$OUT11N" in *"last-ditch restart"*) LD11N=yes ;; *) LD11N=no ;; esac
+if [ "$RC11N" -eq 78 ] && [ "$LD11N" = yes ]; then
+  pass "11n: failed first restore -> last-ditch restart brought the gateway back (rc=78, not 70)"
+else
+  fail "11n: last-ditch restore (rc=$RC11N, last-ditch ran=$LD11N). Output: $OUT11N"
+fi
+
+# 11o. KOFI'S SEQUENCE end to end: the gateway is replaced by a new process during the install-first step (the
+# respawned new build is migrating agent databases) and then ignores the stop signal. doctor hangs. The 300 s rule
+# (budget 2 s here, doctor bound 25 s) must kill doctor AT the budget, the previous build is never reinstalled
+# (it cannot read the migrated databases), the new build stays and the gateway comes back within the budget.
+H11O="$(make_box b11o legacy)"; S11O="$SANDBOX/stubs11o"; ST11O="$SANDBOX/state11o"
+make_stubs "$S11O" "$ST11O" versioned
+touch "$ST11O/npm_kills_gateway_health" "$ST11O/bootout_noop" "$ST11O/kill_unloads" "$ST11O/bootstrap_clears_health" "$ST11O/npm_respawns_gateway"
+echo hang > "$ST11O/doctor_mode"
+T11O0=$(date +%s)
+OUT11O="$(T_DOWN_BUDGET=2 T_DOCTOR_TIMEOUT=25 T_BOOTOUT_TIMEOUT=3 run_atomic "$H11O" "$S11O" "$ST11O")"; RC11O=$?
+T11O=$(( $(date +%s) - T11O0 ))
+NI11O="$(grep -c "openclaw@$OLD_V" "$ST11O/npm_installs" 2>/dev/null)"
+PV11O="$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$H11O/sup/lib/node_modules/openclaw/package.json" 2>/dev/null)"   # the INSTALLED package, not the stub's PATH copy
+if [ "$RC11O" -ne 70 ] && ! grep -qE 'ROLLBACK FAILED|binary restored to' <<<"$OUT11O" && [ "${NI11O:-0}" -eq 0 ] && [ "$PV11O" = "$NEW_V" ] && [ -f "$ST11O/loaded_ai.openclaw.gateway" ] && [ "$T11O" -lt 20 ]; then
+  pass "11o: hung doctor after the gateway died during the install is killed at the down budget (${T11O}s, not the 25 s bound); the new build stays and the gateway is back (rc=$RC11O, no old-build reinstall)"
+else
+  fail "11o: rc=$RC11O took=${T11O}s old-build installs=${NI11O:-0} version=$(cat "$ST11O/version" 2>/dev/null) loaded=$([ -f "$ST11O/loaded_ai.openclaw.gateway" ] && echo yes || echo NO). Output: $(echo "$OUT11O" | tail -15)"
+fi
+
+# 11p. A gateway that is only SLOW under npm load (/healthz misses, SAME pid) did not run the new build: the flag
+# stays off, so a failing doctor still rolls the previous build back.
+H11P="$(make_box b11p legacy)"; S11P="$SANDBOX/stubs11p"; ST11P="$SANDBOX/state11p"
+make_stubs "$S11P" "$ST11P" versioned
+touch "$ST11P/npm_kills_gateway_health" "$ST11P/bootstrap_clears_health"; echo fail > "$ST11P/doctor_mode"
+OUT11P="$(OC_ATOMIC_NEWGW_PROBES=1 run_atomic "$H11P" "$S11P" "$ST11P")"; RC11P=$?
+case "$OUT11P" in *"pid did not change"*) PID11P=yes ;; *) PID11P=no ;; esac
+if [ "$PID11P" = yes ] && [ "$(grep -c "openclaw@$OLD_V" "$ST11P/npm_installs" 2>/dev/null)" -ge 1 ]; then
+  pass "11p: same gateway pid after a missed /healthz is not a new-build run: old build restored (rc=$RC11P)"
+else
+  fail "11p: rc=$RC11P pid-note=$PID11P version=$(cat "$ST11P/version" 2>/dev/null). Output: $(echo "$OUT11P" | tail -15)"
+fi
 
 # 11e. FALSE-CLAIM GUARD: the rollback cannot re-load the gateway. It must NOT
 # claim success; it must exit 70 and name the job as down.
@@ -3187,6 +3259,16 @@ if [ "$RCRD" -ne 0 ] && grep -q 'exited 0 but the state database still shows rep
   pass "Reb-d: doctor --force exited 0 without rebinding: the run fails (rc=$RCRD), naming the still-repointed path"
 else
   fail "Reb-d: rc=$RCRD. Output: $OUTRD"
+fi
+
+# d2. incident 1: a doctor --fix --force that never returns during the rebind is killed AT the bound, and the gateway comes back
+ws_box brbf; echo hang > "$KST/doctor_mode"
+OUTRF="$(T_MODE=--rebind-workspaces T_DOCTOR_TIMEOUT=3 run_atomic "$KH" "$KS" "$KST")"; RCRF=$?
+if [ "$RCRF" -ne 0 ] && grep -q 'did not finish within 3s and was killed' <<<"$OUTRF" && [ -f "$KST/loaded_ai.openclaw.gateway" ] \
+   && ! grep -q 'ROLLBACK FAILED' <<<"$OUTRF"; then
+  pass "Reb-f: a hung doctor --fix --force in the rebind is killed at its 3s bound (rc=$RCRF) and the gateway is loaded again"
+else
+  fail "Reb-f: rc=$RCRF. Output: $OUTRF"
 fi
 
 # e. no --target-version, no install: a target is a usage error; the dry run names the plan and touches nothing
