@@ -28,11 +28,13 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -55,10 +57,23 @@ SKIP_WORDS = {"", "skip", "no", "none", "keep", "standard", "pass", "n/a", "."}
 SKIP_FIRST = re.compile(r"^(skip|no|nope|nah|none|keep|pass|standard|default|leave|n/?a)\b", re.I)
 
 
+# A reply that names a name ("No, call her Ava") is never a skip, even when it starts with "no".
+NAME_INTENT = re.compile(r"\b(call|name|go with|use|make it|how about|let'?s|should be|i (want|like|prefer|pick|choose))\b", re.I)
+# Chatty lead-ins and tails around a name: "Call him Mark", "I like Queenie", "Mark please".
+LEAD_IN = re.compile(r"^(?:(?:no|nope|nah|yes|yeah|ok|okay|well|hmm|um)\b[,.!]*\s*)?(?:please\s+)?"
+                     r"(?:(?:call|name)\s+(?:him|her|it|them|me)\b|make\s+it|go\s+with|let'?s\s+(?:go\s+with|call\s+it|use)|"
+                     r"use|how\s+about|i(?:'d|\s+would)?\s+(?:like|want|prefer|pick|choose|love|go\s+with)|"
+                     r"it\s+should\s+be|(?:the|its|his|her)\s+name\s+is|name\s+is|its)\b[:,]?\s*", re.I)
+TAIL = re.compile(r"[\s,.!]*\b(?:please|pls|thanks|thank\s+you|thx|ok|okay)\b[\s.!]*$", re.I)
+MAX_NAME_WORDS = 3
+
+
 def is_skip(raw):
     r = str(raw or "").strip()
     r = r.rstrip(".!").strip() or r
-    return r.lower() in SKIP_WORDS or bool(SKIP_FIRST.match(r))
+    if r.lower() in SKIP_WORDS:
+        return True
+    return bool(SKIP_FIRST.match(r)) and not NAME_INTENT.search(r)
 LOCK_STALE_SECONDS = 600
 SEND_TIMEOUT = 300
 MAX_WRITE_TRIES = 5
@@ -259,8 +274,8 @@ def gate(root):
         return False, "convert phase is %r, not retired" % st.get(PHASE_KEY)
     if rc.get("completed") is not True:
         return False, "convert receipt is not finished"
-    if rc.get("finished_phase") not in (None, "convert"):
-        return False, "convert receipt finished phase %r, not convert" % rc.get("finished_phase")
+    if rc.get("finished_phase") not in (None, "convert", "retire"):  # "retire" = the add-then-retire path (#4619)
+        return False, "convert receipt finished phase %r, not convert or retire" % rc.get("finished_phase")
     if rc.get("pending") or rc.get("step_failures") or rc.get("settings_proof_failure"):
         return False, "convert receipt still lists pending or failed steps"
     return True, "convert finished"
@@ -300,13 +315,26 @@ def load_state(root):
     return _json(state_path(root))
 
 
-def save_state(root, st):
-    p = state_path(root)
+def atomic_write(p, data, prefix):
+    """Replace `p` with `data`. mkstemp makes 0600 and the caller's owner, which would lock the gateway
+    user out of a file written by a root-run updater, so keep the old file's mode and owner (else the
+    folder's owner, mode 0644)."""
+    p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".zhc-welcome.")
+    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=prefix)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(st, fh, indent=2, sort_keys=True)
+        fh.write(data)
+    try:
+        ref = p.stat() if p.exists() else p.parent.stat()
+        os.chmod(tmp, (ref.st_mode & 0o777) if p.exists() else 0o644)
+        os.chown(tmp, ref.st_uid, ref.st_gid)
+    except OSError:  # not root: chown is not allowed, and the file is already ours
+        pass
     os.replace(tmp, p)
+
+
+def save_state(root, st):
+    atomic_write(state_path(root), json.dumps(st, indent=2, sort_keys=True), ".zhc-welcome.")
 
 
 def take_lock(root):
@@ -358,7 +386,7 @@ def owner_route(root, ceo):
 
 
 def deliver(root, ceo, text, protocol=""):
-    """The CEO agent says `text` to the owner. True only when the send is known to have gone out.
+    """The CEO agent says `text` to the owner. True when the send went out (or timed out, see below).
 
     Telegram: --deliver with an explicit --reply-channel and --reply-to (a bare --deliver cannot find
     a chat and still exits 0). App chat: the turn runs in the CEO's main session, where the owner's
@@ -375,6 +403,8 @@ def deliver(root, ceo, text, protocol=""):
     argv += ["--message-file", "-"]
     try:
         r = subprocess.run(argv, input=prompt, text=True, capture_output=True, timeout=SEND_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return True  # a slow model may still deliver: count it sent (a lost one is asked again after a day, a double is worse)
     except (OSError, subprocess.SubprocessError):
         return False
     # Exit 0 alone proves nothing: a failed Telegram send still exits 0 and says so in its output.
@@ -382,9 +412,11 @@ def deliver(root, ceo, text, protocol=""):
 
 
 def protocol_text():
-    me = os.path.abspath(__file__)
-    return ("Then, for each reply the owner sends to a naming question, run: "
-            "python3 %s answer --text \"<their exact reply>\" and send the owner what it prints. "
+    me = shlex.quote(os.path.abspath(__file__))
+    return ("Then, for each reply the owner sends to a naming question, find the name in it (Mark, not "
+            "\"call him Mark\") and run: python3 %s answer --text \"<only the name>\" and send the owner what "
+            "it prints. If the owner says skip, pass skip. If the reply is a question or has no name, answer "
+            "the owner yourself, do NOT run the command, and ask the naming question again. "
             "If you lose your place, run: python3 %s next. Never ask more than one question at a time."
             % (me, me))
 
@@ -400,11 +432,12 @@ def set_pointer(root, ceo, on):
     try:
         text = PTR_RE.sub("", p.read_text(encoding="utf-8") if p.is_file() else "")
         if on:
-            me = os.path.abspath(__file__)
+            me = shlex.quote(os.path.abspath(__file__))
             text = text.rstrip("\n") + (
-                "\n\n<!-- zhc-welcome:begin -->\nThe owner is naming the team. If the owner's message looks like a "
-                "reply to a naming question, run: python3 %s answer --text \"<their exact reply>\" and send "
-                "the owner what it prints. If unsure what was asked, run: python3 %s next.\n"
+                "\n\n<!-- zhc-welcome:begin -->\nThe owner is naming the team. If the owner's message is a "
+                "reply to a naming question, run: python3 %s answer --text \"<only the name in it>\" and send "
+                "the owner what it prints. If it is a question or has no name, answer it yourself and do not run "
+                "the command. If unsure what was asked, run: python3 %s next.\n"
                 "<!-- zhc-welcome:end -->\n" % (me, me))
         p.write_text(text, encoding="utf-8")
     except OSError:
@@ -413,8 +446,16 @@ def set_pointer(root, ceo, on):
 
 # ─── write-back ─────────────────────────────────────────────────────────────
 def clean_name(text):
-    s = re.sub(r"[^A-Za-z0-9 '\-.]", "", str(text or "")).strip(" .")
-    return re.sub(r"\s+", " ", s)[:24].strip()
+    """The name inside the owner's reply, or "" when the reply is not just a name (a question, a sentence).
+    Letters of any language are kept (José, Zoë); chat filler around the name is dropped."""
+    s = unicodedata.normalize("NFC", str(text or "")).strip()
+    if "?" in s:
+        return ""
+    for _ in range(2):
+        s = TAIL.sub("", LEAD_IN.sub("", s.strip(), count=1)).strip()
+    s = re.sub(r"[^\w '\-.]|_", "", s).strip(" .")
+    s = re.sub(r"\s+", " ", s)
+    return s[:24].strip() if len(s.split()) <= MAX_NAME_WORDS else ""
 
 
 def write_identity(workspace, title):
@@ -435,11 +476,7 @@ def write_identity(workspace, title):
         while at < len(lines) and lines[at].lstrip().startswith("<!--") and lines[at].rstrip().endswith("-->"):
             at += 1
         lines[at:at] = ["# " + title, ""]
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".IDENTITY.")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines))
-    os.replace(tmp, p)
+    atomic_write(p, "\n".join(lines), ".IDENTITY.")
 
 
 def _run(cmd):
@@ -496,11 +533,10 @@ def write_cc_card(agent_id, title):
     try:
         rows = call("GET", "/api/agents")
         rows = rows.get("agents", rows) if isinstance(rows, dict) else rows
-        row = next((r for r in rows if r.get("openclaw_agent_id") == agent_id), None)
-        if not row:
-            return False
-        call("PATCH", "/api/agents/%s" % row["id"], {"name": title})
-        return True
+        mine = [r for r in rows if r.get("openclaw_agent_id") == agent_id]
+        for row in mine:
+            call("PATCH", "/api/agents/%s" % row["id"], {"name": title})
+        return bool(mine)
     except (OSError, ValueError, TypeError, AttributeError, urllib.error.URLError):
         return False
 
@@ -555,8 +591,8 @@ def cmd_gate(a):
 
 def cmd_start(a):
     root = find_root(a.root)
-    ceo, items = build_plan(root)
     if a.dry_run:
+        ceo, items = build_plan(root)
         ok, why = gate(root)
         print("[dry-run] gate: %s (%s). Nothing is sent or written." % ("pass" if ok else "WOULD NOT SEND", why))
         kind, _chat, _acct = owner_route(root, ceo) if ceo else ("app", "", "")
@@ -572,6 +608,7 @@ def cmd_start(a):
     ok, why = gate(root)
     if not ok:
         print("zhc-welcome: not yet (%s)" % why); return 0
+    ceo, items = build_plan(root)
     if not ceo:
         print("zhc-welcome: no CEO agent found; not sending"); return 0
     lock = take_lock(root)

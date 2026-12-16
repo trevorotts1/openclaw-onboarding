@@ -389,13 +389,53 @@ class T(unittest.TestCase):
             self.assertTrue(z.is_skip(t), t)
         for t in ("Noah", "Mark", "Nora", "Queenie"):
             self.assertFalse(z.is_skip(t), t)
+        for t in ("No, call her Ava", "no, let's go with Ava"):
+            self.assertFalse(z.is_skip(t), t)
+
+    def test_name_is_pulled_out_of_a_chatty_reply(self):
+        for raw, want in (("Call him Mark", "Mark"), ("I like Queenie", "Queenie"), ("Mark please", "Mark"),
+                          ("No, call her Ava", "Ava"), ("How about Zoe?", ""), ("What does this mean?", ""),
+                          ("José", "José"), ("Zoë", "Zoë"), ("Renée", "Renée"), ("André", "André"),
+                          ("Mary Ann", "Mary Ann"), ("my dog is named Rex and he is great", "")):
+            self.assertEqual(z.clean_name(raw), want, raw)
+
+    def test_chatty_and_question_replies_write_the_bare_name_or_nothing(self):
+        self.run_cmd("start")
+        self.run_cmd("answer", "--text", "Call him Queenie")
+        self.assertEqual(self.names()["main"], "Queenie, CEO / Master Orchestrator")
+        for _ in range(4): self.run_cmd("answer", "--text", "skip")
+        _, out = self.run_cmd("answer", "--text", "What does this mean?")
+        self.assertIn("could not use", out)
+        self.assertEqual(self.names()["dept-creative-media"], "Head Of Creative & Media")
+        self.run_cmd("answer", "--text", "José")
+        self.assertEqual(self.names()["dept-creative-media"], "José, Head of Creative & Media")
+        self.assertIn("# José, Head of Creative & Media", (self.tmp / "ws-creative-media" / "IDENTITY.md").read_text())
+
+    def test_state_and_identity_files_stay_readable_and_script_path_is_quoted(self):
+        self.run_cmd("start"); self.run_cmd("answer", "--text", "Queenie")
+        for f in (z.state_path(self.root), self.tmp / "ws-main" / "IDENTITY.md"):
+            self.assertEqual(f.stat().st_mode & 0o044, 0o044, f)
+        self.assertIn(z.shlex.quote(os.path.abspath(z.__file__)), z.protocol_text())
+
+    def test_finished_chat_does_not_look_up_the_roster_again(self):
+        self.run_cmd("start")
+        with mock.patch.object(z, "build_plan", side_effect=AssertionError("planned")):
+            self.run_cmd("start")
+
+    def test_send_timeout_counts_as_sent_so_no_second_welcome(self):
+        import subprocess
+        with mock.patch.object(z.subprocess, "run", side_effect=subprocess.TimeoutExpired("x", 1)):
+            self.assertTrue(z.deliver(self.root, "main", "hi"))
 
     def test_final_message_ends_with_the_sign_off(self):
         self.assertTrue(z.final_text("OK, keeping the standard name.").endswith("say hello to any of them."))
 
-    def test_retire_path_receipt_does_not_open_the_gate(self):
+    def test_retire_path_receipt_opens_the_gate_but_an_unknown_phase_does_not(self):
         (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
             json.dumps({"completed": True, "finished_phase": "retire"}))
+        self.assertEqual(self.run_cmd("gate")[0], 0)
+        (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
+            json.dumps({"completed": True, "finished_phase": "add"}))
         self.assertEqual(self.run_cmd("gate")[0], 3)
         (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
             json.dumps({"completed": True, "finished_phase": "convert"}))
