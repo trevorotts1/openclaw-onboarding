@@ -1112,5 +1112,61 @@ class CeoRouting(unittest.TestCase):
         self.assertEqual(repair.board_unresolved(db, self.cfg(root)), [])
 
 
+    def test_reconcile_unarchives_only_the_converters_own_release(self):
+        root = self.fresh("unarch")
+        db = make_cc_db(root)
+        self.seed_folded_agents(root)
+        con = sqlite3.connect(str(db))
+        con.execute("ALTER TABLE workspaces ADD COLUMN archived_reason TEXT")
+        # a dedupe loser already archived under the id the converter would use
+        con.execute("INSERT INTO workspaces (id,name,slug,company_id,department_group) "
+                    "VALUES ('creative-media','Creative & Media','creative-media','c1','creative-media')")
+        con.execute("INSERT INTO workspaces (id,name,slug,company_id,department_group,archived_at,archived_reason) "
+                    "VALUES ('dept-creative-media','Creative & Media','dept-creative-media','c1','creative-media',"
+                    "'2026-12-01','deduped: loser of creative-media')")
+        con.commit(); con.close()
+        self.assert_converted(self.run_conv(root))
+        q = "SELECT archived_at, archived_reason FROM workspaces WHERE id='dept-creative-media'"
+        con = sqlite3.connect(str(db))
+        self.assertEqual(con.execute(q).fetchone(), ("2026-12-01", "deduped: loser of creative-media"))
+        # an operator archive survives a replayed reconcile
+        con.execute("UPDATE workspaces SET archived_reason='operator' WHERE id='dept-creative-media'")
+        con.commit()
+        repair.reconcile_cc(db, self.cfg(root), self.state(root))
+        self.assertEqual(con.execute(q).fetchone(), ("2026-12-01", "operator"))
+        # the converter's own release (stamped) does come back once the head is live
+        con.execute("UPDATE workspaces SET archived_reason=? WHERE id='dept-creative-media'", (repair.RELEASE_REASON,))
+        con.commit()
+        repair.reconcile_cc(db, self.cfg(root), self.state(root))
+        self.assertEqual(con.execute(q).fetchone(), (None, None))
+        con.close()
+
+    def test_release_group_stamps_its_reason(self):
+        root = self.fresh("relstamp")
+        db = make_cc_db(root)
+        con = sqlite3.connect(str(db))
+        con.execute("ALTER TABLE workspaces ADD COLUMN archived_reason TEXT")
+        con.execute("INSERT INTO workspaces (id,name,slug,company_id,department_group) "
+                    "VALUES ('dept-creative-media','Creative & Media','dept-creative-media','c1','creative-media')")
+        con.commit()
+        repair.release_group(db, self.cfg(root), "creative-media", "dept-creative-media", {})
+        row = con.execute("SELECT archived_at, archived_reason FROM workspaces WHERE id='dept-creative-media'").fetchone()
+        con.close()
+        self.assertTrue(row[0])
+        self.assertEqual(row[1], repair.RELEASE_REASON)
+
+    def test_board_unresolved_needs_an_agent_row_carrying_the_old_runtime_id(self):
+        # graphics: old agent live, but no non-archived agents row carries its runtime id, and no group head
+        root = self.fresh("unres")
+        db = make_cc_db(root)
+        cfg = self.cfg(root)
+        self.assertIn("dept-graphics", cfg["agents"]["entries"])
+        self.assertNotIn("graphics", repair.board_unresolved(db, cfg))
+        con = sqlite3.connect(str(db))
+        con.execute("UPDATE agents SET openclaw_agent_id='' WHERE id='a-gfx'")
+        con.commit(); con.close()
+        self.assertIn("graphics", repair.board_unresolved(db, cfg))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

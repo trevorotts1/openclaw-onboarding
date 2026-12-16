@@ -520,6 +520,9 @@ def _cols(db, table_name):
     return [r[1] for r in db.execute("PRAGMA table_info(%s)" % table_name)]
 
 
+RELEASE_REASON = "core-convert: head gone"  # stamped on the group row release_group archives
+
+
 def reconcile_cc(db_path, cfg, state, tbl=None):
     """Make the board match the live roster; never deletes a row.
 
@@ -592,9 +595,11 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         if not got:
                             continue
                         wid = got[0]
-                        if "archived_at" in ws_cols:  # released by an earlier run while the head was gone
-                            db.execute("UPDATE workspaces SET archived_at=NULL WHERE id=? AND archived_at IS NOT NULL",
-                                       ("dept-%s" % dept_id,))
+                        if "archived_at" in ws_cols and "archived_reason" in ws_cols:
+                            # only our own release comes back; an operator or dedupe archive stays archived
+                            db.execute("UPDATE workspaces SET archived_at=NULL, archived_reason=NULL WHERE id=? "
+                                       "AND archived_at IS NOT NULL AND archived_reason=?",
+                                       ("dept-%s" % dept_id, RELEASE_REASON))
                         row = db.execute("SELECT id FROM agents WHERE openclaw_agent_id=? AND workspace_id=?",
                                          (agent, wid)).fetchone() \
                             or db.execute("SELECT id FROM agents WHERE id=?", ("head-agent-%s" % wid,)).fetchone()
@@ -688,8 +693,9 @@ def release_group(db_path, cfg, group, head, was):
                                                         str((rows.get(old) or {}).get("name") or old), "Specialist", old))
                     n += 1
             if "archived_at" in cols:
-                n += db.execute("UPDATE workspaces SET archived_at=datetime('now') WHERE id=? AND archived_at IS NULL",
-                                (gid,)).rowcount
+                stamp = ", archived_reason='%s'" % RELEASE_REASON if "archived_reason" in cols else ""
+                n += db.execute("UPDATE workspaces SET archived_at=datetime('now')%s WHERE id=? AND archived_at IS NULL"
+                                % stamp, (gid,)).rowcount
             if "head_agent_id" in cols:
                 n += db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE id=? AND head_agent_id IS NOT NULL",
                                 (gid,)).rowcount
