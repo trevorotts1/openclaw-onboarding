@@ -71,13 +71,39 @@ done
 # the copy logs to the same .update-log. Foreground when WFU_FOREGROUND=1, when
 # --foreground is given, under self-update, or when no gateway is an ancestor
 # (terminal runs, tests). WFU_DETACH=1 forces it.
-# shortcut: a gateway ancestor is recognised by its command line (openclaw ... gateway);
-# upgrade path: have the OpenClaw cron runner export a marker instead.
+# A gateway ancestor is recognised by its argument vector, the same parser as
+# oc-atomic-upgrade.sh _gateway_cmdline_entry (copied: that script cannot be sourced without running).
+# shortcut: no marker from the cron runner; upgrade path: have it export one.
+_wfu_is_gateway_pid() (
+  local args tok seen=0 first=""
+  args="$(ps -o args= -p "$1" 2>/dev/null)"
+  [ -n "$args" ] || exit 1
+  case "$args" in *.app/*|*.app\ *) exit 1 ;; esac
+  set -f
+  for tok in $args; do
+    if [ -z "$first" ]; then
+      first="$tok"
+      case "$tok" in openclaw-gateway|*/openclaw-gateway) exit 0 ;; esac
+    fi
+    if [ "$seen" = "0" ]; then
+      case "$tok" in
+        -*) ;;
+        node|*/node|nodejs|*/nodejs) ;;
+        openclaw|*/openclaw|*/openclaw.mjs|*/openclaw.real|*/openclaw/dist/*.js|*/openclaw/dist/*.mjs) seen=1 ;;
+        *) exit 1 ;;
+      esac
+      continue
+    fi
+    case "$tok" in -*) continue ;; esac
+    [ "$tok" = "gateway" ] && exit 0
+    exit 1
+  done
+  exit 1
+)
 _wfu_gateway_ancestor() {
-  local cur="$$" n=0 a
+  local cur="$$" n=0
   while [ -n "$cur" ] && [ "$cur" -gt 1 ] 2>/dev/null && [ "$n" -lt 64 ]; do
-    a="$(ps -o args= -p "$cur" 2>/dev/null)"
-    case "$a" in *openclaw-gateway*|*openclaw*" gateway run"*|*openclaw*" gateway --"*|*"openclaw gateway"*) return 0 ;; esac
+    _wfu_is_gateway_pid "$cur" && return 0
     cur="$(ps -o ppid= -p "$cur" 2>/dev/null | tr -d ' ')"
     n=$((n + 1))
   done

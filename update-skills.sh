@@ -879,8 +879,12 @@ oc_bounded_run() {
     if command -v timeout >/dev/null 2>&1; then timeout -k 5 "$secs" "$@"; return $?; fi
     if command -v gtimeout >/dev/null 2>&1; then gtimeout -k 5 "$secs" "$@"; return $?; fi
     if command -v perl >/dev/null 2>&1; then
-      perl -e 'alarm shift; exec @ARGV or exit 127' "$secs" "$@"
-      case $? in 142) return 124 ;; *) return $? ;; esac
+      # The child gets its own process group and the alarm kills the whole group, so a grandchild
+      # holding the $(...) output pipe cannot keep the capture blocked past the bound.
+      perl -e 'my $s=shift; my $p=fork; if(!$p){setpgrp(0,0); exec @ARGV or exit 127}
+        $SIG{ALRM}=sub{kill "KILL",-$p; exit 124}; alarm $s; waitpid $p,0; my $r=$?; alarm 0;
+        exit($r&127 ? 128+($r&127) : $r>>8)' "$secs" "$@"
+      return $?
     fi
     echo "    [bounded] WARN: deadline helper unavailable (scripts/run-with-deadline.py or python3 missing) -- this child runs UNBOUNDED; install a full bundle" >&2
     "$@"

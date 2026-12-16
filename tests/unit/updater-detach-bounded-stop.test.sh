@@ -8,7 +8,7 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/updater-detach.XXXXXX")"; trap 'rm -rf "$T"' EXI
 PASS=0; FAIL=0
 ok()  { echo "  PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
-fn() { awk -v n="$2" '$0 ~ "^"n"\\(\\) *\\{"{p=1} p{print} p&&/^}/{exit}' "$1"; }  # extract one top-level function
+fn() { awk -v n="$2" '$0 ~ "^"n"\\(\\) *[{(]"{p=1} p{print} p&&/^[})]/{exit}' "$1"; }  # extract one top-level function
 
 # ---- 1. weekly-full-update.sh detaches when a gateway process is an ancestor -------------
 export HOME="$T/home"; mkdir -p "$HOME/.openclaw/skills"
@@ -23,6 +23,32 @@ out="$(exec -a openclaw-gateway bash -c 'bash "$1" --foreground 2>&1; echo "rc=$
 case "$out" in *"rc=78"*) ok "--foreground stays in the foreground" ;; *) bad "--foreground detached: $out" ;; esac
 out="$(bash "$R/scripts/weekly-full-update.sh" 2>&1; echo "rc=$?")"
 case "$out" in *"rc=78"*) ok "no gateway ancestor: foreground (terminal runs unchanged)" ;; *) bad "detached without gateway: $out" ;; esac
+
+# ---- 1b. THE INCIDENT: the gateway is killed mid-run and the updater must finish -----------
+# A copy of the script whose body after the detach block is a 4 s job that logs FINISHED.
+awk '/^# >>> RELEASE-PIN BEGIN/{exit} {print}' "$R/scripts/weekly-full-update.sh" > "$T/wfu-fake.sh"
+printf 'sleep 4; echo FINISHED >> "$HOME/.openclaw/skills/.update-log"; exit 0\n' >> "$T/wfu-fake.sh"
+: > "$HOME/.openclaw/skills/.update-log"
+# the fake gateway is its own session/process group, like the real one; the cron runs the script under it
+python3 -c 'import subprocess,sys;subprocess.Popen(["bash","-c",sys.argv[1]],start_new_session=True,stdout=open(sys.argv[2],"w"),stderr=subprocess.STDOUT)' \
+  "exec -a openclaw-gateway bash -c 'echo \$\$ > \"$T/gw.pid\"; bash \"$T/wfu-fake.sh\"; sleep 60'" "$T/gw.out"
+for _ in $(seq 1 100); do grep -q DETACHED "$T/gw.out" 2>/dev/null && break; sleep 0.1; done
+gpid="$(cat "$T/gw.pid" 2>/dev/null)"
+{ [ -n "$gpid" ] && grep -q DETACHED "$T/gw.out"; } && ok "fake gateway ran the updater, which detached (gateway pid $gpid)" || bad "no detach under fake gateway: $(cat "$T/gw.out" 2>/dev/null)"
+[ -n "$gpid" ] && kill -KILL -- "-$gpid" 2>/dev/null; [ -n "$gpid" ] && kill -KILL "$gpid" 2>/dev/null   # the rebind stops the gateway: whole group dies
+for _ in $(seq 1 150); do grep -q FINISHED "$HOME/.openclaw/skills/.update-log" 2>/dev/null && break; sleep 0.1; done
+grep -q FINISHED "$HOME/.openclaw/skills/.update-log" && ok "gateway killed mid-run: the updater still ran to the end" || bad "updater died with the gateway"
+
+# ---- 1c. gateway command lines with no trailing flags are recognised ----------------------
+eval "$(fn "$R/scripts/weekly-full-update.sh" _wfu_is_gateway_pid)"
+# stub ps so the parser sees chosen argument vectors
+for a in "node /app/openclaw.mjs gateway" "/usr/local/bin/openclaw.real gateway" "node /usr/lib/node_modules/openclaw/dist/index.js gateway" "openclaw gateway run --port 1"; do
+  ps() { echo "$a"; }; _wfu_is_gateway_pid 1 && ok "gateway recognised: $a" || bad "gateway missed: $a"
+done
+for a in "openclaw gateway-status" "node /app/server.mjs" "bash weekly-full-update.sh" "/Applications/OpenClaw.app/Contents/MacOS/x gateway"; do
+  ps() { echo "$a"; }; _wfu_is_gateway_pid 1 && bad "not a gateway but matched: $a" || ok "not a gateway: $a"
+done
+unset -f ps
 
 # ---- 2. update-skills.sh: bounded child + dead 'running' marker --------------------------
 export OC_CONFIG="$HOME/.openclaw" SKILLS_DIR="$HOME/.openclaw/skills" ONBOARDING_DIR="$T/empty" _SCRIPT_DIR="$T/empty"; mkdir -p "$T/empty"
@@ -39,7 +65,7 @@ printf '{"state":"running","pid":%s,"started_at":"x"}' "$$" > "$SKILLS_DIR/.onbo
 
 # ---- 3. oc-atomic-upgrade.sh: scaled stop wait, SIGKILL escalation ------------------------
 A="$R/scripts/oc-atomic-upgrade.sh"
-{ echo 'BOOTOUT_TIMEOUT=60; BOOTOUT_EXPLICIT=""'; fn "$A" _bootout_wait_seconds; fn "$A" _stop_gateway_job; } > "$T/oc.sh"
+{ echo 'BOOTOUT_TIMEOUT=60; BOOTOUT_EXPLICIT=""'; fn "$A" _agent_scaled_seconds; fn "$A" _bootout_wait_seconds; fn "$A" _health_forward_seconds; fn "$A" _stop_gateway_job; } > "$T/oc.sh"
 . "$T/oc.sh"
 _oc_store_count() { echo 59; }
 [ "$(_bootout_wait_seconds)" = 266 ] && ok "59 agents -> 266 s stop wait (was a flat 60)" || bad "scaled wait = $(_bootout_wait_seconds)"
@@ -47,7 +73,18 @@ _oc_store_count() { echo 900; }; [ "$(_bootout_wait_seconds)" = 600 ] && ok "wai
 _oc_store_count() { echo 59; }; BOOTOUT_EXPLICIT=1; [ "$(_bootout_wait_seconds)" = 60 ] && ok "explicit OC_ATOMIC_BOOTOUT_TIMEOUT wins" || bad "explicit"; BOOTOUT_EXPLICIT=""
 SUPERVISOR=launchd; UIDN=1; GATEWAY_LABEL=x
 _poll() { shift; "$@"; }; _gateway_unloaded() { [ -f "$T/killed" ]; }; _gateway_pid() { echo 4242; }
-kill() { : > "$T/killed"; }; launchctl() { :; }; _warn() { :; }; _err() { :; }; _ok() { :; }
-_stop_gateway_job && ok "gateway that ignores the stop is SIGKILLed and the run goes on" || bad "stop refused instead of escalating"
+launchctl() { [ "$1" = kill ] && : > "$T/killed"; return 0; }; _warn() { :; }; _err() { :; }; _ok() { :; }
+kill() { echo "bare kill(1) must not be used: $*" >> "$T/barekill"; }
+_stop_gateway_job && [ ! -f "$T/barekill" ] && ok "gateway that ignores the stop is SIGKILLed and the run goes on" || bad "stop refused instead of escalating"
+
+HEALTH_TIMEOUT=60; HEALTH_EXPLICIT=""; _oc_store_count() { echo 59; }
+[ "$(_health_forward_seconds)" = 266 ] && ok "forward /healthz proof scales too: 59 agents -> 266 s (was a flat 60)" || bad "forward health wait = $(_health_forward_seconds)"
+
+# the down-time budget (doctor's bound) scales with agents unless an operator set it
+eval "$(fn "$A" _down_mark_stopped)"; _now() { echo 1000; }; _say() { :; }
+DOWN_STARTED=""; DOWN_BUDGET=300; DOWN_BUDGET_SOURCE=rule; _oc_store_count() { echo 59; }; _down_mark_stopped t
+[ "$DOWN_BUDGET" = 356 ] && ok "59 agents: default down budget 300 -> 356 s so doctor is not killed mid-migration" || bad "budget = $DOWN_BUDGET"
+DOWN_STARTED=""; DOWN_BUDGET=300; DOWN_BUDGET_SOURCE=OC_ATOMIC_DOWN_BUDGET_SECONDS; _down_mark_stopped t
+[ "$DOWN_BUDGET" = 300 ] && ok "an explicit down budget is never scaled" || bad "explicit budget changed: $DOWN_BUDGET"
 
 echo "passed=$PASS failed=$FAIL"; [ "$FAIL" -eq 0 ]

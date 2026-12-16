@@ -192,3 +192,8 @@ jobs:
         run: |
           chmod +x tests/unit/fleet-standards-legacy-exec-mode.test.sh
           bash tests/unit/fleet-standards-legacy-exec-mode.test.sh
+      - name: "Updater survives the gateway; bounded stop; box update lock"
+        run: |
+          chmod +x tests/unit/updater-detach-bounded-stop.test.sh tests/unit/box-update-lock.test.sh
+          bash tests/unit/updater-detach-bounded-stop.test.sh
+          bash tests/unit/box-update-lock.test.sh

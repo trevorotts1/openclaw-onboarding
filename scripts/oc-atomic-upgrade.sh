@@ -280,7 +280,8 @@
 #                                    up to ExitTimeOut, 20s by default, to exit).
 #   OC_ATOMIC_HEALTH_TIMEOUT         seconds a ROLLBACK waits to PROVE the gateway
 #                                    is back: job loaded, pid present, and
-#                                    GET /healthz == 200 (default 60)
+#                                    GET /healthz == 200 (default 60). The FORWARD start's proof scales with
+#                                    the agent count unless this is set (30 s + 4 s per agent, cap 600).
 #   OC_ATOMIC_SETTLE_SECONDS         after a ROLLBACK first sees the gateway healthy
 #                                    it keeps watching this long and re-checks
 #                                    (same pid, still loaded, /healthz 200) before
@@ -321,7 +322,9 @@
 #                                    measurement. A test seam; unset = `date +%s`.
 #   OC_ATOMIC_DOWN_BUDGET_SECONDS    v1.8.0: the most seconds the gateway may be down. On reaching it before
 #                                    doctor exits 0, doctor is killed and the previous build is restored and
-#                                    started (rollback, exit 78). Default 300 (the 5-minute rule). A value of
+#                                    started (rollback, exit 78). Default 300 (the 5-minute rule), raised to
+#                                    120 s + 4 s per agent (cap 900) on boxes with many agents, whose doctor
+#                                    migrates one database per agent (~3 s each). A value of
 #                                    0 disables the bound and records that it was disabled.
 #                                    OC_ATOMIC_DOCTOR_TIMEOUT still OVERRIDES for an operator who chooses a
 #                                    longer window: an explicit value above 300 raises this bound to it.
@@ -385,6 +388,7 @@ NPM_BIN="${OC_ATOMIC_NPM:-npm}"
 BOOTOUT_TIMEOUT="$(_uint "${OC_ATOMIC_BOOTOUT_TIMEOUT:-}" 60)"
 BOOTOUT_EXPLICIT=""; [ -z "${OC_ATOMIC_BOOTOUT_TIMEOUT:-}" ] || BOOTOUT_EXPLICIT=1
 HEALTH_TIMEOUT="$(_uint "${OC_ATOMIC_HEALTH_TIMEOUT:-}" 60)"
+HEALTH_EXPLICIT=""; [ -z "${OC_ATOMIC_HEALTH_TIMEOUT:-}" ] || HEALTH_EXPLICIT=1
 SETTLE_SECONDS="$(_uint "${OC_ATOMIC_SETTLE_SECONDS:-}" 25)"
 DOCTOR_TIMEOUT="$(_uint "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" 3000)"
 DOCTOR_LOOP_LINES="$(_uint "${OC_ATOMIC_DOCTOR_LOOP_LINES:-}" 5)"
@@ -1142,6 +1146,15 @@ _step_file() { printf '%s' "$(_root_or_guess)/logs/.gateway-down.step"; }
 _down_mark_stopped() {
   [ -n "$DOWN_STARTED" ] && return 0
   DOWN_STARTED="$(_now)"
+  # The 300 s rule is a default, not a promise a 59-agent box can keep: its doctor migrates ~3 s per agent
+  # (Kofi Bryant, Eddie Otts 2026-12-15). Scale the DEFAULT with the agent count; an explicit value wins.
+  if [ "$DOWN_BUDGET_SOURCE" = "rule" ]; then
+    local _dn; _dn="$(_oc_store_count 2>/dev/null)"; case "$_dn" in ''|*[!0-9]*) _dn=0 ;; esac
+    if [ $((120 + 4 * _dn)) -gt "$DOWN_BUDGET" ]; then
+      DOWN_BUDGET=$((120 + 4 * _dn)); [ "$DOWN_BUDGET" -le 900 ] || DOWN_BUDGET=900
+      DOWN_BUDGET_SOURCE="rule scaled for $_dn agents"
+    fi
+  fi
   _say "down-time : clock started at $DOWN_STARTED ($1)"
   return 0
 }
@@ -1258,14 +1271,19 @@ _trap_exit() {
 # 2026-12-15: it outlived the flat 60s, the run refused to stop, refused to roll back, and the box
 # sat down ~7.5 min). So the default scales with the agent count; an explicit
 # OC_ATOMIC_BOOTOUT_TIMEOUT always wins. Capped at 600.
-_bootout_wait_seconds() {
-  local n t="$BOOTOUT_TIMEOUT"
-  [ -z "$BOOTOUT_EXPLICIT" ] || { printf '%s' "$t"; return 0; }
+# $1 = flat default, $2 = 1 when the operator set it explicitly (then it wins unchanged).
+_agent_scaled_seconds() {
+  local n t="$1"
+  [ -z "$2" ] || { printf '%s' "$t"; return 0; }
   n="$(_oc_store_count 2>/dev/null)"; case "$n" in ''|*[!0-9]*) n=0 ;; esac
   [ $((30 + 4 * n)) -le "$t" ] || t=$((30 + 4 * n))
   [ "$t" -le 600 ] || t=600
   printf '%s' "$t"
 }
+_bootout_wait_seconds() { _agent_scaled_seconds "$BOOTOUT_TIMEOUT" "$BOOTOUT_EXPLICIT"; }
+# The forward start's /healthz proof: a new gateway migrating per-agent databases does not answer
+# until it is done, so the same scaling applies (the rollback proofs stay flat: the old build migrates nothing).
+_health_forward_seconds() { _agent_scaled_seconds "$HEALTH_TIMEOUT" "$HEALTH_EXPLICIT"; }
 _stop_gateway_job() {
   local bt gp
   bt="$(_bootout_wait_seconds)"
@@ -1277,7 +1295,8 @@ _stop_gateway_job() {
         # ExitTimeOut anyway) so the run keeps control instead of refusing and abandoning the box.
         gp="$(_gateway_pid)"
         _warn "gateway job $GATEWAY_LABEL is STILL LOADED ${bt}s after bootout (pid ${gp:-none}) - SIGKILL"
-        [ -z "$gp" ] || kill -KILL "$gp" 2>/dev/null
+        # launchctl kill, not kill(1): it names the job, never a bare pid that could be someone else's
+        launchctl kill KILL "gui/$UIDN/$GATEWAY_LABEL" >/dev/null 2>&1
         if ! _poll 30 _gateway_unloaded; then
           _err "gateway job $GATEWAY_LABEL is STILL LOADED ${bt}s + 30s after bootout and SIGKILL — refusing to continue"
           return 1
@@ -1842,7 +1861,8 @@ _prove_started() {
   # /healthz 200; the stability hold below (STABILITY_SECONDS, 25s by default) runs AFTER the gateway is
   # already answering, so closing the clock at the end of it would report ~30s more outage than the box
   # had. This probe only closes the clock: a miss here changes nothing (the proof below still decides).
-  _poll "$HEALTH_TIMEOUT" _healthz_ok && _down_mark_serving
+  local hw; hw="$(_health_forward_seconds)"
+  _poll "$hw" _healthz_ok && _down_mark_serving
   if [ "$STABILITY_SECONDS" -le 0 ]; then
     _warn "stability window disabled (OC_ATOMIC_STABILITY_SECONDS=$STABILITY_SECONDS) — 'stayed up' was NOT proven"
   else
@@ -1859,8 +1879,8 @@ _prove_started() {
     fi
   fi
   # A stable pid is a process, not a service: require it to ANSWER, same as the rollback.
-  if ! _poll "$HEALTH_TIMEOUT" _healthz_ok; then
-    _err "the gateway is up (pid $(_gateway_pid)) but GET /healthz never answered 200 within ${HEALTH_TIMEOUT}s"
+  if ! _poll "$hw" _healthz_ok; then
+    _err "the gateway is up (pid $(_gateway_pid)) but GET /healthz never answered 200 within ${hw}s"
     return 1
   fi
   # v1.8.0: idempotent — the clock was already closed by the first-200 probe just above; this keeps
@@ -2894,8 +2914,18 @@ _rollback() {
         proved="$proved gateway(loaded+pid+healthz200)"
         STATE_QUIESCED=0
       else
-        _err "GATEWAY RESTORE NOT PROVEN — the box is DOWN or unhealthy"
-        failed=1
+        # Always bring the gateway back: one more bounded attempt (after reaping whatever holds the
+        # state database) before this counts as a failed rollback that needs a human.
+        _warn "gateway restore not proven - last-ditch restart before giving up"
+        _reap_orphan_gateways "last-ditch restart" || true
+        _reap_state_holders "last-ditch restart" || true
+        if _restore_gateway; then
+          proved="$proved gateway(loaded+pid+healthz200, last-ditch)"
+          STATE_QUIESCED=0
+        else
+          _err "GATEWAY RESTORE NOT PROVEN — the box is DOWN or unhealthy"
+          failed=1
+        fi
       fi
     else
       _say "no loaded gateway ($SUPERVISOR) when this began — nothing was booted out, nothing to put back"
@@ -2913,14 +2943,6 @@ _rollback() {
   fi
   _mac_app_check || true
 
-  # Always bring the gateway back: a failed rollback must not also leave a healthy-to-start gateway down.
-  # One more bounded attempt when this run took it down and the package on disk is complete.
-  if [ "$failed" = "1" ] && [ "$GATEWAY_LOADED_AT_START" = "1" ] && ! _healthz_ok && _package_complete; then
-    _warn "rollback failed with the gateway down - last-ditch restart before giving up"
-    _reap_orphan_gateways "last-ditch restart" || true
-    _reap_state_holders "last-ditch restart" || true
-    _restore_gateway && { STATE_QUIESCED=0; _down_mark_serving; } || true
-  fi
   if [ "$failed" = "1" ]; then
     _down_record >/dev/null 2>&1 || true
     echo "" >&2
