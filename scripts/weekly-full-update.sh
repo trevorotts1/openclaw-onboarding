@@ -74,9 +74,21 @@ done
 # A gateway ancestor is recognised by its argument vector, the same parser as
 # oc-atomic-upgrade.sh _gateway_cmdline_entry (copied: that script cannot be sourced without running).
 # shortcut: no marker from the cron runner; upgrade path: have it export one.
+# ps first; a slim container without procps has only /proc, so read that when ps gives nothing.
+_wfu_pid_args() {
+  local _wa; _wa="$(ps -o args= -p "$1" 2>/dev/null)"
+  [ -n "$_wa" ] || _wa="$( { tr '\0' ' ' < "/proc/$1/cmdline"; } 2>/dev/null)"
+  printf '%s' "$_wa"
+}
+# Parent pid: ps, else field 4 of /proc/<pid>/stat (taken after the last ")" because the command name may hold spaces).
+_wfu_pid_ppid() {
+  local _wp; _wp="$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')"
+  [ -n "$_wp" ] || _wp="$(sed -e 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f2)"
+  printf '%s' "$_wp"
+}
 _wfu_is_gateway_pid() (
   local args tok seen=0 first=""
-  args="$(ps -o args= -p "$1" 2>/dev/null)"
+  args="$(_wfu_pid_args "$1")"
   [ -n "$args" ] || exit 1
   case "$args" in *.app/*|*.app\ *) exit 1 ;; esac
   set -f
@@ -104,9 +116,11 @@ _wfu_gateway_ancestor() {
   local cur="$$" n=0
   while [ -n "$cur" ] && [ "$cur" -gt 1 ] 2>/dev/null && [ "$n" -lt 64 ]; do
     _wfu_is_gateway_pid "$cur" && return 0
-    cur="$(ps -o ppid= -p "$cur" 2>/dev/null | tr -d ' ')"
+    cur="$(_wfu_pid_ppid "$cur")"
     n=$((n + 1))
   done
+  # Neither ps nor /proc could even describe this shell: detection is blind, so say so instead of silently running in the foreground.
+  [ -n "$(_wfu_pid_args "$$")" ] || echo "[weekly-full-update] WARNING: cannot read process information (no ps, no /proc): gateway-ancestor detection is blind; set WFU_DETACH=1 to force detaching" >&2
   return 1
 }
 _wfu_detach_self() {
@@ -141,7 +155,7 @@ _wfu_detach_self() {
   # environment: the .ran marker makes that re-run clean up and remove the job instead of running the updater
   # twice, and the env file lives until the end so a re-run never starts without the box's settings.
   ran="$dir/weekly-full-update.$$.ran"
-  cmd="set -m; if [ -e $(printf '%q' "$ran") ]; then rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; exit 0; fi; : > $(printf '%q' "$ran"); . $(printf '%q' "$envf"); bash $(printf '%q' "$copy") $WFU_FLAGS </dev/null >>$(printf '%q' "$log") 2>&1 & p=\$!; ( sleep $maxs; echo \"[weekly-full-update] DEADLINE ${maxs}s reached - stopping the detached updater so it cannot hold the lease forever\" >>$(printf '%q' "$log"); kill -TERM -- -\$p; sleep 10; kill -KILL -- -\$p ) >/dev/null 2>&1 & w=\$!; wait \$p; kill \$w >/dev/null 2>&1; rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; true"
+  cmd="set -m; if [ -e $(printf '%q' "$ran") ]; then rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; exit 0; fi; : > $(printf '%q' "$ran"); . $(printf '%q' "$envf"); bash $(printf '%q' "$copy") $WFU_FLAGS </dev/null >>$(printf '%q' "$log") 2>&1 & p=\$!; ( sleep $maxs; echo \"[weekly-full-update] DEADLINE ${maxs}s reached - stopping the detached updater so it cannot hold the lease forever\" >>$(printf '%q' "$log"); kill -TERM -- -\$p; sleep 10; kill -KILL -- -\$p ) >/dev/null 2>&1 & w=\$!; wait \$p; rc=\$?; kill \$w >/dev/null 2>&1; echo \"[weekly-full-update \$(date '+%Y-%m-%d %H:%M:%S')] detached updater exited rc=\$rc\" >>$(printf '%q' "$log"); rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; true"
   if [ "$(uname -s)" = "Darwin" ] && command -v launchctl >/dev/null 2>&1 \
      && launchctl submit -l "$label" -- /bin/bash -c "$cmd" >/dev/null 2>&1; then how="launchd one-shot $label"
   elif command -v setsid >/dev/null 2>&1; then

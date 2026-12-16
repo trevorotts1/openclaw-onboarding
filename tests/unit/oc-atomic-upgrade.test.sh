@@ -363,6 +363,8 @@ if [ "\${1:-}" = "install" ]; then
   if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/npm_half_new" ]; then rm -f "\$ENTRY"; echo "npm ERR! killed" >&2; exit 1; fi
   # a reinstall of the OLD build that leaves the same half-written tree
   if [ "\$VER" = "$OLD_V" ] && [ -f "\$STATE/half_old_install" ]; then rm -f "\$ENTRY"; fi
+  # Kofi Bryant 2026-12-15: the respawned NEW gateway is migrating agent databases, so it stops answering /healthz
+  if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/npm_kills_gateway_health" ]; then touch "\$STATE/healthz_down"; fi
   # after the NEW install, launchd stops honouring bootout (the rollback cannot hold the job stopped)
   if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/arm_bootout_noop_after_install" ]; then touch "\$STATE/bootout_noop"; fi
   exit 0
@@ -445,6 +447,7 @@ case "\${1:-}" in
     if [ -f "\$STATE/bootstrap_fail_once" ]; then rm -f "\$STATE/bootstrap_fail_once"; exit 1; fi    # the first start fails, the next works
     [ -f "\$STATE/loaded_\$LBL" ] && exit 17     # already loaded / still tearing down
     touch "\$STATE/loaded_\$LBL"
+    [ -f "\$STATE/bootstrap_clears_health" ] && rm -f "\$STATE/healthz_down"   # a started gateway answers again
     rm -f "\$STATE/ps_etime"                    # a (re)started gateway is a brand-new process
     exit 0
     ;;
@@ -1113,6 +1116,21 @@ if [ "$RC11N" -eq 78 ] && [ "$LD11N" = yes ]; then
   pass "11n: failed first restore -> last-ditch restart brought the gateway back (rc=78, not 70)"
 else
   fail "11n: last-ditch restore (rc=$RC11N, last-ditch ran=$LD11N). Output: $OUT11N"
+fi
+
+# 11o. KOFI'S SEQUENCE end to end: the gateway stops answering during the install-first step (the respawned new
+# build is migrating agent databases), then ignores the stop signal (killed after the wait), so the stop has used
+# the down budget before doctor starts. The previous build can never read those migrated databases, so doctor
+# must still run to the end and the NEW binary stays: no reinstall of the old build, the box comes back.
+H11O="$(make_box b11o legacy)"; S11O="$SANDBOX/stubs11o"; ST11O="$SANDBOX/state11o"
+make_stubs "$S11O" "$ST11O" versioned
+touch "$ST11O/npm_kills_gateway_health" "$ST11O/bootout_noop" "$ST11O/kill_unloads" "$ST11O/bootstrap_clears_health"
+OUT11O="$(T_DOWN_BUDGET=1 T_BOOTOUT_TIMEOUT=3 run_atomic "$H11O" "$S11O" "$ST11O")"; RC11O=$?
+NI11O="$(grep -c "openclaw@$OLD_V" "$ST11O/npm_installs" 2>/dev/null)"
+if [ "$RC11O" -eq 0 ] && [ "${NI11O:-0}" -eq 0 ] && [ "$(cat "$ST11O/version")" = "$NEW_V" ] && [ -f "$ST11O/loaded_ai.openclaw.gateway" ]; then
+  pass "11o: gateway dead during the install + slow stop: doctor finishes, the new build stays and the gateway is back (rc=0, no old-build reinstall)"
+else
+  fail "11o: rc=$RC11O old-build installs=${NI11O:-0} version=$(cat "$ST11O/version" 2>/dev/null) loaded=$([ -f "$ST11O/loaded_ai.openclaw.gateway" ] && echo yes || echo NO). Output: $(echo "$OUT11O" | tail -15)"
 fi
 
 # 11e. FALSE-CLAIM GUARD: the rollback cannot re-load the gateway. It must NOT

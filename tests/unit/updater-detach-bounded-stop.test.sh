@@ -40,6 +40,24 @@ sleep 1   # FIXED: the rebind kills the gateway ~1 s in, whether or not the upda
 for _ in $(seq 1 150); do grep -q FINISHED "$HOME/.openclaw/skills/.update-log" 2>/dev/null && break; sleep 0.1; done
 grep -q FINISHED "$HOME/.openclaw/skills/.update-log" && ok "gateway killed mid-run: the updater still ran to the end" || bad "updater died with the gateway"
 
+# the detached copy's exit status is written to the log (the cron wrapper itself always exits 0)
+for _ in $(seq 1 100); do grep -q "detached updater exited rc=0" "$HOME/.openclaw/skills/.update-log" 2>/dev/null && break; sleep 0.1; done
+grep -q "detached updater exited rc=0" "$HOME/.openclaw/skills/.update-log" && ok "detached updater's exit status is logged (rc=0)" || bad "detached exit status not logged"
+awk '/^# >>> RELEASE-PIN BEGIN/{exit} {print}' "$R/scripts/weekly-full-update.sh" > "$T/wfu-rc.sh"; printf 'exit 75\n' >> "$T/wfu-rc.sh"
+: > "$HOME/.openclaw/skills/.update-log"; WFU_DETACH=1 bash "$T/wfu-rc.sh" >/dev/null 2>&1
+for _ in $(seq 1 100); do grep -q "exited rc=75" "$HOME/.openclaw/skills/.update-log" 2>/dev/null && break; sleep 0.1; done
+grep -q "detached updater exited rc=75" "$HOME/.openclaw/skills/.update-log" && ok "a paused/failed detached run (exit 75) is visible in .update-log" || bad "exit 75 not logged: $(cat "$HOME/.openclaw/skills/.update-log")"
+
+# ---- 1f. ps missing or failing: /proc still identifies the gateway; with neither, a warning is printed ----
+mkdir -p "$T/nops"; printf '#!/bin/sh\nexit 1\n' > "$T/nops/ps"; chmod +x "$T/nops/ps"
+if [ -r /proc/$$/cmdline ]; then
+  out="$(PATH="$T/nops:$PATH" exec -a openclaw-gateway bash -c 'bash "$1" --foreground 2>&1; WFU_DETACH= PATH="$2:$PATH" bash "$1" 2>&1; echo "rc=$?"' _ "$R/scripts/weekly-full-update.sh" "$T/nops")"
+  case "$out" in *"DETACHED from the gateway process tree"*) ok "no working ps: the gateway ancestor is still found through /proc" ;; *) bad "no /proc fallback: $out" ;; esac
+else
+  out="$(PATH="$T/nops:$PATH" bash "$R/scripts/weekly-full-update.sh" 2>&1)"
+  case "$out" in *"gateway-ancestor detection is blind"*) ok "no ps and no /proc: a warning is printed instead of silence" ;; *) bad "blind detection is silent: $out" ;; esac
+fi
+
 
 # ---- 1d. the detached copy has its own overall deadline (the cron timeout only covers the wrapper) ----
 awk '/^# >>> RELEASE-PIN BEGIN/{exit} {print}' "$R/scripts/weekly-full-update.sh" > "$T/wfu-hang.sh"
@@ -67,6 +85,7 @@ else bad "child pid '$cpid' alive=$(kill -0 "$cpid" 2>/dev/null && echo yes || e
 unset OPENCLAW_UPDATE_LEASE
 
 # ---- 1c. gateway command lines with no trailing flags are recognised ----------------------
+eval "$(fn "$R/scripts/weekly-full-update.sh" _wfu_pid_args)"
 eval "$(fn "$R/scripts/weekly-full-update.sh" _wfu_is_gateway_pid)"
 # stub ps so the parser sees chosen argument vectors
 for a in "node openclaw.mjs gateway" "node /app/openclaw.mjs gateway" "/usr/local/bin/openclaw.real gateway" "node /usr/lib/node_modules/openclaw/dist/index.js gateway" "openclaw gateway run --port 1"; do

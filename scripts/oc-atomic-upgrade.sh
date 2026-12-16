@@ -455,6 +455,7 @@ elif [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ]; then
   unset _down_dt
 fi
 DOCTOR_BOUNDED_BY_DOWN=0   # 1 once the down budget (not the doctor timeout) killed doctor
+NEW_GATEWAY_RAN=0         # 1 once the gateway stopped answering during the install-first step: the respawned NEW build may already have migrated agent databases, so the old build can never go back (_keep_new_binary) and the 300 s rule cannot kill doctor
 DOCKER_COLD_BOOT_SECONDS="$(_uint "${OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS:-}" 270)"  # v1.9.0 stated Docker cold boot (a client: ~4.5 min)
 PLUGINS_UPDATE_TIMEOUT="$(_uint "${OC_ATOMIC_PLUGINS_UPDATE_TIMEOUT:-}" 900)"      # v1.9.0 stopped-window plugins update bound
 SKIP_PLUGINS_UPDATE="${OC_ATOMIC_SKIP_PLUGINS_UPDATE:-0}"                          # v1.9.0: "1" deliberately skips step 7e
@@ -1168,6 +1169,9 @@ _down_over_budget() {
   local elapsed
   [ -n "$DOWN_STARTED" ] || return 1
   [ "$DOWN_BUDGET" -gt 0 ] || return 1
+  # A new-build gateway already ran: rolling back is unsafe, so finishing doctor IS the way back; killing it
+  # at the budget would only force the broken old-build restart (Kofi Bryant, 2026-12-15).
+  [ "$NEW_GATEWAY_RAN" != "1" ] || return 1
   elapsed=$(( $(_now) - DOWN_STARTED ))
   [ "$elapsed" -ge "$DOWN_BUDGET" ] || return 1
   return 0
@@ -1494,8 +1498,9 @@ _oc_store_precondition() {
 # the restart-on-complete-package below and by _npm_install_held, which still holds the job
 # out for every reinstall taken while the box is already in its maintenance window.
 _forward_install_running() {
-  local before_pid rc v
+  local before_pid rc v was_up=""
   before_pid="$(_gateway_pid)"
+  _healthz_ok && was_up=1
   # No /healthz precondition: a gateway that is ALREADY down is precisely the case this procedure exists
   # to repair, and refusing to install for it would leave the box one build stale forever. The proofs that
   # matter are on disk AFTER the install (measured version + complete package), and the start that follows
@@ -1532,6 +1537,8 @@ _forward_install_running() {
   if [ -n "$before_pid" ] && ! _healthz_ok; then
     _warn "the gateway stopped answering during the install — the down time starts now and the window below restarts it on the complete package"
     DOWN_STARTED="$(_now)"
+    # Only when it WAS answering before the install: a gateway already dark did not run the new build.
+    [ -z "$was_up" ] || NEW_GATEWAY_RAN=1
   fi
   return 0
 }
@@ -2108,6 +2115,13 @@ t, out, cmd = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
 lre, ln = os.environ.get("OC_BOUNDED_LOOP_RE", ""), int(os.environ.get("OC_BOUNDED_LOOP_N") or 0)
 rx = re.compile(lre) if lre and ln > 0 else None
 
+def reap():
+    # A child in uninterruptible kernel sleep ignores SIGKILL: abandon it after 5 s so the bound still holds.
+    try:
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
 def looping():
     seen = {}
     with open(out, "r", errors="replace") as fh:
@@ -2135,11 +2149,11 @@ with open(out, "wb") as fh:
             pass
         if rx is not None and looping():
             os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
+            reap()
             sys.exit(125)
         if left <= 0:
             os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
+            reap()
             sys.exit(124)
 sys.exit(rc if rc >= 0 else 128 - rc)
 PY
@@ -2353,7 +2367,7 @@ _repair_fts5() {
   # v1.8.0: the repair runs with the gateway ALREADY DOWN, so it is inside the down-time window and is
   # bounded by whatever is left of it — a repair that would run past the 5-minute rule is killed at the
   # rule, not 1500s later. The down budget never lengthens FTS_TIMEOUT.
-  if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ]; then
+  if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ] && [ "$NEW_GATEWAY_RAN" != "1" ]; then
     if _down_over_budget; then
       DOCTOR_BOUNDED_BY_DOWN=1
       DOCTOR_WHY="the gateway had been down $(( $(_now) - DOWN_STARTED ))s (the ${DOWN_BUDGET}s rule) and doctor --fix had not exited 0 — the window was closed before the FTS5 repair began"
@@ -2445,7 +2459,7 @@ _migrate_state_with_doctor() {
     # Each attempt's own bound is the SMALLER of the doctor timeout and whatever is left of the down
     # budget, so a doctor that would run past the rule is killed AT the rule and named exactly.
     _doctor_bound="$DOCTOR_TIMEOUT"
-    if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ]; then
+    if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ] && [ "$NEW_GATEWAY_RAN" != "1" ]; then
       _doctor_left=$(( DOWN_BUDGET - ( $(_now) - DOWN_STARTED ) ))
       [ "$_doctor_left" -lt "$_doctor_bound" ] && _doctor_bound="$_doctor_left"
       [ "$_doctor_bound" -lt 1 ] && _doctor_bound=1
@@ -2838,6 +2852,9 @@ _rollback() {
   # flag is asserted here so a future change to DOCTOR_RAN cannot silently turn the 5-minute rule
   # into a keep-new-binary run.
   if [ "$DOCTOR_RAN" = "1" ] && [ "$DOCTOR_BOUNDED_BY_DOWN" != "1" ]; then _keep_new_binary "$why"; return $?; fi
+  # The gateway died while the new build was installing under it: that new gateway may have migrated agent
+  # databases (59 of them, ~3 s each, on Kofi), which the previous build cannot read. Same rule as DOCTOR_RAN.
+  if [ "$NEW_GATEWAY_RAN" = "1" ]; then _keep_new_binary "$why"; return $?; fi
   if [ "$DOCTOR_BOUNDED_BY_DOWN" = "1" ] && [ "$DOCTOR_RAN" = "1" ]; then
     _warn "doctor was recorded as having exited 0 AND as killed by the ${DOWN_BUDGET}s down-time rule; the down-time rule wins: restoring the config copy and starting the previous build"
   fi
