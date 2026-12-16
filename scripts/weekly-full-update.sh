@@ -148,7 +148,7 @@ _wfu_detach_self() {
   envf="$dir/weekly-full-update.$$.env"
   ( umask 077; { printf 'export HOME=%q PATH=%q\n' "$HOME" "$PATH"
       for v in $(compgen -e); do
-        case "$v" in OPENCLAW_*|OC_*|FLEET_*|ONBOARDING_*|BFX_*|SELF_UPDATE_*|WFU_*) printf 'export %s=%q\n' "$v" "${!v}" ;; esac
+        case "$v" in OPENCLAW_*|OC_*|FLEET_*|ONBOARDING_*|BFX_*|SELF_UPDATE_*|WFU_*|RESCUE_RANGERS_*|BLACKCEO_*|WEEKLY_FULL_UPDATE_*|ONLY_SKILLS) printf 'export %s=%q\n' "$v" "${!v}" ;; esac
       done; echo 'export WFU_DETACHED=1'; } > "$envf" ) 2>/dev/null || return 1
   # launchctl submit ALWAYS keeps a job alive (a job that exits 0 is re-run every ~10 s) and only the final
   # "launchctl remove" stops it. If this wrapper dies from a signal first, launchd re-runs it with a bare

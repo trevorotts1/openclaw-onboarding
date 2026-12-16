@@ -1657,9 +1657,12 @@ _restore_gateway() {
     _err "no LaunchAgent plist at $HOME/Library/LaunchAgents/$GATEWAY_LABEL.plist — cannot bootstrap the gateway back"
     return 1
   fi
+  local hwait="$HEALTH_TIMEOUT"
+  # the NEW build may still be migrating agent databases: wait as long as a forward start would, not the flat rollback wait
+  [ "$NEW_GATEWAY_RAN" = "1" ] && hwait="$(_health_forward_seconds)"
   while [ "$attempt" -lt 3 ]; do
     attempt=$((attempt+1))
-    if _poll "$HEALTH_TIMEOUT" _restore_gateway_step; then
+    if _poll "$hwait" _restore_gateway_step; then
       pid_a="$(_gateway_pid)"
       if [ "$SETTLE_SECONDS" -gt 0 ]; then
         _say "gateway answered (pid ${pid_a:-none}); holding ${SETTLE_SECONDS}s to prove an earlier, slower bootout cannot still remove it..."

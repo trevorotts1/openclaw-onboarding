@@ -207,3 +207,4 @@ jobs:
           chmod +x tests/unit/updater-detach-bounded-stop.test.sh tests/unit/box-update-lock.test.sh
           bash tests/unit/updater-detach-bounded-stop.test.sh
           bash tests/unit/box-update-lock.test.sh
+          bash tests/unit/oc-atomic-upgrade.test.sh

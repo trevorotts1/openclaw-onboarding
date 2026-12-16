@@ -1132,7 +1132,8 @@ T11O0=$(date +%s)
 OUT11O="$(T_DOWN_BUDGET=2 T_DOCTOR_TIMEOUT=25 T_BOOTOUT_TIMEOUT=3 run_atomic "$H11O" "$S11O" "$ST11O")"; RC11O=$?
 T11O=$(( $(date +%s) - T11O0 ))
 NI11O="$(grep -c "openclaw@$OLD_V" "$ST11O/npm_installs" 2>/dev/null)"
-if [ "${NI11O:-0}" -eq 0 ] && [ "$(cat "$ST11O/version")" = "$NEW_V" ] && [ -f "$ST11O/loaded_ai.openclaw.gateway" ] && [ "$T11O" -lt 20 ]; then
+PV11O="$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$H11O/sup/lib/node_modules/openclaw/package.json" 2>/dev/null)"   # the INSTALLED package, not the stub's PATH copy
+if [ "$RC11O" -ne 70 ] && ! grep -qE 'ROLLBACK FAILED|binary restored to' <<<"$OUT11O" && [ "${NI11O:-0}" -eq 0 ] && [ "$PV11O" = "$NEW_V" ] && [ -f "$ST11O/loaded_ai.openclaw.gateway" ] && [ "$T11O" -lt 20 ]; then
   pass "11o: hung doctor after the gateway died during the install is killed at the down budget (${T11O}s, not the 25 s bound); the new build stays and the gateway is back (rc=$RC11O, no old-build reinstall)"
 else
   fail "11o: rc=$RC11O took=${T11O}s old-build installs=${NI11O:-0} version=$(cat "$ST11O/version" 2>/dev/null) loaded=$([ -f "$ST11O/loaded_ai.openclaw.gateway" ] && echo yes || echo NO). Output: $(echo "$OUT11O" | tail -15)"
