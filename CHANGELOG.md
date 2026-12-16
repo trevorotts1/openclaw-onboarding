@@ -1,9 +1,17 @@
-## [v28.0.11]  -  2026-12-16  -  The Skill 23 converter finishes on older boxes: whole cron list, older Command Center boards, no false models proof
+## [v28.0.12]  -  2026-12-16  -  The Skill 23 converter finishes on older boxes: whole cron list, older Command Center boards, no false models proof
 
 - Scheduled jobs: when the CLI list is short (disabled or later-page jobs left out), `_cron_list` completes it from the state store, so retire and retarget see every job and `retire-pending ... list incomplete` no longer holds a box.
 - Command Center: a board without `workspaces.department_group` is handled (the routing walk, the board fix and the group release no longer raise), and the CEO board row resolves to the live CEO.
 - Settings proof: a planned head added with no model key no longer trips `settings section changed: models`; a changed value in `models` or a changed model on an existing agent still fails, so the run goes on to add every head.
 - New `test_core_convert_three_defects.py` (wired into the core-files guard): one fixture per defect, failing on main 94bfe8afa and passing now. Risk: LOW.
+
+## [v28.0.11]  -  2026-12-16  -  A new client gets the same welcome video and one-page guide when the AI workforce interview is complete and the team is built
+
+- `shared-utils/zhc_welcome/zhc_welcome.py`: new `gate_built` opens only when the box is a fresh core-v1 build (no convert phase or receipt), `interviewComplete` is true, `buildCompletedAt` is set with `completionVerification` verified for the same `buildId`, `closeoutStatus` is done or sent, and the CEO plus all 11 head agents are live. A partial build or an unfinished interview never fires it. The update-path gate, the 24 hour reminder rule (up to 3) and the send timing are unchanged.
+- The first sentence for a new client is "Your AI team is ready. You have a CEO on top and 11 department leaders."; the video link, guide link and naming flow are the same as the update welcome.
+- The same marker `workspace/.zhc-welcome.json` is shared, so a box never gets the welcome twice whichever path fires first. A failed send is retried; a delivered one never repeats.
+- `37-zhc-closeout/scripts/run-closeout.sh` calls the welcome (never fatal, `OC_ZHC_WELCOME=0` turns it off, skipped for a copy or fixture run) at verified closeout done and on later closeout runs for a box already done, which is the retry.
+- Tests: new `test_zhc_welcome_built.py` (fires once after a completed build; never on a partial build, before the interview, or with a missing head; never twice across the two paths) with fast guard `zhc-welcome-guard`. Fake openclaw and fake chat ids; no real message. Risk: LOW.
 
 ## [Unreleased]  -  2026-12-15  -  Loopback Command Center calls send the box's public Host (no more 403 unverified_tenant_registration on registry boxes)
 
