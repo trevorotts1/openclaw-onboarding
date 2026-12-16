@@ -3435,24 +3435,24 @@ reuse another client's chat id — pass ONLY the real originating chat id of the
 
 | When the owner says (plain-language intent) … | Route to department |
 |---|---|
-| "make me Facebook/Instagram ads", "ad creatives", "10 ad variations" | `paid-advertisement` |
-| "make/produce a video", "plan/storyboard my video", "add captions/subtitles", "cut/trim/edit this clip", "a cinematic reel" | `video` |
-| "run my social", "post my content this week", "a week of content end-to-end" | `social-media` |
-| "build my funnel", "an opt-in and upsell chain", "a 3/5/7-step Signature Funnel", "build me a form or page in GHL" | `web-development` |
-| "build me a landing page", "build an opt-in page", "build a squeeze page", "build a webinar/event registration page", "build a 5-day challenge page", "build a booking page", "build a lead-generation page", "use the BlackCEO standard/long-form landing page" | `web-development` |
-| "write my email/nurture sequence", "build my brand/avatar", "write my book/anthology", "make this sound human / less AI-sounding" | `marketing` |
-| "match this brand style", "on-brand images", "a style card" | `graphics` |
-| "write my product bio", "a master brain for my product" | `marketing` |
-| "a sales page / upsell copy", "a high-ticket page", "write my sales page", "a direct-response/VSL page" | `marketing` |
-| "build a workflow", "automate this", "an order-bump" | `crm` |
-| "summarize this YouTube", "what does this video say", "pull the transcript" | `research` |
-| "set up a booking bot", "a conversational qualifier / lead responder" | `communications` |
-| "look up a property", "qualify a real estate lead", "schedule a showing" | `sales` |
-| "answer my customers automatically", "a live-chat / support bot" | `customer-support` |
-| "a signature talk / keynote deck / 100-slide presentation" — handled by REFLEX 0 above (do not double-route) | `presentations` |
-| "map/graph my workforce", "graph my company" | `openclaw-maintenance` |
-| "produce a podcast episode", "turn this intake into a published episode", "run the podcast production engine", "generate this week's episode" | `podcast` |
-| "close out a funnel build in GHL", "QA the funnel before it ships", "test the checkout / order-bump / upsell path" | `funnels` |
+| "make me Facebook/Instagram ads", "ad creatives", "10 ad variations" | `Marketing & Growth` (paid-advertisement) |
+| "make/produce a video", "plan/storyboard my video", "add captions/subtitles", "cut/trim/edit this clip", "a cinematic reel" | `Creative & Media` (video) |
+| "run my social", "post my content this week", "a week of content end-to-end" | `Marketing & Growth` (social-media) |
+| "build my funnel", "an opt-in and upsell chain", "a 3/5/7-step Signature Funnel", "build me a form or page in GHL" | `Technology & Automation` (web-development) |
+| "build me a landing page", "build an opt-in page", "build a squeeze page", "build a webinar/event registration page", "build a 5-day challenge page", "build a booking page", "build a lead-generation page", "use the BlackCEO standard/long-form landing page" | `Technology & Automation` (web-development) |
+| "write my email/nurture sequence", "build my brand/avatar", "write my book/anthology", "make this sound human / less AI-sounding" | `Marketing & Growth` (marketing) |
+| "match this brand style", "on-brand images", "a style card" | `Creative & Media` (graphics) |
+| "write my product bio", "a master brain for my product" | `Marketing & Growth` (marketing) |
+| "a sales page / upsell copy", "a high-ticket page", "write my sales page", "a direct-response/VSL page" | `Marketing & Growth` (marketing) |
+| "build a workflow", "automate this", "an order-bump" | `Technology & Automation` (crm) |
+| "summarize this YouTube", "what does this video say", "pull the transcript" | `Leadership & Planning` (research) |
+| "set up a booking bot", "a conversational qualifier / lead responder" | `Marketing & Growth` (communications) |
+| "look up a property", "qualify a real estate lead", "schedule a showing" | `Sales & Partnerships` (sales) |
+| "answer my customers automatically", "a live-chat / support bot" | `Customer Success` (customer-support) |
+| "a signature talk / keynote deck / 100-slide presentation" — handled by REFLEX 0 above (do not double-route) | `Creative & Media` (presentations) |
+| "map/graph my workforce", "graph my company" | `Quality & Reliability` (openclaw-maintenance) |
+| "produce a podcast episode", "turn this intake into a published episode", "run the podcast production engine", "generate this week's episode" | `Creative & Media` (podcast) |
+| "close out a funnel build in GHL", "QA the funnel before it ships", "test the checkout / order-bump / upsell path" | `Technology & Automation` (funnels) |
 
 Notes:
 - Presentation/deck/slide requests are owned by REFLEX 0 (the strict presentation reflex) ABOVE — it fires first; do not double-route.

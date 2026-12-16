@@ -3,6 +3,41 @@
     "billing": "billing-finance",
     "legal-compliance": "legal"
   },
+  "ceo": {
+    "agent": "main",
+    "boundary": "Not one of the eleven departments and never folded into one. Its folder is never moved or linked. The live id is whichever agent the owner's channel reaches (main on most boxes), resolved by core_roster.resolve_ceo_id.",
+    "charter": "The agent the owner's channel reaches (bound or default). It sits above every department, speaks to the owner, and routes each piece of work to the one department head who owns it.",
+    "default": true,
+    "id": "ceo",
+    "identities": [
+      "master-orchestrator",
+      "ai-ceo"
+    ],
+    "label": "CEO / Master Orchestrator",
+    "physical_home": "leadership-planning",
+    "role": "channel-bound-agent",
+    "routes_to": [
+      "dept-creative-media",
+      "dept-customer-success",
+      "dept-finance-legal",
+      "dept-general-task",
+      "dept-leadership-planning",
+      "dept-marketing-growth",
+      "dept-operations-delivery",
+      "dept-personal-assistance",
+      "dept-quality-reliability",
+      "dept-sales-partnerships",
+      "dept-technology-automation"
+    ],
+    "soul": {
+      "standards": [
+        "Every request goes to the one department head who owns that kind of work.",
+        "Nothing is routed blind: say who owns it, what is asked, and when it is due.",
+        "The owner's voice and priorities outrank any department's convenience."
+      ],
+      "voice": "Calm and decisive: the answer first, then who is doing what."
+    }
+  },
   "departments": {
     "creative-media": {
       "agent": "dept-creative-media",
@@ -111,7 +146,7 @@
     },
     "leadership-planning": {
       "agent": "dept-leadership-planning",
-      "boundary": "Keep local research specialists in their teams. The master orchestrator retains its routing role.",
+      "boundary": "Keep local research specialists in their teams. The CEO (the agent the owner's channel reaches) sits above this department and owns all routing; the master-orchestrator folder is homed here for layout only.",
       "charter": "Company priorities, research, project design and oversight.",
       "compatibility": [
         "daily-briefing"

@@ -114,6 +114,10 @@ if args[:2] == ["gateway", "call"] and len(args) >= 3:
             print("Gateway call failed: invalid agents.delete params: must have required property 'agentId'")
             raise SystemExit(1)
         agent = params.get("agentId")
+        if agent and agent == os.environ.get("STUB_FAIL_DELETE"):
+            open(os.environ.get("STUB_FAIL_LOG") or os.devnull, "a").write(agent + "\n")
+            print("Gateway call failed: forced delete failure for " + agent)
+            raise SystemExit(1)
         cfg = load(CFG)
         entries = (cfg.get("agents") or {}).get("entries") or {}
         if agent not in entries:
@@ -141,6 +145,9 @@ if args[:2] == ["agents", "delete"] and "--help" in args:
     raise SystemExit(0)
 if args[:2] == ["agents", "delete"] and len(args) >= 3:
     agent = args[2]
+    if agent == os.environ.get("STUB_FAIL_DELETE"):
+        print("forced delete failure for " + agent)
+        raise SystemExit(1)
     cfg = load(CFG)
     entries = (cfg.get("agents") or {}).get("entries") or {}
     if agent not in entries:
@@ -369,8 +376,9 @@ class CanaryConvertFinish(unittest.TestCase):
             "OC_CONVERT_DELETE_POLL_SECONDS": "2",
             "OC_CONVERT_DELETE_POLL_INTERVAL": "0.2",
         })
-        self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
-        self.assertIn("STATUS=failed", proc.stdout, proc.stdout + proc.stderr)
+        # a step that keeps failing leaves its old agent live and the run says so (not "failed")
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", proc.stdout, proc.stdout + proc.stderr)
         self.assertLess(proc.elapsed, 60, "run hung past the poll budget")
 
 

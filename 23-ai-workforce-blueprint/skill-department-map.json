@@ -16,6 +16,7 @@
   "client_facing": "true = a client can request this in plain language; it carries intent_triggers and resolves to a live owning department + specialist role. These are the intent-routing catalog.",
   "infra": "false = install-time / operator / build-time / customer-facing-system skill. Carries a dept_owner for maintenance ownership only; no intent_triggers; excluded from the intent-routing catalog.",
   "roles": "Every role slug listed here MUST exist in the role-library _index.json (orphan check enforces this). Default posture: assign to an EXISTING role; NO new roles (PRD section 6).",
+  "layer_c": "Role dept values are specialty slugs. The CEO routing table (SKILL_INTENT_ROUTING_REFLEX_V1 in scripts/apply-fleet-standards.sh) names the eleven heads, with the specialty in parentheses, never a retired department.",
   "execution_sops": "Pointer(s) under universal-sops/ (craft cluster dir or loose doc). null = no craft playbook for this skill."
  },
  "skills": [
