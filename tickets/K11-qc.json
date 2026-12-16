@@ -1,0 +1,188 @@
+{
+  "schema": "canary-fixes-unit-qc-v1",
+  "workflow_id": "K11",
+  "role": "independent-qc",
+  "verifier_model": "deepseek-chain[1m]",
+  "builder_model": "opus-chain[1m]",
+  "verdict": "PASS",
+  "repo": "trevorotts1/openclaw-onboarding",
+  "pr": 4523,
+  "branch": "fix/k11-pin-blind-writers",
+  "worktree": "openclaw-onboarding/repo",
+  "base_sha": "d153b7cdc159b4df1035fbbfe878eecb49bb3266",
+  "commit_checked": "b3349d698983df7d46ac5206592c564ca9db85d9",
+  "head_is_merge_commit": true,
+  "merge_parents": [
+    "749013feb980a9bf3b06ce26722cdffffbd50b16",
+    "d153b7cdc159b4df1035fbbfe878eecb49bb3266"
+  ],
+  "merge_style": "origin/main merged INTO branch, normal push, no force, no rebase",
+  "verified_at": "2026-12-13 10:56 AM Eastern",
+  "builder_claim_audit": {
+    "remote_branch_head_matches_builder_commit": true,
+    "head_oid_confirmed": "git rev-parse HEAD = b3349d698983df7d46ac5206592c564ca9db85d9; git ls-remote origin refs/heads/fix/k11-pin-blind-writers = same; gh pr view headRefOid = same; three-way agreement",
+    "diff_claim": "git diff --stat origin/main...HEAD = 5 files, 220 insertions, 6 deletions (claims/cf-k11-build/CLAIM-cf-k11-build.txt +1, install.sh +14/-? , scripts/ready-check.py 1 line, tests/unit/k11-pin-blind-writers.test.py +179, update-skills.sh +30); matches builder claim exactly",
+    "merge_base_equals_origin_main_tip": "git merge-base origin/main HEAD = d153b7cdc159b4df1035fbbfe878eecb49bb3266 = origin/main tip; merge is fully caught up, PR BEHIND cleared",
+    "conflicts": "none; ort strategy; builder claimed CHANGELOG.md +4 v28.0.3 came from MAINRED #4524 merge; verified origin/main now carries v28.0.3 via 6d0901070/4e7a268a6",
+    "no_dec8_paths": "git diff origin/main...HEAD | grep -ci dec8 = 0; nothing from dec8-fixes lane touched",
+    "no_secret_printed": "no secret file read or printed during this QC"
+  },
+  "test_results": {
+    "summary": "K11 suite PASS at head (8/8), FAIL at base (6/8) proving sentinel discriminates; neighbour suites repass; changelog full-history rc=0 at head",
+    "head": [
+      {
+        "file": "tests/unit/k11-pin-blind-writers.test.py",
+        "result": "Ran 8 tests, OK (0.355s), rc=0"
+      },
+      {
+        "file": "tests/unit/fable-f4-ready-check.test.py",
+        "result": "Ran 18 tests, OK (3.331s), rc=0"
+      },
+      {
+        "file": "tests/unit/registry-parity-gate.test.sh",
+        "result": "RESULT 13 passed, 0 failed, rc=0"
+      },
+      {
+        "file": "scripts/check-changelog-full-history.py",
+        "result": "rc=0, every annotated tag has a CHANGELOG entry or documented gap (v28.0.3 present after #4524)"
+      },
+      {
+        "file": "install.sh",
+        "result": "bash -n OK"
+      },
+      {
+        "file": "update-skills.sh",
+        "result": "bash -n OK"
+      },
+      {
+        "file": "scripts/ready-check.py",
+        "result": "py_compile OK"
+      }
+    ],
+    "base_discrimination": {
+      "method": "git archive origin/main into portable-drive temp dir, copied test file in, ran with Python 3.15",
+      "result": "FAILED (failures=6) of 8 tests: xet-upd live config mutated under pin; test_b_pin_skips_restart_loud 'K11' not found (base restarted gateway silently under pin); test_c r1-carry counted as custom folder. Proves FAIL-base / PASS-head shape is real, tests extract REAL code, not reimplemented."
+    }
+  },
+  "sentinel_fixture_spot_check": [
+    {
+      "claim": "plugin pin blocks write ONLY pin config, live untouched",
+      "result": "CONFIRMED",
+      "evidence": "test check_plugin asserts (home/.openclaw/openclaw.json).read_bytes() == live_before AND pin config plugins.entries[id].enabled true AND backup beside pin not live; covers ceo-routing-doctrine + agent-exchange-telemetry x updater + installer (4 tests)"
+    },
+    {
+      "claim": "gateway restart skips loud under foreign pin",
+      "result": "CONFIRMED",
+      "evidence": "test_b_pin_skips_restart_loud asserts 'K11' in output and no 'openclaw gateway restart' in stub call log; unpinned test_b_unpinned_calls_stub asserts stub IS called"
+    },
+    {
+      "claim": "ready-check ignores r1-carry custom folders but real custom removal still FAILs",
+      "result": "CONFIRMED",
+      "evidence": "CARRY_COMPONENTS = ('r1-carry','r1-carry-orphan','.r1-carry','.r1-carry-orphan') at ready-check.py:167; test_c asserts r1-carry absent from custom_folders, my-custom present, migrated r1-carry not FAIL, real custom gone FAILs ['my-custom']"
+    },
+    {
+      "claim": "test extracts real code via extract_brace/find_python_block",
+      "result": "CONFIRMED",
+      "evidence": "helpers read update-skills.sh/install.sh/ready-check.py live text and slice heredocs + bash function bodies; no reimplementation"
+    },
+    {
+      "claim": "no absolute paths leaked into test",
+      "result": "CONFIRMED",
+      "evidence": "only /Users|/Volumes hits = none; uses tempfile.mkdtemp(prefix='k11-')"
+    }
+  ],
+  "code_review": {
+    "install.sh": "2 identical pin-resolution blocks (CEO doctrine + telemetry): OPENCLAW_ROOT/OC_ROOT/OC_CONFIG -> prefer <pin>/openclaw.json, else <pin>/.openclaw/openclaw.json, else <pin>/openclaw.json; else OC_JSON or ~/.openclaw/openclaw.json. Backwards compatible: unpinned path unchanged.",
+    "update-skills.sh": "same 2 pin-resolution blocks + K11 gateway-restart guard: _k11_pin from _OC_GIVEN_BOX_PIN/OPENCLAW_ROOT/OC_ROOT/OC_CONFIG, canonicalised via oc_canonical_path, compared to $HOME/.openclaw; if different -> loud skip + _gw_defer_restart; else falls through to existing parity/docker checks unchanged. Unpinned unchanged.",
+    "scripts/ready-check.py": "custom_folders skip set extended by CARRY_COMPONENTS (already defined line 167); one-line change."
+  },
+  "pr_state": {
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "headRefOid": "42053ac939d190215fffc915ff8bf713eac86974",
+    "checks_settled_at_head": true,
+    "check_rollup_bound_to_head_sha": "gh api commits/<sha>/check-runs = 14 success + 4 skipped, 0 failed; commit status = success",
+    "checks": [
+      {
+        "name": "G2 \u2014 every v11+ annotated tag must have a CHANGELOG entry",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "G2-EXT \u2014 every annotated tag (all history) must have a CHANGELOG entry or a documented gap",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "G1b \u2014 every release on main must keep a truthful annotated tag",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "G3 \u2014 skill content change requires skill-version.txt bump",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "QC static invariants",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "guards (agent-runtime)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "guards (box-safety)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "guards (command-center-workforce)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "guards (skills)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "guards (updater-installer)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "GHL MCP supervision + install regression guard",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "ghl-mcp-pin-gate",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Verify all version markers agree (scripts/bump-version.sh --check)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Vercel",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Vercel Preview Comments",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "G1, Mac box checks, Legacy agents.list, isolated-launch",
+        "conclusion": "SKIPPED (expected: main-only / conditional jobs)"
+      }
+    ],
+    "previously_red_now_green": "G2-EXT was RED_AT_HANDIN at 749013feb (base-inherited v28.0.3 gap); after MAINRED #4524 merged into branch it is SUCCESS at b3349d698. Confirmed by check run bound to head SHA.",
+    "checks_settled_at_ticket_head": true,
+    "verified_gate_rollup": "15 SUCCESS + 4 SKIPPED, 0 FAIL, identical at every checked head b3349d698 / bfc7009e4 / df97522e4 / 42053ac93; G2 and G2-EXT (prior RED_AT_HANDIN reason) SUCCESS at all",
+    "main_advance_note": "main advanced d153b7cdc -> 8a89f3d35 (W3 batch #4526) after QC started; PR reports BEHIND/MERGEABLE. Merge train handles rebase/merge; code verified = K11 diff 5 files +220/-6 unchanged at b3349d698."
+  },
+  "not_verified": [
+    "Live fleet effect (real box with pin set, real pinned copy run, real migrated r1-carry box) \u2014 unit fixtures only, by design",
+    "Post-merge behaviour on main after PR 4523 lands"
+  ],
+  "verdict_basis": "Exact new head b3349d698 verified three ways (rev-parse, ls-remote, gh). Merge-only: parents 749013feb + d153b7cdc, base = origin/main tip, no force/rebase, 5-file K11 diff intact, no dec8. K11 suite 8/8 PASS at head, 6/8 FAIL at base (real sentinel). Neighbours (fable-f4 18/18, registry-parity 13/0), changelog full-history rc=0, syntax OK. GitHub checks settled CLEAN: 15 SUCCESS, 0 FAIL at head SHA, including G2 and G2-EXT which were the prior refusal reason.",
+  "ticket_commit_chain": [
+    "bfc7009e4",
+    "df97522e4",
+    "42053ac93"
+  ],
+  "ticket_commits_after_checked_head": "doc-only (tickets/K11-qc.json only); each reran the full gate set at its own head: 15 pass 0 fail observed at bfc7009e4, df97522e4, 42053ac93"
+}
