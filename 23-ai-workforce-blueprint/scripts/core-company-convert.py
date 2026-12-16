@@ -721,6 +721,12 @@ def _prove_settings(before, after, allowed_ids, successors=None):
             if not _gateway_channels_only(before, after):
                 return False, "settings section changed: channels"
             continue
+        if key == "models":
+            # A planned head added with no model key may add to this section; every
+            # value that existed before must survive byte-identical.
+            if not _additive_only(before.get(key), after.get(key)):
+                return False, "settings section changed: models"
+            continue
         if before.get(key) != after.get(key):
             return False, "settings section changed: %s" % key
     if before.get("agents") != after.get("agents"):
@@ -736,6 +742,10 @@ def _prove_settings(before, after, allowed_ids, successors=None):
         for agent_id in set(b_entries) | set(a_entries):
             if b_entries.get(agent_id) == a_entries.get(agent_id):
                 continue
+            # A touched agent that already existed never has its model changed.
+            if (isinstance(b_entries.get(agent_id), dict) and isinstance(a_entries.get(agent_id), dict)
+                    and b_entries[agent_id].get("model") != a_entries[agent_id].get("model")):
+                return False, "settings section changed: models"
             if agent_id in allowed_ids:
                 continue
             # Z11 B2: a head outside the plan may differ only by a retired id
@@ -1628,12 +1638,13 @@ def _cron_discrepancies(cli_jobs, store_jobs):
 def _cron_inventory(box=None):
     """(jobs, ok, why): the whole inventory both sources agree on (B1 + B2).
 
-    ``_cron_list`` already refuses a partial CLI read. The state store under
-    the same box root is read as well (it carries the disabled rows), and the
-    two are compared by job id, original owner, enabled bit, timezone,
-    schedule, payload and delivery target. One readable source is a read (F5),
-    but a disagreement neither source explains refuses migration: callers turn
-    ``ok`` False into ``scheduled jobs unread`` and move or delete nothing.
+    The state store is the authority (D1): ``_cron_list`` fills any store job
+    the CLI list lacks (disabled rows, later pages) into the list. The store
+    is read again here and the two are compared by job id, original owner,
+    enabled bit, timezone, schedule, payload and delivery target. One readable
+    source is a read (F5), but a field disagreement neither source explains,
+    or no readable source, refuses migration: callers turn ``ok`` False into
+    ``scheduled jobs unread`` and move or delete nothing.
     """
     jobs, ok = _cron_list(box)
     if not ok:
@@ -4528,6 +4539,13 @@ def _cron_list(box=None):
                 break
             offset, page = nxt, page + 1
         if ok:
+            # A build whose CLI list is short (disabled or later-page jobs left out, no
+            # switch to ask for them) is completed from the store, the authority for
+            # which jobs exist: retire/retarget must see every job, never a partial read.
+            store_jobs, store_ok = _cron_list_from_db(box)
+            if store_ok:
+                have = {_job_key(j) for j in jobs}
+                jobs += [j for j in store_jobs if _job_key(j) not in have]
             return jobs, True
     return _cron_list_from_db(box)
 
@@ -4589,6 +4607,13 @@ def _cron_repoint(job_id, head_id, box=None):
             code, out = _run([exe, "cron", "edit", str(job_id), flag, str(head_id)],
                              timeout=30, env_extra=env)
             if code == 0:
+                # The CLI edit can leave the store's own row (job_json + agent_id)
+                # on the old owner; the post-move proof reads that row, so write it too.
+                root = Path(box.root) if box is not None else resolve_root(None)
+                stored, sok = _cron_jobs_from_db(root)
+                row = next((j for j in stored if _job_key(j) == str(job_id)), None)
+                if sok and row is not None and _job_agent(row) != str(head_id):
+                    _cron_repoint_db(root, job_id, head_id)
                 return True, (out or "cron edit")[-200:]
         else:
             # No agent flag on this build: not movable by the CLI. Fall
@@ -6159,6 +6184,11 @@ def _routing_unresolved(box):
         mine = [x for x in specs if x in had and x != head]
         out += mine[:1] or [head]  # one live agent makes the department whole
     if repair is not None:
+        try:  # the CEO's own routing table must not still name a folded department (rule 6)
+            out += ["ceo-routing:%s" % s for s in repair.routing_text(cfg, tbl, dry=True)]
+        except Exception as exc:  # noqa: BLE001 - an unreadable table cannot be proven
+            out.append("ceo-routing:unreadable")
+            _ROUTING_WHY = "CEO routing table unreadable: %s" % exc
         try:
             db = repair.find_cc_db(box.root, box.st())
             if db:
@@ -6197,9 +6227,15 @@ def _fix_board_link(box, receipt, slug):
         return False
     con = sqlite3.connect(str(db))
     try:
-        found = con.execute("SELECT department_group FROM workspaces WHERE slug = ?", (slug,)).fetchone()
+        # An older Command Center board has no department_group: the row is its own group.
+        has_group = any(r[1] == "department_group" for r in con.execute("PRAGMA table_info(workspaces)"))
+        found = con.execute("SELECT department_group FROM workspaces WHERE slug = ?", (slug,)).fetchone() \
+            if has_group else None
     finally:
         con.close()
+    if not has_group:  # the department the specialty belongs to, as migration 182 fills it
+        spec = roster.department_for_specialty(slug, repair.table())
+        found = [spec[0]] if spec else None
     group = str((found or [None])[0] or slug)
     head = "dept-general-task" if group == "general" else "dept-%s" % group
     changed = False
@@ -6257,7 +6293,12 @@ def _routing_walk_and_switch(box, receipt, phase="added"):
     failing department's link; switch routing on when the walk is empty."""
     global _ROUTING_WHY
     gap = _routing_unresolved(box)
-    for spec in [g for g in gap if not g.startswith("board:")]:
+    if any(g.startswith("ceo-routing:") for g in gap):
+        try:
+            print("%s routing walk: CEO routing table rewritten: %s" % (P, repair.routing_text(box.cfg(), _table())))
+        except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
+            print("%s routing walk: could not rewrite the CEO routing table: %s" % (P, exc))
+    for spec in [g for g in gap if not g.startswith(("board:", "ceo-routing:"))]:
         try:
             if _fix_routing_link(box, receipt, spec):
                 print("%s routing walk: restored the old agent for %s" % (P, spec))

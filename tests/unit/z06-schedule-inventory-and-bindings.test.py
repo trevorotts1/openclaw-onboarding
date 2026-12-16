@@ -208,9 +208,11 @@ class Z06(unittest.TestCase):
         self.seed_db([job(0), job(1, enabled=False)])
         os.environ["STUB_JOBS"] = json.dumps([job(0)])
         os.environ["STUB_MODE"] = "pages"
+        # The store is the authority (D1): a store row the CLI list lacks is filled
+        # into the inventory, not refused. A failed read still refuses (next test).
         jobs, ok, why = self.m._cron_inventory(self.box())
-        self.assertFalse(ok)
-        self.assertIn("only in the store", why)
+        self.assertTrue(ok, why)
+        self.assertEqual(sorted(j["id"] for j in jobs), ["j00", "j01"])
         self.seed_db([job(0)])
         os.environ["STUB_MODE"] = "fail"
         # db still readable: one source is a read
@@ -349,9 +351,11 @@ class Z06(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("no full-visibility switch and no readable store", why)
         self.seed_db([job(0), job(1, enabled=False)])
-        _, ok2, why2 = self.m._cron_inventory(self.box())
-        self.assertFalse(ok2)
-        self.assertIn("only in the store", why2)
+        # Store readable, no switch, extra disabled row: passes with the store as
+        # authority; the disabled row is filled in from the store.
+        jobs2, ok2, why2 = self.m._cron_inventory(self.box())
+        self.assertTrue(ok2, why2)
+        self.assertEqual(sorted(j["id"] for j in jobs2), ["j00", "j01"])
         self.m._CRON_FLAG_CACHE.clear()
         os.environ.pop("STUB_HELP", None)
 
