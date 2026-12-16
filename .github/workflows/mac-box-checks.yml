@@ -41,6 +41,11 @@ on:
       - 'platform/common.sh'
       - 'install.sh'
       - 'update-skills.sh'
+      - 'scripts/weekly-full-update.sh'
+      - 'scripts/oc-atomic-upgrade.sh'
+      - 'scripts/run-with-deadline.py'
+      - 'scripts/ghl-mcp-assert-runtime.sh'
+      - 'tests/unit/updater-detach-bounded-stop.test.sh'
       - 'tests/unit/agents-entries-roster-readers.test.py'
       - '07-kie-setup/wire.sh'
       - '63-agnes-image/wire.sh'
@@ -116,6 +121,11 @@ on:
       - 'platform/common.sh'
       - 'install.sh'
       - 'update-skills.sh'
+      - 'scripts/weekly-full-update.sh'
+      - 'scripts/oc-atomic-upgrade.sh'
+      - 'scripts/run-with-deadline.py'
+      - 'scripts/ghl-mcp-assert-runtime.sh'
+      - 'tests/unit/updater-detach-bounded-stop.test.sh'
       - 'tests/unit/agents-entries-roster-readers.test.py'
       - '07-kie-setup/wire.sh'
       - '63-agnes-image/wire.sh'
@@ -192,3 +202,8 @@ jobs:
         run: |
           chmod +x tests/unit/fleet-standards-legacy-exec-mode.test.sh
           bash tests/unit/fleet-standards-legacy-exec-mode.test.sh
+      - name: "Updater survives the gateway; bounded stop; box update lock"
+        run: |
+          chmod +x tests/unit/updater-detach-bounded-stop.test.sh tests/unit/box-update-lock.test.sh
+          bash tests/unit/updater-detach-bounded-stop.test.sh
+          bash tests/unit/box-update-lock.test.sh

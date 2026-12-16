@@ -280,7 +280,8 @@
 #                                    up to ExitTimeOut, 20s by default, to exit).
 #   OC_ATOMIC_HEALTH_TIMEOUT         seconds a ROLLBACK waits to PROVE the gateway
 #                                    is back: job loaded, pid present, and
-#                                    GET /healthz == 200 (default 60)
+#                                    GET /healthz == 200 (default 60). The FORWARD start's proof scales with
+#                                    the agent count unless this is set (30 s + 4 s per agent, cap 600).
 #   OC_ATOMIC_SETTLE_SECONDS         after a ROLLBACK first sees the gateway healthy
 #                                    it keeps watching this long and re-checks
 #                                    (same pid, still loaded, /healthz 200) before
@@ -321,7 +322,8 @@
 #                                    measurement. A test seam; unset = `date +%s`.
 #   OC_ATOMIC_DOWN_BUDGET_SECONDS    v1.8.0: the most seconds the gateway may be down. On reaching it before
 #                                    doctor exits 0, doctor is killed and the previous build is restored and
-#                                    started (rollback, exit 78). Default 300 (the 5-minute rule). A value of
+#                                    started (rollback, exit 78). Default 300 (the 5-minute rule). It is NEVER
+#                                    scaled by agent count: only the gateway STOP wait scales. A value of
 #                                    0 disables the bound and records that it was disabled.
 #                                    OC_ATOMIC_DOCTOR_TIMEOUT still OVERRIDES for an operator who chooses a
 #                                    longer window: an explicit value above 300 raises this bound to it.
@@ -383,7 +385,9 @@ QUIESCE_PROOF_SECONDS="${OC_ATOMIC_QUIESCE_PROOF_SECONDS:-75}"
 STABILITY_SECONDS="${OC_ATOMIC_STABILITY_SECONDS:-25}"
 NPM_BIN="${OC_ATOMIC_NPM:-npm}"
 BOOTOUT_TIMEOUT="$(_uint "${OC_ATOMIC_BOOTOUT_TIMEOUT:-}" 60)"
+BOOTOUT_EXPLICIT=""; [ -z "${OC_ATOMIC_BOOTOUT_TIMEOUT:-}" ] || BOOTOUT_EXPLICIT=1
 HEALTH_TIMEOUT="$(_uint "${OC_ATOMIC_HEALTH_TIMEOUT:-}" 60)"
+HEALTH_EXPLICIT=""; [ -z "${OC_ATOMIC_HEALTH_TIMEOUT:-}" ] || HEALTH_EXPLICIT=1
 SETTLE_SECONDS="$(_uint "${OC_ATOMIC_SETTLE_SECONDS:-}" 25)"
 DOCTOR_TIMEOUT="$(_uint "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" 3000)"
 DOCTOR_LOOP_LINES="$(_uint "${OC_ATOMIC_DOCTOR_LOOP_LINES:-}" 5)"
@@ -451,6 +455,7 @@ elif [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ]; then
   unset _down_dt
 fi
 DOCTOR_BOUNDED_BY_DOWN=0   # 1 once the down budget (not the doctor timeout) killed doctor
+NEW_GATEWAY_RAN=0         # 1 once a DIFFERENT gateway pid replaced the old one during the install-first step: the respawned NEW build may already have migrated agent databases, so the old build can never go back (_keep_new_binary). The 300 s rule still applies: it kills doctor and the new build is kept
 DOCKER_COLD_BOOT_SECONDS="$(_uint "${OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS:-}" 270)"  # v1.9.0 stated Docker cold boot (a client: ~4.5 min)
 PLUGINS_UPDATE_TIMEOUT="$(_uint "${OC_ATOMIC_PLUGINS_UPDATE_TIMEOUT:-}" 900)"      # v1.9.0 stopped-window plugins update bound
 SKIP_PLUGINS_UPDATE="${OC_ATOMIC_SKIP_PLUGINS_UPDATE:-0}"                          # v1.9.0: "1" deliberately skips step 7e
@@ -1164,6 +1169,8 @@ _down_over_budget() {
   local elapsed
   [ -n "$DOWN_STARTED" ] || return 1
   [ "$DOWN_BUDGET" -gt 0 ] || return 1
+  # NEW_GATEWAY_RAN does not switch the rule off: _rollback keeps the new build in that case (_keep_new_binary),
+  # so a doctor killed at the budget ends with the new build kept and the gateway restarted, just sooner.
   elapsed=$(( $(_now) - DOWN_STARTED ))
   [ "$elapsed" -ge "$DOWN_BUDGET" ] || return 1
   return 0
@@ -1252,13 +1259,41 @@ _trap_exit() {
 # bootout is a stop, and it is ASYNCHRONOUS (it returns before the job has left launchd), so
 # the proof is a bounded poll, never a one-shot check. Shared by the quiesce and by the npm
 # window (_gateway_stop_for_npm). rc 1 = it is still there; the caller refuses to go on.
+# Seconds to wait for the gateway to leave after a stop. A new gateway that is still migrating
+# per-agent databases finishes each one before it honours SIGTERM (~3s each; Kofi Bryant, 59 agents,
+# 2026-12-15: it outlived the flat 60s, the run refused to stop, refused to roll back, and the box
+# sat down ~7.5 min). So the default scales with the agent count; an explicit
+# OC_ATOMIC_BOOTOUT_TIMEOUT always wins. Capped at 600.
+# $1 = flat default, $2 = 1 when the operator set it explicitly (then it wins unchanged).
+_agent_scaled_seconds() {
+  local n t="$1"
+  [ -z "$2" ] || { printf '%s' "$t"; return 0; }
+  n="$(_oc_store_count 2>/dev/null)"; case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  [ $((30 + 4 * n)) -le "$t" ] || t=$((30 + 4 * n))
+  [ "$t" -le 600 ] || t=600
+  printf '%s' "$t"
+}
+_bootout_wait_seconds() { _agent_scaled_seconds "$BOOTOUT_TIMEOUT" "$BOOTOUT_EXPLICIT"; }
+# The forward start's /healthz proof: a new gateway migrating per-agent databases does not answer
+# until it is done, so the same scaling applies (the rollback proofs stay flat: the old build migrates nothing).
+_health_forward_seconds() { _agent_scaled_seconds "$HEALTH_TIMEOUT" "$HEALTH_EXPLICIT"; }
 _stop_gateway_job() {
+  local bt gp
+  bt="$(_bootout_wait_seconds)"
   case "$SUPERVISOR" in
     launchd)
       launchctl bootout "gui/$UIDN/$GATEWAY_LABEL" >/dev/null 2>&1
-      if ! _poll "$BOOTOUT_TIMEOUT" _gateway_unloaded; then
-        _err "gateway job $GATEWAY_LABEL is STILL LOADED ${BOOTOUT_TIMEOUT}s after bootout — refusing to continue"
-        return 1
+      if ! _poll "$bt" _gateway_unloaded; then
+        # Past the bounded wait the gateway is not going to stop politely. Kill it (launchd would at
+        # ExitTimeOut anyway) so the run keeps control instead of refusing and abandoning the box.
+        gp="$(_gateway_pid)"
+        _warn "gateway job $GATEWAY_LABEL is STILL LOADED ${bt}s after bootout (pid ${gp:-none}) - SIGKILL"
+        # launchctl kill, not kill(1): it names the job, never a bare pid that could be someone else's
+        launchctl kill KILL "gui/$UIDN/$GATEWAY_LABEL" >/dev/null 2>&1
+        if ! _poll 30 _gateway_unloaded; then
+          _err "gateway job $GATEWAY_LABEL is STILL LOADED ${bt}s + 30s after bootout and SIGKILL — refusing to continue"
+          return 1
+        fi
       fi
       _ok "gateway job booted out of gui/$UIDN (not merely restarted)"
       ;;
@@ -1462,8 +1497,9 @@ _oc_store_precondition() {
 # the restart-on-complete-package below and by _npm_install_held, which still holds the job
 # out for every reinstall taken while the box is already in its maintenance window.
 _forward_install_running() {
-  local before_pid rc v
+  local before_pid rc v was_up=""
   before_pid="$(_gateway_pid)"
+  _healthz_ok && was_up=1
   # No /healthz precondition: a gateway that is ALREADY down is precisely the case this procedure exists
   # to repair, and refusing to install for it would leave the box one build stale forever. The proofs that
   # matter are on disk AFTER the install (measured version + complete package), and the start that follows
@@ -1497,9 +1533,17 @@ _forward_install_running() {
   _ok "install-first proof met: the running gateway's prefix measures openclaw@$v and the package is complete"
   # A gateway that died while the files were rewritten: the down time starts NOW, and the
   # window below is what brings it back — this is the only way this order can cost uptime.
+  # One missed 3 s probe is a gateway that is slow under npm load, not a dead one: probe again briefly first.
+  local _try=1 _after
+  while [ -n "$before_pid" ] && ! _healthz_ok && [ "$_try" -lt "${OC_ATOMIC_NEWGW_PROBES:-3}" ]; do _try=$((_try+1)); sleep 1; done
   if [ -n "$before_pid" ] && ! _healthz_ok; then
     _warn "the gateway stopped answering during the install — the down time starts now and the window below restarts it on the complete package"
     DOWN_STARTED="$(_now)"
+    # Only when it WAS answering before the install AND a different process now runs it: a gateway already dark,
+    # or the same old process that is merely slow, did not run the new build and the old build may still go back.
+    _after="$(_gateway_pid)"
+    if [ -n "$was_up" ] && [ -n "$_after" ] && [ "$_after" != "$before_pid" ]; then NEW_GATEWAY_RAN=1
+    else _warn "the gateway pid did not change ($before_pid -> ${_after:-none}): not treating it as a new-build run"; fi
   fi
   return 0
 }
@@ -1613,9 +1657,12 @@ _restore_gateway() {
     _err "no LaunchAgent plist at $HOME/Library/LaunchAgents/$GATEWAY_LABEL.plist — cannot bootstrap the gateway back"
     return 1
   fi
+  local hwait="$HEALTH_TIMEOUT"
+  # the NEW build may still be migrating agent databases: wait as long as a forward start would, not the flat rollback wait
+  [ "$NEW_GATEWAY_RAN" = "1" ] && hwait="$(_health_forward_seconds)"
   while [ "$attempt" -lt 3 ]; do
     attempt=$((attempt+1))
-    if _poll "$HEALTH_TIMEOUT" _restore_gateway_step; then
+    if _poll "$hwait" _restore_gateway_step; then
       pid_a="$(_gateway_pid)"
       if [ "$SETTLE_SECONDS" -gt 0 ]; then
         _say "gateway answered (pid ${pid_a:-none}); holding ${SETTLE_SECONDS}s to prove an earlier, slower bootout cannot still remove it..."
@@ -1819,7 +1866,8 @@ _prove_started() {
   # /healthz 200; the stability hold below (STABILITY_SECONDS, 25s by default) runs AFTER the gateway is
   # already answering, so closing the clock at the end of it would report ~30s more outage than the box
   # had. This probe only closes the clock: a miss here changes nothing (the proof below still decides).
-  _poll "$HEALTH_TIMEOUT" _healthz_ok && _down_mark_serving
+  local hw; hw="$(_health_forward_seconds)"
+  _poll "$hw" _healthz_ok && _down_mark_serving
   if [ "$STABILITY_SECONDS" -le 0 ]; then
     _warn "stability window disabled (OC_ATOMIC_STABILITY_SECONDS=$STABILITY_SECONDS) — 'stayed up' was NOT proven"
   else
@@ -1836,8 +1884,8 @@ _prove_started() {
     fi
   fi
   # A stable pid is a process, not a service: require it to ANSWER, same as the rollback.
-  if ! _poll "$HEALTH_TIMEOUT" _healthz_ok; then
-    _err "the gateway is up (pid $(_gateway_pid)) but GET /healthz never answered 200 within ${HEALTH_TIMEOUT}s"
+  if ! _poll "$hw" _healthz_ok; then
+    _err "the gateway is up (pid $(_gateway_pid)) but GET /healthz never answered 200 within ${hw}s"
     return 1
   fi
   # v1.8.0: idempotent — the clock was already closed by the first-200 probe just above; this keeps
@@ -2075,6 +2123,13 @@ t, out, cmd = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
 lre, ln = os.environ.get("OC_BOUNDED_LOOP_RE", ""), int(os.environ.get("OC_BOUNDED_LOOP_N") or 0)
 rx = re.compile(lre) if lre and ln > 0 else None
 
+def reap():
+    # A child in uninterruptible kernel sleep ignores SIGKILL: abandon it after 5 s so the bound still holds.
+    try:
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
 def looping():
     seen = {}
     with open(out, "r", errors="replace") as fh:
@@ -2102,11 +2157,11 @@ with open(out, "wb") as fh:
             pass
         if rx is not None and looping():
             os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
+            reap()
             sys.exit(125)
         if left <= 0:
             os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
+            reap()
             sys.exit(124)
 sys.exit(rc if rc >= 0 else 128 - rc)
 PY
@@ -2805,6 +2860,9 @@ _rollback() {
   # flag is asserted here so a future change to DOCTOR_RAN cannot silently turn the 5-minute rule
   # into a keep-new-binary run.
   if [ "$DOCTOR_RAN" = "1" ] && [ "$DOCTOR_BOUNDED_BY_DOWN" != "1" ]; then _keep_new_binary "$why"; return $?; fi
+  # The gateway died while the new build was installing under it: that new gateway may have migrated agent
+  # databases (59 of them, ~3 s each, on Kofi), which the previous build cannot read. Same rule as DOCTOR_RAN.
+  if [ "$NEW_GATEWAY_RAN" = "1" ]; then _keep_new_binary "$why"; return $?; fi
   if [ "$DOCTOR_BOUNDED_BY_DOWN" = "1" ] && [ "$DOCTOR_RAN" = "1" ]; then
     _warn "doctor was recorded as having exited 0 AND as killed by the ${DOWN_BUDGET}s down-time rule; the down-time rule wins: restoring the config copy and starting the previous build"
   fi
@@ -2865,14 +2923,30 @@ _rollback() {
       # Re-load what we booted out, then PROVE it (loaded + pid + /healthz 200).
       # Never claim a restart from an exit code. #21: never onto a package that is not complete.
       if ! _package_complete; then
+        # Always bring the gateway back: one more held reinstall of the previous build to complete the tree. A start is
+        # still never attempted onto an INCOMPLETE package (it only crash-loops, #21); a repaired one is started below.
+        _warn "the package is incomplete (${SUP_ENTRY:-package.json} missing) - one more held reinstall of openclaw@$OLD_VERSION before giving up on the gateway"
+        _npm_install_held "$OLD_VERSION" || true
+      fi
+      if ! _package_complete; then
         _err "GATEWAY NOT RE-LOADED — the package is incomplete (${SUP_ENTRY:-package.json} missing); bootstrapping onto it would only crash-loop. Repair the package first (steps below)"
         failed=1
       elif _restore_gateway; then
         proved="$proved gateway(loaded+pid+healthz200)"
         STATE_QUIESCED=0
       else
-        _err "GATEWAY RESTORE NOT PROVEN — the box is DOWN or unhealthy"
-        failed=1
+        # Always bring the gateway back: one more bounded attempt (after reaping whatever holds the
+        # state database) before this counts as a failed rollback that needs a human.
+        _warn "gateway restore not proven - last-ditch restart before giving up"
+        _reap_orphan_gateways "last-ditch restart" || true
+        _reap_state_holders "last-ditch restart" || true
+        if _restore_gateway; then
+          proved="$proved gateway(loaded+pid+healthz200, last-ditch)"
+          STATE_QUIESCED=0
+        else
+          _err "GATEWAY RESTORE NOT PROVEN — the box is DOWN or unhealthy"
+          failed=1
+        fi
       fi
     else
       _say "no loaded gateway ($SUPERVISOR) when this began — nothing was booted out, nothing to put back"
@@ -3272,12 +3346,13 @@ _ctr_stop_gateway() {
     _err "gateway pid $pid no longer has the start time it was identified with - not signalled"
     return 1
   fi
-  _say "stopping the gateway (pid $pid, SIGTERM; up to ${BOOTOUT_TIMEOUT}s) - the wrapper does not respawn it"
+  local bt; bt="$(_bootout_wait_seconds)"
+  _say "stopping the gateway (pid $pid, SIGTERM; up to ${bt}s) - the wrapper does not respawn it"
   kill -TERM "$pid" 2>/dev/null
   CTR_STOPPED=1
   _down_mark_stopped "container rebind: the gateway is being stopped"
-  if ! _poll "$BOOTOUT_TIMEOUT" _ctr_pid_gone "$pid"; then
-    _warn "gateway pid $pid survived SIGTERM for ${BOOTOUT_TIMEOUT}s - SIGKILL"
+  if ! _poll "$bt" _ctr_pid_gone "$pid"; then
+    _warn "gateway pid $pid survived SIGTERM for ${bt}s - SIGKILL"
     kill -KILL "$pid" 2>/dev/null
     _poll 10 _ctr_pid_gone "$pid" || { _err "gateway pid $pid did not stop"; return 1; }
   fi
@@ -3316,7 +3391,7 @@ _ctr_fail() {
   _err "CONTAINER REBIND FAILED: $why"
   if [ "$DOCTOR_RAN" = "0" ]; then _ctr_restore_config; fi
   if ! _ctr_port_ok; then
-    if ! { _ctr_start_gateway && _ctr_prove_started; }; then
+    if ! { _ctr_start_gateway && _ctr_prove_started; } && ! { _warn "gateway start not proven - last-ditch start"; _ctr_start_gateway && _ctr_prove_started; }; then
       _refuse_banner "ROLLBACK FAILED - the gateway is DOWN in this container: $why" \
         "Start it the way the wrapper does: cd <wrapper dir> && openclaw gateway run --port $CTR_PORT --bind loopback (as the container user), or restart the container from the host."
       CTR_STOPPED=0

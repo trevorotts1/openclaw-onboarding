@@ -875,6 +875,17 @@ oc_bounded_run() {
   if [ -z "$helper" ] || ! command -v python3 >/dev/null 2>&1; then
     # Never pretend this is bounded. Run it exactly as before, loudly, so the
     # gap is visible in the log instead of silent.
+    # Kofi Bryant 2026-12-15: an unbounded $(...) hung 9 hours. Prefer any real bound over none.
+    if command -v timeout >/dev/null 2>&1; then timeout -k 5 "$secs" "$@"; return $?; fi
+    if command -v gtimeout >/dev/null 2>&1; then gtimeout -k 5 "$secs" "$@"; return $?; fi
+    if command -v perl >/dev/null 2>&1; then
+      # The child gets its own process group and the alarm kills the whole group, so a grandchild
+      # holding the $(...) output pipe cannot keep the capture blocked past the bound.
+      perl -e 'my $s=shift; my $p=fork; if(!$p){setpgrp(0,0); exec @ARGV or exit 127}
+        $SIG{ALRM}=sub{kill "KILL",-$p; exit 124}; alarm $s; waitpid $p,0; my $r=$?; alarm 0;
+        exit($r&127 ? 128+($r&127) : $r>>8)' "$secs" "$@"
+      return $?
+    fi
     echo "    [bounded] WARN: deadline helper unavailable (scripts/run-with-deadline.py or python3 missing) -- this child runs UNBOUNDED; install a full bundle" >&2
     "$@"
     return $?
@@ -6794,7 +6805,7 @@ wire_ghl_mcp() {
 
   # --status is the retirement-aware assertion and the inventory.
   local _ST="" _RET_OUT="" _RET_RC=0 _VER_OUT="" _VER_RC=0
-  _ST="$(bash "$AUTOSTART" --status 2>&1)" || true
+  _ST="$(oc_bounded_run "$(oc_bounded_seconds "${OPENCLAW_GHL_ASSERT_TIMEOUT_SECONDS:-120}" 120)" ghl-status bash "$AUTOSTART" --status 2>&1)" || true
 
   # _RET_KIND: "" = nothing to run; "retire" = the full transaction; "finalise"
   # = every surface is already off but an earlier run never wrote the
@@ -6886,7 +6897,7 @@ official-ghl-mcp-registration"
       _RET_RC=0
       _RET_OUT="$(GHL_MCP_RECEIPT_TO_RELEASE="${ONBOARDING_VERSION:-unknown}" \
                   GHL_MCP_RECEIPT_CALLERS="$_CALLERS" \
-                  bash "$AUTOSTART" --retire 2>&1)" || _RET_RC=$?
+                  oc_bounded_run "$(oc_bounded_seconds "${OPENCLAW_GHL_RETIRE_TIMEOUT_SECONDS:-600}" 600)" ghl-retire bash "$AUTOSTART" --retire 2>&1)" || _RET_RC=$?
       printf '%s\n' "$_RET_OUT" >> "$LOG_FILE" 2>/dev/null || true
       printf '%s\n' "$_RET_OUT" > /tmp/ghl-mcp-autostart.log 2>/dev/null || true
       case "$_RET_OUT" in
@@ -6937,7 +6948,7 @@ official-ghl-mcp-registration"
 
   if [ -n "$RUNTIME_ASSERT" ]; then
     _VER_RC=0
-    _VER_OUT="$(bash "$RUNTIME_ASSERT" --quiet 2>&1)" || _VER_RC=$?
+    _VER_OUT="$(oc_bounded_run "$(oc_bounded_seconds "${OPENCLAW_GHL_ASSERT_TIMEOUT_SECONDS:-120}" 120)" ghl-assert bash "$RUNTIME_ASSERT" --quiet 2>&1)" || _VER_RC=$?
     printf '%s\n' "$_VER_OUT" >> "$LOG_FILE" 2>/dev/null || true
     case "$_VER_RC" in
       0) echo "    ✓ GHL MCP runtime conformance: RETIRED_OK (every community surface provably absent)" ;;
@@ -6963,7 +6974,7 @@ official-ghl-mcp-registration"
     # No verifier delivered (fresh box / minimal bundle): the retirement
     # tool's own read-only status is still a truthful assertion.
     _VER_RC=0
-    _VER_OUT="$(bash "$AUTOSTART" --status 2>&1)" || _VER_RC=$?
+    _VER_OUT="$(oc_bounded_run "$(oc_bounded_seconds "${OPENCLAW_GHL_ASSERT_TIMEOUT_SECONDS:-120}" 120)" ghl-status bash "$AUTOSTART" --status 2>&1)" || _VER_RC=$?
     printf '%s\n' "$_VER_OUT" >> "$LOG_FILE" 2>/dev/null || true
     case "$_VER_OUT" in
       *"=RETIRED_VERIFIED_OFF"*)
@@ -7433,6 +7444,25 @@ oc_run_warn() {
     "$(printf '%s' "${3:-}" | tr '\n\r\t' '   ' | cut -c1-400)" \
     >> "$_d/.update-warnings-$$" 2>/dev/null || true
   return 0
+}
+oc_run_record_reap_dead() {
+  # A previous run killed mid-flight (gateway stop, reboot) leaves state "running" with a dead pid
+  # (Eddie Otts 2026-12-15). Name it in this run's warnings; the "running" write that follows
+  # replaces it, so a dead marker can never be read as a live run or block this one.
+  local _path _old
+  _path="$(oc_run_record_path)" || return 0
+  [ -f "$_path" ] && command -v python3 >/dev/null 2>&1 || return 0
+  _old="$(python3 -I -c 'import json,os,sys
+try: d=json.load(open(sys.argv[1]))
+except Exception: sys.exit(0)
+p=d.get("pid")
+if d.get("state")!="running" or not isinstance(p,int) or p==os.getpid(): sys.exit(0)
+try: os.kill(p,0)
+except ProcessLookupError: print("%s %s"%(p,d.get("started_at","")))
+except Exception: pass' "$_path" 2>/dev/null)" || return 0
+  [ -n "$_old" ] || return 0
+  echo "  [run-record] previous run (pid ${_old% *}, started ${_old#* }) died while running; marker replaced"
+  oc_run_warn previous-run abandoned "run pid ${_old% *} started ${_old#* } died while running"
 }
 oc_run_record_write() {
   # $1 = running | finished ; $2 = exit code (finished only)
@@ -9292,6 +9322,7 @@ main() {
   echo "  📂 Skills directory: $SKILLS_DIR"
   _OC_RUN_RECORD_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   _OC_RUN_RECORD_ARMED=1
+  oc_run_record_reap_dead || true
   oc_run_record_write running "" || true
 
   # MERGE NOTE (PR #670 + PR #671): both of these landed at this exact spot,
