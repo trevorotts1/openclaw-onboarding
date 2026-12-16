@@ -274,8 +274,8 @@ def gate(root):
         return False, "convert phase is %r, not retired" % st.get(PHASE_KEY)
     if rc.get("completed") is not True:
         return False, "convert receipt is not finished"
-    if rc.get("finished_phase") not in (None, "convert", "retire"):  # "retire" = the add-then-retire path (#4619)
-        return False, "convert receipt finished phase %r, not convert or retire" % rc.get("finished_phase")
+    if rc.get("finished_phase") != "convert":  # the retire path (--only one agent) also writes completed=true
+        return False, "convert receipt finished phase %r, not convert" % rc.get("finished_phase")
     if rc.get("pending") or rc.get("step_failures") or rc.get("settings_proof_failure"):
         return False, "convert receipt still lists pending or failed steps"
     return True, "convert finished"
@@ -533,7 +533,7 @@ def write_cc_card(agent_id, title):
     try:
         rows = call("GET", "/api/agents")
         rows = rows.get("agents", rows) if isinstance(rows, dict) else rows
-        mine = [r for r in rows if r.get("openclaw_agent_id") == agent_id]
+        mine = [r for r in rows if agent_id in (r.get("id"), r.get("openclaw_agent_id"))]
         for row in mine:
             call("PATCH", "/api/agents/%s" % row["id"], {"name": title})
         return bool(mine)

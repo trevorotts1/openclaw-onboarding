@@ -50,8 +50,9 @@ class Hand(BaseHTTPRequestHandler):
     def _go(self):
         n = int(self.headers.get("Content-Length") or 0)
         Hand.log.append((self.command, self.path, self.headers.get("Host"), self.rfile.read(n).decode()))
-        body = json.dumps([{"id": "cc-%s" % i, "openclaw_agent_id": i} for i in
-                           ("main", "dept-creative-media")]).encode()
+        # real shapes: CEO card has openclaw_agent_id; reconciler head cards have id == registered id, link null
+        body = json.dumps([{"id": "cc-main", "openclaw_agent_id": "main"},
+                           {"id": "dept-creative-media", "openclaw_agent_id": None}]).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
         self.wfile.write(body)
     do_GET = do_PATCH = _go
@@ -96,7 +97,7 @@ class T(unittest.TestCase):
         (self.root / "workspace" / ".workforce-build-state.json").write_text(
             json.dumps({"rosterModel": "core-v1", "coreCompanyPhase": "retired", **over}))
         (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
-            json.dumps({"completed": True}))
+            json.dumps({"completed": True, "finished_phase": "convert"}))
 
     def run_cmd(self, *args):
         buf = io.StringIO()
@@ -118,7 +119,7 @@ class T(unittest.TestCase):
         self.finish(coreCompanyPhase="added"); self.assertEqual(self.run_cmd("gate")[0], 3)
         self.finish()
         (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
-            json.dumps({"completed": True, "step_failures": {"x": 1}}))
+            json.dumps({"completed": True, "finished_phase": "convert", "step_failures": {"x": 1}}))
         self.assertEqual(self.run_cmd("gate")[0], 3)
 
     def test_partial_convert_sends_nothing(self):
@@ -308,7 +309,7 @@ class T(unittest.TestCase):
         sid = [c for c in self.calls("agents")]
         self.assertTrue(any(c[1] == "set-identity" and "Mark, Head of Creative & Media" in c for c in sid))
         patches = [r for r in Hand.log if r[0] == "PATCH"]
-        self.assertEqual([p[1] for p in patches], ["/api/agents/cc-main", "/api/agents/cc-dept-creative-media"])
+        self.assertEqual([p[1] for p in patches], ["/api/agents/cc-main", "/api/agents/dept-creative-media"])
         self.assertTrue(all(p[2] == "acme.example.com" for p in Hand.log))  # never bare localhost
         self.assertEqual(json.loads(patches[1][3]), {"name": "Mark, Head of Creative & Media"})
         self.assertTrue(z.load_state(self.root)["answers"]["dept-creative-media"]["command_center"])
@@ -430,10 +431,11 @@ class T(unittest.TestCase):
     def test_final_message_ends_with_the_sign_off(self):
         self.assertTrue(z.final_text("OK, keeping the standard name.").endswith("say hello to any of them."))
 
-    def test_retire_path_receipt_opens_the_gate_but_an_unknown_phase_does_not(self):
-        (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
-            json.dumps({"completed": True, "finished_phase": "retire"}))
-        self.assertEqual(self.run_cmd("gate")[0], 0)
+    def test_only_convert_phase_receipt_opens_the_gate(self):
+        for phase in ("retire", None):  # partial retire run and missing phase never open it
+            (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
+                json.dumps({"completed": True, "finished_phase": phase}))
+            self.assertEqual(self.run_cmd("gate")[0], 3, phase)
         (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
             json.dumps({"completed": True, "finished_phase": "add"}))
         self.assertEqual(self.run_cmd("gate")[0], 3)
