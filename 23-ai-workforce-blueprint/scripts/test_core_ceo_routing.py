@@ -18,7 +18,9 @@ eleven heads; unique labels; the marker; every Command Center row resolving to a
 live agent; each head's MEMORY.md holding the folded memories; AGENTS.md,
 TOOLS.md and USER.md still ONE shared copy; nothing in agents-retired deleted.
 """
+import contextlib
 import hashlib
+import io
 import importlib.util
 import json
 import os
@@ -845,7 +847,7 @@ class CeoRouting(unittest.TestCase):
         self.assertTrue(odd.is_dir())
 
     def test_failed_proof_with_blockers_never_rolls_back_and_the_next_run_finishes(self):
-        # Trina-like: the settings proof fails (meta) AND the box is not yet consistent.
+        # meta-drift fixture: the settings proof fails (meta) AND the box is not yet consistent.
         root = self.fresh("norollback")
         folded = self.seed_folded_agents(root)
         saved = dict(os.environ)
@@ -1224,6 +1226,45 @@ class CeoRouting(unittest.TestCase):
         con.close()
         self.assertEqual(dead, set())
         self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+
+    def test_a_step_that_raises_every_run_raises_the_flag_on_run_three(self):
+        # rule 9: the CEO write raising ends the run through do_convert's handler; it still counts.
+        root = self.fresh("flag-ceo")
+        make_cc_db(root)
+        self.seed_folded_agents(root)
+
+        def boom(conv):
+            def raiser(cfg, state, seen):
+                raise conv.Failed("forced CEO write failure")
+            conv._ceo_write = raiser
+        for run in (1, 2, 3):
+            self.assertEqual(self._run_patched(root, "t_flag_%d" % run, boom), 4)
+            runs = [v["runs"] for v in (self.receipt(root).get("step_failures") or {}).values()]
+            self.assertEqual(runs, [run])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self._run_patched(root, "t_flag_4", boom)
+        self.assertIn("FLAG FOR TREVOR", buf.getvalue())
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+
+    def test_a_locked_board_still_prints_one_status_line_and_walks_settings(self):
+        # rule 9 and 6: sqlite 'database is locked' during the end-of-run walk cannot escape main().
+        root = self.fresh("sqlock")
+        make_cc_db(root)
+        self.seed_folded_agents(root)
+
+        def lock(conv):
+            def locked(*a, **k):
+                raise sqlite3.OperationalError("database is locked")
+            real = conv.repair.board_unresolved  # the repair module is shared by every load
+            self.addCleanup(setattr, conv.repair, "board_unresolved", real)
+            conv.repair.board_unresolved = locked
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = self._run_patched(root, "t_sqlock", lock)
+        self.assertEqual(len([l for l in buf.getvalue().splitlines() if "STATUS=" in l]), 1)
+        self.assertNotEqual(rc, 0)  # cannot prove the board, so not consolidated
+        self.assertIs(self.receipt(root).get("completed"), False)
 
     def test_a_fold_that_raises_retries_undoes_only_itself_and_is_counted(self):
         # rules 5 and 9: a step that RAISES is a failed step: 3 tries, only it undone, the rest converted,

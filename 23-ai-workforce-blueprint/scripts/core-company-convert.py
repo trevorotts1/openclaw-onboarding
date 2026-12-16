@@ -4723,6 +4723,7 @@ def client_note(box, receipt):
     return CLIENT_REORG_SENTENCE
 
 
+_RUN_FAILED = {}  # in-run failed steps; read by do_convert's handler (rule 9)
 _OPERATOR_NOTES = []  # rule 9: loud lines that must reach the one operator status line
 
 
@@ -6096,9 +6097,13 @@ def _routing_unresolved(box):
         mine = [x for x in specs if x in had and x != head]
         out += mine[:1] or [head]  # one live agent makes the department whole
     if repair is not None:
-        db = repair.find_cc_db(box.root, box.st())
-        if db:
-            out += ["board:%s" % s for s in repair.board_unresolved(db, cfg)]
+        try:
+            db = repair.find_cc_db(box.root, box.st())
+            if db:
+                out += ["board:%s" % s for s in repair.board_unresolved(db, cfg)]
+        except Exception as exc:  # noqa: BLE001 - a board that cannot be read cannot be proven
+            print("%s routing walk: Command Center board unreadable: %s" % (P, exc))
+            out.append("board:unreadable")
     return out
 
 
@@ -6529,7 +6534,7 @@ def _do_convert(box):
     failure = None
     deferred_heads = []
     pending_detail = []
-    step_failed = {}
+    step_failed = _RUN_FAILED  # shared with do_convert so a raise after the folds still counts them
     pending_detail.extend(held_detail)
     if held_detail and not pending:
         pending = held_detail[0][1]
@@ -6823,7 +6828,7 @@ def _do_convert(box):
         print("%s consistency: %s" % (P, "; ".join(_blockers)))
     done = (not failure and not pending and ok_memory and ok_verdict and jobs_ok
             and fold_supported and ok_heads and bool(expected_now)
-            and set(live_now) == expected_now and not _blockers)
+            and set(live_now) == expected_now and not _blockers and _routing_ok)
     if done:
         global _SWEEP_OK
         _SWEEP_OK = True
@@ -6880,6 +6885,8 @@ def _do_convert(box):
         reason = "planner has no expected_agents"
     elif _blockers:
         reason = "consistency: %s" % _blockers[0]
+    elif not _routing_ok:
+        reason = "routing walk: a department or board row is not proven to reach a live agent"
     else:
         reason = "%d live, %d expected" % (len(live_now), len(expected_now))
     pending_rows = {}
@@ -6898,17 +6905,31 @@ def do_convert(box):
     Accepted exception to rule 1 (older than this PR): the journal and phantom-head repairs at
     the top of _do_convert write before the gateway, openclaw and cap checks; they only touch
     workspace-'None' phantom entries and retiring rows for agents already configured."""
+    import sqlite3
+    _RUN_FAILED.clear()
+    try:
+        prev_sf = (box.rc().get("step_failures") or {}) if isinstance(box.rc().get("step_failures"), dict) else {}
+    except Exception:  # noqa: BLE001 - an unreadable receipt counts nothing
+        prev_sf = {}
     try:
         return _do_convert(box)
-    except (Failed, ValueError, OSError) as exc:
+    except (Failed, ValueError, OSError, sqlite3.Error) as exc:
+        failed = dict(_RUN_FAILED)
+        failed["convert:%s" % type(exc).__name__] = str(exc)
         try:
             receipt = box.rc()
+            # Rule 9: a step that raises every run still counts; restore the count first so a
+            # note already made this run is not added twice.
+            receipt["step_failures"] = dict(prev_sf)
+            _note_step_failures(receipt, failed)
+            flush_receipt(box, receipt)
             if receipt.get("added") or receipt.get("retired"):
                 _routing_walk_and_switch(box, receipt)
         except Exception as walk_exc:  # noqa: BLE001 - named, the failure below still reports
             print("%s routing walk after failure: %s" % (P, walk_exc))
         print("%s failed: %s" % (P, exc))
-        return _emit(box, "failed", reason=str(exc))
+        extra = [k for k in failed if not k.startswith("convert:")]
+        return _emit(box, "failed", reason=str(exc) + ("; steps failed: %s" % ", ".join(sorted(extra)) if extra else ""))
 
 
 def do_retire(box, only=None):
