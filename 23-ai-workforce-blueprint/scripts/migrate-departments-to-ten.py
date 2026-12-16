@@ -1643,7 +1643,8 @@ def run_reindex_once(template=None, timeout=DEFAULT_REINDEX_TIMEOUT_SECONDS, pat
     parts = [p.replace("{path}", str(path)) for p in shlex.split(template)]
     try:
         completed = subprocess.run(parts, capture_output=True, text=True, timeout=timeout)
-        return completed.returncode, None
+        tail = (completed.stderr or completed.stdout or "").strip()[-300:] if completed.returncode else None
+        return completed.returncode, tail or None
     except subprocess.TimeoutExpired:
         return 124, "re-index timed out after %ss" % timeout
     except OSError as exc:

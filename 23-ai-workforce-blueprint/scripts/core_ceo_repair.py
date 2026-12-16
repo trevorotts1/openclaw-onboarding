@@ -132,7 +132,10 @@ def repair_cfg(cfg, state, tbl=None):
             changed.add(aid)
     # The owner's channel must have one default agent: the CEO, unless a
     # client already chose another default (never taken from them).
-    if isinstance(rows.get(ceo), dict) and not any(
+    # A box with explicit surface owners (agents.ownership) names the owner by
+    # binding; a default marker there is a legacy key the gateway rejects.
+    legacy = (cfg.get("agents") or {}).get("ownership") != "explicit"
+    if legacy and isinstance(rows.get(ceo), dict) and not any(
             isinstance(e, dict) and e.get("default") is True for e in rows.values()):
         rows[ceo]["default"] = True
         changed.add(ceo)
@@ -155,7 +158,9 @@ def _rebind_owner_channel(cfg, ceo, rows, tbl):
     owner = [(0 if str((b.get("match") or {}).get("channel") or "").lower() == "telegram" else 1, i, b)
              for i, b in enumerate(cfg.get("bindings") or ())
              if isinstance(b, dict) and isinstance(b.get("match"), dict)
-             and not any(b["match"].get(k) for k in ("peer", "guildId", "teamId"))]
+             and not any(b["match"].get(k) for k in ("peer", "guildId", "teamId"))
+             and b.get("type") != "route"
+             and str(b["match"].get("accountId") or "*").lower() in ("*", "default")]
     if not owner or any(str(b.get("agentId")) == ceo for _r, _i, b in owner):
         return False
     first = min(owner, key=lambda r: (r[0], r[1]))[2]
@@ -861,6 +866,42 @@ def consolidate_homes(root, depts_root, tbl=None):
     return moves
 
 
+# ─── the CEO's intent routing table names the eleven heads ─────────────────
+ROUTE_BEGIN, ROUTE_END = "<!-- SKILL_INTENT_ROUTING_REFLEX_V1 -->", "<!-- END SKILL_INTENT_ROUTING_REFLEX_V1 -->"
+_ROUTE_CELL = re.compile(r"\|\s*`([a-z0-9-]+)`\s*\|\s*$")
+
+
+def routing_text(cfg, tbl=None, dry=False):
+    """Rewrite the retired department names in the CEO's intent-routing table
+    (the ``Route to department`` column of AGENTS.md) to the head that now owns
+    them: `graphics` becomes `Creative & Media` (graphics). Only that column,
+    only inside the routing block, only slugs the department table folds.
+    Returns the lines changed; ``dry=True`` only lists them."""
+    tbl = tbl or table()
+    owner = {str(spec): d.get("label") or k for k, d in (tbl.get("departments") or {}).items()
+             for spec in d.get("specialties") or ()}
+    ceo = roster.resolve_ceo_id(cfg)
+    ws = Path(CEO_WS()) if CEO_WS is not None and CEO_WS() else head_workspace(cfg, ceo)
+    path = ws / "AGENTS.md" if ws is not None else None
+    if path is None or not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    a, b = text.find(ROUTE_BEGIN), text.find(ROUTE_END)
+    if a < 0 or b < a:
+        return []
+    out, hits = [], []
+    for line in text[a:b].split("\n"):
+        m = _ROUTE_CELL.search(line)
+        if m and m.group(1) in owner:
+            hits.append(m.group(1))
+            line = line[:m.start()] + "| `%s` (%s) |" % (owner[m.group(1)], m.group(1))
+        out.append(line)
+    if hits and not dry:
+        real = Path(os.path.realpath(path))
+        real.write_text(text[:a] + "\n".join(out) + text[b:], encoding="utf-8")
+    return hits
+
+
 # ─── one shared copy of AGENTS.md / TOOLS.md / USER.md ─────────────────────
 SHARED = ("AGENTS.md", "TOOLS.md", "USER.md")
 
@@ -936,11 +977,15 @@ def unify_shared(root, cfg, state, tbl=None, dry=False):
     # Every registered agent that has a workspace (client agents and subagents
     # included): Trevor, Dec 15 2026, "all of her agents, subagents included".
     ids = set(_rows(cfg))
+    # A workspace two agents share (a second agent on the CEO's own folder, or
+    # two on one folder) is handled once, and the canonical folder never.
+    done = {os.path.realpath(ws)}
     for aid in sorted(ids):
         # the agent's WORKSPACE (what core_files.py --check reads), not agents/<id>
         folder = head_workspace(cfg, aid)
-        if folder is None or folder == ws:
+        if folder is None or os.path.realpath(folder) in done:
             continue
+        done.add(os.path.realpath(folder))
         if not dry:
             folder.mkdir(parents=True, exist_ok=True)
         for name in SHARED:
@@ -1013,18 +1058,37 @@ def reindex_after_moves(depts_root, moved):
     return {"ran": True, "rc": rc, "reason": reason, "pending": rc != 0}
 
 
+CC_APP_CANDIDATES = ("~/projects/command-center", "/data/projects/command-center",
+                     "~/projects/blackceo-command-center", "/data/projects/blackceo-command-center",
+                     "~/projects/mission-control", "~/blackceo-command-center",
+                     "/opt/mission-control", "/app")
+
+
+def cc_app_dir(db):
+    """The folder holding the Command Center's own ``.env.local``: CC_APP_DIR,
+    the board's folder, then the same checkout list update-skills.sh walks (the
+    board can live in ``~/data`` while the app runs from ``~/projects/mission-control``).
+    None when no checkout has one."""
+    cands = [os.environ.get("CC_APP_DIR") or "", str(Path(db).parent)] + list(CC_APP_CANDIDATES)
+    for raw in cands:
+        if raw and (Path(os.path.expanduser(raw)) / ".env.local").is_file():
+            return Path(os.path.expanduser(raw))
+    return None
+
+
 def persona_context(db):
     """Write/verify MC_PERSONA_COMPANY_CONTEXTS_JSON for every company id the board
-    uses (including ``default``) with the fleet's own tool. (rc, message)."""
-    app = Path(db).parent
-    if not (app / ".env.local").is_file():
-        return 4, "no Command Center .env.local"
+    uses (including ``default``) with the fleet's own tool. (rc, message). A box
+    whose Command Center has no ``.env.local`` anywhere has nothing to write: rc 0."""
+    app = cc_app_dir(db)
+    if app is None:
+        return 0, "not applicable: no Command Center .env.local on this box"
     for base in (HERE.parent.parent / "shared-utils", HERE.parent / "shared-utils"):
         if (base / "ensure_persona_contexts.py").is_file():
             sys.path.insert(0, str(base))
             try:
                 tool = _load_path("cer_persona_ctx", base / "ensure_persona_contexts.py")
-                oc = Path(os.environ.get("OPENCLAW_ROOT") or app.parent / ".openclaw")
+                oc = Path(os.environ.get("OPENCLAW_ROOT") or Path.home() / ".openclaw")
                 return tool.run(app, oc)
             finally:
                 sys.path.remove(str(base))
@@ -1045,6 +1109,7 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
     tbl = tbl or table()
     report = {"carried": carry_memories(root, cfg, state, receipt, tbl)}
     report["files"] = regenerate_files(root, cfg, state, tbl)
+    report["routing"] = routing_text(cfg, tbl)
     report["shared_drift"] = shared_drift(root, cfg, state, tbl)   # reported, then re-synced
     report["shared"] = unify_shared(root, cfg, state, tbl)
     report["shared_mode"] = "link" if guard_accepts_links() else "copy"

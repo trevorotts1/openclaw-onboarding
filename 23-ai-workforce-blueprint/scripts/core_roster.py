@@ -269,7 +269,7 @@ def kept_display_name(agent_id):
 def resolve_ceo_id(config, live=None):
     """The agent the owner's channel reaches: bound first, then default, then main.
 
-    1. an account-level (no peer filter) binding, Telegram first, whose agent is
+    1. a wildcard/default-account (no peer filter, not route-type) binding, Telegram first, whose agent is
        CEO capable: ``main``, ``dept-master-orchestrator``, ``dept-ceo`` or any
        agent that is not a ``dept-`` specialty/head;
     2. the live entry carrying ``default: true`` (same capability test);
@@ -296,6 +296,10 @@ def resolve_ceo_id(config, live=None):
     for index, binding in enumerate(config.get("bindings") or ()):
         match = binding.get("match") if isinstance(binding, dict) and isinstance(binding.get("match"), dict) else None
         if match is None or match.get("peer") or match.get("guildId") or match.get("teamId"):
+            continue
+        # A route-type or named-account binding is a side channel (a rescue or
+        # local-model bot), never the owner's: only the wildcard/default one counts.
+        if binding.get("type") == "route" or str(match.get("accountId") or "*").lower() not in ("*", "default"):
             continue
         ranked.append((0 if str(match.get("channel") or "").lower() == "telegram" else 1,
                        index, binding.get("agentId")))

@@ -1656,6 +1656,46 @@ def _validate():
     return True, "offline proof only (no openclaw config validate)"
 
 
+def _config_issues(box, cfg):
+    """Set of schema issues ``openclaw config validate`` finds in ``cfg`` (empty =
+    valid), or None when it cannot be asked (no CLI, no verdict). The candidate
+    is checked from a private copy; the live file is never touched."""
+    exe = _openclaw()
+    if not exe:
+        return None
+    tmp = Path(tempfile.mkdtemp(prefix=".cfgcheck-", dir=str(box.root)))
+    try:
+        cand = tmp / "openclaw.json"
+        cand.write_text(json.dumps(cfg), encoding="utf-8")
+        cand.chmod(0o600)
+        _rc, out = _run([exe, "config", "validate", "--json"], timeout=60,
+                        env_extra=dict(_cron_env(box), OPENCLAW_CONFIG_PATH=str(cand)))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    for start in (i for i, ch in enumerate(out) if ch == "{"):
+        try:
+            doc = json.JSONDecoder().raw_decode(out[start:])[0]
+        except ValueError:
+            continue
+        if isinstance(doc, dict) and isinstance(doc.get("valid"), bool):
+            if doc["valid"]:
+                return set()
+            return {"%s: %s" % (i.get("path"), i.get("message")) for i in doc.get("issues") or ()
+                    if isinstance(i, dict)} or {"invalid"}
+    return None
+
+
+def _config_still_valid(box, before, after):
+    """(ok, why). A repair never writes a config the gateway's own validator
+    rejects: refused when ``after`` has an issue ``before`` did not already have."""
+    bad = _config_issues(box, after)
+    if not bad:
+        return True, ""
+    old = _config_issues(box, before) or set()
+    new = sorted(bad - old)
+    return (False, "; ".join(new)) if new else (True, "")
+
+
 def _ceo_workspace(box, cfg=None):
     """The CEO workspace the codebase already resolves, or None.
 
@@ -3303,9 +3343,8 @@ def _archive_precondition(box, agent_id):
     gw = _gateway_agents()
     if gw is not None and aid in gw:
         return False, "still on gateway agents.list: %s" % aid
-    if gw is None and _openclaw():
-        # gateway read failed but binary exists: fail closed, never guess
-        return False, "gateway agents.list unreadable; refusing move: %s" % aid
+    # gw None (unreadable): the config roster above already says the agent is
+    # gone, and the lease and recent-session checks below still guard the move.
     if _folder_lease_live(box, aid):
         return False, "live agent_database_leases row: %s" % aid
     active, unreadable = _active_recently({aid})
@@ -4366,13 +4405,22 @@ def _gateway_agents():
     exe = _openclaw()
     if not exe:
         return None
-    code, out = _run([exe, "agents", "list", "--json"], timeout=30)
+    code, out = _run([exe, "agents", "list", "--json"], timeout=60)
     if code != 0:
         return None
     try:
         data = json.loads(out)
     except ValueError:
-        return None
+        # The CLI can print plugin notices on stdout before the JSON body.
+        data = None
+        for start in (i for i, ch in enumerate(out) if ch in "[{"):
+            try:
+                data = json.JSONDecoder().raw_decode(out[start:])[0]
+                break
+            except ValueError:
+                continue
+        if data is None:
+            return None
     rows = data.get("agents") if isinstance(data, dict) else data
     if isinstance(rows, dict):
         return {str(k): v for k, v in rows.items() if isinstance(v, dict)}
@@ -6280,7 +6328,24 @@ def _repair_step(box, state, receipt):
     if repair is None:
         return []
     changed = []
-    _config_write(box, lambda cfg: bool(changed.extend(repair.repair_cfg(cfg, state))) or True)
+    refused = []
+
+    def _mutate(cfg):
+        before = json.loads(json.dumps(cfg))
+        changed.extend(repair.repair_cfg(cfg, state))
+        ok, why = _config_still_valid(box, before, cfg)
+        if ok:
+            return True
+        cfg.clear()
+        cfg.update(before)      # nothing of the candidate survives
+        del changed[:]
+        refused.append(why)
+        return False
+
+    _config_write(box, _mutate)
+    if refused:
+        receipt["repair_config_refused"] = refused[0]
+        print("%s warn: repair settings change refused, openclaw config validate rejects it: %s" % (P, refused[0]))
     # Files an earlier run recorded and nobody has touched since: our own
     # rewrite below may change them, and only those get a fresh digest. A file
     # already altered by someone else keeps its old digest and still fails.
@@ -6306,7 +6371,7 @@ def _repair_step(box, state, receipt):
     receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],
-                         "shared_unified": report.get("shared"), "shared_mode": report.get("shared_mode"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
+                         "routing_text": report.get("routing"), "config_refused": receipt.get("repair_config_refused"), "shared_unified": report.get("shared"), "shared_mode": report.get("shared_mode"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
                          "cc": report.get("cc"), "error": report.get("error"),
                          "reindex": report.get("reindex"), "sop_gap": report.get("sop_gap"),
                          "persona_context": report.get("persona_context")}
@@ -6326,6 +6391,7 @@ def _repair_blockers(box):
             continue  # a client's own restriction; recorded, never blocks
         out.append(item)
     try:
+        out += ["routing-text:%s" % d for d in repair.routing_text(cfg, dry=True)]
         out += ["shared-drift:%s" % d for d in repair.shared_drift(box.root, cfg, box.st())]
     except Exception:  # noqa: BLE001 - a read error never blocks; the repair run reports it
         pass
@@ -7229,6 +7295,15 @@ def _prove_rollback(box, receipt, only=None):
     return True, "gateway shows every restored agent"
 
 
+def head_counts(live, plan):
+    """(live core heads, sorted live custom team head ids): a client's own team
+    is never one of the eleven, so the two are counted apart."""
+    live = {str(x) for x in live}
+    core = {str(h.get("id")) for h in (plan or {}).get("heads") or []}
+    custom = {str(h.get("id")) for h in (plan or {}).get("custom_heads") or []}
+    return len(live & core), sorted(live & custom)
+
+
 def do_status(box, as_json=False):
     state = box.st()
     receipt = box.rc()
@@ -7254,6 +7329,9 @@ def do_status(box, as_json=False):
         "live_count": len(live),
         "planner": planner_name(),
         "expected_agents": expected,
+        # The eleven core heads and a client's own team heads are counted apart.
+        "core_heads": head_counts(live, plan)[0],
+        "custom_team_heads": head_counts(live, plan)[1],
         "would_add": [row["id"] for row in (adds or [])],
         "would_fold": (plan or {}).get("retire_allow_list") or [],
         "held": (plan or {}).get("held") or [],
@@ -7273,6 +7351,8 @@ def do_status(box, as_json=False):
         print("%s status marker=%s phase=%s live=%d expected=%d"
               % (P, result["marker"] or "none", result["phase"] or "none",
                  len(live), len(expected)))
+        print("  heads: %d core + %d custom team head(s)"
+              % (result["core_heads"], len(result["custom_team_heads"])))
         for key in ("added", "retired"):
             if result[key]:
                 print("  %s: %s" % (key, ", ".join(result[key])))

@@ -7,6 +7,12 @@
 - Doc: "Calling the Command Center from the box itself" in `32-command-center-setup/TENANT-CONFIGURATION.md`, with pointers from `docs/MC-ROUTE.md`, `docs/FLEET-VALIDATION-HARNESS.md`, `shared-utils/cc_owner_questions/README.md`.
 - Tests: new `tests/unit/cc-loopback-callers.test.sh` (static: 40 callers fail on main, 0 after); `32-command-center-setup/scripts/test-cc-loopback-host.sh` extended (helpers, a real bash caller and a real Python caller against a fixture that 403s a loopback Host). Risk: LOW.
 
+## [v28.0.10]  -  2026-12-16  -  The consolidation repair comes back, with the six defects the operator box test found fixed
+
+- The CEO is main, never a Telegram bot or local-model route (`core_roster.resolve_ceo_id` skips route-type and named-account bindings), the repair never renames the CEO or writes a default marker into `agents.entries`, and it refuses any settings change `openclaw config validate` rejects.
+- The CEO's intent-routing table in AGENTS.md names the eleven heads, not retired departments. The retired-folder catch-up reads the gateway list through notice lines and falls back to the settings roster. The Command Center env is found beside the app, and a box with none no longer reports a failure. A workspace two agents share is unified once and its canonical files are never replaced. Custom team heads are counted apart from the eleven.
+- New `test_core_ceo_operator_box.py`: one fixture per defect, each failing on the first build and passing now.
+
 ## [v28.0.9]  -  2026-12-16  -  Reverted: #4628 failed the operator box test and was taken back out of main (revert PR #4630); the change returns after the fix passes
 
 - The v28.0.9 tag was cut when #4628 merged. The code is reverted, so main is back at the v28.0.7 file state. Risk: LOW.

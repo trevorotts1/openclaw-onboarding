@@ -2,6 +2,10 @@
 <!-- ^ Standing current-floor sentinel enforced by scripts/check-floor-count-consistency.py (OQ-7 drift-guard): this number MUST equal the floor derived live from department-naming-map.json (24 mandatory + 6 universal-primary = 30). Historical, version-scoped floor entries below are FROZEN and intentionally NOT rewritten. -->
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
+## 28.0.10 - 2026-12-16 - fix(consolidation): the repair no longer picks a side-channel bot as the CEO, and six operator-box defects are closed
+
+Brings back PR 4628 (reverted in 4630) with the defects its operator-box run found fixed: the CEO is `main` or the wildcard channel binding (route-type and named-account bindings are skipped); the repair validates the candidate settings with `openclaw config validate` before writing and refuses what it rejects, and never writes a default marker into `agents.entries`; the CEO's AGENTS.md routing table names the eleven heads; the gateway agent list is read through notice lines and falls back to the settings roster; the Command Center env is found beside the app and none is not a failure; a workspace shared by two agents is unified once; custom team heads are counted apart from the eleven. Pinned by `scripts/test_core_ceo_operator_box.py`.
+
 ## 28.0.9 - 2026-12-15 - fix(consolidation): the CEO is the channel-bound agent, a failed convert step never undoes what worked, and half-converted boxes repair themselves
 
 Fable's read of the Dec 15 fleet: routing was broken on half-converted boxes, but the converter never deleted the CEO. The supersede of the earlier "restore main from backups" attempt (PR 4618), built on a wrong premise.

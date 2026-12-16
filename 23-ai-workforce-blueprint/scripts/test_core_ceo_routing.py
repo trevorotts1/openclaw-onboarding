@@ -150,7 +150,8 @@ class CeoRouting(unittest.TestCase):
         # 1: the CEO is the agent the owner's channel reaches, present, default, bound, named.
         self.assertEqual(roster.resolve_ceo_id(cfg), ceo_id)
         self.assertIn(ceo_id, entries)
-        self.assertTrue(entries[ceo_id].get("default") is True or
+        # explicit-owner boxes name the owner by binding; a default marker there is invalid
+        self.assertTrue(cfg["agents"].get("ownership") == "explicit" or entries[ceo_id].get("default") is True or
                         sum(1 for e in entries.values() if e.get("default") is True) == 1)
         self.assertTrue(any(b.get("agentId") == ceo_id and not (b.get("match") or {}).get("peer")
                             for b in cfg["bindings"]), "no owner-channel binding reaches the CEO")
