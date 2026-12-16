@@ -9,11 +9,15 @@ the 11 department heads, each with one plain sentence about the department.
 about again. Names keep the title: "Mark, Head of Creative & Media",
 "Queenie, CEO / Master Orchestrator".
 
-Hosted assets (public, recorded in `assets.json`):
+Hosted assets (public, recorded in `assets.json`). Owner-facing media is hosted the way the
+fleet already hosts it, as public GHL media-library files (BlackCEO LLC location), which serve
+inline (`content-type: video/mp4` and `application/pdf`, `content-disposition: inline`) so a
+tap plays the video or opens the page instead of downloading:
 
-- Video (sent to owners, 720p): https://github.com/trevorotts1/openclaw-onboarding/releases/download/zhc-update-explainer-v1/ZHC-Update-Explainer-720p.mp4
-- Video (full master): https://github.com/trevorotts1/openclaw-onboarding/releases/download/zhc-update-explainer-v1/ZHC-Update-Explainer.mp4
-- One-page guide: https://github.com/trevorotts1/openclaw-onboarding/blob/main/docs/zhc-update/ZHC-Update-One-Page-Explainer.md
+- Video sent to owners (720p, h264 + aac, 140.8 s): https://files.leadconnectorhq.com/file/6b21e38839cad0b849bc58bf/zhc-update-explainer-720p.mp4
+  (sha256 `ca8c37f2...2180`, byte-identical to the approved 720p master)
+- One-page guide (PDF made from `docs/zhc-update/ZHC-Update-One-Page-Explainer.md`): https://files.leadconnectorhq.com/file/6b21e388936e8e09aa19dffd/zhc-update-one-page-explainer.pdf
+- Full 1080p master (download only, not sent to owners): https://github.com/trevorotts1/openclaw-onboarding/releases/download/zhc-update-explainer-v1/ZHC-Update-Explainer.mp4
 
 Commands (`python3 zhc_welcome.py [--root <openclaw root>] ...`):
 
@@ -28,7 +32,19 @@ The once-only marker is `workspace/.zhc-welcome.json` (`status` leaves
 `pending-send` only after message 1 is delivered; a failed send retries, a
 delivered one never repeats).
 
-Wiring: run `python3 <skills>/shared-utils/zhc_welcome/zhc_welcome.py start`
-as the last step of an update run, after the convert. It is a no-op until the
-gate passes and after the marker is written. This PR does not edit
-`update-skills.sh` or `core-company-convert.py` (both changed by #4619).
+Delivery: the CEO is the agent core_roster.resolve_ceo_id picks (the owner-bound agent first) when
+the box has it, else the same walk done locally. When the box has an owner chat on Telegram
+(`channels.telegram.allowFrom`, same resolver rules as `shared-utils/resolve-owner-chat.sh`, operator chats
+never) the turn is `openclaw agent --agent <ceo> --deliver --reply-channel telegram --reply-to <chat>`
+with `--session-key agent:<ceo>:main`, plus `--reply-account <acct>` when the CEO's binding names one,
+and the message read from stdin; otherwise it runs
+in the CEO's main session (the app chat). A send counts only when it exits 0 and prints no delivery
+failure; a failed welcome retries next run, and a first question that failed to send is resent next run.
+A name write (IDENTITY.md, gateway name, Command Center card) that failed is retried on the next run
+(up to 5 tries), and the owner is not told "Got it" while IDENTITY.md or the gateway name is unwritten.
+
+Wiring: `update-skills.sh` runs `zhc_welcome.py start` through `oc_zhc_welcome_step` at the end of a
+full update and on the content-current fast path (so a box whose convert finished on a later run still
+gets it). It is a no-op until the gate passes and after the marker is written. `OC_ZHC_WELCOME=0`
+turns it off. This edits `update-skills.sh`, which the consolidation fix (#4619) also edits; the two
+changes touch different lines.

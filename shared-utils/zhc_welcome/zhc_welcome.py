@@ -4,7 +4,9 @@
 Fires ONCE per box, only after the consolidation convert finished (state
 ``rosterModel: core-v1`` + ``coreCompanyPhase: retired`` + receipt
 ``completed: true``). The box's own CEO agent delivers it in the owner's
-normal channel (``openclaw agent --agent <ceo> --deliver``). Then one
+normal channel: Telegram when the box has an owner chat on it (the agent turn is
+sent with an explicit reply channel and chat), else the app chat (the CEO's main
+session). Then one
 question at a time: the CEO first, then each of the 11 department heads.
 Skipping keeps the standard name. Each answer is written to IDENTITY.md line 1,
 the agent's name in the gateway (``openclaw agents set-identity`` plus the
@@ -12,7 +14,9 @@ roster ``name``), and the Command Center agent card (PATCH with the box's
 registered Host, see cc_loopback_host.py).
 
   zhc_welcome.py gate                 eligible? (exit 0 yes, 3 no; says why)
-  zhc_welcome.py start [--dry-run]    send welcome + first question, once
+  zhc_welcome.py start [--dry-run]    send welcome + first question, once; also retries a
+                                      first question that failed to send and any name write
+                                      that failed (safe to run on every update)
   zhc_welcome.py answer --text "..."  apply one reply, print what to say next
   zhc_welcome.py next                 print the question now waiting
 
@@ -20,6 +24,7 @@ registered Host, see cc_loopback_host.py).
 OpenClaw root (default /data/.openclaw, else ~/.openclaw).
 """
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -47,7 +52,13 @@ STATE_NAME = ".zhc-welcome.json"
 CEO_TITLE = "CEO / Master Orchestrator"
 SKIP_WORDS = {"", "skip", "no", "none", "keep", "standard", "pass", "n/a", "."}
 LOCK_STALE_SECONDS = 600
-SENDING = "sending"
+SEND_TIMEOUT = 300
+MAX_WRITE_TRIES = 5
+# Same three operator chats as shared-utils/resolve-owner-chat.sh: never an owner target.
+OPERATOR_CHAT_IDS = {"5252140759", "6663821679", "6771245262"}
+# Where the shipped planner lives (core_roster.resolve_ceo_id exists once the consolidation fix is in).
+ROSTER_DIRS = (HERE.parent.parent / "23-ai-workforce-blueprint" / "scripts",)
+DELIVERY_FAILED = re.compile(r"requires target|delivery target missing|delivery failed|failed to deliver", re.I)
 
 # slug -> (head label, one plain sentence). Order is the order they are asked.
 HEADS = [
@@ -125,26 +136,74 @@ def agent_entries(cfg):
     return out
 
 
-def resolve_ceo(cfg):
-    """The agent the owner talks to: `main`, else the default one, else the orchestrator."""
-    rows = dict((i.lower(), (i, e)) for i, e in agent_entries(cfg))
-    if "main" in rows:
-        return rows["main"][0]
+def _roster_resolver():
+    """core_roster.resolve_ceo_id when this box has it (the consolidation fix), else None."""
+    for d in ROSTER_DIRS:
+        f = Path(d) / "core_roster.py"
+        if not f.is_file():
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("zhc_core_roster", str(f))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except Exception:  # noqa: BLE001 - unreadable planner: use the local walk
+            continue
+        if callable(getattr(mod, "resolve_ceo_id", None)):
+            return mod.resolve_ceo_id
+    return None
+
+
+def _local_ceo(cfg, rows):
+    """Same order as core_roster.resolve_ceo_id: owner-bound (Telegram first), default, main, orchestrator."""
+    def capable(i):
+        low = str(i).lower()
+        if low not in rows:
+            return ""
+        return rows[low][0] if low == "main" or low in ("dept-master-orchestrator", "dept-ceo") or not low.startswith("dept-") else ""
+    ranked = []
+    for n, b in enumerate(cfg.get("bindings") or ()):
+        m = b.get("match") if isinstance(b, dict) and isinstance(b.get("match"), dict) else None
+        if m is None or m.get("peer") or m.get("guildId") or m.get("teamId"):
+            continue
+        ranked.append((0 if str(m.get("channel") or "").lower() == "telegram" else 1, n, b.get("agentId")))
+    for _r, _n, i in sorted(ranked, key=lambda r: r[:2]):
+        if capable(i or ""):
+            return capable(i)
     for i, e in agent_entries(cfg):
-        if e.get("default"):
-            return i
-    for cand in ("dept-master-orchestrator", "dept-ceo"):
+        if e.get("default") is True and capable(i):
+            return capable(i)
+    for cand in ("main", "dept-master-orchestrator", "dept-ceo"):
         if cand in rows:
             return rows[cand][0]
     return ""
 
 
+def resolve_ceo(cfg):
+    """The agent the owner's channel reaches. Uses #4619's core_roster.resolve_ceo_id when present."""
+    entries = agent_entries(cfg)
+    rows = dict((i.lower(), (i, e)) for i, e in entries)
+    fn = _roster_resolver()
+    if fn:
+        try:
+            got = str(fn(cfg, live=entries) or "")
+        except Exception:  # noqa: BLE001
+            got = ""
+        if got.lower() in rows:
+            return rows[got.lower()][0]
+        return ""
+    return _local_ceo(cfg, rows)
+
+
 def is_default_name(name, agent_id=""):
-    """True for an empty or shipped-default name; a client-set name is never replaced."""
+    """True for an empty or shipped-default name. Any owner-given name is kept, including the
+    "Head Of <label> - <name>" and "CEO / Master Orchestrator - <name>" forms the planner writes."""
     v = str(name or "").strip()
-    return (not v or v.lower() == str(agent_id).lower() or v.startswith("Head Of ")
-            or v.lower().startswith(CEO_TITLE.lower())
-            or v.lower() in ("ceo", "main", "main agent", "general", "general task"))
+    low = v.lower()
+    if not v or low == str(agent_id).lower():
+        return True
+    if low in ("ceo", "main", "main agent", "general", "general task", CEO_TITLE.lower()):
+        return True
+    return v.startswith("Head Of ") and " - " not in v
 
 
 def gate(root):
@@ -212,17 +271,59 @@ def openclaw_bin():
     return os.environ.get("OPENCLAW_BIN") or shutil.which("openclaw") or "openclaw"
 
 
-def deliver(ceo, text, protocol=""):
-    """The CEO agent says `text` to the owner in their normal channel. True on success."""
+def _chat_id(v, bot_id=""):
+    c = str(v).strip().replace("telegram:", "").replace("tg:", "") if isinstance(v, (str, int)) else ""
+    d = c.lstrip("-")
+    return c if d.isdigit() and 6 <= len(d) <= 20 and c != bot_id and c not in OPERATOR_CHAT_IDS else ""
+
+
+def owner_route(root, ceo):
+    """('telegram', chat_id, account) when the box has an owner chat on Telegram, else ('app', '', '').
+
+    Mirrors shared-utils/resolve-owner-chat.sh (env pin, telegram.allowFrom, commands.ownerAllowFrom;
+    operator chats never). The account is the CEO's own Telegram binding when it names one."""
+    cfg = _json(root / "openclaw.json")
+    tg = (cfg.get("channels") or {}).get("telegram")
+    if not isinstance(tg, dict):
+        return "app", "", ""
+    token = str(tg.get("botToken") or "")
+    bot = token.split(":")[0] if ":" in token else ""
+    cands = [os.environ.get("OPENCLAW_OWNER_CHAT_ID", "")] + list(tg.get("allowFrom") or []) \
+        + list((cfg.get("commands") or {}).get("ownerAllowFrom") or [])
+    chat = next((c for c in map(lambda v: _chat_id(v, bot), cands) if c), "")
+    if not chat:
+        return "app", "", ""
+    acct = ""
+    for b in cfg.get("bindings") or ():
+        m = b.get("match") if isinstance(b, dict) and isinstance(b.get("match"), dict) else {}
+        if str(b.get("agentId") or "").lower() == ceo.lower() and str(m.get("channel") or "").lower() == "telegram" \
+                and not m.get("peer") and str(m.get("accountId") or "") not in ("", "*", "default"):
+            acct = str(m["accountId"]); break
+    return "telegram", chat, acct
+
+
+def deliver(root, ceo, text, protocol=""):
+    """The CEO agent says `text` to the owner. True only when the send is known to have gone out.
+
+    Telegram: --deliver with an explicit --reply-channel and --reply-to (a bare --deliver cannot find
+    a chat and still exits 0). App chat: the turn runs in the CEO's main session, where the owner's
+    app chat lives. The same --session-key is used for both so the owner's reply lands in the session
+    that was told how to run the naming chat."""
     prompt = ("Send the owner exactly the message between the lines. Reply with only that text, "
               "no changes, no extra words.\n---\n%s\n---\n%s" % (text, protocol))
+    kind, chat, acct = owner_route(root, ceo)
+    argv = [openclaw_bin(), "agent", "--agent", ceo, "--session-key", "agent:%s:main" % ceo]
+    if kind == "telegram":
+        argv += ["--deliver", "--reply-channel", "telegram", "--reply-to", chat]
+        if acct:
+            argv += ["--reply-account", acct]
+    argv += ["--message-file", "-"]
     try:
-        r = subprocess.run([openclaw_bin(), "agent", "--agent", ceo, "--deliver",
-                            "--message-file", "-"], input=prompt, text=True,
-                           capture_output=True, timeout=600)
-        return r.returncode == 0
+        r = subprocess.run(argv, input=prompt, text=True, capture_output=True, timeout=SEND_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return False
+    # Exit 0 alone proves nothing: a failed Telegram send still exits 0 and says so in its output.
+    return r.returncode == 0 and not DELIVERY_FAILED.search((r.stdout or "") + (r.stderr or ""))
 
 
 def protocol_text():
@@ -318,20 +419,45 @@ def write_cc_card(agent_id, title):
         return False
 
 
-def apply_name(root, item, given):
+WRITES = ("identity_md", "config", "command_center")
+
+
+def apply_name(root, item, given, prev=None):
+    """Run each write that has not succeeded yet (all of them the first time). Returns the record."""
     title = display_title(item, given)
+    prev = prev or {}
     cfg = _json(root / "openclaw.json")
     entry = dict((i.lower(), e) for i, e in agent_entries(cfg)).get(item["id"].lower(), {})
     ws = entry.get("workspace") or ""
-    ident = False
-    if ws:
+    res = {"title": title, "given": given, "item": item, "tries": int(prev.get("tries") or 0) + 1}
+    for k in WRITES:
+        res[k] = bool(prev.get(k))
+    if not res["identity_md"] and ws:
         try:
-            write_identity(ws, title); ident = True
+            write_identity(ws, title); res["identity_md"] = True
         except OSError:
             pass
-    return {"title": title, "identity_md": ident,
-            "config": write_config_name(root, item["id"], title),
-            "command_center": write_cc_card(item["id"], title)}
+    if not res["config"]:
+        res["config"] = write_config_name(root, item["id"], title)
+    if not res["command_center"]:
+        res["command_center"] = write_cc_card(item["id"], title)
+    return res
+
+
+def retry_writes(root, st):
+    """Re-run name writes that failed earlier (bounded). True if the state changed."""
+    changed = False
+    for aid, res in list(st.get("answers", {}).items()):
+        if res.get("skipped") or all(res.get(k) for k in WRITES) or res.get("tries", 0) >= MAX_WRITE_TRIES:
+            continue
+        st["answers"][aid] = apply_name(root, res["item"], res["given"], res)
+        changed = True
+    return changed
+
+
+def core_ok(res):
+    """The owner-facing names are right when IDENTITY.md and the gateway name agree; the card is best effort."""
+    return bool(res.get("identity_md") and res.get("config"))
 
 
 # ─── commands ───────────────────────────────────────────────────────────────
@@ -347,6 +473,8 @@ def cmd_start(a):
     if a.dry_run:
         ok, why = gate(root)
         print("[dry-run] gate: %s (%s). Nothing is sent or written." % ("pass" if ok else "WOULD NOT SEND", why))
+        kind, _chat, _acct = owner_route(root, ceo) if ceo else ("app", "", "")
+        print("[dry-run] CEO agent: %s; channel: %s" % (ceo or "none found", kind))
         print("[message 1]\n%s\n" % welcome_text())
         for n, it in enumerate(items, 2):
             print("[message %d]\n%s\n" % (n, question_text(it)))
@@ -354,7 +482,7 @@ def cmd_start(a):
         return 0
     st = load_state(root)
     if st.get("status") and st["status"] != "pending-send":
-        print("zhc-welcome: already sent (%s); nothing to do" % st["status"]); return 0
+        return _after_sent(root, st)
     ok, why = gate(root)
     if not ok:
         print("zhc-welcome: not yet (%s)" % why); return 0
@@ -366,21 +494,35 @@ def cmd_start(a):
     try:
         if load_state(root).get("status") not in (None, "pending-send"):
             return 0
-        if not deliver(ceo, welcome_text()):
+        if not deliver(root, ceo, welcome_text()):
             save_state(root, {"status": "pending-send", "failed_at": int(time.time())})
             print("zhc-welcome: send failed; will retry next run"); return 1
         # Message 1 is out: from here the marker is permanent, a retry never re-sends it.
         st = {"status": "asking", "sent_at": int(time.time()), "ceo": ceo,
-              "queue": items, "index": 0, "answers": {}}
+              "queue": items, "index": 0, "answers": {}, "question_sent": False}
         if not items:
             st["status"] = "done"
         save_state(root, st)
-        if items:
-            deliver(ceo, question_text(items[0]), protocol_text())
-        print("zhc-welcome: sent (%d questions)" % len(items))
-        return 0
+        print("zhc-welcome: welcome sent (%d questions)" % len(items))
+        return _after_sent(root, st)
     finally:
         lock.unlink(missing_ok=True)
+
+
+def _after_sent(root, st):
+    """Message 1 is out. Finish what is owed: the question that never went out, and failed name writes."""
+    rc = 0
+    if st.get("status") == "asking" and not st.get("question_sent"):
+        if deliver(root, st["ceo"], question_text(st["queue"][st["index"]]), protocol_text()):
+            st["question_sent"] = True
+        else:
+            print("zhc-welcome: the question did not send; will retry next run"); rc = 1
+        save_state(root, st)
+    if retry_writes(root, st):
+        save_state(root, st)
+    if rc == 0:
+        print("zhc-welcome: already sent (%s); nothing more to send" % st["status"])
+    return rc
 
 
 def cmd_next(a):
@@ -400,14 +542,17 @@ def cmd_answer(a):
     given = "" if raw.lower() in SKIP_WORDS else clean_name(raw)
     if raw.lower() not in SKIP_WORDS and not given:
         print("I could not use that name. Please send a short name, or say skip."); return 0
+    retry_writes(root, st)
     if given:
         res = apply_name(root, item, given)
         st["answers"][item["id"]] = res
-        said = "Got it: %s." % res["title"]
+        said = ("Got it: %s." % res["title"]) if core_ok(res) else (
+            "I saved %s, but I could not finish setting it everywhere yet. I will try again." % res["title"])
     else:
         st["answers"][item["id"]] = {"skipped": True}
         said = "OK, keeping the standard name."
     st["index"] += 1
+    st["question_sent"] = True  # the next question is printed for the CEO to send right now
     if st["index"] >= len(st["queue"]):
         st["status"] = "done"; st["done_at"] = int(time.time())
         out = final_text(said)

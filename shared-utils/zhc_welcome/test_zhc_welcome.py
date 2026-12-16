@@ -17,12 +17,19 @@ import json, os, sys
 d = os.environ["FAKE_DIR"]
 open(d + "/calls.log", "a").write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1:3] == ["agent", "--agent"]:
-    open(d + "/prompts.log", "a").write(sys.stdin.read() + "\\n====\\n")
+    body = sys.stdin.read()
+    open(d + "/prompts.log", "a").write(body + "\\n====\\n")
+    if os.path.exists(d + "/fail-text"):
+        print("Delivering to telegram requires target <chatId>")
+    if os.path.exists(d + "/fail-question") and "what name do you want for me" in body:
+        sys.exit(1)
     sys.exit(1 if os.path.exists(d + "/fail-send") else 0)
 if sys.argv[1:3] == ["agents", "list"]:
     names = json.load(open(d + "/names.json"))
     print(json.dumps([{"id": k, "name": v} for k, v in names.items()]))
 if sys.argv[1:3] == ["config", "set"]:
+    if os.path.exists(d + "/fail-config"):
+        sys.exit(1)
     path, val = sys.argv[3], json.loads(sys.argv[4])
     import re
     cfg = json.load(open(os.environ["OC_CFG"]))
@@ -183,6 +190,102 @@ class T(unittest.TestCase):
         (self.root / "openclaw.json").write_text(json.dumps(cfg))
         _, items = z.build_plan(self.root)
         self.assertEqual(len(items), 11); self.assertNotEqual(items[0]["kind"], "ceo")
+
+    def test_planner_given_names_are_kept_and_never_asked_again(self):
+        for n in ("Head Of Marketing & Growth - Tom", "CEO / Master Orchestrator - Queenie",
+                  "Mark, Head of Creative & Media", "Queenie, CEO / Master Orchestrator"):
+            self.assertFalse(z.is_default_name(n, "x"), n)
+        for n in ("", "main", "CEO / Master Orchestrator", "Head Of Marketing & Growth", "General Task"):
+            self.assertTrue(z.is_default_name(n, "x"), n)
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["agents"]["list"][0]["name"] = "CEO / Master Orchestrator - Queenie"
+        cfg["agents"]["list"][2]["name"] = "Head Of Marketing & Growth - Tom"
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        _, items = z.build_plan(self.root)
+        ids = [i["id"] for i in items]
+        self.assertEqual(len(items), 10)
+        self.assertNotIn("main", ids); self.assertNotIn("dept-marketing-growth", ids)
+
+    # CEO resolution
+    def orch_box(self):
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["agents"]["list"].insert(0, {"id": "dept-master-orchestrator", "name": "CEO / Master Orchestrator"})
+        cfg["bindings"] = [{"agentId": "dept-master-orchestrator", "match": {"channel": "telegram"}}]
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        return cfg
+
+    def test_ceo_is_the_owner_bound_agent_not_main(self):
+        cfg = self.orch_box()
+        with mock.patch.object(z, "ROSTER_DIRS", ()):
+            self.assertEqual(z.resolve_ceo(cfg), "dept-master-orchestrator")  # local walk
+        self.assertEqual(z.resolve_ceo({"agents": {"list": [{"id": "main"}]}}), "main")
+        rd = self.tmp / "roster"; rd.mkdir()
+        (rd / "core_roster.py").write_text(
+            "def resolve_ceo_id(config, live=None):\n    return 'dept-master-orchestrator'\n")
+        with mock.patch.object(z, "ROSTER_DIRS", (rd,)):  # the shipped planner wins when present
+            self.assertEqual(z.resolve_ceo({"agents": cfg["agents"]}), "dept-master-orchestrator")
+        (rd / "core_roster.py").write_text("def resolve_ceo_id(config, live=None):\n    return 'ghost'\n")
+        with mock.patch.object(z, "ROSTER_DIRS", (rd,)):
+            self.assertEqual(z.resolve_ceo(cfg), "")  # a planner answer that is not live is not used
+
+    # delivery route
+    def tg(self, **extra):
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["channels"] = {"telegram": {"botToken": "999999:abc", "allowFrom": extra.pop("allow", ["5252140759", "8279177438"])}}
+        cfg.update(extra)
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+
+    def agent_argv(self):
+        return [c for c in self.calls("agent")]
+
+    def test_telegram_box_delivers_with_explicit_channel_and_chat(self):
+        self.tg(bindings=[{"agentId": "main", "match": {"channel": "telegram", "accountId": "owner"}}])
+        self.run_cmd("start")
+        for argv in self.agent_argv():
+            self.assertEqual(argv[:3], ["agent", "--agent", "main"])
+            self.assertIn("--deliver", argv)
+            self.assertEqual(argv[argv.index("--reply-channel") + 1], "telegram")
+            self.assertEqual(argv[argv.index("--reply-to") + 1], "8279177438")  # operator chat skipped
+            self.assertEqual(argv[argv.index("--reply-account") + 1], "owner")
+            self.assertEqual(argv[argv.index("--session-key") + 1], "agent:main:main")
+
+    def test_app_chat_box_runs_in_the_main_session_without_deliver(self):
+        self.run_cmd("start")
+        argv = self.agent_argv()[0]
+        self.assertNotIn("--deliver", argv); self.assertNotIn("--reply-to", argv)
+        self.assertEqual(argv[argv.index("--session-key") + 1], "agent:main:main")
+        self.tg(allow=["5252140759"])  # only an operator chat: not an owner target
+        self.assertEqual(z.owner_route(self.root, "main"), ("app", "", ""))
+
+    def test_a_send_that_reports_no_target_is_not_a_sent_welcome(self):
+        self.tg()
+        (self.fake / "fail-text").write_text("x")
+        self.assertEqual(self.run_cmd("start")[0], 1)
+        self.assertEqual(z.load_state(self.root)["status"], "pending-send")
+
+    def test_first_question_that_fails_to_send_is_resent_without_a_second_welcome(self):
+        (self.fake / "fail-question").write_text("x")
+        self.assertEqual(self.run_cmd("start")[0], 1)
+        st = z.load_state(self.root)
+        self.assertEqual(st["status"], "asking"); self.assertFalse(st["question_sent"])
+        (self.fake / "fail-question").unlink()
+        self.assertEqual(self.run_cmd("start")[0], 0)
+        self.assertTrue(z.load_state(self.root)["question_sent"])
+        prompts = (self.fake / "prompts.log").read_text()
+        self.assertEqual(prompts.count("updated to the newest version"), 1)  # welcome once
+        self.run_cmd("start"); self.assertEqual(len(self.calls("agent")), 3)
+
+    def test_failed_write_is_not_reported_as_done_and_is_retried(self):
+        self.run_cmd("start")
+        (self.fake / "fail-config").write_text("x")
+        _, out = self.run_cmd("answer", "--text", "Queenie")
+        self.assertNotIn("Got it", out); self.assertIn("could not finish", out)
+        a = z.load_state(self.root)["answers"]["main"]
+        self.assertTrue(a["identity_md"]); self.assertFalse(a["config"])
+        (self.fake / "fail-config").unlink()
+        self.run_cmd("start")  # the next update run finishes it
+        a = z.load_state(self.root)["answers"]["main"]
+        self.assertTrue(a["config"]); self.assertEqual(self.names()["main"], "Queenie, CEO / Master Orchestrator")
 
     # write-back
     def names(self):
