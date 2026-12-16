@@ -6042,6 +6042,14 @@ def _failure_kind(why, agent_id):
 FOLD_TRIES = 3  # Trevor's decision (Dec 15 2026): a failed step retries up to 3 times in one run
 
 
+def _fold_step(box, receipt, agent_id, head_id):
+    """_fold_one, with a raised Failed/ValueError/OSError read as a returned 'failed'."""
+    try:
+        return _fold_one(box, receipt, agent_id, head_id)
+    except (Failed, ValueError, OSError) as exc:
+        return "failed", "%s: %s" % (agent_id, exc)
+
+
 def _undo_failed_fold(box, receipt, agent_id):
     """Undo ONLY this one step: a still-live agent gets its bindings, jobs and
     folder back. A fold that already deleted the agent (done) is never undone."""
@@ -6139,7 +6147,13 @@ def _fix_board_link(box, receipt, slug):
             print("%s routing walk: head %s files missing, restoring its old agents: %s" % (P, head, exc))
     if isinstance(_entry(box.cfg(), head), dict):
         if not repair.group_row_archived(db, group):
-            return changed
+            # Rule 6: the head is live, so bind the board's rows to it (the repair step that
+            # normally does this may not have been reached).
+            res = repair.reconcile_cc(db, box.cfg(), box.st())
+            for k, v in (res.pop("was", None) or {}).items():
+                receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+            flush_receipt(box, receipt)
+            return changed or bool(res.get("rebound") or res.get("grouped") or res.get("head_rows"))
         # Rule 9: the group row was archived by someone else, so the head has no workspace to answer
         # from and nothing may be bound into an archived workspace. The old agents answer instead.
         msg = "board row %s: its group row is archived (not by the converter); old agents of %s kept live" % (slug, group)
@@ -6156,6 +6170,18 @@ def _fix_board_link(box, receipt, slug):
     if repair.release_group(db, box.cfg(), group, head, receipt.get("cc_rebound") or {}):
         changed = True
     return changed
+
+
+def _group_held(box, head_id):
+    """True when the Command Center group row of this head's department is archived (an
+    operator's call or a dedupe): its old agents are left alone, never folded."""
+    db = repair.find_cc_db(box.root, box.st()) if repair is not None else None
+    if not db:
+        return False
+    try:
+        return bool(repair.group_row_archived(db, "general" if head_id == "dept-general-task" else head_id[5:]))
+    except Exception:  # noqa: BLE001 - an unreadable board holds nothing
+        return False
 
 
 def _routing_walk_and_switch(box, receipt, phase="added"):
@@ -6293,7 +6319,7 @@ def _repair_blockers(box):
     return out
 
 
-def do_convert(box):
+def _do_convert(box):
     canary_refusal = _canary_gate(box)
     if canary_refusal:
         return _emit(box, "refused", reason=canary_refusal)
@@ -6473,6 +6499,7 @@ def do_convert(box):
             continue
         heads_by_dept[str(head.get("department") or "")] = head
     folds_by_dept = {}
+    held_detail = []
     for agent_id in (plan.get("retire_allow_list") or []) if fold_supported else []:
         name = agent_id[5:] if agent_id.lower().startswith("dept-") else agent_id
         # G8: live placeholder phantom (workspace "None") folds into nothing;
@@ -6485,6 +6512,11 @@ def do_convert(box):
         head_id = _head_for(name, table)
         if not head_id or head_id in FORBIDDEN:
             continue  # no head to fold into: the agent stays, never folded blind
+        if _group_held(box, head_id):
+            # Rule 8: an operator-archived group row holds its old agents live; folding them
+            # each run only for the walk to bring them back is churn that never converges.
+            held_detail.append((agent_id, "group row archived by someone else: held, old agent stays live"))
+            continue
         for dept_id, head in heads_by_dept.items():
             if str(head.get("id")) == head_id:
                 folds_by_dept.setdefault(dept_id, []).append(agent_id)
@@ -6498,6 +6530,9 @@ def do_convert(box):
     deferred_heads = []
     pending_detail = []
     step_failed = {}
+    pending_detail.extend(held_detail)
+    if held_detail and not pending:
+        pending = held_detail[0][1]
     fold_stop = []  # set once the failure is the same for every fold: next run finishes
 
     def add_head_now(dept_id, head):
@@ -6558,10 +6593,15 @@ def do_convert(box):
             # the entry erased whatever had been set on the head since the first
             # conversion (heartbeat, description) and doubled `added`.
             return "ok"
-        try:
-            _add_head(box, receipt, row, depts_root)
-        except HeadFilesFailed as exc:
-            return str(exc)
+        for _try in range(FOLD_TRIES):  # rule 5: a failed step retries up to 3 times in one run
+            try:
+                _add_head(box, receipt, row, depts_root)
+                break
+            except HeadFilesFailed as exc:
+                return str(exc)
+            except (Failed, ValueError, OSError) as exc:  # a raised step is a failed step, not an end of run
+                if _try == FOLD_TRIES - 1:
+                    return "head add failed: %s" % exc
         added += 1
         peak = max(peak, _depth(box.cfg()))
         return "ok"
@@ -6594,12 +6634,12 @@ def do_convert(box):
                 pending = pending or fold_stop[0]
                 pending_detail.append((agent_id, "not tried: " + fold_stop[0]))
                 continue
-            word, why = _fold_one(box, receipt, agent_id, head_id)
+            word, why = _fold_step(box, receipt, agent_id, head_id)
             tries = 1
             while word == "failed" and tries < FOLD_TRIES:
                 _undo_failed_fold(box, receipt, agent_id)
                 tries += 1
-                word, why = _fold_one(box, receipt, agent_id, head_id)
+                word, why = _fold_step(box, receipt, agent_id, head_id)
             if word == "ok":
                 folded += 1
             elif word == "retire-pending":
@@ -6850,6 +6890,25 @@ def do_convert(box):
     flush_receipt(box, receipt)
     print("%s retire-pending: %s" % (P, reason))
     return _emit(box, "retire-pending", reason=reason, plan=plan2)
+
+
+def do_convert(box):
+    """Rule 6, however it ends: an exception after the first fold or head add still gets the
+    routing walk and switch, so no department is left pointing at a deleted agent.
+    Accepted exception to rule 1 (older than this PR): the journal and phantom-head repairs at
+    the top of _do_convert write before the gateway, openclaw and cap checks; they only touch
+    workspace-'None' phantom entries and retiring rows for agents already configured."""
+    try:
+        return _do_convert(box)
+    except (Failed, ValueError, OSError) as exc:
+        try:
+            receipt = box.rc()
+            if receipt.get("added") or receipt.get("retired"):
+                _routing_walk_and_switch(box, receipt)
+        except Exception as walk_exc:  # noqa: BLE001 - named, the failure below still reports
+            print("%s routing walk after failure: %s" % (P, walk_exc))
+        print("%s failed: %s" % (P, exc))
+        return _emit(box, "failed", reason=str(exc))
 
 
 def do_retire(box, only=None):

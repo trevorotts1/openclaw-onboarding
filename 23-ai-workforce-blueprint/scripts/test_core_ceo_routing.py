@@ -1192,6 +1192,90 @@ class CeoRouting(unittest.TestCase):
         self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
         self.assertIn("archived", p.stdout)
 
+    def _run_patched(self, root, name, patch):
+        saved = dict(os.environ)
+        os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root), STUB_JOBS=str(self.stub / "jobs.json"),
+                          PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
+        try:
+            conv = _load(name, "core-company-convert.py")
+            patch(conv)
+            return conv.main(["--root", str(root), "--apply", "--phase", "convert"])
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+
+    def test_exception_after_the_folds_still_walks_and_switches_routing(self):
+        # rule 6 "however it ends": a Failed raised by the CEO write after every fold must not leave
+        # the board pointing at deleted agents, and a fully reachable box gets the switch.
+        root = self.fresh("excexit")
+        db = make_cc_db(root)
+        self.seed_folded_agents(root)
+
+        def boom(conv):
+            def raiser(cfg, state, seen):
+                raise conv.Failed("forced CEO write failure")
+            conv._ceo_write = raiser
+        rc = self._run_patched(root, "t_conv_exc", boom)
+        self.assertEqual(rc, 4)
+        live = set(self.cfg(root)["agents"]["entries"])
+        self.assertEqual(repair.board_unresolved(db, self.cfg(root)), [])
+        con = sqlite3.connect(str(db))
+        dead = {r[0] for r in con.execute("SELECT openclaw_agent_id FROM agents WHERE openclaw_agent_id<>''")} - live
+        con.close()
+        self.assertEqual(dead, set())
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+
+    def test_a_fold_that_raises_retries_undoes_only_itself_and_is_counted(self):
+        # rules 5 and 9: a step that RAISES is a failed step: 3 tries, only it undone, the rest converted,
+        # and the run-in-a-row counter moves.
+        root = self.fresh("midfold")
+        db = make_cc_db(root)
+        folded = self.seed_folded_agents(root)
+        calls = []
+
+        def patch(conv):
+            real = conv._move_jobs
+
+            def mj(box, agent_id, head_id):
+                calls.append(agent_id)
+                if len(calls) >= 2 and agent_id == calls[1]:
+                    raise conv.Failed("forced settings write did not read back")
+                return real(box, agent_id, head_id)
+            conv._move_jobs = mj
+        self._run_patched(root, "t_conv_mid", patch)
+        bad = calls[1]
+        self.assertEqual(calls.count(bad), 3)
+        live = set(self.cfg(root)["agents"]["entries"])
+        self.assertIn(bad, live)
+        self.assertEqual(len([a for a in folded if a not in live]), len(folded) - 1)
+        self.assertIn(bad, self.receipt(root).get("step_failures") or {})
+        self.assertEqual(repair.board_unresolved(db, self.cfg(root)), [])
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+
+    def test_operator_archived_group_row_converges_over_many_runs(self):
+        # rule 8: a held group's old agents are never folded again, run after run.
+        root = self.fresh("oparch-multi")
+        db = make_cc_db(root)
+        self.seed_folded_agents(root)
+        con = sqlite3.connect(str(db))
+        con.execute("ALTER TABLE workspaces ADD COLUMN archived_reason TEXT")
+        con.commit(); con.close()
+        self.assert_converted(self.run_conv(root))
+        con = sqlite3.connect(str(db))
+        con.execute("UPDATE workspaces SET archived_at='2026-12-15', archived_reason='operator' WHERE id='dept-creative-media'")
+        con.execute("UPDATE agents SET openclaw_agent_id='' WHERE workspace_id='dept-creative-media'")
+        con.commit(); con.close()
+        st = Path(root) / "workspace" / ".workforce-build-state.json"
+        state = json.loads(st.read_text()); state.pop("rosterModel", None); write_json(st, state)
+        self.run_conv(root)  # the walk restores the old agents
+        for _ in range(3):
+            p = self.run_conv(root)
+            self.assertNotIn("archived retired folder", p.stdout)
+            live = set(self.cfg(root)["agents"]["entries"])
+            for a in ("dept-graphics", "dept-video", "dept-audio"):
+                self.assertIn(a, live)
+            self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+
     def test_board_unresolved_needs_an_agent_row_carrying_the_old_runtime_id(self):
         # graphics: old agent live, but no non-archived agents row carries its runtime id, and no group head
         root = self.fresh("unres")
