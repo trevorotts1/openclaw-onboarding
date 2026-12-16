@@ -7,7 +7,9 @@
 > or unused evidence fails closed. This release does not change numeric quotas
 > or the duration formula, and does not update active client runs.
 
-> **v28.0.11 - Client chat answers reach the Command Center.** When the Command Center asks the client a question in chat (with a recommendation and a `Q-XXXXXX` code), the agent now recognises the client's reply as an answer, not new work, and posts it back through the new `shared-utils/cc_owner_questions` helper. The Command Center sends the question; the agent never does, so there is no double message. See [docs/CC-OWNER-QUESTIONS.md](docs/CC-OWNER-QUESTIONS.md).
+> **v28.0.11 - New clients get the one-time welcome after the AI workforce interview.** A new client now gets the same welcome video and guide as an updated client, once only, after the AI workforce interview and a verified build.
+>
+> **v28.0.10 - Client chat answers reach the Command Center.** When the Command Center asks the client a question in chat (with a recommendation and a `Q-XXXXXX` code), the agent now recognises the client's reply as an answer, not new work, and posts it back through the new `shared-utils/cc_owner_questions` helper. The Command Center sends the question; the agent never does, so there is no double message. See [docs/CC-OWNER-QUESTIONS.md](docs/CC-OWNER-QUESTIONS.md).
 >
 > **v27.1.77 - Presentation intake asks one actual question at a time.** The mini app and agent collect one independent answer before continuing, preserve saved answers and conditional flows, and reject compound intake prompts.
 >
@@ -41,8 +43,6 @@
 <!-- PRD 2.1 unified repo — branch prd-2.1-unified-repo -->
 
 > **Version:** see `/version` - this repo at v28.0.11.
-
-
 
 Private interview invitation validity follows the issuing Command Center. With paired v7.6.123, links remain reusable until completion, then expire **24 hours after the first completion**; older issuers retain their declared expiry and reuse rules. Command Center issues a separate **30-day browser sign-in**. Submitted answers stay in the client's existing interview after access expires. An explicit **“resume my interview”** request renews private access through Skill 23; routine installer replays do not send another invitation. Same-browser unfinished drafts and saved interview phase recovery require the paired Command Center update. Legacy grants without company binding need a fresh private link. See [renewal and Cloudflare recovery](docs/interview-launch-recovery.md#expired-link-or-client-request-to-resume).
 
