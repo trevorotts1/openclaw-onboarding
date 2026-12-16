@@ -1,3 +1,12 @@
+## [Unreleased]  -  2026-12-15  -  Loopback Command Center calls send the box's public Host (no more 403 unverified_tenant_registration on registry boxes)
+
+- Root cause (proven on a client box 2026-12-15): on a box with a tenant registry (`MC_TENANT_REGISTRY_JSON`) and no loopback entry, the Command Center only answers a registered hostname, so a bearer call to `http://localhost:4000` gets `403 unverified_tenant_registration`. The gate is correct and is NOT changed; callers now send the box's public host as `Host`.
+- `shared-utils/cc_loopback_host.py` gains `host_header_for(url)`; new `shared-utils/cc-loopback-host.sh` (`cc_loopback_host`, `cc_loopback_host_args`). Both send nothing extra on a box without a registry, and a script that cannot find the helper behaves exactly as before.
+- 40 callers that sent the bearer to a loopback or configurable Command Center address now use the helper (the `cc_board.py` / `mc_board.py` family, skill 36/37/38 `cc-task.sh`, skill 39/40/41 Command Center libs, `sync-extensions.sh`, `move-task.py`, `run-publishing-cycle.sh`, skill 44 `safety_gate.py`, `cc_sync.py`, `consolidation-proof.py`, `hq_activity.py`, owner-approval / launch-events / approval-record helpers, skill 28 SKILL.md board snippet).
+- `scripts/mc-route.sh` (and its byte-identical copies in `apply-routing-fix.sh` / `apply-fleet-standards.sh`): the department-list read (`_api`) now carries the Host too (it ran before the ingest POST and got the 403), and the copy stamped into `$OC_ROOT/scripts` now finds the installed `skills/shared-utils` helper.
+- Doc: "Calling the Command Center from the box itself" in `32-command-center-setup/TENANT-CONFIGURATION.md`, with pointers from `docs/MC-ROUTE.md`, `docs/FLEET-VALIDATION-HARNESS.md`, `shared-utils/cc_owner_questions/README.md`.
+- Tests: new `tests/unit/cc-loopback-callers.test.sh` (static: 40 callers fail on main, 0 after); `32-command-center-setup/scripts/test-cc-loopback-host.sh` extended (helpers, a real bash caller and a real Python caller against a fixture that 403s a loopback Host). Risk: LOW.
+
 ## [v28.0.7]  -  2026-12-15  -  Batch release #4604, #4605, #4609, #4611 (ready-check trees_of reads clawd and in-root master-files department trees; Skill 38 to v2.0.227 CHANGELOG backfill; Command Center pin v8.0.36 -> v8.0.37; Skill 23 transcript reader falls back to the legacy interview key)
 
 - #4611: the Skill 23 interview transcript reader falls back to the legacy key when the v2 key file is absent; a corrupt v2 key file fails closed like crypto.ts and the legacy key is not tried.

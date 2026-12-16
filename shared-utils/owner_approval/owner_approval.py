@@ -134,12 +134,41 @@ def _config() -> tuple[str, str]:
     return base, token
 
 
+def _cc_host_header(url):
+    """{"Host": <public host>} for a loopback Command Center call on a box whose
+    tenant registry has no loopback entry (else the call gets 403
+    unverified_tenant_registration), or {}. Uses shared-utils/cc_loopback_host.py;
+    when that is not found, no Host is sent (the old behaviour). Never raises."""
+    fn = getattr(_cc_host_header, "_fn", None)
+    if fn is None:
+        fn = lambda _url: {}  # noqa: E731
+        import importlib.util, os, pathlib
+        roots = [*pathlib.Path(__file__).resolve().parents,
+                 pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+        for helper in (r / "shared-utils" / "cc_loopback_host.py" for r in roots):
+            if helper.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location("cc_loopback_host", helper)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    fn = mod.host_header_for
+                except Exception:
+                    pass
+                break
+        _cc_host_header._fn = fn
+    try:
+        return fn(url)
+    except Exception:
+        return {}
+
+
 def _call(method: str, path: str, body: dict | None = None) -> dict:
     base, token = _config()
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
+    headers.update(_cc_host_header(base))
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
     try:
         timeout = int(os.environ.get("CC_BOARD_TIMEOUT") or 10)
