@@ -240,7 +240,7 @@ def render_ceo_soul_block(owner_goals, report_time="the morning report time",
         "2. Check any work: mc-route.sh existing status.",
         "3. Change or stop any work: mc-route.sh existing update, existing cancel.",
         '4. See and message any agent: tools.sessions.visibility "all", tools.agentToAgent.',
-        "5. Start any agent as a subagent; I am the only voice to the owner.",
+        "5. Hand work to a head with sessions_send and read its answer; I am the only voice to the owner.",
         "",
         "**The morning report:** once a day at %s, never twice in one day." % report_time,
         "**To add a department or name a leader, I use these two tools:** add-department.sh "
