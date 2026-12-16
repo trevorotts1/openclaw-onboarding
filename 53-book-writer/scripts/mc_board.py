@@ -260,6 +260,34 @@ def _sign(secret: str, raw_body: bytes) -> Optional[str]:
     return hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
 
 
+def _cc_host_header(url):
+    """{"Host": <public host>} for a loopback Command Center call on a box whose
+    tenant registry has no loopback entry (else the call gets 403
+    unverified_tenant_registration), or {}. Uses shared-utils/cc_loopback_host.py;
+    when that is not found, no Host is sent (the old behaviour). Never raises."""
+    fn = getattr(_cc_host_header, "_fn", None)
+    if fn is None:
+        fn = lambda _url: {}  # noqa: E731
+        import importlib.util, os, pathlib
+        roots = [*pathlib.Path(__file__).resolve().parents,
+                 pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+        for helper in (r / "shared-utils" / "cc_loopback_host.py" for r in roots):
+            if helper.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location("cc_loopback_host", helper)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    fn = mod.host_header_for
+                except Exception:
+                    pass
+                break
+        _cc_host_header._fn = fn
+    try:
+        return fn(url)
+    except Exception:
+        return {}
+
+
 def _request(method: str, url: str, payload: Optional[dict], cfg: dict):
     """One signed JSON request. Returns (status_code, parsed_json_or_None). Raises
     only urllib/OS errors, which the public callers catch (fail-soft). A None
@@ -274,6 +302,7 @@ def _request(method: str, url: str, payload: Optional[dict], cfg: dict):
     if sig is not None:
         headers["x-webhook-signature"] = sig
     data = raw_body if payload is not None else None
+    headers.update(_cc_host_header(url))
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=cfg["timeout"]) as resp:

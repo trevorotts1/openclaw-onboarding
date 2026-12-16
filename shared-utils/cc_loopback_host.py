@@ -12,10 +12,21 @@ Usage: cc_loopback_host.py <path/to/.env.local>
 Prints the host (netloc) to send, or prints nothing when no override is needed
 (empty or unreadable registry, or the registry already registers loopback).
 Always exits 0. Reads the file as data; never prints any other value.
+
+Python callers: host_header_for(base_url) returns {"Host": <public host>} for a
+loopback base URL on a box that needs it, else {}. Merge it into the request
+headers. Bash callers: shared-utils/cc-loopback-host.sh.
 """
 import json
+import os
 import sys
 from urllib.parse import urlparse
+
+# The Command Center .env.local on a Mac box and on a Docker VPS (same as mc-route.sh).
+DEFAULT_ENV_PATHS = (
+    os.path.join(os.path.expanduser("~"), "projects", "command-center", ".env.local"),
+    "/data/projects/command-center/.env.local",
+)
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -62,6 +73,18 @@ def loopback_host(env):
     selfs = [k for k, v in reg.items()
              if isinstance(v, dict) and v.get("kind") == "self" and _hostname(k) not in LOOPBACK]
     return selfs[0] if len(selfs) == 1 else ""
+
+
+def host_header_for(base_url, env_paths=DEFAULT_ENV_PATHS):
+    """{"Host": host} when base_url is loopback and the box needs it, else {}. Never raises."""
+    try:
+        if (urlparse(base_url or "").hostname or "") not in LOOPBACK:
+            return {}
+        env = next((_read(p) for p in env_paths if os.path.isfile(p)), None)
+        host = loopback_host(env if env is not None else dict(os.environ))
+        return {"Host": host} if host else {}
+    except Exception:
+        return {}
 
 
 if __name__ == "__main__":

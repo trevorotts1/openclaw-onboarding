@@ -2006,6 +2006,27 @@ WS_FILE="$(mktemp "${TMPDIR:-/tmp}/mc-route-ws.XXXXXX")" || _escalate "mktemp fa
 TASKS_FILE="$(mktemp "${TMPDIR:-/tmp}/mc-route-tasks.XXXXXX")" || _escalate "mktemp failed"
 trap 'rm -f "$BODY_FILE" "$HEADER_FILE" "$WS_FILE" "$TASKS_FILE"' EXIT
 
+# ── Loopback Host (resolved once, used by _api AND the ingest POST) ──────────
+# A loopback call on a box whose tenant registry has no loopback entry 403s
+# (unverified_tenant_registration) before the route runs. Send the public tenant
+# Host on the loopback socket. The helper lives in the repo's shared-utils (repo
+# checkout) or the installed skills/shared-utils (this file stamped into
+# $OC_ROOT/scripts). No helper or no registry -> no Host, same as before.
+_LB_HOST=""
+case "$INGEST_URL" in
+  http://127.0.0.1[:/]*|http://localhost[:/]*)
+    _LB_HELPER=""
+    for _lb_dir in "$(dirname "${BASH_SOURCE[0]}")/../shared-utils" "$(dirname "${BASH_SOURCE[0]}")/../skills/shared-utils"; do
+      [ -f "$_lb_dir/cc_loopback_host.py" ] && { _LB_HELPER="$_lb_dir/cc_loopback_host.py"; break; }
+    done
+    for _lb_env in "$HOME/projects/command-center/.env.local" "/data/projects/command-center/.env.local"; do
+      if [ -f "$_lb_env" ] && [ -n "$_LB_HELPER" ]; then
+        _LB_HOST="$("$PYTHON" -I "$_LB_HELPER" "$_lb_env" 2>/dev/null || true)"
+        break
+      fi
+    done ;;
+esac
+
 # ── Command Center reads/writes other than ingest (JEV-601) ──────────────────
 API_BASE="${MC_ROUTE_API_BASE:-${INGEST_URL%/api/tasks/ingest}}"
 API_CODE=""
@@ -2013,6 +2034,7 @@ API_OUT=""
 _api() {  # $1=METHOD $2=path [$3=JSON body file]. One try. Sets API_CODE (000 = transport) + API_OUT.
   local h=(-H 'Accept: application/json') raw rc=0
   [ -n "$MC_API_TOKEN" ] && h+=(-H "Authorization: Bearer $MC_API_TOKEN")
+  case "$API_BASE" in http://127.0.0.1[:/]*|http://localhost[:/]*) [ -n "$_LB_HOST" ] && h+=(-H "Host: $_LB_HOST") ;; esac
   [ -n "${3:-}" ] && h+=(-H 'Content-Type: application/json' --data-binary @"$3")
   raw="$(curl -sS --connect-timeout "$CONNECT_TIMEOUT" --max-time "$REQUEST_TIMEOUT" \
     -X "$1" "$API_BASE$2" "${h[@]}" -w $'\n%{http_code}' 2>/dev/null)" || rc=$?
@@ -2474,19 +2496,8 @@ fi
 _H=(-H 'Content-Type: application/json' -H 'Accept: application/json')
 [ -n "$MC_API_TOKEN" ] && _H+=(-H "Authorization: Bearer $MC_API_TOKEN")
 [ -n "$SIG" ]          && _H+=(-H "x-webhook-signature: $SIG")
-# Loopback ingest with a tenant registry that has no loopback entry 403s
-# (unverified_tenant_registration). Send the public tenant Host on the loopback socket.
-case "$INGEST_URL" in
-  http://127.0.0.1[:/]*|http://localhost[:/]*)
-    _LB_HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/shared-utils/cc_loopback_host.py"
-    for _lb_env in "$HOME/projects/command-center/.env.local" "/data/projects/command-center/.env.local"; do
-      if [ -f "$_lb_env" ] && [ -f "$_LB_HELPER" ]; then
-        _LB_HOST="$("$PYTHON" -I "$_LB_HELPER" "$_lb_env" 2>/dev/null || true)"
-        [ -n "$_LB_HOST" ] && _H+=(-H "Host: $_LB_HOST")
-        break
-      fi
-    done ;;
-esac
+# Loopback ingest: the public tenant Host resolved above (empty when not needed).
+[ -n "$_LB_HOST" ] && _H+=(-H "Host: $_LB_HOST")
 
 # ── POST with retries (MAX_RETRIES retries after the first attempt) ──────────
 attempt=0

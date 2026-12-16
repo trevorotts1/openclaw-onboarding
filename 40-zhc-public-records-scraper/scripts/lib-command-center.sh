@@ -22,6 +22,14 @@
 #   MC_API_TOKEN         bearer token  (sent ONLY in the Authorization header)
 
 # cc_url -- base URL of the Command Center, env-overridable.
+# Registry boxes refuse a loopback Command Center call that does not name the box's
+# public host (403 unverified_tenant_registration). shared-utils/cc-loopback-host.sh
+# adds that Host; when it is not found, calls go out exactly as before.
+for _cc_lb_dir in "$(dirname "${BASH_SOURCE[0]}")/../.." "$(dirname "${BASH_SOURCE[0]}")/.." "$HOME/.openclaw/skills" /data/.openclaw/skills; do
+  if [ -f "$_cc_lb_dir/shared-utils/cc-loopback-host.sh" ]; then . "$_cc_lb_dir/shared-utils/cc-loopback-host.sh"; break; fi
+done
+type cc_loopback_host_args >/dev/null 2>&1 || { cc_loopback_host() { :; }; cc_loopback_host_args() { :; }; }
+
 cc_url() {
   echo "${MISSION_CONTROL_URL:-http://localhost:4000}"
 }
@@ -77,6 +85,7 @@ cc_move_task() {
   # Token only ever appears here, by name, inside the header argument.
   local args=(-sS -X PATCH --max-time 8 -w $'\n%{http_code}'
     -H "Authorization: Bearer ${MC_API_TOKEN:-}"
+    $(cc_loopback_host_args "$url")
     -H "Content-Type: application/json"
     -d "$body")
 

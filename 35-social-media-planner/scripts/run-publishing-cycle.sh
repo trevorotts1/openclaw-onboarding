@@ -398,6 +398,13 @@ err()  { printf '[%s] [Skill35][ERR ] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*
 # board logs a warning and returns 0. Publishing MUST finish exactly as it would
 # with no board at all. Never print the token. HTTP only — never touch the .db.
 CC_BASE="${MISSION_CONTROL_URL:-http://localhost:4000}"
+# Registry boxes refuse a loopback Command Center call that does not name the box's
+# public host (403 unverified_tenant_registration). shared-utils/cc-loopback-host.sh
+# adds that Host; when it is not found, calls go out exactly as before.
+for _cc_lb_dir in "$(dirname "${BASH_SOURCE[0]}")/../.." "$(dirname "${BASH_SOURCE[0]}")/.." "$HOME/.openclaw/skills" /data/.openclaw/skills; do
+  if [ -f "$_cc_lb_dir/shared-utils/cc-loopback-host.sh" ]; then . "$_cc_lb_dir/shared-utils/cc-loopback-host.sh"; break; fi
+done
+type cc_loopback_host_args >/dev/null 2>&1 || { cc_loopback_host() { :; }; cc_loopback_host_args() { :; }; }
 CC_TOKEN="${MC_API_TOKEN:-}"
 CC_TASK_ID=""
 CC_AGENT_ID="skill35-cycle"
@@ -446,11 +453,11 @@ cc_call() {
   fi
   command -v curl >/dev/null 2>&1 || { warn "Command Center skipped — curl not available."; return 0; }
   if [ -n "$payload" ]; then
-    resp="$(curl -sS -m 10 -w $'\n%{http_code}' -X "$method" "$CC_BASE$path" \
+    resp="$(curl -sS -m 10 -w $'\n%{http_code}' -X "$method" "$CC_BASE$path" $(cc_loopback_host_args "$CC_BASE") \
       -H "Authorization: Bearer $CC_TOKEN" -H "Content-Type: application/json" \
       -d "$payload" 2>/dev/null)" || { warn "Command Center $method $path unreachable — continuing."; return 0; }
   else
-    resp="$(curl -sS -m 10 -w $'\n%{http_code}' -X "$method" "$CC_BASE$path" \
+    resp="$(curl -sS -m 10 -w $'\n%{http_code}' -X "$method" "$CC_BASE$path" $(cc_loopback_host_args "$CC_BASE") \
       -H "Authorization: Bearer $CC_TOKEN" 2>/dev/null)" || { warn "Command Center $method $path unreachable — continuing."; return 0; }
   fi
   http="$(printf '%s' "$resp" | tail -n1)"
@@ -480,7 +487,8 @@ cc_call_ingest() {
   command -v curl >/dev/null 2>&1 || { warn "Command Center skipped — curl not available."; return 0; }
   raw="$payload"
   local -a curl_args=(-sS -m 10 -w $'\n%{http_code}' -X POST "$CC_BASE/api/tasks/ingest"
-    -H "Authorization: Bearer $CC_TOKEN" -H "Content-Type: application/json")
+    -H "Authorization: Bearer $CC_TOKEN" -H "Content-Type: application/json"
+    $(cc_loopback_host_args "$CC_BASE"))
   if [ -n "$CC_WEBHOOK_SECRET" ] && command -v python3 >/dev/null 2>&1; then
     sig="$(printf '%s' "$raw" | CC_WEBHOOK_SECRET="$CC_WEBHOOK_SECRET" python3 -c "import hashlib,hmac,os,sys; print(hmac.new(os.environ['CC_WEBHOOK_SECRET'].encode('utf-8'), sys.stdin.buffer.read(), hashlib.sha256).hexdigest())" 2>/dev/null || true)"
     # Sign the EXACT body bytes (python read stdin as bytes above; recompute
@@ -552,7 +560,7 @@ _cc_outbox_drain() {
   local f="$WORKDIR/checkpoints/board-outbox.jsonl"
   [ -f "$f" ] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
-  python3 - "$f" "$CC_BASE" "$CC_TOKEN" "$CC_WEBHOOK_SECRET" <<'PYEOF' 2>/dev/null || true
+  CC_LOOPBACK_HOST="$(cc_loopback_host "$CC_BASE")" python3 - "$f" "$CC_BASE" "$CC_TOKEN" "$CC_WEBHOOK_SECRET" <<'PYEOF' 2>/dev/null || true
 import hashlib, hmac, json, os, sys, time, urllib.request, urllib.error
 path, base, token, secret = sys.argv[1:5]
 try:
@@ -574,6 +582,8 @@ def call(op):
         headers["Authorization"] = f"Bearer {token}"
     if secret:
         headers["x-webhook-signature"] = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    if os.environ.get("CC_LOOPBACK_HOST"):
+        headers["Host"] = os.environ["CC_LOOPBACK_HOST"]
     req = urllib.request.Request(f"{base}/api/tasks/ingest", data=raw, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=8) as resp:

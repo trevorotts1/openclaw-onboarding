@@ -261,11 +261,40 @@ class BoardConfig:
 # HTTP transport (stdlib only). `_TRANSPORT` is a module hook so the pure
 # self-test can substitute a fake transport with no network and no secrets.
 # --------------------------------------------------------------------------- #
+def _cc_host_header(url):
+    """{"Host": <public host>} for a loopback Command Center call on a box whose
+    tenant registry has no loopback entry (else the call gets 403
+    unverified_tenant_registration), or {}. Uses shared-utils/cc_loopback_host.py;
+    when that is not found, no Host is sent (the old behaviour). Never raises."""
+    fn = getattr(_cc_host_header, "_fn", None)
+    if fn is None:
+        fn = lambda _url: {}  # noqa: E731
+        import importlib.util, os, pathlib
+        roots = [*pathlib.Path(__file__).resolve().parents,
+                 pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+        for helper in (r / "shared-utils" / "cc_loopback_host.py" for r in roots):
+            if helper.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location("cc_loopback_host", helper)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    fn = mod.host_header_for
+                except Exception:
+                    pass
+                break
+        _cc_host_header._fn = fn
+    try:
+        return fn(url)
+    except Exception:
+        return {}
+
+
 def _urllib_transport(url, body_bytes, headers, timeout):
     """Perform the POST. Returns (status_code:int, parsed:dict|None). A non-2xx
     REACHABLE response is returned as (code, body) so the caller can classify an
     auth/scope rejection. Only genuine unreachability (URLError / timeout / OSError)
     propagates, and the fail-soft wrapper turns that into (None, None)."""
+    headers.update(_cc_host_header(url))
     req = urllib.request.Request(url, data=body_bytes, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
