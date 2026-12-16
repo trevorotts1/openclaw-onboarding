@@ -89,7 +89,7 @@ _wfu_is_gateway_pid() (
       case "$tok" in
         -*) ;;
         node|*/node|nodejs|*/nodejs) ;;
-        openclaw|*/openclaw|*/openclaw.mjs|*/openclaw.real|*/openclaw/dist/*.js|*/openclaw/dist/*.mjs) seen=1 ;;
+        openclaw|*/openclaw|openclaw.mjs|*/openclaw.mjs|*/openclaw.real|*/openclaw/dist/*.js|*/openclaw/dist/*.mjs) seen=1 ;;
         *) exit 1 ;;
       esac
       continue
@@ -125,8 +125,9 @@ _wfu_detach_self() {
   fi
   label="com.openclaw.weekly-update.$$"
   # The cron's --timeout-seconds only covers this wrapper, so the detached copy carries its own overall deadline
-  # (default 2 h, WFU_MAX_SECONDS): a future hang must not hold the lease for ever. shortcut: kills the updater
-  # shell only, not grandchildren; the dead-pid lease takeover recovers the box.
+  # (default 2 h, WFU_MAX_SECONDS): a future hang must not hold the lease for ever. "set -m" gives the updater its
+  # own process group, and the deadline signals the WHOLE group, so update-skills.sh (which inherited the lease)
+  # dies with the shell whose EXIT trap releases it: no second updater can start beside a live child.
   local maxs="${WFU_MAX_SECONDS:-7200}"; case "$maxs" in ''|*[!0-9]*) maxs=7200 ;; esac
   # The one-shot starts with launchd's bare environment, so the box's own settings travel in a
   # 0600 file (never on a command line, where ps would show them) that the wrapper sources and deletes at the end.
@@ -140,7 +141,7 @@ _wfu_detach_self() {
   # environment: the .ran marker makes that re-run clean up and remove the job instead of running the updater
   # twice, and the env file lives until the end so a re-run never starts without the box's settings.
   ran="$dir/weekly-full-update.$$.ran"
-  cmd="if [ -e $(printf '%q' "$ran") ]; then rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; exit 0; fi; : > $(printf '%q' "$ran"); . $(printf '%q' "$envf"); bash $(printf '%q' "$copy") $WFU_FLAGS </dev/null >>$(printf '%q' "$log") 2>&1 & p=\$!; ( sleep $maxs; echo \"[weekly-full-update] DEADLINE ${maxs}s reached - stopping the detached updater so it cannot hold the lease forever\" >>$(printf '%q' "$log"); kill -TERM \$p; sleep 10; kill -KILL \$p ) >/dev/null 2>&1 & w=\$!; wait \$p; kill \$w >/dev/null 2>&1; rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; true"
+  cmd="set -m; if [ -e $(printf '%q' "$ran") ]; then rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; exit 0; fi; : > $(printf '%q' "$ran"); . $(printf '%q' "$envf"); bash $(printf '%q' "$copy") $WFU_FLAGS </dev/null >>$(printf '%q' "$log") 2>&1 & p=\$!; ( sleep $maxs; echo \"[weekly-full-update] DEADLINE ${maxs}s reached - stopping the detached updater so it cannot hold the lease forever\" >>$(printf '%q' "$log"); kill -TERM -- -\$p; sleep 10; kill -KILL -- -\$p ) >/dev/null 2>&1 & w=\$!; wait \$p; kill \$w >/dev/null 2>&1; rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; true"
   if [ "$(uname -s)" = "Darwin" ] && command -v launchctl >/dev/null 2>&1 \
      && launchctl submit -l "$label" -- /bin/bash -c "$cmd" >/dev/null 2>&1; then how="launchd one-shot $label"
   elif command -v setsid >/dev/null 2>&1; then

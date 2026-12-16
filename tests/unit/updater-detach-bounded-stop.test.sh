@@ -50,10 +50,26 @@ for _ in $(seq 1 150); do grep -q DEADLINE "$HOME/.openclaw/skills/.update-log" 
 sleep 1
 { grep -q DEADLINE "$HOME/.openclaw/skills/.update-log" && ! grep -q NEVER "$HOME/.openclaw/skills/.update-log"; } && ok "hung detached updater is stopped at its own deadline" || bad "no overall deadline on the detached copy"
 
+# ---- 1e. the deadline kills the updater's CHILD too, before the lease is free (non-launchd path) ----
+# A fake updater that takes the real lease, then runs a 40 s child (update-skills.sh stand-in). A launchctl stub that
+# fails forces the setsid / python new-session launch used on Linux, Docker and VPS boxes.
+mkdir -p "$T/nl"; printf '#!/bin/sh\nexit 1\n' > "$T/nl/launchctl"; chmod +x "$T/nl/launchctl"
+awk '/^# Never move the copy under a run/{exit} {print}' "$R/scripts/weekly-full-update.sh" > "$T/wfu-child.sh"
+printf 'sleep 40 & echo $! > "$HOME/child.pid"; wait\n' >> "$T/wfu-child.sh"
+export OPENCLAW_UPDATE_LEASE="$T/lk1e.lease" OPENCLAW_RELEASE_PIN_MODE=off; rm -f "$HOME/child.pid" "$OPENCLAW_UPDATE_LEASE"
+PATH="$T/nl:$PATH" WFU_MAX_SECONDS=2 WFU_DETACH=1 bash "$T/wfu-child.sh" >/dev/null 2>&1
+for _ in $(seq 1 100); do [ -s "$HOME/child.pid" ] && [ -e "$OPENCLAW_UPDATE_LEASE" ] && break; sleep 0.1; done
+cpid="$(cat "$HOME/child.pid" 2>/dev/null)"
+for _ in $(seq 1 250); do [ ! -e "$OPENCLAW_UPDATE_LEASE" ] && break; sleep 0.1; done   # lease released = the moment a second updater could start
+if [ -n "$cpid" ] && [ ! -e "$OPENCLAW_UPDATE_LEASE" ] && ! kill -0 "$cpid" 2>/dev/null; then ok "deadline fired with a child running: child is dead by the time the lease is free"
+else bad "child pid '$cpid' alive=$(kill -0 "$cpid" 2>/dev/null && echo yes || echo no) lease_free=$([ ! -e "$OPENCLAW_UPDATE_LEASE" ] && echo yes || echo no)"; fi
+[ -n "$cpid" ] && kill -KILL "$cpid" 2>/dev/null
+unset OPENCLAW_UPDATE_LEASE
+
 # ---- 1c. gateway command lines with no trailing flags are recognised ----------------------
 eval "$(fn "$R/scripts/weekly-full-update.sh" _wfu_is_gateway_pid)"
 # stub ps so the parser sees chosen argument vectors
-for a in "node /app/openclaw.mjs gateway" "/usr/local/bin/openclaw.real gateway" "node /usr/lib/node_modules/openclaw/dist/index.js gateway" "openclaw gateway run --port 1"; do
+for a in "node openclaw.mjs gateway" "node /app/openclaw.mjs gateway" "/usr/local/bin/openclaw.real gateway" "node /usr/lib/node_modules/openclaw/dist/index.js gateway" "openclaw gateway run --port 1"; do
   ps() { echo "$a"; }; _wfu_is_gateway_pid 1 && ok "gateway recognised: $a" || bad "gateway missed: $a"
 done
 for a in "openclaw gateway-status" "node /app/server.mjs" "bash weekly-full-update.sh" "/Applications/OpenClaw.app/Contents/MacOS/x gateway"; do

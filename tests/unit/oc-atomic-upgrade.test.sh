@@ -3224,6 +3224,16 @@ else
   fail "Reb-d: rc=$RCRD. Output: $OUTRD"
 fi
 
+# d2. incident 1: a doctor --fix --force that never returns during the rebind is killed AT the bound, and the gateway comes back
+ws_box brbf; echo hang > "$KST/doctor_mode"
+OUTRF="$(T_MODE=--rebind-workspaces T_DOCTOR_TIMEOUT=3 run_atomic "$KH" "$KS" "$KST")"; RCRF=$?
+if [ "$RCRF" -ne 0 ] && grep -q 'did not finish within 3s and was killed' <<<"$OUTRF" && [ -f "$KST/loaded_ai.openclaw.gateway" ] \
+   && ! grep -q 'ROLLBACK FAILED' <<<"$OUTRF"; then
+  pass "Reb-f: a hung doctor --fix --force in the rebind is killed at its 3s bound (rc=$RCRF) and the gateway is loaded again"
+else
+  fail "Reb-f: rc=$RCRF. Output: $OUTRF"
+fi
+
 # e. no --target-version, no install: a target is a usage error; the dry run names the plan and touches nothing
 ws_box brbe
 OUTRE="$(HOME="$KH" PATH="$KS:/usr/bin:/bin:/usr/sbin:/sbin" bash "$ATOMIC" --rebind-workspaces --target-version 9.9.9 2>&1)"; RCRE=$?
