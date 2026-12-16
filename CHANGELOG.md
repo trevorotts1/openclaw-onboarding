@@ -7,6 +7,10 @@
 - Doc: "Calling the Command Center from the box itself" in `32-command-center-setup/TENANT-CONFIGURATION.md`, with pointers from `docs/MC-ROUTE.md`, `docs/FLEET-VALIDATION-HARNESS.md`, `shared-utils/cc_owner_questions/README.md`.
 - Tests: new `tests/unit/cc-loopback-callers.test.sh` (static: 40 callers fail on main, 0 after); `32-command-center-setup/scripts/test-cc-loopback-host.sh` extended (helpers, a real bash caller and a real Python caller against a fixture that 403s a loopback Host). Risk: LOW.
 
+## [v28.0.9]  -  2026-12-16  -  Reverted: #4628 failed the operator box test and was taken back out of main (revert PR #4630); the change returns after the fix passes
+
+- The v28.0.9 tag was cut when #4628 merged. The code is reverted, so main is back at the v28.0.7 file state. Risk: LOW.
+
 ## [v28.0.7]  -  2026-12-15  -  Batch release #4604, #4605, #4609, #4611 (ready-check trees_of reads clawd and in-root master-files department trees; Skill 38 to v2.0.227 CHANGELOG backfill; Command Center pin v8.0.36 -> v8.0.37; Skill 23 transcript reader falls back to the legacy interview key)
 
 - #4611: the Skill 23 interview transcript reader falls back to the legacy key when the v2 key file is absent; a corrupt v2 key file fails closed like crypto.ts and the legacy key is not tried.

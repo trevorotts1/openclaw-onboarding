@@ -467,19 +467,6 @@ SKIP_SLUGS = {
     "templates", "shared", "_archive", "node_modules",
 }
 
-# Kept specialists carry their OWN label under their group, never the head's
-# "Head Of <group>" (presentations + podcast + the head were three agents on
-# one name). Same strings as core_roster.KEPT_LABELS.
-KEPT_LABELS = {
-    "presentations": "Presentations Specialist (Creative & Media)",
-    "podcast": "Podcast Specialist (Creative & Media)",
-    "master-orchestrator": "Master Orchestrator Desk (Leadership & Planning)",
-}
-# True when the owner's channel is bound to (or only defaults to)
-# dept-master-orchestrator: then that agent IS the CEO. Set after config load.
-CEO_IS_MASTER_ORCHESTRATOR = False
-
-
 def pretty_name(slug: str) -> str:
     # FIX-A6: "Head Of <Department>" for the ten departments, General, and
     # any shipped specialty folder (its head's department). Client-custom
@@ -489,10 +476,8 @@ def pretty_name(slug: str) -> str:
     # (This is also the D2 duplicate source: master-orchestrator maps home
     # to leadership-planning, so it used to get "Head Of Leadership &
     # Planning", the same name as dept-leadership-planning itself.)
-    if slug in ("ceo", "dept-ceo") or (slug == "master-orchestrator" and CEO_IS_MASTER_ORCHESTRATOR):
+    if slug in ("master-orchestrator", "ceo", "dept-ceo"):
         return "CEO / Master Orchestrator"
-    if slug in KEPT_LABELS:
-        return KEPT_LABELS[slug]
     home = SPECIALTY_HOME.get(slug, slug)
     if home in TEN_LABELS:
         return "Head Of " + TEN_LABELS[home]
@@ -600,28 +585,6 @@ try:
 except json.JSONDecodeError as e:
     print(f"[materialize-dept-agents] FATAL: openclaw.json is malformed JSON: {e}", file=sys.stderr)
     sys.exit(1)
-
-def _ceo_is_master_orchestrator(config):
-    """Mirror of core_roster.resolve_ceo_id, answering one question: is the
-    agent the owner's channel reaches dept-master-orchestrator?"""
-    agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
-    ents = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
-    ids = set(ents) | {r.get("id") for r in (agents.get("list") or []) if isinstance(r, dict)}
-    ranked = []
-    for i, b in enumerate(config.get("bindings") or []):
-        m = b.get("match") if isinstance(b, dict) and isinstance(b.get("match"), dict) else None
-        if m is None or m.get("peer"):
-            continue
-        ranked.append((0 if str(m.get("channel") or "").lower() == "telegram" else 1, i, b.get("agentId")))
-    for _r, _i, aid in sorted(ranked, key=lambda x: (x[0], x[1])):
-        if aid in ids and (aid in ("main", "dept-master-orchestrator", "dept-ceo") or not str(aid).startswith("dept-")):
-            return aid == "dept-master-orchestrator"
-    if "main" in ids:
-        return False
-    return "dept-master-orchestrator" in ids
-
-
-CEO_IS_MASTER_ORCHESTRATOR = _ceo_is_master_orchestrator(cfg)
 
 # ─── Resolve the roster shape: agents.entries (canonical) vs agents.list ────
 # THE BUG THIS FIXES (2026-09-04): this block used to create

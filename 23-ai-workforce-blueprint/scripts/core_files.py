@@ -309,14 +309,6 @@ def _roster():
     return _module("cf_roster", "core_roster.py")
 
 
-def ceo_id_of(config):
-    """The agent the owner's channel reaches (core_roster.resolve_ceo_id), else main."""
-    try:
-        return _roster().resolve_ceo_id(config if isinstance(config, dict) else {})
-    except Exception:  # noqa: BLE001 - unreadable roster keeps the legacy id
-        return "main"
-
-
 def _templates():
     """CORE-05's templates: the role card's memory index and the name function."""
     return _module("cf_templates", "core_agent_files.py")
@@ -451,14 +443,8 @@ def resolve_root(state, explicit=None, heads=(), live=()):
 def canonical_shared(root, config):
     """The box's canonical shared files: the CEO workspace's, else each agent's."""
     out = {}
-    real_id, entry = entry_of(config, ceo_id_of(config))
-    # Same chain as the converter's _ceo_workspace (which the repair syncs to):
-    # the CEO entry, then agents.defaults.workspace, then <root>/workspace.
+    real_id, entry = entry_of(config, "main")
     ws = workspace_of(entry)
-    if ws is None:
-        defaults = (config.get("agents") or {}).get("defaults") if isinstance(config, dict) else None
-        raw = defaults.get("workspace") if isinstance(defaults, dict) else None
-        ws = Path(os.path.expanduser(str(raw))) if raw else (Path(root) / "workspace" if root else None)
     if ws is not None:
         for name in SHARED_NAMES:
             path = ws / name
@@ -902,7 +888,7 @@ def chain_scan(config, state, plan, custom):
     roster = _roster()
     ceo_names = _chain_ceo_names(state, plan)
     plan_rows, heads, custom_heads, table, live = load_roster(config, state)
-    writable = {ceo_id_of(config)}
+    writable = {"main"}
     writable |= {head["id"] for head in (plan_rows.get("heads") or ())}
     writable |= {row["id"] for row in (plan_rows.get("kept") or ())
                  if row.get("kind") == "agent"}
@@ -973,7 +959,7 @@ def ceo_block_on_box(config):
     (the block is there but a tool name is missing) or "not-written" (no SOUL,
     or no span), and present_tools lists the owner tools the file does name.
     """
-    _, entry = entry_of(config, ceo_id_of(config))
+    _, entry = entry_of(config, "main")
     ws = workspace_of(entry)
     if ws is None:
         return "not-written", None, []
@@ -1106,9 +1092,8 @@ def classify(config, plan, heads, custom):
     a client's agent.
     """
     rows = {}
-    ceo_id = ceo_id_of(config)
-    _, ceo_entry = entry_of(config, ceo_id)
-    rows[ceo_id] = ("ceo", None, ceo_entry)
+    _, ceo_entry = entry_of(config, "main")
+    rows["main"] = ("ceo", None, ceo_entry)
     for agent_id, head in heads.items():
         _, entry = entry_of(config, agent_id)
         rows[agent_id] = ("head", head, entry)
@@ -1284,12 +1269,11 @@ def ceo_control_state(config):
     """(path, state) for the CEO's three control settings. Read-only."""
     checks = {}
 
-    _ceo = ceo_id_of(config)
-    _, entry = entry_of(config, _ceo)
+    _, entry = entry_of(config, "main")
     present, value = _get(entry or {}, ("subagents", "allowAgents"))
     checks["subagents.allowAgents"] = {
         "state": "OK" if present and isinstance(value, list) and "*" in value else "MISSING",
-        "where": [["agents", "entries", _ceo, "subagents", "allowAgents"]],
+        "where": [["agents", "entries", "main", "subagents", "allowAgents"]],
     }
     present, value = _get(config, ("tools", "sessions", "visibility"))
     checks["tools.sessions.visibility"] = {
@@ -1374,7 +1358,7 @@ def display_name_of(agent_id, plan, head, entry=None):
         return str(head["name"])
     if isinstance(entry, dict) and entry.get("name"):
         return str(entry["name"])
-    if isinstance(plan.get("ceo"), dict) and agent_id == str(plan["ceo"].get("id") or "main"):
+    if agent_id == "main" and isinstance(plan.get("ceo"), dict):
         return str(plan["ceo"].get("name") or "CEO")
     return agent_id
 
@@ -1761,15 +1745,14 @@ def run_apply(args):
     expected = json.loads(raw.decode("utf-8"))
     settable = []
 
-    _ceo = ceo_id_of(expected)
-    _, main_entry = entry_of(expected, _ceo)
+    _, main_entry = entry_of(expected, "main")
     if main_entry is not None:
         present, _ = _get(main_entry, ("subagents", "allowAgents"))
         if not present:
             container = main_entry.setdefault("subagents", {})
             if isinstance(container, dict):
                 container["allowAgents"] = ["*"]
-                settable.append({"path": ["agents", "entries", _ceo, "subagents",
+                settable.append({"path": ["agents", "entries", "main", "subagents",
                                           "allowAgents"], "before": None, "after": ["*"]})
 
     present, _ = _get(expected, ("tools", "sessions", "visibility"))

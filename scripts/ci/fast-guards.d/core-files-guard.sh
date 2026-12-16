@@ -40,15 +40,6 @@ trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-files-guar
 set -euo pipefail
 bash tests/unit/core-company-roll-hook.test.sh
 )
-( # step: CEO routing - the CEO role, one name per agent, repair of a half-converted box
-echo "--- step: "'CEO routing - the CEO role, one name per agent, repair of a half-converted box'
-set -eo pipefail
-fg_step='CEO routing - the CEO role, one name per agent, repair of a half-converted box'
-trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-files-guard: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
-set -euo pipefail
-export HOME="$(mktemp -d)"
-python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_ceo_routing.py
-)
 ( # step: Anti-vacuity - the suite goes RED on a real defect
 echo "--- step: "'Anti-vacuity - the suite goes RED on a real defect'
 set -eo pipefail
