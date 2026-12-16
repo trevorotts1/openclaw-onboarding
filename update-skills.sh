@@ -7073,6 +7073,7 @@ _oc_catchup_before_ghl_exit() {
 # calls it. Never fatal, never blocks the verdict. OC_ZHC_WELCOME=0 turns it off.
 oc_zhc_welcome_step() {
   [ "${OC_ZHC_WELCOME:-1}" = "0" ] && return 0
+  _oc_copy_mode && return 0  # a copy run must never message the live owner or burn the once-only marker
   command -v python3 >/dev/null 2>&1 || return 0
   local _zw="" _zc
   for _zc in "${SKILLS_DIR:-}/shared-utils/zhc_welcome/zhc_welcome.py" \

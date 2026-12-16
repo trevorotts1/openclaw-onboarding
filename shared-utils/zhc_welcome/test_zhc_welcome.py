@@ -243,6 +243,22 @@ class T(unittest.TestCase):
     def agent_argv(self):
         return [c for c in self.calls("agent")]
 
+    def test_real_operator_binding_never_picks_the_operator_account(self):
+        # shape written by scripts/configure-operator-telegram.sh: a peer-less main/operator binding
+        self.tg(bindings=[{"agentId": "main", "match": {"channel": "telegram", "accountId": "operator"}}])
+        self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OWNER, ""))
+        self.run_cmd("start")
+        for argv in self.agent_argv():
+            self.assertNotIn("--reply-account", argv)
+
+    def test_account_whose_allowfrom_lacks_the_owner_is_skipped(self):
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        self.tg(bindings=[{"agentId": "main", "match": {"channel": "telegram", "accountId": "rescue"}}])
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["channels"]["telegram"]["accounts"] = {"rescue": {"allowFrom": [OPERATOR]}}
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        self.assertEqual(z.owner_route(self.root, "main")[2], "")
+
     def test_telegram_box_delivers_with_explicit_channel_and_chat(self):
         self.tg(bindings=[{"agentId": "main", "match": {"channel": "telegram", "accountId": "owner"}}])
         self.run_cmd("start")

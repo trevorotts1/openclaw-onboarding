@@ -2,7 +2,7 @@
 
 Sent once per box by its own CEO agent after the consolidation convert finishes
 (`rosterModel: core-v1`, `coreCompanyPhase: retired`, receipt `completed: true`,
-no pending or failed steps; receipt phase `convert` or `retire`). Message 1 is a short welcome with the video and
+no pending or failed steps; receipt `finished_phase` equal to `convert`; a receipt without it, or a retire-only one, never opens the gate). Message 1 is a short welcome with the video and
 document links. Then one question at a time: the CEO's name first, then each of
 the 11 department heads, each with one plain sentence about the department.
 "skip" keeps the standard name. The CEO passes only the name from the owner's reply; a reply that is a question or has no name is not saved. A name already set by the owner is never asked

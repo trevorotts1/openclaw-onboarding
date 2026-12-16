@@ -253,6 +253,14 @@ print('GATED' if '_oc_copy_mode' in src[i:i+600] else 'OPEN')
 PYEOF
 )"
 [ "$tg_gate" = "GATED" ] && ok "T9 send_telegram_progress is copy-gated at its head" || bad "T9 send_telegram_progress lacks a copy-mode gate"
+zw_gate="$(python3 - "$US" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+i = src.index('oc_zhc_welcome_step()')
+print('GATED' if '_oc_copy_mode' in src[i:i+400] else 'OPEN')
+PYEOF
+)"
+[ "$zw_gate" = "GATED" ] && ok "T9 oc_zhc_welcome_step is copy-gated at its head" || bad "T9 oc_zhc_welcome_step lacks a copy-mode gate"
 cron_gate="$(python3 - "$US" <<'PYEOF'
 import sys
 src = open(sys.argv[1]).read()

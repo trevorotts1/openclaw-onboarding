@@ -74,7 +74,7 @@ def is_skip(raw):
     if r.lower() in SKIP_WORDS:
         return True
     return bool(SKIP_FIRST.match(r)) and not NAME_INTENT.search(r)
-LOCK_STALE_SECONDS = 600
+LOCK_STALE_SECONDS = 900  # above first send + question (2 x SEND_TIMEOUT)
 SEND_TIMEOUT = 300
 MAX_WRITE_TRIES = 5
 REASK_SECONDS = 24 * 3600  # an unanswered question is sent again (with the instructions) after a day
@@ -360,6 +360,12 @@ def _chat_id(v, bot_id=""):
     return c if d.isdigit() and 6 <= len(d) <= 20 and c != bot_id and c not in OPERATOR_CHAT_IDS else ""
 
 
+def _owns_chat(entry, chat):
+    """False when the account lists an allowFrom that lacks the owner's chat (a rescue/operator bot, never the owner's)."""
+    af = entry.get("allowFrom") if isinstance(entry, dict) else None
+    return not af or chat in [_chat_id(v) for v in af]
+
+
 def owner_route(root, ceo):
     """('telegram', chat_id, account) when the box has an owner chat on Telegram, else ('app', '', '').
 
@@ -379,9 +385,11 @@ def owner_route(root, ceo):
     acct = ""
     for b in cfg.get("bindings") or ():
         m = b.get("match") if isinstance(b, dict) and isinstance(b.get("match"), dict) else {}
+        a = str(m.get("accountId") or "")
         if str(b.get("agentId") or "").lower() == ceo.lower() and str(m.get("channel") or "").lower() == "telegram" \
-                and not m.get("peer") and str(m.get("accountId") or "") not in ("", "*", "default"):
-            acct = str(m["accountId"]); break
+                and not m.get("peer") and a.lower() not in ("", "*", "default", "operator") \
+                and _owns_chat((tg.get("accounts") or {}).get(a), chat):
+            acct = a; break
     return "telegram", chat, acct
 
 
@@ -604,7 +612,13 @@ def cmd_start(a):
         return 0
     st = load_state(root)
     if st.get("status") and st["status"] != "pending-send":
-        return _after_sent(root, st)
+        lock = take_lock(root)
+        if lock is None:
+            print("zhc-welcome: another run is sending; skipping"); return 0
+        try:
+            return _after_sent(root, load_state(root))
+        finally:
+            lock.unlink(missing_ok=True)
     ok, why = gate(root)
     if not ok:
         print("zhc-welcome: not yet (%s)" % why); return 0
@@ -665,6 +679,20 @@ def cmd_next(a):
 
 def cmd_answer(a):
     root = find_root(a.root)
+    lock = None
+    for _ in range(30):  # a send holds the lock for up to SEND_TIMEOUT; wait briefly rather than lose or double an answer
+        lock = take_lock(root)
+        if lock: break
+        time.sleep(1)
+    if lock is None:
+        print("I am busy for a moment. Please run the same command again."); return 0
+    try:
+        return _answer_locked(root, a)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _answer_locked(root, a):
     st = load_state(root)
     if st.get("status") != "asking":
         print("DONE"); return 0
