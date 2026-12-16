@@ -6,6 +6,8 @@
     core-company-convert.py [--root DIR] --apply --phase convert
     core-company-convert.py [--root DIR] --apply --phase add
     core-company-convert.py [--root DIR] --apply --phase retire [--only ID]
+    core-company-convert.py [--root DIR] --apply --phase repair   # idempotent: finish a half-converted box
+    core-company-convert.py [--root DIR] --repair-due             # yes|no, read-only
     core-company-convert.py [--root DIR] --rollback [--only ID] [--remove-heads]
     core-company-convert.py [--root DIR] --status [--json]
     core-company-convert.py [--root DIR] --unarchive-retired-folders  # undo R1 folder moves
@@ -77,6 +79,7 @@ def _opt(name):
 roster = _opt("core_roster")          # CORE-04
 agent_files = _opt("core_agent_files")  # CORE-05
 layout = _opt("department_layout")
+repair = _opt("core_ceo_repair")        # CEO role, names, delegation, memory carry, CC board
 try:
     import workforce_state
 except Exception:  # noqa: BLE001
@@ -122,7 +125,7 @@ SHARED_FILES = ("AGENTS.md", "TOOLS.md", "USER.md")
 SHARED_CORE_NAMES = frozenset(SHARED_FILES + ("ROSTER.md",))
 HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
               "SOUL.md", "IDENTITY.md")
-ADD_GUARD = set(KEPT_THREE) | {CEO_ID, DESK_AGENT}  # never registered by the converter
+ADD_GUARD = set(KEPT_THREE) | {CEO_ID, DESK_AGENT}  # never registered by the converter (_bind_ceo adds the live CEO)
 FORBIDDEN = ADD_GUARD | {GENERAL_ID}                 # never retired (7D.2 allow-list)
 P = "core-convert:"
 BUILDING = ("building", "running", "in_progress")
@@ -150,6 +153,75 @@ STATUS_LINE = ("core-convert: STATUS=%s live=%d expected=%d added=%d retired=%d 
                "kept=%d reason=%s")
 EXIT = {"consolidated": 0, "not-applicable": 0, "work": 1, "refused": 2,
         "retire-pending": 3, "failed": 4, "added": 0, "retired": 0}
+
+
+def _bind_ceo(box):
+    """Bind CEO_ID to the agent the owner's channel reaches (never assume ``main``).
+
+    Boxes bound this way have no ``main`` at all: Telegram is bound to
+    dept-master-orchestrator. The planner's resolver is the one rule; every
+    function below reads the module global at call time. ponytail: one
+    process-wide id, resolved once per run before anything else reads it.
+    """
+    global CEO_ID
+    if roster is None or not hasattr(roster, "resolve_ceo_id"):
+        return CEO_ID
+    try:
+        CEO_ID = roster.resolve_ceo_id(box.maybe_cfg() or {})
+    except Exception:  # noqa: BLE001 - an unreadable config keeps the legacy id
+        pass
+    ADD_GUARD.add(CEO_ID)
+    FORBIDDEN.add(CEO_ID)
+    if repair is not None:
+        repair.HEAD_WS = lambda head_id: _head_workspace(box, head_id)
+        repair.CEO_WS = lambda: _ceo_workspace(box)
+    return CEO_ID
+
+
+# Sections the running gateway (not this converter) writes: stamps, hooks,
+# wizard markers. They never belong to the convert proof (a half-converted box: "settings
+# section changed: meta" failed a correct convert and a stale copy was written
+# back over the gateway's own write).
+GATEWAY_STAMP_SECTIONS = ("meta", "hooks", "wizard")
+OWNED_ROOT_KEYS = ("bindings", "tools")
+
+
+def _restore_owned_sections(box, before_path, keep_out=()):
+    """Put back ONLY what this converter owns (agents roster, bindings, tools).
+
+    Never writes the stale copy over the file: every other section (the
+    gateway's meta/hooks/wizard stamps included) stays as the live file has it.
+    """
+    before = load_config_strict(before_path)
+
+    def mutate(cfg):
+        b_agents = before.get("agents") if isinstance(before.get("agents"), dict) else {}
+        c_agents = cfg.get("agents")
+        if not isinstance(c_agents, dict):
+            c_agents = cfg["agents"] = {}
+        for key in ("entries", "list"):
+            if key in b_agents:
+                c_agents[key] = json.loads(json.dumps(b_agents[key]))
+            else:
+                c_agents.pop(key, None)
+        # a folded agent whose folder already sits in agents-retired is never
+        # registered again by a write-back
+        gone = set(keep_out)
+        if gone:
+            if isinstance(c_agents.get("entries"), dict):
+                for aid in gone:
+                    c_agents["entries"].pop(aid, None)
+            if isinstance(c_agents.get("list"), list):
+                c_agents["list"] = [r for r in c_agents["list"]
+                                    if not (isinstance(r, dict) and r.get("id") in gone)]
+        for key in OWNED_ROOT_KEYS:
+            if key in before:
+                cfg[key] = json.loads(json.dumps(before[key]))
+            else:
+                cfg.pop(key, None)
+        return True
+
+    _config_write(box, mutate)
 
 
 def _env_seconds(name, default, floor):
@@ -636,10 +708,10 @@ def _prove_settings(before, after, allowed_ids, successors=None):
     as its approved successor and nothing else.
     """
     for key in before:
-        if key not in after:
+        if key not in after and key not in GATEWAY_STAMP_SECTIONS:
             return False, "settings lost top-level key %s" % key
     for key in set(before) | set(after):
-        if key in ("agents", "bindings"):
+        if key in ("agents", "bindings") or key in GATEWAY_STAMP_SECTIONS:
             continue
         if key == "tools":
             if not _ceo_tools_only(before, after, successors):
@@ -3711,6 +3783,46 @@ def _classify_obligation(box, folder, name, row, now):
     return row
 
 
+def _memory_uncarried(box):
+    """Ids of retired folders whose memory is not yet in their head's MEMORY.md."""
+    if repair is None:
+        return []
+    cfg = box.maybe_cfg() or {}
+    try:
+        # Only folders that CAN be carried count: a non-shipped id has no head and
+        # an operator retirement (retire-receipt.json) is never folded, so counting
+        # them kept repair-due at "yes" forever. The sweep gate stays strict.
+        tbl = repair.table()
+        return [aid for aid, folder in repair.retired_sources(box.root, cfg, None).items()
+                if repair._head_for(aid, tbl) and not (Path(folder) / "retire-receipt.json").is_file()
+                and not repair.memory_carried(box.root, cfg, aid, folder, tbl)]
+    except Exception:  # noqa: BLE001 - unreadable: say nothing is proven carried
+        return ["unreadable"]
+
+
+_SWEEP_OK = False  # set only by do_convert once every proof passed in this run
+
+
+def _receipt_allows_sweep(box, receipt):
+    """The 48-hour sweep never runs on a failed or partial conversion.
+
+    It needs the marker (phase added or retired) and a receipt that is not
+    refused or marked incomplete. Anything else keeps every archived folder.
+    """
+    try:
+        state = box.st()
+        rc = receipt if isinstance(receipt, dict) else box.rc()
+    except Exception:  # noqa: BLE001
+        return False
+    if "refused" in rc:
+        return False
+    if _SWEEP_OK:
+        return True
+    if state.get(MARKER_KEY) != MARKER or str(state.get(PHASE_KEY) or "") not in ("added", "retired"):
+        return False
+    return rc.get("completed") is not False
+
+
 def _pending_retention_sweep(box):
     """Read-only: [(id, epoch, age_seconds)] for agents-retired/ folders
     whose valid .moved-at stamp is >48h old AND whose frozen obligation is
@@ -3805,6 +3917,8 @@ def _obligation_ready_to_sweep(box, folder, aid, now, prev_row=None):
             return False, "retention not elapsed", row
         if not Path(folder).is_dir() or Path(folder).is_symlink():
             return False, "destination unreadable at delete boundary", row
+        if repair is not None and not repair.memory_carried(box.root, box.maybe_cfg() or {}, aid, folder):
+            return False, "memory not carried into the head's MEMORY.md", row
         row = _classify_obligation(box, folder, aid, row, now)
         rows = _json(Path(box.retired_receipt)).get(RETIRED_OBLIGATIONS_KEY) or {}
         if isinstance(rows, dict):
@@ -3840,6 +3954,16 @@ def _sweep_retired_folders(box, receipt=None, now=None):
     base = Path(box.agents_retired)
     now = float(time.time()) if now is None else float(now)
     deleted, kept, warnings = [], [], []
+    if not _receipt_allows_sweep(box, receipt):
+        print("%s retention sweep skipped: the conversion is not complete" % P)
+        return deleted
+    if repair is not None:
+        # Carry first: a folder whose memory is not in its head's MEMORY.md is
+        # never deleted (the gate below re-checks it per folder).
+        try:
+            repair.carry_memories(box.root, box.maybe_cfg() or {}, box.st(), receipt)
+        except Exception as exc:  # noqa: BLE001
+            print("%s retention sweep carry failed: %s" % (P, exc))
     try:
         entries = sorted(base.iterdir(), key=lambda q: q.name)
     except OSError:
@@ -4599,7 +4723,13 @@ def client_note(box, receipt):
     return CLIENT_REORG_SENTENCE
 
 
+_RUN_FAILED = {}  # in-run failed steps; read by do_convert's handler (rule 9)
+_OPERATOR_NOTES = []  # rule 9: loud lines that must reach the one operator status line
+
+
 def _emit(box, status, reason="-", plan=None):
+    if _OPERATOR_NOTES:
+        reason = "; ".join(([reason] if reason and reason != "-" else []) + _OPERATOR_NOTES)
     try:
         live, expected, added, retired, kept = _counts(box, plan)
     except Exception:  # noqa: BLE001 - the last line must always print
@@ -4708,6 +4838,8 @@ def consolidated_now(box, plan=None):
         return False
     if _carry_migration_pending(box):
         return False
+    if _repair_blockers(box) or _memory_uncarried(box):
+        return False  # a converted box with defects is repaired by the next apply
     # R1 retention: a due sweep (>48h stamps) is pending work for the same
     # reason -- the updater only applies when the check says work, and the
     # sweep runs inside --apply catch-up. Read-only; deletes nothing.
@@ -5210,6 +5342,37 @@ def _head_own_files(box, row):
     return paths
 
 
+def _rebase_unowned(box, before_copy, receipt):
+    """Keep the frozen copy's owned sections (roster, bindings, tools: what a
+    rollback restores) but take every other section from the live file, so
+    drift since the first run (agents.defaults, models, plugins) is not
+    judged by the settings proof as if this converter had caused it."""
+    try:
+        frozen = load_config_strict(before_copy)
+        live = load_config_strict(box.config)
+    except Exception:
+        return
+    merged = json.loads(json.dumps(live))
+    f_agents = frozen.get("agents") if isinstance(frozen.get("agents"), dict) else {}
+    m_agents = merged.get("agents")
+    if not isinstance(m_agents, dict):
+        m_agents = merged["agents"] = {}
+    for key in ("entries", "list"):
+        if key in f_agents:
+            m_agents[key] = f_agents[key]
+        else:
+            m_agents.pop(key, None)
+    for key in OWNED_ROOT_KEYS:
+        if key in frozen:
+            merged[key] = frozen[key]
+        else:
+            merged.pop(key, None)
+    if merged == frozen:
+        return
+    _write_bytes_if_changed(before_copy, (json.dumps(merged, indent=2) + "\n").encode("utf-8"))
+    receipt["config_sha256_before"] = _sha(before_copy)
+
+
 def _before_copy(box, receipt):
     """Item 9: the byte copy is written ONCE per conversion, never overwritten.
 
@@ -5224,6 +5387,7 @@ def _before_copy(box, receipt):
             raise Failed("before copy does not match the receipt; refusing to overwrite")
         if not sha:
             receipt["config_sha256_before"] = _sha(before_copy)
+        _rebase_unowned(box, before_copy, receipt)
         return before_copy
     if box.config.is_file():
         _write_bytes_if_changed(before_copy, box.config.read_bytes())
@@ -5383,11 +5547,12 @@ def do_add(box):
     flush_receipt(box, receipt)
     before_copy = box.receipt.with_suffix(".config.before.json")
     if before_copy.is_file():
-        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
+        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(receipt.get("repair_changed") or ()) | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
                                            load_config_strict(box.config), allowed, s11)
         if not ok_settings:
-            _write_bytes_if_changed(box.config, before_copy.read_bytes())
+            # Never an automatic rollback: the heads that went in stay, the
+            # marker stays off, the next run finishes (Trevor, Dec 15 2026).
             _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
             receipt["completed"] = False
             receipt["refused"] = why
@@ -5401,7 +5566,6 @@ def do_add(box):
     ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents, box=box)
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
-        _restore_config(box, receipt)
         _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
         receipt["completed"] = False
         receipt["refused"] = detail if not ok_validate else (
@@ -5422,22 +5586,6 @@ def do_add(box):
     flush_receipt(box, receipt)
     print("%s added %d head(s)" % (P, len(receipt["added"])))
     return _emit(box, "added", plan=plan)
-
-
-def _restore_config(box, receipt):
-    """Put the exact pre-add config bytes back; never delete a file."""
-    sha = receipt.get("config_sha256_before") or ""
-    backup = box.receipt.with_suffix(".config.before.json")
-    if backup.is_file() and (not sha or _sha(backup) == sha):
-        _write_bytes_if_changed(box.config, backup.read_bytes())
-        return
-
-    def strip(cfg):
-        for row in receipt.get("added") or []:
-            _del_entry(cfg, str(row.get("id") or ""))
-        return True
-
-    _config_write(box, strip)
 
 
 # ─── the planner: CORE-04 and only CORE-04 (WS1 item 2) ────────────────────
@@ -5860,6 +6008,9 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         _restore_delegation_refs(cfg, row)
         return True
 
+    # Folder first (same order as do_rollback): once the entry is live the
+    # protected-id guard refuses to move the folder back out of agents-retired.
+    _restore_archived_folder(box, agent_id, row.get("archived_to"))
     try:
         _config_write(box, back)
     except (Failed, ValueError):
@@ -5868,7 +6019,6 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         _bindings_undo(box, agent_id, moved_b)
     except (Failed, ValueError):
         pass
-    _restore_archived_folder(box, agent_id, row.get("archived_to"))
     # F1: entry is live again; a leftover retiring row would crash-loop the
     # gateway on next start. Clear it (row-only) before jobs move back.
     try:
@@ -5881,6 +6031,195 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
             _cron_repoint(key, agent_id, box)
     row["done"] = False
     row["restored"] = True
+
+
+def _failure_kind(why, agent_id):
+    """The reason with this agent's id and any numbers (request ids, ports) dropped, so
+    the same refusal for two agents compares equal."""
+    text = str(why).split(": ", 1)[-1].replace(str(agent_id), "")
+    return _re.sub(r"[0-9a-f]{8,}|\d+", "#", text).strip().lower()
+
+
+FOLD_TRIES = 3  # Trevor's decision (Dec 15 2026): a failed step retries up to 3 times in one run
+
+
+def _fold_step(box, receipt, agent_id, head_id):
+    """_fold_one, with a raised Failed/ValueError/OSError read as a returned 'failed'."""
+    try:
+        return _fold_one(box, receipt, agent_id, head_id)
+    except (Failed, ValueError, OSError) as exc:
+        return "failed", "%s: %s" % (agent_id, exc)
+
+
+def _undo_failed_fold(box, receipt, agent_id):
+    """Undo ONLY this one step: a still-live agent gets its bindings, jobs and
+    folder back. A fold that already deleted the agent (done) is never undone."""
+    row = next((r for r in receipt.get("retired") or [] if r.get("id") == agent_id), None)
+    if not row or row.get("done") or not isinstance(_entry(box.cfg(), agent_id), dict):
+        return
+    _restore_fold(box, row, agent_id, row.get("bindings_moved") or [], row.get("jobs_moved") or [])
+    flush_receipt(box, receipt)
+
+
+def _note_step_failures(receipt, failed):
+    """Count runs in a row each step failed; the third raises a loud flag."""
+    prev = receipt.get("step_failures") if isinstance(receipt.get("step_failures"), dict) else {}
+    now = {}
+    for aid, why in sorted(failed.items()):
+        n = int((prev.get(aid) or {}).get("runs") or 0) + 1
+        now[aid] = {"runs": n, "why": str(why)}
+        if n >= 3:
+            print("%s FLAG FOR TREVOR: %s failed %d runs in a row: %s" % (P, aid, n, why))
+            _OPERATOR_NOTES.append("FLAG FOR TREVOR: %s failed %d runs in a row" % (aid, n))
+    receipt["step_failures"] = now
+
+
+_ROUTING_WHY = ""  # why the last routing walk failed (gaps and the board read error), for rule 9 and the STATUS line
+
+
+def _routing_unresolved(box):
+    """Walk every department: [slug] that no live agent answers (its new head
+    or its still-live old agent). Empty means routing is whole."""
+    global _ROUTING_WHY
+    _ROUTING_WHY = ""
+    cfg = box.maybe_cfg() or {}
+    out = []
+    live = set(_live_ids(cfg))
+    tbl = _table()
+    # Only departments this box had (a receipted old agent or its head): shipped ids it
+    # never had must not hold the switch off. A department is whole when its head or
+    # any of its agents is live; the board walk below adds the Command Center's groups.
+    rows = [r for r in (box.rc().get("retired") or []) if isinstance(r, dict)]
+    had = {str(r.get("id") or "") for r in rows} | {str(r.get("head") or "") for r in rows if r.get("head")}
+    by_head = {}
+    for spec in sorted(roster.shipped_agent_ids(tbl)):
+        if spec in FORBIDDEN:
+            continue
+        by_head.setdefault(_head_for(spec[5:] if spec.startswith("dept-") else spec, tbl), []).append(spec)
+    for head, specs in sorted(by_head.items()):
+        if not (had & set(specs + [head])) or head in live or live & set(specs):
+            continue
+        mine = [x for x in specs if x in had and x != head]
+        out += mine[:1] or [head]  # one live agent makes the department whole
+    if repair is not None:
+        try:
+            db = repair.find_cc_db(box.root, box.st())
+            if db:
+                out += ["board:%s" % s for s in repair.board_unresolved(db, cfg)]
+        except Exception as exc:  # noqa: BLE001 - a board that cannot be read cannot be proven
+            print("%s routing walk: Command Center board unreadable: %s" % (P, exc))
+            out.append("board:unreadable")
+            _ROUTING_WHY = "board unreadable: %s" % exc
+    return out
+
+
+def _fix_routing_link(box, receipt, spec):
+    """Rule 6: bring ONE department back to a live agent. Restore its still-
+    receipted old agent (done fold, entry kept); the head add is the caller's."""
+    tbl = _table()
+    head = _head_for(spec[5:] if spec.startswith("dept-") else spec, tbl)
+    rows = [r for r in receipt.get("retired") or [] if isinstance(r, dict)
+            and isinstance(r.get("entry"), dict) and r.get("done")
+            and not isinstance(_entry(box.cfg(), r.get("id")), dict)]
+    row = next((r for r in rows if r.get("id") == spec), None) \
+        or next((r for r in rows if r.get("head") == head), None)
+    if row is None:
+        return False
+    _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
+    flush_receipt(box, receipt)
+    return True
+
+
+def _fix_board_link(box, receipt, slug):
+    """Rule 6 for a Command Center row: put its group's head back from the receipt
+    (folder and own files must be there), else every folded old agent of the group.
+    The group's own row is answered only by the head."""
+    import sqlite3
+    db = repair.find_cc_db(box.root, box.st()) if repair is not None else None
+    if not db:
+        return False
+    con = sqlite3.connect(str(db))
+    try:
+        found = con.execute("SELECT department_group FROM workspaces WHERE slug = ?", (slug,)).fetchone()
+    finally:
+        con.close()
+    group = str((found or [None])[0] or slug)
+    head = "dept-general-task" if group == "general" else "dept-%s" % group
+    changed = False
+    added = next((r for r in receipt.get("added") or [] if isinstance(r, dict) and r.get("id") == head
+                  and isinstance(r.get("entry"), dict)), None)
+    if added and not isinstance(_entry(box.cfg(), head), dict) and Path(str(added["entry"].get("workspace") or "")).is_dir():
+        ent = added["entry"]
+        try:
+            _add_head(box, receipt, {"id": head, "name": ent.get("name") or head,
+                                     "workspace": ent["workspace"], "agentDir": ent.get("agentDir") or str(box.agents / head)})
+            changed = True
+        except HeadFilesFailed as exc:
+            print("%s routing walk: head %s files missing, restoring its old agents: %s" % (P, head, exc))
+    if isinstance(_entry(box.cfg(), head), dict):
+        if not repair.group_row_archived(db, group):
+            # Rule 6: the head is live, so bind the board's rows to it (the repair step that
+            # normally does this may not have been reached).
+            res = repair.reconcile_cc(db, box.cfg(), box.st())
+            for k, v in (res.pop("was", None) or {}).items():
+                receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+            flush_receipt(box, receipt)
+            return changed or bool(res.get("rebound") or res.get("grouped") or res.get("head_rows"))
+        # Rule 9: the group row was archived by someone else, so the head has no workspace to answer
+        # from and nothing may be bound into an archived workspace. The old agents answer instead.
+        msg = "board row %s: its group row is archived (not by the converter); old agents of %s kept live" % (slug, group)
+        print("%s routing walk: %s" % (P, msg))
+        if msg not in _OPERATOR_NOTES:
+            _OPERATOR_NOTES.append(msg)
+    for row in [r for r in receipt.get("retired") or [] if isinstance(r, dict) and r.get("head") == head
+                and isinstance(r.get("entry"), dict) and r.get("done")
+                and not isinstance(_entry(box.cfg(), r.get("id")), dict)]:
+        _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
+        flush_receipt(box, receipt)
+        changed = True
+    # The head stays gone: undo this group's board step too, so every row answers from its old agent.
+    if repair.release_group(db, box.cfg(), group, head, receipt.get("cc_rebound") or {}):
+        changed = True
+    return changed
+
+
+def _group_held(box, head_id):
+    """True when the Command Center group row of this head's department is archived (an
+    operator's call or a dedupe): its old agents are left alone, never folded."""
+    db = repair.find_cc_db(box.root, box.st()) if repair is not None else None
+    if not db:
+        return False
+    try:
+        return bool(repair.group_row_archived(db, "general" if head_id == "dept-general-task" else head_id[5:]))
+    except Exception:  # noqa: BLE001 - an unreadable board holds nothing
+        return False
+
+
+def _routing_walk_and_switch(box, receipt, phase="added"):
+    """Rule 6, run at every exit after the folds: walk every department; fix a
+    failing department's link; switch routing on when the walk is empty."""
+    global _ROUTING_WHY
+    gap = _routing_unresolved(box)
+    for spec in [g for g in gap if not g.startswith("board:")]:
+        try:
+            if _fix_routing_link(box, receipt, spec):
+                print("%s routing walk: restored the old agent for %s" % (P, spec))
+        except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
+            print("%s routing walk: could not restore %s: %s" % (P, spec, exc))
+    gap = _routing_unresolved(box) if gap else gap
+    for slug in [g[6:] for g in gap if g.startswith("board:")]:
+        try:
+            if _fix_board_link(box, receipt, slug):
+                print("%s routing walk: restored a live agent for board row %s" % (P, slug))
+        except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
+            print("%s routing walk: could not fix board row %s: %s" % (P, slug, exc))
+    gap = _routing_unresolved(box) if gap else gap
+    if gap:
+        print("%s routing walk: no live agent for %s" % (P, ", ".join(gap)))
+        _ROUTING_WHY = "; ".join(gap) + ("; " + _ROUTING_WHY if _ROUTING_WHY else "")
+        return False
+    _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: st.get(PHASE_KEY) or phase}))
+    return True
 
 
 def _add_head(box, receipt, row, depts_root=None):
@@ -5929,7 +6268,71 @@ def _canary_gate(box):
     return "canary not proven: %s" % why
 
 
-def do_convert(box):
+def _repair_step(box, state, receipt):
+    """The idempotent repair of a converted or half-converted box.
+
+    CEO named, one display name per agent, allowAgents for every head (one
+    locked settings write), then folded memories carried into the right head's
+    MEMORY.md, per-head and CEO files regenerated, the Command Center board
+    reconciled. Never registers a retired agent, never deletes a folder.
+    Returns the ids the settings write changed (the settings proof allows them).
+    """
+    if repair is None:
+        return []
+    changed = []
+    _config_write(box, lambda cfg: bool(changed.extend(repair.repair_cfg(cfg, state))) or True)
+    # Files an earlier run recorded and nobody has touched since: our own
+    # rewrite below may change them, and only those get a fresh digest. A file
+    # already altered by someone else keeps its old digest and still fails.
+    clean = []
+    try:
+        dr, ad = Path(departments_root(box, box.st())), box.agents
+        recorded = receipt.get("moved_hashes") if isinstance(receipt.get("moved_hashes"), dict) else {}
+        for raw in receipt.get("files_moved") or ():
+            text = str(raw)
+            wanted = {recorded[k] for k in _rel_keys(text, dr, ad) if k in recorded}
+            if Path(text).is_file() and _sha(text) in wanted:
+                clean.append(text)
+    except Exception:  # noqa: BLE001 - nothing provable: re-baseline nothing
+        clean = []
+    try:
+        report = repair.finish(box.root, box.cfg(), state, receipt,
+                               depts_root=departments_root(box, box.st()))
+    except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
+        report = {"error": str(exc)}
+        print("%s warn: repair step failed: %s" % (P, exc))
+    for k, v in ((report.get("cc") or {}).pop("was", None) or {}).items():
+        receipt.setdefault("cc_rebound", {}).setdefault(k, v)  # what the board step moved, for rule 6
+    receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
+    receipt["repair"] = {"changed": sorted(set(changed)),
+                         "carried": [c.get("id") for c in report.get("carried") or ()],
+                         "shared_unified": report.get("shared"), "shared_mode": report.get("shared_mode"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
+                         "cc": report.get("cc"), "error": report.get("error"),
+                         "reindex": report.get("reindex"), "sop_gap": report.get("sop_gap"),
+                         "persona_context": report.get("persona_context")}
+    if clean:
+        _record_moved(receipt, clean, dr, ad)
+    return list(receipt["repair_changed"])
+
+
+def _repair_blockers(box):
+    """What keeps the marker off: unnamed CEO, shipped-name duplicates, missing delegation."""
+    if repair is None:
+        return []
+    cfg = box.maybe_cfg() or {}
+    out = []
+    for item in repair.problems(cfg, box.st()):
+        if item.startswith("completion-path") and "owner-channel binding" not in item:
+            continue  # a client's own restriction; recorded, never blocks
+        out.append(item)
+    try:
+        out += ["shared-drift:%s" % d for d in repair.shared_drift(box.root, cfg, box.st())]
+    except Exception:  # noqa: BLE001 - a read error never blocks; the repair run reports it
+        pass
+    return out
+
+
+def _do_convert(box):
     canary_refusal = _canary_gate(box)
     if canary_refusal:
         return _emit(box, "refused", reason=canary_refusal)
@@ -6109,6 +6512,7 @@ def do_convert(box):
             continue
         heads_by_dept[str(head.get("department") or "")] = head
     folds_by_dept = {}
+    held_detail = []
     for agent_id in (plan.get("retire_allow_list") or []) if fold_supported else []:
         name = agent_id[5:] if agent_id.lower().startswith("dept-") else agent_id
         # G8: live placeholder phantom (workspace "None") folds into nothing;
@@ -6121,6 +6525,11 @@ def do_convert(box):
         head_id = _head_for(name, table)
         if not head_id or head_id in FORBIDDEN:
             continue  # no head to fold into: the agent stays, never folded blind
+        if _group_held(box, head_id):
+            # Rule 8: an operator-archived group row holds its old agents live; folding them
+            # each run only for the walk to bring them back is churn that never converges.
+            held_detail.append((agent_id, "group row archived by someone else: held, old agent stays live"))
+            continue
         for dept_id, head in heads_by_dept.items():
             if str(head.get("id")) == head_id:
                 folds_by_dept.setdefault(dept_id, []).append(agent_id)
@@ -6133,6 +6542,11 @@ def do_convert(box):
     failure = None
     deferred_heads = []
     pending_detail = []
+    step_failed = _RUN_FAILED  # shared with do_convert so a raise after the folds still counts them
+    pending_detail.extend(held_detail)
+    if held_detail and not pending:
+        pending = held_detail[0][1]
+    fold_stop = []  # set once the failure is the same for every fold: next run finishes
 
     def add_head_now(dept_id, head):
         """Register one head when the budget allows; defer it otherwise (item 10)."""
@@ -6192,10 +6606,15 @@ def do_convert(box):
             # the entry erased whatever had been set on the head since the first
             # conversion (heartbeat, description) and doubled `added`.
             return "ok"
-        try:
-            _add_head(box, receipt, row, depts_root)
-        except HeadFilesFailed as exc:
-            return str(exc)
+        for _try in range(FOLD_TRIES):  # rule 5: a failed step retries up to 3 times in one run
+            try:
+                _add_head(box, receipt, row, depts_root)
+                break
+            except HeadFilesFailed as exc:
+                return str(exc)
+            except (Failed, ValueError, OSError) as exc:  # a raised step is a failed step, not an end of run
+                if _try == FOLD_TRIES - 1:
+                    return "head add failed: %s" % exc
         added += 1
         peak = max(peak, _depth(box.cfg()))
         return "ok"
@@ -6224,16 +6643,34 @@ def do_convert(box):
                 continue
             if not isinstance(_entry(box.cfg(), head_id), dict):
                 break
-            word, why = _fold_one(box, receipt, agent_id, head_id)
+            if fold_stop:
+                pending = pending or fold_stop[0]
+                pending_detail.append((agent_id, "not tried: " + fold_stop[0]))
+                continue
+            word, why = _fold_step(box, receipt, agent_id, head_id)
+            tries = 1
+            while word == "failed" and tries < FOLD_TRIES:
+                _undo_failed_fold(box, receipt, agent_id)
+                tries += 1
+                word, why = _fold_step(box, receipt, agent_id, head_id)
             if word == "ok":
                 folded += 1
             elif word == "retire-pending":
                 pending = pending or why
                 pending_detail.append((agent_id, why))
             else:
-                failure = failure or why
+                # Decision 5: after the retries, undo only THIS step; every
+                # other department stays converted and the run goes on.
+                _undo_failed_fold(box, receipt, agent_id)
+                pending = pending or why
                 pending_detail.append((agent_id, why))
-                break
+                step_failed[agent_id] = why
+                # Same refusal for a second agent, or an unreadable gateway:
+                # more tries cost hours; stop and let the next run finish (rule 8).
+                _same = [w for a, w in step_failed.items() if a != agent_id
+                         and _failure_kind(w, a) == _failure_kind(why, agent_id)]
+                if _same or "unreadable" in str(why):
+                    fold_stop.append(str(why))
 
     # Pass 1, id order: departments that fold agents, each head registered then
     # its specialties folded one at a time, so the count never rises past
@@ -6246,7 +6683,10 @@ def do_convert(box):
         if head and head_id not in ADD_GUARD and not isinstance(_entry(box.cfg(), head_id), dict):
             word = add_head_now(dept_id, head)
             if word not in ("ok", "exists", "no budget", "folder missing"):
-                failure = failure or word
+                pending = pending or word
+                pending_detail.append((head_id, word))
+                step_failed[head_id] = word
+                continue
             if word == "folder missing":
                 pending = pending or "department folder missing: %s" % dept_id
                 continue
@@ -6254,21 +6694,18 @@ def do_convert(box):
                 deferred_heads.append(dept_id)
                 continue
         fold_dept(dept_id)
-        if failure:
-            break
     # Pass 2: the head-only departments, in id order, after the folds freed room.
-    if not failure:
-        for dept_id in sorted(deferred_heads):
-            word = add_head_now(dept_id, heads_by_dept[dept_id])
-            if word not in ("ok", "exists"):
-                if word != "no budget":
-                    failure = failure or word
-                else:
-                    pending = pending or "count would rise past %d: %s" % (limit, dept_id)
-                continue
-            fold_dept(dept_id)
-            if failure:
-                break
+    for dept_id in sorted(deferred_heads):
+        word = add_head_now(dept_id, heads_by_dept[dept_id])
+        if word not in ("ok", "exists"):
+            if word != "no budget":
+                pending = pending or word
+                pending_detail.append((str(heads_by_dept[dept_id].get("id")), word))
+                step_failed[str(heads_by_dept[dept_id].get("id"))] = word
+            else:
+                pending = pending or "count would rise past %d: %s" % (limit, dept_id)
+            continue
+        fold_dept(dept_id)
 
     # Canary problem 4: a head registered by an earlier killed run may hold no
     # shared copies; pass 1 never calls add_head_now for it, so the heads
@@ -6332,6 +6769,7 @@ def do_convert(box):
     _config_write(box, lambda cfg: _ceo_write(cfg, state, ceo_seen))
     if ceo_seen and ceo_seen[0]:
         receipt["ceo_name_before"] = receipt.get("ceo_name_before") or ceo_seen[0]
+    _repair_changed = _repair_step(box, state, receipt)
     s11 = _retarget_successors(receipt)
     receipt["delegation_reachability"] = _reachability_report(load_config_strict(box.config), s11)
     flush_receipt(box, receipt)
@@ -6339,17 +6777,17 @@ def do_convert(box):
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
         touched = {r.get("id") for r in receipt.get("added") or []} | \
-            {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
+            {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | set(_repair_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11)
         if not ok_settings:
-            _write_bytes_if_changed(
-                box.config,
-                box.receipt.with_suffix(".config.before.json").read_bytes())
-            receipt["completed"] = False
-            receipt["refused"] = why
-            flush_receipt(box, receipt)
-            print("%s failed: %s" % (P, why))
-            return _emit(box, "failed", reason=why, plan=plan)
+            # Decision: never write a saved copy back and never roll back. A
+            # section the converter does not own changed; record it, finish,
+            # tell the operator (the receipt carries it).
+            receipt["settings_proof_failure"] = why
+            print("%s settings proof failure recorded, nothing written back: %s" % (P, why))
+            _OPERATOR_NOTES.append("settings proof failure recorded: %s" % why)
+        else:
+            receipt.pop("settings_proof_failure", None)
         # F2 (rerun2 item 3b): a refusal from an earlier run must not survive
         # a run whose fresh settings proof passes against the live config.
         # The stale "settings agents.defaults changed" value kept printing
@@ -6389,13 +6827,21 @@ def do_convert(box):
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
+    _routing_ok = _routing_walk_and_switch(box, receipt)
+    if not _routing_ok:
+        step_failed["routing-walk"] = _ROUTING_WHY  # rule 9: a walk that fails every run raises the flag
     plan2 = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
     live_now = _live_ids(box.cfg())
     expected_now = set((plan2 or {}).get("expected_agents") or [])
+    _blockers = _repair_blockers(box)
+    if _blockers:
+        print("%s consistency: %s" % (P, "; ".join(_blockers)))
     done = (not failure and not pending and ok_memory and ok_verdict and jobs_ok
             and fold_supported and ok_heads and bool(expected_now)
-            and set(live_now) == expected_now)
+            and set(live_now) == expected_now and not _blockers and _routing_ok)
     if done:
+        global _SWEEP_OK
+        _SWEEP_OK = True
         try:
             _catchup_retired_folders(box, receipt)
         except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
@@ -6407,6 +6853,7 @@ def do_convert(box):
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
         receipt["completed"] = True
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
+        receipt["step_failures"] = {}
         receipt["finished_phase"] = "convert"
         client_note(box, receipt)
         flush_receipt(box, receipt)
@@ -6415,6 +6862,10 @@ def do_convert(box):
         _archive_stale_parity_marker(box, consolidated=True)  # N5
         return _emit(box, "consolidated", plan=plan2)
     receipt["completed"] = False
+    _note_step_failures(receipt, step_failed)
+    if _routing_ok and pending:
+        print("%s routing switch on with work left: %s" % (P, "; ".join(
+            "%s (%s)" % (a, w) for a, w in pending_detail) or pending))
     if failure or not ok_memory or not ok_verdict:
         if not ok_memory:
             receipt["refused"] = why_memory or "memory hash changed during convert"
@@ -6442,6 +6893,10 @@ def do_convert(box):
         reason = "heads proof: %s" % (why_heads or "failed")
     elif not expected_now:
         reason = "planner has no expected_agents"
+    elif _blockers:
+        reason = "consistency: %s" % _blockers[0]
+    elif not _routing_ok:
+        reason = "routing walk: a department or board row is not proven to reach a live agent (%s)" % _ROUTING_WHY
     else:
         reason = "%d live, %d expected" % (len(live_now), len(expected_now))
     pending_rows = {}
@@ -6452,6 +6907,41 @@ def do_convert(box):
     flush_receipt(box, receipt)
     print("%s retire-pending: %s" % (P, reason))
     return _emit(box, "retire-pending", reason=reason, plan=plan2)
+
+
+def do_convert(box):
+    """Rule 6, however it ends: an exception after the first fold or head add still gets the
+    routing walk and switch, so no department is left pointing at a deleted agent.
+    Accepted exception to rule 1 (older than this PR): the journal and phantom-head repairs at
+    the top of _do_convert write before the gateway, openclaw and cap checks; they only touch
+    workspace-'None' phantom entries and retiring rows for agents already configured."""
+    _RUN_FAILED.clear()
+    try:
+        prev_sf = (box.rc().get("step_failures") or {}) if isinstance(box.rc().get("step_failures"), dict) else {}
+    except Exception:  # noqa: BLE001 - an unreadable receipt counts nothing
+        prev_sf = {}
+    try:
+        return _do_convert(box)
+    except Exception as exc:  # noqa: BLE001 - rule 6 and 9: any error type takes the walk, count and STATUS path
+        failed = dict(_RUN_FAILED)
+        failed["convert:%s" % type(exc).__name__] = str(exc)
+        try:
+            receipt = box.rc()
+            # Rule 9: a step that raises every run still counts; restore the count first so a
+            # note already made this run is not added twice.
+            receipt["step_failures"] = dict(prev_sf)
+            try:
+                if (receipt.get("added") or receipt.get("retired")) and not _routing_walk_and_switch(box, receipt):
+                    failed["routing-walk"] = _ROUTING_WHY
+            except Exception as walk_exc:  # noqa: BLE001 - a walk that raises still counts as a failed step
+                failed["routing-walk"] = "routing walk raised: %s" % walk_exc
+            _note_step_failures(receipt, failed)
+            flush_receipt(box, receipt)
+        except Exception as walk_exc:  # noqa: BLE001 - named, the failure below still reports
+            print("%s routing walk after failure: %s" % (P, walk_exc))
+        print("%s failed: %s" % (P, exc))
+        extra = [k for k in failed if not k.startswith("convert:")]
+        return _emit(box, "failed", reason=str(exc) + ("; steps failed: %s" % ", ".join(sorted(extra)) if extra else ""))
 
 
 def do_retire(box, only=None):
@@ -6623,6 +7113,8 @@ def do_rollback(box, remove_heads=False, only=None):
                     cfg.setdefault("cron", {}).setdefault("jobs", []).append(job)
             return True
 
+        # Folder first: once the entry is live again the protected-id guard would refuse it.
+        _restore_archived_folder(box, agent_id, row.get("archived_to"))
         _config_write(box, put)
         # Z06 B4: every original id comes back at most once, by key, skipping
         # exact successes and holding a row a later edit owns.
@@ -6630,7 +7122,6 @@ def do_rollback(box, remove_heads=False, only=None):
             _bindings_undo(box, agent_id, moved)
         except (Failed, ValueError):
             pass
-        _restore_archived_folder(box, agent_id, row.get("archived_to"))
         for moved in row.get("jobs_moved") or []:
             key = moved.get("id") if isinstance(moved, dict) else None
             if key and _openclaw() is not None:
@@ -6814,12 +7305,14 @@ def main(argv=None):
     parser.add_argument("--root", help="OpenClaw root (default: /data/.openclaw or ~/.openclaw)")
     parser.add_argument("--apply", action="store_true", help="write; without it, plan only")
     parser.add_argument("--check", action="store_true", help="alias of the read-only plan")
-    parser.add_argument("--phase", choices=("convert", "add", "retire", "catchup-retired"), default="convert")
+    parser.add_argument("--phase", choices=("convert", "add", "retire", "catchup-retired", "repair"), default="convert")
     parser.add_argument("--only", help="with --phase retire or --rollback: one agent id")
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--remove-heads", action="store_true",
                         help="with --rollback: also take the added heads off (their files stay)")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--repair-due", action="store_true",
+                        help="print yes/no: a converted box still has CEO, label, delegation or carry defects")
     parser.add_argument("--archive-stale-parity-marker", action="store_true", help="archive a stale registry-parity refusal marker (N5); rc0 when clear, rc3 when stands")
     parser.add_argument("--unarchive-retired-folders", action="store_true",
                         help="undo R1 folder moves (folders back; config untouched)")
@@ -6837,6 +7330,7 @@ def main(argv=None):
     except ValueError as exc:
         print("%s refused: %s" % (P, exc))
         return _emit(box, "refused", reason="openclaw.json is not strict JSON")
+    _bind_ceo(box)
     try:
         if args.rollback:
             return do_rollback(box, args.remove_heads, args.only)
@@ -6844,6 +7338,11 @@ def main(argv=None):
             return do_archive_stale_parity_marker(box)
         if args.unarchive_retired_folders:
             return do_unarchive_retired(box)
+        if args.repair_due:
+            due = bool(_repair_blockers(box) or _memory_uncarried(box)) and \
+                box.st().get(MARKER_KEY) == MARKER
+            print("yes" if due else "no")
+            return 0
         if args.status:
             return do_status(box, args.json)
         if not args.apply:

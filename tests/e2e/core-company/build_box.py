@@ -346,7 +346,7 @@ def build_box(dest):
             "insert into workspaces (id, name, slug, department_group, archived_at) "
             "values (?, ?, ?, ?, null)",
             [("ws-%02d" % index, "Department %02d" % index, "dept-%02d" % index,
-              HEAD_IDS[index % len(HEAD_IDS)]) for index in range(48)])
+              HEAD_IDS[index % len(HEAD_IDS)][len("dept-"):]) for index in range(48)])
         connection.commit()
     finally:
         connection.close()
