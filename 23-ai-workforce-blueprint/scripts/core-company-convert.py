@@ -6145,6 +6145,9 @@ def _fix_board_link(box, receipt, slug):
         _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
         flush_receipt(box, receipt)
         changed = True
+    # The head stays gone: undo this group's board step too, so every row answers from its old agent.
+    if repair.release_group(db, box.cfg(), group, head, receipt.get("cc_rebound") or {}):
+        changed = True
     return changed
 
 
@@ -6252,6 +6255,8 @@ def _repair_step(box, state, receipt):
     except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
         report = {"error": str(exc)}
         print("%s warn: repair step failed: %s" % (P, exc))
+    for k, v in ((report.get("cc") or {}).pop("was", None) or {}).items():
+        receipt.setdefault("cc_rebound", {}).setdefault(k, v)  # what the board step moved, for rule 6
     receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],

@@ -952,6 +952,48 @@ class CeoRouting(unittest.TestCase):
             self.assertIn(head, set(self.cfg(root)["agents"]["entries"]), tag)
             self.assertEqual(self.state(root).get("rosterModel"), "core-v1", tag)
 
+    def test_head_lost_and_not_re_addable_undoes_that_groups_board_step_and_switches_routing_on(self):
+        # rule 6 end to end: converted box with a board, one head lost, the next full convert
+        # (CORE-05 writes no head files) cannot add it back: the old agents return, their board
+        # rows are bound back to them, the converter-made group row is released, the switch is on
+        root = self.fresh("e2elost")
+        self.seed_folded_agents(root)
+        db = make_cc_db(root)
+        self.assert_converted(self.run_conv(root))
+        head = "dept-creative-media"
+        cfg = self.cfg(root)
+        del cfg["agents"]["entries"][head]
+        write_json(Path(root) / "openclaw.json", cfg)
+        st = Path(root) / "workspace" / ".workforce-build-state.json"
+        state = json.loads(st.read_text())
+        state.pop("rosterModel", None)
+        write_json(st, state)
+        saved = dict(os.environ)
+        os.environ.update(HOME=str(Path(root).parent), STUB_BOX=str(root),
+                          STUB_JOBS=str(self.stub / "jobs.json"),
+                          PATH=str(self.stub) + os.pathsep + saved.get("PATH", ""))
+        try:
+            conv = _load("t_conv_e2elost", "core-company-convert.py")
+            conv._head_own_files = lambda box, row: []
+            conv.main(["--root", str(root), "--apply", "--phase", "convert"])
+            gap = conv._routing_unresolved(conv.Box(root))
+        finally:
+            os.environ.clear(); os.environ.update(saved)
+        live = set(self.cfg(root)["agents"]["entries"])
+        self.assertNotIn(head, live)
+        self.assertEqual(gap, [])
+        self.assertEqual(self.state(root).get("rosterModel"), "core-v1")
+        con = sqlite3.connect(str(db))
+        for slug in ("graphics", "video", "audio"):
+            ids = [r[0] for r in con.execute(
+                "SELECT a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                "WHERE w.slug=? AND w.archived_at IS NULL", (slug,))]
+            self.assertEqual(ids, ["dept-" + slug], slug)
+            self.assertIn("dept-" + slug, live)
+            self.assertTrue((Path(root) / "agents" / ("dept-" + slug)).is_dir(), slug)
+        grp = con.execute("SELECT archived_at, head_agent_id FROM workspaces WHERE slug='creative-media'").fetchone()
+        self.assertTrue(grp[0] or not grp[1], "converter-made group row still answers for a head that is gone")
+
     def test_folds_stop_before_the_deferred_heads_are_added_and_routing_still_switches_on(self):
         # first fold works, every later delete fails: head-only departments never get added
         root = self.fresh("stopearly")

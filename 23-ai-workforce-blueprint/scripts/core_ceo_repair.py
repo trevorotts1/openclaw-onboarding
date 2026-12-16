@@ -535,6 +535,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
     ceo = roster.resolve_ceo_id(cfg)
     heads = head_map(tbl)
     result = {"grouped": 0, "head_rows": 0, "rebound": 0, "ceo_card": 0}
+    was = result["was"] = {}  # agent row id -> runtime id it carried before we rebound it (first one wins)
     db = sqlite3.connect(str(db_path))
     try:
         ws_cols, ag_cols = _cols(db, "workspaces"), _cols(db, "agents")
@@ -578,6 +579,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         continue
                     head = _head_for(bound, tbl) if bound else ""
                     if head and head in live:
+                        was.setdefault(aid, bound)
                         db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (head, aid))
                         result["rebound"] += 1
                 # a row per head: the runtime id and the workspace's head_agent_id
@@ -590,6 +592,9 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         if not got:
                             continue
                         wid = got[0]
+                        if "archived_at" in ws_cols:  # released by an earlier run while the head was gone
+                            db.execute("UPDATE workspaces SET archived_at=NULL WHERE id=? AND archived_at IS NOT NULL",
+                                       ("dept-%s" % dept_id,))
                         row = db.execute("SELECT id FROM agents WHERE openclaw_agent_id=? AND workspace_id=?",
                                          (agent, wid)).fetchone() \
                             or db.execute("SELECT id FROM agents WHERE id=?", ("head-agent-%s" % wid,)).fetchone()
@@ -605,12 +610,14 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         # The Command Center resolver holds a task when two live rows share one runtime id
                         # (or one rank answers twice): the head row owns the id, legacy rows are cleared.
                         db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (agent, hid))
-                        for other, in db.execute(
-                                "SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                        for other, other_bound in db.execute(
+                                "SELECT a.id, a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
                                 "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.id<>?" + (
                                     " AND w.company_id IS (SELECT company_id FROM workspaces WHERE id=?)"
                                     if "company_id" in ws_cols else ""),
                                 (agent, hid) + ((wid,) if "company_id" in ws_cols else ())).fetchall():
+                            if other_bound != agent:
+                                was.setdefault(other, other_bound)
                             db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=?", (other,))
                             result["rebound"] += 1
                         if "head_agent_id" in ws_cols:
@@ -648,6 +655,47 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
     finally:
         db.close()
     return result
+
+
+def release_group(db_path, cfg, group, head, was):
+    """The head of ``group`` cannot come back, so its old agents did: bind every agent row
+    reconcile_cc moved (``was``: row id -> old runtime id) back to its live old agent, and
+    release the converter-made group row (archived; head cleared where there is no archive
+    column). Never deletes a row. Returns the number of rows changed."""
+    live = set(_rows(cfg))
+    n = 0
+    db = sqlite3.connect(str(db_path))
+    try:
+        with db:
+            for aid, old in sorted((was or {}).items()):
+                got = db.execute("SELECT openclaw_agent_id FROM agents WHERE id=?", (aid,)).fetchone()
+                if got and old in live and str(got[0] or "") not in live:
+                    db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (old, aid))
+                    n += 1
+            cols = _cols(db, "workspaces")
+            gid = "dept-%s" % group
+            # a specialty row of the group whose old agent is live but carries no agent row gets one
+            rows = _rows(cfg)
+            arch = " AND archived_at IS NULL" if "archived_at" in cols else ""
+            for wid, slug in db.execute("SELECT id, slug FROM workspaces WHERE lower(department_group)=lower(?) "
+                                        "AND id<>?" + arch, (group, gid)).fetchall():
+                old = next((x for x in ("dept-%s" % slug, str(slug)) if x in live), None)
+                if old and not db.execute(
+                        "SELECT 1 FROM agents a JOIN workspaces w ON w.id=a.workspace_id WHERE lower(a.openclaw_agent_id)=lower(?)"
+                        + arch.replace("archived_at", "w.archived_at"), (old,)).fetchone():
+                    db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, openclaw_agent_id) "
+                               "VALUES (?,?,?,?,0,?)", ("legacy-agent-%s" % old, wid,
+                                                        str((rows.get(old) or {}).get("name") or old), "Specialist", old))
+                    n += 1
+            if "archived_at" in cols:
+                n += db.execute("UPDATE workspaces SET archived_at=datetime('now') WHERE id=? AND archived_at IS NULL",
+                                (gid,)).rowcount
+            if "head_agent_id" in cols:
+                n += db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE id=? AND head_agent_id IS NOT NULL",
+                                (gid,)).rowcount
+    finally:
+        db.close()
+    return n
 
 
 def _ambiguous_groups(db, ws_cols, live, heads):
@@ -692,12 +740,17 @@ def board_unresolved(db_path, cfg, tbl=None):
         cols = _cols(db, "workspaces")
         where = " WHERE archived_at IS NULL" if "archived_at" in cols else ""
         out = _ambiguous_groups(db, cols, live, heads)
+        # the resolver's first rank: an agents row carrying the runtime id (None: board has no such column)
+        bound = {str(r[0] or "").lower() for r in db.execute(
+            "SELECT a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id" + where.replace(
+                "archived_at", "w.archived_at"))} if "openclaw_agent_id" in _cols(db, "agents") else None
         for slug, group in db.execute("SELECT slug, %s FROM workspaces%s" % (
                 "department_group" if "department_group" in cols else "NULL", where)):
             slug = str(slug or "")
             if slug == "default":
                 continue
-            if "dept-%s" % slug in live or slug in live:
+            own = [x for x in ("dept-%s" % slug, slug) if x in live]
+            if own and (bound is None or {x.lower() for x in own} & bound):
                 continue
             head = heads.get("dept-%s" % group) and "dept-%s" % group
             if group == "general":
