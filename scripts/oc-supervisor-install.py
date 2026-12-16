@@ -11,13 +11,25 @@ So the launched path is the only thing worth measuring.
 
 Usage:  oc-supervisor-install.py <field>      (HOME is honoured; stdlib only)
         field: show | source | unit | node | entry | pkg_root | pkg_json |
-               prefix | version
+               prefix | version | layout | container | root | mounts | user
 exit:   0 resolved and the field is on stdout
         1 no launchd plist / systemd unit for OpenClaw on this box (caller may
           fall back to PATH -- there is no supervisor install to disagree with)
         2 a supervisor definition exists but does not resolve to an installed
           openclaw package (caller must NOT guess from PATH)
+        3 (container) OC_ATOMIC_CONTAINER names no container on this host
+        4 (container) several containers could be the box and none was named:
+          a shared host must never be guessed (pass --container <name>)
        64 usage
+
+Layouts (field `layout`):
+  npm               an npm package under <prefix>/lib/node_modules/openclaw
+  docker            a container whose persistent npm prefix is on a bind mount
+                    (OC_ATOMIC_CONTAINER=<name> targets exactly one container;
+                    its name need not contain "openclaw")
+  release-launcher  the service runs OpenClaw's own release launcher
+                    (<state>/git-install/openclaw-launcher.mjs); the package is
+                    the release that <state>/git-install/openclaw points at
 
 Resolution (launchd ProgramArguments / systemd ExecStart, same rule):
   node     the argument whose basename is node/nodejs
@@ -39,37 +51,72 @@ import sys
 
 LABEL = "ai.openclaw.gateway"
 PKG_RE = re.compile(r"^(.*/node_modules/openclaw)(?:/|$)")
-FIELDS = ("source", "unit", "node", "entry", "pkg_root", "pkg_json", "prefix", "version")
+FIELDS = ("source", "unit", "node", "entry", "pkg_root", "pkg_json", "prefix", "version",
+          "layout", "container", "root", "mounts", "user")
+
+
+def _docker_names(include_stopped=False):
+    if not shutil.which("docker"):
+        return []
+    try:
+        names = subprocess.run(["docker", "ps"] + (["-a"] if include_stopped else []) + ["--format", "{{.Names}}"],
+                               capture_output=True, text=True, timeout=30).stdout.splitlines()
+    except Exception:
+        return []
+    return sorted(n.strip() for n in names if n.strip())
+
+
+def _docker_mounts(container):
+    try:
+        return json.loads(subprocess.run(
+            ["docker", "inspect", "-f", "{{json .Mounts}}", container],
+            capture_output=True, text=True, timeout=30).stdout or "[]")
+    except Exception:
+        return []
 
 
 def _docker_gateway_container():
-    """Name of the first running container whose command line spawns an openclaw package entry, else None.
+    """(name, rc): the one container this box is, or (None, rc).
 
-    Never prints secrets: only inspects process cmdlines for path fragments.
-    docker-init's child runs `exec node server.mjs` (compose command), whose
-    child is the gateway. The persistent bind-mounted prefix
-    (<host>/data/.npm-global) is where the installed binary actually lives.
+    OC_ATOMIC_CONTAINER=<name> targets exactly that container (rc 3 if it is not
+    there). Without it the candidates are the running containers whose name
+    contains "openclaw" and whose bind mounts hold an npm prefix; more than one
+    candidate is rc 4, never "the first": on a shared host that would be another
+    client's box. Never prints secrets: only names and mount paths are read.
     """
-    if not shutil.which("docker"):
-        return None
-    try:
-        names = subprocess.run(["docker", "ps", "--format", "{{.Names}}"],
-                               capture_output=True, text=True, timeout=30).stdout.splitlines()
-    except Exception:
-        return None
-    for name in sorted(n.strip() for n in names if n.strip()):
-        try:
-            inspect = subprocess.run(
-                ["docker", "inspect", "-f", "{{json .Config.Cmd}} {{json .HostConfig.Binds}}", name],
-                capture_output=True, text=True, timeout=30)
-        except Exception:
+    want = os.environ.get("OC_ATOMIC_CONTAINER", "").strip()
+    if want:
+        # a named box stays the target while it is stopped (the upgrade window)
+        return (want, 0) if want in _docker_names(include_stopped=True) else (None, 3)
+    cands = [n for n in _docker_names() if "openclaw" in n and _container_pkg(n)]
+    if len(cands) > 1:
+        return None, 4
+    return (cands[0], 0) if cands else (None, 1)
+
+
+def _container_pkg(container):
+    """(pkg_root, npm_prefix) of the openclaw package on one of the container's bind mounts, else None."""
+    for mnt in _docker_mounts(container):
+        src = str(mnt.get("Source") or "")
+        if not src or not os.path.isdir(src):
             continue
-        if inspect.returncode != 0:
-            continue
-        if "npm-global" not in inspect.stdout and "node_modules/openclaw" not in inspect.stdout:
-            continue
-        return name
+        # <mount>/.npm-global (a /data mount), <mount>/npm-global (the mount IS ~/.openclaw)
+        for sub in (".npm-global", "npm-global", os.path.join(".openclaw", "npm-global"), os.path.join(".openclaw", ".npm-global")):
+            cand = os.path.join(src, sub, "lib", "node_modules", "openclaw")
+            if os.path.isfile(os.path.join(cand, "package.json")):
+                return cand, cand.rsplit("/lib/node_modules/", 1)[0]
     return None
+
+
+def _container_root(container):
+    """Host path of the box's .openclaw state root (the folder holding openclaw.json), else ''."""
+    for mnt in _docker_mounts(container):
+        src, dst = str(mnt.get("Source") or ""), str(mnt.get("Destination") or "")
+        for cand in ((src if os.path.basename(dst) == ".openclaw" else ""),
+                     os.path.join(src, ".openclaw") if dst == "/data" else ""):
+            if cand and os.path.isfile(os.path.join(cand, "openclaw.json")):
+                return cand
+    return ""
 
 
 def _docker_compose_command(container):
@@ -117,62 +164,47 @@ def supervisor_argv(home):
 
 
 def resolve(home):
-    sup = supervisor_argv(home)
+    # An explicit container target wins over any definition found on the host: the caller named the box.
+    sup = None if os.environ.get("OC_ATOMIC_CONTAINER", "").strip() else supervisor_argv(home)
     container = None
     argv = []
     if sup is None:
         # Docker-on-host box: the compose command (`exec node server.mjs`) is the
         # supervisor definition; the installed binary lives on the bind-mounted
         # persistent prefix. Entry resolution follows the same node/entry/pkg rule.
-        container = _docker_gateway_container()
+        container, crc = _docker_gateway_container()
         if container is None:
-            return None, 1
+            return None, crc
         cmd = _docker_compose_command(container)
         argv = shlex.split(cmd) if cmd else []
-        out = {"source": "docker", "unit": "container:%s" % container, "node": "", "entry": "", "pkg_root": ""}
+        out = {"source": "docker", "unit": "container:%s" % container, "node": "", "entry": "", "pkg_root": "",
+               "pkg_json": "", "prefix": "", "version": "", "layout": "docker", "container": container, "root": _container_root(container), "mounts": "", "user": ""}
+        out["mounts"] = ";".join("%s>%s" % (m.get("Source"), m.get("Destination")) for m in _docker_mounts(container)
+                                 if m.get("Source") and m.get("Destination"))
+        try:
+            out["user"] = subprocess.run(["docker", "inspect", "-f", "{{.Config.User}}", container],
+                                         capture_output=True, text=True, timeout=30).stdout.strip()
+        except Exception:
+            pass
         # The compose command runs a wrapper (`node server.mjs`), not the openclaw
         # package directly. The bind-mounted prefix is the source of truth.
-        try:
-            mounts = json.loads(subprocess.run(
-                ["docker", "inspect", "-f", "{{json .Mounts}}", container],
-                capture_output=True, text=True, timeout=30).stdout or "[]")
-        except Exception:
-            mounts = []
-        for mnt in mounts:
-            src = str(mnt.get("Source") or "")
-            if not src or not os.path.isdir(src):
-                continue
-            for cand in (os.path.join(src, ".npm-global", "lib", "node_modules", "openclaw"),
-                         os.path.join(src, "npm-global", "lib", "node_modules", "openclaw")):
-                if not os.path.isfile(os.path.join(cand, "package.json")):
-                    continue
-                pkg_root = cand
-                # npm-global root = dirname(dirname(dirname(pkg))) :
-                #   pkg -> .../node_modules/openclaw
-                #   -1 node_modules, -2 lib, -3 the prefix (…/.npm-global)
-                npm_dir = cand.rsplit("/lib/node_modules/", 1)[0]
-                out["pkg_root"] = pkg_root
-                out["pkg_json"] = os.path.join(pkg_root, "package.json")
-                # /<mount>/.npm-global/bin/npm's shebang names the node that owns it.
-                # The prefix's OWN node first (npm-global layout installs `node`
-                # as a package: <prefix>/lib/node_modules/node/bin/node); the
-                # shebang of an npm shim is only a fallback if it exists.
-                nbin = os.path.join(npm_dir, "lib", "node_modules", "node", "bin", "node")
-                if os.path.isfile(nbin):
-                    out["node"] = nbin
-                else:
-                    npm = os.path.join(npm_dir, "bin", "npm")
-                    if os.path.isfile(npm):
-                        try:
-                            shebang = open(npm, errors="replace").readline().strip()
-                            nb = shebang.split(" ", 1)[-1]
-                            out["node"] = nb if os.path.isabs(nb) else (shutil.which(nb) or "")
-                        except Exception:
-                            pass
-                out["prefix"] = npm_dir
-                break
-            if out["pkg_root"]:
-                break
+        found = _container_pkg(container)
+        if found:
+            pkg_root, npm_dir = found
+            out["pkg_root"], out["prefix"] = pkg_root, npm_dir
+            out["pkg_json"] = os.path.join(pkg_root, "package.json")
+            # the prefix's OWN node first; the shebang of an npm shim is only a fallback
+            nbin = os.path.join(npm_dir, "lib", "node_modules", "node", "bin", "node")
+            if os.path.isfile(nbin):
+                out["node"] = nbin
+            else:
+                npm = os.path.join(npm_dir, "bin", "npm")
+                if os.path.isfile(npm):
+                    try:
+                        nb = open(npm, errors="replace").readline().strip().split(" ", 1)[-1]
+                        out["node"] = nb if os.path.isabs(nb) else (shutil.which(nb) or "")
+                    except Exception:
+                        pass
         if not out["pkg_root"]:
             # Not bind-mounted: the binary really is in the image. Caller must know.
             return out, 2
@@ -184,8 +216,18 @@ def resolve(home):
             out["node"] = shutil.which("node") or ""
         return out, 0
     source, unit, argv = sup
-    out = {"source": source, "unit": unit, "node": "", "entry": "", "pkg_root": ""}
+    out = {"source": source, "unit": unit, "node": "", "entry": "", "pkg_root": "", "pkg_json": "", "prefix": "", "version": "", "layout": "npm",
+           "container": "", "root": "", "mounts": "", "user": ""}
     for a in argv:
+        # OpenClaw's own release launcher: the package is the release <git-install>/openclaw points at
+        if os.path.basename(a) == "openclaw-launcher.mjs" and os.path.basename(os.path.dirname(a)) == "git-install":
+            link = os.path.join(os.path.dirname(a), "openclaw")
+            real = os.path.realpath(link)
+            out["layout"] = "release-launcher"
+            out["entry"] = a
+            if os.path.isfile(os.path.join(real, "package.json")):
+                out["pkg_root"] = real
+            continue
         base = os.path.basename(a)
         if not out["node"] and base in ("node", "nodejs"):
             out["node"] = a if os.path.isabs(a) else (shutil.which(a) or "")
@@ -198,6 +240,13 @@ def resolve(home):
                 break
     if not out["pkg_root"]:
         return out, 2
+    if out["layout"] == "release-launcher":
+        out["prefix"], out["pkg_json"] = "", os.path.join(out["pkg_root"], "package.json")
+        try:
+            out["version"] = str(json.load(open(out["pkg_json"])).get("version") or "")
+        except Exception:
+            out["version"] = ""
+        return out, 0
     nm = os.path.dirname(out["pkg_root"])            # .../node_modules
     up = os.path.dirname(nm)
     out["prefix"] = os.path.dirname(up) if os.path.basename(up) == "lib" else up

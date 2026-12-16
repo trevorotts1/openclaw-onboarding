@@ -36,6 +36,9 @@
 # CI workflow runs this file under both.
 
 set -uo pipefail
+# v1.11.0: this suite exercises the IN-WINDOW doctor (slow, refusing, looping stand-ins). The pre-stop doctor rehearsal would
+# run those same stand-ins before the stop, so it is off here; oc-atomic-layouts.test.sh (U3g-U3j) covers the rehearsal.
+export OC_ATOMIC_DOCTOR_REHEARSAL=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -488,7 +491,7 @@ EOF
 STATE="$state"
 case "\$*" in
   *FTS_REPAIR_SUMMARY*)
-    echo "node-fts \$(command -v node) root=\${!#} gateway_loaded=\$([ -f "\$STATE/loaded_ai.openclaw.gateway" ] && echo yes || echo no)" >> "\$STATE/events"
+    echo "node-fts \$(command -v node) root=\${!#} gateway_loaded=\$([ -f "\$STATE/loaded_ai.openclaw.gateway" ] && echo yes || echo no) check_only=\${OC_FTS_CHECK_ONLY:-0}" >> "\$STATE/events"
     echo "FTS_REPAIR_RUNTIME node=v26.13.0 sqlite=3.54.0"
     case "\$(cat "\$STATE/fts_mode" 2>/dev/null)" in
       fixed)     echo "FIXED /r/agents/main/agent/openclaw-agent.sqlite tables=memory_index_chunks_fts"
@@ -2973,21 +2976,23 @@ echo "--- (B-fts) v1.4.0: the FTS5 indexes the new Node's SQLite flags are rebui
 # (below) on synthetic databases.
 kb_setup bfta clean
 OUTFTA="$(run_atomic "$KH" "$KS" "$KST")"; RCFTA=$?
-if [ "$RCFTA" -eq 0 ] && [ "$(grep -c '^node-fts ' "$KST/events")" = "1" ] && grep -q "^node-fts $KS/node root=$KH/.openclaw gateway_loaded=no\$" "$KST/events"; then
-  pass "Fts-a1: the repair ran exactly once, under the supervisor's node, on the box's root, with the gateway booted out"
+# v1.10.0: on a box whose databases are all clean the scan runs ONCE, read-only, BEFORE the stop (the gateway still serving),
+# and the stopped window does not repeat it (130 s of the 213 s a 72-database box spent before doctor began).
+if [ "$RCFTA" -eq 0 ] && [ "$(grep -c '^node-fts ' "$KST/events")" = "1" ] && grep -q "^node-fts $KS/node root=$KH/.openclaw gateway_loaded=yes check_only=1\$" "$KST/events"; then
+  pass "Fts-a1: the scan ran exactly once, read-only, under the supervisor's node, on the box's root, BEFORE the stop (gateway still loaded); none inside the window"
 else
   fail "Fts-a1: rc=$RCFTA events: $(grep -E 'node-fts' "$KST/events" | tr '\n' '|'). Output: $OUTFTA"
 fi
-if [ "$(event_order "$KST" "launchctl bootout" "node-fts")" = "OK" ] && [ "$(event_order "$KST" "npm install" "node-fts")" = "OK" ] \
-   && [ "$(event_order "$KST" "node-fts" "openclaw doctor")" = "OK" ] && [ "$(event_order "$KST" "node-fts" "launchctl bootstrap")" = "OK" ]; then
-  pass "Fts-a2: ORDER — bootout, install, the FTS5 repair, then doctor, then the gateway start"
+if [ "$(event_order "$KST" "npm install" "node-fts")" = "OK" ] && [ "$(event_order "$KST" "node-fts" "launchctl bootout")" = "OK" ] \
+   && [ "$(event_order "$KST" "launchctl bootout" "openclaw doctor")" = "OK" ] && [ "$(event_order "$KST" "openclaw doctor" "launchctl bootstrap")" = "OK" ]; then
+  pass "Fts-a2: ORDER — install, the FTS5 scan (gateway serving), bootout, doctor, then the gateway start"
 else
   fail "Fts-a2: ORDER VIOLATION. Events: $(tr '\n' '|' < "$KST/events")"
 fi
-if grep -q 'FTS_REPAIR_SUMMARY total=1 clean=1 fixed=0 skipped=0 unchecked=0 fail=0' <<<"$OUTFTA"; then
-  pass "Fts-a3: the repair's per-database report and summary are in the job log"
+if grep -q 'FTS5 pre-scan: all 1 databases clean' <<<"$OUTFTA"; then
+  pass "Fts-a3: the pre-scan's verdict (all databases clean, scan skipped in the window) is in the job log"
 else
-  fail "Fts-a3: no summary in the log. Output: $OUTFTA"
+  fail "Fts-a3: no pre-scan verdict in the log. Output: $OUTFTA"
 fi
 
 kb_setup bftb clean; echo fixed > "$KST/fts_mode"
@@ -3035,8 +3040,8 @@ open(sys.argv[2], "w", encoding="utf-8").write(m)
 PY
 kb_setup bftg clean; echo fail > "$KST/fts_mode"
 OUTFTG="$(run_atomic "$KH" "$KS" "$KST" "$MUT_DIR/oc-atomic-upgrade.nofts.sh")"; RCFTG=$?
-if ! cmp -s "$ATOMIC" "$MUT_DIR/oc-atomic-upgrade.nofts.sh" && [ "$RCFTG" -eq 0 ] && ! grep -q '^node-fts ' "$KST/events"; then
-  pass "Fts-g: MUTATION PROOF — with the repair step removed the node is never asked and the same box upgrades, so Fts-a..f measure the step"
+if ! cmp -s "$ATOMIC" "$MUT_DIR/oc-atomic-upgrade.nofts.sh" && [ "$RCFTG" -eq 0 ] && ! grep -q '^node-fts .*gateway_loaded=no' "$KST/events"; then
+  pass "Fts-g: MUTATION PROOF — with the in-window repair step removed the node is never asked inside the window and the same box upgrades, so Fts-b..f measure the step"
 else
   fail "Fts-g: rc=$RCFTG. Output: $OUTFTG"
 fi

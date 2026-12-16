@@ -320,6 +320,38 @@ exists on it, so the next roll is what re-applies the rename).
 
 ---
 
+## 7. `doctor --fix` on a large state can outrun the 300 s down-time rule
+
+**Symptom:** `oc-atomic-upgrade.sh` installs the new build, `doctor --fix` is killed at the 300 s rule, the box is rolled
+back (an outage for nothing). Seen on boxes with 59 to 82 agent databases or about 12 GB under `agents/`.
+
+**Root cause (measured 2026-12-16):** the upgrader's own pre-doctor work was never the main cost: on one box the FTS5 scan
+took about 1 s, on two others everything before doctor took 92 s and 97 s (75 s of it the quiesce proof). What ran past
+200 s was `doctor --fix` itself, still inside its migration steps (Gateway config, Database engines, Provider catalog
+projection, Runtime tool schemas, Codex session routes, Telegram topic conversations, Chat history headers/labels, Config
+audit) when the 300 s rule killed it; a fourth box (72 databases) was killed in "Preserve original state". Boxes that were
+upgraded the same day with a larger budget were down 726 s to 786 s. OpenClaw has no flag that moves doctor's migration out
+of the stopped window, and it reuses an earlier original-state capture only when no database page changed since.
+
+**What the upgrader does (v1.11.0, launchd Macs):** the FTS5 scan runs read-only before the stop, and then the NEW build's
+doctor is REHEARSED on an APFS clone of the state in OpenClaw's own rehearsal posture (private HOME/state/config, channels,
+providers and cron skipped, no service repair) while the old gateway still serves, bounded to what the in-window doctor
+gets (the 300 s rule minus the quiesce proof). The clone is consistent and private: every SQLite file is an online-backup
+snapshot (not a torn file copy), every absolute path in the cloned config under the state dir or HOME is moved into the
+clone and any other absolute agent workspace/cwd/agentDir points at an empty private directory, and a killed run removes
+the clone (a leftover from an earlier kill is removed at the next rehearsal). A rehearsal that finishes proves the window can afford the migration. One that is still
+migrating at the bound means the real window would be killed too, so the run refuses BEFORE the stop (exit 78), puts the
+previous build back with the gateway still running, and prints the rehearsal's last lines (the step it was in). That turns
+"outage, then rollback" into "no outage". It does not make a slow migration fast.
+
+**Remaining (not fixed):** the stopped window itself is not shorter. Nothing in OpenClaw's documentation moves the state
+migration out of the stopped window, so the only change is refuse-before-stop instead of outage-then-rollback. A box whose rehearsal does not fit still cannot be upgraded inside 300 s by this script; it needs a deliberate,
+attended `OC_ATOMIC_DOWN_BUDGET_SECONDS` above 300. The rehearsal is skipped (the in-window doctor decides, as before) when the
+state cannot be APFS-cloned or doctor exits non-zero on the clone. `OC_ATOMIC_DOCTOR_REHEARSAL=0` turns it off. The 300 s rule
+itself is unchanged.
+
+---
+
 ## Filing upstream
 
 Issues 1-4 are core-runtime or infrastructure, not onboarding. File against the
@@ -331,3 +363,19 @@ and does not require an upstream fix. Issue #6 (qwen-mm-plugins collision) is a 
 in how OpenClaw core derives a skill id from a directory basename; the affected content
 itself lives in a third-party upstream repo we do not control, so the fixup script is the
 durable remediation until OpenClaw derives skill ids from the manifest instead of the path.
+
+## Release-launcher Macs that OpenClaw reports as "unmanaged" (v1.11.1)
+
+**Symptom:** `openclaw update --dry-run --json --yes --tag <version>` run from `<state>/git-install/openclaw/openclaw.mjs`
+prints a top-level `"status":"skipped","reason":"unmanaged-package-install"` and exits 0, because the release folder has no
+git metadata and no package-manager global root points at it.
+
+**What the upgrader does:** it asks the same dry run again with the npm prefix the layout was converted from supplied the way
+OpenClaw documents for a custom prefix (`NPM_CONFIG_PREFIX`): the launcher's recorded previous package, npm's global prefix,
+then `~/.npm-global`, each offered only when it really holds an openclaw package. Checked on one such Mac: with the prefix
+OpenClaw reports an owned npm install ("Prepare package release ... beside the serving release"). The prepare then runs with
+that same prefix and `--no-restart`, and the run still refuses before any restart when no prepared release at the target is
+found under `git-install/releases`.
+
+**Not proven:** the real (non-dry-run) prepare was not run on a real box, so where OpenClaw puts the prepared release in this
+case is unconfirmed. The three client boxes of this layout were not touched, so whether they are "unmanaged" is undetermined.
