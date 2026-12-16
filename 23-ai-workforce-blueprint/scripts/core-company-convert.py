@@ -6931,8 +6931,11 @@ def do_convert(box):
             # Rule 9: a step that raises every run still counts; restore the count first so a
             # note already made this run is not added twice.
             receipt["step_failures"] = dict(prev_sf)
-            if (receipt.get("added") or receipt.get("retired")) and not _routing_walk_and_switch(box, receipt):
-                failed["routing-walk"] = _ROUTING_WHY
+            try:
+                if (receipt.get("added") or receipt.get("retired")) and not _routing_walk_and_switch(box, receipt):
+                    failed["routing-walk"] = _ROUTING_WHY
+            except Exception as walk_exc:  # noqa: BLE001 - a walk that raises still counts as a failed step
+                failed["routing-walk"] = "routing walk raised: %s" % walk_exc
             _note_step_failures(receipt, failed)
             flush_receipt(box, receipt)
         except Exception as walk_exc:  # noqa: BLE001 - named, the failure below still reports

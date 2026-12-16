@@ -1288,6 +1288,25 @@ class CeoRouting(unittest.TestCase):
                           [l for l in out.splitlines() if "STATUS=" in l][-1])
         self.assertEqual(self.receipt(root)["step_failures"]["routing-walk"]["runs"], 3)
 
+    def test_a_walk_that_itself_raises_is_still_counted_and_never_escapes(self):
+        # rule 9: if the exit walk raises outside its own guards, the step still counts for that run.
+        root = self.fresh("walkraise")
+        make_cc_db(root)
+        self.seed_folded_agents(root)
+
+        def boom(conv):
+            def raiser(cfg, state, seen):
+                raise conv.Failed("forced CEO write failure")
+            conv._ceo_write = raiser
+
+            def walk(*a, **k):
+                raise OSError("walk blew up")
+            conv._routing_walk_and_switch = walk
+        self.assertEqual(self._run_patched(root, "t_walkraise", boom), 4)
+        sf = self.receipt(root).get("step_failures") or {}
+        self.assertIn("routing-walk", sf)
+        self.assertEqual(sf["routing-walk"]["runs"], 1)
+
     def test_a_fold_that_raises_retries_undoes_only_itself_and_is_counted(self):
         # rules 5 and 9: a step that RAISES is a failed step: 3 tries, only it undone, the rest converted,
         # and the run-in-a-row counter moves.
