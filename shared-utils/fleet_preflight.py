@@ -19,8 +19,9 @@ models.providers names it, or a fresh external result exists. A provider the cli
 stopped using is out of play: never a failure, never a pause. One request per provider
 (OpenRouter GET /api/v1/key; Ollama/Agnes GET <base>/v1/models; a local Ollama daemon
 is probed at /api/tags), never one per model. OpenRouter's embeddings smoke is
-informational and can never pause a box. kie.ai and the Gemini key are NOT model
-providers for this rule; they keep their own gates.
+informational and can never pause a box. kie.ai is NOT a model provider for this
+rule and keeps its own gate. The Gemini key is informational too (Trevor, 2026-12-16):
+its result is recorded, never a pause and never a client notice.
 
 SCOPE (BFX-010): provider-billing gates (b) only run for providers the run can touch.
   --scope repo-only | FLEET_PREFLIGHT_SCOPE=repo-only   no provider gate at all (repo-only update)
@@ -121,7 +122,7 @@ PROVIDER_SKILLS = {
 # Providers that have a check in this repo: embedding_health's smoke embeds.
 REPO_SMOKE = {"gemini": "gemini", "openrouter": "openrouter"}
 # The three MODEL providers the OR gate weighs (Trevor, 2026-12-06). kie.ai and the
-# Gemini key are deliberately absent: they keep their own gates, unchanged.
+# Gemini key are deliberately absent: kie.ai keeps its own gate; Gemini is informational.
 MODEL_PROVIDERS = ("ollama", "openrouter", "agnes")
 
 # One request per provider, never per model. Each URL is a standing/credential read,
@@ -438,7 +439,7 @@ def check_providers(root: Path, wanted: set | None = None) -> dict:
     standing and "fail" only when every configured one failed. A transport/inconclusive
     probe is "warn" and counts as neither good nor failed standing.
 
-    kie.ai and the Gemini key keep their old gates unchanged.
+    kie.ai keeps its old gate unchanged. The Gemini key is informational only.
     """
     out = {}
     cfg, seen = {}, {}
@@ -722,7 +723,7 @@ def run(phase: str, root: Path, standing: str = "unknown", notify: bool = True, 
             checks["model_provider_gate"] = gate
         # Model providers (Ollama/OpenRouter/Agnes) are weighed by the OR gate: a
         # per-provider "fail" is NOT a pause while any of them is in good standing.
-        # kie.ai and the Gemini key keep the per-provider rule, unchanged.
+        # kie.ai keeps the per-provider rule, unchanged. Gemini is informational.
         gate_failed = bool(gate and gate["status"] == "fail")
         for p, r in pv.items():
             if r["status"] != "fail":
@@ -732,6 +733,11 @@ def run(phase: str, root: Path, standing: str = "unknown", notify: bool = True, 
                 # recorded in status.json and never becomes its own pause reason.
                 r["enforced"] = gate_failed and not grace
                 r["or_gate"] = gate["status"] if gate else "skipped"
+                continue
+            if p == "gemini":
+                # Trevor, 2026-12-16: the Gemini key is no longer a requirement.
+                r["enforced"] = False
+                r["informational"] = True
                 continue
             r["enforced"] = not grace
             notes_q.append((f"provider:{p}", note_text("provider", PROVIDERS[p], grace)))

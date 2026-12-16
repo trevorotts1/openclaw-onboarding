@@ -280,11 +280,22 @@ class Providers(Base):
     def test_repo_smoke_auth_failure_is_a_fail_and_a_network_blip_is_only_a_warn(self):
         os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
         with mock.patch.object(fp, "_repo_smoke", side_effect=lambda p, r: ("fail", "HTTP Error 429: quota") if p == "gemini" else None):
-            self.assertEqual(self.run_pf()["pause_reasons"], ["the Gemini API key standing"])
+            r = self.run_pf()
+            self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
+            self.assertEqual(r["checks"]["providers"]["gemini"]["status"], "fail")
         shutil.rmtree(self.box.root / "fleet-preflight")
         with mock.patch.object(fp, "_repo_smoke", side_effect=lambda p, r: ("warn", "timed out") if p == "gemini" else None):
             r = self.run_pf()
             self.assertEqual((r["status"], r["checks"]["providers"]["gemini"]["status"]), ("proceed", "warn"))
+
+    def test_gemini_fail_is_informational_and_never_pauses_or_notifies(self):
+        os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
+        with mock.patch.object(fp, "_repo_smoke", side_effect=lambda p, r: ("fail", "HTTP Error 402: Payment Required") if p == "gemini" else None):
+            r = self.run_pf()
+        g = r["checks"]["providers"]["gemini"]
+        self.assertEqual((r["status"], r["pause_reasons"]), ("proceed", []))
+        self.assertEqual((g["status"], g["enforced"], g["informational"]), ("fail", False, True))
+        self.assertEqual(self.box.messages(), [])
 
     def test_the_smoke_classifier_never_calls_a_timeout_an_auth_failure(self):
         def eh(msg):
