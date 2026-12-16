@@ -1266,6 +1266,28 @@ class CeoRouting(unittest.TestCase):
         self.assertNotEqual(rc, 0)  # cannot prove the board, so not consolidated
         self.assertIs(self.receipt(root).get("completed"), False)
 
+    def test_a_board_that_stays_locked_flags_trevor_on_run_3_and_names_the_cause(self):
+        # rule 9: the routing walk itself failing 3 runs in a row raises the loud flag.
+        root = self.fresh("sqlock3")
+        make_cc_db(root)
+        self.seed_folded_agents(root)
+
+        def lock(conv):
+            def locked(*a, **k):
+                raise sqlite3.OperationalError("database is locked")
+            real = conv.repair.board_unresolved
+            self.addCleanup(setattr, conv.repair, "board_unresolved", real)
+            conv.repair.board_unresolved = locked
+        for run in (1, 2, 3):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self._run_patched(root, "t_sqlock3_%d" % run, lock)
+            out = buf.getvalue()
+            self.assertEqual("FLAG FOR TREVOR" in out, run == 3)
+            self.assertIn("board unreadable: database is locked",
+                          [l for l in out.splitlines() if "STATUS=" in l][-1])
+        self.assertEqual(self.receipt(root)["step_failures"]["routing-walk"]["runs"], 3)
+
     def test_a_fold_that_raises_retries_undoes_only_itself_and_is_counted(self):
         # rules 5 and 9: a step that RAISES is a failed step: 3 tries, only it undone, the rest converted,
         # and the run-in-a-row counter moves.

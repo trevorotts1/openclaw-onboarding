@@ -6074,9 +6074,14 @@ def _note_step_failures(receipt, failed):
     receipt["step_failures"] = now
 
 
+_ROUTING_WHY = ""  # why the last routing walk failed (gaps and the board read error), for rule 9 and the STATUS line
+
+
 def _routing_unresolved(box):
     """Walk every department: [slug] that no live agent answers (its new head
     or its still-live old agent). Empty means routing is whole."""
+    global _ROUTING_WHY
+    _ROUTING_WHY = ""
     cfg = box.maybe_cfg() or {}
     out = []
     live = set(_live_ids(cfg))
@@ -6104,6 +6109,7 @@ def _routing_unresolved(box):
         except Exception as exc:  # noqa: BLE001 - a board that cannot be read cannot be proven
             print("%s routing walk: Command Center board unreadable: %s" % (P, exc))
             out.append("board:unreadable")
+            _ROUTING_WHY = "board unreadable: %s" % exc
     return out
 
 
@@ -6192,6 +6198,7 @@ def _group_held(box, head_id):
 def _routing_walk_and_switch(box, receipt, phase="added"):
     """Rule 6, run at every exit after the folds: walk every department; fix a
     failing department's link; switch routing on when the walk is empty."""
+    global _ROUTING_WHY
     gap = _routing_unresolved(box)
     for spec in [g for g in gap if not g.startswith("board:")]:
         try:
@@ -6209,6 +6216,7 @@ def _routing_walk_and_switch(box, receipt, phase="added"):
     gap = _routing_unresolved(box) if gap else gap
     if gap:
         print("%s routing walk: no live agent for %s" % (P, ", ".join(gap)))
+        _ROUTING_WHY = "; ".join(gap) + ("; " + _ROUTING_WHY if _ROUTING_WHY else "")
         return False
     _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: st.get(PHASE_KEY) or phase}))
     return True
@@ -6820,6 +6828,8 @@ def _do_convert(box):
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
     _routing_ok = _routing_walk_and_switch(box, receipt)
+    if not _routing_ok:
+        step_failed["routing-walk"] = _ROUTING_WHY  # rule 9: a walk that fails every run raises the flag
     plan2 = _plan_for(box, box.st(), jobs=jobs if jobs_ok else None)
     live_now = _live_ids(box.cfg())
     expected_now = set((plan2 or {}).get("expected_agents") or [])
@@ -6886,7 +6896,7 @@ def _do_convert(box):
     elif _blockers:
         reason = "consistency: %s" % _blockers[0]
     elif not _routing_ok:
-        reason = "routing walk: a department or board row is not proven to reach a live agent"
+        reason = "routing walk: a department or board row is not proven to reach a live agent (%s)" % _ROUTING_WHY
     else:
         reason = "%d live, %d expected" % (len(live_now), len(expected_now))
     pending_rows = {}
@@ -6921,10 +6931,10 @@ def do_convert(box):
             # Rule 9: a step that raises every run still counts; restore the count first so a
             # note already made this run is not added twice.
             receipt["step_failures"] = dict(prev_sf)
+            if (receipt.get("added") or receipt.get("retired")) and not _routing_walk_and_switch(box, receipt):
+                failed["routing-walk"] = _ROUTING_WHY
             _note_step_failures(receipt, failed)
             flush_receipt(box, receipt)
-            if receipt.get("added") or receipt.get("retired"):
-                _routing_walk_and_switch(box, receipt)
         except Exception as walk_exc:  # noqa: BLE001 - named, the failure below still reports
             print("%s routing walk after failure: %s" % (P, walk_exc))
         print("%s failed: %s" % (P, exc))
