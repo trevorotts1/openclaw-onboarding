@@ -40,6 +40,10 @@ if sys.argv[1:3] == ["config", "set"]:
 """
 
 
+OPERATOR = sorted(z.OPERATOR_CHAT_IDS)[0]  # read from resolve-owner-chat.sh, never copied here
+OWNER = "1234500001"  # made-up owner chat
+
+
 class Hand(BaseHTTPRequestHandler):
     log = []
 
@@ -231,7 +235,7 @@ class T(unittest.TestCase):
     # delivery route
     def tg(self, **extra):
         cfg = json.loads((self.root / "openclaw.json").read_text())
-        cfg["channels"] = {"telegram": {"botToken": "999999:abc", "allowFrom": extra.pop("allow", ["5252140759", "8279177438"])}}
+        cfg["channels"] = {"telegram": {"botToken": "999999:abc", "allowFrom": extra.pop("allow", [OPERATOR, OWNER])}}
         cfg.update(extra)
         (self.root / "openclaw.json").write_text(json.dumps(cfg))
 
@@ -245,7 +249,7 @@ class T(unittest.TestCase):
             self.assertEqual(argv[:3], ["agent", "--agent", "main"])
             self.assertIn("--deliver", argv)
             self.assertEqual(argv[argv.index("--reply-channel") + 1], "telegram")
-            self.assertEqual(argv[argv.index("--reply-to") + 1], "8279177438")  # operator chat skipped
+            self.assertEqual(argv[argv.index("--reply-to") + 1], OWNER)  # operator chat skipped
             self.assertEqual(argv[argv.index("--reply-account") + 1], "owner")
             self.assertEqual(argv[argv.index("--session-key") + 1], "agent:main:main")
 
@@ -254,7 +258,7 @@ class T(unittest.TestCase):
         argv = self.agent_argv()[0]
         self.assertNotIn("--deliver", argv); self.assertNotIn("--reply-to", argv)
         self.assertEqual(argv[argv.index("--session-key") + 1], "agent:main:main")
-        self.tg(allow=["5252140759"])  # only an operator chat: not an owner target
+        self.tg(allow=[OPERATOR])  # only an operator chat: not an owner target
         self.assertEqual(z.owner_route(self.root, "main"), ("app", "", ""))
 
     def test_a_send_that_reports_no_target_is_not_a_sent_welcome(self):
@@ -298,7 +302,7 @@ class T(unittest.TestCase):
         self.run_cmd("answer", "--text", "Mark")  # 5th head = Creative & Media
         ident = (self.tmp / "ws-creative-media" / "IDENTITY.md").read_text()
         self.assertTrue(ident.startswith("# Mark, Head of Creative & Media\n"))
-        self.assertIn("body", ident)  # only line 1 changed
+        self.assertIn("body", ident)  # only the heading changed
         self.assertTrue((self.tmp / "ws-main" / "IDENTITY.md").read_text().startswith("# Queenie, CEO / Master Orchestrator\n"))
         self.assertEqual(self.names()["dept-creative-media"], "Mark, Head of Creative & Media")
         sid = [c for c in self.calls("agents")]
@@ -308,6 +312,94 @@ class T(unittest.TestCase):
         self.assertTrue(all(p[2] == "acme.example.com" for p in Hand.log))  # never bare localhost
         self.assertEqual(json.loads(patches[1][3]), {"name": "Mark, Head of Creative & Media"})
         self.assertTrue(z.load_state(self.root)["answers"]["dept-creative-media"]["command_center"])
+
+    # persona detection (CEO keeps a name given any of the three ways)
+    def set_ws(self, aid, text):
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        ws = next(a["workspace"] for a in cfg["agents"]["list"] if a["id"] == aid)
+        (Path(ws) / "IDENTITY.md").write_text(text)
+
+    def test_ceo_persona_in_identity_md_name_line_is_kept(self):
+        self.set_ws("main", "# IDENTITY.md - Who Am I?\n\n- **Name:** Lola\n")
+        _, items = z.build_plan(self.root)
+        self.assertNotIn("main", [i["id"] for i in items])
+
+    def test_ceo_persona_in_config_identity_name_is_kept(self):
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["agents"]["list"][0]["identity"] = {"name": "Lola"}
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        _, items = z.build_plan(self.root)
+        self.assertNotIn("main", [i["id"] for i in items])
+
+    def test_ceo_persona_from_live_identity_name_is_kept(self):
+        with mock.patch.object(z, "_live_identity_names", return_value={"main": "Lola"}):
+            _, items = z.build_plan(self.root)
+        self.assertNotIn("main", [i["id"] for i in items])
+
+    def test_template_placeholder_name_is_still_asked(self):
+        self.set_ws("main", "# IDENTITY.md\n\n- **Name:** _(pick something you like)_\n")
+        _, items = z.build_plan(self.root)
+        self.assertEqual(items[0]["id"], "main")
+
+    # IDENTITY.md writing
+    def test_identity_name_line_is_replaced_not_duplicated(self):
+        d = self.tmp / "w"; d.mkdir()
+        (d / "IDENTITY.md").write_text("# Queenie, CEO / Master Orchestrator\n\n- **Name:** Queenie\n- **Role:** x\n")
+        z.write_identity(d, "Lola, CEO / Master Orchestrator")
+        t = (d / "IDENTITY.md").read_text()
+        self.assertEqual(t.count("Queenie"), 0)
+        self.assertIn("- **Name:** Lola, CEO / Master Orchestrator", t); self.assertIn("- **Role:** x", t)
+
+    def test_template_heading_is_kept_when_name_line_exists(self):
+        d = self.tmp / "w2"; d.mkdir()
+        (d / "IDENTITY.md").write_text("# IDENTITY.md - Who Am I?\n\n- **Name:**\n")
+        z.write_identity(d, "Lola, CEO / Master Orchestrator")
+        t = (d / "IDENTITY.md").read_text()
+        self.assertTrue(t.startswith("# IDENTITY.md - Who Am I?")); self.assertIn("- **Name:** Lola, CEO", t)
+
+    def test_marker_comment_first_line_gets_one_heading_after_it(self):
+        d = self.tmp / "w3"; d.mkdir()
+        (d / "IDENTITY.md").write_text("<!-- zhc:head -->\nbody\n")
+        z.write_identity(d, "Mark, Head of Creative & Media")
+        z.write_identity(d, "Mark, Head of Creative & Media")
+        t = (d / "IDENTITY.md").read_text().split("\n")
+        self.assertEqual(t[0], "<!-- zhc:head -->"); self.assertEqual(t[1], "# Mark, Head of Creative & Media")
+        self.assertEqual(sum(1 for l in t if l.startswith("# ")), 1)
+
+    # recovery
+    def test_pointer_is_in_ceo_identity_while_asking_and_gone_when_done(self):
+        self.run_cmd("start")
+        self.assertIn("answer --text", (self.tmp / "ws-main" / "IDENTITY.md").read_text())
+        self.run_cmd("answer", "--text", "Queenie")  # a name write keeps the pointer
+        self.assertIn("zhc-welcome:begin", (self.tmp / "ws-main" / "IDENTITY.md").read_text())
+        for _ in range(11): self.run_cmd("answer", "--text", "skip")
+        self.assertNotIn("zhc-welcome", (self.tmp / "ws-main" / "IDENTITY.md").read_text())
+
+    def test_unanswered_question_is_asked_again_with_instructions_after_a_day(self):
+        self.run_cmd("start"); self.assertEqual(len(self.calls("agent")), 2)
+        self.run_cmd("start"); self.assertEqual(len(self.calls("agent")), 2)  # too soon
+        st = z.load_state(self.root); st["question_at"] -= z.REASK_SECONDS + 5; z.save_state(self.root, st)
+        self.run_cmd("start"); self.assertEqual(len(self.calls("agent")), 3)
+        self.assertIn("answer --text", (self.fake / "prompts.log").read_text().split("====")[-2])
+        self.run_cmd("start"); self.assertEqual(len(self.calls("agent")), 3)  # timer reset
+
+    # skip phrases, final text, gate phase
+    def test_skip_phrases_and_names(self):
+        for t in ("skip it", "No thanks", "keep it", "Skip.", "none", "leave it"):
+            self.assertTrue(z.is_skip(t), t)
+        for t in ("Noah", "Mark", "Nora", "Queenie"):
+            self.assertFalse(z.is_skip(t), t)
+
+    def test_final_message_ends_with_the_sign_off(self):
+        self.assertTrue(z.final_text("OK, keeping the standard name.").endswith("say hello to any of them."))
+
+    def test_retire_path_receipt_does_not_open_the_gate(self):
+        (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
+            json.dumps({"completed": True, "finished_phase": "retire"}))
+        self.assertEqual(self.run_cmd("gate")[0], 3)
+        (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
+            json.dumps({"completed": True, "finished_phase": "convert"}))
+        self.assertEqual(self.run_cmd("gate")[0], 0)
 
     def test_cc_failure_does_not_undo_local_writes(self):
         self.srv.shutdown(); self.srv.server_close()

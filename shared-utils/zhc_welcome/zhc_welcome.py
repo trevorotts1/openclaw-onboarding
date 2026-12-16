@@ -51,11 +51,32 @@ MARKER_KEY, MARKER, PHASE_KEY = "rosterModel", "core-v1", "coreCompanyPhase"
 STATE_NAME = ".zhc-welcome.json"
 CEO_TITLE = "CEO / Master Orchestrator"
 SKIP_WORDS = {"", "skip", "no", "none", "keep", "standard", "pass", "n/a", "."}
+# "skip it", "no thanks", "keep it", "leave it": a first word that means skip, never a name.
+SKIP_FIRST = re.compile(r"^(skip|no|nope|nah|none|keep|pass|standard|default|leave|n/?a)\b", re.I)
+
+
+def is_skip(raw):
+    r = str(raw or "").strip()
+    r = r.rstrip(".!").strip() or r
+    return r.lower() in SKIP_WORDS or bool(SKIP_FIRST.match(r))
 LOCK_STALE_SECONDS = 600
 SEND_TIMEOUT = 300
 MAX_WRITE_TRIES = 5
-# Same three operator chats as shared-utils/resolve-owner-chat.sh: never an owner target.
-OPERATOR_CHAT_IDS = {"5252140759", "6663821679", "6771245262"}
+REASK_SECONDS = 24 * 3600  # an unanswered question is sent again (with the instructions) after a day
+MAX_REASKS = 3
+PTR_RE = re.compile(r"<!-- zhc-welcome:begin -->.*?<!-- zhc-welcome:end -->\n?", re.S)
+
+
+def _operator_chat_ids():
+    """The operator chats listed in shared-utils/resolve-owner-chat.sh (never an owner target)."""
+    try:
+        txt = (HERE.parent / "resolve-owner-chat.sh").read_text(encoding="utf-8")
+        return set(re.search(r'OPERATOR_CHAT_IDS_SH="([^"]*)"', txt).group(1).split())
+    except (OSError, AttributeError):
+        return set()
+
+
+OPERATOR_CHAT_IDS = _operator_chat_ids()
 # Where the shipped planner lives (core_roster.resolve_ceo_id exists once the consolidation fix is in).
 ROSTER_DIRS = (HERE.parent.parent / "23-ai-workforce-blueprint" / "scripts",)
 DELIVERY_FAILED = re.compile(r"requires target|delivery target missing|delivery failed|failed to deliver", re.I)
@@ -97,7 +118,7 @@ def question_text(item):
 
 
 def final_text(done):
-    return "All done! Your team is ready. Just say hello to any of them. %s" % done
+    return "%s All done! Your team is ready. Just say hello to any of them." % done
 
 
 def display_title(item, given):
@@ -199,11 +220,33 @@ def is_default_name(name, agent_id=""):
     "Head Of <label> - <name>" and "CEO / Master Orchestrator - <name>" forms the planner writes."""
     v = str(name or "").strip()
     low = v.lower()
-    if not v or low == str(agent_id).lower():
+    if not v or low == str(agent_id).lower() or v[0] in "_(<[":  # blank or template placeholder
         return True
     if low in ("ceo", "main", "main agent", "general", "general task", CEO_TITLE.lower()):
         return True
     return v.startswith("Head Of ") and " - " not in v
+
+
+NAME_LINE = re.compile(r"^(\s*[-*]\s*\*\*Name:?\*\*:?)[ \t]*(.*)$", re.M)
+
+
+def persona_names(entry, live_id_name=None):
+    """Every name an owner could have given this agent: roster name, identity.name (config and
+    `agents list` identityName), and the IDENTITY.md `- **Name:**` line."""
+    ident = entry.get("identity") if isinstance(entry.get("identity"), dict) else {}
+    names = [entry.get("name"), ident.get("name"), live_id_name]
+    ws = entry.get("workspace")
+    try:
+        m = NAME_LINE.search((Path(ws) / "IDENTITY.md").read_text(encoding="utf-8")) if ws else None
+    except OSError:
+        m = None
+    if m:
+        names.append(m.group(2).strip())
+    return names
+
+
+def has_own_name(entry, agent_id, live_id_name=None):
+    return not all(is_default_name(n, agent_id) for n in persona_names(entry, live_id_name))
 
 
 def gate(root):
@@ -216,9 +259,20 @@ def gate(root):
         return False, "convert phase is %r, not retired" % st.get(PHASE_KEY)
     if rc.get("completed") is not True:
         return False, "convert receipt is not finished"
+    if rc.get("finished_phase") not in (None, "convert"):
+        return False, "convert receipt finished phase %r, not convert" % rc.get("finished_phase")
     if rc.get("pending") or rc.get("step_failures") or rc.get("settings_proof_failure"):
         return False, "convert receipt still lists pending or failed steps"
     return True, "convert finished"
+
+
+def _live_identity_names():
+    """{agent id: identityName} from `openclaw agents list --json` ({} when unavailable)."""
+    rc, out = _run([openclaw_bin(), "agents", "list", "--json"])
+    try:
+        return {r["id"]: r.get("identityName") for r in json.loads(out) if isinstance(r, dict) and r.get("id")}
+    except (ValueError, TypeError, KeyError):
+        return {}
 
 
 def build_plan(root):
@@ -227,11 +281,12 @@ def build_plan(root):
     live = dict((i.lower(), (i, e)) for i, e in agent_entries(cfg))
     items = []
     ceo = resolve_ceo(cfg)
-    if ceo and is_default_name(live[ceo.lower()][1].get("name"), ceo):
+    idn = _live_identity_names()
+    if ceo and not has_own_name(live[ceo.lower()][1], ceo, idn.get(ceo)):
         items.append({"kind": "ceo", "id": ceo, "label": CEO_TITLE, "blurb": ""})
     for slug, label, blurb in HEADS:
         row = live.get(HEAD_AGENT[slug])
-        if row and is_default_name(row[1].get("name"), row[0]):
+        if row and not has_own_name(row[1], row[0], idn.get(row[0])):
             items.append({"kind": "head", "id": row[0], "label": label, "blurb": blurb})
     return ceo, items
 
@@ -334,6 +389,28 @@ def protocol_text():
             % (me, me))
 
 
+def set_pointer(root, ceo, on):
+    """Durable pointer in the CEO's own IDENTITY.md (loaded every session, any channel): while the
+    naming chat is open it says how to continue, so a reset or a different session still knows."""
+    cfg = _json(root / "openclaw.json")
+    ws = dict((i.lower(), e) for i, e in agent_entries(cfg)).get(str(ceo).lower(), {}).get("workspace")
+    if not ws:
+        return
+    p = Path(ws) / "IDENTITY.md"
+    try:
+        text = PTR_RE.sub("", p.read_text(encoding="utf-8") if p.is_file() else "")
+        if on:
+            me = os.path.abspath(__file__)
+            text = text.rstrip("\n") + (
+                "\n\n<!-- zhc-welcome:begin -->\nThe owner is naming the team. If the owner's message looks like a "
+                "reply to a naming question, run: python3 %s answer --text \"<their exact reply>\" and send "
+                "the owner what it prints. If unsure what was asked, run: python3 %s next.\n"
+                "<!-- zhc-welcome:end -->\n" % (me, me))
+        p.write_text(text, encoding="utf-8")
+    except OSError:
+        pass
+
+
 # ─── write-back ─────────────────────────────────────────────────────────────
 def clean_name(text):
     s = re.sub(r"[^A-Za-z0-9 '\-.]", "", str(text or "")).strip(" .")
@@ -341,14 +418,23 @@ def clean_name(text):
 
 
 def write_identity(workspace, title):
-    """Replace line 1 of IDENTITY.md with `# title` (create the file if missing)."""
+    """Put `title` on the file's name line: `- **Name:**` (what set-identity --from-identity reads)
+    and the `# ` heading (unless it is OpenClaw's template heading). A file with neither gets a
+    heading, placed after any leading HTML marker comment. Creates the file if missing."""
     p = Path(workspace) / "IDENTITY.md"
     text = p.read_text(encoding="utf-8") if p.is_file() else ""
     lines = text.split("\n")
-    if lines and lines[0].startswith("# "):
-        lines[0] = "# " + title
-    else:
-        lines = ["# " + title, ""] + lines
+    named = bool(NAME_LINE.search(text))
+    if named:
+        lines = [NAME_LINE.sub(lambda m: "%s %s" % (m.group(1), title), ln) for ln in lines]
+    head = next((n for n, ln in enumerate(lines) if ln.startswith("# ")), None)
+    if head is not None and not (named and "IDENTITY.md" in lines[head]):
+        lines[head] = "# " + title
+    elif head is None and not named:
+        at = 0
+        while at < len(lines) and lines[at].lstrip().startswith("<!--") and lines[at].rstrip().endswith("-->"):
+            at += 1
+        lines[at:at] = ["# " + title, ""]
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".IDENTITY.")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -503,6 +589,8 @@ def cmd_start(a):
         if not items:
             st["status"] = "done"
         save_state(root, st)
+        if items:
+            set_pointer(root, ceo, True)
         print("zhc-welcome: welcome sent (%d questions)" % len(items))
         return _after_sent(root, st)
     finally:
@@ -514,10 +602,16 @@ def _after_sent(root, st):
     rc = 0
     if st.get("status") == "asking" and not st.get("question_sent"):
         if deliver(root, st["ceo"], question_text(st["queue"][st["index"]]), protocol_text()):
-            st["question_sent"] = True
+            st["question_sent"] = True; st["question_at"] = int(time.time())
         else:
             print("zhc-welcome: the question did not send; will retry next run"); rc = 1
         save_state(root, st)
+    elif st.get("status") == "asking" and st.get("reasks", 0) < MAX_REASKS \
+            and time.time() - st.get("question_at", st.get("sent_at", 0)) > REASK_SECONDS:
+        # Unanswered for a day: the CEO may have lost the instructions. Ask again, with them.
+        if deliver(root, st["ceo"], question_text(st["queue"][st["index"]]), protocol_text()):
+            st["reasks"] = st.get("reasks", 0) + 1; st["question_at"] = int(time.time())
+            save_state(root, st)
     if retry_writes(root, st):
         save_state(root, st)
     if rc == 0:
@@ -539,8 +633,9 @@ def cmd_answer(a):
         print("DONE"); return 0
     item = st["queue"][st["index"]]
     raw = (a.text or "").strip()
-    given = "" if raw.lower() in SKIP_WORDS else clean_name(raw)
-    if raw.lower() not in SKIP_WORDS and not given:
+    skipping = is_skip(raw)
+    given = "" if skipping else clean_name(raw)
+    if not skipping and not given:
         print("I could not use that name. Please send a short name, or say skip."); return 0
     retry_writes(root, st)
     if given:
@@ -552,10 +647,11 @@ def cmd_answer(a):
         st["answers"][item["id"]] = {"skipped": True}
         said = "OK, keeping the standard name."
     st["index"] += 1
-    st["question_sent"] = True  # the next question is printed for the CEO to send right now
+    st["question_sent"] = True; st["question_at"] = int(time.time())  # the next question is printed for the CEO to send right now
     if st["index"] >= len(st["queue"]):
         st["status"] = "done"; st["done_at"] = int(time.time())
         out = final_text(said)
+        set_pointer(root, st["ceo"], False)
     else:
         out = "%s\n\n%s" % (said, question_text(st["queue"][st["index"]]))
     save_state(root, st)
