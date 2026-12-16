@@ -3,7 +3,9 @@
 
 Fires ONCE per box, only after the consolidation convert finished (state
 ``rosterModel: core-v1`` + ``coreCompanyPhase: retired`` + receipt
-``completed: true``). The box's own CEO agent delivers it in the owner's
+``completed: true``), or, for a new client, once the AI workforce interview is complete and the
+build is verified with closeout done (``gate_built``; the first sentence differs, nothing else).
+Both paths share the one marker file, so a box never gets it twice. The box's own CEO agent delivers it in the owner's
 normal channel: Telegram when the box has an owner chat on it (the agent turn is
 sent with an explicit reply channel and chat), else the app chat (the CEO's main
 session). Then one
@@ -114,9 +116,12 @@ HEAD_AGENT = {s: ("dept-general-task" if s == "general" else "dept-" + s) for s,
 
 
 # ─── messages (fifth-grade, short) ──────────────────────────────────────────
-def welcome_text():
-    return ("Good news! You have been updated to the newest version of the Zero Human Company. "
-            "Your AI team now has a CEO on top and 11 department leaders.\n\n"
+def welcome_text(built=False):
+    # built: a brand-new team after the interview (not an update). Only the first sentence differs.
+    first = ("Your AI team is ready. You have a CEO on top and 11 department leaders." if built else
+             "Good news! You have been updated to the newest version of the Zero Human Company. "
+             "Your AI team now has a CEO on top and 11 department leaders.")
+    return (first + "\n\n"
             "Watch the short video: %s\n"
             "Or read the 1-page guide: %s\n\n"
             "Next I will ask you a few quick questions so each leader gets a name. "
@@ -279,6 +284,42 @@ def gate(root):
     if rc.get("pending") or rc.get("step_failures") or rc.get("settings_proof_failure"):
         return False, "convert receipt still lists pending or failed steps"
     return True, "convert finished"
+
+
+def gate_built(root):
+    """(ok, reason): a NEW team is proven built after the interview (never an update, never partial).
+    Needs: interview complete, build verified for this build id, closeout done, a fresh core-v1 box
+    (no convert in flight), and the CEO plus all 11 head agents live."""
+    st = _json(root / "workspace" / ".workforce-build-state.json")
+    if st.get(MARKER_KEY) != MARKER:
+        return False, "rosterModel marker %s not present" % MARKER
+    if st.get(PHASE_KEY) or _json(root / "workspace" / ".core-company-convert.receipt.json"):
+        return False, "box is on the update path (convert state present)"
+    if st.get("interviewComplete") is not True:
+        return False, "interview not complete"
+    ver = st.get("completionVerification") if isinstance(st.get("completionVerification"), dict) else {}
+    if not st.get("buildCompletedAt") or ver.get("status") != "verified" \
+            or not st.get("buildId") or ver.get("buildId") != st.get("buildId"):
+        return False, "build not verified complete"
+    if st.get("closeoutStatus") not in ("done", "sent"):
+        return False, "closeout not done"
+    cfg = _json(root / "openclaw.json")
+    live = {i.lower() for i, _e in agent_entries(cfg)}
+    if not resolve_ceo(cfg):
+        return False, "no CEO agent found"
+    gone = [a for a in HEAD_AGENT.values() if a not in live]
+    if gone:
+        return False, "department heads missing: %s" % ", ".join(sorted(gone))
+    return True, "interview complete and workforce build verified"
+
+
+def any_gate(root):
+    """(ok, reason, built): the update gate first (unchanged), then the new-team gate."""
+    ok, why = gate(root)
+    if ok:
+        return True, why, False
+    ok2, why2 = gate_built(root)
+    return (True, why2, True) if ok2 else (False, "%s; new team: %s" % (why, why2), False)
 
 
 def _live_identity_names():
@@ -592,7 +633,7 @@ def core_ok(res):
 
 # ─── commands ───────────────────────────────────────────────────────────────
 def cmd_gate(a):
-    ok, why = gate(find_root(a.root))
+    ok, why, _b = any_gate(find_root(a.root))
     print("%s: %s" % ("eligible" if ok else "not-eligible", why))
     return 0 if ok else 3
 
@@ -601,11 +642,11 @@ def cmd_start(a):
     root = find_root(a.root)
     if a.dry_run:
         ceo, items = build_plan(root)
-        ok, why = gate(root)
+        ok, why, built = any_gate(root)
         print("[dry-run] gate: %s (%s). Nothing is sent or written." % ("pass" if ok else "WOULD NOT SEND", why))
         kind, _chat, _acct = owner_route(root, ceo) if ceo else ("app", "", "")
         print("[dry-run] CEO agent: %s; channel: %s" % (ceo or "none found", kind))
-        print("[message 1]\n%s\n" % welcome_text())
+        print("[message 1]\n%s\n" % welcome_text(built))
         for n, it in enumerate(items, 2):
             print("[message %d]\n%s\n" % (n, question_text(it)))
         print("[last message]\n%s" % final_text("Thank you."))
@@ -619,7 +660,7 @@ def cmd_start(a):
             return _after_sent(root, load_state(root))
         finally:
             lock.unlink(missing_ok=True)
-    ok, why = gate(root)
+    ok, why, built = any_gate(root)
     if not ok:
         print("zhc-welcome: not yet (%s)" % why); return 0
     ceo, items = build_plan(root)
@@ -631,7 +672,7 @@ def cmd_start(a):
     try:
         if load_state(root).get("status") not in (None, "pending-send"):
             return 0
-        if not deliver(root, ceo, welcome_text()):
+        if not deliver(root, ceo, welcome_text(built)):
             save_state(root, {"status": "pending-send", "failed_at": int(time.time())})
             print("zhc-welcome: send failed; will retry next run"); return 1
         # Message 1 is out: from here the marker is permanent, a retry never re-sends it.

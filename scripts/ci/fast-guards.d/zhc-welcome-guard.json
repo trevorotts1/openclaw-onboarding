@@ -1,0 +1,25 @@
+{
+ "name": "zhc-welcome-guard",
+ "was": "zhc-welcome-guard.yml",
+ "script": "scripts/ci/fast-guards.d/zhc-welcome-guard.sh",
+ "python311": true,
+ "suite": "workforce-consolidation",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "shared-utils/zhc_welcome/**",
+    "37-zhc-closeout/scripts/run-closeout.sh",
+    "scripts/ci/fast-guards.d/zhc-welcome-guard.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "shared-utils/zhc_welcome/**",
+    "37-zhc-closeout/scripts/run-closeout.sh",
+    "scripts/ci/fast-guards.d/zhc-welcome-guard.sh"
+   ]
+  }
+ }
+}

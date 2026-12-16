@@ -1,3 +1,11 @@
+## [v28.0.11]  -  2026-12-16  -  A new client gets the same welcome video and one-page guide when the AI workforce interview is complete and the team is built
+
+- `shared-utils/zhc_welcome/zhc_welcome.py`: new `gate_built` opens only when the box is a fresh core-v1 build (no convert phase or receipt), `interviewComplete` is true, `buildCompletedAt` is set with `completionVerification` verified for the same `buildId`, `closeoutStatus` is done or sent, and the CEO plus all 11 head agents are live. A partial build or an unfinished interview never fires it. The update-path gate, the 24 hour reminder rule (up to 3) and the send timing are unchanged.
+- The first sentence for a new client is "Your AI team is ready. You have a CEO on top and 11 department leaders."; the video link, guide link and naming flow are the same as the update welcome.
+- The same marker `workspace/.zhc-welcome.json` is shared, so a box never gets the welcome twice whichever path fires first. A failed send is retried; a delivered one never repeats.
+- `37-zhc-closeout/scripts/run-closeout.sh` calls the welcome (never fatal, `OC_ZHC_WELCOME=0` turns it off, skipped for a copy or fixture run) at verified closeout done and on later closeout runs for a box already done, which is the retry.
+- Tests: new `test_zhc_welcome_built.py` (fires once after a completed build; never on a partial build, before the interview, or with a missing head; never twice across the two paths) with fast guard `zhc-welcome-guard`. Fake openclaw and fake chat ids; no real message. Risk: LOW.
+
 ## [Unreleased]  -  2026-12-15  -  Loopback Command Center calls send the box's public Host (no more 403 unverified_tenant_registration on registry boxes)
 
 - Root cause (proven on a client box 2026-12-15): on a box with a tenant registry (`MC_TENANT_REGISTRY_JSON`) and no loopback entry, the Command Center only answers a registered hostname, so a bearer call to `http://localhost:4000` gets `403 unverified_tenant_registration`. The gate is correct and is NOT changed; callers now send the box's public host as `Host`.
