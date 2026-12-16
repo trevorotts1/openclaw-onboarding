@@ -146,6 +146,34 @@ _SOURCE_KEY_RE = re.compile(
 _PENDING_PREFIX = "evt-"
 
 
+def _cc_host_header(url):
+    """{"Host": <public host>} for a loopback Command Center call on a box whose
+    tenant registry has no loopback entry (else the call gets 403
+    unverified_tenant_registration), or {}. Uses shared-utils/cc_loopback_host.py;
+    when that is not found, no Host is sent (the old behaviour). Never raises."""
+    fn = getattr(_cc_host_header, "_fn", None)
+    if fn is None:
+        fn = lambda _url: {}  # noqa: E731
+        import importlib.util, os, pathlib
+        roots = [*pathlib.Path(__file__).resolve().parents,
+                 pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+        for helper in (r / "shared-utils" / "cc_loopback_host.py" for r in roots):
+            if helper.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location("cc_loopback_host", helper)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    fn = mod.host_header_for
+                except Exception:
+                    pass
+                break
+        _cc_host_header._fn = fn
+    try:
+        return fn(url)
+    except Exception:
+        return {}
+
+
 class HqEnvelopeError(ValueError):
     """The event is not a valid S7 producer event. Nothing was written."""
 
@@ -469,6 +497,8 @@ class HqHttpTransport:
         token = os.environ.get("MC_API_TOKEN") or os.environ.get("HQ_CC_TOKEN")
         if token:
             request.add_header("Authorization", "Bearer " + token)
+        for name, value in _cc_host_header(self.url).items():
+            request.add_header(name, value)
         secret = (os.environ.get("WEBHOOK_SECRET") or os.environ.get("CC_WEBHOOK_SECRET"))
         if secret:
             # Same convention as scripts/mc-route.sh: HMAC-SHA256(secret, rawBody) hex.

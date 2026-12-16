@@ -349,6 +349,34 @@ def _sign(secret: str, raw_body: bytes) -> str | None:
     return hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
 
 
+def _cc_host_header(url):
+    """{"Host": <public host>} for a loopback Command Center call on a box whose
+    tenant registry has no loopback entry (else the call gets 403
+    unverified_tenant_registration), or {}. Uses shared-utils/cc_loopback_host.py;
+    when that is not found, no Host is sent (the old behaviour). Never raises."""
+    fn = getattr(_cc_host_header, "_fn", None)
+    if fn is None:
+        fn = lambda _url: {}  # noqa: E731
+        import importlib.util, os, pathlib
+        roots = [*pathlib.Path(__file__).resolve().parents,
+                 pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+        for helper in (r / "shared-utils" / "cc_loopback_host.py" for r in roots):
+            if helper.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location("cc_loopback_host", helper)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    fn = mod.host_header_for
+                except Exception:
+                    pass
+                break
+        _cc_host_header._fn = fn
+    try:
+        return fn(url)
+    except Exception:
+        return {}
+
+
 def _patch_task_status(task_id: str, payload: dict, cfg) -> tuple[int, str]:
     """PATCH /api/tasks/<id> with Bearer + HMAC headers over the EXACT bytes.
     Returns (http_status, body_text); http_status 0 means transport-level failure.
@@ -378,6 +406,7 @@ def _patch_task_status(task_id: str, payload: dict, cfg) -> tuple[int, str]:
             return int(res.get("status", 0)), str(res.get("body", ""))
         except Exception:
             return 0, f"stub transport produced no valid response: {proc.stdout.strip()[:200]!r}"
+    headers.update(_cc_host_header(url))
     req = urllib.request.Request(url, data=raw_body, headers=headers, method="PATCH")
     try:
         with urllib.request.urlopen(req, timeout=cfg["timeout"]) as resp:

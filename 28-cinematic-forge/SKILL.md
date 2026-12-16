@@ -880,6 +880,12 @@ Some client boxes run a local Command Center (mission-control Kanban). A video b
 ```bash
 CC_OK=0
 if [ -n "${MC_API_TOKEN:-}" ] && curl -fsS -m 5 localhost:4000/api/health >/dev/null 2>&1; then CC_OK=1; fi
+# A box with a tenant registry refuses a localhost call that does not name its public
+# host (403 unverified_tenant_registration). This helper adds that Host when needed.
+for _d in "$HOME/.openclaw/skills" /data/.openclaw/skills; do
+  if [ -f "$_d/shared-utils/cc-loopback-host.sh" ]; then . "$_d/shared-utils/cc-loopback-host.sh"; break; fi
+done
+type cc_loopback_host_args >/dev/null 2>&1 || cc_loopback_host_args() { :; }
 ```
 
 **Helpers — HTTP only. NEVER write the Command Center SQLite DB directly; that bypasses the board's gates, QC, and live updates:**
@@ -888,6 +894,7 @@ cc_patch() {                      # cc_patch <task_id> <status>
   [ "$CC_OK" = "1" ] || return 0
   curl -fsS -m 10 -X PATCH "http://localhost:4000/api/tasks/$1" \
     -H "Authorization: Bearer $MC_API_TOKEN" \
+    $(cc_loopback_host_args http://localhost:4000) \
     -H "Content-Type: application/json" \
     -d "{\"status\":\"$2\",\"updated_by_agent_id\":\"${AGENT_ID:-cinematic-forge}\"}" >/dev/null 2>&1 || true
 }
@@ -895,6 +902,7 @@ cc_return_to_orchestrator() {     # cc_return_to_orchestrator <task_id> <reason>
   [ "$CC_OK" = "1" ] || return 0
   curl -fsS -m 10 -X POST "http://localhost:4000/api/tasks/$1/return-to-orchestrator" \
     -H "Authorization: Bearer $MC_API_TOKEN" \
+    $(cc_loopback_host_args http://localhost:4000) \
     -H "Content-Type: application/json" \
     -d "{\"reason\":\"$2\",\"updated_by_agent_id\":\"${AGENT_ID:-cinematic-forge}\"}" >/dev/null 2>&1 || true
 }

@@ -90,6 +90,34 @@ GATEWAY_TIMEOUT = 30  # seconds per gateway read
 
 # ---------------------------------------------------------------- basics ---
 
+def _cc_host_header(url):
+    """{"Host": <public host>} for a loopback Command Center call on a box whose
+    tenant registry has no loopback entry (else the call gets 403
+    unverified_tenant_registration), or {}. Uses shared-utils/cc_loopback_host.py;
+    when that is not found, no Host is sent (the old behaviour). Never raises."""
+    fn = getattr(_cc_host_header, "_fn", None)
+    if fn is None:
+        fn = lambda _url: {}  # noqa: E731
+        import importlib.util, os, pathlib
+        roots = [*pathlib.Path(__file__).resolve().parents,
+                 pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+        for helper in (r / "shared-utils" / "cc_loopback_host.py" for r in roots):
+            if helper.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location("cc_loopback_host", helper)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    fn = mod.host_header_for
+                except Exception:
+                    pass
+                break
+        _cc_host_header._fn = fn
+    try:
+        return fn(url)
+    except Exception:
+        return {}
+
+
 def skill_dir():
     """The skills tree this script ran from (its own parent's parent)."""
     return Path(__file__).resolve().parent.parent
@@ -2763,6 +2791,7 @@ def routing_dry_check(directory):
         import hashlib as _hl
         import hmac as _hm
         _hdr["x-webhook-signature"] = _hm.new(_w.encode(), body, _hl.sha256).hexdigest()
+        _hdr.update(_cc_host_header(base))
         req = urllib.request.Request(base + "/api/tasks/ingest?dry=1", data=body,
                                      headers=_hdr,
                                      method="POST")

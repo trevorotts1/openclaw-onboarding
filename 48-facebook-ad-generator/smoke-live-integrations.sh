@@ -29,6 +29,7 @@ h = {"Accept": "application/json"}
 if cfg["token"]: h["Authorization"] = f"Bearer {cfg['token']}"
 sig = cc_board._sign(cfg["secret"], b"")
 if sig is not None: h["x-webhook-signature"] = sig
+h.update(cc_board._cc_host_header(url))
 try:
     urllib.request.urlopen(urllib.request.Request(url, headers=h, method="GET"), timeout=cfg["timeout"])
     print("  OK -- /api/ad-campaigns reachable + auth accepted (unexpected 2xx for absent job).")

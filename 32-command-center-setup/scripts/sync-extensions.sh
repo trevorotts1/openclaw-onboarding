@@ -509,11 +509,19 @@ if [[ $CONVERGE_MODE -eq 1 && $DRY_RUN -eq 0 ]]; then
 
   CC_BASE_URL="${CC_BASE_URL:-${NEXT_PUBLIC_APP_URL:-http://localhost:3000}}"
   MC_API_TOKEN="${MC_API_TOKEN:-${CRON_SECRET:-}}"
+# Registry boxes refuse a loopback Command Center call that does not name the box's
+# public host (403 unverified_tenant_registration). shared-utils/cc-loopback-host.sh
+# adds that Host; when it is not found, calls go out exactly as before.
+for _cc_lb_dir in "$(dirname "${BASH_SOURCE[0]}")/../.." "$(dirname "${BASH_SOURCE[0]}")/.." "$HOME/.openclaw/skills" /data/.openclaw/skills; do
+  if [ -f "$_cc_lb_dir/shared-utils/cc-loopback-host.sh" ]; then . "$_cc_lb_dir/shared-utils/cc-loopback-host.sh"; break; fi
+done
+type cc_loopback_host_args >/dev/null 2>&1 || { cc_loopback_host() { :; }; cc_loopback_host_args() { :; }; }
 
   CC_HTTP_OK=0
   if [[ -n "$MC_API_TOKEN" && -n "$CC_BASE_URL" ]]; then
     CC_CONVERGE_RESP="$(curl -sf -X POST "$CC_BASE_URL/api/system/converge" \
       -H "Authorization: Bearer $MC_API_TOKEN" \
+      $(cc_loopback_host_args "$CC_BASE_URL") \
       -H "Content-Type: application/json" \
       -d '{"scope":"all"}' \
       --max-time 60 2>&1)" && CC_HTTP_OK=1 || CC_HTTP_OK=0

@@ -190,6 +190,34 @@ class ApprovalUnavailable(Exception):
     """Command Center unconfigured or unreachable; the approval could not be checked."""
 
 
+def _cc_host_header(url):
+    """{"Host": <public host>} for a loopback Command Center call on a box whose
+    tenant registry has no loopback entry (else the call gets 403
+    unverified_tenant_registration), or {}. Uses shared-utils/cc_loopback_host.py;
+    when that is not found, no Host is sent (the old behaviour). Never raises."""
+    fn = getattr(_cc_host_header, "_fn", None)
+    if fn is None:
+        fn = lambda _url: {}  # noqa: E731
+        import importlib.util, os, pathlib
+        roots = [*pathlib.Path(__file__).resolve().parents,
+                 pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+        for helper in (r / "shared-utils" / "cc_loopback_host.py" for r in roots):
+            if helper.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location("cc_loopback_host", helper)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    fn = mod.host_header_for
+                except Exception:
+                    pass
+                break
+        _cc_host_header._fn = fn
+    try:
+        return fn(url)
+    except Exception:
+        return {}
+
+
 def _refuse(code: str, message: str = ""):
     raise ApprovalRefused(code, message)
 
@@ -280,7 +308,8 @@ def _fetch(approval_id: str, env) -> dict:
         timeout = 8
     req = urllib.request.Request(
         base + APPROVAL_PATH.format(approval_id=urllib.parse.quote(approval_id, safe="")),
-        headers={"Authorization": "Bearer " + token, "Accept": "application/json"}, method="GET")
+        headers={"Authorization": "Bearer " + token, "Accept": "application/json",
+                 **_cc_host_header(base)}, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", "replace")
