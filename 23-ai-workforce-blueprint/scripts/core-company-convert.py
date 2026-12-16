@@ -6183,6 +6183,11 @@ def _routing_unresolved(box):
         mine = [x for x in specs if x in had and x != head]
         out += mine[:1] or [head]  # one live agent makes the department whole
     if repair is not None:
+        try:  # the CEO's own routing table must not still name a folded department (rule 6)
+            out += ["ceo-routing:%s" % s for s in repair.routing_text(cfg, tbl, dry=True)]
+        except Exception as exc:  # noqa: BLE001 - an unreadable table cannot be proven
+            out.append("ceo-routing:unreadable")
+            _ROUTING_WHY = "CEO routing table unreadable: %s" % exc
         try:
             db = repair.find_cc_db(box.root, box.st())
             if db:
@@ -6287,7 +6292,12 @@ def _routing_walk_and_switch(box, receipt, phase="added"):
     failing department's link; switch routing on when the walk is empty."""
     global _ROUTING_WHY
     gap = _routing_unresolved(box)
-    for spec in [g for g in gap if not g.startswith("board:")]:
+    if any(g.startswith("ceo-routing:") for g in gap):
+        try:
+            print("%s routing walk: CEO routing table rewritten: %s" % (P, repair.routing_text(box.cfg(), _table())))
+        except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
+            print("%s routing walk: could not rewrite the CEO routing table: %s" % (P, exc))
+    for spec in [g for g in gap if not g.startswith(("board:", "ceo-routing:"))]:
         try:
             if _fix_routing_link(box, receipt, spec):
                 print("%s routing walk: restored the old agent for %s" % (P, spec))

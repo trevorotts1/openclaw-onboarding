@@ -87,6 +87,14 @@ class LegacyBoard(unittest.TestCase):
     def test_d2_ceo_row_resolves_on_the_older_schema(self):
         self.assertEqual(repair.board_unresolved(self.db, self.cfg), [])
 
+    def test_d2_barrett_board_without_a_bound_ceo_row_is_unresolved_then_minted(self):
+        con = sqlite3.connect(str(self.db))
+        con.execute("DELETE FROM agents")  # Barrett: no agents row carries 'main', none is_master
+        con.commit(); con.close()
+        self.assertEqual(repair.board_unresolved(self.db, self.cfg), ["ceo"])
+        repair.reconcile_cc(self.db, self.cfg, {})
+        self.assertEqual(repair.board_unresolved(self.db, self.cfg), [])
+
     def test_d2_fixing_a_board_row_does_not_raise_on_the_older_schema(self):
         box = SimpleNamespace(root=self.tmp, st=lambda: {}, cfg=lambda: self.cfg)
         real = conv.repair.find_cc_db
@@ -105,6 +113,20 @@ class LegacyBoard(unittest.TestCase):
         self.assertEqual(repair.board_unresolved(self.db, cfg), [])
         cfg["agents"]["entries"].pop("dept-technology-automation")
         self.assertEqual(repair.board_unresolved(self.db, cfg), ["engineering"])
+
+
+class CeoRoutingWithoutBlock(unittest.TestCase):
+    def test_routing_table_older_than_the_marker_block_is_rewritten_and_seen_when_stale(self):
+        tmp = Path(tempfile.mkdtemp(prefix="rt-"))
+        (tmp / "AGENTS.md").write_text('intro `graphics` stays\n| When | Route |\n|---|---|\n'
+                                       '| "match this brand style" | `graphics` |\n')
+        cfg = {"agents": {"entries": {"main": {"name": "CEO / Master Orchestrator", "workspace": str(tmp)}}}}
+        self.assertEqual(repair.routing_text(cfg, dry=True), ["graphics"])  # the walk sees it as a gap
+        self.assertEqual(repair.routing_text(cfg), ["graphics"])
+        text = (tmp / "AGENTS.md").read_text()
+        self.assertIn("| `Creative & Media` (graphics) |", text)
+        self.assertIn("intro `graphics` stays", text)
+        self.assertEqual(repair.routing_text(cfg, dry=True), [])
 
 
 class MovedJobStore(unittest.TestCase):

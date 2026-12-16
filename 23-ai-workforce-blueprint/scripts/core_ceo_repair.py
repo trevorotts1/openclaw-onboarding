@@ -673,6 +673,16 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                     if "openclaw_agent_id" in ag_cols and not bound:
                         db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (ceo, aid))
                         result["ceo_card"] += 1
+                # An older board never minted the master row (newer builds do): without it the CEO
+                # card answers from nothing the board can prove. Make one in the CEO's own workspace.
+                ceo_ws = db.execute("SELECT id FROM workspaces WHERE lower(slug)='ceo'%s" % (
+                    " AND archived_at IS NULL" if "archived_at" in ws_cols else "")).fetchone()
+                if ceo_ws and "openclaw_agent_id" in ag_cols and not db.execute(
+                        "SELECT 1 FROM agents WHERE lower(openclaw_agent_id)=lower(?)", (ceo,)).fetchone():
+                    db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, "
+                               "openclaw_agent_id) VALUES (?,?,?,?,1,?)",
+                               ("ceo-agent-%s" % ceo_ws[0], ceo_ws[0], want, "CEO", ceo))
+                    result["ceo_card"] += 1
     finally:
         db.close()
     return result
@@ -789,8 +799,9 @@ def board_unresolved(db_path, cfg, tbl=None):
             slug = str(slug or "")
             if slug == "default":
                 continue
-            if slug.lower() == "ceo" and roster.resolve_ceo_id(cfg) in live:
-                continue  # the CEO card answers from the live CEO (no department group on older boards)
+            if slug.lower() == "ceo" and roster.resolve_ceo_id(cfg) in live and (
+                    bound is None or roster.resolve_ceo_id(cfg).lower() in bound):
+                continue  # the CEO card is bound to the live CEO (no department group on older boards)
             if "department_group" not in cols:
                 # Older board: the group is the department the slug's specialty belongs to
                 # (what migration 182 fills), not the slug itself.
@@ -898,11 +909,11 @@ def routing_text(cfg, tbl=None, dry=False):
     text = path.read_text(encoding="utf-8", errors="replace")
     a, b = text.find(ROUTE_BEGIN), text.find(ROUTE_END)
     if a < 0 or b < a:
-        return []
+        a, b = 0, len(text)  # block missing (older stamp): only table rows ending in a folded slug change
     out, hits = [], []
     for line in text[a:b].split("\n"):
         m = _ROUTE_CELL.search(line)
-        if m and m.group(1) in owner:
+        if m and m.group(1) in owner and line.lstrip().startswith("|"):
             hits.append(m.group(1))
             line = line[:m.start()] + "| `%s` (%s) |" % (owner[m.group(1)], m.group(1))
         out.append(line)
