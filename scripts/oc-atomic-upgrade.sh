@@ -383,6 +383,7 @@ QUIESCE_PROOF_SECONDS="${OC_ATOMIC_QUIESCE_PROOF_SECONDS:-75}"
 STABILITY_SECONDS="${OC_ATOMIC_STABILITY_SECONDS:-25}"
 NPM_BIN="${OC_ATOMIC_NPM:-npm}"
 BOOTOUT_TIMEOUT="$(_uint "${OC_ATOMIC_BOOTOUT_TIMEOUT:-}" 60)"
+BOOTOUT_EXPLICIT=""; [ -z "${OC_ATOMIC_BOOTOUT_TIMEOUT:-}" ] || BOOTOUT_EXPLICIT=1
 HEALTH_TIMEOUT="$(_uint "${OC_ATOMIC_HEALTH_TIMEOUT:-}" 60)"
 SETTLE_SECONDS="$(_uint "${OC_ATOMIC_SETTLE_SECONDS:-}" 25)"
 DOCTOR_TIMEOUT="$(_uint "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" 3000)"
@@ -1252,13 +1253,35 @@ _trap_exit() {
 # bootout is a stop, and it is ASYNCHRONOUS (it returns before the job has left launchd), so
 # the proof is a bounded poll, never a one-shot check. Shared by the quiesce and by the npm
 # window (_gateway_stop_for_npm). rc 1 = it is still there; the caller refuses to go on.
+# Seconds to wait for the gateway to leave after a stop. A new gateway that is still migrating
+# per-agent databases finishes each one before it honours SIGTERM (~3s each; Kofi Bryant, 59 agents,
+# 2026-12-15: it outlived the flat 60s, the run refused to stop, refused to roll back, and the box
+# sat down ~7.5 min). So the default scales with the agent count; an explicit
+# OC_ATOMIC_BOOTOUT_TIMEOUT always wins. Capped at 600.
+_bootout_wait_seconds() {
+  local n t="$BOOTOUT_TIMEOUT"
+  [ -z "$BOOTOUT_EXPLICIT" ] || { printf '%s' "$t"; return 0; }
+  n="$(_oc_store_count 2>/dev/null)"; case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  [ $((30 + 4 * n)) -le "$t" ] || t=$((30 + 4 * n))
+  [ "$t" -le 600 ] || t=600
+  printf '%s' "$t"
+}
 _stop_gateway_job() {
+  local bt gp
+  bt="$(_bootout_wait_seconds)"
   case "$SUPERVISOR" in
     launchd)
       launchctl bootout "gui/$UIDN/$GATEWAY_LABEL" >/dev/null 2>&1
-      if ! _poll "$BOOTOUT_TIMEOUT" _gateway_unloaded; then
-        _err "gateway job $GATEWAY_LABEL is STILL LOADED ${BOOTOUT_TIMEOUT}s after bootout — refusing to continue"
-        return 1
+      if ! _poll "$bt" _gateway_unloaded; then
+        # Past the bounded wait the gateway is not going to stop politely. Kill it (launchd would at
+        # ExitTimeOut anyway) so the run keeps control instead of refusing and abandoning the box.
+        gp="$(_gateway_pid)"
+        _warn "gateway job $GATEWAY_LABEL is STILL LOADED ${bt}s after bootout (pid ${gp:-none}) - SIGKILL"
+        [ -z "$gp" ] || kill -KILL "$gp" 2>/dev/null
+        if ! _poll 30 _gateway_unloaded; then
+          _err "gateway job $GATEWAY_LABEL is STILL LOADED ${bt}s + 30s after bootout and SIGKILL — refusing to continue"
+          return 1
+        fi
       fi
       _ok "gateway job booted out of gui/$UIDN (not merely restarted)"
       ;;
@@ -2890,6 +2913,14 @@ _rollback() {
   fi
   _mac_app_check || true
 
+  # Always bring the gateway back: a failed rollback must not also leave a healthy-to-start gateway down.
+  # One more bounded attempt when this run took it down and the package on disk is complete.
+  if [ "$failed" = "1" ] && [ "$GATEWAY_LOADED_AT_START" = "1" ] && ! _healthz_ok && _package_complete; then
+    _warn "rollback failed with the gateway down - last-ditch restart before giving up"
+    _reap_orphan_gateways "last-ditch restart" || true
+    _reap_state_holders "last-ditch restart" || true
+    _restore_gateway && { STATE_QUIESCED=0; _down_mark_serving; } || true
+  fi
   if [ "$failed" = "1" ]; then
     _down_record >/dev/null 2>&1 || true
     echo "" >&2
@@ -3272,12 +3303,13 @@ _ctr_stop_gateway() {
     _err "gateway pid $pid no longer has the start time it was identified with - not signalled"
     return 1
   fi
-  _say "stopping the gateway (pid $pid, SIGTERM; up to ${BOOTOUT_TIMEOUT}s) - the wrapper does not respawn it"
+  local bt; bt="$(_bootout_wait_seconds)"
+  _say "stopping the gateway (pid $pid, SIGTERM; up to ${bt}s) - the wrapper does not respawn it"
   kill -TERM "$pid" 2>/dev/null
   CTR_STOPPED=1
   _down_mark_stopped "container rebind: the gateway is being stopped"
-  if ! _poll "$BOOTOUT_TIMEOUT" _ctr_pid_gone "$pid"; then
-    _warn "gateway pid $pid survived SIGTERM for ${BOOTOUT_TIMEOUT}s - SIGKILL"
+  if ! _poll "$bt" _ctr_pid_gone "$pid"; then
+    _warn "gateway pid $pid survived SIGTERM for ${bt}s - SIGKILL"
     kill -KILL "$pid" 2>/dev/null
     _poll 10 _ctr_pid_gone "$pid" || { _err "gateway pid $pid did not stop"; return 1; }
   fi

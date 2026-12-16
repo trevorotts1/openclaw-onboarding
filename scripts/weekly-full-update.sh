@@ -51,8 +51,9 @@ WFU_FLAGS=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --onboarding-only) WFU_FLAGS="--onboarding-only" ;;
+    --foreground) WFU_FOREGROUND=1 ;;
     --help|-h)
-      echo "Usage: weekly-full-update.sh [--onboarding-only]"
+      echo "Usage: weekly-full-update.sh [--onboarding-only] [--foreground]"
       echo "  (no flag)          The FULL update path (default, same as the operator's roll)"
       echo "  --onboarding-only  ONLY the onboarding stage (skip the shared tail)"
       exit 0 ;;
@@ -60,6 +61,58 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+
+# ── DETACH FROM THE GATEWAY (Eddie Otts, 2026-12-15) ─────────────────────────
+# The box's cron job runs this script as a CHILD of the OpenClaw gateway. The
+# departments step stops the gateway on purpose (workspace rebind), which killed
+# this updater mid-run and left onboarding-last-run.json "running" with a dead pid.
+# So when a gateway process is an ancestor, re-launch a private copy of this script
+# fully detached (own session; on macOS a launchd one-shot) and return at once;
+# the copy logs to the same .update-log. Foreground when WFU_FOREGROUND=1, when
+# --foreground is given, under self-update, or when no gateway is an ancestor
+# (terminal runs, tests). WFU_DETACH=1 forces it.
+# shortcut: a gateway ancestor is recognised by its command line (openclaw ... gateway);
+# upgrade path: have the OpenClaw cron runner export a marker instead.
+_wfu_gateway_ancestor() {
+  local cur="$$" n=0 a
+  while [ -n "$cur" ] && [ "$cur" -gt 1 ] 2>/dev/null && [ "$n" -lt 64 ]; do
+    a="$(ps -o args= -p "$cur" 2>/dev/null)"
+    case "$a" in *openclaw-gateway*|*openclaw*" gateway run"*|*openclaw*" gateway --"*|*"openclaw gateway"*) return 0 ;; esac
+    cur="$(ps -o ppid= -p "$cur" 2>/dev/null | tr -d ' ')"
+    n=$((n + 1))
+  done
+  return 1
+}
+_wfu_detach_self() {
+  local root dir copy log cmd label how envf v
+  root="${OPENCLAW_ROOT:-}"
+  [ -n "$root" ] || { if [ -d /data/.openclaw ]; then root=/data/.openclaw; else root="$HOME/.openclaw"; fi; }
+  dir="$root/fleet-refresh/detached"; log="${OPENCLAW_UPDATE_LOG:-$HOME/.openclaw/skills/.update-log}"
+  mkdir -p "$dir" "$(dirname "$log")" 2>/dev/null && copy="$dir/weekly-full-update.$$.sh" && cp "$0" "$copy" 2>/dev/null || return 1
+  label="com.openclaw.weekly-update.$$"
+  # The one-shot starts with launchd's bare environment, so the box's own settings travel in a
+  # 0600 file (never on a command line, where ps would show them) that the copy sources then deletes.
+  envf="$dir/weekly-full-update.$$.env"
+  ( umask 077; { printf 'export HOME=%q PATH=%q\n' "$HOME" "$PATH"
+      for v in $(compgen -e); do
+        case "$v" in OPENCLAW_*|OC_*|FLEET_*|ONBOARDING_*|BFX_*|SELF_UPDATE_*|WFU_*) printf 'export %s=%q\n' "$v" "${!v}" ;; esac
+      done; echo 'export WFU_DETACHED=1'; } > "$envf" ) 2>/dev/null || return 1
+  cmd=". $(printf '%q' "$envf"); rm -f $(printf '%q' "$envf"); bash $(printf '%q' "$copy") $WFU_FLAGS </dev/null >>$(printf '%q' "$log") 2>&1; rm -f $(printf '%q' "$copy"); launchctl remove $label >/dev/null 2>&1; true"
+  if [ "$(uname -s)" = "Darwin" ] && command -v launchctl >/dev/null 2>&1 \
+     && launchctl submit -l "$label" -- /bin/bash -c "$cmd" >/dev/null 2>&1; then how="launchd one-shot $label"
+  elif command -v setsid >/dev/null 2>&1; then
+    setsid /bin/bash -c "$cmd" </dev/null >/dev/null 2>&1 & how="setsid"
+  elif command -v python3 >/dev/null 2>&1 \
+     && python3 -c 'import subprocess,sys;subprocess.Popen(["/bin/bash","-c",sys.argv[1]],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)' "$cmd"; then how="python session leader"
+  else nohup /bin/bash -c "$cmd" </dev/null >/dev/null 2>&1 & how="nohup"; fi
+  echo "[weekly-full-update $(date '+%Y-%m-%d %H:%M:%S')] DETACHED from the gateway process tree ($how); progress and result in $log"
+  return 0
+}
+if [ "${WFU_DETACHED:-0}" != 1 ] && [ "${WFU_FOREGROUND:-0}" != 1 ] && [ "${SELF_UPDATE_RUN:-0}" != 1 ] \
+   && { [ "${WFU_DETACH:-0}" = 1 ] || _wfu_gateway_ancestor; }; then
+  if _wfu_detach_self; then exit 0; fi
+  echo "[weekly-full-update] could not detach (copy or launch failed) — running in the foreground" >&2
+fi
 
 # >>> RELEASE-PIN BEGIN (approved immutable release identity) >>>
 # One approved, immutable release identity governs the whole update path.
