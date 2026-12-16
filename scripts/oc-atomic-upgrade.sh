@@ -12,8 +12,9 @@
 #     npm could not run in the window, then a second restart to load the store cap that never ran).
 #   * RELEASE-LAUNCHER MACS (LaunchAgent runs <state>/git-install/openclaw-launcher.mjs). Updated the way OpenClaw
 #     documents: its own `update --no-restart` prepares the release while the old gateway serves, the store cap is
-#     raised in the prepared release, then ONE restart. Refuses, naming the documented conversion, when OpenClaw
-#     itself cannot own the install.
+#     raised in the prepared release, then ONE restart. An install OpenClaw reports as "unmanaged" is retried with the
+#     npm prefix it was converted from (NPM_CONFIG_PREFIX, the documented override); it refuses only when no prefix makes
+#     OpenClaw own the install.
 #   * DOCTOR OVER THE 300 s BUDGET. The FTS5 integrity scan (130 s of the 213 s a 72-database 12 GB box spent before
 #     doctor began) now runs read-only BEFORE the stop; the stopped window skips it only when every database was
 #     proven clean. Every window phase logs its seconds since the stop. v1.11.0: doctor's own migration steps (the real
@@ -458,6 +459,7 @@ PLUGIN_QUARANTINED=""   # plugin ids whose entry this run set enabled=false (#24
 PLUGIN_RECORD=""        # <root>/oc-atomic-plugin-quarantine.jsonl, the durable record of that
 
 # ─── v1.8.0 down-time measurement and lock discipline. Set BEFORE the thing they describe. ───
+REHEARSAL_DIR=""         # the private doctor-rehearsal clone while it exists (removed by every exit path)
 DOWN_STARTED=""         # epoch seconds when the gateway was STOPPED ("" = this run never stopped it)
 DOWN_SECONDS=""         # measured stop -> first /healthz 200, in seconds; written by _down_record
 MODE_WORD="detect"      # detect | upgrade | rebind | rebind-container, for the result file
@@ -1369,6 +1371,7 @@ _trap_exit() {
       _down_mark_serving
     fi
   fi
+  [ -z "$REHEARSAL_DIR" ] || rm -rf "$REHEARSAL_DIR"
   _lock_release
   _down_record >/dev/null 2>&1 || true
   _shim_cleanup
@@ -2526,27 +2529,47 @@ _fts_prescan() {
 # flag that moves that work out of the window, but it DOES define a rehearsal posture (HOME/state/config/workspace all inside
 # one private root, channels/providers/cron skipped, update-in-progress, no service repair), which is how its own updater
 # rehearses on private copies while the old gateway serves. This runs the NEW build's doctor in exactly that posture on an APFS
-# clone of the state while the OLD gateway serves, bounded by what the window can afford (budget - quiesce proof - start
-# margin). Fits: the window is proven to be affordable and the real doctor runs unchanged. Killed at the bound: the real
+# clone of the state while the OLD gateway serves, bounded by what the window can afford (budget - quiesce proof, the allowance
+# the in-window doctor gets). Fits: the window is proven to be affordable and the real doctor runs unchanged. Killed at the bound: the real
 # window would be killed at the rule too, so the run is REFUSED before the stop (exit 78; no outage, the old build is put
 # back with the gateway still running). Any other outcome (no clone, doctor refuses on the copy) is UNDETERMINED: the
 # in-window doctor decides, exactly as before.
 # rc 0 = proceed; rc 1 = does not fit (DOCTOR_WHY set); the caller refuses.
 _doctor_rehearsal() {
-  local rh out rc t0 el bound name ent
+  local rh out rc t0 el bound name ent snap
   [ "${OC_ATOMIC_DOCTOR_REHEARSAL:-1}" = "1" ] || return 0
-  bound=$(( DOWN_BUDGET - QUIESCE_PROOF_SECONDS - 45 )); [ "$bound" -lt 30 ] && bound=30
+  # The same allowance the in-window doctor gets (the rule minus the quiesce proof): a doctor that needs more than this
+  # would be killed at the rule inside the window anyway, so nothing that used to fit is refused here.
+  bound=$(( DOWN_BUDGET - QUIESCE_PROOF_SECONDS )); [ "$bound" -lt 30 ] && bound=30
   bound="$(_uint "${OC_ATOMIC_DOCTOR_REHEARSAL_SECONDS:-}" "$bound")"; [ "$bound" -ge 1 ] || bound=1
+  # A killed earlier run left its clone behind: the maintenance lock is ours, so any such directory is stale.
+  rm -rf "${OC_ROOT_DIR}".rehearsal.* 2>/dev/null
   rh="$(mktemp -d "${OC_ROOT_DIR}.rehearsal.XXXXXX" 2>/dev/null)" || { _warn "doctor rehearsal UNDETERMINED: no private directory beside $OC_ROOT_DIR"; return 0; }
-  _say "doctor rehearsal (gateway still serving, private APFS clone of the state, bound ${bound}s = the ${DOWN_BUDGET}s rule minus the ${QUIESCE_PROOF_SECONDS}s quiesce proof and a start margin) ..."
+  REHEARSAL_DIR="$rh"
+  _say "doctor rehearsal (gateway still serving, private clone of the state, bound ${bound}s = the ${DOWN_BUDGET}s rule minus the ${QUIESCE_PROOF_SECONDS}s quiesce proof) ..."
   for ent in "$OC_ROOT_DIR"/* "$OC_ROOT_DIR"/.[!.]*; do
     [ -e "$ent" ] || continue; name="${ent##*/}"
     case "$name" in git-install|logs|scratch-upg|backups|media|workspace*|*.rehearsal.*|*.update-captures|.git*) continue ;; esac
     if ! cp -cR "$ent" "$rh/" >/dev/null 2>&1; then
-      rm -rf "$rh"; _warn "doctor rehearsal UNDETERMINED: could not clone $name (APFS clone only, never a full copy that could fill the disk) - the in-window doctor decides"; return 0
+      rm -rf "$rh"; REHEARSAL_DIR=""; _warn "doctor rehearsal UNDETERMINED: could not clone $name (APFS clone only, never a full copy that could fill the disk) - the in-window doctor decides"; return 0
     fi
   done
-  out="$(mktemp "${TMPDIR:-/tmp}/oc-rehearsal.XXXXXX")" || { rm -rf "$rh"; return 0; }
+  # Two things a plain file clone gets wrong, fixed on the clone only (the live files are only ever read):
+  #  1. SQLite files are cloned one file at a time while the gateway writes them (database, -wal, -shm out of step), so each
+  #     is replaced by an online-backup snapshot, a consistent copy that sqlite itself guarantees;
+  #  2. openclaw.json carries ABSOLUTE agent paths (workspace, cwd, agentDir) that HOME/OPENCLAW_STATE_DIR do not redirect,
+  #     so the new doctor would walk the LIVE directories. Every path under the state dir or HOME moves into the clone;
+  #     any other absolute workspace/cwd/agentDir moves to a private empty directory. (OpenClaw's own candidate rehearsal
+  #     rewrites the same three keys for every agent.)
+  snap="$(mktemp "${TMPDIR:-/tmp}/oc-rehearsal-snap.XXXXXX")" || { rm -rf "$rh"; REHEARSAL_DIR=""; return 0; }
+  if ! _run_bounded 120 "$snap" python3 -I -c "$REHEARSAL_PREP_PY" "$OC_ROOT_DIR" "$rh" "$HOME"; then
+    tail -n 5 "$snap" | _mask_secrets | sed 's/^/    snapshot| /'
+    rm -f "$snap"; rm -rf "$rh"; REHEARSAL_DIR=""
+    _warn "doctor rehearsal UNDETERMINED: the private clone could not be made consistent (SQLite snapshot or config path rewrite failed) - the in-window doctor decides"
+    return 0
+  fi
+  rm -f "$snap"
+  out="$(mktemp "${TMPDIR:-/tmp}/oc-rehearsal.XXXXXX")" || { rm -rf "$rh"; REHEARSAL_DIR=""; return 0; }
   t0="$(_now)"
   # The posture OpenClaw's own rehearsal recognises (buildUpdateRehearsalPathEnv + the three refusals of live access).
   OPENCLAW_HOME="$rh" HOME="$rh" TMPDIR="$rh" USERPROFILE="$rh" OPENCLAW_STATE_DIR="$rh" OPENCLAW_CONFIG_PATH="$rh/openclaw.json" \
@@ -2558,15 +2581,67 @@ _doctor_rehearsal() {
     _run_bounded "$bound" "$out" openclaw doctor --fix --non-interactive; rc=$?
   el=$(( $(_now) - t0 ))
   tail -n 12 "$out" | _mask_secrets | sed 's/^/    rehearsal| /'
-  rm -f "$out"; rm -rf "$rh"
+  rm -f "$out"; rm -rf "$rh"; REHEARSAL_DIR=""
   if [ "$rc" -eq 124 ]; then
-    DOCTOR_WHY="the doctor rehearsal on a private clone was still migrating after ${el}s (bound ${bound}s = the ${DOWN_BUDGET}s rule minus the quiesce proof and start margin); the real window would be killed at the rule too, so the gateway was NOT stopped (last rehearsal lines above name the step it was in)"
+    DOCTOR_WHY="the doctor rehearsal on a private clone was still migrating after ${el}s (bound ${bound}s = the ${DOWN_BUDGET}s rule minus the quiesce proof); the real window would be killed at the rule too, so the gateway was NOT stopped (last rehearsal lines above name the step it was in)"
     return 1
   fi
   if [ "$rc" -eq 0 ]; then _ok "doctor rehearsal: finished in ${el}s (bound ${bound}s) - the stopped window can afford the migration"
   else _warn "doctor rehearsal UNDETERMINED: it exited $rc after ${el}s on the private clone (output above) - the in-window doctor decides"; fi
   return 0
 }
+# argv: <live state dir> <clone dir> <HOME>. Runs on the clone only; the live files are opened read-only.
+REHEARSAL_PREP_PY='import hashlib, json, os, pathlib, sqlite3, sys
+root, rh, home = (os.path.realpath(a) for a in sys.argv[1:4])
+magic = b"SQLite format 3\x00"
+for dp, dn, fn in os.walk(rh):
+    for f in fn:
+        if not f.endswith((".sqlite", ".sqlite3", ".db")):
+            continue
+        dst = os.path.join(dp, f)
+        src = os.path.join(root, os.path.relpath(dst, rh))
+        try:
+            with open(src, "rb") as fh:
+                if fh.read(16) != magic:
+                    continue
+        except OSError:
+            continue
+        tmp = dst + ".snap"
+        s = sqlite3.connect(pathlib.Path(src).as_uri() + "?mode=ro", uri=True, timeout=30)
+        d = sqlite3.connect(tmp)
+        try:
+            s.backup(d)
+        except sqlite3.OperationalError:
+            # a cleanly closed WAL database has no -shm for a read-only reader to attach to (nothing is writing it)
+            s.close(); s = sqlite3.connect(src, timeout=30); s.backup(d)
+        d.close(); s.close()
+        for x in (dst, dst + "-wal", dst + "-shm"):
+            if os.path.lexists(x):
+                os.remove(x)
+        os.rename(tmp, dst)
+def mv(v, key):
+    if not isinstance(v, str) or not v.startswith("/"):
+        return v
+    for base in (root, home):
+        if v == base or v.startswith(base + "/"):
+            return rh + v[len(base):]
+    if key in ("workspace", "cwd", "agentDir"):
+        return os.path.join(rh, "external", hashlib.sha1(v.encode()).hexdigest()[:10])
+    return v
+def walk(o, key=None):
+    if isinstance(o, dict):
+        return {k: walk(v, k) for k, v in o.items()}
+    if isinstance(o, list):
+        return [walk(v, key) for v in o]
+    return mv(o, key)
+cfg = os.path.join(rh, "openclaw.json")
+if os.path.isfile(cfg):
+    with open(cfg) as fh:
+        c = json.load(fh)
+    os.remove(cfg)
+    with open(cfg, "w") as fh:
+        json.dump(walk(c), fh, indent=2)
+'
 
 # One line per stopped-window phase: seconds since the stop, so the next over-budget run says where the time went.
 _down_phase() {
@@ -3780,8 +3855,34 @@ for d in sorted(glob.glob(os.path.join(gi, "releases", "*", "openclaw"))):
         pass
 sys.exit(1)' "$1" "$TARGET_VERSION"
 }
+# npm prefixes that could own this release install, most trustworthy first: none (OpenClaw recognises it by itself), the
+# package this layout was converted from (the launcher's own .trial record), npm's configured global prefix, ~/.npm-global.
+# Only a prefix that really holds an openclaw package is offered. OpenClaw documents the override: a custom npm prefix that
+# is not discoverable is supplied with NPM_CONFIG_PREFIX (docs: cli/update, "Custom npm prefixes").
+_release_npm_prefixes() {
+  python3 -I -c 'import json, os, subprocess, sys
+gi = sys.argv[1]
+out = [""]
+try:
+    prev = json.load(open(os.path.join(gi, "releases", ".trial"))).get("previous") or ""
+    out.append(os.path.dirname(os.path.dirname(os.path.dirname(prev))))
+except Exception:
+    pass
+try:
+    out.append(subprocess.run(["npm", "prefix", "-g"], capture_output=True, text=True, timeout=30).stdout.strip())
+except Exception:
+    pass
+out.append(os.path.expanduser("~/.npm-global"))
+seen = set()
+for p in out:
+    if p in seen:
+        continue
+    seen.add(p)
+    if p == "" or os.path.isfile(os.path.join(p, "lib", "node_modules", "openclaw", "package.json")):
+        print(p)' "$1" 2>/dev/null
+}
 _release_launcher_upgrade() {
-  local gi node cli out tag chosen="" rc st pending hw
+  local gi node cli out tag chosen="" rc st pending hw pfx chosen_pfx="" envs=()
   gi="$(dirname "$SUP_ENTRY")"; cli="$gi/openclaw/openclaw.mjs"
   node="$(python3 "$SUP_HELPER" node 2>/dev/null)"; [ -n "$node" ] || node="$(command -v node 2>/dev/null)"
   if [ "$SUPERVISOR" != "launchd" ] || [ ! -f "$cli" ] || [ -z "$node" ]; then
@@ -3793,23 +3894,27 @@ _release_launcher_upgrade() {
     return 0
   fi
   out="$(mktemp "${TMPDIR:-/tmp}/oc-release.XXXXXX")" || return 78
-  for tag in "v$TARGET_VERSION" "$TARGET_VERSION"; do
-    _run_bounded 300 "$out" "$node" "$cli" update --dry-run --json --yes --tag "$tag"; rc=$?
-    st="$(_release_dry_verdict < "$out")"
-    if [ "$rc" -eq 0 ] && [ "$st" = "ok" ]; then chosen="$tag"; break; fi
-  done
+  while IFS= read -r pfx; do
+    envs=(); [ -z "$pfx" ] || envs=("NPM_CONFIG_PREFIX=$pfx")
+    for tag in "v$TARGET_VERSION" "$TARGET_VERSION"; do
+      _run_bounded 300 "$out" env ${envs[@]+"${envs[@]}"} "$node" "$cli" update --dry-run --json --yes --tag "$tag"; rc=$?
+      st="$(_release_dry_verdict < "$out")"
+      if [ "$rc" -eq 0 ] && [ "$st" = "ok" ]; then chosen="$tag"; chosen_pfx="$pfx"; break 2; fi
+    done
+  done < <(_release_npm_prefixes "$gi")
   rm -f "$out"
+  envs=(); [ -z "$chosen_pfx" ] || envs=("NPM_CONFIG_PREFIX=$chosen_pfx")
   if [ -z "$chosen" ]; then
-    _refuse_banner "OpenClaw's own updater will not update this release install to $TARGET_VERSION (dry run: ${st:-no answer}). A release folder it cannot trace to a package manager or a checkout is 'unmanaged'." \
-      "Nothing was changed. The documented way to give it an owner is \`openclaw update --channel stable\` (git checkout -> npm package install); this script does not switch install types unasked."
+    _refuse_banner "OpenClaw's own updater will not update this release install to $TARGET_VERSION (dry run: ${st:-no answer}). A release folder it cannot trace to a package manager or a checkout is 'unmanaged'; no npm prefix tried (none, the launcher's recorded previous package, npm's global prefix, ~/.npm-global) made it an owned install." \
+      "Nothing was changed. Reinstall using the original method (OpenClaw's documented next action for an unmanaged install); this script does not switch install types unasked."
     return 78
   fi
-  _say "release   : OpenClaw's own updater accepts --tag $chosen for $gi (dry run: $st)"
+  _say "release   : OpenClaw's own updater accepts --tag $chosen for $gi (dry run: $st${chosen_pfx:+; owner found through NPM_CONFIG_PREFIX=$chosen_pfx})"
   if [ "$DRY_RUN" = "1" ]; then
     echo ""
     _say "DRY RUN - the release-launcher plan, touching nothing:"
     echo "    1. take the maintenance lock; prove the store cap on the serving release"
-    echo "    2. $node $cli update --yes --no-restart --tag $chosen   (gateway keeps serving; bounded ${RELEASE_PREPARE_TIMEOUT}s)"
+    echo "    2. ${chosen_pfx:+NPM_CONFIG_PREFIX=$chosen_pfx }$node $cli update --yes --no-restart --tag $chosen   (gateway keeps serving; bounded ${RELEASE_PREPARE_TIMEOUT}s)"
     echo "    3. raise the SQLite store cap in the PREPARED release (still no outage)"
     echo "    4. ONE restart: launchctl kickstart -k gui/$UIDN/$GATEWAY_LABEL; prove the new release answers /healthz 200 and holds"
     echo "    5. release the lock; record the measured down time. OpenClaw's launcher restores the previous release after two failed starts."
@@ -3823,7 +3928,7 @@ _release_launcher_upgrade() {
   fi
   out="$(mktemp "${TMPDIR:-/tmp}/oc-release.XXXXXX")" || { _lock_release; return 78; }
   _say "prepare   : openclaw update --yes --no-restart --tag $chosen, with the gateway SERVING (bound ${RELEASE_PREPARE_TIMEOUT}s)"
-  _run_bounded "$RELEASE_PREPARE_TIMEOUT" "$out" "$node" "$cli" update --yes --no-restart --tag "$chosen"; rc=$?
+  _run_bounded "$RELEASE_PREPARE_TIMEOUT" "$out" env ${envs[@]+"${envs[@]}"} "$node" "$cli" update --yes --no-restart --tag "$chosen"; rc=$?
   tail -n 30 "$out" | _mask_secrets | sed 's/^/    | /'
   rm -f "$out"
   if [ "$rc" -ne 0 ]; then

@@ -207,6 +207,8 @@ make_release_box() {   # <home> <current-release-version>
 <key>ProgramArguments</key><array><string>/bin/sh</string><string>$home/wrapper.sh</string><string>node</string><string>$gi/openclaw-launcher.mjs</string><string>gateway</string></array></dict></plist>
 EOF
   echo 1 > "$st/health"; echo 1000 > "$st/pid"
+  mkdir -p "$home/.npm-global/lib/node_modules/openclaw"; printf '{"name":"openclaw","version":"%s"}\n' "$2" > "$home/.npm-global/lib/node_modules/openclaw/package.json"
+  printf '{"previous":"%s/.npm-global/lib/node_modules/openclaw","version":"%s"}\n' "$home" "$2" > "$gi/releases/.trial"
 }
 # stand-ins: node (the release CLI), launchctl (kickstart -k replaces the process and, like the launcher, selects the prepared release)
 rel_stubs() {   # <home> <dry-status>
@@ -217,11 +219,11 @@ rel_stubs() {   # <home> <dry-status>
 case "\$1" in
   *openclaw.mjs)
     shift
-    echo "release-cli \$*" >> "$st/calls"
+    echo "release-cli \$* prefix=\${NPM_CONFIG_PREFIX:-none}" >> "$st/calls"
     if [ "\$1" = "update" ]; then
       case " \$* " in
-        *" --dry-run "*) if [ "$2" = ok ]; then echo '{"runId":"r1","run":{"status":"skipped","reason":"dry-run"},"dryRun":true,"root":"$gi/openclaw","installKind":"package","mode":"npm","actions":[],"notes":[]}'
-                         else echo '{"runId":"r1","dryRun":true,"installKind":"unknown","mode":"unknown","actions":[],"notes":[],"failures":[{"reason":"unmanaged"}]}'; fi; exit 0 ;;
+        *" --dry-run "*) if [ "$2" = ok ] || { [ "$2" = npm-owned ] && [ "\${NPM_CONFIG_PREFIX:-}" = "$home/.npm-global" ]; }; then echo '{"runId":"r1","run":{"status":"skipped","reason":"dry-run"},"dryRun":true,"root":"$gi/openclaw","installKind":"package","mode":"npm","actions":[],"notes":[]}'
+                         else echo '{"status":"skipped","mode":"unknown","root":"$gi/openclaw","reason":"unmanaged-package-install","runId":"r1","run":{"status":"skipped","reason":"unmanaged-package-install"}}'; fi; exit 0 ;;
         *) mkdir -p "$gi/releases/r-new/openclaw/dist"; printf '{"name":"openclaw","version":"$NEW_V"}\n' > "$gi/releases/r-new/openclaw/package.json"
            printf 'const MAX_STORES = 64;\n' > "$gi/releases/r-new/openclaw/dist/store-x.mjs"; echo '{"status":"ok"}'; exit 0 ;;
       esac
@@ -268,8 +270,19 @@ ok_if "U2f an outage was measured and recorded" 'grep -q "downMeasured\":true" "
 H3="$SB/h3"; mkdir -p "$H3/.openclaw"; make_release_box "$H3" "$OLD_V"; D3="$(rel_stubs "$H3" unmanaged)"
 OUT="$(run_rel "$H3" "$D3" --upgrade --target-version "$NEW_V")"; RC=$?
 ok_if "U2g an install OpenClaw's own updater skips as unmanaged refuses (rc 78) naming the documented conversion" \
-  '[ "$RC" -eq 78 ] && echo "$OUT" | grep -q "update --channel stable"'
+  '[ "$RC" -eq 78 ] && echo "$OUT" | grep -q "unmanaged" && echo "$OUT" | grep -q "no npm prefix tried"'
 ok_if "U2h ...and nothing was prepared or restarted" '! grep -qE "^release-cli update --yes|^launchctl kickstart" "$H3/.openclaw-state/calls"'
+
+# The real shape of a release install OpenClaw cannot trace (top-level status skipped, reason unmanaged-package-install) is
+# owned once the npm prefix it was converted from is supplied the documented way (NPM_CONFIG_PREFIX): upgraded with that
+# prefix on the prepare, and never restarted before the prepare finished.
+H9="$SB/h9"; mkdir -p "$H9/.openclaw"; make_release_box "$H9" "$OLD_V"; D9="$(rel_stubs "$H9" npm-owned)"
+OUT="$(run_rel "$H9" "$D9" --upgrade --target-version "$NEW_V")"; RC=$?
+ok_if "U2i an unmanaged-looking release install is owned through its recorded npm prefix and upgrades (rc=$RC)" \
+  '[ "$RC" -eq 0 ] && [ "$(pkgv "$H9/.openclaw/git-install/openclaw/package.json")" = "$NEW_V" ]'
+[ "$RC" -eq 0 ] || echo "$OUT" | tail -20
+ok_if "U2j the prepare ran with that prefix (and the first, prefix-less probe was the one OpenClaw skipped)" \
+  'grep -q "^release-cli update --yes --no-restart.* prefix=$H9/.npm-global$" "$H9/.openclaw-state/calls" && grep -q "^release-cli update --dry-run.* prefix=none$" "$H9/.openclaw-state/calls"'
 
 # ═══ U3 ═══════════════════════════════════════════════════════════════════════
 echo ""; echo "=== U3: the FTS5 scan leaves the stopped window ==="
@@ -278,7 +291,10 @@ make_npm_box() {   # <home> <fts-mode: clean|dirty>
   local home="$1" st="$1/.state" dir="$1/.stubs" pfx="$1/sup"
   mkdir -p "$home/.openclaw" "$home/Library/LaunchAgents" "$pfx/lib/node_modules/openclaw/dist" "$st" "$dir"
   cp "$STUBS"/* "$dir"/
-  printf '{"agents":{"defaults":{"workspace":"~/w"},"entries":{"main":{}}},"gateway":{"port":18789}}\n' > "$home/.openclaw/openclaw.json"
+  # Absolute agent paths, as real configs carry: under the state dir, under HOME, and outside both.
+  printf '{"agents":{"defaults":{"workspace":"%s/clawd"},"entries":{"main":{"workspace":"%s/.openclaw/workspaces/main","agentDir":"%s/.openclaw/agents/main/agent"},"ext":{"workspace":"/opt/ext-ws"}}},"gateway":{"port":18789}}\n' "$home" "$home" "$home" > "$home/.openclaw/openclaw.json"
+  mkdir -p "$home/.openclaw/state"; python3 -I -c 'import sqlite3,sys
+c=sqlite3.connect(sys.argv[1]); c.execute("pragma journal_mode=wal"); c.execute("create table t(x)"); c.executemany("insert into t values(?)",[(i,) for i in range(50)]); c.commit(); c.close()' "$home/.openclaw/state/openclaw.sqlite"
   printf '{"name":"openclaw","version":"%s"}\n' "$OLD_V" > "$pfx/lib/node_modules/openclaw/package.json"
   : > "$pfx/lib/node_modules/openclaw/dist/index.js"; printf 'const MAX_STORES = 200;\n' > "$pfx/lib/node_modules/openclaw/dist/store-x.mjs"
   cat > "$home/Library/LaunchAgents/ai.openclaw.gateway.plist" <<EOF
@@ -324,6 +340,8 @@ case "\${1:-} \${2:-}" in
   "doctor --fix")
     if [ "\${OPENCLAW_UPDATE_IN_PROGRESS:-}" = "1" ]; then
       echo "rehearsal state=\$OPENCLAW_STATE_DIR home=\$HOME gateway_loaded=\$([ -f "$st/loaded" ] && echo yes || echo no) clone_has_config=\$([ -f "\$OPENCLAW_STATE_DIR/openclaw.json" ] && echo yes || echo no)" >> "$st/calls"
+      echo "rehearsal-paths live_refs=\$(grep -c "\"$home/clawd\|\"$home/.openclaw/" "\$OPENCLAW_STATE_DIR/openclaw.json") ext_refs=\$(grep -c '/opt/ext-ws' "\$OPENCLAW_STATE_DIR/openclaw.json") clone_refs=\$(grep -c "\$OPENCLAW_STATE_DIR/agents/main/agent" "\$OPENCLAW_STATE_DIR/openclaw.json")" >> "$st/calls"
+      echo "rehearsal-db rows=\$(python3 -I -c 'import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute("select count(*) from t").fetchone()[0])' "\$OPENCLAW_STATE_DIR/state/openclaw.sqlite" 2>&1) snap_left=\$(ls "\$OPENCLAW_STATE_DIR"/state/*.snap 2>/dev/null | wc -l | tr -d ' ')" >> "$st/calls"
       [ -f "$st/slow" ] && { echo "Database engines ..."; sleep 20; }
     else echo "doctor live gateway_stopped=\$([ -f "$st/loaded" ] && echo no || echo yes)" >> "$st/calls"; fi
     echo "doctor: ok" ;;
@@ -360,6 +378,18 @@ ok_if "U3g doctor ran on a private clone of the state (not the live dir) BEFORE 
   'grep -q "^rehearsal state=.*\.rehearsal\..* gateway_loaded=yes clone_has_config=yes" "$H4/.state/calls" && ! grep -q "^rehearsal state=$H4/.openclaw " "$H4/.state/calls"'
 ok_if "U3h the live doctor still ran once, with the gateway stopped, and the clone was removed" \
   '[ "$(grep -c "^doctor live gateway_stopped=yes" "$H4/.state/calls")" = "1" ] && ! ls -d "$H4/.openclaw.rehearsal."* >/dev/null 2>&1'
+ok_if "U3k the rehearsal doctor saw NO live agent path (every workspace/agentDir moved into the clone; the path outside HOME went to a private empty dir) and the live config is untouched" \
+  'grep -q "^rehearsal-paths live_refs=0 ext_refs=0 clone_refs=1$" "$H4/.state/calls" && grep -q "\"$H4/clawd\"" "$H4/.openclaw/openclaw.json" && grep -q "/opt/ext-ws" "$H4/.openclaw/openclaw.json"'
+ok_if "U3l the clone's SQLite database is a consistent online-backup snapshot (50 rows read back, no leftover temp file)" \
+  'grep -q "^rehearsal-db rows=50 snap_left=0$" "$H4/.state/calls"'
+# A run killed during the rehearsal must not leave a full clone of the state (credentials included) beside the live directory.
+H10="$SB/h10"; make_npm_box "$H10" clean; touch "$H10/.state/slow"
+run_npm "$H10" --upgrade --target-version "$NEW_V" >/dev/null 2>&1 &
+for _i in $(seq 1 40); do ls -d "$H10/.openclaw.rehearsal."* >/dev/null 2>&1 && break; sleep 0.5; done
+ls -d "$H10/.openclaw.rehearsal."* >/dev/null 2>&1 && SAW_CLONE=1 || SAW_CLONE=0
+pkill -TERM -f "oc-atomic-upgrade.sh --upgrade --target-version $NEW_V"; wait
+ok_if "U3m the clone existed during the rehearsal and a killed run left none behind; the gateway is still serving" \
+  '[ "$SAW_CLONE" = 1 ] && ! ls -d "$H10/.openclaw.rehearsal."* >/dev/null 2>&1 && [ -f "$H10/.state/loaded" ]'
 H7="$SB/h7"; make_npm_box "$H7" clean; touch "$H7/.state/slow"
 OUT="$(OC_ATOMIC_DOCTOR_REHEARSAL_SECONDS=2 run_npm "$H7" --upgrade --target-version "$NEW_V")"; RC=$?
 ok_if "U3i a migration that does not fit the budget refuses (rc 78) BEFORE any stop: gateway still loaded and healthy, previous build back, live doctor never ran (rc=$RC)" \
