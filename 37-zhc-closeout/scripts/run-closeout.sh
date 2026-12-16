@@ -612,6 +612,24 @@ else
   exit 1
 fi
 
+# ZHC welcome for a NEW client (shared-utils/zhc_welcome): once, after the interview is complete and the
+# build is verified with closeout done. The script gates, locks and keeps the once-only marker shared with
+# the update path; a failed send is retried by the next closeout run. Never fatal. OC_ZHC_WELCOME=0 turns it off.
+zhc_welcome_step() {
+  [[ "${OC_ZHC_WELCOME:-1}" == "0" ]] && return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  # A copy or fixture run (state file outside this root) must never message a live owner.
+  [[ "$STATE_FILE" == "$OC_ROOT/workspace/.workforce-build-state.json" ]] || return 0
+  local _zw
+  for _zw in "$SKILL_DIR/../shared-utils/zhc_welcome/zhc_welcome.py" \
+             "$OC_ROOT/skills/shared-utils/zhc_welcome/zhc_welcome.py"; do
+    [[ -f "$_zw" ]] || continue
+    python3 "$_zw" --root "$OC_ROOT" start >>"$LOG_FILE" 2>&1 || log "WARN" "zhc-welcome returned non-zero (non-fatal)"
+    return 0
+  done
+  return 0
+}
+
 # ---- already done: a finished box is never re-checked ----
 # This sits ABOVE the wiring, routing and provider-smoke preflights on purpose.
 # A box whose closeout is done/sent is finished; re-running those preflights on
@@ -621,6 +639,7 @@ closeout_status=$(state_get '.closeoutStatus')
 if [[ "$closeout_status" == "done" || "$closeout_status" == "sent" ]] && "$WORKFORCE_PYTHON" "$COMPLETION_SCRIPT" "$STATE_FILE" --closeout >>"$LOG_FILE" 2>&1; then
   "$WORKFORCE_PYTHON" "$SKILL_DIR/scripts/cleanup-closeout.py" "$STATE_FILE" >>"$LOG_FILE" 2>&1 || log "WARN" "Verified cleanup pending; recovery identity retained"
   log "INFO" "closeoutStatus=$closeout_status -- verified completion; cleanup retried"
+  zhc_welcome_step
   exit 0
 fi
 
@@ -1705,5 +1724,6 @@ else
   # done column. Fail-soft.
   cc_card review
   log "INFO" "closeout complete -- closeoutStatus=done (PRD-2.8: all 7 closeoutDeliverables legs written + critical legs verified, resume cron removed)"
+  zhc_welcome_step
   exit 0
 fi
