@@ -43,6 +43,8 @@ on:
       - 'update-skills.sh'
       - 'scripts/weekly-full-update.sh'
       - 'scripts/oc-atomic-upgrade.sh'
+      - 'scripts/oc-supervisor-install.py'
+      - 'tests/unit/oc-atomic-layouts.test.sh'
       - 'scripts/run-with-deadline.py'
       - 'scripts/ghl-mcp-assert-runtime.sh'
       - 'tests/unit/updater-detach-bounded-stop.test.sh'
@@ -123,6 +125,8 @@ on:
       - 'update-skills.sh'
       - 'scripts/weekly-full-update.sh'
       - 'scripts/oc-atomic-upgrade.sh'
+      - 'scripts/oc-supervisor-install.py'
+      - 'tests/unit/oc-atomic-layouts.test.sh'
       - 'scripts/run-with-deadline.py'
       - 'scripts/ghl-mcp-assert-runtime.sh'
       - 'tests/unit/updater-detach-bounded-stop.test.sh'
@@ -207,3 +211,7 @@ jobs:
           chmod +x tests/unit/updater-detach-bounded-stop.test.sh tests/unit/box-update-lock.test.sh
           bash tests/unit/updater-detach-bounded-stop.test.sh
           bash tests/unit/box-update-lock.test.sh
+      - name: "Atomic upgrader: container, release-launcher and pre-staged doctor layouts"
+        run: |
+          chmod +x tests/unit/oc-atomic-layouts.test.sh
+          /bin/bash tests/unit/oc-atomic-layouts.test.sh

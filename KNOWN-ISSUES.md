@@ -320,6 +320,23 @@ exists on it, so the next roll is what re-applies the rename).
 
 ---
 
+## 7. `doctor --fix` on a large state can outrun the 300 s down-time rule
+
+**Symptom:** `oc-atomic-upgrade.sh` installs the new build, `doctor --fix` is killed at the 300 s rule, the box is rolled
+back (an outage for nothing). Seen on boxes with 59 to 82 agent databases or about 12 GB under `agents/`.
+
+**Root cause (measured 2026-12-16 on a 72-database box):** 75 s quiesce proof plus the upgrader's own FTS5 integrity scan
+(about 130 s) had used 213 s before doctor began. The scan now runs read-only BEFORE the stop (v1.10.0), and every window
+phase logs its seconds since the stop. What remains is doctor's own "Preserve original state" capture (OpenClaw allows it
+up to 20 minutes; it scales with database bytes). OpenClaw reuses an earlier capture only when no database page changed
+since, so it cannot be taken ahead of time while the gateway serves.
+
+**Mitigation:** none from this repo. A box whose window logs show doctor alone over the budget needs OpenClaw's own
+`openclaw update` (it rehearses the migration on private copies while the old gateway serves), or a deliberate, attended
+`OC_ATOMIC_DOWN_BUDGET_SECONDS` above 300. The 300 s rule itself is unchanged.
+
+---
+
 ## Filing upstream
 
 Issues 1-4 are core-runtime or infrastructure, not onboarding. File against the

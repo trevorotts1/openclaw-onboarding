@@ -1,5 +1,23 @@
 #!/usr/bin/env bash
-# oc-atomic-upgrade.sh — v1.9.0
+# oc-atomic-upgrade.sh — v1.10.0
+#
+# v1.10.0 (Big Fleet Roll 2026-12-16: three layouts refused or rolled back the pinned upgrader):
+#   * CONTAINER BOXES. `--container <name>` (or OC_ATOMIC_CONTAINER) targets exactly one container: it is the only
+#     thing stopped, started or exec'd into, and its name need not contain "openclaw" (Contabo: oc-<client>). With no
+#     name, more than one candidate REFUSES (exit 78) instead of "the first one" on a shared host. The state root is
+#     the folder the container's bind mount provides (the host's own /data/.openclaw is a stub); openclaw and npm run
+#     INSIDE the container (a throw-away container of the same image while it is stopped), so the host needs no
+#     node/npm and the package stays owned by the gateway's user. One stop, one start: the stopped window can now run
+#     every step, so nothing is left for a second restart (a docker VPS on 2026-12-16 had two outages: ROLLBACK FAILED because
+#     npm could not run in the window, then a second restart to load the store cap that never ran).
+#   * RELEASE-LAUNCHER MACS (LaunchAgent runs <state>/git-install/openclaw-launcher.mjs). Updated the way OpenClaw
+#     documents: its own `update --no-restart` prepares the release while the old gateway serves, the store cap is
+#     raised in the prepared release, then ONE restart. Refuses, naming the documented conversion, when OpenClaw
+#     itself cannot own the install.
+#   * DOCTOR OVER THE 300 s BUDGET. The FTS5 integrity scan (130 s of the 213 s a 72-database 12 GB box spent before
+#     doctor began) now runs read-only BEFORE the stop; the stopped window skips it only when every database was
+#     proven clean. Every window phase logs its seconds since the stop. Doctor's own original-state capture (up to
+#     20 minutes, scales with database bytes) cannot be moved out of the window from here: see KNOWN-ISSUES.
 #
 # THE ONLY SAFE WAY TO MOVE A BOX ONTO A NEW OPENCLAW BUILD.
 #
@@ -368,7 +386,7 @@
 
 set -uo pipefail
 
-VERSION="1.9.0"
+VERSION="1.10.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MIGRATOR="$SCRIPT_DIR/oc-schema-migrate.py"
 SUP_HELPER="$SCRIPT_DIR/oc-supervisor-install.py"
@@ -377,6 +395,13 @@ ORIG_PATH="$PATH"
 MODE=""
 TARGET_VERSION=""
 DRY_RUN=0
+# v1.10.0: the ONE docker container this run may touch (--container <name> / OC_ATOMIC_CONTAINER). A shared host
+# runs many clients' containers; without a name the only auto-detected target is a single *openclaw* container.
+DOCKER_CTR="${OC_ATOMIC_CONTAINER:-}"; [ -z "$DOCKER_CTR" ] || export OC_ATOMIC_CONTAINER
+SUP_LAYOUT=""     # npm | docker | release-launcher (oc-supervisor-install.py `layout`)
+SUP_RESOLVE_RC="" # v1.10.0: the helper's exit code (3 = named container absent, 4 = several candidates)
+SHIM_DIR=""       # v1.10.0: private dir of openclaw/npm shims that run INSIDE the target container
+FTS_PRESCAN_CLEAN=0   # v1.10.0: 1 once every database was proven FTS5-clean while the gateway still served
 
 # A non-integer timeout would make `[ "$i" -ge "$t" ]` error forever; fall back.
 _uint() { case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
@@ -653,7 +678,10 @@ _measured_version() {
 _resolve_supervisor_install() {
   local out rc node_dir pv
   out="$(python3 "$SUP_HELPER" show 2>/dev/null)"; rc=$?
+  SUP_RESOLVE_RC="$rc"
   [ "$rc" -eq 1 ] && return 0
+  # rc 3/4 (v1.10.0): the named container is not on this host / several could be the box and none was named
+  SUP_LAYOUT="$(printf '%s\n' "$out" | sed -n 's/^layout=//p' | head -1)"
   [ "$rc" -eq 0 ] || return 1
   SUP_PKG_ROOT="$(printf '%s\n' "$out" | sed -n 's/^pkg_root=//p' | head -1)"
   SUP_PREFIX="$(printf '%s\n' "$out" | sed -n 's/^prefix=//p' | head -1)"
@@ -662,7 +690,18 @@ _resolve_supervisor_install() {
   SUP_UNIT="$(printf '%s\n' "$out" | sed -n 's/^unit=//p' | head -1)"
   node_dir="$(printf '%s\n' "$out" | sed -n 's/^node=//p' | head -1)"
   [ -n "$node_dir" ] && node_dir="$(dirname "$node_dir")"
+  if [ "$SUP_LAYOUT" = "release-launcher" ]; then
+    [ -n "$SUP_PKG_ROOT" ] || return 1
+    _say "supervisor install: OpenClaw release launcher, release $SUP_PKG_ROOT (measured $(_measured_version))"
+    return 0
+  fi
   [ -n "$SUP_PKG_ROOT" ] && [ -n "$SUP_PREFIX" ] || return 1
+  if [ "$SUP_SOURCE" = "docker" ]; then
+    # v1.10.0: the host's node/npm are never used; openclaw and npm run inside the target container (_docker_shims)
+    _docker_shims "$out" || return 1
+    _say "supervisor install: $SUP_PKG_ROOT  (container $(printf '%s\n' "$out" | sed -n 's/^container=//p' | head -1), prefix $SUP_PREFIX, npm and openclaw run inside it, measured $(_measured_version))"
+    return 0
+  fi
   # ORDER MATTERS (v1.2.3): the supervisor's node dir must END UP FIRST. npm is a
   # `#!/usr/bin/env node` script, so it runs under the first `node` on PATH, and so do
   # the package's own lifecycle scripts (openclaw's preinstall refuses a node below its
@@ -696,6 +735,77 @@ _npm_install() {
   fi
 }
 
+# ── v1.10.0 THE DOCKER TARGET. Prints the ONE container this run may stop, start and exec into.
+# ── rc 2 = several candidates and none was named (a shared host: never "the first"), rc 1 = none.
+_docker_ctr() {
+  local all n
+  if [ -n "$DOCKER_CTR" ]; then printf '%s' "$DOCKER_CTR"; return 0; fi
+  all="$(docker ps -a --format '{{.Names}}' 2>/dev/null)"
+  if printf '%s\n' "$all" | grep -qx 'openclaw'; then printf 'openclaw'; return 0; fi
+  all="$(printf '%s\n' "$all" | grep 'openclaw')"
+  n="$(printf '%s\n' "$all" | grep -c .)"
+  [ "$n" -gt 1 ] && return 2
+  [ "$n" -eq 1 ] && { printf '%s' "$all"; return 0; }
+  return 1
+}
+
+# The box's real state root. On a docker host /data/.openclaw is a stub (or absent): the root is the folder the
+# container's bind mount puts there, which oc-supervisor-install.py reads from `docker inspect`.
+_resolve_docker_root() {
+  local r
+  r="$(python3 "$SUP_HELPER" root 2>/dev/null)"
+  if [ -n "$r" ] && [ -f "$r/openclaw.json" ]; then
+    OC_ROOT_DIR="$r"; OC_CONFIG="$r/openclaw.json"; LOCK_FILE="$r/.openclaw-maintenance-lock"
+    return 0
+  fi
+  return 1
+}
+
+# Shims so every `openclaw` and `npm` this script runs executes INSIDE the target container (its own node, its own
+# user, so the package it writes is owned by the gateway's user) while the container runs, and in a throw-away
+# container of the SAME image with the SAME mounts, user and environment while it is stopped. The host needs no
+# node or npm. Host paths in arguments are translated to the container's. A docker VPS on 2026-12-16: the stopped window
+# had no way to run npm, so the run ended in ROLLBACK FAILED and the box needed a second restart.
+_docker_shims() {
+  local info="$1" c user mounts
+  c="$(printf '%s\n' "$info" | sed -n 's/^container=//p' | head -1)"
+  [ -n "$c" ] || return 1
+  mounts="$(printf '%s\n' "$info" | sed -n 's/^mounts=//p' | head -1)"
+  user="$(printf '%s\n' "$info" | sed -n 's/^user=//p' | head -1)"
+  [ -n "$SHIM_DIR" ] && [ -d "$SHIM_DIR" ] || SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oc-atomic-shim.XXXXXX")" || return 1
+  cat > "$SHIM_DIR/ctr-run" <<'CTR_RUN'
+#!/bin/bash
+tool="$(basename "$0")"
+c="$OC_CTR_NAME"
+IFS=';' read -ra M <<< "$OC_CTR_MOUNTS"
+args=()
+for a in "$@"; do
+  for m in "${M[@]}"; do
+    s="${m%%>*}"; d="${m#*>}"
+    case "$a" in "$s"|"$s"/*) a="$d${a#"$s"}"; break ;; esac
+  done
+  args+=("$a")
+done
+if [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = "true" ]; then
+  exec docker exec -i "$c" "$tool" ${args[@]+"${args[@]}"}
+fi
+v=()
+for m in "${M[@]}"; do v+=(-v "${m%%>*}:${m#*>}"); done
+img="$(docker inspect -f '{{.Config.Image}}' "$c")"
+wd="$(docker inspect -f '{{.Config.WorkingDir}}' "$c")"
+exec docker run --rm -i --entrypoint "" ${OC_CTR_USER:+-u "$OC_CTR_USER"} ${wd:+-w "$wd"} \
+  --env-file <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c") \
+  ${v[@]+"${v[@]}"} "$img" "$tool" ${args[@]+"${args[@]}"}
+CTR_RUN
+  chmod +x "$SHIM_DIR/ctr-run"
+  ln -sf ctr-run "$SHIM_DIR/openclaw"; ln -sf ctr-run "$SHIM_DIR/npm"
+  export OC_CTR_NAME="$c" OC_CTR_MOUNTS="$mounts" OC_CTR_USER="$user"
+  PATH="$SHIM_DIR:$PATH"; export PATH
+  [ -z "${OC_ATOMIC_NPM:-}" ] && NPM_BIN="$SHIM_DIR/npm"
+  return 0
+}
+_shim_cleanup() { [ -n "$SHIM_DIR" ] && rm -rf "$SHIM_DIR" 2>/dev/null; SHIM_DIR=""; return 0; }
+
 # ── Supervisor detection. Reports what would RESPAWN the gateway, because that
 # ── is the thing a quiesce has to defeat — not merely what is running now.
 # NOTE: this runs inside `$( )`. Anything it assigns is discarded when that
@@ -705,6 +815,11 @@ _detect_supervisor() {
   if command -v launchctl >/dev/null 2>&1 \
      && launchctl print "gui/$UIDN/$GATEWAY_LABEL" >/dev/null 2>&1; then
     printf 'launchd'
+    return 0
+  fi
+  if [ -n "$DOCKER_CTR" ] && command -v docker >/dev/null 2>&1; then
+    # an explicit target is the only docker answer: it exists or the supervisor is "none"
+    if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$DOCKER_CTR"; then printf 'docker'; else printf 'none'; fi
     return 0
   fi
   if command -v docker >/dev/null 2>&1 \
@@ -740,14 +855,10 @@ _gateway_pid() {
         | awk -F'=' '/^[[:space:]]*pid =/{gsub(/[^0-9]/,"",$2); print $2; exit}'
       ;;
     docker)
-      if docker inspect -f '{{.State.Running}}' openclaw 2>/dev/null | grep -q true; then
-        docker inspect -f '{{.State.Pid}}' openclaw 2>/dev/null | grep -E '^[1-9][0-9]*$'
-      else
-        # CAN016: compose layout (<project>-openclaw-1). The FIRST openclaw-named
-        # running container wins; the literal-name branch above stays exact.
-        local c
-        c="$(docker ps --format '{{.Names}}' 2>/dev/null | grep 'openclaw' | head -1)"
-        [ -n "$c" ] && docker inspect -f '{{.State.Pid}}' "$c" 2>/dev/null | grep -E '^[1-9][0-9]*$'
+      local c
+      c="$(_docker_ctr)" || return 0
+      if docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null | grep -q true; then
+        docker inspect -f '{{.State.Pid}}' "$c" 2>/dev/null | grep -E '^[1-9][0-9]*$'
       fi
       ;;
     *) printf '' ;;
@@ -776,11 +887,8 @@ _gateway_loaded() {
   case "$SUPERVISOR" in
     launchd) _job_loaded "$GATEWAY_LABEL" ;;
     docker)
-      [ "$(docker inspect -f '{{.State.Running}}' openclaw 2>/dev/null)" = "true" ] && return 0
-      # CAN016: compose layout container
-      local c
-      c="$(docker ps --format '{{.Names}}' 2>/dev/null | grep 'openclaw' | head -1)"
-      [ -n "$c" ] && [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = "true" ]
+      local c; c="$(_docker_ctr)" || return 1
+      [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = "true" ]
       ;;
     *)       return 1 ;;
   esac
@@ -818,7 +926,18 @@ _healthz_ok() {
   if [ "$(_gateway_tls)" = "1" ]; then s=https; k="-k"; fi
   # shellcheck disable=SC2086  # k is empty or the single word -k
   [ "$(curl -s $k -o /dev/null -w '%{http_code}' --max-time 3 \
-        "$s://127.0.0.1:$port/healthz" 2>/dev/null)" = "200" ]
+        "$s://127.0.0.1:$port/healthz" 2>/dev/null)" = "200" ] && return 0
+  # v1.10.0: a docker gateway that publishes no host port answers only inside its container
+  [ "$SUPERVISOR" = "docker" ] && _healthz_in_container "$s" "$port"
+}
+# The same probe from inside the target container (node's fetch: the image has node, not always curl).
+_healthz_in_container() {
+  local c
+  c="$(_docker_ctr)" || return 1
+  [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = "true" ] || return 1
+  docker exec -i -e NODE_TLS_REJECT_UNAUTHORIZED=0 "$c" node -e \
+    "fetch('$1://127.0.0.1:$2/healthz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))" \
+    </dev/null >/dev/null 2>&1
 }
 
 _config_sha() {
@@ -1245,6 +1364,7 @@ _trap_exit() {
   fi
   _lock_release
   _down_record >/dev/null 2>&1 || true
+  _shim_cleanup
   # v1.8.0: the lease this run took (do_upgrade's own trap used to do only this, and it replaced the
   # lock release; now ONE handler does both, so no exit path can drop either).
   _lease_release 2>/dev/null || true
@@ -1298,17 +1418,11 @@ _stop_gateway_job() {
       _ok "gateway job booted out of gui/$UIDN (not merely restarted)"
       ;;
     docker)
-      # CAN016: compose layout container (<project>-openclaw-1). Same contract as
-      # the literal-name case: an explicit stop is not revived by restart policy.
+      # Exactly the one target container (v1.10.0): an explicit stop is not revived by restart policy.
       local c
-      c="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep 'openclaw' | head -1)"
-      if [ -n "$c" ]; then
-        docker stop "$c" >/dev/null 2>&1 || return 1
-        _ok "container $c stopped (restart:unless-stopped does not revive an explicit stop)"
-      else
-        docker stop openclaw >/dev/null 2>&1 || return 1
-        _ok "container openclaw stopped (restart:unless-stopped does not revive an explicit stop)"
-      fi
+      c="$(_docker_ctr)" || { _err "no single docker target (several containers could be this box: pass --container <name>)"; return 1; }
+      docker stop "$c" >/dev/null 2>&1 || return 1
+      _ok "container $c stopped (restart:unless-stopped does not revive an explicit stop)"
       ;;
   esac
   return 0
@@ -1612,7 +1726,7 @@ _start_gateway() {
       # (e.g. 5) while the job really did load. _prove_started measures it.
       launchctl bootstrap "gui/$UIDN" "$plist" >/dev/null 2>&1
       ;;
-    docker) docker start openclaw >/dev/null 2>&1 || { local c; c="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep 'openclaw' | head -1)"; [ -n "$c" ] && docker start "$c" >/dev/null 2>&1; } || return 1 ;;
+    docker) local c; c="$(_docker_ctr)" && docker start "$c" >/dev/null 2>&1 || return 1 ;;
     none)   return 0 ;;
   esac
   return 0
@@ -1636,8 +1750,7 @@ _restore_gateway_step() {
     docker)
       if ! _gateway_loaded; then
         local c
-        c="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep 'openclaw' | head -1)"
-        if [ -n "$c" ]; then docker start "$c" >/dev/null 2>&1; else docker start openclaw >/dev/null 2>&1; fi
+        c="$(_docker_ctr)" && docker start "$c" >/dev/null 2>&1
         return 1
       fi
       ;;
@@ -2308,6 +2421,8 @@ IFS= read -r -d '' JS_FTS_REPAIR <<'JS_FTS5'
 const {DatabaseSync} = require('node:sqlite');
 const fs = require('fs'), path = require('path');
 const root = process.argv[process.argv.length - 1];
+// v1.10.0 OC_FTS_CHECK_ONLY=1: the pre-stop scan. Read-only connections, nothing rebuilt, every non-ok database is DIRTY.
+const CHECK_ONLY = process.env.OC_FTS_CHECK_ONLY === '1';
 const names = new Set(['openclaw-agent.sqlite', 'openclaw.sqlite']);
 const FTS = [/^malformed inverted index for FTS5 table (?:main\.)?([A-Za-z0-9_]+)$/,
              /^fts5: corruption .* table "([A-Za-z0-9_]+)"$/];
@@ -2332,10 +2447,11 @@ mem.close();
 for (const f of files) {
   let d, stage = 'check';
   try {
-    d = new DatabaseSync(f);
+    d = new DatabaseSync(f, CHECK_ONLY ? {readOnly: true} : {});
     d.exec('PRAGMA busy_timeout=5000');
     const found = rows(d);
     if (isOk(found)) { n.clean++; console.log('CLEAN ' + f); continue; }
+    if (CHECK_ONLY) { n.skipped++; console.log('DIRTY ' + f + ' findings=' + found.length + ' (repair runs in the stopped window)'); continue; }
     const tabs = new Set(); let other = 0;
     for (const msg of found) { const x = FTS.map((re) => re.exec(msg)).find(Boolean); if (x) tabs.add(x[1]); else other++; }
     if (other || !tabs.size) {
@@ -2368,8 +2484,46 @@ JS_FTS5
 # rc 0 = the repair ran to its summary with fail=0 (a clean, fixed, skipped or unchecked database is
 # doctor's to judge); rc 1 = the reason is in DOCTOR_WHY and the caller rolls back. A summary line is
 # required: `node -e ""` exits 0 and prints nothing, and a hit bound is UNDETERMINED, never clean.
+# v1.10.0 PRE-STOP SCAN. The scan above read every agent database inside the stopped window: 130 s of the 213 s
+# a 72-database, 12 GB box (2026-12-16) had spent before doctor even started, so doctor was killed
+# at the 300 s rule with 87 s left. The same read-only check now runs BEFORE the stop, while the old gateway
+# still serves. Only a scan that proves EVERY database clean lets the stopped window skip it; anything else
+# (a dirty, unchecked or failed database, no summary, a timeout) leaves the in-window repair exactly as it was.
+_fts_prescan() {
+  local out rc total clean line
+  FTS_PRESCAN_CLEAN=0
+  [ "${OC_ATOMIC_FTS_PRESCAN:-1}" = "1" ] || return 0
+  out="$(mktemp "${TMPDIR:-/tmp}/oc-fts5pre.XXXXXX")" || return 0
+  _say "FTS5 pre-scan (read-only, gateway still serving, bound ${FTS_TIMEOUT}s): so the stopped window does not pay for it"
+  OC_FTS_CHECK_ONLY=1 _run_bounded "$FTS_TIMEOUT" "$out" node -e "$JS_FTS_REPAIR" "$OC_ROOT_DIR"; rc=$?
+  line="$(grep '^FTS_REPAIR_SUMMARY ' "$out" | tail -1)"
+  grep -E '^(DIRTY|UNCHECKED|FAIL) ' "$out" | cut -c1-240 | _mask_secrets | sed 's/^/    | /'
+  rm -f "$out"
+  if [ "$rc" -eq 0 ] && [ -n "$line" ]; then
+    total="$(printf '%s' "$line" | sed -n 's/.* total=\([0-9]*\) .*/\1/p')"
+    clean="$(printf '%s' "$line" | sed -n 's/.* clean=\([0-9]*\) .*/\1/p')"
+    if [ -n "$total" ] && [ "$total" -gt 0 ] && [ "$total" = "$clean" ]; then
+      FTS_PRESCAN_CLEAN=1
+      _ok "FTS5 pre-scan: all $total databases clean while the gateway served - the stopped window will not repeat the scan"
+      return 0
+    fi
+  fi
+  _say "FTS5 pre-scan did not prove every database clean ($line) - the repair stays inside the stopped window"
+  return 0
+}
+
+# One line per stopped-window phase: seconds since the stop, so the next over-budget run says where the time went.
+_down_phase() {
+  [ -n "$DOWN_STARTED" ] || return 0
+  _say "window     : $1 (+$(( $(_now) - DOWN_STARTED ))s since the stop; rule ${DOWN_BUDGET}s)"
+}
+
 _repair_fts5() {
   local out rc _fts_bound="$FTS_TIMEOUT" _fts_left
+  if [ "$FTS_PRESCAN_CLEAN" = "1" ]; then
+    _ok "FTS5 repair: not repeated in the stopped window - every database was proven clean before the stop"
+    return 0
+  fi
   out="$(mktemp "${TMPDIR:-/tmp}/oc-fts5.XXXXXX")" || {
     DOCTOR_WHY="could not create a temp file for the FTS5 repair output"; return 1; }
   # v1.8.0: the repair runs with the gateway ALREADY DOWN, so it is inside the down-time window and is
@@ -3526,20 +3680,145 @@ do_rebind_container() {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
+# v1.10.0 RELEASE-LAUNCHER LAYOUT (a Mac whose LaunchAgent runs ~/.openclaw/git-install/openclaw-launcher.mjs)
+# ─────────────────────────────────────────────────────────────────────────────
+# There is no npm package to replace: OpenClaw builds each version as a release folder beside the serving one,
+# switches the <state>/git-install/openclaw link at the next gateway start, and its launcher puts the previous
+# release back after two failed starts (docs: install/updating, "Git checkouts that run from releases"). The
+# documented update is the release's own `openclaw update`, run by the release itself. So this run:
+#   1. asks OpenClaw's own updater, with --dry-run, whether it owns this install (refuses with the documented
+#      conversion command when it does not; nothing changed);
+#   2. prepares the target with `openclaw update --yes --no-restart --tag <target>` while the old gateway SERVES
+#      (build, candidate checks and plugin sync: no outage);
+#   3. raises the SQLite store cap in the PREPARED release (the old gateway keeps serving);
+#   4. restarts the gateway ONCE (the only outage, measured stop -> first /healthz 200) and proves the new
+#      release is the one answering. OpenClaw's launcher is the rollback.
+RELEASE_PREPARE_TIMEOUT="$(_uint "${OC_ATOMIC_RELEASE_PREPARE_TIMEOUT:-}" 1800)"
+_release_json_field() {
+  python3 -I -c 'import json,sys
+t = sys.stdin.read()
+try:
+    d = json.loads(t[t.index("{"):])
+    v = d.get(sys.argv[1])
+    print("" if v is None else v)
+except Exception:
+    print("")' "$1"
+}
+# The release folder `update --no-restart` just prepared: a releases/<id>/openclaw at the target that is not the selected one.
+_release_pending_dir() {
+  python3 -I -c 'import glob, json, os, sys
+gi, target = sys.argv[1], sys.argv[2]
+cur = os.path.realpath(os.path.join(gi, "openclaw"))
+for d in sorted(glob.glob(os.path.join(gi, "releases", "*", "openclaw"))):
+    try:
+        if os.path.realpath(d) != cur and json.load(open(os.path.join(d, "package.json"))).get("version") == target:
+            print(d); sys.exit(0)
+    except Exception:
+        pass
+sys.exit(1)' "$1" "$TARGET_VERSION"
+}
+_release_launcher_upgrade() {
+  local gi node cli out tag chosen="" rc st reason pending hw
+  gi="$(dirname "$SUP_ENTRY")"; cli="$gi/openclaw/openclaw.mjs"
+  node="$(python3 "$SUP_HELPER" node 2>/dev/null)"; [ -n "$node" ] || node="$(command -v node 2>/dev/null)"
+  if [ "$SUPERVISOR" != "launchd" ] || [ ! -f "$cli" ] || [ -z "$node" ]; then
+    _refuse_banner "This gateway runs OpenClaw's release launcher ($SUP_ENTRY) but its release CLI ($cli) or node is missing, or the supervisor is not launchd." "Nothing was changed."
+    return 78
+  fi
+  if [ "$OLD_VERSION" = "$TARGET_VERSION" ] && _prove_gateway_on_target; then
+    _ok "already on $TARGET_VERSION, gateway running it - nothing to do."
+    return 0
+  fi
+  out="$(mktemp "${TMPDIR:-/tmp}/oc-release.XXXXXX")" || return 78
+  for tag in "v$TARGET_VERSION" "$TARGET_VERSION"; do
+    _run_bounded 300 "$out" "$node" "$cli" update --dry-run --json --yes --tag "$tag"; rc=$?
+    st="$(_release_json_field status < "$out")"; reason="$(_release_json_field reason < "$out")"
+    if [ "$rc" -eq 0 ] && [ -n "$st" ] && [ "$st" != "skipped" ] && [ "$st" != "failed" ] && [ "$st" != "error" ]; then chosen="$tag"; break; fi
+  done
+  rm -f "$out"
+  if [ -z "$chosen" ]; then
+    _refuse_banner "OpenClaw's own updater will not update this release install to $TARGET_VERSION (dry run: status '${st:-none}', reason '${reason:-none}'). A release folder it cannot trace to a package manager or a checkout is 'unmanaged'." \
+      "Nothing was changed. The documented way to give it an owner is \`openclaw update --channel stable\` (git checkout -> npm package install); this script does not switch install types unasked."
+    return 78
+  fi
+  _say "release   : OpenClaw's own updater accepts --tag $chosen for $gi (dry run: $st)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo ""
+    _say "DRY RUN - the release-launcher plan, touching nothing:"
+    echo "    1. take the maintenance lock; prove the store cap on the serving release"
+    echo "    2. $node $cli update --yes --no-restart --tag $chosen   (gateway keeps serving; bounded ${RELEASE_PREPARE_TIMEOUT}s)"
+    echo "    3. raise the SQLite store cap in the PREPARED release (still no outage)"
+    echo "    4. ONE restart: launchctl kickstart -k gui/$UIDN/$GATEWAY_LABEL; prove the new release answers /healthz 200 and holds"
+    echo "    5. release the lock; record the measured down time. OpenClaw's launcher restores the previous release after two failed starts."
+    return 0
+  fi
+  _lock_acquire || { _refuse_banner "Could not acquire the maintenance lock." "Nothing was changed."; return 78; }
+  if ! _oc_store_precondition; then
+    _lock_release
+    _refuse_banner "REFUSING: store-cap precondition unproven (protected stores=${STORE_COUNT:-unknown}, peak need=${STORE_NEEDED:-unknown})." "Nothing was changed to the running service."
+    return 78
+  fi
+  out="$(mktemp "${TMPDIR:-/tmp}/oc-release.XXXXXX")" || { _lock_release; return 78; }
+  _say "prepare   : openclaw update --yes --no-restart --tag $chosen, with the gateway SERVING (bound ${RELEASE_PREPARE_TIMEOUT}s)"
+  _run_bounded "$RELEASE_PREPARE_TIMEOUT" "$out" "$node" "$cli" update --yes --no-restart --tag "$chosen"; rc=$?
+  tail -n 30 "$out" | _mask_secrets | sed 's/^/    | /'
+  rm -f "$out"
+  if [ "$rc" -ne 0 ]; then
+    _lock_release
+    _refuse_banner "OpenClaw's own update to $TARGET_VERSION failed or timed out before activation (exit $rc). Its candidate checks run while the old gateway serves, so the box lost no uptime." \
+      "Nothing was restarted; the old release is still selected. See the output above."
+    return 78
+  fi
+  if ! pending="$(_release_pending_dir "$gi")"; then
+    _lock_release
+    _refuse_banner "The update exited 0 but no prepared release at $TARGET_VERSION was found under $gi/releases." "Nothing was restarted."
+    return 78
+  fi
+  python3 "$SCRIPT_DIR/oc-sqlite-store-cap.py" --no-restart --root "$OC_ROOT_DIR" --git-install "$pending" 2>&1 | sed 's/^/[oc-atomic-upgrade] /'
+  if ! python3 "$SCRIPT_DIR/oc-sqlite-store-cap.py" --check --json --agents "${STORE_NEEDED:-200}" --root "$OC_ROOT_DIR" --git-install "$pending" >/dev/null 2>&1 && [ "${STORE_NEEDED:-0}" -gt 64 ]; then
+    _lock_release
+    _err "STUCK: the prepared release $pending is NOT at the store cap and the next gateway start will select it. The gateway was not restarted."
+    return 71
+  fi
+  # ── the one outage ──
+  STATE_QUIESCED=1
+  _down_mark_stopped "the gateway is being restarted onto the prepared release"
+  launchctl kickstart -k "gui/$UIDN/$GATEWAY_LABEL" >/dev/null 2>&1
+  if ! _prove_started; then
+    _err "the gateway did not come back healthy on the prepared release; OpenClaw's launcher switches back to the previous release after two failed starts - check \`openclaw update status\` and /healthz"
+    _lock_release; _down_record >/dev/null 2>&1 || true
+    return 70
+  fi
+  _resolve_supervisor_install >/dev/null 2>&1 || true
+  if [ "$(_measured_version)" != "$TARGET_VERSION" ]; then
+    _err "the gateway answers but the selected release measures '$(_measured_version)', not $TARGET_VERSION (the launcher may have switched back)"
+    STATE_QUIESCED=0; _lock_release; _down_record >/dev/null 2>&1 || true
+    return 71
+  fi
+  STATE_QUIESCED=0
+  _lock_release || _warn "the maintenance lock is still on disk - fix before the next roll"
+  _down_mark_serving; _down_record || true
+  _ok "RELEASE UPGRADE COMPLETE: $OLD_VERSION -> $(_measured_version) (measured); down ${DOWN_SECONDS:-0}s (rule: at most ${DOWN_BUDGET}s)"
+  return 0
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
 # DETECT
 # ─────────────────────────────────────────────────────────────────────────────
 do_detect() {
   local verdict json rc mv
   _resolve_root
   SUPERVISOR="$(_detect_supervisor)"
+  [ "$SUPERVISOR" = "docker" ] && command -v python3 >/dev/null 2>&1 && _resolve_docker_root
   if command -v python3 >/dev/null 2>&1 && [ -f "$SUP_HELPER" ] && ! _resolve_supervisor_install; then
     echo "install    : UNRESOLVABLE (the supervisor definition names no installed openclaw package)"
     SUP_PKG_ROOT=""
   fi
+  _shim_cleanup
   mv="$(_measured_version)"
 
   echo "config     : $OC_CONFIG"
-  echo "supervisor : $SUPERVISOR"
+  echo "supervisor : $SUPERVISOR${SUP_LAYOUT:+ ($SUP_LAYOUT)}${DOCKER_CTR:+ container=$DOCKER_CTR}"
   if [ -n "$SUP_PKG_ROOT" ]; then
     echo "install    : $SUP_PKG_ROOT (the package the supervisor launches; PATH copy: $(_path_version | grep . || echo none))"
     echo "version    : ${mv:-UNMEASURABLE} (MEASURED from that package.json, never a recorded value)"
@@ -3660,10 +3939,33 @@ do_upgrade() {
   if _running_in_container; then
     _refuse_banner \
       "This script is running INSIDE A CONTAINER. Its OpenClaw binary lives in the image, which this repo does not build or pull, so the binary change and the config change cannot be made atomic. The host's docker daemon is not reachable from in here either." \
-      "Nothing was changed. Run this on the HOST, not inside the container."
+      "Nothing was changed. Run this on the HOST, not inside the container: on the host, name the box's container with --container <name> (a shared host runs many clients' containers; only that one is stopped and started)."
     return 79
   fi
   SUPERVISOR="$(_detect_supervisor)"
+  if [ -n "$DOCKER_CTR" ] && [ "$SUPERVISOR" != "docker" ]; then
+    _refuse_banner "--container $DOCKER_CTR names no container on this host (docker ps -a lists none with that exact name, or docker is unreachable)." \
+      "Nothing was changed. Name the box's container exactly (docker ps -a --format '{{.Names}}')."
+    return 78
+  fi
+  if [ "$SUPERVISOR" = "docker" ]; then
+    local _ctr_rc=0
+    _docker_ctr >/dev/null || _ctr_rc=$?
+    if [ "$_ctr_rc" -ne 0 ]; then
+      _refuse_banner "More than one container on this host could be this box ($(docker ps -a --format '{{.Names}}' 2>/dev/null | grep openclaw | tr '\n' ' ')) and none was named. Guessing on a shared host could stop another client's gateway." \
+        "Nothing was changed. Re-run with --container <exact container name>."
+      return 78
+    fi
+    # An explicit container, or a host root with no config of its own, must resolve through the mounts; an auto-detected
+    # box whose host-side root already holds the config (the pre-1.10.0 layout) keeps it.
+    # Pin the target for the whole run: a box that is stopped in the window must still be THE box.
+    DOCKER_CTR="$(_docker_ctr)"; export OC_ATOMIC_CONTAINER="$DOCKER_CTR"
+    if command -v python3 >/dev/null 2>&1 && ! _resolve_docker_root && { [ -n "$DOCKER_CTR" ] || [ ! -f "$OC_CONFIG" ]; }; then
+      _refuse_banner "The container's state root could not be read from its bind mounts (no mount puts an openclaw.json at <mount>/.openclaw for /data, or at a mount destined for a .openclaw folder). The host's own /data/.openclaw is NOT this box's state." \
+        "Nothing was changed."
+      return 78
+    fi
+  fi
   # What the rollback must put back, recorded BEFORE anything is stopped.
   _gateway_loaded && GATEWAY_LOADED_AT_START=1
 
@@ -3712,8 +4014,12 @@ do_upgrade() {
     return 78
   fi
   if ! _resolve_supervisor_install; then
-    _refuse_banner "The gateway supervisor definition (LaunchAgent plist / systemd unit) does not name an installed openclaw package, so the install it launches cannot be measured. PATH is NOT a substitute: it can be a different copy at a different version." \
-      "Nothing was changed."
+    case "$SUP_RESOLVE_RC" in
+      3) _refuse_banner "The container named with --container does not exist on this host." "Nothing was changed." ;;
+      4) _refuse_banner "Several containers could be this box and none was named: a shared host must never be guessed." "Nothing was changed. Re-run with --container <exact container name>." ;;
+      *) _refuse_banner "The gateway supervisor definition (LaunchAgent plist / systemd unit / container mounts) does not name an installed openclaw package, so the install it launches cannot be measured. PATH is NOT a substitute: it can be a different copy at a different version." \
+           "Nothing was changed." ;;
+    esac
     return 78
   fi
   if ! command -v openclaw >/dev/null 2>&1; then
@@ -3760,7 +4066,7 @@ do_upgrade() {
       "Nothing was changed. Upgrade the install (${SUP_PKG_ROOT:-the unit ExecStart path}) and restart the gateway by hand (systemctl restart), then confirm the new pid and /healthz."
     return 78
   fi
-  if [ "$MODE" != "rebind" ] && ! command -v "$NPM_BIN" >/dev/null 2>&1; then
+  if [ "$MODE" != "rebind" ] && [ "$SUP_LAYOUT" != "release-launcher" ] && ! command -v "$NPM_BIN" >/dev/null 2>&1; then
     _refuse_banner "npm ($NPM_BIN) is NOT ON PATH, so the binary cannot be installed or rolled back." \
       "Nothing was changed. Refusing to start a procedure whose rollback is already impossible."
     return 78
@@ -3806,6 +4112,10 @@ do_upgrade() {
   _say "supervisor: $SUPERVISOR"
   _say "version   : $OLD_VERSION (measured)  ->  $TARGET_VERSION (target)"
   _say "config    : $OC_CONFIG  [shape: $shape]"
+  if [ "$SUP_LAYOUT" = "release-launcher" ] && [ "$MODE" != "rebind" ]; then
+    _release_launcher_upgrade
+    return $?
+  fi
 
   # ── v1.6.0 --rebind-workspaces: READ-ONLY FIRST, against the live box. Nothing repointed = nothing to
   # ── do (exit 0, nothing stopped). Any finding that is not a plain folder move = refuse with the paths
@@ -3949,6 +4259,7 @@ do_upgrade() {
       "Nothing was changed. Fix the install, then re-run."
     return 78
   fi
+  [ "$SUPERVISOR" = "launchd" ] && _fts_prescan
   if ! _quiesce; then
     _rollback "the gateway could not be stopped"; return $?
   fi
@@ -3963,6 +4274,7 @@ do_upgrade() {
     return $?
   fi
 
+  _down_phase "gateway stopped and quiescence proven"
   # ── 4. BACK UP ─────────────────────────────────────────────────────────────
   if [ -f "$OC_CONFIG" ]; then
     ts="$(date +%Y%m%d-%H%M%S)"
@@ -4092,10 +4404,12 @@ do_upgrade() {
   # in the shape that binary reads. Doctor only repairs state here; it leaves the (already
   # stopped) service as it found it. Launchd boxes only: see the STATE-DATABASE block.
   if [ "$SUPERVISOR" = "launchd" ]; then
+    _down_phase "before doctor --fix"
     if ! _migrate_state_with_doctor; then
       _rollback "$DOCTOR_WHY"
       return $?
     fi
+    _down_phase "doctor --fix finished"
   else
     _say "doctor --fix: not run for the $SUPERVISOR supervisor (its state lives where this script cannot see it) - unchanged"
   fi
@@ -4296,6 +4610,9 @@ main() {
       --upgrade) MODE="upgrade"; shift ;;
       --rebind-workspaces) MODE="rebind"; shift ;;
       --dry-run) DRY_RUN=1; shift ;;
+      --container)
+        [ $# -ge 2 ] && [ -n "$2" ] || { _err "--container needs the exact container name"; exit 2; }
+        DOCKER_CTR="$2"; export OC_ATOMIC_CONTAINER="$2"; shift 2 ;;
       --target-version)
         [ $# -ge 2 ] || { _err "--target-version needs a value"; exit 2; }
         TARGET_VERSION="$2"; shift 2 ;;
