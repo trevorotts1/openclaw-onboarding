@@ -32,12 +32,23 @@ printf 'sleep 4; echo FINISHED >> "$HOME/.openclaw/skills/.update-log"; exit 0\n
 # the fake gateway is its own session/process group, like the real one; the cron runs the script under it
 python3 -c 'import subprocess,sys;subprocess.Popen(["bash","-c",sys.argv[1]],start_new_session=True,stdout=open(sys.argv[2],"w"),stderr=subprocess.STDOUT)' \
   "exec -a openclaw-gateway bash -c 'echo \$\$ > \"$T/gw.pid\"; bash \"$T/wfu-fake.sh\"; sleep 60'" "$T/gw.out"
-for _ in $(seq 1 100); do grep -q DETACHED "$T/gw.out" 2>/dev/null && break; sleep 0.1; done
+for _ in $(seq 1 100); do [ -s "$T/gw.pid" ] && break; sleep 0.1; done
 gpid="$(cat "$T/gw.pid" 2>/dev/null)"
+sleep 1   # FIXED: the rebind kills the gateway ~1 s in, whether or not the updater has detached yet (on main it has not, so it dies)
 { [ -n "$gpid" ] && grep -q DETACHED "$T/gw.out"; } && ok "fake gateway ran the updater, which detached (gateway pid $gpid)" || bad "no detach under fake gateway: $(cat "$T/gw.out" 2>/dev/null)"
 [ -n "$gpid" ] && kill -KILL -- "-$gpid" 2>/dev/null; [ -n "$gpid" ] && kill -KILL "$gpid" 2>/dev/null   # the rebind stops the gateway: whole group dies
 for _ in $(seq 1 150); do grep -q FINISHED "$HOME/.openclaw/skills/.update-log" 2>/dev/null && break; sleep 0.1; done
 grep -q FINISHED "$HOME/.openclaw/skills/.update-log" && ok "gateway killed mid-run: the updater still ran to the end" || bad "updater died with the gateway"
+
+
+# ---- 1d. the detached copy has its own overall deadline (the cron timeout only covers the wrapper) ----
+awk '/^# >>> RELEASE-PIN BEGIN/{exit} {print}' "$R/scripts/weekly-full-update.sh" > "$T/wfu-hang.sh"
+printf 'sleep 40; echo NEVER >> "$HOME/.openclaw/skills/.update-log"; exit 0\n' >> "$T/wfu-hang.sh"
+: > "$HOME/.openclaw/skills/.update-log"
+WFU_MAX_SECONDS=2 WFU_DETACH=1 bash "$T/wfu-hang.sh" >/dev/null 2>&1
+for _ in $(seq 1 150); do grep -q DEADLINE "$HOME/.openclaw/skills/.update-log" 2>/dev/null && break; sleep 0.1; done
+sleep 1
+{ grep -q DEADLINE "$HOME/.openclaw/skills/.update-log" && ! grep -q NEVER "$HOME/.openclaw/skills/.update-log"; } && ok "hung detached updater is stopped at its own deadline" || bad "no overall deadline on the detached copy"
 
 # ---- 1c. gateway command lines with no trailing flags are recognised ----------------------
 eval "$(fn "$R/scripts/weekly-full-update.sh" _wfu_is_gateway_pid)"
@@ -83,7 +94,7 @@ HEALTH_TIMEOUT=60; HEALTH_EXPLICIT=""; _oc_store_count() { echo 59; }
 # the down-time budget (doctor's bound) scales with agents unless an operator set it
 eval "$(fn "$A" _down_mark_stopped)"; _now() { echo 1000; }; _say() { :; }
 DOWN_STARTED=""; DOWN_BUDGET=300; DOWN_BUDGET_SOURCE=rule; _oc_store_count() { echo 59; }; _down_mark_stopped t
-[ "$DOWN_BUDGET" = 356 ] && ok "59 agents: default down budget 300 -> 356 s so doctor is not killed mid-migration" || bad "budget = $DOWN_BUDGET"
+[ "$DOWN_BUDGET" = 300 ] && ok "59 agents: the 300 s down-time rule is NOT raised (only the stop wait scales)" || bad "budget = $DOWN_BUDGET"
 DOWN_STARTED=""; DOWN_BUDGET=300; DOWN_BUDGET_SOURCE=OC_ATOMIC_DOWN_BUDGET_SECONDS; _down_mark_stopped t
 [ "$DOWN_BUDGET" = 300 ] && ok "an explicit down budget is never scaled" || bad "explicit budget changed: $DOWN_BUDGET"
 
@@ -111,8 +122,32 @@ printf 'pid=%s\nstart=%s\nrun_id=other\nrole=update-skills\ninstall_path=%s\nutc
 out="$(bash "$T/lk/scripts/wfu-lease.sh" --foreground 2>&1; echo "rc=$?")"
 case "$out" in *"rc=75"*) ok "live updater holds the lease: second updater is DEFERRED (75), nothing started" ;; *) bad "second updater not refused: $out" ;; esac
 builtin kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
-timeout 60 bash "$T/lk/scripts/wfu-lease.sh" --foreground </dev/null >"$T/lk/out" 2>&1; out="$(cat "$T/lk/out"; echo "rc=$?")"
+out="$(bash "$T/lk/scripts/wfu-lease.sh" --foreground </dev/null 2>&1; echo "rc=$?")"
 case "$out" in *ACQUIRED*"rc=0"*) ok "dead-pid lease is taken over: the next updater starts" ;; *) bad "dead lease blocked the next run: $out" ;; esac
 unset OPENCLAW_UPDATE_LEASE
+
+# ---- 6. the path boxes really use: run-with-deadline.py, inside $(...) with a background grandchild ----
+( ONBOARDING_DIR="$R"; export ONBOARDING_DIR
+  s0=$(date +%s); out="$(oc_bounded_run 2 t bash -c 'sleep 60 & sleep 60' 2>&1)"; rc=$?; el=$(( $(date +%s) - s0 ))
+  { [ "$rc" = 124 ] && [ "$el" -lt 12 ]; } && echo "  PASS: deadline helper in \$(...) with a grandchild: rc 124 in ${el}s" || echo "  FAIL: deadline helper: rc=$rc ${el}s" ) > "$T/s6.out"
+cat "$T/s6.out"; grep -q "^  FAIL" "$T/s6.out" && FAIL=$((FAIL+1)) || PASS=$((PASS+1))
+
+# ---- 6b. macOS never expands /home/* (autofs opendir hang); Linux still does ----
+snip="$(grep -F '_pm2_homes="$(printf' "$R/scripts/ghl-mcp-assert-runtime.sh")"
+[ -n "$snip" ] && ok "found the /home/* line in ghl-mcp-assert-runtime.sh" || bad "/home/* line missing"
+rm -f "$T/globbed"; printf() { : > "$T/globbed"; }
+uname() { echo Darwin; }; _pm2_homes=""; eval "$snip"; [ ! -f "$T/globbed" ] && ok "Darwin: /home/* is never expanded" || bad "Darwin expanded /home/*"
+uname() { echo Linux; };  _pm2_homes=""; eval "$snip"; [ -f "$T/globbed" ] && ok "Linux: /home/* still swept" || bad "Linux no longer sweeps /home/*"
+unset -f printf uname
+
+# ---- 6c. a hung runtime assert ends wire_ghl_mcp's check with the exit-2 failure latch, in seconds ----
+mkdir -p "$T/gm"; printf '#!/usr/bin/env bash\nsleep 60 &\nsleep 60\n' > "$T/gm/ghl-mcp-assert-runtime.sh"
+{ echo 'chk() {'; sed -n '/^  local RUNTIME_ASSERT=""/,/^}/p' "$R/update-skills.sh"; } > "$T/chk.sh"
+. "$T/chk.sh"
+( ONBOARDING_DIR="$R"; export ONBOARDING_DIR OC_PERSISTENT_SCRIPTS_DIR="$T/gm" OPENCLAW_GHL_ASSERT_TIMEOUT_SECONDS=2
+  LOG_FILE="$T/chk.log"; AUTOSTART=/nonexistent; GHL_MCP_RUNTIME_FATAL=""
+  s0=$(date +%s); chk >/dev/null 2>&1; el=$(( $(date +%s) - s0 ))
+  { [ "$GHL_MCP_RUNTIME_FATAL" = yes ] && [ "$el" -lt 15 ]; } && echo "  PASS: hung GHL assert: FATAL latch set (exit-2 contract) in ${el}s" || echo "  FAIL: hung GHL assert: fatal='$GHL_MCP_RUNTIME_FATAL' ${el}s" ) > "$T/s6c.out"
+cat "$T/s6c.out"; grep -q "^  FAIL" "$T/s6c.out" && FAIL=$((FAIL+1)) || PASS=$((PASS+1))
 
 echo "passed=$PASS failed=$FAIL"; [ "$FAIL" -eq 0 ]

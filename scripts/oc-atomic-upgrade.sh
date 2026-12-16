@@ -322,9 +322,8 @@
 #                                    measurement. A test seam; unset = `date +%s`.
 #   OC_ATOMIC_DOWN_BUDGET_SECONDS    v1.8.0: the most seconds the gateway may be down. On reaching it before
 #                                    doctor exits 0, doctor is killed and the previous build is restored and
-#                                    started (rollback, exit 78). Default 300 (the 5-minute rule), raised to
-#                                    120 s + 4 s per agent (cap 900) on boxes with many agents, whose doctor
-#                                    migrates one database per agent (~3 s each). A value of
+#                                    started (rollback, exit 78). Default 300 (the 5-minute rule). It is NEVER
+#                                    scaled by agent count: only the gateway STOP wait scales. A value of
 #                                    0 disables the bound and records that it was disabled.
 #                                    OC_ATOMIC_DOCTOR_TIMEOUT still OVERRIDES for an operator who chooses a
 #                                    longer window: an explicit value above 300 raises this bound to it.
@@ -1146,15 +1145,6 @@ _step_file() { printf '%s' "$(_root_or_guess)/logs/.gateway-down.step"; }
 _down_mark_stopped() {
   [ -n "$DOWN_STARTED" ] && return 0
   DOWN_STARTED="$(_now)"
-  # The 300 s rule is a default, not a promise a 59-agent box can keep: its doctor migrates ~3 s per agent
-  # (Kofi Bryant, Eddie Otts 2026-12-15). Scale the DEFAULT with the agent count; an explicit value wins.
-  if [ "$DOWN_BUDGET_SOURCE" = "rule" ]; then
-    local _dn; _dn="$(_oc_store_count 2>/dev/null)"; case "$_dn" in ''|*[!0-9]*) _dn=0 ;; esac
-    if [ $((120 + 4 * _dn)) -gt "$DOWN_BUDGET" ]; then
-      DOWN_BUDGET=$((120 + 4 * _dn)); [ "$DOWN_BUDGET" -le 900 ] || DOWN_BUDGET=900
-      DOWN_BUDGET_SOURCE="rule scaled for $_dn agents"
-    fi
-  fi
   _say "down-time : clock started at $DOWN_STARTED ($1)"
   return 0
 }
@@ -2907,8 +2897,12 @@ _rollback() {
       _reap_state_holders "before the rollback restart" || true
       # Re-load what we booted out, then PROVE it (loaded + pid + /healthz 200).
       # Never claim a restart from an exit code. #21: never onto a package that is not complete.
-      # Known gap, deliberate: this is the ONE failure path that leaves the gateway down. A gateway started on
-      # a half-installed package only crash-loops, so the repair steps below come first and a human finishes it.
+      if ! _package_complete; then
+        # Always bring the gateway back: one more held reinstall of the previous build to complete the tree. A start is
+        # still never attempted onto an INCOMPLETE package (it only crash-loops, #21); a repaired one is started below.
+        _warn "the package is incomplete (${SUP_ENTRY:-package.json} missing) - one more held reinstall of openclaw@$OLD_VERSION before giving up on the gateway"
+        _npm_install_held "$OLD_VERSION" || true
+      fi
       if ! _package_complete; then
         _err "GATEWAY NOT RE-LOADED — the package is incomplete (${SUP_ENTRY:-package.json} missing); bootstrapping onto it would only crash-loop. Repair the package first (steps below)"
         failed=1
@@ -3372,7 +3366,7 @@ _ctr_fail() {
   _err "CONTAINER REBIND FAILED: $why"
   if [ "$DOCTOR_RAN" = "0" ]; then _ctr_restore_config; fi
   if ! _ctr_port_ok; then
-    if ! { _ctr_start_gateway && _ctr_prove_started; }; then
+    if ! { _ctr_start_gateway && _ctr_prove_started; } && ! { _warn "gateway start not proven - last-ditch start"; _ctr_start_gateway && _ctr_prove_started; }; then
       _refuse_banner "ROLLBACK FAILED - the gateway is DOWN in this container: $why" \
         "Start it the way the wrapper does: cd <wrapper dir> && openclaw gateway run --port $CTR_PORT --bind loopback (as the container user), or restart the container from the host."
       CTR_STOPPED=0
