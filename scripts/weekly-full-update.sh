@@ -142,6 +142,7 @@ _wfu_detach_self() {
   # (default 2 h, WFU_MAX_SECONDS; TERM first, KILL only after WFU_KILL_GRACE, default 120 s, so a live oc-atomic window can finish its gateway restart proof and release its lock): a future hang must not hold the lease for ever. "set -m" gives the updater its
   # own process group, and the deadline signals the WHOLE group, so update-skills.sh (which inherited the lease)
   # dies with the shell whose EXIT trap releases it: no second updater can start beside a live child.
+  # shortcut: a child that ignores TERM can outlive the owner (whose trap frees the lock) for up to WFU_KILL_GRACE; upgrade: signal children before the owner.
   local maxs="${WFU_MAX_SECONDS:-7200}"; case "$maxs" in ''|*[!0-9]*) maxs=7200 ;; esac
   # The one-shot starts with launchd's bare environment, so the box's own settings travel in a
   # 0600 file (never on a command line, where ps would show them) that the wrapper sources and deletes at the end.
