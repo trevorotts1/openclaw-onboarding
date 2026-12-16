@@ -87,4 +87,32 @@ DOWN_STARTED=""; DOWN_BUDGET=300; DOWN_BUDGET_SOURCE=rule; _oc_store_count() { e
 DOWN_STARTED=""; DOWN_BUDGET=300; DOWN_BUDGET_SOURCE=OC_ATOMIC_DOWN_BUDGET_SECONDS; _down_mark_stopped t
 [ "$DOWN_BUDGET" = 300 ] && ok "an explicit down budget is never scaled" || bad "explicit budget changed: $DOWN_BUDGET"
 
+# ---- 4. documented client command: bash <(curl ...) under the gateway (no regular-file $0) ----
+# $0 is /dev/fd/N there; the detached copy must be the WHOLE script, not the unread tail.
+# big fake: REPO_URL marker straight after the real header, 6000 padding lines, then FINISHED. A tail-only copy lacks REPO_URL (defined before the detach call).
+awk '/^# >>> RELEASE-PIN BEGIN/{exit} {print}' "$R/scripts/weekly-full-update.sh" > "$T/wfu-big.sh"
+{ echo 'echo "REPO=${REPO_URL:-MISSING}" >> "$HOME/.openclaw/skills/.update-log"'; seq 1 6000 | sed 's/^/# pad /'; echo 'echo FINISHED >> "$HOME/.openclaw/skills/.update-log"; exit 0'; } >> "$T/wfu-big.sh"
+: > "$HOME/.openclaw/skills/.update-log"; rm -rf "$OPENCLAW_ROOT/fleet-refresh/detached"
+out="$(WFU_SELF_URL="file://${T// /%20}/wfu-big.sh" exec -a openclaw-gateway bash -c 'bash <(cat "$1") 2>&1; echo "rc=$?"' _ "$T/wfu-big.sh")"
+for _ in $(seq 1 100); do grep -q FINISHED "$HOME/.openclaw/skills/.update-log" 2>/dev/null && break; sleep 0.1; done
+{ case "$out" in *DETACHED*"rc=0"*) true ;; *) false ;; esac; } && grep -q FINISHED "$HOME/.openclaw/skills/.update-log" && grep -q "REPO=https" "$HOME/.openclaw/skills/.update-log" \
+  && ok "bash <(script) under a gateway: re-fetched whole script, detached copy ran to the end" || bad "process-substitution detach: $out"
+out="$(WFU_SELF_URL="file://${T// /%20}/nope.sh" exec -a openclaw-gateway bash -c 'bash <(cat "$1") 2>&1; echo "rc=$?"' _ "$T/wfu-big.sh")"
+case "$out" in *DETACHED*) bad "claimed DETACHED though the re-fetch failed: $out" ;; *"running in the foreground"*) ok "failed re-fetch: no false DETACHED, runs in the foreground" ;; *) bad "unexpected: $out" ;; esac
+sleep 5; ls "$OPENCLAW_ROOT/fleet-refresh/detached" 2>/dev/null | grep -q . && bad "detached copy/env/marker files left behind" || ok "detached run cleaned up its copy, env file and marker"
+
+# ---- 5. a second updater cannot start while one is live; a dead-pid lease is taken over ----
+mkdir -p "$T/lk/scripts"; cp "$R/scripts/box-update-lock.sh" "$T/lk/scripts/"
+awk '/^# Never move the copy under a run/{exit} {print}' "$R/scripts/weekly-full-update.sh" > "$T/lk/scripts/wfu-lease.sh"
+echo 'echo ACQUIRED; exit 0' >> "$T/lk/scripts/wfu-lease.sh"
+export OPENCLAW_RELEASE_PIN_MODE=off OPENCLAW_UPDATE_LEASE="$T/lk/lease"
+sleep 300 & LIVE=$!; LSTART="$(ps -o lstart= -p "$LIVE" | tr -s ' ' | sed 's/^ *//;s/ *$//')"
+printf 'pid=%s\nstart=%s\nrun_id=other\nrole=update-skills\ninstall_path=%s\nutc=2026-12-15T00:00:00Z\n' "$LIVE" "$LSTART" "$OPENCLAW_ROOT" > "$OPENCLAW_UPDATE_LEASE"
+out="$(bash "$T/lk/scripts/wfu-lease.sh" --foreground 2>&1; echo "rc=$?")"
+case "$out" in *"rc=75"*) ok "live updater holds the lease: second updater is DEFERRED (75), nothing started" ;; *) bad "second updater not refused: $out" ;; esac
+builtin kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
+timeout 60 bash "$T/lk/scripts/wfu-lease.sh" --foreground </dev/null >"$T/lk/out" 2>&1; out="$(cat "$T/lk/out"; echo "rc=$?")"
+case "$out" in *ACQUIRED*"rc=0"*) ok "dead-pid lease is taken over: the next updater starts" ;; *) bad "dead lease blocked the next run: $out" ;; esac
+unset OPENCLAW_UPDATE_LEASE
+
 echo "passed=$PASS failed=$FAIL"; [ "$FAIL" -eq 0 ]

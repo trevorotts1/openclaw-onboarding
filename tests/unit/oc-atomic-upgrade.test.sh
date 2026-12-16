@@ -352,7 +352,7 @@ if [ "\${1:-}" = "install" ]; then
   if [ -n "\$PFX" ]; then
     mkdir -p "\$PFX/lib/node_modules/openclaw"
     printf '{"name":"openclaw","version":"%s"}\n' "\$VER" > "\$PFX/lib/node_modules/openclaw/package.json"
-    mkdir -p "\$PFX/lib/node_modules/openclaw/dist"; : > "\$PFX/lib/node_modules/openclaw/dist/index.js"   # a complete install ships the file the gateway launches
+    mkdir -p "\$PFX/lib/node_modules/openclaw/dist"; echo "const MAX_STORES=64;" > "\$PFX/lib/node_modules/openclaw/dist/index.js"   # a complete install ships the file the gateway launches; one stock store-cap site so the post-install cap step has something to raise
     [ -f "\$STATE/split" ] || printf '%s' "\$VER" > "\$STATE/version"
   elif [ -n "\$VER" ]; then
     printf '%s' "\$VER" > "\$STATE/version"
@@ -1086,33 +1086,33 @@ grep -q 'healthz' "$ST11B/events" 2>/dev/null \
   && pass "11d: /healthz was actually queried during the rollback" \
   || fail "11d: the rollback never queried /healthz"
 
-# 11i. A gateway that IGNORES the stop (bootout never unloads it) is SIGKILLed through launchctl after the
+# 11m. A gateway that IGNORES the stop (bootout never unloads it) is SIGKILLed through launchctl after the
 # bounded wait, and the upgrade goes on -- it neither refuses ("STILL LOADED") nor kills a bare pid.
-H11I="$(make_box b11i legacy)"; S11I="$SANDBOX/stubs11i"; ST11I="$SANDBOX/state11i"
-make_stubs "$S11I" "$ST11I" versioned
-touch "$ST11I/bootout_noop" "$ST11I/kill_unloads"
-OUT11I="$(T_BOOTOUT_TIMEOUT=3 run_atomic "$H11I" "$S11I" "$ST11I")"; RC11I=$?
-if [ "$RC11I" -eq 0 ] && grep -q 'launchctl kill KILL gui/501/ai.openclaw.gateway' "$ST11I/events" && [ -f "$ST11I/npm_installs" ]; then
-  pass "11i: a gateway that ignores the stop is killed via launchctl after the wait and the upgrade completes (rc=0)"
+H11M="$(make_box b11m legacy)"; S11M="$SANDBOX/stubs11m"; ST11M="$SANDBOX/state11m"
+make_stubs "$S11M" "$ST11M" versioned
+touch "$ST11M/bootout_noop" "$ST11M/kill_unloads"
+OUT11M="$(T_BOOTOUT_TIMEOUT=3 run_atomic "$H11M" "$S11M" "$ST11M")"; RC11M=$?
+if [ "$RC11M" -eq 0 ] && grep -q 'launchctl kill KILL gui/501/ai.openclaw.gateway' "$ST11M/events" && [ -f "$ST11M/npm_installs" ]; then
+  pass "11m: a gateway that ignores the stop is killed via launchctl after the wait and the upgrade completes (rc=0)"
 else
-  fail "11i: stop-ignoring gateway was not escalated (rc=$RC11I). Output: $OUT11I"
+  fail "11m: stop-ignoring gateway was not escalated (rc=$RC11M). Output: $OUT11M"
 fi
 
-# 11j. A rollback that fails its first gateway restore (/healthz down) gets one last-ditch restart, and the
+# 11n. A rollback that fails its first gateway restore (/healthz down) gets one last-ditch restart, and the
 # gateway comes back instead of "ROLLBACK FAILED - needs a human" (rc 70). /healthz recovers 4 s after the
 # rollback's first bootstrap, i.e. after the first 3 s restore proof gave up.
-H11J="$(make_box b11j legacy)"; S11J="$SANDBOX/stubs11j"; ST11J="$SANDBOX/state11j"
-make_stubs "$S11J" "$ST11J" versioned 1
-touch "$ST11J/healthz_down"
-( for _ in $(seq 1 600); do [ "$(grep -c 'launchctl bootstrap.*ai.openclaw.gateway' "$ST11J/events" 2>/dev/null)" -ge 1 ] && break; sleep 0.1; done
-  sleep 4; rm -f "$ST11J/healthz_down" ) &
-OUT11J="$(T_HEALTH_TIMEOUT=3 run_atomic "$H11J" "$S11J" "$ST11J")"; RC11J=$?
+H11N="$(make_box b11n legacy)"; S11N="$SANDBOX/stubs11n"; ST11N="$SANDBOX/state11n"
+make_stubs "$S11N" "$ST11N" versioned 1
+touch "$ST11N/healthz_down"
+( for _ in $(seq 1 600); do [ "$(grep -c 'launchctl bootstrap.*ai.openclaw.gateway' "$ST11N/events" 2>/dev/null)" -ge 1 ] && break; sleep 0.1; done
+  sleep 4; rm -f "$ST11N/healthz_down" ) &
+OUT11N="$(T_HEALTH_TIMEOUT=3 run_atomic "$H11N" "$S11N" "$ST11N")"; RC11N=$?
 wait
-case "$OUT11J" in *"last-ditch restart"*) LD11J=yes ;; *) LD11J=no ;; esac
-if [ "$RC11J" -eq 78 ] && [ "$LD11J" = yes ]; then
-  pass "11j: failed first restore -> last-ditch restart brought the gateway back (rc=78, not 70)"
+case "$OUT11N" in *"last-ditch restart"*) LD11N=yes ;; *) LD11N=no ;; esac
+if [ "$RC11N" -eq 78 ] && [ "$LD11N" = yes ]; then
+  pass "11n: failed first restore -> last-ditch restart brought the gateway back (rc=78, not 70)"
 else
-  fail "11j: last-ditch restore (rc=$RC11J, last-ditch ran=$LD11J). Output: $OUT11J"
+  fail "11n: last-ditch restore (rc=$RC11N, last-ditch ran=$LD11N). Output: $OUT11N"
 fi
 
 # 11e. FALSE-CLAIM GUARD: the rollback cannot re-load the gateway. It must NOT

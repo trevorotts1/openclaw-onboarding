@@ -2907,6 +2907,8 @@ _rollback() {
       _reap_state_holders "before the rollback restart" || true
       # Re-load what we booted out, then PROVE it (loaded + pid + /healthz 200).
       # Never claim a restart from an exit code. #21: never onto a package that is not complete.
+      # Known gap, deliberate: this is the ONE failure path that leaves the gateway down. A gateway started on
+      # a half-installed package only crash-loops, so the repair steps below come first and a human finishes it.
       if ! _package_complete; then
         _err "GATEWAY NOT RE-LOADED — the package is incomplete (${SUP_ENTRY:-package.json} missing); bootstrapping onto it would only crash-loop. Repair the package first (steps below)"
         failed=1

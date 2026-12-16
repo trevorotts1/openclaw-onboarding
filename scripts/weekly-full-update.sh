@@ -110,20 +110,33 @@ _wfu_gateway_ancestor() {
   return 1
 }
 _wfu_detach_self() {
-  local root dir copy log cmd label how envf v
+  local root dir copy log cmd label how envf v ran
   root="${OPENCLAW_ROOT:-}"
   [ -n "$root" ] || { if [ -d /data/.openclaw ]; then root=/data/.openclaw; else root="$HOME/.openclaw"; fi; }
   dir="$root/fleet-refresh/detached"; log="${OPENCLAW_UPDATE_LOG:-$HOME/.openclaw/skills/.update-log}"
-  mkdir -p "$dir" "$(dirname "$log")" 2>/dev/null && copy="$dir/weekly-full-update.$$.sh" && cp "$0" "$copy" 2>/dev/null || return 1
+  mkdir -p "$dir" "$(dirname "$log")" 2>/dev/null && copy="$dir/weekly-full-update.$$.sh" || return 1
+  if [ -f "$0" ]; then cp "$0" "$copy" 2>/dev/null || return 1
+  else
+    # bash <(curl ...) / piped: $0 is /dev/fd/N and holds only the part bash has not read yet, so copying it
+    # gives a truncated script that dies in the detached run while this caller prints a false success.
+    # Re-fetch the whole script instead; if that fails or looks incomplete, return 1 (run in the foreground).
+    curl -fsSL --max-time 60 "${WFU_SELF_URL:-https://raw.githubusercontent.com/trevorotts1/openclaw-onboarding/main/scripts/weekly-full-update.sh}" -o "$copy" 2>/dev/null \
+      && grep -q '^set -uo pipefail' "$copy" && grep -q '^REPO_URL=' "$copy" && bash -n "$copy" 2>/dev/null || { rm -f "$copy"; return 1; }
+  fi
   label="com.openclaw.weekly-update.$$"
   # The one-shot starts with launchd's bare environment, so the box's own settings travel in a
-  # 0600 file (never on a command line, where ps would show them) that the copy sources then deletes.
+  # 0600 file (never on a command line, where ps would show them) that the wrapper sources and deletes at the end.
   envf="$dir/weekly-full-update.$$.env"
   ( umask 077; { printf 'export HOME=%q PATH=%q\n' "$HOME" "$PATH"
       for v in $(compgen -e); do
         case "$v" in OPENCLAW_*|OC_*|FLEET_*|ONBOARDING_*|BFX_*|SELF_UPDATE_*|WFU_*) printf 'export %s=%q\n' "$v" "${!v}" ;; esac
       done; echo 'export WFU_DETACHED=1'; } > "$envf" ) 2>/dev/null || return 1
-  cmd=". $(printf '%q' "$envf"); rm -f $(printf '%q' "$envf"); bash $(printf '%q' "$copy") $WFU_FLAGS </dev/null >>$(printf '%q' "$log") 2>&1; rm -f $(printf '%q' "$copy"); launchctl remove $label >/dev/null 2>&1; true"
+  # launchctl submit ALWAYS keeps a job alive (a job that exits 0 is re-run every ~10 s) and only the final
+  # "launchctl remove" stops it. If this wrapper dies from a signal first, launchd re-runs it with a bare
+  # environment: the .ran marker makes that re-run clean up and remove the job instead of running the updater
+  # twice, and the env file lives until the end so a re-run never starts without the box's settings.
+  ran="$dir/weekly-full-update.$$.ran"
+  cmd="if [ -e $(printf '%q' "$ran") ]; then rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; exit 0; fi; : > $(printf '%q' "$ran"); . $(printf '%q' "$envf"); bash $(printf '%q' "$copy") $WFU_FLAGS </dev/null >>$(printf '%q' "$log") 2>&1; rm -f $(printf '%q' "$envf") $(printf '%q' "$copy") $(printf '%q' "$ran"); launchctl remove $label >/dev/null 2>&1; true"
   if [ "$(uname -s)" = "Darwin" ] && command -v launchctl >/dev/null 2>&1 \
      && launchctl submit -l "$label" -- /bin/bash -c "$cmd" >/dev/null 2>&1; then how="launchd one-shot $label"
   elif command -v setsid >/dev/null 2>&1; then
