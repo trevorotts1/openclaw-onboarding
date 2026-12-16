@@ -455,7 +455,7 @@ elif [ -n "${OC_ATOMIC_DOCTOR_TIMEOUT:-}" ]; then
   unset _down_dt
 fi
 DOCTOR_BOUNDED_BY_DOWN=0   # 1 once the down budget (not the doctor timeout) killed doctor
-NEW_GATEWAY_RAN=0         # 1 once the gateway stopped answering during the install-first step: the respawned NEW build may already have migrated agent databases, so the old build can never go back (_keep_new_binary) and the 300 s rule cannot kill doctor
+NEW_GATEWAY_RAN=0         # 1 once a DIFFERENT gateway pid replaced the old one during the install-first step: the respawned NEW build may already have migrated agent databases, so the old build can never go back (_keep_new_binary). The 300 s rule still applies: it kills doctor and the new build is kept
 DOCKER_COLD_BOOT_SECONDS="$(_uint "${OC_ATOMIC_DOCKER_COLD_BOOT_SECONDS:-}" 270)"  # v1.9.0 stated Docker cold boot (a client: ~4.5 min)
 PLUGINS_UPDATE_TIMEOUT="$(_uint "${OC_ATOMIC_PLUGINS_UPDATE_TIMEOUT:-}" 900)"      # v1.9.0 stopped-window plugins update bound
 SKIP_PLUGINS_UPDATE="${OC_ATOMIC_SKIP_PLUGINS_UPDATE:-0}"                          # v1.9.0: "1" deliberately skips step 7e
@@ -1169,9 +1169,8 @@ _down_over_budget() {
   local elapsed
   [ -n "$DOWN_STARTED" ] || return 1
   [ "$DOWN_BUDGET" -gt 0 ] || return 1
-  # A new-build gateway already ran: rolling back is unsafe, so finishing doctor IS the way back; killing it
-  # at the budget would only force the broken old-build restart (Kofi Bryant, 2026-12-15).
-  [ "$NEW_GATEWAY_RAN" != "1" ] || return 1
+  # NEW_GATEWAY_RAN does not switch the rule off: _rollback keeps the new build in that case (_keep_new_binary),
+  # so a doctor killed at the budget ends with the new build kept and the gateway restarted, just sooner.
   elapsed=$(( $(_now) - DOWN_STARTED ))
   [ "$elapsed" -ge "$DOWN_BUDGET" ] || return 1
   return 0
@@ -1534,11 +1533,17 @@ _forward_install_running() {
   _ok "install-first proof met: the running gateway's prefix measures openclaw@$v and the package is complete"
   # A gateway that died while the files were rewritten: the down time starts NOW, and the
   # window below is what brings it back — this is the only way this order can cost uptime.
+  # One missed 3 s probe is a gateway that is slow under npm load, not a dead one: probe again briefly first.
+  local _try=1 _after
+  while [ -n "$before_pid" ] && ! _healthz_ok && [ "$_try" -lt "${OC_ATOMIC_NEWGW_PROBES:-3}" ]; do _try=$((_try+1)); sleep 1; done
   if [ -n "$before_pid" ] && ! _healthz_ok; then
     _warn "the gateway stopped answering during the install — the down time starts now and the window below restarts it on the complete package"
     DOWN_STARTED="$(_now)"
-    # Only when it WAS answering before the install: a gateway already dark did not run the new build.
-    [ -z "$was_up" ] || NEW_GATEWAY_RAN=1
+    # Only when it WAS answering before the install AND a different process now runs it: a gateway already dark,
+    # or the same old process that is merely slow, did not run the new build and the old build may still go back.
+    _after="$(_gateway_pid)"
+    if [ -n "$was_up" ] && [ -n "$_after" ] && [ "$_after" != "$before_pid" ]; then NEW_GATEWAY_RAN=1
+    else _warn "the gateway pid did not change ($before_pid -> ${_after:-none}): not treating it as a new-build run"; fi
   fi
   return 0
 }
@@ -2367,7 +2372,7 @@ _repair_fts5() {
   # v1.8.0: the repair runs with the gateway ALREADY DOWN, so it is inside the down-time window and is
   # bounded by whatever is left of it — a repair that would run past the 5-minute rule is killed at the
   # rule, not 1500s later. The down budget never lengthens FTS_TIMEOUT.
-  if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ] && [ "$NEW_GATEWAY_RAN" != "1" ]; then
+  if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ]; then
     if _down_over_budget; then
       DOCTOR_BOUNDED_BY_DOWN=1
       DOCTOR_WHY="the gateway had been down $(( $(_now) - DOWN_STARTED ))s (the ${DOWN_BUDGET}s rule) and doctor --fix had not exited 0 — the window was closed before the FTS5 repair began"
@@ -2459,7 +2464,7 @@ _migrate_state_with_doctor() {
     # Each attempt's own bound is the SMALLER of the doctor timeout and whatever is left of the down
     # budget, so a doctor that would run past the rule is killed AT the rule and named exactly.
     _doctor_bound="$DOCTOR_TIMEOUT"
-    if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ] && [ "$NEW_GATEWAY_RAN" != "1" ]; then
+    if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ]; then
       _doctor_left=$(( DOWN_BUDGET - ( $(_now) - DOWN_STARTED ) ))
       [ "$_doctor_left" -lt "$_doctor_bound" ] && _doctor_bound="$_doctor_left"
       [ "$_doctor_bound" -lt 1 ] && _doctor_bound=1
