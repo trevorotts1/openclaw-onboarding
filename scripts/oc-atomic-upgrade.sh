@@ -996,6 +996,12 @@ _validate_in_isolation() {
 # validate is safe) - never as "valid".
 _config_valid_isolated() {
   local iso out rc d
+  # v1.10.0: through `docker exec` the private state dir (an env var naming a HOST path) never reaches the build, so the
+  # "isolated" run would validate against the LIVE state of a serving gateway (the BFR #25 lock collision). Not proven.
+  if [ "$SUPERVISOR" = "docker" ]; then
+    _warn "isolated config validation is not possible through the container (the private state dir cannot reach it) - UNDETERMINED; the stopped window validates"
+    return 1
+  fi
   iso="$(mktemp -d "${TMPDIR:-/tmp}/oc-validate.XXXXXX")" || {
     _warn "isolated config validation UNDETERMINED: could not create a private state directory"; return 1; }
   for d in extensions npm plugins; do
