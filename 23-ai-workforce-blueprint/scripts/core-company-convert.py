@@ -1638,12 +1638,13 @@ def _cron_discrepancies(cli_jobs, store_jobs):
 def _cron_inventory(box=None):
     """(jobs, ok, why): the whole inventory both sources agree on (B1 + B2).
 
-    ``_cron_list`` already refuses a partial CLI read. The state store under
-    the same box root is read as well (it carries the disabled rows), and the
-    two are compared by job id, original owner, enabled bit, timezone,
-    schedule, payload and delivery target. One readable source is a read (F5),
-    but a disagreement neither source explains refuses migration: callers turn
-    ``ok`` False into ``scheduled jobs unread`` and move or delete nothing.
+    The state store is the authority (D1): ``_cron_list`` fills any store job
+    the CLI list lacks (disabled rows, later pages) into the list. The store
+    is read again here and the two are compared by job id, original owner,
+    enabled bit, timezone, schedule, payload and delivery target. One readable
+    source is a read (F5), but a field disagreement neither source explains,
+    or no readable source, refuses migration: callers turn ``ok`` False into
+    ``scheduled jobs unread`` and move or delete nothing.
     """
     jobs, ok = _cron_list(box)
     if not ok:
