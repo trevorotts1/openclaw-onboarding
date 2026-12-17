@@ -644,12 +644,17 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                                 result["head_rows"] += 1
                             if db.execute("SELECT 1 FROM agents WHERE id=? AND workspace_id<>?", (hid, wid)).fetchone():
                                 continue  # that head id sits in another workspace; never rebind it from here
+                            _cur = (db.execute("SELECT openclaw_agent_id FROM agents WHERE id=?", (hid,)).fetchone() or [""])[0] or ""
+                            if _cur in live and _cur.lower() != agent.lower():
+                                continue  # already a live agent's head card: never rebind it to this department's agent
                             # The Command Center resolver holds a task when two live rows share one runtime id
                             # (or one rank answers twice): the head row owns the id, legacy rows are cleared.
                             db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (agent, hid))
                             for other, other_bound in db.execute(
                                     "SELECT a.id, a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
                                     "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.id<>?" + (
+                                        " AND a.id NOT IN (SELECT head_agent_id FROM workspaces WHERE COALESCE(head_agent_id,'')<>'')"
+                                        if "head_agent_id" in ws_cols else "") + (
                                         " AND w.company_id IS (SELECT company_id FROM workspaces WHERE id=?)"
                                         if "company_id" in ws_cols else ""),
                                     (agent, hid) + ((wid,) if "company_id" in ws_cols else ())).fetchall():

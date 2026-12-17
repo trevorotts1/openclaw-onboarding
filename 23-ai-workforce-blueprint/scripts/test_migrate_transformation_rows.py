@@ -53,6 +53,42 @@ class MoveProof(unittest.TestCase):
             rc.path_identity_verify({"trees": [str(tree)], "hash_set": {"departments": before}}, oc, fails, [])
             self.assertTrue(any("another team" in f for f in fails), fails)
 
+    def test_rows_use_the_command_center_sop_ids(self):
+        import sqlite3
+        mover = _load("mig_t2", HERE / "migrate-departments-to-ten.py")
+        rc = _load("rc_t2", HERE.parent.parent / "scripts" / "ready-check.py")
+        sid = "573e6637-66c4-4c23-8f01-107060b2546a"
+        with tempfile.TemporaryDirectory() as td:
+            oc = Path(td) / "oc"; (oc / "state").mkdir(parents=True)
+            tree = Path(td) / "departments"; (tree / "research").mkdir(parents=True)
+            f = tree / "research" / "sop-a.md"; f.write_text("# A\nbody\n")
+            db = Path(td) / "mc.db"
+            con = sqlite3.connect(str(db))
+            con.execute("create table sops (id text primary key, name text, slug text, file_path text, home_department text, specialty text)")
+            con.execute("insert into sops values (?,?,?,?,?,?)", (sid, "A", "sop-a", str(f), "research", "research"))
+            con.commit()
+            before = {"trees": [str(tree)], "sop_company_map": rc.sop_company_map(db, [tree]), "cc_db_path": str(db)}
+            os.environ.update(OPENCLAW_ROOT=str(oc), OC_MIGRATE_STATE_DB="", OC_MIGRATE_CC_DB=str(db))
+            try:
+                mover.migrate(str(tree), apply=True, health_cmd="true", reindex_cmd="true",
+                              rebind_cmd="true", receipt_path=str(Path(td) / "r.json"))
+            finally:
+                for k in ("OPENCLAW_ROOT", "OC_MIGRATE_STATE_DB", "OC_MIGRATE_CC_DB"): os.environ.pop(k, None)
+            dept = mover.department_layout.department_of("research")
+            rows = json.loads((oc / "state" / "sop-transformations.json").read_text())["transformations"]
+            self.assertEqual([r["sop_id"] for r in rows], [sid])
+            # the reindex step repoints the row; ready-check must accept the new home and path
+            con.execute("update sops set file_path=?, home_department=?", (str(tree / dept / "research" / "sop-a.md"), dept))
+            con.commit(); con.close()
+            rc.cc_db = lambda root: db
+            fails = []
+            rc.sop_identity_verify(before, oc, fails, [])
+            self.assertEqual([x for x in fails if "SOP" in x], [], fails)
+            (oc / "state" / "sop-transformations.json").unlink()
+            fails = []
+            rc.sop_identity_verify(before, oc, fails, [])
+            self.assertTrue(any("home changed" in x for x in fails), fails)
+
 
 if __name__ == "__main__":
     unittest.main()

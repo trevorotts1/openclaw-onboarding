@@ -1799,13 +1799,59 @@ def rebind_workspaces(departments_root, rebind_cmd=None, timeout=DEFAULT_REBIND_
     return block
 
 
+def _oc_root_for(root):
+    dbs = _state_dbs(root)
+    return dbs[0][1] if dbs else _given_oc_root()
+
+
+def _cc_sops(root):
+    """[(sops.id, path, home_department)] from the Command Center database, read only.
+
+    ready-check keys every transformation record by that id (UUIDs on a real board),
+    so the mover must name the same ids. $OC_MIGRATE_CC_DB wins, else the one
+    resolver (shared-utils/cc_paths.py). No database or no sops table: [].
+    """
+    import sqlite3
+    db = os.environ.get("OC_MIGRATE_CC_DB", "").strip()
+    oc = _oc_root_for(root)
+    if not db and oc:
+        for su in (Path(__file__).resolve().parent.parent.parent / "shared-utils",
+                   Path(oc) / "skills" / "shared-utils"):
+            if (su / "cc_paths.py").is_file():
+                if str(su) not in sys.path:
+                    sys.path.insert(0, str(su))
+                try:
+                    import cc_paths
+                    db = str((cc_paths.deployment(Path(oc)) or {}).get("database") or "")
+                except Exception:  # noqa: BLE001 - resolver trouble means no id lookup, not a failed move
+                    db = ""
+                break
+    if not db or not Path(db).is_file():
+        return []
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
+        try:
+            cols = {r[1] for r in con.execute("pragma table_info(sops)")}
+            pcol = next((c for c in ("file_path", "source_path", "path", "sop_path") if c in cols), None)
+            if "id" not in cols or not pcol:
+                return []
+            home = "home_department" if "home_department" in cols else "NULL"
+            return [(str(i), str(p or ""), h) for i, p, h in
+                    con.execute("select id, %s, %s from sops" % (pcol, home))]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+
+
 def _transformation_rows(root, moves):
     """Per-file move records for state/sop-transformations.json (ready-check reads it).
 
-    Taken BEFORE the move (old sha) and finished AFTER it (new sha). shortcut:
-    sop_id is the old relative path, the mover never sees the DB's own ids.
+    Taken BEFORE the move (old sha) and finished AFTER it (new sha). One row per
+    Command Center sops.id whose path is the moved file (the id is what ready-check
+    keys on); a file no sops row names keeps a path-keyed row for the path check.
     """
-    rows = []
+    rows, sops = [], _cc_sops(root)
     for m in moves:
         old_top = Path(m["from"])
         if not old_top.is_dir():
@@ -1820,18 +1866,20 @@ def _transformation_rows(root, moves):
                     sha = _sha256_file(f)
                 except OSError:
                     continue
-                rows.append({"sop_id": "%s/%s" % (m["specialty"], rel),
-                             "old_path": "%s/%s" % (m["specialty"], rel),
-                             "new_path": "%s/%s/%s" % (m["department"], m["specialty"], rel),
-                             "old_home": m["specialty"], "new_home": m["department"],
-                             "old_sha256": sha, "old_file_sha256": sha, "_new": str(Path(m["to"], rel))})
+                spec_rel = "%s/%s" % (m["specialty"], rel)
+                exact = {str(f), os.path.realpath(str(f)), spec_rel}
+                ids = [(i, h) for i, p, h in sops if p in exact or p.endswith("/" + spec_rel)]
+                for sid, home in ids or [(spec_rel, None)]:
+                    rows.append({"sop_id": sid, "old_path": spec_rel,
+                                 "new_path": "%s/%s/%s" % (m["department"], m["specialty"], rel),
+                                 "old_home": home or m["specialty"], "new_home": m["department"],
+                                 "old_sha256": sha, "old_file_sha256": sha, "_new": str(Path(m["to"], rel))})
     return rows
 
 
 def _write_transformations(root, rows, run_id):
     """Append the mover's rows to <OpenClaw root>/state/sop-transformations.json."""
-    dbs = _state_dbs(root)
-    oc = dbs[0][1] if dbs else _given_oc_root()
+    oc = _oc_root_for(root)
     if not oc or not rows:
         return None
     path = Path(oc) / "state" / "sop-transformations.json"
