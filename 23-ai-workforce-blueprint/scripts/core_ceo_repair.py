@@ -612,41 +612,62 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         agent = str(dept.get("agent") or "dept-%s" % dept_id)
                         if agent not in live or agent == ceo or agent in held:
                             continue
-                        got = db.execute("SELECT id FROM workspaces WHERE slug=?", (dept_id,)).fetchone()
-                        if not got:
-                            continue
-                        wid = got[0]
-                        row = db.execute("SELECT id FROM agents WHERE openclaw_agent_id=? AND workspace_id=?",
-                                         (agent, wid)).fetchone() \
-                            or db.execute("SELECT id FROM agents WHERE id=?", ("head-agent-%s" % wid,)).fetchone()
-                        if row:
-                            hid = row[0]
+                        # one head row per company that has cards in this department, not just the first company
+                        if "company_id" in ws_cols:
+                            wids = []
+                            for (co,) in db.execute("SELECT DISTINCT company_id FROM workspaces WHERE department_group=? "
+                                                    "AND company_id IS NOT NULL" + (" AND archived_at IS NULL" if "archived_at" in ws_cols else ""),
+                                                    (dept_id,)).fetchall():
+                                w = db.execute("SELECT id FROM workspaces WHERE company_id=? AND slug=?", (co, dept_id)).fetchone() \
+                                    or db.execute("SELECT id FROM workspaces WHERE company_id=? AND department_group=? ORDER BY id LIMIT 1",
+                                                  (co, dept_id)).fetchone()
+                                if w:
+                                    wids.append(w[0])
                         else:
-                            hid = "head-agent-%s" % wid
-                            db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, "
-                                       "openclaw_agent_id) VALUES (?,?,?,?,0,?)",
-                                       (hid, wid, str((rows.get(agent) or {}).get("name") or dept.get("label")),
-                                        "Head Of %s" % dept.get("label"), agent))
-                            result["head_rows"] += 1
-                        # The Command Center resolver holds a task when two live rows share one runtime id
-                        # (or one rank answers twice): the head row owns the id, legacy rows are cleared.
-                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (agent, hid))
-                        for other, other_bound in db.execute(
-                                "SELECT a.id, a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
-                                "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.id<>?" + (
-                                    " AND w.company_id IS (SELECT company_id FROM workspaces WHERE id=?)"
-                                    if "company_id" in ws_cols else ""),
-                                (agent, hid) + ((wid,) if "company_id" in ws_cols else ())).fetchall():
-                            if other_bound != agent:
-                                was.setdefault(other, other_bound)
-                            db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=?", (other,))
-                            result["rebound"] += 1
-                        if "head_agent_id" in ws_cols:
-                            # one answer per rank: only the group's own workspace names the head
-                            db.execute("UPDATE workspaces SET head_agent_id=? WHERE id=? AND "
-                                       "(head_agent_id IS NULL OR head_agent_id='')", (hid, wid))
-                            db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE department_group=? AND id<>? "
-                                       "AND head_agent_id=?", (dept_id, wid, hid))
+                            got = db.execute("SELECT id FROM workspaces WHERE slug=?", (dept_id,)).fetchone()
+                            wids = [got[0]] if got else []
+                        for wid in wids:
+                            # prefer the card the group row already names, so a second company never steals another's head
+                            row = db.execute("SELECT id FROM agents WHERE lower(openclaw_agent_id)=lower(?) AND workspace_id=? "
+                                             "ORDER BY (id=(SELECT head_agent_id FROM workspaces WHERE id=?)) DESC, id",
+                                             (agent, wid, wid)).fetchone() \
+                                or db.execute("SELECT id FROM agents WHERE id=? AND workspace_id=?",
+                                              ("head-agent-%s" % wid, wid)).fetchone()
+                            if row:
+                                hid = row[0]
+                            else:
+                                hid = "head-agent-%s" % wid
+                                db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, "
+                                           "openclaw_agent_id) VALUES (?,?,?,?,0,?)",
+                                           (hid, wid, str((rows.get(agent) or {}).get("name") or dept.get("label")),
+                                            "Head Of %s" % dept.get("label"), agent))
+                                result["head_rows"] += 1
+                            if db.execute("SELECT 1 FROM agents WHERE id=? AND workspace_id<>?", (hid, wid)).fetchone():
+                                continue  # that head id sits in another workspace; never rebind it from here
+                            # The Command Center resolver holds a task when two live rows share one runtime id
+                            # (or one rank answers twice): the head row owns the id, legacy rows are cleared.
+                            db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (agent, hid))
+                            for other, other_bound in db.execute(
+                                    "SELECT a.id, a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                                    "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.id<>?" + (
+                                        " AND w.company_id IS (SELECT company_id FROM workspaces WHERE id=?)"
+                                        if "company_id" in ws_cols else ""),
+                                    (agent, hid) + ((wid,) if "company_id" in ws_cols else ())).fetchall():
+                                if other_bound != agent:
+                                    was.setdefault(other, other_bound)
+                                db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=?", (other,))
+                                result["rebound"] += 1
+                            if "head_agent_id" in ws_cols:
+                                # one answer per rank: only the group's own workspace names the head
+                                _dead = ("(head_agent_id IS NULL OR head_agent_id='' OR head_agent_id NOT IN "
+                                         "(SELECT id FROM agents WHERE COALESCE(openclaw_agent_id,'')<>''))")
+                                db.execute("UPDATE workspaces SET head_agent_id=? WHERE id=? AND " + _dead, (hid, wid))
+                                # folded old cards of this company+department keep no head unless a live agent answers for it
+                                db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE department_group=? AND id<>? "
+                                           "AND (head_agent_id=? OR (head_agent_id IS NOT NULL AND head_agent_id<>'' AND head_agent_id NOT IN "
+                                           "(SELECT id FROM agents WHERE COALESCE(openclaw_agent_id,'')<>'')))"
+                                           + (" AND company_id IS (SELECT company_id FROM workspaces WHERE id=?)" if "company_id" in ws_cols else ""),
+                                           (dept_id, wid, hid) + ((wid,) if "company_id" in ws_cols else ()))
             # persona assignments keyed to a retired department follow it to the group
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='persona_assignment'").fetchone():
                 pa = _cols(db, "persona_assignment")

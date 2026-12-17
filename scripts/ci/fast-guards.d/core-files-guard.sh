@@ -48,6 +48,7 @@ trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-files-guar
 set -euo pipefail
 export HOME="$(mktemp -d)"
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_ceo_routing.py
+python3 -I -B 23-ai-workforce-blueprint/scripts/test_migrate_transformation_rows.py
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_convert_three_defects.py
 python3 -I -B tests/unit/z06-schedule-inventory-and-bindings.test.py
 )

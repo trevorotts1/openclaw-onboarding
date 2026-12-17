@@ -6305,7 +6305,7 @@ def _routing_walk_and_switch(box, receipt, phase="added"):
         except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
             print("%s routing walk: could not restore %s: %s" % (P, spec, exc))
     gap = _routing_unresolved(box) if gap else gap
-    for slug in [g[6:] for g in gap if g.startswith("board:")]:
+    for slug in [g[6:].split(":")[0] for g in gap if g.startswith("board:")]:
         try:
             if _fix_board_link(box, receipt, slug):
                 print("%s routing walk: restored a live agent for board row %s" % (P, slug))

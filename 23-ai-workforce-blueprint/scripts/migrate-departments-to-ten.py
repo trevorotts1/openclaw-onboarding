@@ -1799,6 +1799,65 @@ def rebind_workspaces(departments_root, rebind_cmd=None, timeout=DEFAULT_REBIND_
     return block
 
 
+def _transformation_rows(root, moves):
+    """Per-file move records for state/sop-transformations.json (ready-check reads it).
+
+    Taken BEFORE the move (old sha) and finished AFTER it (new sha). shortcut:
+    sop_id is the old relative path, the mover never sees the DB's own ids.
+    """
+    rows = []
+    for m in moves:
+        old_top = Path(m["from"])
+        if not old_top.is_dir():
+            continue
+        for dirpath, _d, names in os.walk(str(old_top), followlinks=False):
+            for name in names:
+                f = Path(dirpath, name)
+                if f.is_symlink():
+                    continue
+                rel = f.relative_to(old_top).as_posix()
+                try:
+                    sha = _sha256_file(f)
+                except OSError:
+                    continue
+                rows.append({"sop_id": "%s/%s" % (m["specialty"], rel),
+                             "old_path": "%s/%s" % (m["specialty"], rel),
+                             "new_path": "%s/%s/%s" % (m["department"], m["specialty"], rel),
+                             "old_home": m["specialty"], "new_home": m["department"],
+                             "old_sha256": sha, "old_file_sha256": sha, "_new": str(Path(m["to"], rel))})
+    return rows
+
+
+def _write_transformations(root, rows, run_id):
+    """Append the mover's rows to <OpenClaw root>/state/sop-transformations.json."""
+    dbs = _state_dbs(root)
+    oc = dbs[0][1] if dbs else _given_oc_root()
+    if not oc or not rows:
+        return None
+    path = Path(oc) / "state" / "sop-transformations.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    keep = [r for r in (data.get("transformations") or []) if isinstance(r, dict)]
+    for r in rows:
+        r = dict(r)
+        try:
+            r["new_sha256"] = r["new_file_sha256"] = _sha256_file(r.pop("_new"))
+        except OSError:
+            continue
+        r.update(authority="migrate-departments-to-ten", run_id=run_id)
+        keep.append(r)
+    data["transformations"] = keep
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(path))
+    return str(path)
+
+
 def _write_receipt(receipt_path, receipt):
     receipt_path = Path(receipt_path)
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2017,6 +2076,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         str(Path(dirpath, name).relative_to(root))
         for dirpath, _dirs, filenames in os.walk(str(root), followlinks=False)
         for name in filenames)
+    _tx_rows = _transformation_rows(root, moves + reconciles)
     _apply_moves(root, moves)
     if merge_differing:
         # Re-plan at apply time: a client write since preflight must refuse
@@ -2054,6 +2114,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 2
     receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
+    receipt["transformationsFile"] = _write_transformations(root, _tx_rows, receipt["startedAt"])
     if merge_plans:
         # Zero-loss proof: every distinct input file hash is present in the
         # merged tree; identical duplicates dedupe to one copy, clash pairs
