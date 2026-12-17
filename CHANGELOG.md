@@ -3,6 +3,12 @@
 - `23-ai-workforce-blueprint/scripts/core_files.py`: when `--apply` rewrites a file the converter recorded in `.core-company-convert.receipt.json` moved_hashes (the head ROLE-CARD append on IDENTITY.md), it updates that recorded digest in the same step, and only when the file's bytes still matched the record before the write. A file another writer changed keeps its old digest and the moved-file proof still fails.
 - New `test_wfc_c3_identity_digest.py`: a fixture moved IDENTITY.md that core_files rewrites passes the converter proof; one changed by another writer still fails. Skill 23 to v28.0.14. Risk: LOW.
 
+## [v28.0.13]  -  2026-12-17  -  Interview-not-finished boxes get the same consolidation as a finished box
+
+- `23-ai-workforce-blueprint/scripts/core-company-convert.py`: `preconditions()` no longer refuses a box whose `interviewComplete` is not true. `"interview not complete"` is removed from the not-applicable checks in `do_check`, `do_add`, `_do_convert` and `do_status`; `"departments tree missing"` stays not-applicable, and the other preconditions (not root, no build running, tree in the new layout) stay as they were.
+- New `test_wfc_d1_interview_not_finished.py`: a fixture box with `interviewComplete: false` converts exactly like the same fixture with it true (same fold list, same heads, same status line, same receipt); a missing departments tree is still not-applicable and a running build is still refused.
+- `test_wfc_a20_client_sentence.py` case a3 now uses a refusal that still exists (build running). Skill 23 to v28.0.13. Risk: LOW.
+
 ## [v28.0.12]  -  2026-12-16  -  The Skill 23 converter finishes on older boxes: whole cron list, older Command Center boards, no false models proof
 
 - Scheduled jobs: when the CLI list is short (disabled or later-page jobs left out), `_cron_list` completes it from the state store, so retire and retarget see every job and `retire-pending ... list incomplete` no longer holds a box.

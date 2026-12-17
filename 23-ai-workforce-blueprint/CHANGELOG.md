@@ -6,6 +6,10 @@
 
 When `core_files.py --apply` rewrites a file the converter recorded in the moved-file proof (`moved_hashes`), it updates the recorded digest in the same step; only a file whose bytes still matched the record before the write is updated, so a change by another writer still fails the proof. Pinned by `scripts/test_wfc_c3_identity_digest.py`.
 
+## 28.0.13 - 2026-12-17 - fix(convert): an interview-not-finished box gets the same consolidation
+
+`preconditions()` no longer refuses a box whose `interviewComplete` is not true; the converter folds and adds heads exactly as on a finished box. `"interview not complete"` is removed from the not-applicable checks in `do_check`, `do_add`, `_do_convert` and `do_status`; only `"departments tree missing"` is still not-applicable, and the other preconditions (not root, no build running, tree in the new layout) stay. Pinned by `scripts/test_wfc_d1_interview_not_finished.py`.
+
 ## 28.0.10 - 2026-12-16 - fix(consolidation): the repair no longer picks a side-channel bot as the CEO, and six operator-box defects are closed
 
 Brings back PR 4628 (reverted in 4630) with the defects its operator-box run found fixed: the CEO is `main` or the wildcard channel binding (route-type and named-account bindings are skipped); the repair validates the candidate settings with `openclaw config validate` before writing and refuses what it rejects, and never writes a default marker into `agents.entries`; the CEO's AGENTS.md routing table names the eleven heads; the gateway agent list is read through notice lines and falls back to the settings roster; the Command Center env is found beside the app and none is not a failure; a workspace shared by two agents is unified once; custom team heads are counted apart from the eleven. Pinned by `scripts/test_core_ceo_operator_box.py`.

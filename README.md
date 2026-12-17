@@ -9,6 +9,8 @@
 
 > **v28.0.14 - A moved IDENTITY.md keeps its converter digest after the ROLE-CARD rewrite.** The converter's moved-file proof no longer fails when the converter suite itself rewrites a head's IDENTITY.md after the move: `core_files.py --apply` updates the recorded digest in the same step when the file's bytes still matched the record. A change by another writer still fails the proof.
 >
+> **v28.0.13 - Interview-not-finished boxes get the same consolidation.** The converter no longer skips a box whose AI workforce interview is not finished: it folds and adds heads exactly as on a finished box. Only a missing departments tree is not-applicable, and a running build still refuses.
+>
 > **v28.0.11 - New clients get the one-time welcome after the AI workforce interview.** A new client now gets the same welcome video and guide as an updated client, once only, after the AI workforce interview and a verified build.
 >
 > **v28.0.10 - Client chat answers reach the Command Center.** When the Command Center asks the client a question in chat (with a recommendation and a `Q-XXXXXX` code), the agent now recognises the client's reply as an answer, not new work, and posts it back through the new `shared-utils/cc_owner_questions` helper. The Command Center sends the question; the agent never does, so there is no double message. See [docs/CC-OWNER-QUESTIONS.md](docs/CC-OWNER-QUESTIONS.md).
