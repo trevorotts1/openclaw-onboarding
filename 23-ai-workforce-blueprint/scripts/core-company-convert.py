@@ -1029,8 +1029,6 @@ def _live_rows(cfg):
 def preconditions(box, state):
     if is_root():
         return "running as root"
-    if state.get("interviewComplete") is not True:
-        return "interview not complete"
     if str(state.get("status") or "").lower() in BUILDING:
         return "build running"
     depts_root = departments_root(box, state)
@@ -3327,6 +3325,93 @@ def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     return carried
 
 
+CLIENT_SOP_SKIP_DIRS = ("agent", "sessions", "session-sqlite-import-archive",
+                         "codex-home", "plugins")
+CLIENT_SOP_DIRNAME = ".carried-client-sops"
+
+
+def _carry_retired_client_sops(box, agent_id, head_id, receipt=None):
+    """S3: copy a client's own SOP files out of a folded agent's folder first.
+
+    A .md file in agents/<id>/ the repository never shipped (bytes and
+    content_sha stamp match nothing in the role-library hash set) is copied,
+    create-only and hash-verified, into the head's department folder under
+    ``.carried-client-sops/<agent_id>/<rel>`` BEFORE the folder is renamed to
+    agents-retired/. The dot folder is skipped by the specialty enumerators.
+    An existing destination file is never overwritten. System subdirs, root
+    identity files and memory files (the memory carry's own scope) are not
+    candidates. Returns records {src,dst,sha256,kind}. Raises Refused on a
+    copy/hash error or a head workspace that cannot be resolved, so the move
+    never runs uncarried."""
+    src_root = Path(box.agents) / agent_id
+    if not src_root.is_dir() or src_root.is_symlink():
+        return []
+    if roster is None or not hasattr(roster, "_shipped_hashes") \
+            or not hasattr(roster, "_is_shipped_file"):
+        return []
+    try:
+        shipped = roster._shipped_hashes()
+    except Exception:  # noqa: BLE001 - unreadable library: copy nothing, archive intact
+        return []
+    if not shipped:
+        return []
+    candidates = []
+    for path in sorted(src_root.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(src_root)
+        if path.suffix.lower() != ".md":
+            continue
+        if rel.parts and rel.parts[0] in CLIENT_SOP_SKIP_DIRS:
+            continue
+        if len(rel.parts) == 1 and path.name in HEAD_FILES:
+            continue
+        if path.name == "MEMORY.md" or "memory" in rel.parts[:-1]:
+            continue
+        try:
+            if roster._is_shipped_file(path, shipped):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        candidates.append(path)
+    if not candidates:
+        return []
+    ws = _head_workspace(box, head_id) if head_id else None
+    if ws is None:
+        if head_id:
+            raise Refused("zero-loss client-sop carry: head %s workspace missing for %s; "
+                          "%d uncarried file(s), refusing move"
+                          % (head_id, agent_id, len(candidates)))
+        return []
+    carried = []
+    for path in candidates:
+        rel = path.relative_to(src_root)
+        dst = ws / CLIENT_SOP_DIRNAME / str(agent_id) / rel
+        if not _inside_root(box, dst):
+            raise Refused("zero-loss client-sop carry: destination outside root %s -> %s; "
+                          "refusing move" % (dst, box.root))
+        if dst.exists() or dst.is_symlink():
+            continue  # create-only: an existing file is never overwritten
+        try:
+            digest = _sha(path)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(str(path), str(dst))
+        except OSError as exc:
+            raise Refused("zero-loss client-sop carry failed %s -> %s: %s; refusing move"
+                          % (path, dst, exc))
+        try:
+            now = _sha(dst)
+        except OSError as exc:
+            raise Refused("zero-loss client-sop carry verify unreadable %s: %s; refusing move"
+                          % (dst, exc))
+        if now.lower() != digest.lower():
+            raise Refused("zero-loss client-sop carry hash mismatch %s -> %s (%s != %s); "
+                          "refusing move" % (path, dst, now, digest))
+        carried.append({"src": str(path), "dst": str(dst), "sha256": digest,
+                        "kind": "client-sop"})
+    return carried
+
+
 def _folder_lease_live(box, agent_id):
     """True if agent_database_leases has a live row for id (state DB).
     Absent table/DB = no lease evidence (False). Unreadable DB = True (fail-closed)."""
@@ -3394,6 +3479,7 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
         raise Refused("archive precondition failed for %s: %s" % (aid, why))
     head = head_id or _head_id_for_retired(box, aid, receipt)
     carried = _carry_retired_memory(box, aid, head, receipt)
+    carried += _carry_retired_client_sops(box, aid, head, receipt)
     dest = Path(box.agents_retired) / aid
     suffix = 2
     while dest.exists() or dest.is_symlink():
@@ -5092,7 +5178,7 @@ def _write_reconciliation_worksheet(box, receipt):
 def do_check(box, as_json=False):
     state = box.st()
     refusal = preconditions(box, state)
-    if refusal in ("interview not complete", "departments tree missing"):
+    if refusal == "departments tree missing":
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
@@ -5488,7 +5574,7 @@ def do_add(box):
         return _emit(box, "failed", reason="journal repair failed: %s" % exc)
     state = box.st()
     refusal = preconditions(box, state)
-    if refusal in ("interview not complete", "departments tree missing"):
+    if refusal == "departments tree missing":
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
@@ -6457,7 +6543,7 @@ def _do_convert(box):
         return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     refusal = preconditions(box, state)
-    if refusal in ("interview not complete", "departments tree missing"):
+    if refusal == "departments tree missing":
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
@@ -7367,8 +7453,8 @@ def do_status(box, as_json=False):
     live = _live_ids(box.maybe_cfg())
     expected = (plan or {}).get("expected_agents") or []
     word = "consolidated" if consolidated_now(box, plan) else (
-        "not-applicable" if preconditions(box, state) in
-        ("interview not complete", "departments tree missing") else
+        "not-applicable" if preconditions(box, state) ==
+        "departments tree missing" else
         ("refused" if plan is None else "work"))
     line = STATUS_LINE % (word, len(live), len(expected), len(receipt.get("added") or []),
                           len([r for r in (receipt.get("retired") or []) if r.get("done")]),

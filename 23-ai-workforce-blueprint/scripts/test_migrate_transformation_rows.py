@@ -90,5 +90,120 @@ class MoveProof(unittest.TestCase):
             self.assertTrue(any("home changed" in x for x in fails), fails)
 
 
+class BackfillMovedTree(unittest.TestCase):
+    """S1: a tree moved before Dec 16 has no transformation rows; the mover
+    backfills one row per file already in the new layout, including a file
+    whose hash was never shipped, and a second run adds nothing."""
+
+    def _moved_tree(self, td):
+        """A ten-department tree already in the new layout with one old-name
+        folder (research -> leadership-planning), a client-added SOP and its
+        pre-consolidation Command Center rows (old home spelling)."""
+        import sqlite3, shutil
+        oc = Path(td) / "oc"; (oc / "state").mkdir(parents=True)
+        tree = Path(td) / "departments"
+        real = tree / "leadership-planning" / "research"
+        (real / "sops").mkdir(parents=True)
+        (tree / "leadership-planning" / ".department-container").write_text("", encoding="utf-8")
+        (real / "sops" / "a.md").write_text("# A\nbody\n")
+        # a client's own SOP we never shipped (hash not in any shipped list)
+        (real / "sops" / "client-added.md").write_text("# Client\nmade here\n")
+        (tree / "research").symlink_to("leadership-planning/research", target_is_directory=True)
+        db = Path(td) / "mc.db"
+        con = sqlite3.connect(str(db))
+        con.execute("create table sops (id text primary key, name text, slug text, "
+                    "file_path text, home_department text, specialty text)")
+        con.execute("insert into sops values (?,?,?,?,?,?)",
+                    ("573e6637-66c4-4c23-8f01-107060b2546a", "A", "sop-a",
+                     "research/sops/a.md", "research", "research"))
+        con.commit()
+        before = {"trees": [str(tree)],
+                  "sop_company_map": rc_module().sop_company_map(db, [tree]),
+                  "cc_db_path": str(db)}
+        # what the Command Center does on the upgrade: home moves to the department
+        con.execute("update sops set home_department=? where id=?",
+                    ("leadership-planning", "573e6637-66c4-4c23-8f01-107060b2546a"))
+        con.commit(); con.close()
+        return oc, tree, db, before
+
+    def _rows(self, oc):
+        try:
+            return json.loads((oc / "state" / "sop-transformations.json").read_text())["transformations"]
+        except (OSError, ValueError):
+            return []
+
+    def test_backfill_writes_one_row_per_file_and_a_second_run_adds_nothing(self):
+        mover = _load("mig_bf", HERE / "migrate-departments-to-ten.py")
+        with tempfile.TemporaryDirectory() as td:
+            oc, tree, db, before = self._moved_tree(td)
+            os.environ["OPENCLAW_ROOT"] = str(oc)
+            os.environ["OC_MIGRATE_STATE_DB"] = ""
+            os.environ["OC_MIGRATE_CC_DB"] = str(db)
+            try:
+                # check mode must see the pending backfill (the updater only
+                # runs --apply when --check is non-zero) and must not write yet
+                check = mover.migrate(str(tree), apply=False)
+                self.assertEqual(check, 1, "check must report the pending backfill")
+                self.assertEqual(self._rows(oc), [], "check mode must not write")
+                rc1 = mover.migrate(str(tree), apply=True, health_cmd="true",
+                                    reindex_cmd="true", rebind_cmd="true",
+                                    receipt_path=str(Path(td) / "r.json"))
+                rows = self._rows(oc)
+                self.assertEqual(rc1, 0)
+                # both files: the shipped one (keyed by its Command Center sop_id)
+                # and the client-added one (never shipped, path-keyed fallback)
+                by_path = {r["old_path"]: r for r in rows}
+                self.assertEqual(sorted(by_path), ["research/sops/a.md",
+                                                   "research/sops/client-added.md"])
+                shipped = by_path["research/sops/a.md"]
+                self.assertEqual(shipped["sop_id"], "573e6637-66c4-4c23-8f01-107060b2546a")
+                for r in rows:
+                    self.assertEqual(r["new_path"], "leadership-planning/" + r["old_path"])
+                    self.assertEqual(r["old_home"], "research")
+                    self.assertEqual(r["new_home"], "leadership-planning")
+                    self.assertEqual(r["authority"], "backfill")
+                    self.assertTrue(r["run_id"])
+                    self.assertEqual(r["old_sha256"], r["new_sha256"])
+                    self.assertEqual(r["old_file_sha256"], r["new_file_sha256"])
+                    self.assertEqual(r["old_sha256"], r["old_file_sha256"])
+                rc2 = mover.migrate(str(tree), apply=True, health_cmd="true",
+                                    reindex_cmd="true", rebind_cmd="true",
+                                    receipt_path=str(Path(td) / "r2.json"))
+                self.assertEqual(rc2, 0)
+                self.assertEqual(len(self._rows(oc)), len(rows), "a second run must add nothing")
+                self.assertEqual(mover.migrate(str(tree), apply=False), 0,
+                                 "check is clean once the backfill rows exist")
+            finally:
+                for k in ("OPENCLAW_ROOT", "OC_MIGRATE_STATE_DB", "OC_MIGRATE_CC_DB"):
+                    os.environ.pop(k, None)
+
+    def test_ready_check_no_longer_reports_home_changed_after_backfill(self):
+        mover = _load("mig_bf2", HERE / "migrate-departments-to-ten.py")
+        rc = rc_module()
+        with tempfile.TemporaryDirectory() as td:
+            oc, tree, db, before = self._moved_tree(td)
+            os.environ["OPENCLAW_ROOT"] = str(oc)
+            os.environ["OC_MIGRATE_STATE_DB"] = ""
+            os.environ["OC_MIGRATE_CC_DB"] = str(db)
+            try:
+                rc.cc_db = lambda root, _db=db: _db
+                fails = []
+                rc.sop_identity_verify(before, oc, fails, [])
+                self.assertTrue(any("home changed" in x for x in fails), fails)
+                mover.migrate(str(tree), apply=True, health_cmd="true",
+                              reindex_cmd="true", rebind_cmd="true",
+                              receipt_path=str(Path(td) / "r.json"))
+                fails = []
+                rc.sop_identity_verify(before, oc, fails, [])
+                self.assertFalse(any("home changed" in x for x in fails), fails)
+            finally:
+                for k in ("OPENCLAW_ROOT", "OC_MIGRATE_STATE_DB", "OC_MIGRATE_CC_DB"):
+                    os.environ.pop(k, None)
+
+
+def rc_module():
+    return _load("rc_bf", HERE.parent.parent / "scripts" / "ready-check.py")
+
+
 if __name__ == "__main__":
     unittest.main()

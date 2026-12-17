@@ -10,8 +10,9 @@ Cases:
   a1  the first conversion that ends ``consolidated`` prints the exact sentence
       once, on one CLIENT-NOTE line, and records it in the receipt.
   a2  a second conversion prints it not at all.
-  a3  a refusal (interview not complete) prints it not at all and writes no
-      marker.
+  a3  a refusal (build running) prints it not at all and writes no marker.
+      D1: an unfinished interview is no longer a refusal; the box consolidates
+      and the sentence is sent once like any other.
   a4  the plan (no --apply) and ``--status`` print it not at all.
   a5  the wording is the order's wording, verbatim.
 
@@ -101,11 +102,11 @@ class ClientSentence(unittest.TestCase):
         root = self.box("a3")
         state_path = Path(root) / "workspace" / ".workforce-build-state.json"
         state = json.loads(state_path.read_text())
-        state["interviewComplete"] = False
+        state["status"] = "building"
         state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
         proc = self.run_conv(root, "--apply", "--phase", "convert")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("STATUS=not-applicable", proc.stdout)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=refused", proc.stdout)
         self.assertNotIn(SENTENCE, proc.stdout)
         receipt = Path(root) / "workspace" / ".core-company-convert.receipt.json"
         self.assertFalse(receipt.exists() and (self.receipt(root).get("convertedNote")))
