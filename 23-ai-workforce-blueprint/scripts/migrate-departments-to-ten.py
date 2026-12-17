@@ -1799,6 +1799,113 @@ def rebind_workspaces(departments_root, rebind_cmd=None, timeout=DEFAULT_REBIND_
     return block
 
 
+def _oc_root_for(root):
+    dbs = _state_dbs(root)
+    return dbs[0][1] if dbs else _given_oc_root()
+
+
+def _cc_sops(root):
+    """[(sops.id, path, home_department)] from the Command Center database, read only.
+
+    ready-check keys every transformation record by that id (UUIDs on a real board),
+    so the mover must name the same ids. $OC_MIGRATE_CC_DB wins, else the one
+    resolver (shared-utils/cc_paths.py). No database or no sops table: [].
+    """
+    import sqlite3
+    db = os.environ.get("OC_MIGRATE_CC_DB", "").strip()
+    oc = _oc_root_for(root)
+    if not db and oc:
+        for su in (Path(__file__).resolve().parent.parent.parent / "shared-utils",
+                   Path(oc) / "skills" / "shared-utils"):
+            if (su / "cc_paths.py").is_file():
+                if str(su) not in sys.path:
+                    sys.path.insert(0, str(su))
+                try:
+                    import cc_paths
+                    db = str((cc_paths.deployment(Path(oc)) or {}).get("database") or "")
+                except Exception:  # noqa: BLE001 - resolver trouble means no id lookup, not a failed move
+                    db = ""
+                break
+    if not db or not Path(db).is_file():
+        return []
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
+        try:
+            cols = {r[1] for r in con.execute("pragma table_info(sops)")}
+            pcol = next((c for c in ("file_path", "source_path", "path", "sop_path") if c in cols), None)
+            if "id" not in cols or not pcol:
+                return []
+            home = "home_department" if "home_department" in cols else "NULL"
+            return [(str(i), str(p or ""), h) for i, p, h in
+                    con.execute("select id, %s, %s from sops" % (pcol, home))]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+
+
+def _transformation_rows(root, moves):
+    """Per-file move records for state/sop-transformations.json (ready-check reads it).
+
+    Taken BEFORE the move (old sha) and finished AFTER it (new sha). One row per
+    Command Center sops.id whose path is the moved file (the id is what ready-check
+    keys on); a file no sops row names keeps a path-keyed row for the path check.
+    """
+    rows, sops = [], _cc_sops(root)
+    for m in moves:
+        old_top = Path(m["from"])
+        if not old_top.is_dir():
+            continue
+        for dirpath, _d, names in os.walk(str(old_top), followlinks=False):
+            for name in names:
+                f = Path(dirpath, name)
+                if f.is_symlink():
+                    continue
+                rel = f.relative_to(old_top).as_posix()
+                try:
+                    sha = _sha256_file(f)
+                except OSError:
+                    continue
+                spec_rel = "%s/%s" % (m["specialty"], rel)
+                exact = {str(f), os.path.realpath(str(f)), spec_rel}
+                ids = [(i, h) for i, p, h in sops if p in exact or p.endswith("/" + spec_rel)]
+                for sid, home in ids or [(spec_rel, None)]:
+                    rows.append({"sop_id": sid, "old_path": spec_rel,
+                                 "new_path": "%s/%s/%s" % (m["department"], m["specialty"], rel),
+                                 "old_home": home or m["specialty"], "new_home": m["department"],
+                                 "old_sha256": sha, "old_file_sha256": sha, "_new": str(Path(m["to"], rel))})
+    return rows
+
+
+def _write_transformations(root, rows, run_id):
+    """Append the mover's rows to <OpenClaw root>/state/sop-transformations.json."""
+    oc = _oc_root_for(root)
+    if not oc or not rows:
+        return None
+    path = Path(oc) / "state" / "sop-transformations.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    keep = [r for r in (data.get("transformations") or []) if isinstance(r, dict)]
+    for r in rows:
+        r = dict(r)
+        try:
+            r["new_sha256"] = r["new_file_sha256"] = _sha256_file(r.pop("_new"))
+        except OSError:
+            continue
+        r.update(authority="migrate-departments-to-ten", run_id=run_id)
+        keep.append(r)
+    data["transformations"] = keep
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(path))
+    return str(path)
+
+
 def _write_receipt(receipt_path, receipt):
     receipt_path = Path(receipt_path)
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2017,6 +2124,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         str(Path(dirpath, name).relative_to(root))
         for dirpath, _dirs, filenames in os.walk(str(root), followlinks=False)
         for name in filenames)
+    _tx_rows = _transformation_rows(root, moves + reconciles)
     _apply_moves(root, moves)
     if merge_differing:
         # Re-plan at apply time: a client write since preflight must refuse
@@ -2054,6 +2162,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
         return 2
     receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
+    receipt["transformationsFile"] = _write_transformations(root, _tx_rows, receipt["startedAt"])
     if merge_plans:
         # Zero-loss proof: every distinct input file hash is present in the
         # merged tree; identical duplicates dedupe to one copy, clash pairs
