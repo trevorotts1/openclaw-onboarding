@@ -1,3 +1,8 @@
+## [v28.0.14]  -  2026-12-17  -  A moved IDENTITY.md keeps its converter digest after the ROLE-CARD rewrite
+
+- `23-ai-workforce-blueprint/scripts/core_files.py`: when `--apply` rewrites a file the converter recorded in `.core-company-convert.receipt.json` moved_hashes (the head ROLE-CARD append on IDENTITY.md), it updates that recorded digest in the same step, and only when the file's bytes still matched the record before the write. A file another writer changed keeps its old digest and the moved-file proof still fails.
+- New `test_wfc_c3_identity_digest.py`: a fixture moved IDENTITY.md that core_files rewrites passes the converter proof; one changed by another writer still fails. Skill 23 to v28.0.14. Risk: LOW.
+
 ## [v28.0.12]  -  2026-12-16  -  The Skill 23 converter finishes on older boxes: whole cron list, older Command Center boards, no false models proof
 
 - Scheduled jobs: when the CLI list is short (disabled or later-page jobs left out), `_cron_list` completes it from the state store, so retire and retarget see every job and `retire-pending ... list incomplete` no longer holds a box.

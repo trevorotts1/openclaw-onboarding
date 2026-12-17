@@ -1435,6 +1435,118 @@ def receipt_path(root):
     return Path(root) / RECEIPT_NAME
 
 
+CONVERT_RECEIPT_NAME = ".core-company-convert.receipt.json"
+
+
+def _convert_receipt_for(starts):
+    """The converter's receipt beside any of these paths, or None."""
+    seen = set()
+    for start in starts:
+        if not start:
+            continue
+        for parent in [Path(start)] + list(Path(start).parents):
+            if str(parent) in seen:
+                continue
+            seen.add(str(parent))
+            for cand in (parent / CONVERT_RECEIPT_NAME,
+                         parent / "workspace" / CONVERT_RECEIPT_NAME):
+                if cand.is_file():
+                    return cand
+    return None
+
+
+def _moved_snapshot(root, live):
+    """(receipt, its moved-file digests before any write) for the C3 sync."""
+    starts = [root] + [workspace_of(entry) for _, entry in live]
+    path = _convert_receipt_for(starts)
+    if path is None:
+        return None, None, {}
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None, {}
+    moved = receipt.get("moved_hashes") if isinstance(receipt, dict) else None
+    if not isinstance(moved, dict):
+        return None, None, {}
+    before = {}
+    for raw in receipt.get("files_moved") or ():
+        p = Path(str(raw))
+        try:
+            if p.is_file():
+                before[p.resolve()] = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            continue
+    return path, receipt, before
+
+
+def _sync_convert_digests(snapshot, changes, config):
+    """C3: a file core_files rewrote keeps its converter moved digest in step.
+
+    The converter records a head's IDENTITY.md in moved_hashes and its proof
+    fails when any later step rewrites it (the ROLE-CARD append). Update the
+    recorded digest for a file this run wrote only when its bytes still
+    matched the record before the write; a file another writer changed keeps
+    its old digest and the proof still fails.
+    """
+    path, receipt, before = snapshot
+    if path is None or not isinstance(receipt, dict):
+        return
+    moved = receipt.get("moved_hashes")
+    if not isinstance(moved, dict):
+        return
+    written = set()
+    for row in changes or ():
+        name = str((row or {}).get("file") or "")
+        if not name:
+            continue
+        p = Path(name)
+        if p.is_absolute():
+            written.add(p)
+            continue
+        _rid, entry = entry_of(config, str((row or {}).get("agent") or ""))
+        ws = workspace_of(entry)
+        if ws is not None:
+            written.add(ws / name)
+    updated = False
+    for p in written:
+        try:
+            rp = p.resolve()
+        except OSError:
+            continue
+        if rp not in before:
+            continue
+        try:
+            now = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            continue
+        if now == before[rp]:
+            continue
+        names = {str(p).replace(os.sep, "/"), str(rp).replace(os.sep, "/")}
+        keys = []
+        for k in moved:
+            ks = str(k)
+            if ks in names:
+                keys.append(k)
+                continue
+            kp = Path(ks)
+            if kp.is_absolute():
+                try:
+                    if kp.resolve() == rp:
+                        keys.append(k)
+                except OSError:
+                    continue
+            elif any(n.endswith("/" + ks.replace(os.sep, "/")) for n in names):
+                keys.append(k)
+        if not keys or {moved[k] for k in keys} != {before[rp]}:
+            continue
+        for k in keys:
+            moved[k] = now
+        updated = True
+    if updated:
+        path.write_text(json.dumps(receipt, indent=2, sort_keys=True,
+                                   ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def _archive_one(path, workspace, stamp):
     """Copy the whole file byte for byte beside the agent's own content."""
     archive_dir = Path(workspace) / "identity-archive"
@@ -1466,6 +1578,7 @@ def run_apply(args):
     receipt = {"version": 1, "stamp": stamp, "mode": "apply", "root": str(root),
                "files": {}, "created": [], "settings": [], "completed": False}
     changes = []
+    moved_snapshot = _moved_snapshot(root, live)
 
     # WS19-b: one chain of command, BEFORE any shrink, so the CHAIN archive
     # holds the bytes as they were and a rollback returns the file to them.
@@ -1817,6 +1930,7 @@ def run_apply(args):
     if tool_adds:
         write_settings(args.config_path, raw, expected)
 
+    _sync_convert_digests(moved_snapshot, changes, config)
     receipt["subagents"] = tool_adds
     receipt["changes"] = changes
     receipt["completed"] = True

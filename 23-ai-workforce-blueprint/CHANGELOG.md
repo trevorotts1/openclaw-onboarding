@@ -2,6 +2,10 @@
 <!-- ^ Standing current-floor sentinel enforced by scripts/check-floor-count-consistency.py (OQ-7 drift-guard): this number MUST equal the floor derived live from department-naming-map.json (24 mandatory + 6 universal-primary = 30). Historical, version-scoped floor entries below are FROZEN and intentionally NOT rewritten. -->
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
+## 28.0.14 - 2026-12-17 - fix(core-files): a moved IDENTITY.md keeps its converter digest after the ROLE-CARD rewrite
+
+When `core_files.py --apply` rewrites a file the converter recorded in the moved-file proof (`moved_hashes`), it updates the recorded digest in the same step; only a file whose bytes still matched the record before the write is updated, so a change by another writer still fails the proof. Pinned by `scripts/test_wfc_c3_identity_digest.py`.
+
 ## 28.0.10 - 2026-12-16 - fix(consolidation): the repair no longer picks a side-channel bot as the CEO, and six operator-box defects are closed
 
 Brings back PR 4628 (reverted in 4630) with the defects its operator-box run found fixed: the CEO is `main` or the wildcard channel binding (route-type and named-account bindings are skipped); the repair validates the candidate settings with `openclaw config validate` before writing and refuses what it rejects, and never writes a default marker into `agents.entries`; the CEO's AGENTS.md routing table names the eleven heads; the gateway agent list is read through notice lines and falls back to the settings roster; the Command Center env is found beside the app and none is not a failure; a workspace shared by two agents is unified once; custom team heads are counted apart from the eleven. Pinned by `scripts/test_core_ceo_operator_box.py`.
