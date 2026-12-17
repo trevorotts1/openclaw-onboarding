@@ -368,7 +368,7 @@ tries again. A missing helper, missing python3 or any internal error proceeds (f
 | Order | Check | Enforced | Rule |
 |---|---|---|---|
 | a | Account standing (the existing gate) | from `FLEET_PREFLIGHT_ENFORCE_FROM` = 2026-11-05 (UTC); before that, warn and notify only | a `blocked` verdict holds the update, as before |
-| b | Provider standing: OpenRouter, Ollama, Agnes AI, kie.ai, Gemini API key | same date as (a) | only an explicit `fail` pauses |
+| b | Provider standing: OpenRouter, Ollama, Agnes AI, kie.ai (the Gemini API key is recorded as informational only and never pauses) | same date as (a) | only an explicit `fail` pauses |
 | c | Storage | immediately | free space on the volume holding the OpenClaw root below `STORAGE_MIN_FREE_BYTES` = 4 GiB |
 | d | Memory pressure | immediately | heavy pressure skips the install this run; retried on the next scheduled run, at most `MEMORY_MAX_DEFERRALS` = 3 runs in a row, then the run proceeds |
 
@@ -406,9 +406,8 @@ The gate's verdict is recorded as `model_provider_gate` in `status.json` (`ok` /
 the per-provider rows. A single provider's `fail` under a passing gate is recorded and `enforced: false`; the one
 pause reason is `model provider standing`, set only when the gate itself is `fail`.
 
-**Gemini and kie.ai.** NOT model providers for the OR gate and unchanged. Gemini's `embedding_health` smoke embed
-is still its own gate: only an authentication, billing or quota failure counts as `fail`; a timeout is `warn` and
-never pauses. kie.ai has no check in this repo, so it reads its result from the ONE external read point,
+**Gemini and kie.ai.** NOT model providers for the OR gate. Gemini is informational only (Trevor, 2026-12-16): its
+result is recorded in `status.json` (`enforced: false`, `informational: true`) and never pauses or queues a client notice. kie.ai has no check in this repo, so it reads its result from the ONE external read point,
 `<OpenClaw root>/provider-standing.json` (override: `FLEET_PROVIDER_STANDING_FILE`), shape
 `{"<provider>": {"status": "ok" | "fail", "checked_at": "<UTC ISO>", "detail": "..."}}`, ignored when older than
 8 days. With no check and no entry it is recorded as `external-check-not-wired`: never blocking, no API is invented.
