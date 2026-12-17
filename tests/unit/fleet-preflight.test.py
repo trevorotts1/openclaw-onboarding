@@ -491,9 +491,9 @@ class OpenRouterStanding(Base):
         self.assertEqual(hosts, ["apihub.agnes-ai.com", "ollama.com", "openrouter.ai"], t.calls)
         self.assertEqual(len(t.calls), 3, f"expected one request per provider, saw {t.calls}")
 
-    def test_kie_and_gemini_keep_their_own_gates(self):
-        """The OR gate covers Ollama/OpenRouter/Agnes only. A kie.ai external failure
-        and a Gemini smoke failure still pause on their own, with their own reasons."""
+    def test_kie_keeps_its_own_gate(self):
+        """The OR gate covers Ollama/OpenRouter/Agnes only. Only a kie.ai external
+        failure still pauses on its own; Gemini is informational and never pauses."""
         os.environ["FLEET_PREFLIGHT_NOW"] = "2026-11-06"
         (self.box.root / "provider-standing.json").write_text(json.dumps(
             {"kie": {"status": "fail", "checked_at": "2026-11-06T00:00:00Z", "detail": "402"}}))
