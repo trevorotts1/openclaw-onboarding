@@ -1543,8 +1543,18 @@ def _sync_convert_digests(snapshot, changes, config):
             moved[k] = now
         updated = True
     if updated:
-        path.write_text(json.dumps(receipt, indent=2, sort_keys=True,
-                                   ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp = path.with_name("." + path.name + ".core-files.tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(receipt, indent=2, sort_keys=True,
+                                        ensure_ascii=False) + "\n")
+            os.replace(tmp, path)
+        except OSError as exc:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise Failed("converter receipt write failed: %s" % exc)
 
 
 def _archive_one(path, workspace, stamp):
