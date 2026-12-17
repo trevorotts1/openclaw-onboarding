@@ -1877,7 +1877,82 @@ def _transformation_rows(root, moves):
     return rows
 
 
-def _write_transformations(root, rows, run_id):
+def _backfill_rows(root):
+    """Move records for a tree ALREADY in the new layout whose files have none (S1).
+
+    A box moved before Dec 16 carries no row in state/sop-transformations.json,
+    so ready-check reports "SOP home changed without a transformation record".
+    Every file under departments/<department>/<old name>/ whose <old name> is a
+    shipped name and that no existing row names gets one row: old path
+    "<old name>/<file>", new path "<department>/<old name>/<file>", old home
+    the old name, new home <department>, the file's sha as both before and after
+    (a rename does not change bytes), authority "backfill". Each row is keyed
+    by the Command Center sops.id whose path is the file (ready-check keys home
+    moves on that id); a file no sops row names keeps a path-keyed row, the
+    same fallback the mover uses. Shipped and client files alike. Existing rows
+    are never rewritten.
+    """
+    oc = _oc_root_for(root)
+    if not oc:
+        return []
+    path = Path(oc) / "state" / "sop-transformations.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    seen = set()
+    for r in data.get("transformations") or []:
+        if isinstance(r, dict):
+            if r.get("old_path"):
+                seen.add(str(r["old_path"]))
+            if r.get("new_path"):
+                seen.add(str(r["new_path"]))
+    rows, sops = [], _cc_sops(root)
+    ids = set(department_layout.department_ids())
+    root = Path(root)
+    for department in sorted(ids):
+        container = root / department
+        if container.is_symlink() or not container.is_dir():
+            continue
+        if not department_layout.is_department_container(container):
+            continue
+        for child in sorted(container.iterdir(), key=lambda p: p.name):
+            if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
+                continue
+            if department_layout.is_role_folder(child, child.name):
+                continue
+            if child.name in ids or department_layout.department_of(child.name) == "custom":
+                continue  # not one of the old names: nothing was moved here from it
+            for dirpath, _d, names in os.walk(str(child), followlinks=False):
+                for name in sorted(names):
+                    f = Path(dirpath, name)
+                    if f.is_symlink():
+                        continue
+                    rel = f.relative_to(child).as_posix()
+                    old_path = "%s/%s" % (child.name, rel)
+                    new_path = "%s/%s/%s" % (department, child.name, rel)
+                    if old_path in seen or new_path in seen:
+                        continue
+                    try:
+                        sha = _sha256_file(f)
+                    except OSError:
+                        continue
+                    exact = {str(f), os.path.realpath(str(f)), new_path, old_path}
+                    matched = [i for i, p, _h in sops
+                               if p in exact or p.endswith("/" + old_path)
+                               or p.endswith("/" + new_path)]
+                    for sid in matched or [old_path]:
+                        rows.append({"sop_id": sid, "old_path": old_path,
+                                     "new_path": new_path,
+                                     "old_home": child.name, "new_home": department,
+                                     "old_sha256": sha, "old_file_sha256": sha,
+                                     "new_sha256": sha, "new_file_sha256": sha})
+    return rows
+
+
+def _write_transformations(root, rows, run_id, authority="migrate-departments-to-ten"):
     """Append the mover's rows to <OpenClaw root>/state/sop-transformations.json."""
     oc = _oc_root_for(root)
     if not oc or not rows:
@@ -1892,11 +1967,12 @@ def _write_transformations(root, rows, run_id):
     keep = [r for r in (data.get("transformations") or []) if isinstance(r, dict)]
     for r in rows:
         r = dict(r)
-        try:
-            r["new_sha256"] = r["new_file_sha256"] = _sha256_file(r.pop("_new"))
-        except OSError:
-            continue
-        r.update(authority="migrate-departments-to-ten", run_id=run_id)
+        if "_new" in r:
+            try:
+                r["new_sha256"] = r["new_file_sha256"] = _sha256_file(r.pop("_new"))
+            except OSError:
+                continue
+        r.update(authority=authority, run_id=run_id)
         keep.append(r)
     data["transformations"] = keep
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1968,9 +2044,16 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             else:
                 merge_plans[blocked["specialty"]] = plan
 
+    # S1: a tree already in the new layout with files no transformation row
+    # names. Check mode reports them (no write): a tree with backfill pending is
+    # NOT "already" (the updater's --check must return 1 so --apply runs); an
+    # apply appends one backfill row per file below, beside the mover rows. An
+    # old-layout tree has nothing to backfill: its own move writes rows.
+    backfill = _backfill_rows(root) if not moves else []
     if not apply:
         if json_out:
             print(json.dumps({"mode": "check", "moves": moves,
+                              "backfill": len(backfill),
                               "reconciles": reconciles,
                               "merges": {k: len(v) for k, v in merge_plans.items()},
                               "mergeRefusals": merge_refusals,
@@ -1991,6 +2074,10 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
             pending += len(links)
             for path in loose:
                 print("LOOSE FILE %s" % path)
+            if backfill:
+                print("WOULD BACKFILL %d transformation row(s) for files already in the "
+                      "ten-department layout" % len(backfill))
+            pending += len(backfill)
             print("%d move(s) pending; run with --apply" % pending if pending
                   else "nothing to move: already in the ten-department layout")
             # F-03: a receipt that says the re-index never completed is still a
@@ -2002,7 +2089,7 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
                 print("reindex pending")
                 return 4
         pending_all = (moves or reconciles or not_consolidated or repairs or links
-                       or recoveries[0] or recoveries[1] or recoveries[2])
+                       or recoveries[0] or recoveries[1] or recoveries[2] or backfill)
         if not pending_all and _receipt_says_rebind_pending(receipt_path):
             return 6
         if not pending_all and repointed_workspaces(root)[0]:
@@ -2163,6 +2250,14 @@ def migrate(departments_root, apply=False, reindex_cmd=None, health_cmd=None,
     receipt["repaired"] = apply_repairs(root, repairs)
     receipt["digests"]["after"] = digest_map(root, versions)
     receipt["transformationsFile"] = _write_transformations(root, _tx_rows, receipt["startedAt"])
+    # S1: after the move, record every new-layout file that still has no row
+    # (a tree moved before Dec 16 carries none). Append only, one row per file;
+    # an existing row is never rewritten and a second run adds nothing.
+    backfill = _backfill_rows(root)
+    if backfill:
+        receipt["transformationsFile"] = _write_transformations(
+            root, backfill, receipt["startedAt"], authority="backfill")
+    receipt["backfilled"] = len(backfill)
     if merge_plans:
         # Zero-loss proof: every distinct input file hash is present in the
         # merged tree; identical duplicates dedupe to one copy, clash pairs
