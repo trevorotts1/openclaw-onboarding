@@ -1029,8 +1029,6 @@ def _live_rows(cfg):
 def preconditions(box, state):
     if is_root():
         return "running as root"
-    if state.get("interviewComplete") is not True:
-        return "interview not complete"
     if str(state.get("status") or "").lower() in BUILDING:
         return "build running"
     depts_root = departments_root(box, state)
@@ -5092,7 +5090,7 @@ def _write_reconciliation_worksheet(box, receipt):
 def do_check(box, as_json=False):
     state = box.st()
     refusal = preconditions(box, state)
-    if refusal in ("interview not complete", "departments tree missing"):
+    if refusal == "departments tree missing":
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
@@ -5488,7 +5486,7 @@ def do_add(box):
         return _emit(box, "failed", reason="journal repair failed: %s" % exc)
     state = box.st()
     refusal = preconditions(box, state)
-    if refusal in ("interview not complete", "departments tree missing"):
+    if refusal == "departments tree missing":
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
@@ -6457,7 +6455,7 @@ def _do_convert(box):
         return _emit(box, "refused", reason=canary_refusal)
     state = box.st()
     refusal = preconditions(box, state)
-    if refusal in ("interview not complete", "departments tree missing"):
+    if refusal == "departments tree missing":
         return _emit(box, "not-applicable", reason=refusal)
     if refusal:
         return _emit(box, "refused", reason=refusal)
@@ -7367,8 +7365,8 @@ def do_status(box, as_json=False):
     live = _live_ids(box.maybe_cfg())
     expected = (plan or {}).get("expected_agents") or []
     word = "consolidated" if consolidated_now(box, plan) else (
-        "not-applicable" if preconditions(box, state) in
-        ("interview not complete", "departments tree missing") else
+        "not-applicable" if preconditions(box, state) ==
+        "departments tree missing" else
         ("refused" if plan is None else "work"))
     line = STATUS_LINE % (word, len(live), len(expected), len(receipt.get("added") or []),
                           len([r for r in (receipt.get("retired") or []) if r.get("done")]),
