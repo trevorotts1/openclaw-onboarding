@@ -627,9 +627,11 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                             got = db.execute("SELECT id FROM workspaces WHERE slug=?", (dept_id,)).fetchone()
                             wids = [got[0]] if got else []
                         for wid in wids:
-                            # prefer the card the group row already names, so a second company never steals another's head
+                            # prefer the card this group row names, then a card any workspace names as head (never clear
+                            # that one), so the unnamed duplicate is the one cleared below
                             row = db.execute("SELECT id FROM agents WHERE lower(openclaw_agent_id)=lower(?) AND workspace_id=? "
-                                             "ORDER BY (id=(SELECT head_agent_id FROM workspaces WHERE id=?)) DESC, id",
+                                             "ORDER BY (id=(SELECT head_agent_id FROM workspaces WHERE id=?)) DESC, "
+                                             "(id IN (SELECT head_agent_id FROM workspaces WHERE COALESCE(head_agent_id,'')<>'')) DESC, id",
                                              (agent, wid, wid)).fetchone() \
                                 or db.execute("SELECT id FROM agents WHERE id=? AND workspace_id=?",
                                               ("head-agent-%s" % wid, wid)).fetchone()
