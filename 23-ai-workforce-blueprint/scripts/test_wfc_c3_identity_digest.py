@@ -10,7 +10,7 @@ it already recorded, the recorded digest moves with it.
 
   role-card  convert -> core_files --apply appends ROLE-CARD -> convert again
              is still STATUS=consolidated.
-  beverly    recorded digest is the CORE-05-only bytes (before SCOPE-IDENTITY
+  recorded   recorded digest is the CORE-05-only bytes (before SCOPE-IDENTITY
              was appended) -> core_files adds ROLE-CARD -> convert re-appends
              SCOPE-IDENTITY and reads STATUS=consolidated.
   external   another writer changes the moved IDENTITY.md -> core_files does
@@ -124,9 +124,9 @@ class IdentityDigestSync(unittest.TestCase):
 
         self.assert_consolidated(self.run_conv(root))
 
-    # ── the Beverly shape: recorded digest is the CORE-05-only bytes ───────
-    def test_beverly_recorded_core05_only_then_role_card_and_scope_passes(self):
-        root = self.fresh("beverly")
+    # ── recorded digest is the CORE-05-only bytes before SCOPE-IDENTITY ───
+    def test_recorded_core05_only_then_role_card_and_scope_passes(self):
+        root = self.fresh("recorded")
         self.assert_consolidated(self.run_conv(root))
         ident = self.identity(root)
         text = ident.read_text()
