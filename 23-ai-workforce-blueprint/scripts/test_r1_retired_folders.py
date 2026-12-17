@@ -381,6 +381,62 @@ class RetiredFolders(unittest.TestCase):
         self.assertIn(ro_digest, carried_hashes, rec)
         self.assertNotIn(vis_digest, carried_hashes, rec)
 
+    def test_carry_client_sop_lands_in_head_department_and_stays_archived(self):
+        # S3 (fleet roll Dec 17 revision 3): a client SOP (a .md file the
+        # repository never shipped) inside a folded agent's own folder is
+        # copied, create-only, into the head's department folder BEFORE the
+        # folder is renamed aside, with the same hash; the original stays in
+        # agents-retired/<id>/.
+        root = self.fresh("client-sop")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        folder = make_agent_folder(root, "dept-video")
+        sop_body = "# Client onboarding SOP\n\nStep one: welcome the new client.\n"
+        (folder / "workshop-skills").mkdir(parents=True, exist_ok=True)
+        (folder / "workshop-skills" / "client-onboarding-SOP.md").write_text(
+            sop_body, encoding="utf-8")
+        digest = hashlib.sha256(sop_body.encode()).hexdigest()
+        # A shipped role-library file in the same folder is NOT carried.
+        shipped_src = (HERE.parent / "templates" / "role-library" / "presentations"
+                       / "scripts" / "INFOGRAPHIC-PROMPT-TEMPLATE.md")
+        (folder / "shipped.md").write_bytes(shipped_src.read_bytes())
+        self.assert_consolidated(self.run_conv(root))
+        self.assertFalse((root / "agents" / "dept-video").exists())
+        self.assertTrue((root / "agents-retired" / "dept-video").is_dir())
+        head_ws = Path(self.entries(root)["dept-creative-media"]["workspace"])
+        dst = (head_ws / ".carried-client-sops" / "dept-video"
+               / "workshop-skills" / "client-onboarding-SOP.md")
+        self.assertTrue(dst.is_file(), dst)
+        self.assertEqual(hashlib.sha256(dst.read_bytes()).hexdigest(), digest)
+        # Still in the renamed folder too (copy, never move/delete).
+        arch = root / "agents-retired" / "dept-video" / "workshop-skills" / "client-onboarding-SOP.md"
+        self.assertEqual(arch.read_text(encoding="utf-8"), sop_body)
+        # The shipped file was not duplicated into the department folder.
+        self.assertFalse((head_ws / ".carried-client-sops" / "dept-video" / "shipped.md").exists())
+        catch = json.loads((root / "workspace" / ".agents-retired-folders.receipt.json").read_text())
+        rec = [m for m in catch.get("moved") or [] if m.get("id") == "dept-video"][0]
+        self.assertTrue(any(c.get("sha256") == digest and c.get("kind") == "client-sop"
+                            for c in rec.get("carried") or []), rec)
+
+    def test_carry_client_sop_never_overwrites_existing(self):
+        # S3 create-only: a destination file already present keeps its bytes.
+        root = self.fresh("client-sop-no-overwrite")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        folder = make_agent_folder(root, "dept-video")
+        (folder / "my-SOP.md").write_text("client SOP v1\n", encoding="utf-8")
+        head_ws = Path(self.entries(root)["dept-creative-media"]["workspace"])
+        existing = head_ws / ".carried-client-sops" / "dept-video" / "my-SOP.md"
+        existing.parent.mkdir(parents=True, exist_ok=True)
+        existing.write_text("keep existing bytes\n", encoding="utf-8")
+        self.assert_consolidated(self.run_conv(root))
+        self.assertEqual(existing.read_text(encoding="utf-8"), "keep existing bytes\n")
+        # Original remains in the renamed folder, never lost.
+        self.assertEqual((root / "agents-retired" / "dept-video" / "my-SOP.md").read_text(),
+                         "client SOP v1\n")
+
     def test_carry_unwritable_refuses_move(self):
         root = self.fresh("carryrefuse")
         self.assert_consolidated(self.run_conv(root))
