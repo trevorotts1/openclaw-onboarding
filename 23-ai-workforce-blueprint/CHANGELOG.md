@@ -2,6 +2,10 @@
 <!-- ^ Standing current-floor sentinel enforced by scripts/check-floor-count-consistency.py (OQ-7 drift-guard): this number MUST equal the floor derived live from department-naming-map.json (24 mandatory + 6 universal-primary = 30). Historical, version-scoped floor entries below are FROZEN and intentionally NOT rewritten. -->
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
+## 28.0.14 - 2026-12-17 - fix(core-files): a moved IDENTITY.md keeps its converter digest after the ROLE-CARD rewrite
+
+When `core_files.py --apply` rewrites a file the converter recorded in the moved-file proof (`moved_hashes`), it updates the recorded digest in the same step; only a file whose bytes still matched the record before the write is updated, so a change by another writer still fails the proof. Pinned by `scripts/test_wfc_c3_identity_digest.py`.
+
 ## 28.0.13 - 2026-12-17 - fix(convert): an interview-not-finished box gets the same consolidation
 
 `preconditions()` no longer refuses a box whose `interviewComplete` is not true; the converter folds and adds heads exactly as on a finished box. `"interview not complete"` is removed from the not-applicable checks in `do_check`, `do_add`, `_do_convert` and `do_status`; only `"departments tree missing"` is still not-applicable, and the other preconditions (not root, no build running, tree in the new layout) stay. Pinned by `scripts/test_wfc_d1_interview_not_finished.py`.
