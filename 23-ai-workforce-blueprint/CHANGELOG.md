@@ -2,9 +2,15 @@
 <!-- ^ Standing current-floor sentinel enforced by scripts/check-floor-count-consistency.py (OQ-7 drift-guard): this number MUST equal the floor derived live from department-naming-map.json (24 mandatory + 6 universal-primary = 30). Historical, version-scoped floor entries below are FROZEN and intentionally NOT rewritten. -->
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
+<<<<<<< HEAD
 ## 28.0.16 - 2026-12-18 - fix(library-gate): a client's own department warns, never fails
 
 `scripts/health/library-gate-check.sh` now judges a client's own department (top-level name outside the shipped `__known__` set from `department-groups.json`; an unreadable map makes nothing custom) by the client: a missing director and thin files are named warnings, never failures, and `update-skills.sh` no longer exits 2 on a custom department such as `00-risk-manager`. A shipped department with no director still fails, and a thin copy of one of OUR roles stays a FAIL that names the refresh queue that did not replace it. The placeholder-text rule and the gate's exit codes (0 pass, 1 failed, 5 cannot tell) are unchanged. Pinned by the F2 cases in `tests/unit/library-gate-check.test.sh` and the custom-department control in `tests/unit/gate-repair-empty-department.test.sh`.
+=======
+## 28.0.16 - 2026-12-18 - fix(convert): every departments tree, not only the first
+
+`core-company-convert.py` resolves every department folder across every departments tree on the box (`departments_trees()`: the converter's candidates plus the folder mover's `resolve_departments_trees()`); `head_folder()` takes a tree list and a head registers at the folder where it really is. `departments_root()` stays the first tree. Custom agents/departments are never folded or written. `core_ceo_repair.py` homes/gap/reindex run per tree so client SOPs land in the right department everywhere. Pinned by `scripts/test_wfc_f1_multi_tree.py`.
+>>>>>>> origin/main
 
 ## 28.0.15 - 2026-12-17 - fix(board-join): the join agrees with a consolidated interview-not-finished box
 

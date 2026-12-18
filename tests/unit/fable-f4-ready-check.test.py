@@ -65,6 +65,15 @@ class _OK(BaseHTTPRequestHandler):
         self.send_response(200 if self.path == "/healthz" else 404); self.end_headers(); self.wfile.write(b"ok")
     def log_message(self, *a): pass
 
+class _CCJSON(BaseHTTPRequestHandler):
+    # F4: a CC whose /api/health body is the JSON the test set on the server.
+    def do_GET(self):
+        if self.path == "/api/health": payload = getattr(self.server, "cc_payload", b"{}")
+        elif self.path == "/healthz": payload = b"ok"
+        else: self.send_response(404); self.end_headers(); return
+        self.send_response(200); self.end_headers(); self.wfile.write(payload)
+    def log_message(self, *a): pass
+
 class ReadyCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="f4ready-"))
@@ -764,5 +773,101 @@ class ReadyCheck(unittest.TestCase):
         p.write_text("learned head\nCORE-05:BEGIN MEMORY\ngenerated index\nCORE-05:END MEMORY\n")
         rc, out = self.verify(before)
         self.assertEqual(rc, 1, out); self.assertIn("FAIL 1 data-safe", out)
+
+    # --- F4 (RC4): identity fallback to the box's own selected company ---
+    # The rosters carry no CC company id, so verify must compare the health
+    # body against the box's selected company (deployment client: COMPANY_SLUG
+    # else build-state companySlug/clientSlug) when NO --cc-identity /
+    # READY_CHECK_CC_IDENTITY is supplied, instead of failing every box.
+    def _cc_fixture(self, slug, body):
+        stp = self.root / "workspace/.workforce-build-state.json"
+        st = json.loads(stp.read_text())
+        for k in ("companySlug", "clientSlug"): st.pop(k, None)
+        if slug is not None: st["companySlug"] = slug
+        stp.write_text(json.dumps(st))
+        # Seed the box company row so deployment() does not wrong-company-fail.
+        db = self.root.parent / "ccfixture" / "mission-control.db"
+        conn = sqlite3.connect(str(db))
+        conn.execute("create table if not exists companies (id text, slug text unique, name text)")
+        conn.execute("delete from companies where slug=?", (slug,)) if slug else None
+        if slug: conn.execute("insert or ignore into companies values (?,?,?)", (slug, slug, slug.title()))
+        conn.commit(); conn.close()
+        httpd = HTTPServer(("127.0.0.1", 0), _CCJSON)
+        httpd.cc_payload = json.dumps(body).encode()
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.shutdown); self.addCleanup(httpd.server_close)
+        return "http://127.0.0.1:%d/api/health" % httpd.server_address[1]
+
+    def test_f4_fallback_slug_passes_when_body_names_box(self):
+        # (1) no identity supplied + build-state companySlug + body names the
+        # box's own company -> the identity check passes (READY).
+        url = self._cc_fixture("fixture-co", {"company": {"configured": "default", "majority": "fixture-co"}})
+        before = self.snap("f4-before-1.json")
+        rc, out = self.verify(before, "--cc-health-url", url)
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
+
+    def test_f4_fallback_slug_norm_match_passes(self):
+        # Fallback slug in a different separator case still counts as the body.
+        url = self._cc_fixture("fixture_co", {"company": {"configured": "fixture-co", "majority": "fixture-co"}})
+        before = self.snap("f4-before-norm.json")
+        rc, out = self.verify(before, "--cc-health-url", url)
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
+
+    def test_f4_fallback_client_slug_passes(self):
+        # clientSlug alone (the pre-companySlug key) also supplies the fallback.
+        stp = self.root / "workspace/.workforce-build-state.json"
+        st = json.loads(stp.read_text()); st.pop("companySlug", None); st["clientSlug"] = "fixture-co"
+        stp.write_text(json.dumps(st))
+        db = self.root.parent / "ccfixture" / "mission-control.db"
+        conn = sqlite3.connect(str(db))
+        conn.execute("create table if not exists companies (id text, slug text unique, name text)")
+        conn.execute("insert or ignore into companies values ('fixture-co','fixture-co','Fixture Co')")
+        conn.commit(); conn.close()
+        httpd = HTTPServer(("127.0.0.1", 0), _CCJSON)
+        httpd.cc_payload = json.dumps({"company": {"configured": "fixture-co", "majority": "fixture-co"}}).encode()
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.shutdown); self.addCleanup(httpd.server_close)
+        url = "http://127.0.0.1:%d/api/health" % httpd.server_address[1]
+        before = self.snap("f4-before-client.json")
+        rc, out = self.verify(before, "--cc-health-url", url)
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
+
+    def test_f4_fallback_mismatch_fails(self):
+        # (2) no identity supplied + body names another company -> FAIL.
+        url = self._cc_fixture("fixture-co", {"company": {"configured": "someoneelse", "majority": "someoneelse"}})
+        before = self.snap("f4-before-2.json")
+        rc, out = self.verify_raw(before, "--updater-rc", "0", "--downtime-seconds", "0",
+                                  "--health-url", self.url, "--cc-health-url", url,
+                                  "--pass1", str(self.snap("f4-p1-2.json")), "--pass2", str(self.snap("f4-p2-2.json")))
+        self.assertEqual(rc, 1, out); self.assertIn("Command Center identity fixture-co is not this box", out)
+
+    def test_f4_fallback_empty_body_fails(self):
+        # No identity supplied + body carries no company at all -> FAIL.
+        url = self._cc_fixture("fixture-co", {"status": "ok"})
+        before = self.snap("f4-before-empty.json")
+        rc, out = self.verify_raw(before, "--updater-rc", "0", "--downtime-seconds", "0",
+                                  "--health-url", self.url, "--cc-health-url", url,
+                                  "--pass1", str(self.snap("f4-p1-e.json")), "--pass2", str(self.snap("f4-p2-e.json")))
+        self.assertEqual(rc, 1, out); self.assertIn("carries no company identity", out)
+
+    def test_f4_no_slug_fails_not_supplied(self):
+        # (3) no identity supplied + no companySlug in build state -> FAIL
+        # with today's not-supplied message.
+        url = self._cc_fixture(None, {"company": {"configured": "fixture-co", "majority": "fixture-co"}})
+        before = self.snap("f4-before-3.json")
+        rc, out = self.verify_raw(before, "--updater-rc", "0", "--downtime-seconds", "0",
+                                  "--health-url", self.url, "--cc-health-url", url,
+                                  "--pass1", str(self.snap("f4-p1-3.json")), "--pass2", str(self.snap("f4-p2-3.json")))
+        self.assertEqual(rc, 1, out); self.assertIn("Command Center identity not supplied", out)
+
+    def test_f4_explicit_identity_wrong_still_fails(self):
+        # (4) explicit identity supplied and wrong -> FAIL as today, even
+        # though the box's own slug WOULD have matched the body.
+        url = self._cc_fixture("fixture-co", {"company": {"configured": "fixture-co", "majority": "fixture-co"}})
+        before = self.snap("f4-before-4.json")
+        rc, out = self.verify_raw(before, "--updater-rc", "0", "--downtime-seconds", "0",
+                                  "--health-url", self.url, "--cc-health-url", url, "--cc-identity", "wantedcompany",
+                                  "--pass1", str(self.snap("f4-p1-4.json")), "--pass2", str(self.snap("f4-p2-4.json")))
+        self.assertEqual(rc, 1, out); self.assertIn("Command Center identity wantedcompany is not this box", out)
 
 if __name__ == "__main__": unittest.main(verbosity=2)
