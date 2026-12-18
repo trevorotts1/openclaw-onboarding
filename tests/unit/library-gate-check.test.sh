@@ -78,8 +78,10 @@ expect "placeholder SOP warns, gate passes" 0 'handle-request.md \(placeholder t
 B="$T/nohowto"; build_box "$B"; rm "$B/departments/sales/01-specialist/how-to.md"; echo "id" > "$B/departments/sales/01-specialist/IDENTITY.md"; run "$B"
 expect "role without how-to.md fails" 1 'missing how-to.md'
 
-# 7. department without a director -> fail
-B="$T/nodir"; build_box "$B"; rm -rf "$B/departments/support/00-director-of-support"; run "$B"
+# 7. a SHIPPED department without a director -> fail. (The fixture now removes
+#    the sales director, shipped, rather than support, which is unmapped and so
+#    a client's own department; that case is 20 below.)
+B="$T/nodir"; build_box "$B"; rm -rf "$B/departments/sales/00-director-of-sales"; run "$B"
 expect "department without director fails" 1 'directors: FAIL - 1 of 2 departments have no director'
 
 # 8. broken USER.md link -> fail
@@ -229,14 +231,60 @@ expect "general-task check exit 1 fails the gate" 1 'general-task: FAIL'
 gt_stub 5; B="$T/gt-cant"; build_box "$B"; run "$B"
 expect "general-task check exit 5 is undetermined, not a pass" 5 'general-task: UNDETERMINED'
 
-# 18. a real failure wins over cannot-tell
-gt_stub 5; B="$T/gt-both"; build_box "$B"; rm -rf "$B/departments/support/00-director-of-support"; run "$B"
+# 18. a real failure wins over cannot-tell (shipped department, sales, as in case 7)
+gt_stub 5; B="$T/gt-both"; build_box "$B"; rm -rf "$B/departments/sales/00-director-of-sales"; run "$B"
 expect "failed item wins over cannot-tell" 1 'RESULT: FAIL'
 
 # 19. check script missing -> HARD FAIL (never downgraded to WARN or skipped)
 rm -f "$GATE_DIR/general-task-check.sh"; B="$T/gt-missing"; build_box "$B"; run "$B"
 expect "missing general-task-check.sh hard-fails" 1 'general-task: FAIL - check script not found'
 printf '%s' "$OUT" | /usr/bin/grep -q 'general-task: WARN' && bad "missing check must not downgrade to WARN"
+
+# 20-23. F2 (Dec 18): a client's OWN department warns, never fails.
+#    The verdict lines are read with the naming-map override pinned, so the
+#    shipped set in play is exactly THIS fixture's map: sales is shipped,
+#    risk-management is the client's. gt_stub 0 is restored first (case 19
+#    removed the stub).
+gt_stub 0
+cat > "$T/f2-map.json" <<'EOF'
+{"aliases": {}, "departments": {"sales": {"specialties": [], "industry": [], "library_only": [], "compatibility": []}}}
+EOF
+export WORKFORCE_DEPARTMENT_GROUPS="$T/f2-map.json"
+
+# 20. custom department (not in the fixture map), lead folder 00-risk-manager,
+#     no director: gate exits 0, WARN names it, directors never FAIL.
+B="$T/f2-custom"; mkdir -p "$B"
+echo '{"company":"Fixture Co","yearlyRevenueGoal":1000000}' > "$B/company-config.json"
+mkdir -p "$B/departments/risk-management/00-risk-manager" "$B/departments/risk-management/01-specialist"
+body > "$B/departments/risk-management/00-risk-manager/how-to.md"
+body > "$B/departments/risk-management/01-specialist/how-to.md"
+echo "dept profile" > "$B/departments/risk-management/USER.md"
+run "$B"
+expect "F2 custom dept without director passes with a warning" 0 'RESULT: PASS \(1 warning\)'
+expect "F2 custom dept director warning names it" 0 'custom-departments-director: WARN.*no director-named folder'
+printf '%s' "$OUT" | /usr/bin/grep -q -F -- '    - risk-management' && ok "F2 custom dept is named in the warning list" || bad "F2 custom dept is not named in the warning list"
+if printf '%s' "$OUT" | /usr/bin/grep -q 'directors: FAIL'; then bad "F2 custom dept must never FAIL directors"; else ok "F2 custom dept directors reads PASS/WARN, never FAIL"; fi
+
+# 21. a thin file under the custom department warns, gate still exits 0
+B="$T/f2-thin-custom"; mkdir -p "$B"
+echo '{"company":"Fixture Co","yearlyRevenueGoal":1000000}' > "$B/company-config.json"
+mkdir -p "$B/departments/risk-management/00-risk-manager" "$B/departments/risk-management/01-specialist"
+body > "$B/departments/risk-management/00-risk-manager/how-to.md"
+echo "short" > "$B/departments/risk-management/01-specialist/how-to.md"
+run "$B"
+expect "F2 thin file under custom dept warns, gate passes" 0 'RESULT: PASS \(2 warnings\)'
+expect "F2 thin custom file is named" 0 'risk-management/01-specialist/how-to.md \(thin \(6 bytes\)\)'
+
+# 22. a shipped department with no director still fails (fixture map)
+B="$T/f2-shipped-nodir"; build_box "$B"; rm -rf "$B/departments/sales/00-director-of-sales"; run "$B"
+expect "F2 shipped dept without director still fails" 1 'directors: FAIL - 1 of 2 departments have no director'
+
+# 23. a thin file under a shipped department still fails, and says the refresh
+#     queue did not replace it by name
+B="$T/f2-thin-shipped"; build_box "$B"; echo "short" > "$B/departments/sales/01-specialist/how-to.md"; run "$B"
+expect "F2 thin file under shipped dept still fails" 1 'sales/01-specialist/how-to.md \(thin \(6 bytes\)\)'
+expect "F2 shipped thin failure names the refresh queue" 1 'refresh queue did not replace'
+unset WORKFORCE_DEPARTMENT_GROUPS
 
 echo
 if [ "$fails" -eq 0 ]; then echo "library-gate-check: all tests passed"; exit 0; fi

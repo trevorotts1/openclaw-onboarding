@@ -2,6 +2,10 @@
 <!-- ^ Standing current-floor sentinel enforced by scripts/check-floor-count-consistency.py (OQ-7 drift-guard): this number MUST equal the floor derived live from department-naming-map.json (24 mandatory + 6 universal-primary = 30). Historical, version-scoped floor entries below are FROZEN and intentionally NOT rewritten. -->
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
+## 28.0.16 - 2026-12-18 - fix(library-gate): a client's own department warns, never fails
+
+`scripts/health/library-gate-check.sh` now judges a client's own department (top-level name outside the shipped `__known__` set from `department-groups.json`; an unreadable map makes nothing custom) by the client: a missing director and thin files are named warnings, never failures, and `update-skills.sh` no longer exits 2 on a custom department such as `00-risk-manager`. A shipped department with no director still fails, and a thin copy of one of OUR roles stays a FAIL that names the refresh queue that did not replace it. The placeholder-text rule and the gate's exit codes (0 pass, 1 failed, 5 cannot tell) are unchanged. Pinned by the F2 cases in `tests/unit/library-gate-check.test.sh` and the custom-department control in `tests/unit/gate-repair-empty-department.test.sh`.
+
 ## 28.0.15 - 2026-12-17 - fix(board-join): the join agrees with a consolidated interview-not-finished box
 
 `prove-board-join.py` keys all three layers to the eleven departments on a box that carries `rosterModel: core-v1`: an old specialty (chosen, on disk, or an old board row) resolves to the department that owns its work via `department_groups.owner_of`, so the department group rows the converter adds and the prebuilt tree join instead of drifting. A row or tree no department owns still drifts; without the marker the join is unchanged. `prove-zhe.py`'s `check_standard_ready_board_join` passes the same flag. Pinned by `scripts/test_wfc_d2_consolidated_board_join.py`.
