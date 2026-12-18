@@ -1626,11 +1626,15 @@ def check_standard_ready_board_join(fs, oc_root, ws, company_dir, departments_di
                       "(departments.json absent/empty and no scoped build-state record)",
         }
 
+    # A consolidated box (rosterModel core-v1) keys all three layers to its
+    # ELEVEN departments, the same way the standalone gate does.
+    consolidated = build_state.get("rosterModel") == "core-v1"
+
     # Company scoping — same fail-safe asymmetry as the standalone gate.
     company_slug = bj.resolve_company_slug(company_dir, company_ids)
     if company_slug is not None:
         _board_ids = {str(c) for c in (company_ids or ())}
-        key_early = bj.make_keyer(df, canonical_dept_slug)
+        key_early = bj.make_keyer(df, canonical_dept_slug, consolidated=consolidated)
         if company_slug not in _board_ids:
             _resolved = bj.resolve_scope_by_content(
                 displayed_rows, {key_early(c) for c in chosen}, key_early)
@@ -1645,9 +1649,9 @@ def check_standard_ready_board_join(fs, oc_root, ws, company_dir, departments_di
         }
 
     provisioned = bj.read_provisioned(departments_dir, df)
-    key = bj.make_keyer(df, canonical_dept_slug)
+    key = bj.make_keyer(df, canonical_dept_slug, consolidated=consolidated)
     verdict = bj.join(chosen, provisioned, [r[0] for r in displayed_rows], key,
-                      bj.stray_template_keys(df, key))
+                      bj.stray_template_keys(df, key, consolidated=consolidated))
     ok = verdict.get("rc") == bj.RC_OK
     return {
         "pass": ok,

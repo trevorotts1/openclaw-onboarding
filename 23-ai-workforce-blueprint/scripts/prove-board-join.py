@@ -607,8 +607,30 @@ def resolve_scope_by_content(displayed_rows, chosen_keys, key):
 
 
 # ── THE JOIN ──────────────────────────────────────────────────────────────────
-def make_keyer(df, canonical_dept_slug):
+def _load_department_groups():
+    """department_groups.py (same dir): owner_of() maps an old specialty to the
+    department that owns its work. None when it cannot load (join stays strict)."""
+    path = SCRIPT_DIR / "department_groups.py"
+    if not path.is_file():
+        return None
+    if str(SCRIPT_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPT_DIR))
+    try:
+        import department_groups as dg  # type: ignore
+        return dg
+    except Exception:
+        return None
+
+
+def make_keyer(df, canonical_dept_slug, consolidated=False):
+    """Build the join key function. `consolidated` = the box has been through
+    the core consolidation (rosterModel core-v1) and its roster is the ELEVEN
+    departments; every old specialty keys to the department that owns its work
+    (department_groups.owner_of), so old specialty board rows still open join
+    their department group row and tree instead of drifting as ghosts. A name
+    no department owns keeps its own key. Not consolidated: exact old behavior."""
     nm = df.load_naming_map()
+    dg = _load_department_groups() if consolidated else None
 
     def key(raw):
         """Resolve ANY department spelling (chosen slug / on-disk dir / CC slug)
@@ -619,13 +641,19 @@ def make_keyer(df, canonical_dept_slug):
         bare = canonical_dept_slug(str(raw)) or str(raw).strip().lower()
         if bare in ORCHESTRATOR_KEYS:
             return ORCHESTRATOR_CANONICAL
+        if dg is not None:
+            owner = dg.owner_of(bare)
+            if owner == "custom":
+                owner = dg.owner_of(str(raw))
+            if owner and owner != "custom":
+                return owner
         cid = df.canonical_slug_for(bare, nm)
         return cid or bare
 
     return key
 
 
-def stray_template_keys(df, key):
+def stray_template_keys(df, key, consolidated=False):
     """Join keys of role-library template departments that are NOT canonical floor
     departments (client-experience-booking, founding-member-concierge, ...).
 
@@ -634,14 +662,25 @@ def stray_template_keys(df, key):
     it is reported as a WARN, never drift, and never deleted. An un-chosen FLOOR
     department tree is excluded here — that is a declined dept that was never
     removed, and it stays PROVISIONED_NOT_CHOSEN drift. No role library on disk =>
-    empty set => the strict join, exactly as before."""
+    empty set => the strict join, exactly as before.
+
+    CONSOLIDATED: the consolidated keyer folds every template name onto the
+    department that owns it, so a template key equals a department id and would
+    swallow a DECLINED department's leftover tree as a stray. On that path a
+    key that is one of the eleven department ids is therefore never stray."""
     lib = SKILL_DIR / "templates" / "role-library"
     if not lib.is_dir():
         return set()
     nm = df.load_naming_map()
-    return {key(d.name) for d in lib.iterdir()
-            if d.is_dir() and not d.name.startswith((".", "_"))
-            and df.canonical_slug_for(d.name, nm) is None}
+    out = {key(d.name) for d in lib.iterdir()
+           if d.is_dir() and not d.name.startswith((".", "_"))
+           and df.canonical_slug_for(d.name, nm) is None}
+    if consolidated and _department_layout is not None:
+        try:
+            out -= set(_department_layout.department_ids())
+        except Exception:
+            return set()
+    return out
 
 
 def join(chosen, provisioned, displayed, key, stray_ok=frozenset()):
@@ -866,7 +905,8 @@ def main(argv=None):
               f"that 'chosen'.", file=sys.stderr)
         return RC_CANNOT_VOUCH
 
-    key = make_keyer(df, canonical_dept_slug)
+    consolidated = str(build_state.get("rosterModel") or "") == "core-v1"
+    key = make_keyer(df, canonical_dept_slug, consolidated=consolidated)
 
     # ── COMPANY SCOPING: an explicit --company-slug always wins; otherwise scope
     #    automatically (multi-company board) or not at all (single-company board).
@@ -921,7 +961,7 @@ def main(argv=None):
     provisioned = read_provisioned(departments_dir, df)
 
     verdict = join(chosen, provisioned, [r[0] for r in displayed_rows], key,
-                   stray_template_keys(df, key))
+                   stray_template_keys(df, key, consolidated=consolidated))
     verdict["company_dir"] = str(company_dir)
     verdict["departments_dir"] = str(departments_dir)
     verdict["db"] = str(db_path)
