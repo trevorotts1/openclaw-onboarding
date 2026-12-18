@@ -863,8 +863,16 @@ def consolidate_homes(root, depts_root, tbl=None):
     emptied duplicate is MOVED to ``workspace/.consolidated-duplicates``,
     never deleted. A folder that names no shipped specialty (a client's own)
     is never touched. Returns [(from, to)].
+
+    F1 (RC1): a list of trees consolidates each tree in place (never a
+    folder moved across trees); a single tree behaves exactly as before.
     """
     tbl = tbl or table()
+    if isinstance(depts_root, (list, tuple)):
+        _moves = []
+        for _one in depts_root:
+            _moves.extend(consolidate_homes(root, Path(_one), tbl))
+        return _moves
     depts = Path(depts_root)
     groups = set((tbl.get("departments") or {}))
     aliases = {str(k): str(v) for k, v in (tbl.get("aliases") or {}).items()}
@@ -1075,8 +1083,17 @@ def shared_drift(root, cfg, state=None, tbl=None):
 # ─── SOP placement proof, reindex, persona context ────────────────────────
 def sop_placement_gap(depts_root, tbl=None):
     """Specialties that do not sit under exactly one group (or under a retired
-    alias name): [(specialty, [groups])]. Empty means the placement gap is 0."""
+    alias name): [(specialty, [groups])]. Empty means the placement gap is 0.
+
+    F1 (RC1): a list of trees joins every tree's gap (deduped rows)."""
     tbl = tbl or table()
+    if isinstance(depts_root, (list, tuple)):
+        _all = []
+        for _one in depts_root:
+            for _row in sop_placement_gap(Path(_one), tbl):
+                if _row not in _all:
+                    _all.append(_row)
+        return _all
     depts = Path(depts_root)
     groups = set((tbl.get("departments") or {}))
     aliases = {str(k) for k in (tbl.get("aliases") or {})}
@@ -1099,9 +1116,16 @@ def reindex_after_moves(depts_root, moved):
     ``pending`` so the next repair run tries again."""
     if not moved:
         return {"ran": False, "pending": False}
+    # F1 (RC1): every tree that had a move is re-indexed once; a failure in
+    # any tree leaves the whole step pending, never a silent pass.
+    _trees = [Path(_t) for _t in depts_root] if isinstance(depts_root, (list, tuple)) else [Path(depts_root)]
     try:
         migrate = _load("cer_migrate", "migrate-departments-to-ten.py")
-        rc, reason = migrate.run_reindex_once(os.environ.get("OC_REPAIR_REINDEX_CMD") or None, path=str(depts_root))
+        rc, reason = 0, ""
+        for _one in _trees:
+            rc, reason = migrate.run_reindex_once(os.environ.get("OC_REPAIR_REINDEX_CMD") or None, path=str(_one))
+            if rc != 0:
+                break
     except Exception as exc:  # noqa: BLE001 - recorded, retried next run
         return {"ran": True, "rc": 127, "reason": str(exc), "pending": True}
     return {"ran": True, "rc": rc, "reason": reason, "pending": rc != 0}

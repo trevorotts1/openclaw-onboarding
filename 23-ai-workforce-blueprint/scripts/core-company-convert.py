@@ -834,7 +834,7 @@ def _inside_copy(cand, box):
     return cand_r == root or root in cand_r.parents or cand_r == pin or pin in cand_r.parents
 
 
-def departments_root(box, state):
+def _tree_candidates(box, state):
     cands = []
     company_root = state.get("companyRoot")
     if isinstance(company_root, str) and company_root:
@@ -849,11 +849,84 @@ def departments_root(box, state):
             cands.append(base / slug / "departments")
     cands.append(box.root / "workspace" / "departments")
     cands.append(box.root / "departments")
-    cands = [cand for cand in cands if _inside_copy(cand, box)]
+    return [cand for cand in cands if _inside_copy(cand, box)]
+
+def departments_root(box, state):
+    cands = _tree_candidates(box, state)
     for cand in cands:
         if cand.is_dir():
             return cand
     return cands[0] if cands else box.root / "departments"
+
+_MIGRATE_MOD = None
+def _load_mover():
+    """The folder mover module, loaded beside this file. Degrades to None."""
+    global _MIGRATE_MOD
+    if _MIGRATE_MOD is not None:
+        return _MIGRATE_MOD
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("ccc_migrate", str(HERE / "migrate-departments-to-ten.py"))
+    _mod = _ilu.module_from_spec(_spec)
+    try:
+        _spec.loader.exec_module(_mod)
+    except Exception:  # noqa: BLE001 - a missing helper degrades to the local list
+        return None
+    _MIGRATE_MOD = _mod
+    return _mod
+
+def departments_trees(box, state):
+    """Every departments tree for this box, first tree first.
+
+    F1 (RC1, Dec 18): ``departments_root`` returns the first existing tree
+    only, so a department that lives in a second tree (Eddie Otts's Mac:
+    zero-human-company tree holds 7 shipped departments, workspace tree
+    holds all 11) never got its head registered and its specialties never
+    folded. Order: the converter's own candidates that exist, then every
+    extra tree the mover's resolver finds (``resolve_departments_trees``,
+    the shared resolver the folder mover uses), filtered the same way.
+    Existing only; the first tree is always ``departments_root()``.
+    """
+    trees, seen = [], set()
+    def _add(p):
+        try:
+            rp = Path(p).resolve()
+        except OSError:
+            return
+        if str(rp) in seen or not rp.is_dir():
+            return
+        seen.add(str(rp))
+        trees.append(Path(p))
+    for cand in _tree_candidates(box, state):
+        _add(cand)
+    try:
+        _mod = _load_mover()
+        if _mod is not None:
+            _rows, _s = _mod.resolve_departments_trees()
+            for _row in _rows or ():
+                if isinstance(_row, dict) and _row.get("path"):
+                    _add(_row["path"])
+    except Exception:  # noqa: BLE001 - a broken resolver degrades to the local list
+        pass
+    # Keep the first tree first: when the converter's own pick is missing
+    # entirely (no tree exists), stay with the single legacy fallback so
+    # callers see today's value instead of an empty list.
+    if not trees:
+        return [departments_root(box, state)]
+    first = departments_root(box, state)
+    try:
+        _first_rp = first.resolve()
+    except OSError:
+        _first_rp = None
+    if _first_rp is not None:
+        for _i, _t in enumerate(trees):
+            try:
+                if _t.resolve() == _first_rp:
+                    if _i:
+                        trees.insert(0, trees.pop(_i))
+                    break
+            except OSError:
+                continue
+    return trees
 
 
 def _folder_key(name):
@@ -881,6 +954,12 @@ def head_folder(depts_root, dept_id):
     """
     if not dept_id or _placeholder_slug(dept_id):
         return None
+    if isinstance(depts_root, (list, tuple)):
+        for _tree in depts_root:
+            _hit = head_folder(Path(_tree), dept_id)
+            if _hit is not None:
+                return _hit
+        return None
     root = Path(depts_root)
     folder = root / dept_id
     if folder.is_dir():
@@ -889,6 +968,10 @@ def head_folder(depts_root, dept_id):
         legacy = root / "operations-delivery" / "general-task"
         if legacy.is_dir():
             return legacy
+    # NOTE: the general legacy is checked before the generic decor scan below.
+    # F1 (RC1): ``depts_root`` may be a LIST of every departments tree on the
+    # box (``departments_trees()``); resolve in the FIRST tree that holds the
+    # folder, so a head is registered at the folder where it really is.
     key = _folder_key(dept_id)
     candidates = [root / ("%s-dept" % dept_id)]
     if key.endswith("s") and len(key) > 1:
@@ -965,7 +1048,10 @@ def plan_add(box, state, plan=None):
         return [], {"heads": [], "custom": [], "depts_root": str(departments_root(box, state))}
     live_ids = {rid.lower() for rid in _live_ids(cfg)}
     _journal_all = set(_journal_ids(box)[1])
-    depts_root = departments_root(box, state)
+    # F1 (RC1): resolve every department's folder across every tree; a head
+    # whose folder lives only in a second tree registers at that folder.
+    _trees = departments_trees(box, state)
+    depts_root = _trees[0]
     adds = []
     for head in rows.get("heads", []) + rows.get("custom_heads", []):
         agent_id = str(head.get("id") or "")
@@ -978,7 +1064,7 @@ def plan_add(box, state, plan=None):
             continue
         if not agent_id or agent_id.lower() in live_ids or agent_id in ADD_GUARD:
             continue
-        folder = head_folder(depts_root, str(head.get("department") or ""))
+        folder = head_folder(_trees, str(head.get("department") or ""))
         if folder is None:
             continue
         adds.append({
@@ -1031,13 +1117,22 @@ def preconditions(box, state):
         return "running as root"
     if str(state.get("status") or "").lower() in BUILDING:
         return "build running"
-    depts_root = departments_root(box, state)
-    if not Path(depts_root).is_dir():
+    _trees = departments_trees(box, state)
+    if not any(Path(_t).is_dir() for _t in _trees):
         return "departments tree missing"
     known = _table().get("departments") or {}
-    existing = [Path(depts_root) / d for d in known if (Path(depts_root) / d).is_dir()]
-    if known and not any(_is_container(p) for p in existing):
-        return "tree not in ten-department layout"
+    if known:
+        _ok = False
+        for _t in _trees:
+            for _d in known:
+                _p = Path(_t) / _d
+                if _p.is_dir() and _is_container(_p):
+                    _ok = True
+                    break
+            if _ok:
+                break
+        if not _ok:
+            return "tree not in ten-department layout"
     return None
 
 
@@ -1056,7 +1151,8 @@ def _refresh_head_memory_paths(box, state, plan):
     """
     if plan is None:
         return []
-    depts_root = departments_root(box, state)
+    _trees = departments_trees(box, state)
+    depts_root = _trees[0]
     general_shell = Path(depts_root) / "general"
     changed = []
     for head in (plan.get("heads") or []) + (plan.get("custom_heads") or []):
@@ -1080,7 +1176,12 @@ def _refresh_head_memory_paths(box, state, plan):
         # B8 E4: proof E4 unions workspace + departments-tree/<dept> folder.
         # Cover the same union here or tree-only specialties stay uncovered
         # forever (refresh ran, proof still fails). General shell included.
-        _roots = [Path(depts_root) / str(head.get("department") or "")]
+        _dept_slug = str(head.get("department") or "")
+        _roots = []
+        for _t in _trees:
+            _r = Path(_t) / _dept_slug
+            if _r not in _roots:
+                _roots.append(_r)
         if hid == "dept-general-task":
             _roots.append(general_shell)
         for _r in _roots:
@@ -1822,13 +1923,23 @@ def _ensure_custom_workspace_tree(box, state, plan=None):
     if rows is None:
         return []
     ws_root = Path(box.root) / "workspace" / "departments"
-    src_root = Path(departments_root(box, state))
+    # F1 (RC1): every tree is a source. The first tree stays the legacy
+    # source; later trees only add candidates.
+    _trees = departments_trees(box, state)
+    src_root = _trees[0]
     try:
         same_tree = ws_root.resolve() == src_root.resolve()
     except OSError:
         same_tree = False
     if same_tree or not src_root.is_dir():
         return []
+    _src_roots = [Path(_t) for _t in _trees]
+    _src_resolved = set()
+    for _sr in _src_roots:
+        try:
+            _src_resolved.add(str(_sr.resolve()))
+        except OSError:
+            continue
     # C1R (final3): roster custom_heads alone missed a client. Her build
     # state carries no customDepartments row and no fish-audio department
     # row (m5 interview rows: 34 shipped-match slugs only), so
@@ -1868,13 +1979,12 @@ def _ensure_custom_workspace_tree(box, state, plan=None):
             continue
         try:
             ws_path = Path(ws_text).expanduser().resolve()
-            src_resolved = src_root.resolve()
             ws_resolved = ws_root.resolve()
         except OSError:
             continue
         if ws_path == ws_resolved or ws_resolved in ws_path.parents:
             continue  # already inside the workspace tree
-        if ws_path.parent != src_resolved:
+        if str(ws_path.parent) not in _src_resolved:
             continue  # not a department folder directly under the master tree
         heads.append({"id": live_id, "department": slug})
         seen_ids.add(live_id.lower())
@@ -1883,7 +1993,7 @@ def _ensure_custom_workspace_tree(box, state, plan=None):
         slug = str(head.get("department") or "")
         if not slug or _placeholder_slug(slug):
             continue
-        src = head_folder(src_root, slug)
+        src = head_folder(_src_roots, slug)
         if src is None:
             continue
         try:
@@ -1933,7 +2043,8 @@ def _repair_phantom_heads(box, state, receipt):
     rows = plan_roster(state, cfg)
     if rows is None:
         return []
-    depts_root = departments_root(box, state)
+    # F1 (RC1): a phantom's real folder may live in any tree on the box.
+    _trees = departments_trees(box, state)
     done = []
     for _live_id in list(_live_ids(box.cfg())):
         if not _live_id.startswith("dept-") or not _placeholder_slug(_live_id[5:]):
@@ -1984,7 +2095,7 @@ def _repair_phantom_heads(box, state, receipt):
                     pass
             done.append(agent_id)
             continue
-        folder = head_folder(depts_root, slug)
+        folder = head_folder(_trees, slug)
         if folder is None:
             continue
         fix_ws = str(folder)
@@ -2041,7 +2152,10 @@ def _proof_heads(box, state, plan=None):
         return False, "no heads planned (roster empty)"
     ceo_ws, template = _shared_reference(box)
     canonical = template or (box.agents / CEO_ID)
-    depts_root = departments_root(box, state)
+    # F1 (RC1): a head's folder may live in any tree; a folder in a second
+    # tree is a real folder, never "nothing to prove".
+    _trees = departments_trees(box, state)
+    depts_root = _trees[0]
     custom_ids = _custom_head_ids(rows)
     for head in heads:
         agent_id = str(head.get("id") or "")
@@ -2060,7 +2174,7 @@ def _proof_heads(box, state, plan=None):
                     and _placeholder_slug(agent_id[5:])):
             print("%s heads proof skip placeholder head: %s" % (P, agent_id))
             continue
-        has_folder = head_folder(depts_root, str(head.get("department") or "")) is not None
+        has_folder = head_folder(_trees, str(head.get("department") or "")) is not None
         entry = _entry(cfg, agent_id)
         if not has_folder and not isinstance(entry, dict):
             continue  # no folder and no entry: nothing to convert, nothing to prove
@@ -2149,28 +2263,30 @@ def _is_shared_canon(box, state, name, mine):
     sibling department folders under the departments tree (the shipped
     shared-core older revision, not custom content). Custom folders are
     excluded by the caller; TOP1 guard composes (custom never healed in
-    workspace, agentDir-only there)."""
-    root = departments_root(box, state)
-    if not root.is_dir() or not mine:
+    workspace, agentDir-only there). F1 (RC1): every tree is scanned."""
+    if not mine:
         return False
     hits = 0
-    try:
-        children = sorted(root.iterdir())
-    except OSError:
-        return False
-    for child in children:
-        if child.is_symlink() or not child.is_dir():
-            continue
-        cand = child / name
-        if cand.is_symlink() or not cand.is_file():
+    for root in departments_trees(box, state):
+        if not root.is_dir():
             continue
         try:
-            if cand.read_bytes() == mine:
-                hits += 1
-                if hits >= 3:
-                    return True
+            children = sorted(root.iterdir())
         except OSError:
             continue
+        for child in children:
+            if child.is_symlink() or not child.is_dir():
+                continue
+            cand = child / name
+            if cand.is_symlink() or not cand.is_file():
+                continue
+            try:
+                if cand.read_bytes() == mine:
+                    hits += 1
+                    if hits >= 3:
+                        return True
+            except OSError:
+                continue
     return False
 
 def _heal_stale_shared_copies(box, state, plan=None):
@@ -2207,7 +2323,8 @@ def _heal_stale_shared_copies(box, state, plan=None):
     custom_ids = _custom_head_ids(rows)
     ceo_ws, template = _shared_reference(box)
     canonical = template or (box.agents / CEO_ID)
-    depts_root = departments_root(box, state)
+    _trees = departments_trees(box, state)
+    depts_root = _trees[0]
     receipt = {}
     healed = []
     healed_by_id = {}
@@ -2291,7 +2408,7 @@ def _heal_stale_shared_copies(box, state, plan=None):
             fresh = [p for p in moved_paths if str(p) not in seen_moved]
             if fresh:
                 receipt.setdefault("files_moved", []).extend(
-                    _record_moved(receipt, fresh, depts_root, box.agents))
+                    _record_moved(receipt, fresh, _trees, box.agents))
         try:
             flush_receipt(box, receipt)
         except Exception:  # noqa: BLE001 - recorded best-effort; proof decides
@@ -4924,12 +5041,21 @@ def _pending_custom_workspace_links(box, state, plan=None):
     if rows is None:
         return []
     ws_root = Path(box.root) / "workspace" / "departments"
-    src_root = Path(departments_root(box, state))
+    # F1 (RC1): every tree is a source (mirrors the ensure above).
+    _trees = departments_trees(box, state)
+    src_root = _trees[0]
     try:
         if ws_root.resolve() == src_root.resolve() or not src_root.is_dir():
             return []
     except OSError:
         return []
+    _src_roots = [Path(_t) for _t in _trees]
+    _src_resolved = set()
+    for _sr in _src_roots:
+        try:
+            _src_resolved.add(str(_sr.resolve()))
+        except OSError:
+            continue
     heads = [h for h in (rows.get("custom_heads") or ()) if isinstance(h, dict)]
     seen_ids = {str(h.get("id") or "").lower() for h in heads}
     shipped_ids = set()
@@ -4955,13 +5081,12 @@ def _pending_custom_workspace_links(box, state, plan=None):
             continue
         try:
             ws_path = Path(ws_text).expanduser().resolve()
-            src_resolved = src_root.resolve()
             ws_resolved = ws_root.resolve()
         except OSError:
             continue
         if ws_path == ws_resolved or ws_resolved in ws_path.parents:
             continue
-        if ws_path.parent != src_resolved:
+        if str(ws_path.parent) not in _src_resolved:
             continue
         heads.append({"id": live_id, "department": slug})
         seen_ids.add(live_id.lower())
@@ -4970,7 +5095,7 @@ def _pending_custom_workspace_links(box, state, plan=None):
         slug = str(head.get("department") or "")
         if not slug or _placeholder_slug(slug):
             continue
-        src = head_folder(src_root, slug)
+        src = head_folder(_src_roots, slug)
         if src is None:
             continue
         try:
@@ -5088,8 +5213,13 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     for key, digest in moved_hashes.items():
         if key in covered:
             continue
-        candidates = [Path(key)] if Path(str(key)).is_absolute() else \
-            [Path(base) / key for base in (depts_root, agents_dir) if base]
+        if Path(str(key)).is_absolute():
+            candidates = [Path(key)]
+        else:
+            _bases = list(depts_root) if isinstance(depts_root, (list, tuple)) \
+                else ([depts_root] if depts_root else [])
+            _bases.append(agents_dir)
+            candidates = [Path(base) / key for base in _bases if base]
         hit = next((p for p in candidates if p.is_file()), None)
         if hit is None:
             return False, "moved file missing: %s" % key
@@ -5254,7 +5384,15 @@ def _rel_keys(text, depts_root, agents_dir):
     """``memory_hashes`` keys for one absolute path: full text plus rel keys."""
     out = {text}
     path = Path(text)
-    for base in (depts_root, agents_dir):
+    # F1 (RC1): ``depts_root`` may be every tree; a file outside the first
+    # tree still gets its tree-relative key, else its digest is unprovable.
+    _bases = []
+    if isinstance(depts_root, (list, tuple)):
+        _bases.extend(depts_root)
+    elif depts_root:
+        _bases.append(depts_root)
+    _bases.append(agents_dir)
+    for base in _bases:
         if not base:
             continue
         try:
@@ -5599,7 +5737,7 @@ def do_add(box):
     if consolidated_now(box, plan):
         _pre_add = box.rc()
         ok_moved, why_moved = _moved_digests_ok(
-            _pre_add, Path(departments_root(box, state)), box.agents, box=box)
+            _pre_add, departments_trees(box, state), box.agents, box=box)
         if not ok_moved:
             return _emit(box, "failed", reason=why_moved, plan=plan)
         # N3: proof passed on a consolidated box; clear a stale
@@ -5654,6 +5792,8 @@ def do_add(box):
         return _emit(box, "added", reason="already", plan=plan)
     before_verdict = verdict(state)
     depts_root = Path(info["depts_root"])
+    # F1 (RC1): a head added from a second tree records/proves against all.
+    _trees = departments_trees(box, state)
     config_sha = _sha(box.config) if box.config.is_file() else ""
     _before_copy(box, receipt)
     receipt.update({
@@ -5685,7 +5825,7 @@ def do_add(box):
             print("%s failed: %s" % (P, exc))
             return _emit(box, "failed", reason=str(exc), plan=plan)
         created_files += written
-        moved_files += _record_moved(receipt, written, depts_root, box.agents)
+        moved_files += _record_moved(receipt, written, _trees, box.agents)
         entry = head_entry(row)
         _config_write(box, lambda cfg, row=row, entry=entry: _put_entry(cfg, row["id"], entry))
         if row["id"] not in added_ids:
@@ -5731,7 +5871,7 @@ def do_add(box):
     ok_validate, detail = _validate()
     ok_verdict = verdict(box.st()) == before_verdict
     # Fable F1: moved digests only; no whole-tree live memory guard.
-    ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents, box=box)
+    ok_memory, why_memory = _moved_digests_ok(receipt, _trees, box.agents, box=box)
     receipt["proofs"] = {"verdict": ok_verdict, "memory": ok_memory, "validate": detail}
     if not (ok_validate and ok_verdict and ok_memory):
         _state_update(box, lambda st: (st.pop(MARKER_KEY, None), st.pop(PHASE_KEY, None)))
@@ -6422,7 +6562,10 @@ def _add_head(box, receipt, row, depts_root=None):
     # an orphan a later failure leaves behind; raise before any config write.
     moved = _require_head_files(row["id"], _head_own_files(box, row))
     if moved:
-        root = depts_root or row.get("workspace")
+        # F1 (RC1): a head registered in a second tree records its digest
+        # against that tree, else the moved proof can never find its key.
+        _ws = row.get("workspace")
+        root = Path(str(_ws)).parent if _ws else depts_root
         receipt.setdefault("files_moved", []).extend(
             _record_moved(receipt, moved, root, box.agents))
     entry = head_entry(row)
@@ -6489,8 +6632,12 @@ def _repair_step(box, state, receipt):
     # rewrite below may change them, and only those get a fresh digest. A file
     # already altered by someone else keeps its old digest and still fails.
     clean = []
+    # F1 (RC1): the repair runs over every tree (its homes/sop_gap move
+    # client SOPs into the right department wherever that folder lives),
+    # and the clean scan reads moved digests from every tree too.
+    _trees = departments_trees(box, box.st())
+    dr, ad = _trees, box.agents
     try:
-        dr, ad = Path(departments_root(box, box.st())), box.agents
         recorded = receipt.get("moved_hashes") if isinstance(receipt.get("moved_hashes"), dict) else {}
         for raw in receipt.get("files_moved") or ():
             text = str(raw)
@@ -6501,7 +6648,7 @@ def _repair_step(box, state, receipt):
         clean = []
     try:
         report = repair.finish(box.root, box.cfg(), state, receipt,
-                               depts_root=departments_root(box, box.st()))
+                               depts_root=_trees)
     except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
         report = {"error": str(exc)}
         print("%s warn: repair step failed: %s" % (P, exc))
@@ -6593,7 +6740,7 @@ def _do_convert(box):
             _pre.setdefault("retired", [])
             flush_receipt(box, _pre)
         ok_moved, why_moved = _moved_digests_ok(
-            _pre, Path(departments_root(box, state)), box.agents, box=box)
+            _pre, departments_trees(box, state), box.agents, box=box)
         if not ok_moved:
             return _emit(box, "failed", reason=why_moved, plan=plan)
         # N3: proof passed on a consolidated box; clear a stale
@@ -6657,7 +6804,9 @@ def _do_convert(box):
     if not ok:
         return _emit(box, "refused", reason=detail, plan=plan)
 
-    depts_root = Path(departments_root(box, state))
+    # F1 (RC1): every tree; depts_root stays the first (legacy) tree.
+    _trees = departments_trees(box, state)
+    depts_root = _trees[0]
     receipt = box.rc()
     receipt.setdefault("version", 1)
     receipt.setdefault("added", [])
@@ -6757,7 +6906,7 @@ def _do_convert(box):
         """Register one head when the budget allows; defer it otherwise (item 10)."""
         nonlocal peak, added
         head_id = str(head.get("id") or "")
-        folder = head_folder(depts_root, dept_id)
+        folder = head_folder(_trees, dept_id)
         # G8: a live phantom entry (real folder exists, workspace "None")
         # is re-registered once with the real folder; never left as None.
         _live_entry = _entry(box.cfg(), head_id)
@@ -6813,7 +6962,7 @@ def _do_convert(box):
             return "ok"
         for _try in range(FOLD_TRIES):  # rule 5: a failed step retries up to 3 times in one run
             try:
-                _add_head(box, receipt, row, depts_root)
+                _add_head(box, receipt, row, _trees)
                 break
             except HeadFilesFailed as exc:
                 return str(exc)
@@ -6950,7 +7099,7 @@ def _do_convert(box):
         entry = _entry(box.cfg(), head_id)
         if not isinstance(entry, dict) or not _valid_workspace(entry.get("workspace")):
             continue
-        folder = head_folder(depts_root, dept_id)
+        folder = head_folder(_trees, dept_id)
         if folder is None:
             continue
         try:
@@ -6960,7 +7109,7 @@ def _do_convert(box):
             continue
         if _gov_path:
             receipt.setdefault("files_moved", []).extend(
-                _record_moved(receipt, [_gov_path], depts_root, box.agents))
+                _record_moved(receipt, [_gov_path], _trees, box.agents))
             flush_receipt(box, receipt)
 
     _mem_changed = _refresh_head_memory_paths(box, state, plan)
@@ -7028,7 +7177,7 @@ def _do_convert(box):
     if healed_rows:
         receipt = box.rc()
     # Fable F1: moved digests only; no whole-tree live memory guard.
-    ok_memory, why_memory = _moved_digests_ok(receipt, depts_root, box.agents, box=box)
+    ok_memory, why_memory = _moved_digests_ok(receipt, _trees, box.agents, box=box)
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
@@ -7189,7 +7338,8 @@ def do_retire(box, only=None):
         return _emit(box, word, reason="unsupported" if unsupported
                      else ", ".join(sorted(failed)))
     cfg = box.cfg()
-    depts_root = departments_root(box, state)
+    # F1 (RC1): moved digests prove against every tree.
+    depts_root = departments_trees(box, state)
     receipt.update({"phase": "retire", "completed": False, "pending": {}})
     flush_receipt(box, receipt)
     allow, kept = _retire_candidates(box, state)
