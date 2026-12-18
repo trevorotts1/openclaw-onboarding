@@ -34,6 +34,7 @@ ok()  { echo "  PASS: $*"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL: $*"; FAIL=$((FAIL+1)); }
 
 TMPD="$(mktemp -d)"; trap 'rm -rf "$TMPD"' EXIT
+export HOME="$TMPD/home"; mkdir -p "$HOME"   # hermetic: never read the host's build-state
 
 # ── Build the sub-floor fixture: chosen = 29 floor slugs − 3 declines = 26 ─────
 FIXTURE_JSON="$(python3 - "$SCRIPT_DIR" "$TMPD" <<'PYEOF'
