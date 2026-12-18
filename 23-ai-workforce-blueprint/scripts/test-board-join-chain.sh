@@ -196,8 +196,9 @@ if ! seed_board; then
 fi
 grep -E "INSERTED|Seeding complete" "$TMP/seed.log" | sed 's/^/  /'
 
-# The join gate, always pointed at the sandbox.
-join() { python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$DB" --company-slug acme "$@"; }
+# The join gate, always pointed at the sandbox (HOME too: the build-state reader
+# resolves ~/.openclaw/workspace, and the host's own state must never leak in).
+join() { HOME="$SANDBOX_HOME" python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$DB" --company-slug acme "$@"; }
 join_rc() { join >"$TMP/join.out" 2>"$TMP/join.err"; echo $?; }
 
 echo
@@ -205,7 +206,7 @@ echo "== T1: THE HAPPY CHAIN — chosen == provisioned == displayed (non-vacuous
 rc="$(join_rc)"
 [ "$rc" = "0" ] && ok "clean chain -> rc=0" || { bad "clean chain -> rc=$rc (want 0)"; cat "$TMP/join.err"; }
 # read the RAW counts straight out of the verdict JSON (stdout, after the table)
-python3 - "$JOIN_PY" "$COMPANY_DIR" "$DB" <<'PY' > "$TMP/counts.txt" 2>/dev/null
+HOME="$SANDBOX_HOME" python3 - "$JOIN_PY" "$COMPANY_DIR" "$DB" <<'PY' > "$TMP/counts.txt" 2>/dev/null
 import importlib.util, io, json, sys, contextlib
 spec = importlib.util.spec_from_file_location("pbj", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -309,7 +310,7 @@ echo
 echo "== T11: NOT-APPLICABLE is honest and separate from PASS =="
 EMPTY_DB="$TMP/no-cc.db"
 python3 -c "import sqlite3,sys; sqlite3.connect(sys.argv[1]).close()" "$EMPTY_DB"
-python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$EMPTY_DB" >/dev/null 2>"$TMP/na.err"; rc=$?
+HOME="$SANDBOX_HOME" python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$EMPTY_DB" >/dev/null 2>"$TMP/na.err"; rc=$?
 [ "$rc" = "4" ] && ok "no workspaces table (no Command Center) -> rc=4 NOT-APPLICABLE" || bad "no-CC -> rc=$rc (want 4)"
 [ "$rc" != "0" ] && ok "NOT-APPLICABLE is not a pass" || bad "NOT-APPLICABLE collapsed into PASS"
 
@@ -385,7 +386,7 @@ else
 fi
 # (3) AUTO-SCOPING (no --company-slug): this is the path every consumer gets by
 #     default. It must scope to acme and report NO drift.
-join_auto() { python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$DB" "$@"; }
+join_auto() { HOME="$SANDBOX_HOME" python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$DB" "$@"; }
 join_auto >"$TMP/ms.out" 2>"$TMP/ms.err"; rc=$?
 [ "$rc" = "0" ] && ok "auto-scoped join on a MULTI-COMPANY board -> rc=0 (no false drift)" \
   || { bad "FALSE DRIFT on a multi-company board -> rc=$rc (want 0)"; sed -n '1,12p' "$TMP/ms.err"; }
@@ -672,7 +673,7 @@ read -r PHANTOM PHANTOM_KIND < "$TMP/phantom.txt"
   || bad "T17 vacuous: company-config resolver returned '$PHANTOM' ($PHANTOM_KIND) — the phantom fallback is not being exercised"
 # (3) AUTO-SCOPED join (every consumer's default path) must identify acme's rows by
 #     CONTENT and report a CLEAN chain -> rc=0 (the healthy board is NOT false-failed).
-python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$DB" >"$TMP/t17.out" 2>"$TMP/t17.err"; rc=$?
+HOME="$SANDBOX_HOME" python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$DB" >"$TMP/t17.out" 2>"$TMP/t17.err"; rc=$?
 [ "$rc" = "0" ] && ok "auto-scoped join on a HEALTHY multi-company board (unrecognizable company_id) -> rc=0" \
   || { bad "*** THE FALSE-FAIL *** healthy board with a name-derived company_id -> rc=$rc (want 0)"; sed -n '1,12p' "$TMP/t17.err"; }
 grep -q "acme-inc" "$TMP/t17.out" \
@@ -698,7 +699,7 @@ for i in range(7):
                 "VALUES (?,?,?,?,?,?)", (s, s, s, "a third company", "X", "initech"))
 con.commit(); con.close()
 PY
-python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$DB" >/dev/null 2>"$TMP/t17b.err"; rc=$?
+HOME="$SANDBOX_HOME" python3 "$JOIN_PY" --company-dir "$COMPANY_DIR" --db "$DB" >/dev/null 2>"$TMP/t17b.err"; rc=$?
 [ "$rc" = "3" ] && ok "FAIL-CLOSED: a GENUINELY un-seeded company on a multi-company board still CANNOT-VOUCHes -> rc=3 (no false pass)" \
   || { bad "content resolution bought a FALSE PASS on a genuinely un-seeded company -> rc=$rc (want 3 CANNOT-VOUCH)"; sed -n '1,8p' "$TMP/t17b.err"; }
 HOME="$SANDBOX_HOME" DASHBOARD_DB_PATH="$DB" \

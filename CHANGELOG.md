@@ -1,3 +1,10 @@
+## [v28.0.15]  -  2026-12-17  -  The board join agrees with a consolidated, interview-not-finished box
+
+- `23-ai-workforce-blueprint/scripts/prove-board-join.py`: on a consolidated box (`rosterModel: core-v1`) the join key resolves every old specialty to the department that owns its work (`department_groups.owner_of`), so the eleven department group rows the converter adds to the board, the department trees on disk, and the chosen specialty list all join as the eleven departments. A board row or tree no department owns still drifts; a box without the marker keeps the old join byte for byte.
+- `23-ai-workforce-blueprint/scripts/prove-zhe.py`: `check_standard_ready_board_join` passes the same consolidated flag into the keyer, so phase 7z's STANDARD_READY board check agrees with the standalone gate.
+- `test-board-join-chain.sh` and `test-sub-floor-build.sh` now sandbox `HOME` for every join invocation, so the host's own build-state can never leak into the fixture.
+- New `test_wfc_d2_consolidated_board_join.py`: a consolidated fixture with the eleven department rows + old specialty rows joins at department level, a missing department row and a wrong row still fail, a custom row still drifts, and a box without the marker keeps the old join. Skill 23 to v28.0.15. Risk: LOW.
+
 ## [v28.0.14]  -  2026-12-17  -  A moved IDENTITY.md keeps its converter digest after the ROLE-CARD rewrite
 
 - `23-ai-workforce-blueprint/scripts/core_files.py`: when `--apply` rewrites a file the converter recorded in `.core-company-convert.receipt.json` moved_hashes (the head ROLE-CARD append on IDENTITY.md), it updates that recorded digest in the same step, and only when the file's bytes still matched the record before the write. A file another writer changed keeps its old digest and the moved-file proof still fails.
