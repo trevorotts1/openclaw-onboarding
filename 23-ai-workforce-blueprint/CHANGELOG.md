@@ -2,6 +2,10 @@
 <!-- ^ Standing current-floor sentinel enforced by scripts/check-floor-count-consistency.py (OQ-7 drift-guard): this number MUST equal the floor derived live from department-naming-map.json (24 mandatory + 6 universal-primary = 30). Historical, version-scoped floor entries below are FROZEN and intentionally NOT rewritten. -->
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
+## 28.0.16 - 2026-12-18 - fix(convert): every departments tree, not only the first
+
+`core-company-convert.py` resolves every department folder across every departments tree on the box (`departments_trees()`: the converter's candidates plus the folder mover's `resolve_departments_trees()`); `head_folder()` takes a tree list and a head registers at the folder where it really is. `departments_root()` stays the first tree. Custom agents/departments are never folded or written. `core_ceo_repair.py` homes/gap/reindex run per tree so client SOPs land in the right department everywhere. Pinned by `scripts/test_wfc_f1_multi_tree.py`.
+
 ## 28.0.15 - 2026-12-17 - fix(board-join): the join agrees with a consolidated interview-not-finished box
 
 `prove-board-join.py` keys all three layers to the eleven departments on a box that carries `rosterModel: core-v1`: an old specialty (chosen, on disk, or an old board row) resolves to the department that owns its work via `department_groups.owner_of`, so the department group rows the converter adds and the prebuilt tree join instead of drifting. A row or tree no department owns still drifts; without the marker the join is unchanged. `prove-zhe.py`'s `check_standard_ready_board_join` passes the same flag. Pinned by `scripts/test_wfc_d2_consolidated_board_join.py`.
