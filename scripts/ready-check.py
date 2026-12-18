@@ -1419,7 +1419,26 @@ def verify(a):
             cc_ident = (getattr(a, "cc_identity", None) or os.environ.get("READY_CHECK_CC_IDENTITY") or "").strip()
             ok_ids = _cc_identity_of(_cc_body)
             if not cc_ident:
-                fails.append("2 box-healthy: Command Center identity not supplied (a bare 200 cannot prove this box)")
+                # F4 (consolidation-fix RC4): no roster carries a CC company
+                # id, so the roll tool never supplies one and NO box could
+                # read READY. Fall back to the box's own selected company
+                # (deployment() client: COMPANY_SLUG, else build-state
+                # companySlug/clientSlug) and require it among the body ids.
+                # No slug at all keeps today's not-supplied failure.
+                _sel = None
+                try: _dep0 = deployment(root)
+                except (OSError, sqlite3.Error, ValueError): _dep0 = None
+                if _dep0 is not None and _dep0.get("client"):
+                    _sel = str(_dep0["client"]).strip()
+                if not _sel:
+                    _bs = _build_state_of(root)
+                    _sel = str(_bs.get("companySlug") or _bs.get("clientSlug") or "").strip()
+                if not _sel:
+                    fails.append("2 box-healthy: Command Center identity not supplied (a bare 200 cannot prove this box)")
+                elif not ok_ids:
+                    fails.append("2 box-healthy: Command Center 200 carries no company identity (%s)" % cc_url)
+                elif _sel not in ok_ids and norm(_sel) not in {norm(v) for v in ok_ids}:
+                    fails.append("2 box-healthy: Command Center identity %s is not this box (body says %s)" % (_sel, ",".join(ok_ids)))
             elif not ok_ids:
                 fails.append("2 box-healthy: Command Center 200 carries no company identity (%s)" % cc_url)
             elif cc_ident not in ok_ids:
