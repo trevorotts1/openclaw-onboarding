@@ -2,6 +2,10 @@
 <!-- ^ Standing current-floor sentinel enforced by scripts/check-floor-count-consistency.py (OQ-7 drift-guard): this number MUST equal the floor derived live from department-naming-map.json (24 mandatory + 6 universal-primary = 30). Historical, version-scoped floor entries below are FROZEN and intentionally NOT rewritten. -->
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
+## 28.0.20 - 2026-12-19 - fix(roll): IDENTITY digest heals after a legitimate writer changed it
+
+`core_files.py` re-records a moved department IDENTITY.md digest when the file minus our own ROLE-CARD / CORE-05 spans still hashes to the recorded digest; hand edits still fail the proof. Pinned by `tests/unit/dec19-fable-updater-fixes.test.py`.
+
 <<<<<<< HEAD
 ## 28.0.18 - 2026-12-19 - fix(gemini): updates no longer check for a Gemini key
 

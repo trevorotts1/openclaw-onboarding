@@ -1455,28 +1455,64 @@ def _convert_receipt_for(starts):
     return None
 
 
+SCOPE_IDENTITY_SPAN = re.compile(
+    r"\n*<!-- CORE-05:BEGIN SCOPE-IDENTITY -->.*?<!-- CORE-05:END SCOPE-IDENTITY -->\n*",
+    re.S)
+
+
+def _writer_reductions(text):
+    """Digests of ``text`` with the spans our own writers add taken back out.
+
+    A legitimate writer (this tool's ROLE-CARD, the converter's CORE-05 spans)
+    only ADDS marked spans; take them out and the bytes are what the converter
+    recorded. A hand edit lives outside those spans, so no reduction matches it.
+    """
+    bases = []
+    role = find_section(text)
+    no_role = text[:role[0]] + text[role[1]:] if role else text
+    bases.append(no_role)
+    bases.append(SCOPE_IDENTITY_SPAN.sub("", no_role))
+    spans = generated_spans(text)
+    if spans:
+        out, pos = [], 0
+        for start, stop in spans:
+            if start >= pos:
+                out.append(text[pos:start])
+                pos = stop
+        out.append(text[pos:])
+        bases.append("".join(out))
+    digests = set()
+    for b in bases:
+        for v in (b, b.rstrip() + "\n", b.rstrip()):
+            digests.add(hashlib.sha256(v.encode("utf-8")).hexdigest())
+    return digests
+
+
 def _moved_snapshot(root, live):
-    """(receipt, its moved-file digests before any write) for the C3 sync."""
+    """(receipt, its moved-file digests before any write, writer-output digests) for the C3 sync."""
     starts = [root] + [workspace_of(entry) for _, entry in live]
     path = _convert_receipt_for(starts)
     if path is None:
-        return None, None, {}
+        return None, None, {}, {}
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None, None, {}
+        return None, None, {}, {}
     moved = receipt.get("moved_hashes") if isinstance(receipt, dict) else None
     if not isinstance(moved, dict):
-        return None, None, {}
-    before = {}
+        return None, None, {}, {}
+    before, reduced = {}, {}
     for raw in receipt.get("files_moved") or ():
         p = Path(str(raw))
         try:
             if p.is_file():
-                before[p.resolve()] = hashlib.sha256(p.read_bytes()).hexdigest()
+                data = p.read_bytes()
+                before[p.resolve()] = hashlib.sha256(data).hexdigest()
+                if p.name == "IDENTITY.md":
+                    reduced[p.resolve()] = _writer_reductions(data.decode("utf-8", "replace"))
         except OSError:
             continue
-    return path, receipt, before
+    return path, receipt, before, reduced
 
 
 def _sync_convert_digests(snapshot, changes, config):
@@ -1488,7 +1524,7 @@ def _sync_convert_digests(snapshot, changes, config):
     matched the record before the write; a file another writer changed keeps
     its old digest and the proof still fails.
     """
-    path, receipt, before = snapshot
+    path, receipt, before, reduced = snapshot
     if path is None or not isinstance(receipt, dict):
         return
     moved = receipt.get("moved_hashes")
@@ -1507,6 +1543,10 @@ def _sync_convert_digests(snapshot, changes, config):
         ws = workspace_of(entry)
         if ws is not None:
             written.add(ws / name)
+    # HEAL (Dec 19): an IDENTITY.md a legitimate writer already changed after
+    # its digest was recorded is checked even when this run did not write it.
+    ours = {p.resolve() for p in written}
+    written |= {rp for rp in reduced if rp not in ours}
     updated = False
     for p in written:
         try:
@@ -1518,8 +1558,6 @@ def _sync_convert_digests(snapshot, changes, config):
         try:
             now = hashlib.sha256(p.read_bytes()).hexdigest()
         except OSError:
-            continue
-        if now == before[rp]:
             continue
         names = {str(p).replace(os.sep, "/"), str(rp).replace(os.sep, "/")}
         keys = []
@@ -1537,7 +1575,17 @@ def _sync_convert_digests(snapshot, changes, config):
                     continue
             elif any(n.endswith("/" + ks.replace(os.sep, "/")) for n in names):
                 keys.append(k)
-        if not keys or {moved[k] for k in keys} != {before[rp]}:
+        if not keys:
+            continue
+        recorded = {moved[k] for k in keys}
+        if rp not in ours and now != before[rp]:
+            continue  # changed during this run by something other than this run
+        if recorded == {before[rp]}:
+            if now == before[rp]:
+                continue
+        elif not (recorded & reduced.get(rp, set())):
+            continue  # changed by something that is not one of our writers
+        elif now in recorded:
             continue
         for k in keys:
             moved[k] = now
