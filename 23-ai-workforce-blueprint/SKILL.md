@@ -26,7 +26,7 @@ triggers:
   - "send my dashboard link"
   - "I cannot get into my dashboard"
   - "can the interview start"
-version: 28.0.17
+version: 28.0.18
 ---
 
 ## MANDATORY - Teach Yourself Protocol (TYP)
