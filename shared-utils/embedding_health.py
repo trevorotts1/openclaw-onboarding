@@ -1186,11 +1186,19 @@ def _read_cc_sop_row_counts(
                 else sops_total
             )
             live_sops_without_vector = 0
-            if cur.execute("SELECT name FROM pragma_table_info('sops') WHERE name='deleted_at'").fetchone():
+            # Dec 19: a sops table with no deleted_at column has only live rows;
+            # it used to report 0 here, so the updater never backfilled it while
+            # ready-check (which reads sop_embeddings directly) failed on it.
+            _has_sops = cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='sops'").fetchone()
+            if _has_sops:
+                _live = ("s.deleted_at IS NULL AND " if cur.execute(
+                    "SELECT name FROM pragma_table_info('sops') WHERE name='deleted_at'").fetchone() else "")
                 live_sops_without_vector = cur.execute(
-                    "SELECT COUNT(*) FROM sops s WHERE s.deleted_at IS NULL AND NOT EXISTS "
+                    "SELECT COUNT(*) FROM sops s WHERE " + _live + "NOT EXISTS "
                     "(SELECT 1 FROM sop_embeddings e WHERE e.sop_id = s.id)"
-                ).fetchone()[0]
+                ).fetchone()[0] if cur.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='sop_embeddings'").fetchone() \
+                    else _count("sops", "deleted_at IS NULL" if _live else "")
             active_model_count = (
                 _count("sop_embeddings", "embedding_model = ?", (active_model,))
                 if active_model

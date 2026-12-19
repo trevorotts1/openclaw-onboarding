@@ -7,7 +7,9 @@
 > or unused evidence fails closed. This release does not change numeric quotas
 > or the duration formula, and does not update active client runs.
 
-> **v28.0.19 - Another program on port 8765, a linked runtime media folder and a twin General head card no longer fail updates.** The GHL MCP retirement check counts port 8765 as live only when this install's own GHL MCP holds it; any other program (the operator Mac's Freefall app) gets one info line and is left running. An OpenClaw runtime `media/` folder, direct or linked, is never read as a department by the library gate. `reconcile_cc` no longer makes a second `dept-general` workspace beside `general-task`, so the twin head card is cleared.
+> **v28.0.21 - Another program on the GHL MCP port, a linked runtime media folder and a twin General head card no longer fail updates.** The GHL MCP retirement check counts its port as live only when this install's own GHL MCP holds it; any other program (the operator Mac's Freefall app) gets one info line and is left running. An OpenClaw runtime `media/` folder, direct or linked, is never read as a department by the library gate. `reconcile_cc` no longer makes a second `dept-general` workspace beside `general-task`, so the twin head card is cleared.
+>
+> **v28.0.20 - Roll blockers: Downloads hang, IDENTITY digest heal, SOP index gap.** The CORE_UPDATES re-merge step now proves `~/Downloads/openclaw-master-files` lists within 10 seconds before touching it and otherwise stops that skill cleanly (macOS permission helper is stuck; restarting the stuck helper (sandboxd) or the Mac clears it; nothing was changed), and the merge runs under a 300 second limit. A department IDENTITY.md changed by a legitimate writer gets its digest re-recorded; a hand edit still fails the proof. `live_sops_without_vector` now counts a `sops` table that has no `deleted_at` column. See CHANGELOG.md.
 >
 > **v28.0.18 - Updates no longer check for a Gemini key.** A missing or failing Gemini key, or a Gemini-related embedding mismatch, never fails, stops, rolls back or holds an update: `embedding_health.py` skips the persona_gemini index in update mode and reports a missing key as a warning, and `fleet_refresh_runner.py` / `update-skills.sh` never count it as a failure. Other embedding checks are unchanged. A client's own department still warns in the library gate, never fails (v28.0.17).
 >
@@ -50,11 +52,11 @@
 > **v26.4.7 — Drama song ad factory batch (Skill 75 v2.8.0).** One batch release of 24 units: Part H (lip-sync offset and measured gate, fades and long gaps, pictures planned from real song timestamps, one singing rule with the 5/10 point band, readable intake card, protected names in captions, delivery checklist Q8-Q11, no hand-written pipeline scripts, song files MP3 320 and WAV), Part I (caption spelling and website, scenes match the song and faces, character reference sets, master length L-2, clean endings, character library, one-question-at-a-time intake, one sung hook by a length formula), the Suno song recipe default, the F1/F14/F15/E7 amendments, and the runtime-parity alias fix. Builds on v26.4.6. Paired Command Center: **v7.6.111**.
 <!-- PRD 2.1 unified repo — branch prd-2.1-unified-repo -->
 
-> **Version:** see `/version` - this repo at v28.0.19.
+> **Version:** see `/version` - this repo at v28.0.21.
 
 Private interview invitation validity follows the issuing Command Center. With paired v7.6.123, links remain reusable until completion, then expire **24 hours after the first completion**; older issuers retain their declared expiry and reuse rules. Command Center issues a separate **30-day browser sign-in**. Submitted answers stay in the client's existing interview after access expires. An explicit **“resume my interview”** request renews private access through Skill 23; routine installer replays do not send another invitation. Same-browser unfinished drafts and saved interview phase recovery require the paired Command Center update. Legacy grants without company binding need a fresh private link. See [renewal and Cloudflare recovery](docs/interview-launch-recovery.md#expired-link-or-client-request-to-resume).
 
-## Current release: v28.0.19
+## Current release: v28.0.21
 
 ### Standard company placeholder (v26.4.9)
 If a client's AI Workforce interview is still incomplete 14 days after onboarding started
@@ -226,7 +228,7 @@ Publishing a release does not deploy client machines or certify live gateway/pro
 
 **A complete onboarding package for setting up a fully operational OpenClaw agent on Mac mini or Hostinger Docker VPS.**
 
-**Current Version: v28.0.19** - See [CHANGELOG.md](CHANGELOG.md) for the full per-release history.
+**Current Version: v28.0.21** - See [CHANGELOG.md](CHANGELOG.md) for the full per-release history.
 The Presentations department ships a deterministic deck-build pipeline: `23-ai-workforce-blueprint/templates/role-library/presentations/scripts/` (`build_deck.py`, `kie_generate.py`, `slides.schema.json`, `test_preflight.py`, `sync_check.py`) plus the slide-craft SOP set in `universal-sops/presentation-slide-craft/` (`PIPELINE-MANIFEST.json`, `SOP-SLIDE-05-PROCESS-MANIFEST.md`, `SOP-SLIDE-06-EXTENSION-AND-SYNC.md`).
 
 This is the **unified repo** for both platforms (PRD 2.1). Platform-specific files live in `platform/mac/` and `platform/vps/`. The `install.sh` auto-detects Mac vs VPS, or accepts `OPENCLAW_PLATFORM=mac|vps`.
