@@ -74,6 +74,22 @@ class IdentityDigestHeal(unittest.TestCase):
         self.ident.write_text("Creative head identity EDITED.\n" + CARD, encoding="utf-8")
         self.assertEqual(self.sync(), sha(BASE))
 
+    def sync_with_edit_during_run(self, edited):
+        snap = core_files._moved_snapshot(self.tmp, [])
+        self.ident.write_text(edited, encoding="utf-8")  # not this run's write
+        core_files._sync_convert_digests(snap, [], {})
+        return json.loads(self.receipt.read_text())["moved_hashes"]["creative/IDENTITY.md"]
+
+    def test_hand_edit_during_run_on_unchanged_file_is_not_healed(self):
+        self.record(BASE)
+        self.ident.write_text(BASE, encoding="utf-8")
+        self.assertEqual(self.sync_with_edit_during_run(BASE + "typed mid-run\n"), sha(BASE))
+
+    def test_hand_edit_during_run_on_writer_output_is_not_healed(self):
+        self.record(BASE)
+        self.ident.write_text(BASE + CARD, encoding="utf-8")
+        self.assertEqual(self.sync_with_edit_during_run(BASE + CARD + "typed mid-run\n"), sha(BASE))
+
     def test_unchanged_file_keeps_digest(self):
         self.record(BASE)
         self.ident.write_text(BASE, encoding="utf-8")

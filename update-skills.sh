@@ -13255,10 +13255,12 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
     case "$CU_MASTER_FILES_DIR" in
       "$HOME"/Downloads/*|*/Downloads/*)
         local _dl_out="" _dl_rc=0
-        if declare -F oc_bounded_run >/dev/null 2>&1; then
+        # One refusal per run is enough: the other skills stop at once instead of 10s each.
+        if [ "${_OC_CU_DL_REFUSED:-}" != "$CU_MASTER_FILES_DIR" ] && declare -F oc_bounded_run >/dev/null 2>&1; then
           _dl_out="$(oc_bounded_run 10 downloads-probe ls -A "$CU_MASTER_FILES_DIR" 2>&1 >/dev/null)" || _dl_rc=$?
         fi
-        if [ "$_dl_rc" = "124" ] || printf '%s' "$_dl_out" | grep -qiE 'Interrupted system call|Operation not permitted|Permission denied'; then
+        if [ "${_OC_CU_DL_REFUSED:-}" = "$CU_MASTER_FILES_DIR" ] || [ "$_dl_rc" = "124" ] || printf '%s' "$_dl_out" | grep -qiE 'Interrupted system call|Operation not permitted|Permission denied'; then
+          _OC_CU_DL_REFUSED="$CU_MASTER_FILES_DIR"
           echo "    [CORE_UPDATES] $SKILL_FOLDER: macOS refusing ~/Downloads to the SSH process (could not list $CU_MASTER_FILES_DIR within 10 seconds); on a Mac, give sshd-keygen-wrapper Full Disk Access. Nothing was changed."
           return 0
         fi

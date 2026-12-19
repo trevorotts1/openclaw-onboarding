@@ -32,6 +32,15 @@ case "$OUT" in *PROCEED*) ok "control: listable folder proceeds" ;; *) bad "cont
 OUT="$(run_case 1 "ls: x: No such file or directory")"
 case "$OUT" in *PROCEED*) ok "control: missing folder (fresh box) proceeds" ;; *) bad "missing-folder output: $OUT" ;; esac
 
+# a refusal is probed once per run; the next skill stops at once without a second 10s probe
+OUT="$(HOME="$H" bash -c '
+    oc_bounded_run(){ echo x >> "$HOME/probes"; return 124; }
+    f(){ local SKILL_FOLDER=36-x CU_MASTER_FILES_DIR="$HOME/Downloads/openclaw-master-files"
+'"$BLOCK"'
+      echo PROCEED; }
+    f; f; echo "probes=$(wc -l < "$HOME/probes" | tr -d " ")"' 2>&1)"
+case "$OUT" in *PROCEED*) bad "second skill proceeded after a refusal" ;; *"probes=1"*) ok "refusal probed once per run, later skills stop at once" ;; *) bad "repeat-probe output: $OUT" ;; esac
+
 # order: probe before the dangling-pointer reads; merge runs bounded
 P="$(grep -n 'DOWNLOADS PROBE (Fable 2026-12-19)' "$US" | head -1 | cut -d: -f1)"
 D="$(grep -n 'DANGLING-POINTER leg (canary6 skill 36)' "$US" | head -1 | cut -d: -f1)"

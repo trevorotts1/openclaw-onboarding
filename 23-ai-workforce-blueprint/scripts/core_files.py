@@ -1545,7 +1545,8 @@ def _sync_convert_digests(snapshot, changes, config):
             written.add(ws / name)
     # HEAL (Dec 19): an IDENTITY.md a legitimate writer already changed after
     # its digest was recorded is checked even when this run did not write it.
-    written |= {rp for rp in reduced if rp not in written}
+    ours = {p.resolve() for p in written}
+    written |= {rp for rp in reduced if rp not in ours}
     updated = False
     for p in written:
         try:
@@ -1577,6 +1578,8 @@ def _sync_convert_digests(snapshot, changes, config):
         if not keys:
             continue
         recorded = {moved[k] for k in keys}
+        if rp not in ours and now != before[rp]:
+            continue  # changed during this run by something other than this run
         if recorded == {before[rp]}:
             if now == before[rp]:
                 continue
