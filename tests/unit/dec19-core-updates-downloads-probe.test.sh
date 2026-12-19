@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Dec 19 fix 1: the CORE_UPDATES "re-merging payload" step must prove ~/Downloads
 # lists within 10 seconds before it reads or writes it, stop cleanly with the
-# plain Full Disk Access message when it does not, and run the merge bounded.
+# plain stuck-helper message when it does not, and run the merge bounded.
 # The probe block is EXTRACTED VERBATIM from update-skills.sh (markers: its own
 # first and last lines); if it is missing this test FAILS.
 set -uo pipefail
@@ -24,9 +24,9 @@ run_case(){ # $1 = stub rc, $2 = stub stderr text
     f' 2>&1
 }
 OUT="$(run_case 124 "")"
-case "$OUT" in *PROCEED*) bad "hang (rc 124) still proceeded" ;; *"sshd-keygen-wrapper Full Disk Access. Nothing was changed."*) ok "hang stops with the plain message" ;; *) bad "hang output: $OUT" ;; esac
+case "$OUT" in *PROCEED*) bad "hang (rc 124) still proceeded" ;; *"macOS permission helper is stuck: ~/Downloads did not answer within 10 seconds. Check the Mac log for 'watchdog expired for approval entry'; restarting the stuck helper (sandboxd) or the Mac clears it. Nothing was changed."*) ok "hang stops with the plain message" ;; *) bad "hang output: $OUT" ;; esac
 OUT="$(run_case 1 "ls: x: Interrupted system call")"
-case "$OUT" in *PROCEED*) bad "EINTR still proceeded" ;; *"Full Disk Access"*) ok "refused folder stops with the plain message" ;; *) bad "EINTR output: $OUT" ;; esac
+case "$OUT" in *PROCEED*) bad "EINTR still proceeded" ;; *"sandboxd"*) ok "refused folder stops with the plain message" ;; *) bad "EINTR output: $OUT" ;; esac
 OUT="$(run_case 0 "")"
 case "$OUT" in *PROCEED*) ok "control: listable folder proceeds" ;; *) bad "control output: $OUT" ;; esac
 OUT="$(run_case 1 "ls: x: No such file or directory")"

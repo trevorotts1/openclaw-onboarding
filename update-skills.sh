@@ -13246,7 +13246,7 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
         CU_MASTER_FILES_DIR="$HOME/Downloads/openclaw-master-files"
       fi
     fi
-    # DOWNLOADS PROBE (Fable 2026-12-19): on a Mac, sshd without Full Disk Access
+    # DOWNLOADS PROBE (Fable 2026-12-19): on a Mac, a stuck permission helper (sandboxd)
     # gets its reads of ~/Downloads blocked and the grep/python below then HANG
     # for hours on the "re-merging payload" step. Prove the folder lists inside
     # 10 seconds BEFORE anything reads or writes it; if not, stop this skill's
@@ -13261,7 +13261,7 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
         fi
         if [ "${_OC_CU_DL_REFUSED:-}" = "$CU_MASTER_FILES_DIR" ] || [ "$_dl_rc" = "124" ] || printf '%s' "$_dl_out" | grep -qiE 'Interrupted system call|Operation not permitted|Permission denied'; then
           _OC_CU_DL_REFUSED="$CU_MASTER_FILES_DIR"
-          echo "    [CORE_UPDATES] $SKILL_FOLDER: macOS refusing ~/Downloads to the SSH process (could not list $CU_MASTER_FILES_DIR within 10 seconds); on a Mac, give sshd-keygen-wrapper Full Disk Access. Nothing was changed."
+          echo "    [CORE_UPDATES] $SKILL_FOLDER: macOS permission helper is stuck: ~/Downloads did not answer within 10 seconds. Check the Mac log for 'watchdog expired for approval entry'; restarting the stuck helper (sandboxd) or the Mac clears it. Nothing was changed."
           return 0
         fi
         ;;
@@ -13784,7 +13784,7 @@ PYEOF
     _cu_rc=$?
     [ "$_cu_errexit" = "1" ] && set -e
     if [ "$_cu_rc" = "124" ]; then
-      echo "    [CORE_UPDATES] $SKILL_FOLDER: merge exceeded its time limit (macOS refusing ~/Downloads to the SSH process? give sshd-keygen-wrapper Full Disk Access). No version stamp was written for this skill."
+      echo "    [CORE_UPDATES] $SKILL_FOLDER: merge exceeded its time limit (macOS permission helper stuck? restarting the stuck helper (sandboxd) or the Mac clears it). No version stamp was written for this skill."
       return 0
     elif [ "$_cu_rc" != "0" ]; then
       return "$_cu_rc"
