@@ -12,6 +12,7 @@ REPAIR="$REPO_ROOT/23-ai-workforce-blueprint/scripts/repair/repair-directors-doc
 T="$(mktemp -d "${TMPDIR:-/tmp}/gate-repair-empty-XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 export OPENCLAW_PLATFORM=mac   # hermetic: the repair refuses to run on a runner with no ~/.openclaw (fails identically on main without this)
+export WORKFORCE_DEPARTMENT_GROUPS="$REPO_ROOT/23-ai-workforce-blueprint/department-groups.json"   # hermetic shipped set (F2): a bare CI runner has no installed map, so __known__ would be empty and nothing custom
 fail=0; ok() { echo "  ok   $1"; }; bad() { echo "  FAIL $1"; fail=1; }
 
 # gate runs as a copy beside a stub general-task check (the real sibling is a different change)
@@ -43,10 +44,20 @@ rep="$(python3 "$REPAIR" --departments-dir "$D" --workspace-dir "$T/ws" --json 2
 out="$(bash "$T/gate/library-gate-check.sh" --workspace "$T/ws" --departments-dir "$D" --company-config "$T/ws/company-config.json" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "repair-then-gate passes (rc=0)" || { bad "gate rc=$rc"; printf '%s\n' "$out" | sed 's/^/      /'; }
 
-# control: a department WITH roles and no director must still fail the gate
-mkdir -p "$T/ws2/departments/ops/01-specialist"; cp "$D/sales/01-specialist/how-to.md" "$T/ws2/departments/ops/01-specialist/"
+# control: a SHIPPED department WITH roles and no director must still fail the
+# gate (sales is shipped; ops is unmapped, so F2 warns about it instead)
+mkdir -p "$T/ws2/departments/sales/01-specialist"; cp "$D/sales/01-specialist/how-to.md" "$T/ws2/departments/sales/01-specialist/"
 cp "$T/ws/company-config.json" "$T/ws2/"
 bash "$T/gate/library-gate-check.sh" --workspace "$T/ws2" --departments-dir "$T/ws2/departments" --company-config "$T/ws2/company-config.json" >/dev/null 2>&1; rc=$?
-[ "$rc" = 1 ] && ok "control: department with roles but no director still fails" || bad "control rc=$rc (wanted 1)"
+[ "$rc" = 1 ] && ok "control: shipped department with roles but no director still fails" || bad "control rc=$rc (wanted 1)"
+
+# F2 control: a client's own department with roles but no director only WARNS
+mkdir -p "$T/ws4/departments/custom-ops/01-specialist" "$T/ws4/departments/custom-ops/00-risk-manager"
+cp "$D/sales/01-specialist/how-to.md" "$T/ws4/departments/custom-ops/01-specialist/"; cp "$T/ws/company-config.json" "$T/ws4/"
+python3 -c 'print("# R\n" + "Real authored guidance for this role, step by step.\n" * 90)' > "$T/ws4/departments/custom-ops/00-risk-manager/how-to.md"
+out4="$(bash "$T/gate/library-gate-check.sh" --workspace "$T/ws4" --departments-dir "$T/ws4/departments" --company-config "$T/ws4/company-config.json" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && ok "F2 control: client department without a director passes with a warning" || bad "F2 control rc=$rc (wanted 0)"
+case "$out4" in *'custom-ops'*) ok "F2 control names the client department";; *) bad "F2 control does not name the client department";; esac
+case "$out4" in *'directors: FAIL'*) bad "F2 control still FAILs directors";; *) ok "F2 control directors never FAILs";; esac
 
 [ "$fail" = 0 ] && echo "PASS" || { echo "REGRESSED"; exit 1; }

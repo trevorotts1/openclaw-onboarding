@@ -150,11 +150,14 @@ def main():
 
     # Control 3: the real gate, run on a fixture, treats a roles--from-* folder as a container of
     # role documents: a real document passes, a thin one is named, and no how-to.md is demanded.
+    # The fixture department is billing-finance (shipped) rather than alpha:
+    # an unmapped top-level name is a client's own department (F2), so its thin
+    # files warn instead of failing.
     with tempfile.TemporaryDirectory() as t:
         dd = Path(t) / "departments"
-        (dd / "alpha" / "00-director-of-alpha").mkdir(parents=True)
-        (dd / "alpha" / "00-director-of-alpha" / "how-to.md").write_text("# Director\n" + "a real line of procedure.\n" * 200)
-        box = dd / "alpha" / "roles--from-old"
+        (dd / "billing-finance" / "00-director-of-billing-finance").mkdir(parents=True)
+        (dd / "billing-finance" / "00-director-of-billing-finance" / "how-to.md").write_text("# Director\n" + "a real line of procedure.\n" * 200)
+        box = dd / "billing-finance" / "roles--from-old"
         (box / "SOP").mkdir(parents=True)
         (box / "IDENTITY.md").write_text("# Identity\n")
         (box / "01-old-head.md").write_text("# Old head\n" + "a real line of procedure.\n" * 200)
@@ -177,9 +180,11 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         dd = Path(t) / "departments"
         real = "# Real playbook\n" + "a real line of procedure.\n" * 200
-        alpha = dd / "alpha"
-        (alpha / "00-director-of-alpha").mkdir(parents=True)
-        (alpha / "00-director-of-alpha" / "how-to.md").write_text(real)
+        # billing-finance is shipped: an unmapped name (alpha) would now warn
+        # under F2 instead of failing, which is not what this control tests.
+        alpha = dd / "billing-finance"
+        (alpha / "00-director-of-billing-finance").mkdir(parents=True)
+        (alpha / "00-director-of-billing-finance" / "how-to.md").write_text(real)
         box = alpha / "roles--from-old"
         (box / "SOP").mkdir(parents=True)
         (box / "IDENTITY.md").write_text("# Identity\n")
@@ -217,13 +222,14 @@ def main():
             failures.append("the gate does not flag a placeholder how-to.md inside intake/: " + out)
         (intake / "how-to.md").unlink()
         # director check: a department whose only "director" is a document inside an old container
-        beta = dd / "beta"
+        # (sales is shipped: an unmapped top-level name would warn under F2, not fail)
+        beta = dd / "sales"
         (beta / "01-analyst").mkdir(parents=True)
         (beta / "01-analyst" / "how-to.md").write_text(real)
         (beta / "roles--from-old" ).mkdir()
         (beta / "roles--from-old" / "01-director-of-old-things.md").write_text(real)
         out = gate_lines()
-        if "directors: FAIL" not in out or "beta" not in out:
+        if "directors: FAIL" not in out or "sales" not in out:
             failures.append("an old department's director document inside a container satisfied the director check: " + out)
 
     # Control 5 (QC round 2): the gate and the no-argument repair resolve the SAME departments tree.
