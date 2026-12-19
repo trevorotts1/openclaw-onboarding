@@ -450,10 +450,12 @@ def _receipt_breaks_digest(departments_root, receipt_path):
 
 
 def _default_health_cmd():
+    # --update-mode: an update-path check; a missing/failing Gemini key is never
+    # a failure (DEC 19, Trevor's order).
     candidate = SCRIPT_DIR.parent.parent / "shared-utils" / "embedding_health.py"
     if candidate.is_file():
-        return "%s %s --json" % (shlex.quote(sys.executable), shlex.quote(str(candidate)))
-    return "python3 shared-utils/embedding_health.py --json"
+        return "%s %s --json --update-mode" % (shlex.quote(sys.executable), shlex.quote(str(candidate)))
+    return "python3 shared-utils/embedding_health.py --json --update-mode"
 
 
 PRESERVED_SUFFIXES = ("bak", "backup")

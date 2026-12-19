@@ -871,6 +871,25 @@ class TestOneFixturePerEmbeddingCheck(Base):
         failed = failing_reasons(out)
         self.assertIn("E1", failed, out)
 
+    def test_e1_a_gemini_key_only_failure_is_not_e1(self):
+        # DEC 19 (Trevor's order): a Gemini key failure (here a keyless box whose
+        # persona_gemini index FAILs for a missing key) never fails E1; the proof
+        # keeps reading the CC SOP truth (cc_db_path + cc_sop leg), not a key.
+        built = self.box()
+        snap = self.snapshot()
+        stub = self.tmp / "work" / "shared-utils" / "embedding_health.py"
+        stub.write_text(EMBED_HEALTH_STUB
+                        .replace("FIXTURE_LIVE_DB", repr(str(self.tmp / "command-center" / "mission-control.db")))
+                        .replace('"overall": "pass"', '"overall": "fail"')
+                        .replace('"persona_gemini": {"pass": True, "leg_b_stamp_match": True}',
+                                 '"persona_gemini": {"pass": False, "leg_b_stamp_match": True, '
+                                 '"errors": ["Index 2 (persona_gemini) leg-a FAIL: GOOGLE_API_KEY / GEMINI_API_KEY not set"]}'),
+                        encoding="utf-8")
+        rc, out, err = run_tool(self.tmp, ["verify", "--before", str(snap),
+                                           "--only", "embeddings"], built["bin"],
+                                health_url=self.health_url)
+        self.assertNotIn("E1", failing_reasons(out), out)
+
     def test_e2_a_live_procedure_without_a_vector(self):
         # A vector set can only shrink by losing an id, which is E3's own
         # finding: E2 and E3 both firing here is correct, not a leak.

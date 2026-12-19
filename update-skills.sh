@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.17"
+ONBOARDING_VERSION="v28.0.18"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2869,7 +2869,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.17 - safe_json_edit
+# v28.0.18 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -8027,10 +8027,12 @@ oc_dec8_embeddings_step() {
     return 0
   }
   command -v python3 >/dev/null 2>&1 || { oc_dec8_step embeddings missing "no python3"; return 0; }
+  # DEC 19 (Trevor's order): --update-mode skips the persona_gemini index and
+  # never fails this step on a missing/failing Gemini key or Gemini mismatch.
   # WS20-e: persona gap -> re-embed ONLY the missing ids, never a full re-embed.
   _engine="$(oc_dec8_script shared-utils/embedding_engine.py)"
   if [ -n "$_engine" ]; then
-    _out="$(python3 "$_health" --json 2>/dev/null)" || true
+    _out="$(python3 "$_health" --json --update-mode 2>/dev/null)" || true
     _gap="$(printf '%s' "$_out" | python3 -I -c 'import json,sys
 try:
     d=json.load(sys.stdin)
@@ -8054,7 +8056,7 @@ else: print("")' 2>/dev/null || echo "")"
   fi
   # H7: SOP vectors missing -> backfill missing only (bounded, idempotent),
   # then re-read the verdict below so ok means the gap actually closed.
-  _out="$(python3 "$_health" --json 2>/dev/null)" || true
+  _out="$(python3 "$_health" --json --update-mode 2>/dev/null)" || true
   case "$(oc_dec8_sop_backfill_step "$_out")" in
     ok) : ;;
     *) _sop_word="sop-backfill-failed"; _sop_detail="SOP backfill did not complete (see warnings; rerun fills the rest)" ;;
@@ -8062,7 +8064,7 @@ else: print("")' 2>/dev/null || echo "")"
   _rc=0
   # H10: --json writes JSON to stdout and diagnostics to stderr (embedding_health.py).
   # Merging 2>&1 made the record parse fail (overall=unread) on every box.
-  _out="$(python3 "$_health" --json 2>>"${LOG_FILE:-/dev/null}")" || _rc=$?
+  _out="$(python3 "$_health" --json --update-mode 2>>"${LOG_FILE:-/dev/null}")" || _rc=$?
   printf '%s\n' "$_out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null || true
   _overall="$(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
 try:
@@ -8078,8 +8080,11 @@ except Exception:
     oc_dec8_step embeddings "$_sop_word" "$_sop_detail"
     return 0
   fi
-  if [ "$_overall" = "pass" ] && [ "$_rc" -eq 0 ]; then
-    oc_dec8_step embeddings ok "overall=pass${_gap_detail:+; $_gap_detail}${_sop_word:+; $_sop_detail}"
+  # DEC 19 (Trevor's order): in update mode a WARN verdict is warnings only
+  # (e.g. "GOOGLE_API_KEY / GEMINI_API_KEY not set" is informational) — it is
+  # recorded ok, not a "not-pass" warning, so Gemini never becomes a failure.
+  if { [ "$_overall" = "pass" ] || [ "$_overall" = "warn" ]; } && [ "$_rc" -eq 0 ]; then
+    oc_dec8_step embeddings ok "overall=$_overall${_gap_detail:+; $_gap_detail}${_sop_word:+; $_sop_detail}"
   else
     # Never hidden: the verdict and its first cause go into the record.
     oc_dec8_step embeddings "not-pass" "overall=${_overall:-unread} rc=$_rc: $(printf '%s\n' "$_out" | python3 -I -c 'import json,sys
