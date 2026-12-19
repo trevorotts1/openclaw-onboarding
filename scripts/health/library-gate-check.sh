@@ -266,6 +266,8 @@ def department_folders(root):
             return False  # legacy carry store, never a specialty department
         if child.name.lower() == "memory":
             return False  # runtime memory store under creative-media, never a specialty department
+        if _is_runtime_media_dir(child):
+            return False  # OpenClaw runtime media/inbound drop-off (e.g. technology-automation/media), never a department
         if layout.get(child.name) == container.name and child.name != container.name:
             return True
         # no naming map: a linked child that holds role folders is a specialty, while a
@@ -278,6 +280,8 @@ def department_folders(root):
             continue
         if e.name.lower() == "memory":
             continue  # runtime memory store (dreaming/…), not a department: never demands a director
+        if _is_runtime_media_dir(e):
+            continue  # a real top-level runtime media/inbound drop-off
         kids = [c for c in sorted(e.iterdir()) if c.is_dir() and _visible(c)]
         spec = [c for c in kids if specialty_child(e, c)] \
             if ((e / ".department-container").is_file() or kids) else []
@@ -301,6 +305,8 @@ def department_folders(root):
         # an alias of a folder already examined (a specialty, or a container's role folder)
         if real in seen or real in covered or not real.is_dir():
             continue
+        if _is_runtime_media_dir(real):
+            continue  # alias (departments/media) of a runtime media/inbound drop-off, wherever it sits
         seen.add(real)
         rows.append((e.name, real, set()))
     return rows

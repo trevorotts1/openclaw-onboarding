@@ -412,12 +412,25 @@ _ghl_matched_pids() {
   printf '%s' "$out"
 }
 
-# prints: listening | none | unknown
+# prints: listening | other:<pid>:<program> | none | unknown
+# "listening" means the GHL MCP itself holds the port: its owner's command line carries one of
+# THIS INSTALL's launch paths (same patterns as _ghl_matched_pids). Any other program on the
+# port (the operator Mac's Freefall app on 8765) is "other:", reported but never a failure.
+# shortcut: the ss/netstat fallbacks below have no pid, so they still read any listener as the MCP.
 _ghl_listener_state() {
-  local o
+  local o p cmd pat other=""
   if command -v lsof >/dev/null 2>&1; then
-    o="$(lsof -nP -iTCP:"$RETIRE_PORT" -sTCP:LISTEN 2>/dev/null | tail -n +2)"
-    if [ -n "$o" ]; then printf 'listening'; else printf 'none'; fi
+    o="$(lsof -nP -iTCP:"$RETIRE_PORT" -sTCP:LISTEN -Fp 2>/dev/null | sed -n 's/^p//p')"
+    [ -n "$o" ] || { printf 'none'; return 0; }
+    for p in $o; do
+      cmd="$(ps -o command= -p "$p" 2>/dev/null || true)"
+      [ -n "$cmd" ] || { printf 'listening'; return 0; }   # owner unreadable: cannot clear it
+      for pat in "$MCP_DIR/dist/main.js" "$MCP_DIR/.ghl-mcp-launch.sh" "$RETIRE_SUPERVISE"; do
+        case "$cmd" in *"$pat"*) printf 'listening'; return 0 ;; esac
+      done
+      [ -n "$other" ] || other="other:$p:$(basename "${cmd%% *}")"
+    done
+    printf '%s' "$other"
     return 0
   fi
   if command -v ss >/dev/null 2>&1; then
@@ -606,9 +619,13 @@ _ghl_ret_verify() {
   _ghl_mcp_registered
   case $? in 0) _ret_v_live "mcp-servers:ghl-community-mcp" ;; 1) _ret_v_ok "mcp-servers" ;; 2) _ret_v_unk "mcp-servers" ;; esac
 
-  case "$(_ghl_listener_state)" in
+  _lo="$(_ghl_listener_state)"
+  case "$_lo" in
     none)      _ret_v_ok "port:$RETIRE_PORT" ;;
     listening) _ret_v_live "port:$RETIRE_PORT" ;;
+    other:*)   _ret_v_ok "port:$RETIRE_PORT"
+               _lo="${_lo#other:}"
+               log "info: port $RETIRE_PORT is held by another program (${_lo#*:}, pid ${_lo%%:*}), not the GHL MCP; left running" ;;
     *)         _ret_v_unk "port:$RETIRE_PORT" ;;
   esac
 }
