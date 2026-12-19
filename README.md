@@ -7,7 +7,9 @@
 > or unused evidence fails closed. This release does not change numeric quotas
 > or the duration formula, and does not update active client runs.
 
-> **v28.0.19 - Updates no longer check for a Gemini key.** A missing or failing Gemini key, or a Gemini-related embedding mismatch, never fails, stops, rolls back or holds an update: `embedding_health.py` skips the persona_gemini index in update mode and reports a missing key as a warning, and `fleet_refresh_runner.py` / `update-skills.sh` never count it as a failure. Other embedding checks are unchanged. A client's own department still warns in the library gate, never fails (v28.0.17).
+> **v28.0.19 - Another program on port 8765, a linked runtime media folder and a twin General head card no longer fail updates.** The GHL MCP retirement check counts port 8765 as live only when this install's own GHL MCP holds it; any other program (the operator Mac's Freefall app) gets one info line and is left running. An OpenClaw runtime `media/` folder, direct or linked, is never read as a department by the library gate. `reconcile_cc` no longer makes a second `dept-general` workspace beside `general-task`, so the twin head card is cleared.
+>
+> **v28.0.18 - Updates no longer check for a Gemini key.** A missing or failing Gemini key, or a Gemini-related embedding mismatch, never fails, stops, rolls back or holds an update: `embedding_health.py` skips the persona_gemini index in update mode and reports a missing key as a warning, and `fleet_refresh_runner.py` / `update-skills.sh` never count it as a failure. Other embedding checks are unchanged. A client's own department still warns in the library gate, never fails (v28.0.17).
 >
 > **v28.0.16 - The converter reads every departments tree on the box.** A department that lives only in a second tree (Eddie Otts's Mac: the zero-human-company tree holds 7 shipped departments, the workspace tree holds all 11) now registers its head at the real folder and folds its specialties, instead of landing in receipt skipped_heads as "no department folder". Custom agents and custom departments are never folded or written.
 >
