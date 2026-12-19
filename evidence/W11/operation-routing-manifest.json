@@ -980,6 +980,10 @@
     "tests/unit/ghl-delivery-vps-pm2-systemd.test.sh": {
       "class": "non_caller",
       "reason": "VPS pm2/systemd regression fixture: asserts the retired rail is absent from units and ecosystem files"
+    },
+    "tests/unit/ghl-mcp-port-owner.test.sh": {
+      "class": "non_caller",
+      "reason": "port-owner regression fixture: simulates another program on the retired rail's port 8765 and asserts the GHL MCP supervisor is still told apart from it; never calls the rail"
     }
   }
 }
