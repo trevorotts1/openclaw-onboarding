@@ -411,6 +411,25 @@ class TestVendoredAndHealth(unittest.TestCase):
         self.assertIn("gemini-fallback-index.sqlite present", err.getvalue())
         self.assertNotIn(SECRET_KEY, err.getvalue() + repr(res))
 
+    def test_gemini_missing_key_is_never_a_fail(self):
+        """DEC 19 (Trevor's order): a missing Gemini key never makes the persona
+        gemini-index FAIL — the key is an informational WARN (or no error)."""
+        eh = importlib.import_module("embedding_health")
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            cd = root / "workspace/data/coaching-personas"
+            cd.mkdir(parents=True)
+            _index(cd / "gemini-index.sqlite", _fallback_rows())
+            env = {"HOME": t, "GOOGLE_API_KEY": "", "GEMINI_API_KEY": "",
+                   "GOOGLE_AI_STUDIO_API_KEY": ""}
+            with patch.dict(os.environ, env), \
+                    patch.object(eh, "_get_gateway_env_file", lambda: {}), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                res = eh.check_persona_gemini_index(root, {}, None)
+        self.assertEqual(res["errors"], [], res["errors"])
+        self.assertTrue(any("GEMINI_API_KEY not set" in w for w in res["warnings"]), res["warnings"])
+        self.assertNotIn("leg-a FAIL", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

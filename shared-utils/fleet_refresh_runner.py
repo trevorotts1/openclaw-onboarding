@@ -1869,6 +1869,22 @@ def step_sessions_reset_ceo(
         res.step_fail("sessions-reset-CEO", str(e))
 
 
+def _gemini_related_update_error(msg: str) -> bool:
+    """DEC 19 (Trevor's order): an error that exists only because of a Gemini
+    key / Gemini-related mismatch — never a failure in the update path."""
+    low = str(msg).lower()
+    for tok in ("google_api_key", "gemini_api_key", "google_ai_studio_api_key",
+                "gemini-embedding", "gemini-index", "gemini_fallback", "persona_gemini"):
+        if tok in low:
+            return True
+    if "stamped provider" in low and ("'gemini'" in low or "'google'" in low):
+        return True
+    if ("!= configured" in low or "current capable provider" in low) and (
+            "'gemini'" in low or "'google'" in low):
+        return True
+    return False
+
+
 def step_embedding_health(
     paths: dict,
     shared_utils: Path,
@@ -1919,11 +1935,37 @@ def step_embedding_health(
         _warn(f"embedding-health: could not load openclaw.json: {e}")
 
     try:
-        emb_result = run_embedding_health(
-            openclaw_root=Path(openclaw_root),
-            openclaw_json=openclaw_json,
-            cc_dir=Path(cc_dir) if cc_dir else None,
-        )
+        try:
+            emb_result = run_embedding_health(
+                openclaw_root=Path(openclaw_root),
+                openclaw_json=openclaw_json,
+                cc_dir=Path(cc_dir) if cc_dir else None,
+                update_mode=True,
+            )
+        except TypeError:
+            # An older embedding_health without update_mode (same-release tree
+            # normally): still never let a Gemini failure fail the update.
+            emb_result = run_embedding_health(
+                openclaw_root=Path(openclaw_root),
+                openclaw_json=openclaw_json,
+                cc_dir=Path(cc_dir) if cc_dir else None,
+            )
+            _mi = emb_result.get("indexes") or {}
+            _errs = []
+            for _e in emb_result.get("errors", []):
+                if _gemini_related_update_error(_e):
+                    emb_result.setdefault("warnings", []).append(
+                        "informational (update mode; never fails an update): "
+                        + re.sub(r"\bFAIL\b", "NOTE", _e))
+                else:
+                    _errs.append(_e)
+            emb_result["errors"] = _errs
+            if isinstance(_mi, dict) and "persona_gemini" in _mi:
+                _mi["persona_gemini"] = {**(dict(_mi["persona_gemini"]) or {}),
+                                         "pass": True, "skipped_update_mode": True}
+            if not _errs:
+                emb_result["overall"] = ("pass"
+                                         if emb_result.get("overall") == "pass" else "warn")
     except Exception as exc:
         msg = f"embedding_health.run_embedding_health raised: {exc}"
         res.step_fail("embedding-health", msg)
@@ -1938,7 +1980,17 @@ def step_embedding_health(
         res.steps["embedding-health"] = f"warn:{'; '.join(emb_result.get('warnings', []))[:120]}"
         _warn(f"  embedding-health: WARN — {len(emb_result.get('warnings', []))} warning(s)")
     else:
-        errs = emb_result.get("errors", [])
+        errs = [e for e in emb_result.get("errors", []) if not _gemini_related_update_error(e)]
+        gem = [e for e in emb_result.get("errors", []) if _gemini_related_update_error(e)]
+        for e in gem:
+            _warn(f"  embedding-health: Gemini-related, informational (never fails an update): {e}")
+        if not errs:
+            # Gemini-only errors (older checker shape) never fail the update.
+            res.steps["embedding-health"] = ("warn:gemini-key informational only"
+                                             if gem else "warn:no hard failures")
+            _warn(f"  embedding-health: WARN — Gemini-key informational only ({len(gem)})"
+                  if gem else "  embedding-health: WARN — no hard failures")
+            return emb_result
         summary = "; ".join(errs[:2])
         res.steps["embedding-health"] = f"failed:{summary[:200]}"
         for e in errs:

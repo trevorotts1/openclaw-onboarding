@@ -1684,9 +1684,13 @@ class CurrentOpenClawConfigShapes(unittest.TestCase):
         self.assertIsNone(eh._resolve_memory_search_provider({}))
 
     def test_an_advisory_is_not_a_failing_check(self):
+        # DEC 19 (Trevor's order): an embedding-health step carrying an
+        # informational Gemini-key warning is NOT a failing check; the box is
+        # UPDATED and result ok. An advisory pull-onboarding is not failing either.
         res = fr.BoxResult("t", dry_run=False)
         res.steps.update({"pull-onboarding": "ok:advisory: update-skills.sh exit 2 (content current)",
-                          "embedding-health": "failed:no key"})
+                          "embedding-health": ("warn:Index 2 (persona_gemini) leg-a: "
+                                               "GOOGLE_API_KEY / GEMINI_API_KEY not set — informational")})
         quiet = [mock.patch.object(fr, n) for n in (
             "_check_deployed", "_verify_loaded", "step_embedding_health", "step_persona_embedding_drift",
             "step_persona_grounding_health", "step_provisioning_completeness", "step_log")]
@@ -1694,9 +1698,105 @@ class CurrentOpenClawConfigShapes(unittest.TestCase):
             q.start()
             self.addCleanup(q.stop)
         fr._finish_run(res, {}, "v1", {}, Path("."), Path("."), False, False, "v7", None)
-        self.assertIn("checks failing: embedding-health", res.outcome_detail)
+        self.assertEqual(res.outcome, "UPDATED")
+        self.assertEqual(res.result, "ok")
+        self.assertNotIn("checks failing: embedding-health", res.outcome_detail)
         self.assertIn("succeeded with advisories: pull-onboarding", res.outcome_detail)
         self.assertNotIn("checks failing: pull-onboarding", res.outcome_detail)
+
+    def _gemini_keyless_box(self, td, stamp_provider="gemini"):
+        """A fixture box with a configured gemini embedding provider and NO
+        GOOGLE_API_KEY / GEMINI_API_KEY anywhere."""
+        root = Path(td) / ".openclaw"
+        ws = root / "workspace"
+        ws.mkdir(parents=True)
+        (ws / ".workforce-build-state.json").write_text(json.dumps({"interviewComplete": True}))
+        cfg = {"memory": {"search": {"provider": "gemini",
+                                     "model": "gemini-embedding-2",
+                                     "fallback": "openai"}}}
+        (root / "openclaw.json").write_text(json.dumps(cfg))
+        store = root / "agents" / "main" / "agent" / "openclaw-agent.sqlite"
+        store.parent.mkdir(parents=True)
+        con = __import__("sqlite3").connect(str(store))
+        con.executescript(
+            "CREATE TABLE memory_index_meta(key TEXT PRIMARY KEY, value TEXT);"
+            "CREATE TABLE memory_index_sources(id INTEGER PRIMARY KEY, path TEXT, source TEXT, hash TEXT, mtime INTEGER, size INTEGER);"
+            "CREATE TABLE memory_index_chunks(chunk_rowid INTEGER PRIMARY KEY, path TEXT, updated_at INTEGER);")
+        con.execute("INSERT INTO memory_index_meta VALUES('memory_index_meta_v1', ?)",
+                    (json.dumps({"provider": stamp_provider, "model": "gemini-embedding-2",
+                                 "vectorDims": 3072}),))
+        con.execute("INSERT INTO memory_index_sources(id, path) VALUES(1, 'MEMORY.md')")
+        con.execute("INSERT INTO memory_index_chunks(path, updated_at) VALUES('MEMORY.md', 1796737739019)")
+        con.commit()
+        con.close()
+        return {"root": root, "skills": root / "skills", "workspace": ws,
+                "cc_dir": None, "platform": "mac"}
+
+    def _keyless_env(self, td):
+        clean = {"HOME": td, "GOOGLE_API_KEY": "", "GEMINI_API_KEY": "",
+                 "GOOGLE_AI_STUDIO_API_KEY": "", "OPENAI_API_KEY": "",
+                 "OPENROUTER_API_KEY": "", "OLLAMA_EMBED_URL": "http://127.0.0.1:1"}
+        env = mock.patch.dict(os.environ, clean)
+        env.start()
+        self.addCleanup(env.stop)
+        import embedding_health as eh
+        eh._GATEWAY_ENV_CACHE = None
+        g = mock.patch.object(eh, "_get_gateway_env_file", lambda: {})
+        g.start()
+        self.addCleanup(g.stop)
+        return eh
+
+    def test_no_gemini_key_never_fails_embedding_health_or_the_update(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = self._gemini_keyless_box(td)
+            eh = self._keyless_env(td)
+            # run_embedding_health in update mode: no Gemini-key FAIL.
+            emb = eh.run_embedding_health(paths["root"], json.loads(
+                (paths["root"] / "openclaw.json").read_text()), None, update_mode=True)
+            self.assertNotEqual(emb["overall"], "fail", emb)
+            self.assertEqual(emb["errors"], [], emb["errors"])
+            self.assertTrue(emb["indexes"]["persona_gemini"].get("skipped_update_mode"))
+            # the update step path: not a failure.
+            res = fr.BoxResult("t", dry_run=False)
+            out = fr.step_embedding_health(paths, REPO / "shared-utils", res)
+            self.assertFalse(str(res.steps.get("embedding-health", "")).startswith("failed"),
+                             res.steps)
+            self.assertNotIn("fail", out.get("overall", ""))
+            # _finish_run: UPDATED, not PARTIAL/FAILED.
+            res.steps["pull-onboarding"] = "ok"
+            res.steps["pull-cc"] = "ok"
+            quiet = [mock.patch.object(fr, n) for n in (
+                "_check_deployed", "_verify_loaded", "step_persona_embedding_drift",
+                "step_persona_grounding_health", "step_provisioning_completeness", "step_log")]
+            for q in quiet:
+                q.start()
+                self.addCleanup(q.stop)
+            fr._finish_run(res, {}, "v1", paths, REPO / "shared-utils", REPO,
+                           False, False, "v7", None)
+            self.assertEqual(res.outcome, "UPDATED")
+            self.assertEqual(res.result, "ok")
+            # main(): exit 0 for that result.
+            with mock.patch.object(fr, "run_box", return_value=res), \
+                 mock.patch.object(sys, "argv", ["fleet_refresh_runner.py", "--shared-utils",
+                                                 str(REPO / "shared-utils"),
+                                                 "--repo-root", str(REPO), "--local", "--apply"]):
+                with self.assertRaises(SystemExit) as cm:
+                    fr.main()
+            self.assertEqual(cm.exception.code, 0, cm.exception)
+
+    def test_gemini_stamped_provider_mismatch_is_not_an_update_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = self._gemini_keyless_box(td, stamp_provider="openai")
+            eh = self._keyless_env(td)
+            emb = eh.run_embedding_health(paths["root"], json.loads(
+                (paths["root"] / "openclaw.json").read_text()), None, update_mode=True)
+            self.assertNotEqual(emb["overall"], "fail", emb)
+            self.assertFalse(any("stamped provider" in e for e in emb["errors"]), emb["errors"])
+            self.assertTrue(any("stamped provider" in w for w in emb["warnings"]), emb["warnings"])
+            res = fr.BoxResult("t", dry_run=False)
+            fr.step_embedding_health(paths, REPO / "shared-utils", res)
+            self.assertFalse(str(res.steps.get("embedding-health", "")).startswith("failed"),
+                             res.steps)
 
 
 class UpdaterTimeoutAndDuckNode(unittest.TestCase):

@@ -1550,14 +1550,18 @@ def check_persona_gemini_index(
     google_key = _get_api_key("GOOGLE_API_KEY", openclaw_json) or _get_api_key("GEMINI_API_KEY", openclaw_json)
 
     # ── Leg (a) ────────────────────────────────────────────────────────────────
+    # DEC 19 (Trevor's order): a missing Gemini key is never a failure. No key
+    # -> informational WARN, leg-a skipped, the index's own state (below) is
+    # still reported. A present key is smoke-tested; a failing smoke is a WARN
+    # here too (the key's standing is not this index's verdict).
     if not google_key:
         msg = (
-            f"{LBL} leg-a FAIL: GOOGLE_API_KEY / GEMINI_API_KEY not set. "
-            f"The persona gemini-index requires Google embedding "
-            f"({GEMINI_EMBED_MODEL} @{GEMINI_EMBED_DIMS})."
+            f"{LBL} leg-a: GOOGLE_API_KEY / GEMINI_API_KEY not set — "
+            f"persona gemini-index ({GEMINI_EMBED_MODEL} @{GEMINI_EMBED_DIMS}) "
+            f"leg-a not checked (informational; never a failure)."
         )
-        res["errors"].append(msg)
-        _err(msg)
+        res["warnings"].append(msg)
+        _warn(msg)
     else:
         res["leg_a_provider_capable"] = True
         _ok(f"{LBL} leg-a: GOOGLE_API_KEY present, provider=google")
@@ -1566,9 +1570,9 @@ def check_persona_gemini_index(
         if smoke_ok:
             _ok(f"{LBL} leg-a smoke: {smoke_detail}")
         else:
-            msg = f"{LBL} leg-a FAIL smoke: {smoke_detail}"
-            res["errors"].append(msg)
-            _err(msg)
+            msg = f"{LBL} leg-a WARN smoke: {smoke_detail}"
+            res["warnings"].append(msg)
+            _warn(msg)
 
     # ── Leg (b) ────────────────────────────────────────────────────────────────
     stamp = _read_gemini_index_stamp(openclaw_root)
@@ -1659,8 +1663,11 @@ def check_persona_gemini_index(
     _apply_persona_coverage(res, openclaw_root, LBL)
 
     # ── Overall ────────────────────────────────────────────────────────────────
-    res["pass"] = (
-        res["leg_a_provider_capable"]
+    # DEC 19: leg-a (the Gemini key) no longer decides pass/fail as a FAILURE.
+    # With no key this index is not evaluated — pass stays False (never a false
+    # pass on an unbuilt index) and no error is recorded (WARN at most).
+    res["pass"] = bool(
+        google_key
         and res["leg_a_smoke"] is True
         and res["leg_b_stamp_match"] is not False
         and res["leg_c_generative_not_embedding"]
@@ -2147,11 +2154,34 @@ def _null_legs(result: dict) -> list[str]:
     return nulls
 
 
+# DEC 19 (Trevor's order): a missing/failing Gemini key, or a Gemini-related
+# embedding mismatch, is never a failure in the update path. Kept text-shaped so
+# it also filters failures an older check produced.
+_GEMINI_UPDATE_ERR_RE = re.compile(
+    r"GOOGLE_API_KEY|GEMINI_API_KEY|GOOGLE_AI_STUDIO_API_KEY|gemini-embedding|"
+    r"gemini-index|gemini_fallback", re.IGNORECASE)
+
+
+def _gemini_related_update_error(msg: str, memory_provider: Optional[str] = None) -> bool:
+    """True for an error that exists only because of a Gemini key/mismatch."""
+    if _GEMINI_UPDATE_ERR_RE.search(msg):
+        return True
+    low = msg.lower()
+    if "stamped provider" in low and ("'gemini'" in low or "'google'" in low):
+        return True
+    if "!= configured" in low and (memory_provider or "").strip().lower() in ("gemini", "google"):
+        return True
+    if "current capable provider='google'" in low or 'current capable provider="google"' in low:
+        return True
+    return False
+
+
 def run_embedding_health(
     openclaw_root: Path,
     openclaw_json: dict,
     cc_dir: Optional[Path],
     db_path_override: Optional[str] = None,
+    update_mode: bool = False,
 ) -> dict:
     """
     Run the full B.6 embedding-health check for all three indexes.
@@ -2168,6 +2198,11 @@ def run_embedding_health(
       * a core-v1 box reports every head's configured/indexed paths and last
         index time, and an unindexed extra path is needs_reindex (item 4);
       * the overall verdict is never "pass" while any leg is null (e7).
+
+    update_mode (DEC 19, Trevor's order): the update/fleet-refresh path. The
+    persona_gemini index is not run (a Gemini key never fails an update), and
+    any Gemini-key / Gemini-mismatch error from another index is moved to
+    warnings before it can count. Non-Gemini failures are unchanged.
     """
     _info("=" * 60)
     _info("B.6 Embedding-Health Check — all three indexes, three legs each")
@@ -2212,8 +2247,14 @@ def run_embedding_health(
                                            interview_complete=interview_complete)
 
     # ── Index 2: persona gemini-index ─────────────────────────────────────────
-    _info("--- Index 2: Persona gemini-index ---")
-    gemini_result = check_persona_gemini_index(openclaw_root, openclaw_json, generative_provider)
+    if update_mode:
+        _info("--- Index 2: Persona gemini-index — skipped in update mode ---")
+        gemini_result = _make_index_result("persona_gemini (skipped: update mode)")
+        gemini_result["pass"] = True
+        gemini_result["skipped_update_mode"] = True
+    else:
+        _info("--- Index 2: Persona gemini-index ---")
+        gemini_result = check_persona_gemini_index(openclaw_root, openclaw_json, generative_provider)
 
     # ── Index 3: CC SOP embeddings ─────────────────────────────────────────────
     _info("--- Index 3: CC SOP embeddings ---")
@@ -2258,6 +2299,20 @@ def run_embedding_health(
                 " — the bounded re-index in the updater fills these; this tool only reports."
             )
 
+    # ── Update mode: Gemini errors are warnings, never failures ────────────────
+    if update_mode:
+        memory_provider = _resolve_memory_search_provider(openclaw_json)
+        for _idx in (mem_result, cc_sop_result):
+            _keep = []
+            for _e in _idx.get("errors", []):
+                if _gemini_related_update_error(_e, memory_provider):
+                    _idx.setdefault("warnings", []).append(
+                        "informational (update mode; never fails an update): "
+                        + re.sub(r"\bFAIL\b", "NOTE", _e))
+                else:
+                    _keep.append(_e)
+            _idx["errors"] = _keep
+
     # ── Aggregate ──────────────────────────────────────────────────────────────
     all_errors   = mem_result["errors"] + gemini_result["errors"] + cc_sop_result["errors"]
     all_warnings = mem_result["warnings"] + gemini_result["warnings"] + cc_sop_result["warnings"]
@@ -2269,10 +2324,12 @@ def run_embedding_health(
 
     needs_reindex_any = (
         mem_result["needs_reindex"]
-        or gemini_result["needs_reindex"]
+        or (False if update_mode else gemini_result["needs_reindex"])
         or cc_sop_result["needs_reindex"]
     )
-    all_pass = mem_result["pass"] and gemini_result["pass"] and cc_sop_result["pass"]
+    all_pass = (mem_result["pass"]
+                and (True if update_mode else gemini_result["pass"])
+                and cc_sop_result["pass"])
 
     result = {
         "overall":             None,
@@ -2305,7 +2362,17 @@ def run_embedding_health(
         ],
     }
 
-    null_legs = _null_legs(result)
+    if update_mode:
+        result["update_mode"] = True
+        result["notes"].append(
+            "Update mode (2026-12-19): the persona_gemini index is skipped and a "
+            "missing/failing Gemini key or Gemini mismatch is informational — it "
+            "never fails an update."
+        )
+        null_legs = _null_legs({"indexes": {k: v for k, v in result["indexes"].items()
+                                            if k != "persona_gemini"}})
+    else:
+        null_legs = _null_legs(result)
     if null_legs:
         result["null_legs"] = null_legs
 
@@ -2375,6 +2442,11 @@ def main() -> None:
         "--json", action="store_true",
         help="Print result JSON to stdout in addition to diagnostic logs on stderr",
     )
+    parser.add_argument(
+        "--update-mode", action="store_true",
+        help="Update path: skip persona_gemini and never fail on a Gemini key/mismatch "
+             "(also enabled by OC_EMBEDDING_HEALTH_UPDATE_MODE=1)",
+    )
     args = parser.parse_args()
 
     # Resolve openclaw root
@@ -2401,8 +2473,12 @@ def main() -> None:
                 cc_dir = cand
                 break
 
-    result = run_embedding_health(openclaw_root, openclaw_json, cc_dir,
-                                  db_path_override=args.cc_db or None)
+    result = run_embedding_health(
+        openclaw_root, openclaw_json, cc_dir,
+        db_path_override=args.cc_db or None,
+        update_mode=(args.update_mode
+                     or os.environ.get("OC_EMBEDDING_HEALTH_UPDATE_MODE", "") == "1"),
+    )
 
     if args.json:
         print(json.dumps(result, indent=2))

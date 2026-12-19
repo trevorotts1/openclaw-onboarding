@@ -3,6 +3,10 @@
 `scripts/check-floor-count-consistency.py`'s `DOC_FLOOR_REGISTRY` is extended
 
 <<<<<<< HEAD
+## 28.0.18 - 2026-12-19 - fix(gemini): updates no longer check for a Gemini key
+
+Trevor's order: a missing/failing Gemini key or a Gemini-related embedding mismatch never fails, stops, rolls back or holds an update. `embedding_health.run_embedding_health(update_mode=True)` skips persona_gemini and moves Gemini key/mismatch errors to warnings; `fleet_refresh_runner.step_embedding_health` uses update mode and UPDATED is kept; `update-skills.sh` embeddings step runs with `--update-mode` and records warn as ok; the departments migration's default health command runs with `--update-mode`.
+
 ## 28.0.16 - 2026-12-18 - fix(library-gate): a client's own department warns, never fails
 
 `scripts/health/library-gate-check.sh` now judges a client's own department (top-level name outside the shipped `__known__` set from `department-groups.json`; an unreadable map makes nothing custom) by the client: a missing director and thin files are named warnings, never failures, and `update-skills.sh` no longer exits 2 on a custom department such as `00-risk-manager`. A shipped department with no director still fails, and a thin copy of one of OUR roles stays a FAIL that names the refresh queue that did not replace it. The placeholder-text rule and the gate's exit codes (0 pass, 1 failed, 5 cannot tell) are unchanged. Pinned by the F2 cases in `tests/unit/library-gate-check.test.sh` and the custom-department control in `tests/unit/gate-repair-empty-department.test.sh`.
