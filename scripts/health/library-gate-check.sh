@@ -14,7 +14,13 @@
 #                      unreadable playbooks are not placeholder text and
 #                      still FAIL under placeholder-files.
 #   directors          every department has a director (the AI CEO department's
-#                      director is the AI CEO)
+#                      director is the AI CEO). A client's OWN department (its
+#                      top-level name is not in the shipped set, read from
+#                      department-groups.json; an unreadable map makes nothing
+#                      custom) is exempt: a missing director or a thin file in
+#                      it is a named WARNING, never a failure (F2). A thin copy
+#                      of one of OUR roles stays a FAIL, and its message names
+#                      the refresh queue that did not replace it.
 #   user-md-links      0 broken USER.md symlinks under the departments tree
 #   general-task       the general-task catch-all department is present with a real
 #                      playbook (runs scripts/health/general-task-check.sh next to
@@ -321,7 +327,41 @@ if not depts:
 files = {}          # path -> reason (None = fine); one entry per file examined
 residue = []        # other dept-level .md files (ROSTER.md ...) still carrying placeholder text
 no_director = []
+custom_no_director = []   # a client's own department with no director: WARN, never FAIL (F2)
 empty_depts = []   # no role folders at all: repair-directors-doctrine.py skips these (skipped_empty), so the gate only warns
+# A boolean per file so a client-department file is known where the FAIL/WARN split
+# happens. An unreadable naming map leaves __known__ empty: nothing is custom then
+# (calling every shipped stub custom would turn every shipped stub into a warning).
+_known = _KNOWN_LAYOUT.get("__known__") or set()
+
+
+def _is_custom_dept(label):
+    """True when the top-level department named by ``label`` is the client's own.
+
+    A specialty row ("customer-success/account-management") is judged by its
+    container's name, so a new specialty inside a shipped container is not
+    called custom on the strength of one word."""
+    return bool(_known) and _normalise(label.split("/", 1)[0]) not in _known
+
+
+def _file_is_custom(p):
+    """True when file ``p`` sits in a client's own department (see above)."""
+    try:
+        top = str(Path(p).relative_to(dd_real)).split("/", 1)[0]
+    except ValueError:
+        top = ""
+    if top:
+        return _is_custom_dept(top)
+    # A symlink target outside the tree: match the owning department folder.
+    for _label, _dept_path, _kids in depts:
+        try:
+            Path(p).relative_to(_dept_path)
+            return _is_custom_dept(_label)
+        except ValueError:
+            continue
+    return False
+
+
 for label, dept, specialty_kids in depts:
     names = []
     has_side = False   # a department holding roles--from-* containers is not an "empty" one; intake/ and devils-advocate/ alone are (WARN, as on main)
@@ -385,10 +425,14 @@ for label, dept, specialty_kids in depts:
     if not names and not specialty_kids and not has_side:
         empty_depts.append(label)
     elif not any(DIRECTOR.search(n) for n in names):   # a container still needs its own director
-        no_director.append(label)
+        # F2: a client's own department is judged by the client. Its missing
+        # director warns and never fails the gate; a shipped department's
+        # missing director still fails.
+        (custom_no_director if _is_custom_dept(label) else no_director).append(label)
 
 placeholders = []
 stub_warnings = []
+custom_thin_warnings = []
 for _p, _why in sorted(files.items()):
     if not _why:
         continue
@@ -396,8 +440,14 @@ for _p, _why in sorted(files.items()):
     # never fails -- no mark, record or naming-map precondition (C6/R5
     # superseded; R5 still FAILed a client's 11 unmarked stubs, updater rc=2).
     # Thin/empty/missing/unreadable are not placeholder text: still FAIL.
+    # F2: a thin (or otherwise short of the floor) file inside a client's OWN
+    # department warns instead of failing; a thin copy of one of OUR roles
+    # stays a FAIL, and its message names the refresh queue that did not
+    # replace it.
     if _why == "placeholder text":
         stub_warnings.append((_p, _why))
+    elif _why.startswith("thin") and _file_is_custom(_p):
+        custom_thin_warnings.append((_p, _why))
     else:
         placeholders.append((_p, _why))
 
@@ -477,15 +527,23 @@ def line(item, verdict, msg):
     print("[library-gate-check] %s: %s - %s" % (item, verdict, msg))
 
 
+def show_custom(items):
+    items = list(items)
+    for it in items[:CUSTOM_WARN_SHOW]:
+        print("    - " + str(it))
+    if len(items) > CUSTOM_WARN_SHOW:
+        print("    ... and %d more" % (len(items) - CUSTOM_WARN_SHOW))
+
+
 print("[library-gate-check] departments tree: %s (%d departments)" % (dd, len(depts)))
 failed = 0
 warned = 0
 if placeholders:
     failed += 1
-    line("placeholder-files", "FAIL", "%d of %d role playbooks / SOP files are empty, thin or missing (placeholder stubs warn below)" % (len(placeholders), len(files)))
+    line("placeholder-files", "FAIL", "%d of %d role playbooks / SOP files are empty, thin or missing (placeholder stubs warn below; thin copies of OUR roles stay a FAIL -- the refresh queue did not replace them)" % (len(placeholders), len(files)))
     show(placeholders, lambda x: "%s (%s)" % (rel(x[0]), x[1]))
-elif stub_warnings:
-    line("placeholder-files", "PASS", "0 non-stub role playbooks / SOP files fail (%d placeholder stub(s) reported below)" % len(stub_warnings))
+elif stub_warnings or custom_thin_warnings:
+    line("placeholder-files", "PASS", "0 non-stub role playbooks / SOP files fail (%d placeholder stub(s) reported below)" % (len(stub_warnings) + len(custom_thin_warnings)))
 else:
     line("placeholder-files", "PASS", "0 of %d role playbooks / SOP files are placeholders" % len(files))
 # Any placeholder stub: named WARNING, never a failure (round 3 F4).
@@ -497,12 +555,25 @@ if stub_warnings:
         print("    - %s (%s)" % (rel(_p), _why))
     if len(stub_warnings) > CUSTOM_WARN_SHOW:
         print("    ... and %d more" % (len(stub_warnings) - CUSTOM_WARN_SHOW))
+# F2: a client's own department is warned about by name, never failed. Its
+# missing director and its thin files are warnings; the placeholder-files
+# and directors verdicts above stay PASS/WARN and "failed" never moves.
+if custom_thin_warnings:
+    warned += 1
+    line("custom-departments", "WARN",
+         "%d file(s) in a client's own department are short of the library floor (warning only, update passes)" % len(custom_thin_warnings))
+    show_custom("%s (%s)" % (rel(p), w) for p, w in custom_thin_warnings)
+if custom_no_director:
+    warned += 1
+    line("custom-departments-director", "WARN",
+         "%d of %d client's own department(s) have no director-named folder (warning only, update passes)" % (len(custom_no_director), len(depts)))
+    show_custom(custom_no_director)
 if no_director:
     failed += 1
     line("directors", "FAIL", "%d of %d departments have no director" % (len(no_director), len(depts)))
     show(no_director, str)
 else:
-    line("directors", "PASS", "all %d departments have a director" % (len(depts) - len(empty_depts)))
+    line("directors", "PASS", "all %d departments have a director" % (len(depts) - len(empty_depts) - len(custom_no_director)))
 if broken:
     failed += 1
     line("user-md-links", "FAIL", "%d of %d USER.md links are broken" % (broken, links))
