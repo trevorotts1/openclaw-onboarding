@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.18"
+ONBOARDING_VERSION="v28.0.20"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2869,7 +2869,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.18 - safe_json_edit
+# v28.0.20 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -13246,6 +13246,24 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
         CU_MASTER_FILES_DIR="$HOME/Downloads/openclaw-master-files"
       fi
     fi
+    # DOWNLOADS PROBE (Fable 2026-12-19): on a Mac, sshd without Full Disk Access
+    # gets its reads of ~/Downloads blocked and the grep/python below then HANG
+    # for hours on the "re-merging payload" step. Prove the folder lists inside
+    # 10 seconds BEFORE anything reads or writes it; if not, stop this skill's
+    # merge cleanly (nothing touched, no half-write) with the plain message the
+    # fleet runner already uses (shared-utils/fleet_refresh_runner.py).
+    case "$CU_MASTER_FILES_DIR" in
+      "$HOME"/Downloads/*|*/Downloads/*)
+        local _dl_out="" _dl_rc=0
+        if declare -F oc_bounded_run >/dev/null 2>&1; then
+          _dl_out="$(oc_bounded_run 10 downloads-probe ls -A "$CU_MASTER_FILES_DIR" 2>&1 >/dev/null)" || _dl_rc=$?
+        fi
+        if [ "$_dl_rc" = "124" ] || printf '%s' "$_dl_out" | grep -qiE 'Interrupted system call|Operation not permitted|Permission denied'; then
+          echo "    [CORE_UPDATES] $SKILL_FOLDER: macOS refusing ~/Downloads to the SSH process (could not list $CU_MASTER_FILES_DIR within 10 seconds); on a Mac, give sshd-keygen-wrapper Full Disk Access. Nothing was changed."
+          return 0
+        fi
+        ;;
+    esac
     # DANGLING-POINTER leg (canary6 skill 36): a BEGIN pointer whose REF zone
     # is missing from the bootstrap-references file is short-circuited forever
     # by the check below, and the sweep likewise skips already-pointer blocks,
@@ -13299,7 +13317,20 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
     # `[MASTER_FILES_FOLDER]/64-agnes-video/agnes-video-full.md` — a pointer to a
     # path that exists nowhere. Same platform rule the skill installers use.
 
-    python3 - \
+    local _cu_rc=0
+    # Bounded when the updater's deadline helper is loaded; an extracted copy of
+    # this function (tests, the skill 77 wire.sh) runs it plain, as before.
+    _cu_run() {
+      if declare -F oc_bounded_run >/dev/null 2>&1; then
+        oc_bounded_run "$(oc_bounded_seconds "${OC_CORE_UPDATES_TIMEOUT_SECONDS:-300}" 300)" core-updates "$@"
+      else
+        "$@"
+      fi
+    }
+    # rc is read after the heredoc (other tests locate the heredoc by its line end).
+    local _cu_errexit=0; case "$-" in *e*) _cu_errexit=1 ;; esac
+    set +e
+    _cu_run python3 - \
         "$CU_FILE" "$AGENTS_FILE" "$TOOLS_FILE" "$MEMORY_FILE" \
         "$SOUL_FILE" "$IDENTITY_FILE" "$USER_FILE" \
         "$SENTINEL" "$SKILL_FOLDER" \
@@ -13748,6 +13779,14 @@ if sentinel not in existing:
 
 # <<< CORE-UPDATES-PY-END
 PYEOF
+    _cu_rc=$?
+    [ "$_cu_errexit" = "1" ] && set -e
+    if [ "$_cu_rc" = "124" ]; then
+      echo "    [CORE_UPDATES] $SKILL_FOLDER: merge exceeded its time limit (macOS refusing ~/Downloads to the SSH process? give sshd-keygen-wrapper Full Disk Access). No version stamp was written for this skill."
+      return 0
+    elif [ "$_cu_rc" != "0" ]; then
+      return "$_cu_rc"
+    fi
     # v14.3.15 dual-write: stamp sentinel to the 2026.x agent dir AGENTS.md too.
     # On VPS boxes that have a legacy $HOME/clawd/ (or /data/clawd/), the Python
     # block above writes to WIRE_WORKSPACE_DIR/AGENTS.md.  If the running agent
