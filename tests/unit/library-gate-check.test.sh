@@ -294,6 +294,8 @@ mkdir -p "$B/departments/technology-automation/00-director-of-technology-automat
 body > "$B/departments/technology-automation/00-director-of-technology-automation/how-to.md"
 body > "$B/departments/technology-automation/media/inbound/how-to.md"
 echo "scaffold" > "$B/departments/technology-automation/media/inbound/IDENTITY.md"
+run "$B"
+if printf '%s' "$OUT" | /usr/bin/grep -q 'directors: FAIL'; then bad "direct runtime media/inbound folder must not count as a department"; else ok "direct runtime media/inbound folder is not a department"; fi
 ln -s "$B/departments/technology-automation/media" "$B/departments/media"
 run "$B"
 if printf '%s' "$OUT" | /usr/bin/grep -q 'directors: FAIL'; then bad "linked runtime media/inbound folder must not count as a department"; printf '%s\n' "$OUT" | sed 's/^/      /'; else ok "linked runtime media/inbound folder is not a department"; fi

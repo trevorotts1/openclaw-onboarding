@@ -428,7 +428,9 @@ _ghl_listener_state() {
       for pat in "$MCP_DIR/dist/main.js" "$MCP_DIR/.ghl-mcp-launch.sh" "$RETIRE_SUPERVISE"; do
         case "$cmd" in *"$pat"*) printf 'listening'; return 0 ;; esac
       done
-      [ -n "$other" ] || other="other:$p:$(basename "${cmd%% *}")"
+      # the executable's full path names it (Freefall runs as .../freefall/.venv/bin/python);
+      # never the arguments, which can carry a secret
+      [ -n "$other" ] || other="other:$p:${cmd%% *}"
     done
     printf '%s' "$other"
     return 0

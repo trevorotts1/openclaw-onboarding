@@ -15,7 +15,15 @@ pass() { PASS=$((PASS+1)); echo "PASS $1"; }
 fail() { FAIL=$((FAIL+1)); echo "FAIL $1" >&2; }
 mkdir -p "$T/bin"
 # stub lsof prints the pid in $STUB_PID (-Fp form); stub ps prints $STUB_CMD
-printf '#!/bin/sh\n[ -n "$STUB_PID" ] && echo "p$STUB_PID"\nexit 0\n' > "$T/bin/lsof"
+cat > "$T/bin/lsof" <<'EOF'
+#!/bin/sh
+# real lsof shapes: -Fp gives "p<pid>" then "f<fd>"; the table form gives a header then a row
+[ -n "$STUB_PID" ] || exit 0
+case " $* " in
+  *" -Fp "*) printf 'p%s\nf6\n' "$STUB_PID" ;;
+  *) printf 'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nx %s u 6u IPv4 0x1 0t0 TCP 127.0.0.1:8765 (LISTEN)\n' "$STUB_PID" ;;
+esac
+EOF
 printf '#!/bin/sh\nprintf "%%s\\n" "$STUB_CMD"\n' > "$T/bin/ps"
 chmod +x "$T/bin/lsof" "$T/bin/ps"
 awk '/^_ghl_listener_state\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$SRC" > "$T/fn.sh"
@@ -26,9 +34,26 @@ state() {  # state <pid> <cmd>
     export STUB_PID STUB_CMD; . "$T/fn.sh"; _ghl_listener_state )
 }
 r="$(state "" "")";                                                    [ "$r" = none ] && pass "empty port is none" || fail "empty port: $r"
-r="$(state 4040 "/Users/x/Downloads/cuebreakdown/freefall serve")";   case "$r" in other:4040:freefall) pass "unrelated program on the port is other:, not listening" ;; *) fail "Freefall read as: $r" ;; esac
+r="$(state 4040 "/Users/x/Downloads/cuebreakdown/freefall/.venv/bin/python -m freefall.cli serve --port 8765 --key s3cr3t")"
+case "$r" in other:4040:/Users/x/Downloads/cuebreakdown/freefall/.venv/bin/python) pass "unrelated program on the port is other:<pid>:<executable path>, arguments never kept" ;; *) fail "Freefall read as: $r" ;; esac
 r="$(state 77 "node /oc/mcp-servers/ghl-community-mcp/dist/main.js")"; [ "$r" = listening ] && pass "the GHL MCP's own dist/main.js still counts as listening" || fail "GHL MCP read as: $r"
 r="$(state 78 "/bin/sh /oc/mcp-servers/ghl-community-mcp/.ghl-mcp-supervise.sh")"; [ "$r" = listening ] && pass "the supervise loop still counts as listening" || fail "supervise read as: $r"
 r="$(state 79 "")";                                                    [ "$r" = listening ] && pass "an owner that cannot be read is not cleared" || fail "unreadable owner read as: $r"
+
+# the verify-off step itself: another program on the port is clear + one info line; the MCP is live.
+awk '/^_ret_v_ok\(\)|^_ret_v_live\(\)|^_ret_v_unk\(\)/{print} /^_ghl_ret_verify\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$SRC" > "$T/verify.sh"
+verify() {  # verify <pid> <cmd> -> prints "LIVE=<..> OK=<..> LOG=<..>"
+  ( PATH="$T/bin:$PATH"; RETIRE_PORT=8765; MCP_DIR=/oc/mcp-servers/ghl-community-mcp; PLATFORM=none
+    RETIRE_SUPERVISE="$MCP_DIR/.ghl-mcp-supervise.sh"; RETIRE_SYSTEMD_PATH="$T/none"; STUB_PID="$1"; STUB_CMD="$2"
+    export STUB_PID STUB_CMD; . "$T/fn.sh"; . "$T/verify.sh"; LOG=""
+    log() { LOG="$LOG$*|"; }; command() { [ "$2" = lsof ] || [ "$2" = pgrep ]; }
+    _ghl_matched_pids() { :; }; _ghl_cron_has() { return 1; }; _ghl_oc_cron_has() { return 1; }; _ghl_mcp_registered() { return 1; }
+    _ghl_ret_verify; printf 'LIVE=%s OK=%s LOG=%s' "$RET_V_LIVE" "$RET_V_OK" "$LOG" )
+}
+r="$(verify 4040 "/Users/x/freefall/.venv/bin/python -m freefall.cli serve")"
+case "$r" in *LIVE=\ OK=*port:8765*"LOG=info: port 8765 is held by another program (/Users/x/freefall/.venv/bin/python, pid 4040), not the GHL MCP; left running|") pass "verify-off: another program is clear with one info line" ;; *) fail "verify-off with Freefall: $r" ;; esac
+r="$(verify 77 "node /oc/mcp-servers/ghl-community-mcp/dist/main.js")"
+case "$r" in *LIVE=\ port:8765\ OK=*) pass "verify-off: the GHL MCP on the port is still live" ;; *) fail "verify-off with the MCP: $r" ;; esac
+
 echo "ghl-mcp-port-owner: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
