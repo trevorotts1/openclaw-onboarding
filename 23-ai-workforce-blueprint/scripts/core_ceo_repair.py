@@ -570,6 +570,12 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                     agent = str(dept.get("agent") or "dept-%s" % dept_id)
                     if agent not in live or dept_id in existing:
                         continue
+                    # the group's physical home already answers for it (group "general" lives in the
+                    # general-task workspace): a second group row would split its head card in two
+                    if db.execute("SELECT 1 FROM workspaces WHERE lower(slug)=? AND lower(department_group)=?%s" % (
+                            " AND archived_at IS NULL" if "archived_at" in ws_cols else ""),
+                            (agent[5:].lower(), dept_id.lower())).fetchone():
+                        continue
                     cols = ["id", "name", "slug", "department_group"]
                     vals = ["dept-%s" % dept_id, str(dept.get("label") or dept_id), dept_id, dept_id]
                     if "company_id" in ws_cols and company:

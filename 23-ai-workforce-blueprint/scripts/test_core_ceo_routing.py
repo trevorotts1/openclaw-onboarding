@@ -1390,5 +1390,37 @@ class CeoRouting(unittest.TestCase):
         self.assertIn("graphics", repair.board_unresolved(db, cfg))
 
 
+class GeneralTaskTwinCard(unittest.TestCase):
+    """Dec 19 operator box: group "general" lives in the general-task workspace, but the repair
+    keyed "a group row exists" on slug == group, made a second group row (dept-general) with its
+    own head card, and the card ended up beside dept-general-task in general-task, both bound to
+    the live head: the resolver's first rank answered twice (board:general:ambiguous)."""
+
+    def test_twin_head_card_is_cleared_and_no_second_group_row(self):
+        d = tempfile.mkdtemp(prefix="general-twin-")
+        try:
+            p = os.path.join(d, "m.db")
+            db = sqlite3.connect(p)
+            db.executescript("""
+                CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT UNIQUE, company_id TEXT,
+                    head_agent_id TEXT, department_group TEXT, archived_at TEXT);
+                CREATE TABLE agents (id TEXT PRIMARY KEY, workspace_id TEXT, name TEXT, role TEXT,
+                    is_master INTEGER DEFAULT 0, openclaw_agent_id TEXT);
+                INSERT INTO workspaces VALUES ('general-task','General Task','general-task','co','head-agent-general-task','general',NULL);
+                INSERT INTO agents VALUES ('head-agent-general-task','general-task','h','Department Head',0,NULL);
+                INSERT INTO agents VALUES ('dept-general-task','general-task','Head Of General','r',0,'dept-general-task');
+                INSERT INTO agents VALUES ('head-agent-dept-general','general-task','Head Of General','r',0,'dept-general-task');""")
+            db.commit(); db.close()
+            cfg = {"agents": {"entries": {"main": {"name": "CEO"}, "dept-general-task": {"name": "Head Of General", "workspace": "/x"}}}}
+            self.assertEqual(repair.board_unresolved(p, cfg), ["general:ambiguous"])
+            repair.reconcile_cc(p, cfg, {})
+            self.assertEqual(repair.board_unresolved(p, cfg), [])
+            db = sqlite3.connect(p)
+            self.assertIsNone(db.execute("SELECT 1 FROM workspaces WHERE id='dept-general'").fetchone())
+            db.close()
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

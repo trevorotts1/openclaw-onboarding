@@ -286,6 +286,22 @@ expect "F2 thin file under shipped dept still fails" 1 'sales/01-specialist/how-
 expect "F2 shipped thin failure names the refresh queue" 1 'refresh queue did not replace'
 unset WORKFORCE_DEPARTMENT_GROUPS
 
+# 24. Dec 19: technology-automation/media is the OpenClaw runtime inbound drop-off (an old
+#     installer bug left a role scaffold in inbound/), reachable through a top-level
+#     departments/media symlink. It is never a department; real departments still need a director.
+B="$T/media-link"; build_box "$B"
+mkdir -p "$B/departments/technology-automation/00-director-of-technology-automation" "$B/departments/technology-automation/media/inbound"
+body > "$B/departments/technology-automation/00-director-of-technology-automation/how-to.md"
+body > "$B/departments/technology-automation/media/inbound/how-to.md"
+echo "scaffold" > "$B/departments/technology-automation/media/inbound/IDENTITY.md"
+run "$B"
+if printf '%s' "$OUT" | /usr/bin/grep -q 'directors: FAIL'; then bad "direct runtime media/inbound folder must not count as a department"; else ok "direct runtime media/inbound folder is not a department"; fi
+ln -s "$B/departments/technology-automation/media" "$B/departments/media"
+run "$B"
+if printf '%s' "$OUT" | /usr/bin/grep -q 'directors: FAIL'; then bad "linked runtime media/inbound folder must not count as a department"; printf '%s\n' "$OUT" | sed 's/^/      /'; else ok "linked runtime media/inbound folder is not a department"; fi
+rm -rf "$B/departments/technology-automation/00-director-of-technology-automation"; mkdir -p "$B/departments/technology-automation/01-specialist"; body > "$B/departments/technology-automation/01-specialist/how-to.md"; run "$B"
+expect "media exclusion does not loosen a real department without a director" 1 'directors: FAIL'
+
 echo
 if [ "$fails" -eq 0 ]; then echo "library-gate-check: all tests passed"; exit 0; fi
 echo "library-gate-check: $fails test(s) FAILED"; exit 1
