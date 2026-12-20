@@ -1,3 +1,12 @@
+## [v28.0.26]  -  2026-12-20  -  Authorized moved-file edits, outside-block digest prevention, ready-check shared-core AGENTS.md false alarm
+
+Merges one branch (PR 4682) on top of v28.0.25.
+
+- `23-ai-workforce-blueprint/scripts/core-company-convert.py`: new `--rerecord-moved` re-records the digest of a moved file the owner authorized to change, and accepts only a pure removal.
+- `23-ai-workforce-blueprint/scripts/core_files.py`, `core-company-convert.py`: outside-block digest prevention. A moved file may change inside CORE-05 machine blocks, `moved_hashes_outside` is keyed by the full digest it was taken with, and bytes are hashed instead of read_text, so text outside the blocks is still proved unchanged.
+- `scripts/ready-check.py`: a shared-core AGENTS.md template copy is no longer a false alarm.
+- Tests: `23-ai-workforce-blueprint/scripts/test_moved_outside_block.py`, `tests/unit/dec20-beverly-rerecord-moved.test.py`, `tests/unit/dec20-beverly-shared-core-copies.test.py`. Skill 23 to v28.0.26. Risk: LOW.
+
 ## [v28.0.25]  -  2026-12-20  -  Fold moves recorded and proved: alias renames, links back into a folded folder, ready-check fold rules
 
 Merges one branch (PR 4681) on top of v28.0.24.

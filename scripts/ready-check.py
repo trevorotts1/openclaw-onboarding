@@ -1107,6 +1107,21 @@ def client_identity_verify(before, root, fails, warns):
         if _b.name.split(".bak-unify")[0] in SHIPPED_CORE:
             try: core_dirs.setdefault(hashlib.sha256(_b.read_bytes()).hexdigest(), set()).add(str(_b.parent))
             except OSError: pass
+    # A department AGENTS/TOOLS that was a byte copy of the workspace core (the same whole digest in 3+ recorded
+    # folders) and now equals the CURRENT workspace core, with the earlier core kept as workspace/<NAME>.bak*,
+    # was regenerated from shipped text (blocks the updater moved to playbooks, version lines), not client text.
+    whole_n, core_now, core_bak = {}, {}, {}
+    for _k, _r in old.items():
+        if _k.startswith("tree:") and Path(_k).name in ("AGENTS.md", "TOOLS.md"):
+            whole_n[_r.get("whole")] = whole_n.get(_r.get("whole"), 0) + 1
+    for _n in ("AGENTS.md", "TOOLS.md"):
+        _cur = Path(root) / "workspace" / _n
+        try: core_now[_n] = sha_file(_cur) if _cur.is_file() else None
+        except OSError: core_now[_n] = None
+        core_bak[_n] = set()
+        for _b in (Path(root) / "workspace").glob(_n + ".bak*"):
+            try: core_bak[_n].add(sha_file(_b))
+            except OSError: pass
     moved = []
     _fm = _json_state(root / "state" / FOLD_MOVES)
     for r in (_fm.get("moves") or []) if isinstance(_fm, dict) else []:
@@ -1159,6 +1174,10 @@ def client_identity_verify(before, root, fails, warns):
                          and os.path.isfile(n) and sha_file(n) == d for o, n, d in moved): continue
         if scope and "/" in scope.split("/", 1)[-1] and Path(key).name in ("AGENTS.md", "TOOLS.md") \
                 and len(core_dirs.get(str(rec.get("whole")), ())) >= 3:
+            shipped_regen += 1; continue
+        _n = Path(key).name
+        if scope and _n in core_now and whole_n.get(rec.get("whole"), 0) >= 3 and rec.get("whole") in core_bak[_n] \
+                and core_now[_n] and now_norm.get((tname, nrel)) == core_now[_n]:
             shipped_regen += 1; continue
         if rec.get("whole") in archived: archive += 1; continue
         lost.append(key)
