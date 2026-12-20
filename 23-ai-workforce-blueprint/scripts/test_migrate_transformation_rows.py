@@ -44,11 +44,15 @@ class MoveProof(unittest.TestCase):
                 self.assertEqual(r["authority"], "migrate-departments-to-ten")
                 self.assertEqual(r["old_home"], "research"); self.assertEqual(r["new_home"], dept)
                 self.assertEqual(r["old_sha256"], r["new_sha256"]); self.assertTrue(r["run_id"])
-            # without the rows the same move is reported; with them it is not
+            # with the rows the move is not reported; a copy that lands in a DIFFERENT specialty still is
+            # (a group nesting alone is a fold move and needs no row since the dec20 fold rules)
             fails = []
             rc.path_identity_verify({"trees": [str(tree)], "hash_set": {"departments": before}}, oc, fails, [])
             self.assertEqual(fails, [], fails)
             (oc / "state" / "sop-transformations.json").unlink()
+            (tree / dept / "project-architecture-office").mkdir()
+            for f in sorted((tree / dept / "research").rglob("*.md")):
+                f.rename(tree / dept / "project-architecture-office" / f.name)
             fails = []
             rc.path_identity_verify({"trees": [str(tree)], "hash_set": {"departments": before}}, oc, fails, [])
             self.assertTrue(any("another team" in f for f in fails), fails)
