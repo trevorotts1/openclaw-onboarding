@@ -303,6 +303,13 @@ def live_append_records(root, trees):
     return live, app
 CORE05_BEGIN = "CORE-05:BEGIN MEMORY"
 CORE05_END = "CORE-05:END MEMORY"
+# Dec 19: the receipts this repo's own tools write are the updater's records,
+# never client SOP/memory. Named exactly: a client file that merely looks like
+# a receipt still counts.
+UPDATER_RECORDS = frozenset({".sop-files-move.receipt.json", ".core-files.receipt.json",
+                             ".core-company-convert.receipt.json", ".agents-retired-folders.receipt.json"})
+def is_updater_record(name):
+    return name in UPDATER_RECORDS
 def gen_index(p):
     if Path(p).name != "MEMORY.md": return False
     try: t = Path(p).read_text(errors="ignore")
@@ -424,7 +431,7 @@ def digests(root, trees):
     for t in trees:
         for r, files in walk(t, skip_dot=False):
             for n in files:
-                if not n.endswith((".md", ".json")): continue
+                if not n.endswith((".md", ".json")) or is_updater_record(n): continue
                 p = Path(r) / n
                 try: rel = str(p.relative_to(t))
                 except ValueError:
@@ -436,6 +443,7 @@ def digests(root, trees):
         for r, files in walk(b):
             for n in files:
                 p = Path(r) / n
+                if is_updater_record(n): continue
                 if (n == "MEMORY.md" or "memory" in p.parts) and not excluded(str(p)) and not gen_index(p): add(p)
     # P5 carry home: <root>/workspace/memory/** (r1-carry home included).
     # Head-visible scope only -- legacy carry stays excluded above, so a
@@ -445,7 +453,7 @@ def digests(root, trees):
     if home.is_dir():
         for r, files in walk(home):
             for n in files:
-                if not n.endswith((".md", ".json")): continue
+                if not n.endswith((".md", ".json")) or is_updater_record(n): continue
                 p = Path(r) / n
                 if not excluded(str(p)) and not gen_index(p): add(p)
     return counts
@@ -545,6 +553,18 @@ def link_targets(text):
     out = sorted({t for t in _LINK.findall(text or "")} | {w.strip() for w in _WIKI.findall(text or "")})
     return [t for t in out if t][:200]
 
+def _norm_outside(text):
+    # Dec 19: outside-text hash for core-files rewrite records: the role card's own
+    # "# name" heading is generated, and whitespace seams around blocks are not client text.
+    # Must stay byte-for-byte the rule of core_agent_files.outside_sha.
+    t = re.sub(r"^# [^\n]*\n(?=<!-- CORE-FILES:BEGIN ROLE-CARD -->)|\A# [^\n]*\n(?=<!-- CORE-05:BEGIN IDENTITY -->)", "", text, flags=re.M)
+    sp = machine_spans(t)
+    if sp is None: return None
+    keep, pos = [], 0
+    for a, b in sp: keep.append(t[pos:a]); pos = b
+    keep.append(t[pos:])
+    return sha_text(re.sub(r"\n{3,}", "\n\n", "".join(keep)).strip())
+
 def client_view(path):
     """Client bytes outside known machine blocks, its link destinations and a
     state that never conflates absent, empty and unreadable (B1/B2)."""
@@ -561,7 +581,7 @@ def client_view(path):
         keep.append(text[pos:a]); pos = b
     keep.append(text[pos:])
     body = "".join(keep)
-    return {"state": "clean", "sha256": sha_text(body), "whole": whole, "links": link_targets(body), "bytes": len(body), "markers": bool(spans)}
+    return {"state": "clean", "sha256": sha_text(body), "norm": _norm_outside(text), "whole": whole, "links": link_targets(body), "bytes": len(body), "markers": bool(spans)}
 
 SHIPPED_CORE = ("AGENTS.md", "TOOLS.md", "USER.md")
 def _canonical_dirs(root):
@@ -1441,9 +1461,26 @@ def verify(a):
         except OSError: _ok = False
         if _ok and short.get(str(_r["sha256"]), 0): _drop(str(_r["sha256"])); _fold += 1
     if _fold: print("SAFE-MOVED: %d SOP/memory digests moved by the department fold, identical bytes at the recorded new path" % _fold)
+    # Dec 19 cause B: a snapshot taken before receipts were excluded still holds their
+    # digests; the updater's own record is not client data, so its old digest is not loss.
+    for _t, _m in _hsd.items():
+        for _rel, _sha in (_m or {}).items():
+            if is_updater_record(Path(_rel).name): _drop(_sha)
     _tr = _json_state(root / "state" / TRANSFORMATIONS)
+    # a rewrite record drops only the digest the snapshot held AT ITS OWN PATH
+    _snap_at = {(os.path.realpath(str(Path(_t) / _rel)), str(_sha))
+                for _t, _m in _hsd.items() for _rel, _sha in (_m or {}).items()}
     for _r in (_tr.get("transformations") or []) if isinstance(_tr, dict) else []:
         if isinstance(_r, dict) and _r.get("authority"):
+            if "old_outside_sha256" in _r:
+                # Dec 19 cause A: a core-files rewrite is accepted only when it proves the text
+                # outside machine blocks is unchanged, and the file on disk still shows it.
+                _cv = client_view(_r.get("path") or "")
+                if (_r.get("old_file_sha256") and _r["old_outside_sha256"] == _r.get("new_outside_sha256")
+                        and (os.path.realpath(str(_r.get("path") or "")), str(_r["old_file_sha256"])) in _snap_at
+                        and (_cv.get("norm") or _cv.get("whole")) == _r["old_outside_sha256"]):
+                    _drop(str(_r["old_file_sha256"]))
+                continue
             if _r.get("old_sha256") and _r.get("new_sha256"): _drop(str(_r["old_sha256"]))
             if _r.get("old_file_sha256") and _r.get("new_file_sha256"): _drop(str(_r["old_file_sha256"]))
     if short: fails.append("1 data-safe: %d SOP/memory digests missing (%s)" % (sum(short.values()), ", ".join(sorted(short)[:5])))

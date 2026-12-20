@@ -887,6 +887,7 @@ def _chain_fix_file(path, ceo_names, stamp):
     backup = archive / path.name
     backup.write_bytes(path.read_bytes())
     path.write_text(updated, encoding="utf-8")
+    _templates().record_rewrite(path, text, updated, run_id=stamp, authority="core-files")
     return True, generated, own
 
 
@@ -1328,6 +1329,19 @@ def subagent_rows(config):
 def _stamp():
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
+# Dec 19: a rewrite of an own file (IDENTITY/SOUL) leaves a transformation record
+# the ready check reads. One implementation, in CORE-05's module (its writers
+# record too); here the OpenClaw root is the config file's folder.
+def outside_sha(text):
+    return _templates().outside_sha(text)
+
+
+def record_rewrite(config_path, stamp, path, before, after):
+    """Append one transformation row for a file this tool just rewrote (str or bytes)."""
+    _templates().record_rewrite(path, before, after, root=Path(config_path).parent,
+                                run_id=stamp, authority="core-files")
+
+
 
 # --------------------------------------------------------------------------
 # WS19-a: the own files every registered agent must have (status A14)
@@ -1737,6 +1751,7 @@ def run_apply(args):
             if identity.read_bytes() != stripped.encode("utf-8"):
                 identity.write_bytes(original)
                 raise Failed("write could not be verified: %s" % identity)
+            record_rewrite(args.config_path, stamp, identity, original, stripped)
             changes.append({"agent": agent_id, "file": "IDENTITY.md",
                             "action": "shrunk-kept",
                             "size_before": len(text),
@@ -1810,6 +1825,7 @@ def run_apply(args):
                 if identity.read_bytes() != updated.encode("utf-8"):
                     identity.write_bytes(original)
                     raise Failed("write could not be verified: %s" % identity)
+                record_rewrite(args.config_path, stamp, identity, original, updated)
                 changes.append({"agent": agent_id, "file": "IDENTITY.md", "action": "shrunk",
                                 "size_before": size, "size_after": after,
                                 "over_own_text": after > IDENTITY_LIMIT,
@@ -1857,6 +1873,7 @@ def run_apply(args):
                         if _soul.read_text(encoding="utf-8") != _sswap:
                             _soul.write_text(_stext, encoding="utf-8")
                             raise Failed("write could not be verified: %s" % _soul)
+                        record_rewrite(args.config_path, stamp, _soul, _stext, _sswap)
                         changes.append({"agent": agent_id, "file": "SOUL.md",
                                         "action": "healed",
                                         "size_before": len(_stext),
@@ -1879,6 +1896,7 @@ def run_apply(args):
             else:
                 if outcome != "unchanged":
                     if before is not None:
+                        # write_ceo_soul (CORE-05) already left the transformation record
                         receipt["files"].setdefault(str(soul), {}).update(
                             {"size_before": len(before),
                              "size_after": len(soul.read_text(encoding="utf-8"))})
