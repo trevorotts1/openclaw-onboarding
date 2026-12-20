@@ -860,6 +860,47 @@ def board_unresolved(db_path, cfg, tbl=None):
 PHYSICAL_HOME = {"general-task": "operations-delivery"}
 
 
+def repoint_links(root, old, new):
+    """After ``old`` is renamed to ``new``, repoint every symlink in the workspace that targeted
+    it (or something under it), keeping relative links relative. Records each change in
+    state/department-link-repoints.json. Returns [(link, was, now)]."""
+    old, new, rows = os.path.normpath(str(old)), os.path.normpath(str(new)), []
+    for here, dirs, files in os.walk(Path(root) / "workspace"):  # followlinks=False: never walks into a link
+        dirs[:] = [d for d in dirs if d != ".consolidated-duplicates"]
+        for name in dirs + files:
+            link = os.path.join(here, name)
+            if not os.path.islink(link):
+                continue
+            raw = os.readlink(link)
+            absolute = os.path.isabs(raw)
+            tgt = os.path.normpath(raw if absolute else os.path.join(here, raw))
+            if tgt != old and not tgt.startswith(old + os.sep):
+                continue
+            fresh = new + tgt[len(old):]
+            fresh = fresh if absolute else os.path.relpath(fresh, here)
+            tmp = link + ".repoint-tmp"
+            os.symlink(fresh, tmp)
+            os.replace(tmp, link)  # atomic: the link is never missing
+            rows.append((link, raw, fresh))
+    if rows:
+        rec = Path(root) / "state" / "department-link-repoints.json"
+        try:
+            have = json.loads(rec.read_text()).get("repoints", []) if rec.is_file() else []
+            rec.parent.mkdir(parents=True, exist_ok=True)
+            rec.write_text(json.dumps({"repoints": have + [{"link": a, "was": b, "now": c} for a, b, c in rows]}, indent=1))
+        except (OSError, ValueError) as exc:
+            print("link-repoint record not written: %s" % exc)
+    return rows
+
+
+def dangling_department_links(depts_root):
+    """Top-level department symlinks whose target is gone: [(link, target)]."""
+    depts = Path(depts_root)
+    if not depts.is_dir():
+        return []
+    return [(str(p), os.readlink(p)) for p in sorted(depts.iterdir()) if p.is_symlink() and not p.exists()]
+
+
 def consolidate_homes(root, depts_root, tbl=None):
     """Every shipped specialty folder lives under exactly one group.
 
@@ -914,6 +955,7 @@ def consolidate_homes(root, depts_root, tbl=None):
                     except OSError:
                         pass
                 folder.rename(target)
+                repoint_links(root, folder, target)
                 try:
                     _load("cer_migrate", "migrate-departments-to-ten.py").record_fold_moves(root, _rows)
                 except Exception as exc:  # noqa: BLE001 - no record means ready-check still flags it: fail-safe
@@ -952,6 +994,7 @@ def consolidate_homes(root, depts_root, tbl=None):
                 n += 1
                 keep = archive / ("%s-%s-%d" % (group, folder.name, n))
             shutil.move(str(folder), str(keep))
+            repoint_links(root, folder, target)
             moves.append((str(folder), str(target)))
     return moves
 
@@ -1224,6 +1267,7 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
         retry = bool(((receipt or {}).get("repair") or {}).get("reindex", {}).get("pending"))
         report["reindex"] = reindex_after_moves(depts_root, report["homes"] or retry)
         report["sop_gap"] = sop_placement_gap(depts_root, tbl)
+        report["dangling_links"] = [d for r in (depts_root if isinstance(depts_root, (list, tuple)) else [depts_root]) for d in dangling_department_links(r)]
     db = find_cc_db(root, state)
     report["cc"] = reconcile_cc(db, cfg, state, tbl) if db else {"skipped": "no Command Center database"}
     if db:
