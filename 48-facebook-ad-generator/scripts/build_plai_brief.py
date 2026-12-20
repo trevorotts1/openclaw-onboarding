@@ -19,21 +19,14 @@ CLI:
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ad_build_check as abc  # for REQUIRED_PLAI_FIELDS + receipt readers
-
-
-def _read(p: Path):
-    if p.exists():
-        try:
-            return json.loads(p.read_text())
-        except Exception:  # noqa: BLE001
-            return {}
-    return {}
 
 
 def build(run_dir: Path, campaign_name: str, destination_url: str,
@@ -42,11 +35,8 @@ def build(run_dir: Path, campaign_name: str, destination_url: str,
     deliver = abc._s7_receipt(run_dir) or {}
     image_links = [d.get("image_url") for d in deliver.get("delivered", [])
                    if isinstance(d, dict) and d.get("image_url")]
-    # Copy variants (best-effort from the human deliverables; the ad-text doc is canonical).
-    bodies = []
-    s2 = abc._s2_receipt(run_dir)
-    if isinstance(s2, dict) and isinstance(s2.get("bodies"), list):
-        bodies = [f"body {i+1}" for i in range(len(s2["bodies"]))]
+    # Keep the actual reviewed copy; S2 counters alone are never sufficient.
+    bodies = abc.approved_primary_texts(run_dir)
     headlines = []
     s3 = abc._s3_receipt(run_dir)
     if isinstance(s3, dict) and isinstance(s3.get("headlines"), list):
@@ -60,7 +50,7 @@ def build(run_dir: Path, campaign_name: str, destination_url: str,
         "campaign_name": campaign_name,
         "objective": objective,
         "image_links": image_links,
-        "primary_texts": bodies,
+        "primary_texts": bodies or [],
         "headlines": headlines,
         "targeting_groups": groups or ["(derive in PLAI from the targeting brief)"],
         "placements": placements,
@@ -77,8 +67,20 @@ def build(run_dir: Path, campaign_name: str, destination_url: str,
     missing = [f for f in abc.REQUIRED_PLAI_FIELDS if not brief.get(f)]
     brief["_missing_required_fields"] = missing
     p = run_dir / "working" / "s7-plai-brief.json"
+    if bodies is None:
+        # A failed rebuild must not leave a previous ready-looking brief in place.
+        p.unlink(missing_ok=True)
+        return brief
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(brief, indent=2))
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=p.parent,
+                                     prefix=".s7-plai-brief-", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+        try:
+            json.dump(brief, tmp, indent=2, ensure_ascii=False)
+            tmp.close()
+            os.replace(tmp_path, p)
+        finally:
+            tmp_path.unlink(missing_ok=True)
     return brief
 
 
@@ -92,10 +94,15 @@ def main():
     args = ap.parse_args()
     brief = build(Path(args.run_dir).resolve(), args.campaign_name, args.destination_url,
                   args.objective, args.placements)
-    print(json.dumps({"required_present": not brief["_missing_required_fields"],
-                      "missing": brief["_missing_required_fields"],
+    missing = brief["_missing_required_fields"]
+    print(json.dumps({"required_present": not missing,
+                      "missing": missing,
                       "image_links": len(brief["image_links"])}, indent=2))
+    if "primary_texts" in missing:
+        print("AF-FBAD-PLAI-FIELDS: restore all reviewed S2 bodies[].text in "
+              "selection order; no PLAI handoff was written.", file=sys.stderr)
+    return 1 if missing else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

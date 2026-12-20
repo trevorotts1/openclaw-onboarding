@@ -33,6 +33,7 @@ from test_ad_preflight import _good
 _good(Path(good))
 print("GOOD run populated via test_ad_preflight._good()")
 PY
+python3 "$SCRIPTS/build_plai_brief.py" --run-dir "$GOOD" --campaign-name "Fixture campaign" --destination-url "https://example-show.com/apply"
 
 # ---------- BAD: the bypass signature ----------
 # A valid S5 image receipt is present, but NO ad_process_manifest.json attestations

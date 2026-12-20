@@ -23,6 +23,7 @@ EXIT CODES:
 
 import copy
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -56,6 +57,10 @@ def _write(rd: Path, rel: str, obj) -> None:
 
 
 _PAD = " padding to clear the 256-byte deliverable size floor for the bundle check;"
+_PRIMARY_TEXTS = [
+    f'  {i + 1}. “Your café” ☕ — here’s the next step.\n\nSecond paragraph.  '
+    for i in range(10)
+]
 
 
 def _good_qc(maker: str, grader: str, session_id: str = "sess-default") -> dict:
@@ -125,14 +130,15 @@ def _good(rd: Path) -> None:
     _write(rd, "working/s2-primary-text.md", "# 10 bodies (fixture)\n")
     _write(rd, "working/checkpoints/s2-receipt.json", {
         "body_count": 10,
-        "bodies": [{"hook_chars": 110, "cta_count": 3, "emoji_count": 3}
-                   for _ in range(10)],
+        "bodies": [{"hook_chars": 110, "cta_count": 3, "emoji_count": 3, "text": text}
+                   for text in _PRIMARY_TEXTS],
     })
     # S3 headlines
     _write(rd, "working/s3-headlines.md", "# 10 headlines (fixture)\n")
     _write(rd, "working/checkpoints/s3-receipt.json", {
         "headline_count": 10,
-        "headlines": [{"shape": abc.HEADLINE_SHAPES_LOCKED[i % 4]} for i in range(10)],
+        "headlines": [{"shape": abc.HEADLINE_SHAPES_LOCKED[i % 4], "text": f"Headline {i + 1}"}
+                      for i in range(10)],
     })
     # S4 image prompts
     _write(rd, "working/s4-image-prompts.md", "# 10 image prompts (fixture)\n")
@@ -179,7 +185,7 @@ def _good(rd: Path) -> None:
         "objective": "OUTCOME_TRAFFIC",
         "image_links": [f"https://storage.googleapis.com/msgsndr/loc/ad{i}.png"
                         for i in range(10)],
-        "primary_texts": ["body " + str(i) for i in range(10)],
+        "primary_texts": _PRIMARY_TEXTS,
         "headlines": ["headline " + str(i) for i in range(10)],
         "targeting_groups": [group["name"]],
         "placements": ["facebook_feed", "instagram_feed"],
@@ -603,6 +609,55 @@ def _probe_kie_credit_body_code() -> list:
     return out
 
 
+def _probe_plai_copy_transfer():
+    """Run the real CLI; verify ten verbatim bodies and fail closed on old fixtures."""
+    failures = []
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = Path(tmp)
+        _good(rd)
+        receipt_path = "working/checkpoints/s2-receipt.json"
+        brief_path = "working/s7-plai-brief.json"
+        receipt = _load(rd, receipt_path)
+        cli = [sys.executable, str(HERE / "build_plai_brief.py"), "--run-dir", str(rd),
+               "--campaign-name", "Fixture", "--destination-url", "https://example-show.com/apply"]
+        proc = subprocess.run(cli, capture_output=True, text=True)
+        if proc.returncode != 0:
+            return [f"PLAI brief CLI rejected reviewed copy: {proc.stderr}"]
+        brief = _load(rd, brief_path)
+        if brief.get("primary_texts") != _PRIMARY_TEXTS or abc._chk_plai_fields(rd):
+            failures.append("PLAI brief did not export all 10 exact ordered S2 texts.")
+        if brief.get("headlines") != [f"Headline {i + 1}" for i in range(10)]:
+            failures.append("PLAI brief changed the existing S3 headline transfer.")
+        if brief.get("image_links") != [d["image_url"] for d in abc._s7_receipt(rd)["delivered"]]:
+            failures.append("PLAI brief changed the existing S7 image order.")
+
+        for label, values in [
+            ("old synthetic fillers", [f"body {i + 1}" for i in range(10)]),
+            ("one missing body", _PRIMARY_TEXTS[:-1]),
+            ("empty body", [" "] + _PRIMARY_TEXTS[1:]),
+            ("changed words", [_PRIMARY_TEXTS[0].replace("café", "book")] + _PRIMARY_TEXTS[1:]),
+            ("reordered bodies", list(reversed(_PRIMARY_TEXTS))),
+        ]:
+            _write(rd, brief_path, dict(brief, primary_texts=values))
+            if "AF-FBAD-PLAI-FIELDS" not in abc._chk_plai_fields(rd):
+                failures.append(f"PLAI field checker accepted {label}.")
+
+        for label, broken in [
+            ("legacy metrics-only receipt", [dict(b, text=None) for b in receipt["bodies"]]),
+            ("nine S2 bodies", receipt["bodies"][:-1]),
+            ("blank S2 text", [dict(receipt["bodies"][0], text="\n ")] + receipt["bodies"][1:]),
+            ("non-string S2 text", [dict(receipt["bodies"][0], text=123)] + receipt["bodies"][1:]),
+        ]:
+            _write(rd, receipt_path, dict(receipt, bodies=broken))
+            _write(rd, brief_path, brief)  # A previous candidate cannot survive the failed rebuild.
+            if "AF-FBAD-PLAI-FIELDS" not in abc._chk_plai_fields(rd):
+                failures.append(f"PLAI field checker accepted {label}.")
+            proc = subprocess.run(cli, capture_output=True, text=True)
+            if proc.returncode == 0 or (rd / brief_path).exists():
+                failures.append(f"PLAI brief CLI did not fail closed for {label}.")
+    return failures
+
+
 def main():
     triggered = set()
     failures = []
@@ -647,6 +702,7 @@ def main():
                         "check_dependency_preconditions.")
 
     failures.extend(_probe_kie_credit_body_code())
+    failures.extend(_probe_plai_copy_transfer())
 
     AF_COVERAGE.parent.mkdir(parents=True, exist_ok=True)
     AF_COVERAGE.write_text(json.dumps({"triggered": sorted(triggered)}, indent=2))

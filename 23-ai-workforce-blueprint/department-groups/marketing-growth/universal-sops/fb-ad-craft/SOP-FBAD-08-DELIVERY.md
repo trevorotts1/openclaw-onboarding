@@ -47,7 +47,12 @@ exact approved copy, verbatim, not a paraphrase. 10 Headline+Body pairs.
 `build_plai_brief.py` assembles `working/s7-plai-brief.json` carrying every field PLAI's
 builder asks for: `campaign_name, objective, image_links, primary_texts, headlines,
 targeting_groups, placements, destination_url` (the Group → Layer 1/2/3 targeting table
-included), plus a human paste-guide. A missing field fails the gate.
+included), plus a human paste-guide. Use the reviewed S2 `bodies[].text` in selection
+order for the body side of the readable pairs and the machine handoff. S7 rejects a
+missing, blank, placeholder, edited, or reordered primary text. If resuming an older
+run with metrics-only S2 receipts, restore the ten reviewed texts from the approved
+S2 artifact without rewriting copy, then rebuild the brief. No image generation or
+upload is needed to repair this copy handoff.
 
 ## 5. ON THE BOARD (AF-FBAD-BOARD)
 
