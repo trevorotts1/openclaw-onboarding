@@ -1523,6 +1523,14 @@ def _without_spans(text, spans, sep):
     return result
 
 
+def outside_digest(text):
+    """sha256 of ``text`` with every generated span cut out, or None when the
+    markers are not shaped like our writers' (a forged marker never counts)."""
+    if not _markers_like_ours(text):
+        return None
+    return hashlib.sha256(_without_spans(text, generated_spans(text), None).encode("utf-8")).hexdigest()
+
+
 def writer_reductions(text):
     """Digests of ``text`` with the spans our own writers add taken back out.
 
@@ -1626,9 +1634,10 @@ def _sync_convert_digests(snapshot, changes, config):
         if rp not in before:
             continue
         try:
-            now = hashlib.sha256(p.read_bytes()).hexdigest()
+            data = p.read_bytes()
         except OSError:
             continue
+        now = hashlib.sha256(data).hexdigest()
         names = {str(p).replace(os.sep, "/"), str(rp).replace(os.sep, "/")}
         keys = []
         for k in moved:
@@ -1659,6 +1668,14 @@ def _sync_convert_digests(snapshot, changes, config):
             continue
         for k in keys:
             moved[k] = now
+        outs = receipt.get("moved_hashes_outside")
+        if isinstance(outs, dict):  # a receipt from before the field keeps today's proof
+            try:
+                od = outside_digest(data.decode("utf-8"))
+            except UnicodeDecodeError:
+                od = None
+            if od:
+                outs[now] = od
         updated = True
     if updated:
         tmp = path.with_name("." + path.name + ".core-files.tmp")
