@@ -301,10 +301,13 @@ def live_append_records(root, trees):
     return live, app
 CORE05_BEGIN = "CORE-05:BEGIN MEMORY"
 CORE05_END = "CORE-05:END MEMORY"
+# Dec 19: the receipts this repo's own tools write are the updater's records,
+# never client SOP/memory. Named exactly: a client file that merely looks like
+# a receipt still counts.
+UPDATER_RECORDS = frozenset({".sop-files-move.receipt.json", ".core-files.receipt.json",
+                             ".core-company-convert.receipt.json", ".agents-retired-folders.receipt.json"})
 def is_updater_record(name):
-    # Dec 19: dot-files this repo's own tools write (.sop-files-move.receipt.json,
-    # .core-files.receipt.json ...) are the updater's records, never client SOP/memory.
-    return name.startswith(".") and name.endswith(".receipt.json")
+    return name in UPDATER_RECORDS
 def gen_index(p):
     if Path(p).name != "MEMORY.md": return False
     try: t = Path(p).read_text(errors="ignore")
@@ -548,8 +551,8 @@ def link_targets(text):
 def _norm_outside(text):
     # Dec 19: outside-text hash for core-files rewrite records: the role card's own
     # "# name" heading is generated, and whitespace seams around blocks are not client text.
-    # Must stay byte-for-byte the rule of core_files.outside_sha.
-    t = re.sub(r"^# [^\n]*\n(?=<!-- CORE-FILES:BEGIN ROLE-CARD -->)", "", text, flags=re.M)
+    # Must stay byte-for-byte the rule of core_agent_files.outside_sha.
+    t = re.sub(r"^# [^\n]*\n(?=<!-- CORE-FILES:BEGIN ROLE-CARD -->)|\A# [^\n]*\n(?=<!-- CORE-05:BEGIN IDENTITY -->)", "", text, flags=re.M)
     sp = machine_spans(t)
     if sp is None: return None
     keep, pos = [], 0
@@ -1372,6 +1375,9 @@ def verify(a):
         for _rel, _sha in (_m or {}).items():
             if is_updater_record(Path(_rel).name): _drop(_sha)
     _tr = _json_state(root / "state" / TRANSFORMATIONS)
+    # a rewrite record drops only the digest the snapshot held AT ITS OWN PATH
+    _snap_at = {(os.path.realpath(str(Path(_t) / _rel)), str(_sha))
+                for _t, _m in _hsd.items() for _rel, _sha in (_m or {}).items()}
     for _r in (_tr.get("transformations") or []) if isinstance(_tr, dict) else []:
         if isinstance(_r, dict) and _r.get("authority"):
             if "old_outside_sha256" in _r:
@@ -1379,6 +1385,7 @@ def verify(a):
                 # outside machine blocks is unchanged, and the file on disk still shows it.
                 _cv = client_view(_r.get("path") or "")
                 if (_r.get("old_file_sha256") and _r["old_outside_sha256"] == _r.get("new_outside_sha256")
+                        and (os.path.realpath(str(_r.get("path") or "")), str(_r["old_file_sha256"])) in _snap_at
                         and (_cv.get("norm") or _cv.get("whole")) == _r["old_outside_sha256"]):
                     _drop(str(_r["old_file_sha256"]))
                 continue

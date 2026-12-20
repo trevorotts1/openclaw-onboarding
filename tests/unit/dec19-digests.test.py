@@ -24,6 +24,8 @@ def load(name, path):
 
 _f4 = load("_f4_ready", REPO / "tests/unit/fable-f4-ready-check.test.py")
 core_files = load("core_files_dec19d", SCRIPTS / "core_files.py")
+agent_files = load("core_agent_files_dec19d", SCRIPTS / "core_agent_files.py")
+ceo_repair = load("core_ceo_repair_dec19d", SCRIPTS / "core_ceo_repair.py")
 import test_wfc_c3_identity_digest as _c3  # noqa: E402
 
 OPS = "workspace/departments/operations-delivery/IDENTITY.md"
@@ -97,6 +99,60 @@ class ReadyDigests(_f4.ReadyCheck):
         self.assertIn(MISSING, out); self.assertEqual(rc, 1, out)
 
 
+    # --- checker break-it pass ---------------------------------------------
+    def test_record_for_other_path_cannot_hide_deleted_sop(self):
+        # a truthful-looking row naming an intact file must not cover a real deleted SOP
+        (self.root / OPS).write_text("client note\n" + BLOCK % "v1")
+        sop = self.root / "workspace/departments/operations-delivery/how-to.md"
+        lost = sop.read_bytes()
+        before = self.snap("before.json")
+        sop.unlink()
+        ident = (self.root / OPS).read_text()
+        core_files.record_rewrite(self.root / "openclaw.json", "stamp", self.root / OPS, lost, ident)
+        rows = json.loads((self.root / "state/sop-transformations.json").read_text())["transformations"]
+        rows[-1]["old_outside_sha256"] = rows[-1]["new_outside_sha256"] = core_files.outside_sha(ident)
+        (self.root / "state/sop-transformations.json").write_text(json.dumps({"transformations": rows}))
+        rc, out = self.verify(before)
+        self.assertIn(MISSING, out); self.assertEqual(rc, 1, out)
+
+    def test_client_file_named_like_receipt_still_counts(self):
+        d = self.root / "workspace/departments/operations-delivery"
+        (d / ".client-notes.receipt.json").write_text('{"client": "mine"}\n')
+        before = self.snap("before.json")
+        (d / ".client-notes.receipt.json").unlink()
+        rc, out = self.verify(before)
+        self.assertIn(MISSING, out); self.assertEqual(rc, 1, out)
+
+    def test_core05_identity_rewrite_and_rename_pass_with_record(self):
+        # the real 7:36 PM writer: CORE-05 apply + scope _put_block, heading renamed
+        f = self.root / OPS
+        f.write_text("# Old Name\n" + agent_files.BLOCK % "IDENTITY" + "\nv1\n"
+                     + agent_files.END % "IDENTITY" + "\n\nclient line\n")
+        before = self.snap("before.json")
+        new = "# New Name\n" + agent_files.BLOCK % "IDENTITY" + "\nv2\n" + agent_files.END % "IDENTITY"
+        self.assertEqual(agent_files.apply(f, agent_files.IDENTITY_BLOCK, new, 1200), "updated")
+        b, e = "<!-- CORE-05:BEGIN SCOPE-IDENTITY -->", "<!-- CORE-05:END SCOPE-IDENTITY -->"
+        self.assertEqual(ceo_repair._put_block(f, b, e, b + "\nscope\n" + e + "\n"), "appended")
+        self.assertIn("client line", f.read_text())
+        rc, out = self.verify(before)
+        self.assertNotIn(MISSING, out); self.assertEqual(rc, 0, out)
+
+
+class Core05CarryOver(unittest.TestCase):
+    def test_text_between_heading_and_identity_block_is_carried(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp(prefix="dec19c05-"))
+        (d / "openclaw.json").write_text("{}")
+        f = d / "IDENTITY.md"
+        f.write_text("# Name\nCLIENT-OWNED-LINE keep me\n" + agent_files.BLOCK % "IDENTITY"
+                     + "\nv1\n" + agent_files.END % "IDENTITY" + "\n")
+        new = "# Name\n" + agent_files.BLOCK % "IDENTITY" + "\nv2\n" + agent_files.END % "IDENTITY"
+        self.assertEqual(agent_files.apply(f, agent_files.IDENTITY_BLOCK, new, 1200), "updated")
+        self.assertIn("CLIENT-OWNED-LINE keep me", f.read_text())
+        row = json.loads((d / "state/sop-transformations.json").read_text())["transformations"][-1]
+        self.assertEqual(row["old_outside_sha256"], row["new_outside_sha256"])
+
+
 class CoreFilesCarryOver(_c3.IdentityDigestSync):
     def test_apply_keeps_outside_text_and_records_rewrite(self):
         root = self.fresh("carry")
@@ -108,7 +164,7 @@ class CoreFilesCarryOver(_c3.IdentityDigestSync):
         text = ident.read_text()
         self.assertIn("CLIENT-OWNED-LINE keep me", text)
         rows = json.loads((Path(root) / "state" / "sop-transformations.json").read_text())["transformations"]
-        row = [r for r in rows if r["path"] == str(ident)][0]
+        row = [r for r in rows if r["path"] == str(ident) and r["authority"] == "core-files"][-1]
         self.assertEqual(row["old_outside_sha256"], row["new_outside_sha256"])
         self.assertEqual(row["new_outside_sha256"], core_files.outside_sha(text))
         self.assertNotEqual(row["old_file_sha256"], row["new_file_sha256"])

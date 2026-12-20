@@ -20,10 +20,12 @@ The name comes from ``core_roster.head_display_name`` (CORE-04): imported,
 never copied.
 """
 
+import hashlib
 import importlib.util
 import json
+import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,6 +53,88 @@ IDENTITY_BLOCK, SOUL_BLOCK, MEMORY_BLOCK, CEO_BLOCK = (
 CEO_RULE_REGION = re.compile(
     r"<!-- CEO_ORCHESTRATOR_RULE_V[\w.]+ -->.*?<!-- END CEO_ORCHESTRATOR_RULE_V[\w.]+ -->",
     re.S)
+
+# Dec 19: every rewrite of an own file leaves a transformation record the ready
+# check reads (<OpenClaw root>/state/sop-transformations.json): path, old/new
+# whole-file sha, and the sha of the text OUTSIDE machine blocks before and
+# after. The check accepts the rewrite only when those two outside shas match.
+# Marker families must stay the same as ready-check.py _MOPEN/_MCLOSE.
+_MB_OPEN = re.compile(r"<!--[ \t]*(?:(CORE-05|CORE-FILES):BEGIN[ \t]+([A-Za-z0-9_.\-]+)|BEGIN[ \t]+(dept-head-identity)|(CEO_ORCHESTRATOR_RULE_V[\w.]+))[ \t]*-->")
+_MB_CLOSE = re.compile(r"<!--[ \t]*(?:(CORE-05|CORE-FILES):END[ \t]+([A-Za-z0-9_.\-]+)|END[ \t]+(dept-head-identity)|END[ \t]+(CEO_ORCHESTRATOR_RULE_V[\w.]+))[ \t]*-->")
+_MB_ANY = re.compile(r"<!--.*?-->", re.S)
+# The generated "# name" heading owned by a block: the role card's (any line)
+# and CORE-05 IDENTITY's (line 1, see _replace_between). Same rule in ready-check.
+_GEN_HEADING = re.compile(r"^# [^\n]*\n(?=<!-- CORE-FILES:BEGIN ROLE-CARD -->)|\A# [^\n]*\n(?=<!-- CORE-05:BEGIN IDENTITY -->)", re.M)
+
+
+def outside_sha(text):
+    """sha256 of the text outside balanced machine blocks, whitespace seams
+    normalised (same rule as ready-check _norm_outside); an unbalanced or
+    unknown marker hashes the whole text."""
+    key = lambda m: "%s:%s" % (m.group(1), m.group(2)) if m.group(1) else (m.group(3) or m.group(4))  # noqa: E731
+    whole = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    text = _GEN_HEADING.sub("", text)
+    toks = sorted([(m.start(), m.end(), "o", key(m)) for m in _MB_OPEN.finditer(text)]
+                  + [(m.start(), m.end(), "c", key(m)) for m in _MB_CLOSE.finditer(text)])
+    spans, stack = [], []
+    for a, b, kind, k in toks:
+        if kind == "o":
+            stack.append((a, k)); continue
+        if not stack or stack[-1][1] != k:
+            return whole
+        spans.append((stack.pop()[0], b))
+    if stack:
+        return whole
+    for m in _MB_ANY.finditer(text):
+        if not re.search(r"\b(?:BEGIN|END)\b", m.group(0)) or any(a <= m.start() < b for a, b in spans):
+            continue
+        if not (_MB_OPEN.match(m.group(0)) or _MB_CLOSE.match(m.group(0))):
+            return whole
+    keep, pos = [], 0
+    for a, b in spans:
+        keep.append(text[pos:a]); pos = b
+    keep.append(text[pos:])
+    # whitespace seams where a block was added or removed are not client text
+    body = re.sub(r"\n{3,}", "\n\n", "".join(keep)).strip()
+    return hashlib.sha256(body.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _oc_root_of(path):
+    """Nearest ancestor holding openclaw.json (the ready check's root), else None."""
+    for parent in Path(path).resolve().parents:
+        if (parent / "openclaw.json").is_file():
+            return parent
+    return None
+
+
+def record_rewrite(path, before, after, root=None, run_id="", authority="core-05"):
+    """Append one transformation row for a file just rewritten (str or bytes).
+    No OpenClaw root found: no row, so the ready check still counts the old
+    digest as missing (fails safe)."""
+    root = Path(root) if root else _oc_root_of(path)
+    if root is None:
+        return
+    b = before if isinstance(before, bytes) else before.encode("utf-8")
+    a = after if isinstance(after, bytes) else after.encode("utf-8")
+    row = {"sop_id": "%s:%s" % (authority, path), "authority": authority,
+           "run_id": run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+           "path": str(path),
+           "old_file_sha256": hashlib.sha256(b).hexdigest(), "new_file_sha256": hashlib.sha256(a).hexdigest(),
+           "old_outside_sha256": outside_sha(b.decode("utf-8", "replace")),
+           "new_outside_sha256": outside_sha(a.decode("utf-8", "replace"))}
+    f = root / "state" / "sop-transformations.json"
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data["transformations"] = [r for r in (data.get("transformations") or []) if isinstance(r, dict)] + [row]
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(f))
+
 
 class AgentFileTooLarge(ValueError):
     """A generated file or card is over its limit; the message names the file."""
@@ -327,9 +411,16 @@ def _replace_between(text, block, rendered):
     start, stop_ = text.find(begin), text.find(end)
     if start < 0 or stop_ < start:
         return None
+    rendered = rendered.strip()
     if block == IDENTITY_BLOCK and text.startswith("# "):
-        start = 0
-    return text[:start] + rendered.strip() + text[stop_ + len(end):]
+        # Dec 19: only a lone "# name" line directly above the marker is ours;
+        # client text between line 1 and the marker is carried over, never cut
+        # (the file keeps its own first line, the card goes in without its heading).
+        if re.fullmatch(r"# [^\n]*\n", text[:start]):
+            start = 0
+        else:
+            rendered = re.sub(r"\A# [^\n]*\n", "", rendered)
+    return text[:start] + rendered + text[stop_ + len(end):]
 
 
 def apply(path, block, rendered, limit):
@@ -352,6 +443,7 @@ def apply(path, block, rendered, limit):
     if replaced == current:
         return "unchanged"
     path.write_text(replaced, encoding="utf-8")
+    record_rewrite(path, current, replaced)
     return "updated"
 
 def head_files(dept, dept_dir, display_name, owner_goal=None):
@@ -404,4 +496,5 @@ def write_ceo_soul(soul_path, owner_goals, report_time="the morning report time"
     if merged == current:
         return "unchanged"
     soul_path.write_text(merged, encoding="utf-8")
+    record_rewrite(soul_path, current, merged)
     return "updated"

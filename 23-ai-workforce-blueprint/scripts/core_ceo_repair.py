@@ -363,6 +363,7 @@ def _put_block(path, begin, end, rendered):
     if merged == current:
         return "unchanged"
     path.write_text(merged, encoding="utf-8")
+    files.record_rewrite(path, current, merged)
     return status
 
 

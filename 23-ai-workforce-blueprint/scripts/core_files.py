@@ -887,6 +887,7 @@ def _chain_fix_file(path, ceo_names, stamp):
     backup = archive / path.name
     backup.write_bytes(path.read_bytes())
     path.write_text(updated, encoding="utf-8")
+    _templates().record_rewrite(path, text, updated, run_id=stamp, authority="core-files")
     return True, generated, own
 
 
@@ -1329,67 +1330,16 @@ def _stamp():
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 # Dec 19: a rewrite of an own file (IDENTITY/SOUL) leaves a transformation record
-# the ready check reads (<OpenClaw root>/state/sop-transformations.json): path,
-# old/new whole-file sha, and the sha of the text OUTSIDE machine blocks before
-# and after. The check accepts the rewrite only when those two outside shas match.
-_MB_OPEN = re.compile(r"<!--[ \t]*(?:(CORE-05|CORE-FILES):BEGIN[ \t]+([A-Za-z0-9_.\-]+)|BEGIN[ \t]+(dept-head-identity)|(CEO_ORCHESTRATOR_RULE_V[\w.]+))[ \t]*-->")
-_MB_CLOSE = re.compile(r"<!--[ \t]*(?:(CORE-05|CORE-FILES):END[ \t]+([A-Za-z0-9_.\-]+)|END[ \t]+(dept-head-identity)|END[ \t]+(CEO_ORCHESTRATOR_RULE_V[\w.]+))[ \t]*-->")
-_MB_ANY = re.compile(r"<!--.*?-->", re.S)
-
-
+# the ready check reads. One implementation, in CORE-05's module (its writers
+# record too); here the OpenClaw root is the config file's folder.
 def outside_sha(text):
-    """sha256 of the text outside balanced machine blocks, whitespace seams
-    normalised (same rule as ready-check client_view "norm"); an unbalanced or unknown marker hashes the whole text."""
-    key = lambda m: "%s:%s" % (m.group(1), m.group(2)) if m.group(1) else (m.group(3) or m.group(4))
-    whole = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    # the card's own "# name" heading above its marker is part of the generated span
-    text = re.sub(r"^# [^\n]*\n(?=<!-- CORE-FILES:BEGIN ROLE-CARD -->)", "", text, flags=re.M)
-    toks = sorted([(m.start(), m.end(), "o", key(m)) for m in _MB_OPEN.finditer(text)]
-                  + [(m.start(), m.end(), "c", key(m)) for m in _MB_CLOSE.finditer(text)])
-    spans, stack = [], []
-    for a, b, kind, k in toks:
-        if kind == "o":
-            stack.append((a, k)); continue
-        if not stack or stack[-1][1] != k:
-            return whole
-        spans.append((stack.pop()[0], b))
-    if stack:
-        return whole
-    for m in _MB_ANY.finditer(text):
-        if not re.search(r"\b(?:BEGIN|END)\b", m.group(0)) or any(a <= m.start() < b for a, b in spans):
-            continue
-        if not (_MB_OPEN.match(m.group(0)) or _MB_CLOSE.match(m.group(0))):
-            return whole
-    keep, pos = [], 0
-    for a, b in spans:
-        keep.append(text[pos:a]); pos = b
-    keep.append(text[pos:])
-    # whitespace seams where a block was added or removed are not client text
-    body = re.sub(r"\n{3,}", "\n\n", "".join(keep)).strip()
-    return hashlib.sha256(body.encode("utf-8", "surrogatepass")).hexdigest()
+    return _templates().outside_sha(text)
 
 
 def record_rewrite(config_path, stamp, path, before, after):
     """Append one transformation row for a file this tool just rewrote (str or bytes)."""
-    b = before if isinstance(before, bytes) else before.encode("utf-8")
-    a = after if isinstance(after, bytes) else after.encode("utf-8")
-    bt, at = b.decode("utf-8", "replace"), a.decode("utf-8", "replace")
-    row = {"sop_id": "core-files:%s" % path, "authority": "core-files", "run_id": stamp,
-           "path": str(path),
-           "old_file_sha256": hashlib.sha256(b).hexdigest(), "new_file_sha256": hashlib.sha256(a).hexdigest(),
-           "old_outside_sha256": outside_sha(bt), "new_outside_sha256": outside_sha(at)}
-    f = Path(config_path).parent / "state" / "sop-transformations.json"
-    try:
-        data = json.loads(f.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-    data["transformations"] = [r for r in (data.get("transformations") or []) if isinstance(r, dict)] + [row]
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_name(f.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.replace(str(tmp), str(f))
+    _templates().record_rewrite(path, before, after, root=Path(config_path).parent,
+                                run_id=stamp, authority="core-files")
 
 
 
@@ -1946,7 +1896,7 @@ def run_apply(args):
             else:
                 if outcome != "unchanged":
                     if before is not None:
-                        record_rewrite(args.config_path, stamp, soul, before, soul.read_text(encoding="utf-8"))
+                        # write_ceo_soul (CORE-05) already left the transformation record
                         receipt["files"].setdefault(str(soul), {}).update(
                             {"size_before": len(before),
                              "size_after": len(soul.read_text(encoding="utf-8"))})
