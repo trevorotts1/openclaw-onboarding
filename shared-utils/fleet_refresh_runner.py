@@ -4657,6 +4657,10 @@ def _finish_run(res: BoxResult, compat: dict, pinned_onboarding_tag: str, paths:
     if not verify_only:
         try:
             step_log(paths, res, dry_run, pinned_onboarding_tag, cc_tag)
+        except OSError as e:
+            # ~/Downloads denied to a background job (macOS privacy): the log is optional.
+            _warn(f"WARN: cannot write the refresh log in {paths.get('master_files')} ({e.strerror}); skipping that step")
+            res.step_skip("log", f"folder not writable: {e.strerror}")
         except Exception as e:
             res.step_fail("log", str(e))  # noqa: PERF203
 

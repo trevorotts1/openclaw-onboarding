@@ -30,13 +30,57 @@ from pathlib import Path
 DATA_ROOT = Path("/data")
 
 
+_WARNED = set()
+
+
+def bounded_probe(fn, what, default=None, timeout=None):
+    """Run a filesystem read that may touch ~/Downloads and return its value.
+
+    On a Mac the privacy system (TCC) denies Downloads to a background job
+    (EPERM) or never answers (hangs). A scheduled update must not die on that:
+    the read runs in a helper thread for at most `timeout` seconds (default 8,
+    env OPENCLAW_PROBE_TIMEOUT); on EPERM, any OSError or a hang it logs ONE
+    warning naming `what`, and returns `default` so the caller carries on with
+    the other copies of the data. shortcut: a hung thread is abandoned (daemon),
+    not killed; fine for a short-lived updater process.
+    """
+    import threading
+    if timeout is None:
+        try:
+            timeout = float(os.environ.get("OPENCLAW_PROBE_TIMEOUT", "8"))
+        except ValueError:
+            timeout = 8.0
+    box = {}
+
+    def _run():
+        try:
+            box["v"] = fn()
+        except OSError as e:
+            box["e"] = e
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    t.join(timeout)
+    why = None
+    if t.is_alive():
+        why = f"did not answer within {timeout:g}s"
+    elif "e" in box:
+        why = f"{box['e'].strerror or box['e']}"
+    if why is None:
+        return box["v"]
+    if what not in _WARNED:
+        _WARNED.add(what)
+        print(f"WARN: cannot read {what} ({why}); continuing without it "
+              f"(macOS privacy blocks this folder for background jobs).", file=sys.stderr)
+    return default
+
+
 def _home_master_files(root: Path) -> Path:
     """~/Downloads/openclaw-master-files -- except in a container whose only
     persistent storage is the ~/.openclaw volume (Contabo: HOME is the image's
     temporary layer, so ~/Downloads is wiped by every recreate; one client's
     whole company folder was lost that way). There it lives on the volume."""
     downloads = Path.home() / "Downloads"
-    if os.path.ismount(root) and not os.path.ismount(downloads):
+    if os.path.ismount(root) and not bounded_probe(lambda: os.path.ismount(downloads), str(downloads), True):
         return root / "openclaw-master-files"
     return downloads / "openclaw-master-files"
 
@@ -443,15 +487,15 @@ def resolve_active_company_dir(company_root: Path, extra_roots=None, workspace=N
             continue
         for root in roots:
             candidate = root / slug
-            if candidate.is_dir():
+            if bounded_probe(candidate.is_dir, str(root), False):
                 return candidate
         if slug == env_slug:
             return None  # An explicit company must never fall back to another tenant.
 
     for root in roots:
-        if not root.exists():
-            continue
-        subdirs = [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")]
+        subdirs = bounded_probe(
+            lambda: [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")]
+            if root.exists() else [], str(root), [])
         if not subdirs:
             continue
         if len(subdirs) == 1:
