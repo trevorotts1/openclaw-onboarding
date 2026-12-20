@@ -42,6 +42,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 ATOMIC="$REPO_ROOT/scripts/oc-atomic-upgrade.sh"
 MIGRATOR="$REPO_ROOT/scripts/oc-schema-migrate.py"
 SUPHELPER="$REPO_ROOT/scripts/oc-supervisor-install.py"
+export OC_ATOMIC_APP_SETTLE_SECONDS=1   # the wait for the relaunched app to rewrite its own preferences
 
 PASS=0
 FAIL=0
@@ -250,6 +251,8 @@ if [ "\${1:-}" = "doctor" ]; then
   if [ -f "\$STATE/doctor_noise_fail" ]; then echo "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/opt/x/optional.js'" >&2; exit 1; fi
   DB="\$HOME/.openclaw/state/openclaw.sqlite"
   MODE="\$(cat "\$STATE/doctor_mode" 2>/dev/null)"
+  # \$STATE/doctor_burn: every doctor run costs that many SIMULATED seconds of the fake clock (a slow doctor, no waiting)
+  if [ -f "\$STATE/doctor_burn" ] && [ -f "\$STATE/clock" ]; then printf '%s' "\$(( \$(cat "\$STATE/clock") + \$(cat "\$STATE/doctor_burn") ))" > "\$STATE/clock"; fi
   case "\$MODE" in
     fail) echo "doctor: agent database migration failed" >&2; exit 1 ;;
     fail_loaded) touch "\$STATE/loaded_ai.openclaw.gateway"; echo "doctor: restarted the LaunchAgent, then failed" >&2; exit 1 ;;   # the real doctor restarts the job itself
@@ -284,6 +287,7 @@ if [ "\${1:-}" = "doctor" ]; then
         *" --force "*)
           [ "\$MODE" = "wsmove_forcefail" ] && { echo "Failing check workspace-state (step-threw): still repointed" >&2; exit 1; }
           [ "\$MODE" = "wsmove_noop" ] && { echo "doctor: ok"; exit 0; }
+          [ "\$MODE" = "wsmove_extra" ] && { echo "Failing check web-push (step-threw): push keys unreadable"; exit 1; }   # a real failure is not cured by --force
           python3 "$dir/ws_rebind.py" "\$DB" ;;
         *)
           echo "Doctor stopped because a state migration refused to continue. Resolve the reported migration failure before retrying. Later repairs were not run."
@@ -613,6 +617,26 @@ if [ -f "\$STATE/app_new_version" ] && [ -f "\$STATE/app_bundle" ]; then
 fi
 exit 0
 EOF
+  # Dec 19 2026: `defaults` ALWAYS shadows the real tool (a real `defaults write ai.openclaw.mac` would change the
+  # Mac running this suite). A flat store in $state/defaults.store, one "domain key value" line per key; every write
+  # is also logged to $state/defaults.calls. $state/defaults_write_fail makes writes fail.
+  cat > "$dir/defaults" <<EOF
+#!/bin/bash
+STATE="$state"
+touch "\$STATE/defaults.store"
+case "\${1:-}" in
+  write)
+    echo "write \$2 \$3 \$4 \$5 app_running=\$([ -f "\$STATE/app_pid" ] && kill -0 "\$(cat "\$STATE/app_pid")" 2>/dev/null && echo yes || echo no) gateway_loaded=\$([ -f "\$STATE/loaded_ai.openclaw.gateway" ] && echo yes || echo no)" >> "\$STATE/defaults.calls"
+    [ -f "\$STATE/defaults_write_fail" ] && exit 1
+    v=1; [ "\$5" = "false" ] && v=0
+    grep -v "^\$2 \$3 " "\$STATE/defaults.store" > "\$STATE/defaults.store.n"; echo "\$2 \$3 \$v" >> "\$STATE/defaults.store.n"; mv "\$STATE/defaults.store.n" "\$STATE/defaults.store" ;;
+  read)
+    r="\$(grep "^\$2 \$3 " "\$STATE/defaults.store" | tail -1 | cut -d' ' -f3)"
+    [ -n "\$r" ] || { echo "The domain/default pair of (\$2, \$3) does not exist" >&2; exit 1; }
+    echo "\$r" ;;
+esac
+exit 0
+EOF
   cat > "$dir/open" <<EOF
 #!/bin/bash
 STATE="$state"
@@ -620,13 +644,15 @@ SP=no; [ -f "\$STATE/sparkle_pid" ] && kill -0 "\$(cat "\$STATE/sparkle_pid")" 2
 echo "open \$* sparkle_alive=\$SP gateway_loaded=\$([ -f "\$STATE/loaded_ai.openclaw.gateway" ] && echo yes || echo no)" >> "\$STATE/events"
 [ -f "\$STATE/open_fail" ] && exit 1
 [ -f "\$STATE/app_bundle" ] || exit 1
+# \$STATE/app_reenables_autoupdate: the real app copies its own autoUpdateEnabled (missing = on) into the Sparkle keys at launch
+if [ -f "\$STATE/app_reenables_autoupdate" ]; then for k in autoUpdateEnabled SUEnableAutomaticChecks SUAutomaticallyUpdate; do "$dir/defaults" write ai.openclaw.mac \$k -bool true; done; fi
 sleep 300 >/dev/null 2>&1 </dev/null &
 P=\$!
 echo "\$P" >> "\$STATE/spawned.pids"; echo "\$P" > "\$STATE/app_pid"; touch "\$STATE/realps_\$P"
 echo "\$P 1 \$(id -u) \$(cat "\$STATE/app_bundle")/Contents/MacOS/OpenClaw" >> "\$STATE/ps_ax"
 exit 0
 EOF
-  chmod +x "$dir/openclaw" "$dir/npm" "$dir/launchctl" "$dir/docker" "$dir/hostname" "$dir/curl" "$dir/node" "$dir/ps" "$dir/lsof" "$dir/flock" "$dir/osascript" "$dir/open" "$dir/clock"
+  chmod +x "$dir/openclaw" "$dir/npm" "$dir/launchctl" "$dir/docker" "$dir/hostname" "$dir/curl" "$dir/node" "$dir/ps" "$dir/lsof" "$dir/flock" "$dir/osascript" "$dir/open" "$dir/defaults" "$dir/clock"
 }
 
 # write_supervisor <home> <node> <prefix> <version>
@@ -636,7 +662,8 @@ write_supervisor() {
   local home="$1" node="$2" prefix="$3" ver="$4"
   mkdir -p "$home/Library/LaunchAgents" "$prefix/lib/node_modules/openclaw/dist"
   printf '{"name":"openclaw","version":"%s"}\n' "$ver" > "$prefix/lib/node_modules/openclaw/package.json"
-  : > "$prefix/lib/node_modules/openclaw/dist/index.js"
+  # Z21: a real dist carries a stock store-cap site; boxes already on the target skip npm, so seed it here.
+  echo "const MAX_STORES=64;" > "$prefix/lib/node_modules/openclaw/dist/index.js"
   cat > "$home/Library/LaunchAgents/ai.openclaw.gateway.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -913,6 +940,8 @@ MUT_DIR="$SANDBOX/mutscripts"
 mkdir -p "$MUT_DIR"
 cp "$MIGRATOR" "$MUT_DIR/oc-schema-migrate.py"
 cp "$SUPHELPER" "$MUT_DIR/oc-supervisor-install.py"
+# Z21: _oc_store_precondition refuses when its sibling patcher is absent.
+cp "$REPO_ROOT/scripts/oc-sqlite-store-cap.py" "$MUT_DIR/oc-sqlite-store-cap.py"
 MUT="$MUT_DIR/oc-atomic-upgrade.sh"
 MUT_SRC="$ATOMIC" MUT_DST="$MUT" python3 - <<'PY'
 import os, sys
@@ -1097,7 +1126,7 @@ H11M="$(make_box b11m legacy)"; S11M="$SANDBOX/stubs11m"; ST11M="$SANDBOX/state1
 make_stubs "$S11M" "$ST11M" versioned
 touch "$ST11M/bootout_noop" "$ST11M/kill_unloads"
 OUT11M="$(T_BOOTOUT_TIMEOUT=3 run_atomic "$H11M" "$S11M" "$ST11M")"; RC11M=$?
-if [ "$RC11M" -eq 0 ] && grep -q 'launchctl kill KILL gui/501/ai.openclaw.gateway' "$ST11M/events" && [ -f "$ST11M/npm_installs" ]; then
+if [ "$RC11M" -eq 0 ] && grep -q "launchctl kill KILL gui/$(id -u)/ai.openclaw.gateway" "$ST11M/events" && [ -f "$ST11M/npm_installs" ]; then
   pass "11m: a gateway that ignores the stop is killed via launchctl after the wait and the upgrade completes (rc=0)"
 else
   fail "11m: stop-ignoring gateway was not escalated (rc=$RC11M). Output: $OUT11M"
@@ -2852,6 +2881,58 @@ else
   fail "Mac-g: rc=$RCMG. Output: $OUTMG"
 fi
 
+# h. Dec 19 2026: the app Sparkle-updated itself mid-roll. All THREE keys (the app's own autoUpdateEnabled, which it copies into
+#    the two Sparkle keys at every launch, and both Sparkle keys) are written false WHILE THE APP IS QUIT, and read back after the relaunch
+kb_setup bmach clean
+PMH="$(mac_app "$KST" u)"
+OUTMH="$(run_atomic "$KH" "$KS" "$KST")"; RCMH=$?
+NMH="$(app_now "$KST")"
+if [ "$RCMH" -eq 0 ] && [ "$(grep -c '^write ai.openclaw.mac .* -bool false app_running=no' "$KST/defaults.calls")" = "3" ] \
+   && grep -q '^write ai.openclaw.mac autoUpdateEnabled -bool false app_running=no' "$KST/defaults.calls" \
+   && grep -q '^write ai.openclaw.mac SUEnableAutomaticChecks -bool false app_running=no' "$KST/defaults.calls" \
+   && grep -q '^write ai.openclaw.mac SUAutomaticallyUpdate -bool false app_running=no' "$KST/defaults.calls" \
+   && [ "$(grep -c ' 0$' "$KST/defaults.store")" = "3" ] \
+   && grep -q 'OpenClaw app auto-update verified OFF after the relaunch' <<<"$OUTMH"; then
+  pass "Mac-h: all three auto-update keys were set false while the app was quit, and verified false after the relaunch"
+else
+  fail "Mac-h: rc=$RCMH calls: $(cat "$KST/defaults.calls" 2>/dev/null | tr '\n' '|'). Output: $OUTMH"
+fi
+kill "$NMH" 2>/dev/null
+
+# i. the relaunched app turns a key back on: a WARNING with the fix, never a failed upgrade
+kb_setup bmaci clean
+PMI="$(mac_app "$KST" u)"; touch "$KST/app_reenables_autoupdate"
+OUTMI="$(run_atomic "$KH" "$KS" "$KST")"; RCMI=$?
+NMI="$(app_now "$KST")"
+if [ "$RCMI" -eq 0 ] && grep -q "the OpenClaw app's auto-update is NOT off after the relaunch" <<<"$OUTMI"; then
+  pass "Mac-i: an app that re-enables auto-update at launch is reported by name after the relaunch and the upgrade still completes (rc=0)"
+else
+  fail "Mac-i: rc=$RCMI. Output: $OUTMI"
+fi
+kill "$NMI" 2>/dev/null
+
+# j. no app running: the keys are still set (app not running = safe to write), nothing is quit or opened
+kb_setup bmacj clean
+OUTMJ="$(run_atomic "$KH" "$KS" "$KST")"; RCMJ=$?
+if [ "$RCMJ" -eq 0 ] && [ "$(grep -c ' 0$' "$KST/defaults.store")" = "3" ] && ! grep -qE '^(osascript|open) ' "$KST/events" \
+   && grep -q 'OpenClaw app auto-update verified OFF (app not running)' <<<"$OUTMJ"; then
+  pass "Mac-j: with the app not running the three keys are still set false and verified; nothing was quit or opened"
+else
+  fail "Mac-j: rc=$RCMJ. store: $(cat "$KST/defaults.store" 2>/dev/null | tr '\n' '|'). Output: $OUTMJ"
+fi
+
+# k. a failed defaults write is a WARNING, never a failed upgrade
+kb_setup bmack clean
+PMK="$(mac_app "$KST" u)"; touch "$KST/defaults_write_fail"
+OUTMK="$(run_atomic "$KH" "$KS" "$KST")"; RCMK=$?
+NMK="$(app_now "$KST")"
+if [ "$RCMK" -eq 0 ] && [ "$(cat "$KST/version")" = "$NEW_V" ] && grep -q "the OpenClaw app's auto-update keys could not all be written" <<<"$OUTMK"; then
+  pass "Mac-k: a failing defaults write is a warning and the upgrade still completes (rc=0)"
+else
+  fail "Mac-k: rc=$RCMK. Output: $OUTMK"
+fi
+kill "$NMK" 2>/dev/null
+
 # ═══════════════════════════════════════════════════════════════════════════
 echo ""
 echo "--- (B-ws) v1.5.0: moved department folders (ten-department layout) are rebound by doctor --fix --force, only when proven ---"
@@ -2882,10 +2963,10 @@ ws_left() { python3 "$MIGRATOR" workspace-moves "$1/.openclaw/state/openclaw.sql
 # a. ASSERTION: doctor refuses on workspace-state only, every finding is a plain move -> ONE re-run with --force, rc 0
 ws_box bwsa; echo wsmove > "$KST/doctor_mode"; set_models "$KH"
 OUTWA="$(run_atomic "$KH" "$KS" "$KST")"; RCWA=$?
-if [ "$RCWA" -eq 0 ] && [ "$(doctor_calls "$KST")" = "2" ] && [ "$(cat "$KST/version")" = "$NEW_V" ] \
-   && [ "$(sed -n 's/^args=//p' "$KST/doctor_ctx" | tr '\n' '|')" = "doctor --fix --non-interactive|doctor --fix --non-interactive --force|" ] \
+if [ "$RCWA" -eq 0 ] && [ "$(doctor_calls "$KST")" = "1" ] && [ "$(cat "$KST/version")" = "$NEW_V" ] \
+   && [ "$(sed -n 's/^args=//p' "$KST/doctor_ctx" | tr '\n' '|')" = "doctor --fix --non-interactive --force|" ] \
    && [ "$(ws_left "$KH")" = "WORKSPACE_MOVES repointed=0 ready=0 blocked=0" ]; then
-  pass "Wsm-a1: doctor ran twice (the second time with --force), the upgrade completed (rc=0), and no workspace record is left on a moved path"
+  pass "Wsm-a1: every move was proven plain BEFORE doctor, so doctor ran ONCE, with --force (no wasted unforced run), the upgrade completed (rc=0), and no workspace record is left on a moved path"
 else
   fail "Wsm-a1: rc=$RCWA doctor_calls=$(doctor_calls "$KST") args: $(sed -n 's/^args=//p' "$KST/doctor_ctx" | tr '\n' '|') left: $(ws_left "$KH"). Output: $OUTWA"
 fi
@@ -2915,12 +2996,12 @@ else
   fail "Wsm-b: rc=$RCWB doctor_calls=$(doctor_calls "$KST"). Output: $OUTWB"
 fi
 
-# c. workspace-state plus an UNRELATED failing check: --force is never used for anything else
+# c. moved folders plus an UNRELATED failing check: a real doctor failure still stops the upgrade and rolls it back
 ws_box bwsc; echo wsmove_extra > "$KST/doctor_mode"
 OUTWC="$(run_atomic "$KH" "$KS" "$KST")"; RCWC=$?
-if [ "$RCWC" -eq 78 ] && [ "$(doctor_calls "$KST")" = "1" ] && ! grep -q -- '--force' "$KST/doctor_ctx" \
-   && grep -q 'UNDETERMINED: doctor did not refuse on the workspace-state check alone' <<<"$OUTWC"; then
-  pass "Wsm-c: with another check failing beside workspace-state, --force is not used and the upgrade rolls back (rc=78)"
+if [ "$RCWC" -eq 78 ] && [ "$(doctor_calls "$KST")" = "1" ] && [ "$(cat "$KST/version")" = "$OLD_V" ] \
+   && grep -q 'ROLLING BACK: doctor --fix --force FAILED (exit 1, output above)' <<<"$OUTWC"; then
+  pass "Wsm-c: with another check failing beside the moved folders, doctor's real failure still stops the upgrade and rolls it back (rc=78, $OLD_V)"
 else
   fail "Wsm-c: rc=$RCWC doctor_calls=$(doctor_calls "$KST"). Output: $OUTWC"
 fi
@@ -2928,22 +3009,36 @@ fi
 # d. the forced re-run itself fails: exactly two doctor runs, then a rollback that names the forced run
 ws_box bwsd; echo wsmove_forcefail > "$KST/doctor_mode"
 OUTWD="$(run_atomic "$KH" "$KS" "$KST")"; RCWD=$?
-if [ "$RCWD" -eq 78 ] && [ "$(doctor_calls "$KST")" = "2" ] && [ "$(cat "$KST/version")" = "$OLD_V" ] \
+if [ "$RCWD" -eq 78 ] && [ "$(doctor_calls "$KST")" = "1" ] && [ "$(cat "$KST/version")" = "$OLD_V" ] \
    && grep -q 'ROLLING BACK: doctor --fix --force FAILED (exit 1, output above) after the moved-workspace check passed' <<<"$OUTWD"; then
-  pass "Wsm-d: a forced re-run that still fails is not retried again: two doctor runs, rollback (rc=78) naming it"
+  pass "Wsm-d: the forced doctor run that still fails is not retried: one doctor run, rollback (rc=78) naming it"
 else
   fail "Wsm-d: rc=$RCWD doctor_calls=$(doctor_calls "$KST"). Output: $OUTWD"
 fi
 
-# e. MUTATION: with ONLY the workspace-state branch neutered, the SAME box as Wsm-a rolls back (the operator Mac's second exit 78)
-MUTWE="$(mutate_copy nowsforce 'if [ "$rc" -ne 0 ] && [ -z "$force" ] && grep -q '"'"'Failing check workspace-state'"'"'' \
-  'if false && [ "$rc" -ne 0 ] && [ -z "$force" ] && grep -q '"'"'Failing check workspace-state'"'"'')"
+# e. MUTATION: with ONLY the pre-doctor proof neutered, the SAME box as Wsm-a goes back to the old order: an unforced doctor
+#    run that refuses, then a SECOND full doctor run with --force (the run that had 31s left and was killed on 2026-12-19)
+MUTWE="$(mutate_copy nopreforce '  if [ "$wrc" -eq 0 ] && printf '"'"'%s'"'"' "$WORKSPACE_REPORT" | grep -q '"'"'^repointed=[1-9]'"'"'; then' \
+  '  if false && [ "$wrc" -eq 0 ] && printf '"'"'%s'"'"' "$WORKSPACE_REPORT" | grep -q '"'"'^repointed=[1-9]'"'"'; then')"
 ws_box bwse; echo wsmove > "$KST/doctor_mode"
 OUTWE="$(run_atomic "$KH" "$KS" "$KST" "$MUTWE")"; RCWE=$?
-if [ -n "$MUTWE" ] && [ "$RCWE" -eq 78 ] && [ "$(doctor_calls "$KST")" = "1" ] && grep -q 'doctor --fix FAILED (exit 1' <<<"$OUTWE"; then
-  pass "Wsm-e: MUTATION PROOF — without the workspace-state branch the same box rolls back after one doctor run, so Wsm-a is caused by it"
+if [ -n "$MUTWE" ] && [ "$RCWE" -eq 0 ] && [ "$(doctor_calls "$KST")" = "2" ] \
+   && [ "$(sed -n 's/^args=//p' "$KST/doctor_ctx" | tr '\n' '|')" = "doctor --fix --non-interactive|doctor --fix --non-interactive --force|" ]; then
+  pass "Wsm-e: MUTATION PROOF — without the pre-doctor proof the same box needs TWO doctor runs (unforced, then --force), so Wsm-a1's single run is caused by it"
 else
   fail "Wsm-e: mutant=${MUTWE:-none} rc=$RCWE doctor_calls=$(doctor_calls "$KST"). Output: $OUTWE"
+fi
+
+# g. THE 2026-12-19 SHAPE: a slow doctor (200 simulated seconds per run) on a box with a moved folder. One run fits inside
+#    the 270s window (300s less the tenth kept for the restart); the old order needed two (400s), past the 300s rule.
+#    (A 310s run can never pass: one run alone is over the 300s rule and the summary says so.)
+ws_box bwsg; echo wsmove > "$KST/doctor_mode"
+printf '%s' "$(date +%s)" > "$KST/clock"; printf '1' > "$KST/clock_rate"; printf '200' > "$KST/doctor_burn"
+OUTWG="$(T_CLOCK_CMD="$KS/clock" run_atomic "$KH" "$KS" "$KST")"; RCWG=$?
+if [ "$RCWG" -eq 0 ] && [ "$(doctor_calls "$KST")" = "1" ] && [ "$(cat "$KST/version")" = "$NEW_V" ] && ! grep -q 'the 300s rule' <<<"$OUTWG"; then
+  pass "Wsm-g: with a slow doctor and a moved department folder the upgrade needs ONE doctor run and finishes (rc=0), not two"
+else
+  fail "Wsm-g: rc=$RCWG doctor_calls=$(doctor_calls "$KST"). Output: $OUTWG"
 fi
 
 # f. the checker itself: a repoint that is NOT a link left by a moved folder is blocked; no database is undetermined
@@ -3463,6 +3558,33 @@ if [ -n "$MUTD1" ]; then
   fi
 else
   fail "WS10-d1d: the mutation did not apply"
+fi
+
+# ── d5 (Dec 19 2026, er-spaulding: doctor killed AT 300s, outage measured 332s) ──
+# a: the window closes a tenth of the budget early, so the restart after a kill fits inside the budget.
+ws10_box ws10d5
+OUTD5A="$(direct "$KH" "$KS" 'DOWN_BUDGET=300; DOWN_STARTED=$(( $(date +%s) - 275 )); _down_over_budget && echo over || echo inside')"
+if grep -qx 'over' <<<"$OUTD5A"; then
+  pass "WS10-d5a: 275s into a 300s budget the window is already closed (a tenth is kept back for the restart)"
+else
+  fail "WS10-d5a: 275s into a 300s budget the window was still open, so a kill at 300s plus the restart overruns the rule. Output: $OUTD5A"
+fi
+# b/c: the clock stops at the FIRST /healthz 200, not after the 25s settle hold (rollback) or the self-heal/lock/app
+# steps (keep-new). A fake clock that only `sleep` advances; 100s down at the first 200.
+D5FAKE='CLK=1000; _now() { echo "$CLK"; }; sleep() { CLK=$((CLK+${1%.*})); }; _poll() { "$2"; }; _gateway_pid() { echo 4242; }
+  _gateway_loaded() { return 0; }; _healthz_ok() { return 0; }; _restore_gateway_step() { return 0; }; DOWN_STARTED=900; SETTLE_SECONDS=25'
+OUTD5B="$(direct "$KH" "$KS" "$D5FAKE"'; SUPERVISOR=docker; _restore_gateway >/dev/null 2>&1; echo "down=$DOWN_SECONDS"')"
+if grep -qx 'down=100' <<<"$OUTD5B"; then
+  pass "WS10-d5b: a rollback restart records 100s down (the first 200), not 125s (after the settle hold)"
+else
+  fail "WS10-d5b: expected down=100. Output: $OUTD5B"
+fi
+OUTD5C="$(direct "$KH" "$KS" "$D5FAKE"'; _restore_selfheal() { sleep 20; }; _lock_release() { :; }; _app_restore() { sleep 3; }; _mac_app_check() { :; }
+  _down_record() { :; }; _keep_new_binary "test" >/dev/null 2>&1; echo "down=$DOWN_SECONDS"')"
+if grep -qx 'down=100' <<<"$OUTD5C"; then
+  pass "WS10-d5c: a kept new build that already answers records 100s down, not the time after the self-heal and app steps"
+else
+  fail "WS10-d5c: expected down=100. Output: $OUTD5C"
 fi
 
 # ── d2 (spec item 3): the maintenance lock is ABSENT after a kill, and the gateway is restarted ──
