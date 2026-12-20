@@ -1172,7 +1172,9 @@ _down_over_budget() {
   # NEW_GATEWAY_RAN does not switch the rule off: _rollback keeps the new build in that case (_keep_new_binary),
   # so a doctor killed at the budget ends with the new build kept and the gateway restarted, just sooner.
   elapsed=$(( $(_now) - DOWN_STARTED ))
-  [ "$elapsed" -ge "$DOWN_BUDGET" ] || return 1
+  # Dec 19 2026 (er-spaulding: doctor killed AT 300s, the restart after it made the outage 332s): the window
+  # closes a tenth of the budget early, so the restart that follows a kill still lands inside the budget.
+  [ "$elapsed" -ge "$(( DOWN_BUDGET - DOWN_BUDGET / 10 ))" ] || return 1
   return 0
 }
 
@@ -1663,6 +1665,7 @@ _restore_gateway() {
   while [ "$attempt" -lt 3 ]; do
     attempt=$((attempt+1))
     if _poll "$hwait" _restore_gateway_step; then
+      _down_mark_serving   # the step just proved /healthz 200: the outage ends HERE, not after the settle hold below
       pid_a="$(_gateway_pid)"
       if [ "$SETTLE_SECONDS" -gt 0 ]; then
         _say "gateway answered (pid ${pid_a:-none}); holding ${SETTLE_SECONDS}s to prove an earlier, slower bootout cannot still remove it..."
@@ -2411,7 +2414,7 @@ _repair_fts5() {
       _err "$DOCTOR_WHY"
       return 1
     fi
-    _fts_left=$(( DOWN_BUDGET - ( $(_now) - DOWN_STARTED ) ))
+    _fts_left=$(( DOWN_BUDGET - DOWN_BUDGET / 10 - ( $(_now) - DOWN_STARTED ) ))   # the restart's tenth kept back (_down_over_budget)
     [ "$_fts_left" -lt "$_fts_bound" ] && _fts_bound="$_fts_left"
     [ "$_fts_bound" -lt 1 ] && _fts_bound=1
   fi
@@ -2457,10 +2460,10 @@ _migrate_state_with_doctor() {
     DOCTOR_WHY="could not create a temp file for the doctor output"; return 1; }
   # THE WORKSPACE-MOVE PROOF, BEFORE DOCTOR (v1.9.1, er-spaulding roll Dec 19 2026). The gateway is stopped
   # now, so the state database can be read (read-only) and every moved department folder proven a plain
-  # move from the repo's own records (old path is a link left by the move, records belong to it, it
+  # move from the database's own workspace records (old path is a link left by the move, records belong to it, it
   # resolves to a directory that owns none, no two share a destination). When EVERY finding is plain
   # (blocked=0) doctor runs ONCE, with --force, from the start. The old order ran doctor unforced first,
-  # waited for its workspace-state refusal (~165s on that Mac), then needed a second full run: the
+  # waited for its workspace-state refusal (about 85s of doctor on that Mac, by its gateway log), then needed a second full run: the
   # second one had 31s left of the 300s down-time rule, was killed, and the gateway was down 332s.
   # --rebind-workspaces: the same proof is mandatory (any block or undetermined stops the run). Any other
   # mode: a block or an undetermined proof changes nothing - doctor runs unforced and its own refusal is
@@ -2503,7 +2506,7 @@ _migrate_state_with_doctor() {
     # budget, so a doctor that would run past the rule is killed AT the rule and named exactly.
     _doctor_bound="$DOCTOR_TIMEOUT"
     if [ -n "$DOWN_STARTED" ] && [ "$DOWN_BUDGET" -gt 0 ]; then
-      _doctor_left=$(( DOWN_BUDGET - ( $(_now) - DOWN_STARTED ) ))
+      _doctor_left=$(( DOWN_BUDGET - DOWN_BUDGET / 10 - ( $(_now) - DOWN_STARTED ) ))   # the restart's tenth kept back (_down_over_budget)
       [ "$_doctor_left" -lt "$_doctor_bound" ] && _doctor_bound="$_doctor_left"
       [ "$_doctor_bound" -lt 1 ] && _doctor_bound=1
     fi
@@ -2835,7 +2838,7 @@ _keep_new_binary() {
   [ -z "$PLUGIN_QUARANTINED" ] || _say "plugins: entry DISABLED because its module fails to load:$PLUGIN_QUARANTINED  (restore steps in $PLUGIN_RECORD)"
   if _gateway_loaded || [ "$GATEWAY_LOADED_AT_START" = "1" ]; then
     if _gateway_loaded && [ -n "$(_gateway_pid)" ] && _healthz_ok; then
-      served=1
+      served=1; _down_mark_serving   # answering now: the outage ends here, not after the self-heal, lock and app steps below
       _ok "the gateway answers /healthz 200 (pid $(_gateway_pid)) on the new build - nothing is restarted"
     else
       _say "the new gateway is not answering - ONE clean restart of the NEW build, nothing else"
@@ -3923,7 +3926,7 @@ do_upgrade() {
     echo "    8b. upgrade proven complete: delete the config backup this run wrote (any rollback keeps it)"
     echo "    9. release the lock (and PROVE it is gone), re-arm $SELFHEAL_LABEL, reopen the OpenClaw Mac app if step 2a quit it"
     echo "    9b. record the gateway's measured down time (stop -> first /healthz 200) in $(_result_file) and print 'DOWN_SECONDS <n>' for the updater"
-    echo "    9c. (v1.8.0 THE 5-MINUTE RULE) the window is bounded by the DOWN TIME, not only by the doctor timeout: if the gateway has been down ${DOWN_BUDGET}s and doctor --fix has NOT exited 0, doctor is killed, the config copy is restored, the previous build is started, /healthz 200 is proven, and the run exits 78. After doctor has exited 0 the keep-new-binary rule above stands. OC_ATOMIC_DOCTOR_TIMEOUT=${DOCTOR_TIMEOUT}s still bounds one attempt; OC_ATOMIC_DOWN_BUDGET_SECONDS=${DOWN_BUDGET}${DOWN_BUDGET:+s} bounds the outage"
+    echo "    9c. (v1.8.0 THE 5-MINUTE RULE) the window is bounded by the DOWN TIME, not only by the doctor timeout: if the gateway has been down ${DOWN_BUDGET}s less a tenth kept back for the restart and doctor --fix has NOT exited 0, doctor is killed, the config copy is restored, the previous build is started, /healthz 200 is proven, and the run exits 78. After doctor has exited 0 the keep-new-binary rule above stands. OC_ATOMIC_DOCTOR_TIMEOUT=${DOCTOR_TIMEOUT}s still bounds one attempt; OC_ATOMIC_DOWN_BUDGET_SECONDS=${DOWN_BUDGET}${DOWN_BUDGET:+s} bounds the outage"
     echo "    Any failure from step 3 up to and including a failed doctor: restore config AND binary, start the gateway."
     echo "    Any failure AFTER doctor --fix exited 0: the NEW binary and the migrated config stay (the previous build cannot read migrated state); a gateway that answers is left alone (exit 71, STUCK), one that does not gets ONE clean restart, then exit 70."
     return 0

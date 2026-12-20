@@ -3557,6 +3557,33 @@ else
   fail "WS10-d1d: the mutation did not apply"
 fi
 
+# ── d5 (Dec 19 2026, er-spaulding: doctor killed AT 300s, outage measured 332s) ──
+# a: the window closes a tenth of the budget early, so the restart after a kill fits inside the budget.
+ws10_box ws10d5
+OUTD5A="$(direct "$KH" "$KS" 'DOWN_BUDGET=300; DOWN_STARTED=$(( $(date +%s) - 275 )); _down_over_budget && echo over || echo inside')"
+if grep -qx 'over' <<<"$OUTD5A"; then
+  pass "WS10-d5a: 275s into a 300s budget the window is already closed (a tenth is kept back for the restart)"
+else
+  fail "WS10-d5a: 275s into a 300s budget the window was still open, so a kill at 300s plus the restart overruns the rule. Output: $OUTD5A"
+fi
+# b/c: the clock stops at the FIRST /healthz 200, not after the 25s settle hold (rollback) or the self-heal/lock/app
+# steps (keep-new). A fake clock that only `sleep` advances; 100s down at the first 200.
+D5FAKE='CLK=1000; _now() { echo "$CLK"; }; sleep() { CLK=$((CLK+${1%.*})); }; _poll() { "$2"; }; _gateway_pid() { echo 4242; }
+  _gateway_loaded() { return 0; }; _healthz_ok() { return 0; }; _restore_gateway_step() { return 0; }; DOWN_STARTED=900; SETTLE_SECONDS=25'
+OUTD5B="$(direct "$KH" "$KS" "$D5FAKE"'; SUPERVISOR=docker; _restore_gateway >/dev/null 2>&1; echo "down=$DOWN_SECONDS"')"
+if grep -qx 'down=100' <<<"$OUTD5B"; then
+  pass "WS10-d5b: a rollback restart records 100s down (the first 200), not 125s (after the settle hold)"
+else
+  fail "WS10-d5b: expected down=100. Output: $OUTD5B"
+fi
+OUTD5C="$(direct "$KH" "$KS" "$D5FAKE"'; _restore_selfheal() { sleep 20; }; _lock_release() { :; }; _app_restore() { sleep 3; }; _mac_app_check() { :; }
+  _down_record() { :; }; _keep_new_binary "test" >/dev/null 2>&1; echo "down=$DOWN_SECONDS"')"
+if grep -qx 'down=100' <<<"$OUTD5C"; then
+  pass "WS10-d5c: a kept new build that already answers records 100s down, not the time after the self-heal and app steps"
+else
+  fail "WS10-d5c: expected down=100. Output: $OUTD5C"
+fi
+
 # ── d2 (spec item 3): the maintenance lock is ABSENT after a kill, and the gateway is restarted ──
 ws10_box ws10d2
 RCD2="$(ws10_signal_run "$ATOMIC" "$SANDBOX/ws10d2.out")"
