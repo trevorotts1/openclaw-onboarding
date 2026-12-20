@@ -205,6 +205,43 @@ class BackfillMovedTree(unittest.TestCase):
                     os.environ.pop(k, None)
 
 
+class Dedupe(unittest.TestCase):
+    ROW = {"sop_id": "s1", "old_path": "a/x.md", "new_path": "d/a/x.md",
+           "old_sha256": "1", "new_sha256": "1"}
+
+    def _oc(self, td):
+        oc = Path(td) / "oc"; (oc / "state").mkdir(parents=True)
+        os.environ["OPENCLAW_ROOT"] = str(oc)
+        return oc, oc / "state" / "sop-transformations.json"
+
+    def test_rerun_does_not_reappend(self):
+        mover = _load("mig_d", HERE / "migrate-departments-to-ten.py")
+        with tempfile.TemporaryDirectory() as td:
+            oc, f = self._oc(td)
+            try:
+                for run in ("r1", "r2"):
+                    mover._write_transformations(Path(td) / "departments", [dict(self.ROW)], run)
+                other = dict(self.ROW, new_sha256="2")
+                mover._write_transformations(Path(td) / "departments", [other], "r3")
+            finally:
+                os.environ.pop("OPENCLAW_ROOT", None)
+            self.assertEqual(len(json.loads(f.read_text())["transformations"]), 2)
+
+    def test_compaction_drops_exact_duplicates_only(self):
+        mover = _load("mig_c", HERE / "migrate-departments-to-ten.py")
+        with tempfile.TemporaryDirectory() as td:
+            oc, f = self._oc(td)
+            a = dict(self.ROW, run_id="r1"); b = dict(self.ROW, run_id="r2")
+            f.write_text(json.dumps({"transformations": [a, dict(a), b, dict(a), dict(b)]}))
+            try:
+                self.assertEqual(mover.compact_transformations(str(oc)), 3)
+                self.assertEqual(mover.compact_transformations(str(oc)), 0)
+            finally:
+                os.environ.pop("OPENCLAW_ROOT", None)
+            self.assertEqual(json.loads(f.read_text())["transformations"], [a, b])
+            self.assertFalse(f.with_name(f.name + ".tmp").exists())
+
+
 def rc_module():
     return _load("rc_bf", HERE.parent.parent / "scripts" / "ready-check.py")
 

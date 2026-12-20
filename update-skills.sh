@@ -8454,6 +8454,8 @@ oc_migrate_departments_to_ten() {
     return 0
   fi
   command -v python3 >/dev/null 2>&1 || { echo "  [departments] python3 unavailable -- skipped"; return 0; }
+  # One-time compaction of exact duplicate rows in state/sop-transformations.json (atomic, never fatal).
+  python3 "$py" --compact-transformations 2>&1 | sed 's/^/  [departments] /' || true
 
   # F-05 (I-02): ask the migration itself for EVERY distinct tree. The old
   # four-root loop stopped at the first hit and silently left the others
