@@ -7735,7 +7735,8 @@ def do_rerecord_moved(box, path, reason, prior_bytes):
     Beverly canary: Trevor ordered a name removed from text inside converter-
     written blocks; the recorded digest then mismatched forever. Proof the
     operator must give: the exact earlier text (``prior_bytes``). It must hash to
-    the recorded digest, and equal the live file once machine blocks are cut out.
+    the recorded digest, equal the live file once machine blocks are cut out, and
+    the live file must be that text with characters only removed (the ordered edit).
     """
     if not str(reason or "").strip():
         return _emit(box, "refused", reason="--reason is required")
@@ -7758,6 +7759,9 @@ def do_rerecord_moved(box, path, reason, prior_bytes):
         return _emit(box, "refused", reason="earlier text does not hash to the recorded digest")
     if _outside_blocks(prior_text) != _outside_blocks(live_text):
         return _emit(box, "refused", reason="difference lies outside machine blocks")
+    _rest = iter(prior_text)  # the ordered edit is a removal: live must be prior with characters only taken out
+    if not all(ch in _rest for ch in live_text):
+        return _emit(box, "refused", reason="the edit is not a pure removal (text was added or changed)")
     new = hashlib.sha256(live_bytes).hexdigest()
     for k in keys:
         hashes[k] = new

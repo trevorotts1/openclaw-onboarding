@@ -77,6 +77,14 @@ class Rerecord(unittest.TestCase):
         self.soul.write_text(LIVE + "client added this\n")
         self.refused(self.run_tool(PRIOR))
 
+    def test_other_change_inside_block_refused(self):
+        self.soul.write_text("# Soul\n" + BLOCK % ", removed-nane" + TAIL)  # substituted, not removed
+        self.refused(self.run_tool(PRIOR))
+
+    def test_text_added_inside_block_refused(self):
+        self.soul.write_text("# Soul\n" + BLOCK % ", removed-name, added-name" + TAIL)
+        self.refused(self.run_tool(PRIOR))
+
     def test_reason_required(self):
         self.refused(self.run_tool(PRIOR, reason=None))
 
