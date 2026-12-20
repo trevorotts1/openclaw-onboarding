@@ -326,7 +326,7 @@ if missing:
 PY
 extract_rc=$?
 if [ "$extract_rc" -eq 0 ]; then
-  pass "5a: agents_list_gate() and its 4 helpers were found and extracted from update-skills.sh"
+  pass "5a: agents_list_gate() and its 8 helpers (4 agents-list + 4 Z21 store-cap) were found and extracted from update-skills.sh"
 else
   fail "5a: could not extract agents_list_gate() from update-skills.sh (renamed or deleted?)"
 fi

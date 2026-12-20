@@ -636,7 +636,8 @@ write_supervisor() {
   local home="$1" node="$2" prefix="$3" ver="$4"
   mkdir -p "$home/Library/LaunchAgents" "$prefix/lib/node_modules/openclaw/dist"
   printf '{"name":"openclaw","version":"%s"}\n' "$ver" > "$prefix/lib/node_modules/openclaw/package.json"
-  : > "$prefix/lib/node_modules/openclaw/dist/index.js"
+  # Z21: a real dist carries a stock store-cap site; boxes already on the target skip npm, so seed it here.
+  echo "const MAX_STORES=64;" > "$prefix/lib/node_modules/openclaw/dist/index.js"
   cat > "$home/Library/LaunchAgents/ai.openclaw.gateway.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -913,6 +914,8 @@ MUT_DIR="$SANDBOX/mutscripts"
 mkdir -p "$MUT_DIR"
 cp "$MIGRATOR" "$MUT_DIR/oc-schema-migrate.py"
 cp "$SUPHELPER" "$MUT_DIR/oc-supervisor-install.py"
+# Z21: _oc_store_precondition refuses when its sibling patcher is absent.
+cp "$REPO_ROOT/scripts/oc-sqlite-store-cap.py" "$MUT_DIR/oc-sqlite-store-cap.py"
 MUT="$MUT_DIR/oc-atomic-upgrade.sh"
 MUT_SRC="$ATOMIC" MUT_DST="$MUT" python3 - <<'PY'
 import os, sys
@@ -1097,7 +1100,7 @@ H11M="$(make_box b11m legacy)"; S11M="$SANDBOX/stubs11m"; ST11M="$SANDBOX/state1
 make_stubs "$S11M" "$ST11M" versioned
 touch "$ST11M/bootout_noop" "$ST11M/kill_unloads"
 OUT11M="$(T_BOOTOUT_TIMEOUT=3 run_atomic "$H11M" "$S11M" "$ST11M")"; RC11M=$?
-if [ "$RC11M" -eq 0 ] && grep -q 'launchctl kill KILL gui/501/ai.openclaw.gateway' "$ST11M/events" && [ -f "$ST11M/npm_installs" ]; then
+if [ "$RC11M" -eq 0 ] && grep -q "launchctl kill KILL gui/$(id -u)/ai.openclaw.gateway" "$ST11M/events" && [ -f "$ST11M/npm_installs" ]; then
   pass "11m: a gateway that ignores the stop is killed via launchctl after the wait and the upgrade completes (rc=0)"
 else
   fail "11m: stop-ignoring gateway was not escalated (rc=$RC11M). Output: $OUT11M"
