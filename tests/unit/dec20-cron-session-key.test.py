@@ -3,10 +3,14 @@
 
 Real failure (a client's Mac, 'Proactive check (dept-anthology)'): the gateway refused the converter's
 edit: The agent-scoped session key belongs to "dept-anthology", not "dept-marketing-growth".
-The converter had passed only --agent: the job's key was not in the row it read.
+'Proactive check (<agent>)' jobs carry BOTH sessionKey "agent:<agent>:main" AND sessionTarget
+"session:agent:<agent>:main" (shape read from OpenClaw 2026.12.16 `cron list --json` and the
+cron_jobs store). The gateway resolves the session from sessionTarget first, so moving only
+--agent and --session-key left the target on the old agent and the edit was refused.
 
-Fake gateway: the key is HIDDEN in the store (never listed); an edit is refused unless the key
-sent (or the hidden one) is on the new agent.
+Fake gateway: refuses an agent change while the job's session key OR session target is on
+another agent; FAKE_REFUSE=<text> refuses every edit with that text; FAKE_PARTIAL=1 accepts
+the edit but drops --session (the post-move proof must catch it).
 Run: python3 -I tests/unit/dec20-cron-session-key.test.py
 """
 import importlib.util
@@ -29,21 +33,35 @@ J = os.environ["FAKE_JOBS"]
 a = sys.argv[1:]
 jobs = json.load(open(J))
 if a[:3] == ["cron", "edit", "--help"]:
-    print("usage: openclaw cron edit <id> --agent <id> --session-key <key>"); sys.exit(0)
+    print(os.environ.get("FAKE_HELP", "  --agent <id>  Agent id\n  --clear-session-key  Unset\n"
+          "  --session <target>  Session target\n  --session-key <key>  Session key")); sys.exit(0)
 if a[:2] == ["cron", "list"]:
-    print(json.dumps({"jobs": [{k: v for k, v in j.items() if k != "hidden"} for j in jobs],
-                      "hasMore": False, "nextOffset": None})); sys.exit(0)
+    print(json.dumps({"jobs": jobs, "hasMore": False, "nextOffset": None})); sys.exit(0)
 if a[:2] == ["cron", "edit"]:
+    open(J + ".edits", "a").write(json.dumps(a) + "\n")
     job = next(j for j in jobs if j["id"] == a[2])
     agent = a[a.index("--agent") + 1]
-    key = a[a.index("--session-key") + 1] if "--session-key" in a else job.get("hidden")
-    if key and not key.startswith("agent:%s:" % agent):
-        print('The agent-scoped session key belongs to "%s", not "%s"' % (key.split(":")[1], agent)); sys.exit(1)
-    job["agent"] = agent
-    if "--session-key" in a: job["hidden"] = key
+    key = a[a.index("--session-key") + 1] if "--session-key" in a else job.get("sessionKey")
+    tgt = a[a.index("--session") + 1] if "--session" in a else job.get("sessionTarget")
+    if os.environ.get("FAKE_REFUSE"):
+        print(os.environ["FAKE_REFUSE"]); sys.exit(1)
+    if os.environ.get("FAKE_PARTIAL"):
+        tgt = job.get("sessionTarget")
+    else:
+        for k in (key or "", (tgt or "")[8:] if (tgt or "").startswith("session:") else ""):
+            if k.startswith("agent:") and k.split(":")[1] != agent:
+                print('The agent-scoped session key belongs to "%s", not "%s".' % (k.split(":")[1], agent))
+                sys.exit(1)
+    job["agentId"] = agent
+    if key: job["sessionKey"] = key
+    if tgt: job["sessionTarget"] = tgt
     json.dump(jobs, open(J, "w")); print("edited"); sys.exit(0)
 sys.exit(2)
 '''
+
+PROACTIVE = {"id": "pc", "name": "Proactive check (dept-old)", "agentId": "dept-old",
+             "sessionTarget": "session:agent:dept-old:main", "sessionKey": "agent:dept-old:main",
+             "enabled": False, "schedule": {"kind": "cron", "expr": "0 */4 * * *"}}
 
 
 def load_module():
@@ -63,16 +81,8 @@ class SessionKey(unittest.TestCase):
         exe.write_text(FAKE)
         exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
         self.jobs = d / "jobs.json"
-        self.jobs.write_text(json.dumps([
-            # main-session job: key never listed, only implied by sessionTarget
-            {"id": "pc", "name": "Proactive check", "agent": "dept-old", "sessionTarget": "main",
-             "hidden": "agent:dept-old:main", "enabled": False},
-            # key only under session.key
-            {"id": "nested", "name": "n", "agent": "dept-old", "session": {"key": "agent:dept-old:cron:n"},
-             "hidden": "agent:dept-old:cron:n"},
-            # nothing visible at all
-            {"id": "blind", "name": "b", "agent": "dept-old", "hidden": "agent:dept-old:main"},
-        ]))
+        self.write([PROACTIVE, {"id": "m", "name": "main job", "agentId": "dept-old",
+                                "sessionTarget": "main", "enabled": True}])
         self.env = mock.patch.dict(os.environ, {"PATH": str(d / "bin") + os.pathsep + os.environ["PATH"],
                                                "FAKE_JOBS": str(self.jobs)})
         self.env.start()
@@ -82,40 +92,47 @@ class SessionKey(unittest.TestCase):
         self.env.stop()
         self.t.cleanup()
 
+    def write(self, jobs):
+        self.jobs.write_text(json.dumps(jobs))
+
     def read(self, jid):
         return next(j for j in json.loads(self.jobs.read_text()) if j["id"] == jid)
 
-    def test_main_session_job_without_listed_key_moves_with_its_session(self):
+    def edits(self):
+        p = Path(str(self.jobs) + ".edits")
+        return p.read_text().splitlines() if p.exists() else []
+
+    def test_proactive_check_moves_agent_key_and_target_together(self):
         ok, detail = self.m._cron_repoint("pc", "dept-new")
         self.assertTrue(ok, detail)
-        self.assertEqual(self.read("pc")["hidden"], "agent:dept-new:main")
-        self.assertIs(self.read("pc")["enabled"], False)
+        j = self.read("pc")
+        self.assertEqual((j["agentId"], j["sessionKey"], j["sessionTarget"]),
+                         ("dept-new", "agent:dept-new:main", "session:agent:dept-new:main"))
+        self.assertIs(j["enabled"], False)
+        self.assertEqual(j["schedule"], PROACTIVE["schedule"])
 
-    def test_key_under_session_object_moves(self):
-        ok, detail = self.m._cron_repoint("nested", "dept-new")
+    def test_main_session_job_moves_without_an_invented_key(self):
+        ok, detail = self.m._cron_repoint("m", "dept-new")
         self.assertTrue(ok, detail)
-        self.assertEqual(self.read("nested")["hidden"], "agent:dept-new:cron:n")
+        j = self.read("m")
+        self.assertEqual((j["agentId"], j["sessionTarget"]), ("dept-new", "main"))
+        self.assertNotIn("sessionKey", j)
+
+    def test_build_without_session_flag_never_splits_agent_from_session(self):
+        with mock.patch.dict(os.environ, {"FAKE_HELP": "  --agent <id>\n  --session-key <key>"}):
+            ok, detail = self.m._cron_repoint("pc", "dept-new")
+        self.assertFalse(ok)
+        self.assertIn("--session", detail)
+        self.assertEqual(self.edits(), [])
+        self.assertEqual(self.read("pc")["agentId"], "dept-old")
 
     def test_job_row_from_caller_is_used_when_relist_misses_it(self):
-        row = {"id": "ghost", "agent": "dept-old", "sessionKey": "agent:dept-old:main"}
-        data = json.loads(self.jobs.read_text())
-        data.append({"id": "ghost", "agent": "dept-old", "hidden": "agent:dept-old:main"})
-        self.jobs.write_text(json.dumps(data))
         with mock.patch.object(self.m, "_cron_list", return_value=([], True)):
-            ok, detail = self.m._cron_repoint("ghost", "dept-new", job=row)
+            ok, detail = self.m._cron_repoint("pc", "dept-new", job=dict(PROACTIVE))
         self.assertTrue(ok, detail)
-        self.assertEqual(self.read("ghost")["hidden"], "agent:dept-new:main")
+        self.assertEqual(self.read("pc")["sessionTarget"], "session:agent:dept-new:main")
 
-    def test_invisible_key_refusal_retries_with_default_main_key(self):
-        ok, detail = self.m._cron_repoint("blind", "dept-new")
-        self.assertTrue(ok, detail)
-        self.assertEqual(self.read("blind")["hidden"], "agent:dept-new:main")
-
-    def test_final_refusal_is_recorded_with_gateway_error_and_no_db_write(self):
-        # isolated job, key invisible: the converter never guesses its session; the gateway refuses
-        self.jobs.write_text(json.dumps([
-            {"id": "odd", "name": "Odd", "agent": "dept-old", "sessionTarget": "isolated",
-             "hidden": "agent:dept-old:cron:odd"}]))
+    def _move(self, failed):
         real = sqlite3.connect
 
         def ro_only(target, *a, **k):
@@ -124,17 +141,30 @@ class SessionKey(unittest.TestCase):
             return real(target, *a, **k)
 
         box = mock.Mock(root=self.t.name)
-        failed = []
         with mock.patch.object(sqlite3, "connect", side_effect=ro_only), \
                 mock.patch.object(self.m, "_cron_inventory",
-                                  return_value=(json.loads(self.jobs.read_text()), True, "")):
-            ok, detail, moved = self.m._move_jobs(box, "dept-old", "dept-new", failed=failed)
+                                  side_effect=lambda b: (json.loads(self.jobs.read_text()), True, "")):
+            return self.m._move_jobs(box, "dept-old", "dept-new", failed=failed)
+
+    def test_gateway_refusal_is_recorded_with_its_error_and_no_db_write(self):
+        self.write([PROACTIVE])
+        refusal = 'The agent-scoped session key belongs to "dept-old", not "dept-new".'
+        failed = []
+        with mock.patch.dict(os.environ, {"FAKE_REFUSE": refusal}):
+            ok, detail, moved = self._move(failed)
         self.assertFalse(ok)
         self.assertEqual(moved, [])
-        self.assertIn("session key belongs to", detail)
-        self.assertEqual(len(failed), 1)
-        self.assertIn("belongs to", failed[0]["error"])
-        self.assertEqual(self.read("odd")["agent"], "dept-old")
+        self.assertIn(refusal, detail)
+        self.assertEqual([(f["id"], f["from"], f["to"], f["error"]) for f in failed],
+                         [("pc", "dept-old", "dept-new", refusal)])
+        self.assertEqual(self.read("pc"), PROACTIVE)
+
+    def test_accepted_edit_that_left_the_session_behind_is_not_proven(self):
+        self.write([PROACTIVE])
+        with mock.patch.dict(os.environ, {"FAKE_PARTIAL": "1"}):
+            ok, detail, _moved = self._move([])
+        self.assertFalse(ok)
+        self.assertIn("not proven", detail)
 
 
 if __name__ == "__main__":

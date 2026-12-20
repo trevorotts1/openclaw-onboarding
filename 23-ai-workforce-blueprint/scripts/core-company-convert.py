@@ -4812,41 +4812,51 @@ def _cron_session_key_for(job, head_id):
     """The job's session key moved to the new agent: ``agent:<old>:<rest>`` -> ``agent:<new>:<rest>``.
 
     The gateway refuses an agent change that leaves the key on the old agent, so
-    agent and session go in one edit. The key is read from every shape a list or
-    store row carries it in (top level, ``session.key``, payload). A main-session
-    job that lists no key at all is on the agent's default ``agent:<old>:main``.
-    None when the job has no key to move.
+    agent and session go in one edit. None when the job has no such key.
     """
-    if not isinstance(job, dict):
-        return None
-    sess = job.get("session") if isinstance(job.get("session"), dict) else {}
-    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
-    key = ""
-    for cand in (job.get("sessionKey"), job.get("session_key"), sess.get("key"),
-                 sess.get("sessionKey"), payload.get("sessionKey")):
-        if isinstance(cand, str) and cand.strip():
-            key = cand.strip()
-            break
-    if not key and str(job.get("sessionTarget") or "").strip().lower() == "main" and _job_agent(job):
-        key = "agent:%s:main" % _job_agent(job)
+    key = str(job.get("sessionKey") or job.get("session_key") or "")
     parts = key.split(":", 2)
     if len(parts) == 3 and parts[0] == "agent" and parts[1]:
         return "agent:%s:%s" % (head_id, parts[2])
     return None
 
 
+def _cron_session_target_for(job, head_id):
+    """The job's agent-scoped session target moved to the new agent, or None.
+
+    ``session:agent:<old>:<rest>`` -> ``session:agent:<new>:<rest>``. The gateway
+    resolves a job's session from ``sessionTarget`` before ``sessionKey``, so a
+    target left on the old agent is refused ("session key belongs to <old>")
+    even when the key moved. ``main``/``isolated``/``current`` follow the agent.
+    """
+    target = str(job.get("sessionTarget") or "")
+    if not target.startswith("session:"):
+        return None
+    moved = _cron_session_key_for({"sessionKey": target[len("session:"):]}, head_id)
+    return "session:" + moved if moved else None
+
+
+def _cron_session_agents(job):
+    """The agents the job's session key and session target name (agent-scoped ones only)."""
+    target = str(job.get("sessionTarget") or "")
+    keys = [str(job.get("sessionKey") or job.get("session_key") or ""),
+            target[len("session:"):] if target.startswith("session:") else ""]
+    parts = [k.split(":", 2) for k in keys]
+    return {p[1] for p in parts if len(p) == 3 and p[0] == "agent" and p[1]}
+
+
 def _cron_repoint(job_id, head_id, box=None, job=None):
     """Re-point one job through the gateway (``openclaw cron edit``), agent and session together.
 
-    The flag is the one ``openclaw cron edit --help`` literally lists. The job's
-    session key moves to the new agent in the same edit; enabled state and
+    The flags are the ones ``openclaw cron edit --help`` literally lists. The
+    job's session key and agent-scoped session target move to the new agent in
+    the same edit; a build that cannot pass one the job needs is not asked to
+    edit at all (the job stays whole on the old agent). Enabled state and
     schedule are never passed, so they stay as they are. ``job`` is the row the
     caller already holds (a second list can miss it); without it the job is
-    looked up. If the gateway still answers that an agent-scoped session key
-    belongs to the old agent (the key was not visible to read), the edit is
-    retried once with the head's default ``agent:<head>:main`` key. There is no
-    direct state-DB write: a refusal comes back as ``(False, <gateway error>)``
-    and the store is left alone, so the gateway's view and the store cannot split.
+    looked up. There is no direct state-DB write: a refusal comes back as
+    ``(False, <gateway error>)`` and the store is left alone, so the gateway's
+    view and the store cannot split.
     """
     exe = _openclaw()
     if not exe:
@@ -4861,16 +4871,15 @@ def _cron_repoint(job_id, head_id, box=None, job=None):
     if job is None:
         jobs, _ok = _cron_list(box)
         job = next((j for j in jobs if _job_key(j) == str(job_id)), None)
-    skey = _cron_session_key_for(job, head_id) if job else None
-    can_key = "--session-key" in text
-    if skey and can_key:
-        argv += ["--session-key", skey]
+    tokens = text.split()
+    for opt, value in (("--session-key", _cron_session_key_for(job, head_id) if job else None),
+                       ("--session", _cron_session_target_for(job, head_id) if job else None)):
+        if not value:
+            continue
+        if not any(t == opt or t.startswith(opt + "=") for t in tokens):
+            return False, "installed build has no cron edit %s flag; job left on its agent" % opt
+        argv += [opt, value]
     code, out = _run(argv, timeout=30, env_extra=env)
-    target = str((job or {}).get("sessionTarget") or "main").strip().lower()
-    if code != 0 and can_key and not skey and target == "main" \
-            and "session key belongs to" in (out or ""):
-        code, out = _run(argv + ["--session-key", "agent:%s:main" % head_id],
-                         timeout=30, env_extra=env)
     return code == 0, (out or "cron edit")[-200:]
 
 
@@ -6212,7 +6221,8 @@ def _move_jobs(box, agent_id, head_id, failed=None):
         by_key = {_job_key(j): j for j in jobs2}
         for m in moved:
             now = by_key.get(m["id"])
-            if now is None or _job_agent(now) != head_id:
+            if now is None or _job_agent(now) != head_id \
+                    or _cron_session_agents(now) - {head_id}:
                 return False, "scheduled job not proven: %s" % m["name"], moved
     return True, "", moved
 
