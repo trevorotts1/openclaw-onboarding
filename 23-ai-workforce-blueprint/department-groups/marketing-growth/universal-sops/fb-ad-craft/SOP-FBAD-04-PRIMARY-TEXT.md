@@ -63,7 +63,7 @@ Below the line → redo only the failing bodies (2-redo budget).
 {
   "body_count": 10,
   "bodies": [
-    { "hook_chars": 118, "cta_count": 3, "emoji_count": 4 },
+    { "text": "The exact reviewed body, including paragraph breaks.", "hook_chars": 118, "cta_count": 3, "emoji_count": 4 },
     "... one object per body ..."
   ]
 }
@@ -71,3 +71,9 @@ Below the line → redo only the failing bodies (2-redo budget).
 `_chk_body_hook` / `_chk_body_cta` / `_chk_body_emoji` validate this receipt. A hook
 over 125 chars, a body without exactly 3 CTAs, or an emoji count out of band HARD-FAILS
 S2.
+
+Write all ten complete bodies into `bodies[].text` in the same order as the chosen
+overlays. Keep the full text as a JSON string, including punctuation, emoji, and newlines;
+never substitute labels or leave only counters. When Gate A accepts a revision, update
+both the readable artifact and the machine-readable receipt from that same copy. S7
+checks the exported text against this receipt before delivery.

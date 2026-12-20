@@ -111,7 +111,7 @@ Any added/changed FB/IG-ad SOP, role, or gate MUST, in one change:
 | AF-FBAD-FANOUT | S7-DELIVER | JOB | auto:3 | selection/bodies/headlines/prompts/images counts not all equal | `_chk_fanout`: counts all equal AND == SELECTION_COUNT_LOCKED |
 | AF-FBAD-GHL-URL | S7-DELIVER | JOB | park | an image not hosted in GoHighLevel with a real public link + HTTP-200 | `_chk_ghl_url`: each delivered image_url https, not a FABRICATED_URL_TOKENS member, http_status==200 |
 | AF-FBAD-ADTEXT-DOC | S7-DELIVER | JOB | auto:3 | the ad-text doc lacks 10 Headline+Body block pairs matching the copy | `_chk_adtext_doc`: adtext_block_pairs == SELECTION_COUNT_LOCKED AND adtext_matches_copy:true |
-| AF-FBAD-PLAI-FIELDS | S7-DELIVER | JOB | auto:3 | the PLAI brief is missing a required builder field | `_chk_plai_fields`: every REQUIRED_PLAI_FIELDS field present |
+| AF-FBAD-PLAI-FIELDS | S7-DELIVER | JOB | auto:3 | the PLAI brief is missing a required builder field or loses, changes, or reorders S2 primary text | `_chk_plai_fields`: required fields present and all ten `primary_texts` match `bodies[].text` exactly in order |
 | AF-FBAD-BOARD | S7-DELIVER | JOB | auto:3 | the job is not on the Command Center board (no campaign_id) | `_chk_board`: s7-deliver-receipt campaign_id present |
 | AF-FBAD-PACKAGE-QC | S7-DELIVER | JOB | auto:2 | Gate E independent package scorecard below the line | `_chk_package_qc`: package-qc avg>=QC_MIN_AVERAGE, no category<QC_MIN_CATEGORY, pass:true |
 | AF-FBAD-QC-INDEPENDENCE | S7-DELIVER | JOB | park | a QC scorecard is self-graded (grader == maker / not independent) | `_chk_qc_independence`: every present scorecard independent:true AND grader != maker |

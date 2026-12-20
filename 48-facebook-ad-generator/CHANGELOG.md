@@ -1,5 +1,9 @@
 # Changelog — Skill 48 (Facebook & Instagram Ad Generator)
 
+## [2.0.17] - 2026-12-20
+
+- Export the ten reviewed S2 primary texts to the PLAI brief verbatim in selection order, including Unicode and line breaks. S7 rejects placeholders, missing text, altered text and reordering; a failed rebuild removes a stale brief. Older receipts must be repaired from the reviewed copy, without regenerating images or changing publish approval.
+
 ## [2.0.8] - 2026-10-08 - INF002
 
 - Installer installs with or without a KIE key: a keyless box gets one note (install log + install-status.txt), a box with a key gets none. The self-test no longer fails on a box that holds a real key (the keyless proof now hides every store). The KIE lookup reads every store and alias (adds workspace/.env, workspace/secrets/.env, clawd/secrets, service-env, /home/node root), skips a placeholder in favour of a real key in another store, and the balance check stays a run-time check (INF002 A, G).

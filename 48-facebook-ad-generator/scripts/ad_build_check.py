@@ -558,6 +558,18 @@ def _bodies(run_dir: Path):
     return None
 
 
+def approved_primary_texts(run_dir: Path):
+    """Read the 10 verbatim S2 strings in selection order; never invent copy."""
+    bodies = _bodies(run_dir)
+    if bodies is None or len(bodies) != SELECTION_COUNT_LOCKED:
+        return None
+    texts = [body.get("text") if isinstance(body, dict) else None for body in bodies]
+    if any(not isinstance(text, str) or not text.strip()
+           or re.fullmatch(r"body\s+\d+", text.strip(), re.IGNORECASE) for text in texts):
+        return None
+    return texts
+
+
 def _chk_body_hook(run_dir: Path) -> str:
     """AF-FBAD-BODY-HOOK. Every body opens with a hook <= BODY_HOOK_MAX_CHARS chars."""
     bodies = _bodies(run_dir)
@@ -1093,7 +1105,7 @@ def _chk_adtext_doc(run_dir: Path) -> str:
 
 
 def _chk_plai_fields(run_dir: Path) -> str:
-    """AF-FBAD-PLAI-FIELDS. Every REQUIRED_PLAI_FIELDS field is present in the brief."""
+    """AF-FBAD-PLAI-FIELDS. Required fields and verbatim ordered S2 copy."""
     pb = _plai_brief(run_dir)
     if pb is None:
         return ("AF-FBAD-PLAI-FIELDS: working/s7-plai-brief.json is absent — PLAI's "
@@ -1101,6 +1113,17 @@ def _chk_plai_fields(run_dir: Path) -> str:
     if isinstance(pb, dict) and "__parse_error__" in pb:
         return (f"AF-FBAD-PLAI-FIELDS: s7-plai-brief.json is not valid JSON "
                 f"({pb['__parse_error__']}).")
+    if not isinstance(pb, dict):
+        return "AF-FBAD-PLAI-FIELDS: s7-plai-brief.json must contain an object."
+    expected = approved_primary_texts(run_dir)
+    if expected is None:
+        return ("AF-FBAD-PLAI-FIELDS: restore all "
+                f"{SELECTION_COUNT_LOCKED} reviewed primary texts in ordered "
+                "working/checkpoints/s2-receipt.json bodies[].text, then rebuild the "
+                "brief. Counts or placeholders are not ad copy.")
+    if pb.get("primary_texts") != expected:
+        return ("AF-FBAD-PLAI-FIELDS: primary_texts must match all reviewed "
+                "S2 bodies[].text exactly and in order. Rebuild the PLAI brief.")
     missing = [f for f in REQUIRED_PLAI_FIELDS if pb.get(f) in (None, "", [], {})]
     if missing:
         return ("AF-FBAD-PLAI-FIELDS: PLAI brief is missing required field(s): "
