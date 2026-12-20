@@ -263,9 +263,12 @@ def is_live_state(rel):
 def norm_dept_path(rel, table):
     # A folder fold renames a specialty to its alias and nests it under its group; compare paths with both undone.
     al = {str(k).lower(): str(v).lower() for k, v in ((table or {}).get("aliases") or {}).items()}
-    groups = {str(g).lower() for g in ((table or {}).get("departments") or {})}
-    segs = [p.lower() for p in str(rel).replace("\\", "/").split("/") if p]
-    return "/".join(al.get(p, p) for p in segs if p not in groups)
+    deps = (table or {}).get("departments") or {}
+    groups = {str(g).lower() for g in deps}
+    specs = {str(x).lower() for d in deps.values() if isinstance(d, dict) for x in (d.get("specialties") or ())}
+    segs = [al.get(p, p) for p in (p.lower() for p in str(rel).replace("\\", "/").split("/") if p)]
+    # Only a group that NESTS a specialty is dropped: finance-legal/MEMORY.md never equals creative-media/MEMORY.md (D04).
+    return "/".join(p for i, p in enumerate(segs) if not (p in groups and i + 1 < len(segs) and segs[i + 1] in specs))
 def is_append_only(rel):
     parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
     return bool(parts) and parts[-1] == "PLAYBOOK.md" and "repair-desk" in parts
@@ -1065,11 +1068,11 @@ def path_identity_verify(before, root, fails, warns):
                     except OSError: _hit_new = False
                     if _hit_new: break
             if _hit_new: continue
+            # Same specialty after undoing alias rename and group nesting: a fold move, not another team's copy.
+            if any(norm_dept_path(rel, table) == norm_dept_path(h, table) for h in by_digest.get(digest, [])): continue
             for hit in by_digest.get(digest, []):
                 if hit.split("/")[0] == rel.split("/")[0]: continue
                 if (rel, hit) in pairs: continue
-                # Same specialty after undoing alias rename and group nesting: a fold move, not another team's copy.
-                if norm_dept_path(rel, table) == norm_dept_path(hit, table): break
                 bad.append("%s -> %s" % (rel, hit)); break
     if bad:
         fails.append("1 data-safe: %d SOP path(s) empty while identical bytes sit in another team (%s)"
@@ -1154,7 +1157,8 @@ def client_identity_verify(before, root, fails, warns):
         if scope and now_norm.get((tname, nrel)) == rec.get("sha256"): continue  # folded: same bytes at the new home
         if scope and any(d == str(rec.get("sha256")) and o.endswith("/" + "/".join(scope.split("/")[1:]))
                          and os.path.isfile(n) and sha_file(n) == d for o, n, d in moved): continue
-        if Path(key).name in SHIPPED_CORE and len(core_dirs.get(str(rec.get("whole")), ())) >= 3:
+        if scope and "/" in scope.split("/", 1)[-1] and Path(key).name in ("AGENTS.md", "TOOLS.md") \
+                and len(core_dirs.get(str(rec.get("whole")), ())) >= 3:
             shipped_regen += 1; continue
         if rec.get("whole") in archived: archive += 1; continue
         lost.append(key)
@@ -1472,6 +1476,10 @@ def verify(a):
         for rel, rec in (m or {}).items():
             live_excluded += 1
             _drop(rec.get("sha256") if isinstance(rec, dict) else (_hsd.get(tkey) or {}).get(rel))
+    for tkey, m in _hsd.items():  # snapshot predates the current is_live_state(): classify its paths now
+        for rel, sha in (m or {}).items():
+            if is_live_state(rel) and rel not in ((before.get("live_state") or {}).get(tkey) or {}):
+                live_excluded += 1; _drop(sha)
     if live_excluded:
         print("EXCLUDED-LIVE-STATE: %d live runtime-state digests excluded (rewritten each tick; changed/missing not counted as loss)" % live_excluded)
     safe_append = 0; unverifiable = 0

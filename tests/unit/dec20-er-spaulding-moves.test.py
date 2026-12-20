@@ -134,6 +134,54 @@ class Dec20Ready(unittest.TestCase):
         rc, out = self.verify(before)
         self.assertNotIn("client content tail", out, out)
 
+    # checker (Dec 20): try to break the fixes
+    def test_group_level_file_gone_with_same_bytes_in_another_group_still_fails(self):
+        a = self.dept / "finance-legal"; b = self.dept / "creative-media"; a.mkdir(parents=True, exist_ok=True); b.mkdir(parents=True, exist_ok=True)
+        (a / "group-sop.md").write_text("placeholder group sop\n"); (b / "group-sop.md").write_text("placeholder group sop\n")
+        before = self.snap("before.json"); (a / "group-sop.md").unlink()
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("identical bytes sit in another team", out)
+
+    def test_group_memory_gone_with_same_tail_in_another_group_still_fails(self):
+        a = self.dept / "finance-legal"; b = self.dept / "creative-media"; a.mkdir(parents=True, exist_ok=True); b.mkdir(parents=True, exist_ok=True)
+        (a / "MEMORY.md").write_text("placeholder memory body\n"); (b / "MEMORY.md").write_text("placeholder memory body\n")
+        before = self.snap("before.json"); (a / "MEMORY.md").unlink()
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("client content tail", out)
+
+    def test_fold_home_found_even_when_another_team_sorts_first(self):
+        old = self._billing(); other = self.dept / "app-development" / "sops"; other.mkdir(parents=True)
+        (other / "invoice-sop.md").write_text("placeholder sop body one\n")
+        before = self.snap("before.json"); self._fold(old)
+        rc, out = self.verify(before)
+        self.assertNotIn("identical bytes sit in another team", out, out)
+
+    def test_user_md_in_three_workspaces_is_never_shared_core(self):
+        d = self.dept / "marketing-growth" / "anthology"; d.mkdir(parents=True)
+        body = "placeholder client profile\n"
+        (d / "USER.md").write_text(body); before = self.snap("before.json"); shutil.rmtree(d)
+        for i in range(4):
+            w = self.root / ("workspace-x%d" % i); w.mkdir(); (w / "USER.md.bak-unify-fb32a4bd").write_text(body)
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("client content tail", out)
+
+    def test_status_file_in_an_old_snapshot_without_live_state_is_not_loss(self):
+        pres = self.dept / "creative-media" / "presentations"; (pres / "runs").mkdir(parents=True)
+        (pres / "runs" / "supervisor-restarts.json").write_text('{"t": 1}\n')
+        (pres / "runs" / "client-notes.json").write_text('{"client": "placeholder"}\n')
+        st = pres / "runs" / "supervisor-restarts.json"; d = sha(st.read_bytes())
+        before = self.snap("before.json"); b = json.loads(Path(before).read_text()); b["live_state"] = {}
+        # the box's 3:54 AM baseline predates the new classification: it counted the status file as data
+        b["digests"][d] = b["digests"].get(d, 0) + 1
+        b["hash_set"]["departments"].setdefault(str(self.dept), {})["creative-media/presentations/runs/supervisor-restarts.json"] = d
+        Path(before).write_text(json.dumps(b))
+        (pres / "runs" / "supervisor-restarts.json").unlink()
+        rc, out = self.verify(before)
+        self.assertNotIn("digests missing", out, out)
+        (pres / "runs" / "client-notes.json").unlink()
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("digests missing", out)
+
     # finding 5: job owner follows the retired head
     def _jobs(self, owner):
         cfg = json.loads((self.root / "openclaw.json").read_text())
