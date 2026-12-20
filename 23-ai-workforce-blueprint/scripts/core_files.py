@@ -887,6 +887,7 @@ def _chain_fix_file(path, ceo_names, stamp):
     backup = archive / path.name
     backup.write_bytes(path.read_bytes())
     path.write_text(updated, encoding="utf-8")
+    _templates().record_rewrite(path, text, updated, run_id=stamp, authority="core-files")
     return True, generated, own
 
 
@@ -1328,6 +1329,19 @@ def subagent_rows(config):
 def _stamp():
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
+# Dec 19: a rewrite of an own file (IDENTITY/SOUL) leaves a transformation record
+# the ready check reads. One implementation, in CORE-05's module (its writers
+# record too); here the OpenClaw root is the config file's folder.
+def outside_sha(text):
+    return _templates().outside_sha(text)
+
+
+def record_rewrite(config_path, stamp, path, before, after):
+    """Append one transformation row for a file this tool just rewrote (str or bytes)."""
+    _templates().record_rewrite(path, before, after, root=Path(config_path).parent,
+                                run_id=stamp, authority="core-files")
+
+
 
 # --------------------------------------------------------------------------
 # WS19-a: the own files every registered agent must have (status A14)
@@ -1460,32 +1474,88 @@ SCOPE_IDENTITY_SPAN = re.compile(
     re.S)
 
 
-def _writer_reductions(text):
+# A machine block with the "# name" heading line directly above it (the shape
+# role_card writes), and the converter's own scope span.
+CORE_FILES_SPAN = re.compile(
+    r"(?:^# [^\n]*\n)?<!-- CORE-FILES:BEGIN ([A-Za-z0-9_-]+) -->.*?<!-- CORE-FILES:END \1 -->",
+    re.S | re.M)
+SCOPE_SPAN = re.compile(
+    r"<!-- CORE-05:BEGIN SCOPE-IDENTITY -->.*?<!-- CORE-05:END SCOPE-IDENTITY -->", re.S)
+
+
+MACHINE_MARKER = re.compile(
+    r"<!-- (?:CORE-FILES|CORE-05):(?:BEGIN|END) [^\s>]+ -->|<!-- (?:BEGIN|END) dept-head-identity -->")
+
+
+def _markers_like_ours(text):
+    """Every machine marker sits on a line of its own, CORE-FILES names only the
+    ROLE-CARD (the one block this tool writes), and that card appears once."""
+    for m in MACHINE_MARKER.finditer(text):
+        if m.start() and text[m.start() - 1] != "\n":
+            return False
+        if text[m.end():m.end() + 1] not in ("", "\n"):
+            return False
+        if "CORE-FILES:" in m.group(0) and not m.group(0).endswith(" %s -->" % ROLE_CARD):
+            return False
+    return text.count(BLOCK % ROLE_CARD) <= 1 and text.count(END % ROLE_CARD) <= 1
+
+
+def _without_spans(text, spans, sep):
+    """``text`` minus ``spans``; ``sep`` None leaves the blank lines around each
+    cut alone, else the seam is re-joined with exactly ``sep``.
+
+    A writer appends its span with its own blank lines around it, so a plain cut
+    leaves more blank lines than the converter recorded; the seam join is what
+    makes the bytes the converter saw come back.
+    """
+    out, pos = [], 0
+    for start, stop in sorted(spans):
+        if start >= pos:
+            out.append(text[pos:start])
+            pos = stop
+    out.append(text[pos:])
+    if sep is None:
+        return "".join(out)
+    result = out[0]
+    for piece in out[1:]:
+        tail = piece.lstrip("\n")
+        result = result.rstrip("\n") + sep + tail if tail else result.rstrip("\n") + "\n"
+    return result
+
+
+def writer_reductions(text):
     """Digests of ``text`` with the spans our own writers add taken back out.
 
     A legitimate writer (this tool's ROLE-CARD, the converter's CORE-05 spans)
     only ADDS marked spans; take them out and the bytes are what the converter
     recorded. A hand edit lives outside those spans, so no reduction matches it.
+    A file whose markers are not shaped like our writers' output (a marker
+    mid-line, a CORE-FILES name we never write, a second role card) is never
+    reduced: a forged marker cannot hide text added around or inside it.
     """
+    if not _markers_like_ours(text):
+        return {hashlib.sha256(v.encode("utf-8")).hexdigest()
+                for v in (text, text.rstrip() + "\n", text.rstrip())}
     bases = []
     role = find_section(text)
     no_role = text[:role[0]] + text[role[1]:] if role else text
     bases.append(no_role)
     bases.append(SCOPE_IDENTITY_SPAN.sub("", no_role))
-    spans = generated_spans(text)
-    if spans:
-        out, pos = [], 0
-        for start, stop in spans:
-            if start >= pos:
-                out.append(text[pos:start])
-                pos = stop
-        out.append(text[pos:])
-        bases.append("".join(out))
+    cf = [m.span() for m in CORE_FILES_SPAN.finditer(text)]
+    scope = [m.span() for m in SCOPE_SPAN.finditer(text)]
+    span_sets = [cf, scope, cf + scope, generated_spans(text)]
+    for spans in span_sets:
+        if spans:
+            for sep in (None, "\n\n", "\n"):
+                bases.append(_without_spans(text, spans, sep))
     digests = set()
     for b in bases:
         for v in (b, b.rstrip() + "\n", b.rstrip()):
             digests.add(hashlib.sha256(v.encode("utf-8")).hexdigest())
     return digests
+
+
+_writer_reductions = writer_reductions
 
 
 def _moved_snapshot(root, live):
@@ -1508,7 +1578,7 @@ def _moved_snapshot(root, live):
             if p.is_file():
                 data = p.read_bytes()
                 before[p.resolve()] = hashlib.sha256(data).hexdigest()
-                if p.name == "IDENTITY.md":
+                if p.name in OWN_FILES:
                     reduced[p.resolve()] = _writer_reductions(data.decode("utf-8", "replace"))
         except OSError:
             continue
@@ -1737,6 +1807,7 @@ def run_apply(args):
             if identity.read_bytes() != stripped.encode("utf-8"):
                 identity.write_bytes(original)
                 raise Failed("write could not be verified: %s" % identity)
+            record_rewrite(args.config_path, stamp, identity, original, stripped)
             changes.append({"agent": agent_id, "file": "IDENTITY.md",
                             "action": "shrunk-kept",
                             "size_before": len(text),
@@ -1810,6 +1881,7 @@ def run_apply(args):
                 if identity.read_bytes() != updated.encode("utf-8"):
                     identity.write_bytes(original)
                     raise Failed("write could not be verified: %s" % identity)
+                record_rewrite(args.config_path, stamp, identity, original, updated)
                 changes.append({"agent": agent_id, "file": "IDENTITY.md", "action": "shrunk",
                                 "size_before": size, "size_after": after,
                                 "over_own_text": after > IDENTITY_LIMIT,
@@ -1857,6 +1929,7 @@ def run_apply(args):
                         if _soul.read_text(encoding="utf-8") != _sswap:
                             _soul.write_text(_stext, encoding="utf-8")
                             raise Failed("write could not be verified: %s" % _soul)
+                        record_rewrite(args.config_path, stamp, _soul, _stext, _sswap)
                         changes.append({"agent": agent_id, "file": "SOUL.md",
                                         "action": "healed",
                                         "size_before": len(_stext),
@@ -1879,6 +1952,7 @@ def run_apply(args):
             else:
                 if outcome != "unchanged":
                     if before is not None:
+                        # write_ceo_soul (CORE-05) already left the transformation record
                         receipt["files"].setdefault(str(soul), {}).update(
                             {"size_before": len(before),
                              "size_after": len(soul.read_text(encoding="utf-8"))})

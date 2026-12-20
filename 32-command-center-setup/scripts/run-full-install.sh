@@ -3460,14 +3460,23 @@ else
   elif [[ ! -d "$DEPT_SRC" ]]; then
     log "WARN" "phase=3b vertical-derivation-guard: $DEPT_SRC missing — nothing to audit yet, skipping"
   else
-    VG_OUT="$(python3 "$VERTICAL_GUARD" --departments-dir "$DEPT_SRC" \
+    # Update mode: a department already on disk warns and is kept (never fails
+    # the update, never removed); a full install / new provisioning stays fatal.
+    VG_MODE_ARG=""; [[ "$BLOCK_B_UPDATE_ONLY" == "true" ]] && VG_MODE_ARG="--update-mode"
+    VG_OUT="$(python3 "$VERTICAL_GUARD" --departments-dir "$DEPT_SRC" $VG_MODE_ARG \
       --build-state "$STATE_FILE" \
       --out "$OC_ROOT/workspace/provisioning/vertical-derivation.json" --json 2>>"$LOG_FILE")"
     VG_RC=$?
     printf '%s\n' "$VG_OUT" >> "$LOG_FILE"
-    if [[ "$VG_RC" -eq 0 ]]; then
+    VG_VERDICT="$(printf '%s' "$VG_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("verdict",""))' 2>/dev/null)"
+    if [[ "$VG_RC" -eq 0 && "$VG_VERDICT" == "WARN" ]]; then
+      # Not marked done: the audit re-runs (and re-warns) on every update until the owner decides.
+      log "WARN" "phase=3b vertical-derivation-guard: WARN — undeclared vertical department(s) already on disk are KEPT; update continues (receipt: $OC_ROOT/workspace/provisioning/vertical-derivation.json)"
+    elif [[ "$VG_RC" -eq 0 ]]; then
       state_set '.commandCenterPhase3bDone = true'
       log "INFO" "phase=3b vertical-derivation-guard: PASS — provisioned vertical-specific departments all declared by the interview (receipt: $OC_ROOT/workspace/provisioning/vertical-derivation.json)"
+    fi
+    if [[ "$VG_RC" -eq 0 ]]; then
       # A PASS is not automatically a clean bill of health. The guard reports
       # (a) departments grandfathered as pre-reclassification residue — legitimate
       # when they landed, still residue now — and (b) a MISSING declaration record.
