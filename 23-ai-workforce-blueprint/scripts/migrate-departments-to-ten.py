@@ -2023,9 +2023,11 @@ def _tx_key(row):
 def compact_transformations(oc_root):
     """One-time cleanup: drop exact duplicate rows from state/sop-transformations.json.
 
-    A row goes only when an identical row (every field) already stands before it;
-    a row that differs in any field is never touched. Atomic write; no file or no
-    duplicates: nothing written. Returns the number of rows removed.
+    A row goes only when an earlier row is identical in every field except the
+    write stamp (run_id, and which writer: authority, compared by presence since
+    readers only test it is set). A row that differs in any other field is never
+    touched. Atomic write; no file or no duplicates: nothing written. Returns
+    the number of rows removed.
     """
     if not oc_root:
         return 0
@@ -2039,7 +2041,9 @@ def compact_transformations(oc_root):
         return 0
     seen, keep = set(), []
     for r in rows:
-        k = json.dumps(r, sort_keys=True) if isinstance(r, dict) else None
+        # re-runs re-appended the same move with a new run_id (operator box: all 4,997)
+        k = json.dumps(dict(r, run_id=None, authority=bool(r.get("authority"))),
+                       sort_keys=True) if isinstance(r, dict) else None
         if k is not None and k in seen:
             continue
         seen.add(k)

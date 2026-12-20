@@ -231,14 +231,20 @@ class Dedupe(unittest.TestCase):
         mover = _load("mig_c", HERE / "migrate-departments-to-ten.py")
         with tempfile.TemporaryDirectory() as td:
             oc, f = self._oc(td)
-            a = dict(self.ROW, run_id="r1"); b = dict(self.ROW, run_id="r2")
-            f.write_text(json.dumps({"transformations": [a, dict(a), b, dict(a), dict(b)]}))
+            a = dict(self.ROW, run_id="r1", authority="backfill")
+            # the operator-box shape: the same move re-appended by later runs
+            dups = [dict(a), dict(a, run_id="r2"), dict(a, run_id="r3", authority="migrate-departments-to-ten")]
+            distinct = [dict(a, new_sha256="2"), dict(a, new_home="other"),
+                        dict(a, sop_id="s2"), {k: v for k, v in a.items() if k != "authority"}]
+            f.write_text(json.dumps({"transformations": [a] + dups + distinct, "keep": 1}))
             try:
                 self.assertEqual(mover.compact_transformations(str(oc)), 3)
                 self.assertEqual(mover.compact_transformations(str(oc)), 0)
             finally:
                 os.environ.pop("OPENCLAW_ROOT", None)
-            self.assertEqual(json.loads(f.read_text())["transformations"], [a, b])
+            data = json.loads(f.read_text())
+            self.assertEqual(data["transformations"], [a] + distinct)
+            self.assertEqual(data["keep"], 1)
             self.assertFalse(f.with_name(f.name + ".tmp").exists())
 
 
