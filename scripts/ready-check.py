@@ -119,9 +119,11 @@ def customs_of(root, table):
         if isinstance(r, dict) and str(r.get("status", "")).lower() != "removed": cand.append(str(r.get("slug") or r.get("id") or "").strip())
     return {s for s in cand if s and not is_ph(s) and s.lower() not in ship and s not in ELEVEN}, None
 def kept_of(root):
+    # kind=="job" rows are cron jobs kept by the converter, not agents: the job
+    # checks own them, so they never enter the live-agent roster test.
     try: d = load(root / "workspace" / ".core-company-convert.receipt.json")
     except (OSError, ValueError): return {}, "converter receipt unread"
-    return ({str(r["id"]): str(r.get("reason") or "") for r in d.get("kept") or [] if isinstance(r, dict) and r.get("id")} if isinstance(d, dict) else {}), None
+    return ({str(r["id"]): str(r.get("reason") or "") for r in d.get("kept") or [] if isinstance(r, dict) and r.get("id") and r.get("kind") != "job"} if isinstance(d, dict) else {}), None
 def r2_retired_of(root):
     # R2 retire-agent.py evidence: agents-retired/<id>/retire-receipt.json.
     # R1 folder-move evidence: workspace/.agents-retired-folders.receipt.json
@@ -1049,19 +1051,19 @@ def _binding_projection(row):
         return "", sha_text(json.dumps(row, sort_keys=True, default=str))
     rest = {k: v for k, v in row.items() if k != "agentId"}
     return str(row.get("agentId") or ""), sha_text(json.dumps(rest, ensure_ascii=False, sort_keys=True, default=str))
-def _cron_owners_map(root):
+def _cron_jobs(root):
     # Mirror consolidation-proof cron_job_owners (config jobs, else gateway list).
+    # Returns the raw job dicts (None: unread) so owners and one-shot flags share one read.
     try: cfg = load(root / "openclaw.json")
     except (OSError, ValueError): return None
     cron_raw = cfg.get("cron") if isinstance(cfg, dict) else None
     jobs = cron_raw.get("jobs") if isinstance(cron_raw, dict) else cron_raw
     if not isinstance(jobs, list):
         jobs = cfg.get("jobs") if isinstance(cfg, dict) and isinstance(cfg.get("jobs"), list) else []
-    if jobs:
-        return {str(j.get("name") or j.get("id")): str(j.get("agentId") or j.get("effectiveAgentId") or "") for j in jobs if isinstance(j, dict)}
+    if jobs: return [j for j in jobs if isinstance(j, dict)]
     exe = shutil.which("openclaw")
     if not exe: return None
-    owners, offset, pages = {}, 0, 0
+    out, offset, pages = [], 0, 0
     while True:
         cmd = [exe, "cron", "list", "--json", "--all"]
         if offset: cmd += ["--offset", str(offset)]
@@ -1071,13 +1073,21 @@ def _cron_owners_map(root):
         try: data = json.loads(pr.stdout)
         except ValueError: return None
         if not isinstance(data, dict): return None
-        for job in data.get("jobs") or ():
-            if isinstance(job, dict): owners[str(job.get("name") or job.get("id"))] = str(job.get("agentId") or job.get("effectiveAgentId") or "")
+        out += [j for j in data.get("jobs") or () if isinstance(j, dict)]
         pages += 1
         if not data.get("hasMore") or data.get("nextOffset") is None: break
         if pages >= 50: return None
         offset = int(data["nextOffset"])
-    return owners
+    return out
+def _job_name(j): return str(j.get("name") or j.get("id"))
+def _cron_owners_map(root):
+    jobs = _cron_jobs(root)
+    return None if jobs is None else {_job_name(j): str(j.get("agentId") or j.get("effectiveAgentId") or "") for j in jobs}
+def _oneshot_jobs(jobs):
+    # A job that runs once and deletes itself (Rescue Rangers rr-check-*, rr-wake-*):
+    # read from the job's own schedule kind / delete flag, never from its name.
+    return sorted(_job_name(j) for j in jobs or ()
+                  if j.get("deleteAfterRun") is True or (j.get("schedule") or {}).get("kind") == "at")
 def _jobs_bindings_snapshot(root):
     try: cfg = load(root / "openclaw.json")
     except (OSError, ValueError): cfg = {}
@@ -1143,7 +1153,7 @@ def snapshot(root, roll_id, out=None):
             "gen_outside": _gen_outside_of(root, trees),
             "shared_digests": _env_shared_digests() or shared_digests(root),
             "shared_digests_external": bool(_env_shared_digests()),
-            "job_owners": _jb[0], "bindings": _jb[1],
+            "job_owners": _jb[0], "bindings": _jb[1], "oneshot_jobs": _oneshot_jobs(_cron_jobs(root)),
             "hash_set": hash_set(root, trees), "warnings": warns}
     # Z24 B1: restore source + stable id + first-baseline pointer. Recorded
     # after the main dict is built so no existing key changes shape.
@@ -1373,6 +1383,11 @@ def verify(a):
         else: fails.append("1 data-safe: recorded CC database missing now (%s)" % before["cc_db_path"])
     elif before.get("sop_row_ids"): fails.append("1 data-safe: snapshot SOP ids but no recorded CC db path")
     elif _cc_reason: print("OPTIONAL-ABSENT cc_db: %s" % _cc_reason)
+    elif before.get("deployment") is None and (_nowdb := cc_db(root)) is not None and _nowdb.is_file():
+        # The snapshot ran before the cc_paths resolver was rolled (deployment null), so it
+        # could not record the database. Now the resolver finds one: it must open; no baseline, no loss claim.
+        try: print("CC-DB-FOUND-NOW: %d SOP row id(s) (snapshot predates the resolver, nothing to compare)" % len(sop_ids(_nowdb)))
+        except sqlite3.Error as e: fails.append("1 data-safe: active CC database unread now (%s)" % type(e).__name__)
     else: fails.append("1 data-safe: no active Command Center database (no CC db path recorded and none found)")
     sop_identity_verify(before, root, fails, warns, rollout=bool(getattr(a, "rollout", False)))
     path_identity_verify(before, root, fails, warns)
@@ -1523,7 +1538,9 @@ def verify(a):
     # deleted retained Presentations head read READY (false green #2).
     # Z07/B3: a retained identity that is gone is optional only with a
     # recorded pre-migration reason; otherwise it is missing evidence.
-    _kept_gone = sorted(k for k in kept if k not in live_low and not _optional_reason(before, "kept:%s" % k))
+    # A kept name that is a cron job in the snapshot is a job, not an agent: the job checks cover it.
+    _jobnames = {str(n).lower() for n in (before.get("job_owners") or {})}
+    _kept_gone = sorted(k for k in kept if k not in live_low and k not in _jobnames and not _optional_reason(before, "kept:%s" % k))
     if table is not None and _kept_gone and kept_evidenced:
         fails.append("3 counts: retained identities missing: %s" % ", ".join(_kept_gone[:6]))
     elif table is not None and _kept_gone:
@@ -1549,7 +1566,8 @@ def verify(a):
         if _now_jobs is None:
             fails.append("3 counts: job owners unread now (cron list failed)")
         else:
-            _vanished = sorted(set(_prev_jobs) - set(_now_jobs))
+            # One-shot jobs (per the snapshot's own record) delete themselves; a recurring job gone still fails.
+            _vanished = sorted(set(_prev_jobs) - set(_now_jobs) - set(before.get("oneshot_jobs") or []))
             if _vanished: fails.append("3 counts: %d job(s) gone: %s" % (len(_vanished), ", ".join(_vanished[:5])))
             _ownerchg = sorted(k for k in _prev_jobs if k in _now_jobs and str(_prev_jobs[k] or "") != str(_now_jobs.get(k) or ""))[:5]
             if _ownerchg: fails.append("3 counts: job owner(s) changed: %s" % ", ".join(_ownerchg))
