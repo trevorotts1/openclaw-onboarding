@@ -1805,16 +1805,18 @@ def _oc_root_for(root):
     dbs = _state_dbs(root)
     if not dbs:
         return _given_oc_root()
-    oc = dbs[0][1]
-    # A root nobody gave us (found by the home / /data fallback in _state_dbs)
-    # owns this tree only when the tree sits under that root's home. A tree
-    # elsewhere (a test's tmp folder) must never write into the real home's
-    # state/ (the Dec 16-19 sop-transformations.json / fold-moves leak).
     if _given_oc_root() or os.environ.get("OC_MIGRATE_STATE_DB", "").strip():
-        return oc
-    home = Path(oc).parent
-    for spelled in (os.path.abspath(str(root)), os.path.realpath(str(root))):
-        if spelled == str(home) or spelled.startswith(str(home).rstrip(os.sep) + os.sep):
+        return dbs[0][1]
+    # A root nobody gave us (the tree's own ancestor, or the home / /data
+    # fallback in _state_dbs) owns this tree only when the tree sits under that
+    # root's home (first such root wins: a VPS tree under /data belongs to
+    # /data/.openclaw even when ~/.openclaw also exists). A tree elsewhere (a
+    # test's tmp folder) must never write into the real home's state/ (the
+    # Dec 16-19 sop-transformations.json / fold-moves leak).
+    spelled = (os.path.abspath(str(root)), os.path.realpath(str(root)))
+    for _db, oc in dbs:
+        home = str(Path(oc).parent).rstrip(os.sep) + os.sep
+        if any(s.startswith(home) for s in spelled):
             return oc
     return ""
 
