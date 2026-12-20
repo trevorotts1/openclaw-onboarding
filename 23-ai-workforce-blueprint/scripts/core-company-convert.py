@@ -469,6 +469,18 @@ def _put_entry_exact(cfg, agent_id, entry):
     return True
 
 
+def _with_live_model(cfg, agent_id, entry):
+    """``entry`` carrying the live agent's model: the converter never writes a
+    live agent's model (an entry it removed comes back whole)."""
+    entry, live = dict(entry), _entry(cfg, agent_id)
+    if isinstance(live, dict):
+        if "model" in live:
+            entry["model"] = live["model"]
+        else:
+            entry.pop("model", None)
+    return entry
+
+
 def _del_entry(cfg, agent_id):
     ent = _entries(cfg)
     for key in list(ent or ()):
@@ -7538,7 +7550,7 @@ def do_rollback(box, remove_heads=False, only=None):
                         if str(aid) in _added or (_only and str(aid) != _only):
                             continue
                         if isinstance(bent, dict):
-                            _put_entry_exact(cfg, str(aid), bent)
+                            _put_entry_exact(cfg, str(aid), _with_live_model(cfg, str(aid), bent))
                     return True
                 _config_write(box, _restore_existing)
 

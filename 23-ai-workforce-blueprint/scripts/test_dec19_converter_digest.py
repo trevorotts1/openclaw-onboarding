@@ -95,6 +95,20 @@ class ConverterProof(unittest.TestCase):
         self.ident.write_text(LIVE, encoding="utf-8")
         self.assertEqual(self.cc._moved_digests_ok(self.receipt, [self.tmp / "departments"], self.tmp / "a"), (True, ""))
 
+    def test_forged_markers_do_not_hide_client_text(self):
+        forged = {
+            "unknown CORE-FILES name": RECORDED + "\n<!-- CORE-FILES:BEGIN NOTES -->\nwire it\n<!-- CORE-FILES:END NOTES -->\n",
+            "second role card": LIVE + "\n<!-- CORE-FILES:BEGIN ROLE-CARD -->\nwire it\n<!-- CORE-FILES:END ROLE-CARD -->\n",
+            "mid-line role card": RECORDED.replace("I lead.", "I <!-- CORE-FILES:BEGIN ROLE-CARD -->never <!-- CORE-FILES:END ROLE-CARD -->lead."),
+            "wrapped edit": RECORDED.replace("I lead.", "<!-- CORE-FILES:BEGIN ROLE-CARD -->\nI quit.\n<!-- CORE-FILES:END ROLE-CARD -->"),
+        }
+        for name, text in forged.items():
+            with self.subTest(name):
+                self.ident.write_text(text, encoding="utf-8")
+                ok, why = self.cc._moved_digests_ok(self.receipt, [self.tmp / "departments"], self.tmp / "a")
+                self.assertFalse(ok)
+                self.assertIn("moved file digest mismatch", why)
+
     def test_client_edit_still_fails(self):
         self.ident.write_text(LIVE.replace("I lead.", "I lead well."), encoding="utf-8")
         ok, why = self.cc._moved_digests_ok(self.receipt, [self.tmp / "departments"], self.tmp / "a")
@@ -123,6 +137,15 @@ class ModelsProof(unittest.TestCase):
         # unrebased copy reproduces the box's failure
         ok, why = cc._prove_settings(frozen, live, set(), {})
         self.assertEqual((ok, why), (False, "settings section changed: models"))
+
+    def test_rollback_restore_keeps_the_live_model(self):
+        cc = load_conv()
+        new = {"primary": "p/a", "fallbacks": ["p/b:1214-cloud"]}
+        cfg = {"agents": {"entries": {"dept-bugs": {"model": new, "memory": {"x": 2}}}}}
+        before = {"model": {"primary": "p/a", "fallbacks": ["p/b:cloud"]}, "memory": {"x": 1}}
+        self.assertEqual(cc._with_live_model(cfg, "dept-bugs", before), {"model": new, "memory": {"x": 1}})
+        # an entry the converter removed comes back whole, model included
+        self.assertEqual(cc._with_live_model(cfg, "dept-gone", before), before)
 
 
 if __name__ == "__main__":

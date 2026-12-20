@@ -1469,6 +1469,23 @@ SCOPE_SPAN = re.compile(
     r"<!-- CORE-05:BEGIN SCOPE-IDENTITY -->.*?<!-- CORE-05:END SCOPE-IDENTITY -->", re.S)
 
 
+MACHINE_MARKER = re.compile(
+    r"<!-- (?:CORE-FILES|CORE-05):(?:BEGIN|END) [^\s>]+ -->|<!-- (?:BEGIN|END) dept-head-identity -->")
+
+
+def _markers_like_ours(text):
+    """Every machine marker sits on a line of its own, CORE-FILES names only the
+    ROLE-CARD (the one block this tool writes), and that card appears once."""
+    for m in MACHINE_MARKER.finditer(text):
+        if m.start() and text[m.start() - 1] != "\n":
+            return False
+        if text[m.end():m.end() + 1] not in ("", "\n"):
+            return False
+        if "CORE-FILES:" in m.group(0) and not m.group(0).endswith(" %s -->" % ROLE_CARD):
+            return False
+    return text.count(BLOCK % ROLE_CARD) <= 1 and text.count(END % ROLE_CARD) <= 1
+
+
 def _without_spans(text, spans, sep):
     """``text`` minus ``spans``; ``sep`` None leaves the blank lines around each
     cut alone, else the seam is re-joined with exactly ``sep``.
@@ -1498,7 +1515,13 @@ def writer_reductions(text):
     A legitimate writer (this tool's ROLE-CARD, the converter's CORE-05 spans)
     only ADDS marked spans; take them out and the bytes are what the converter
     recorded. A hand edit lives outside those spans, so no reduction matches it.
+    A file whose markers are not shaped like our writers' output (a marker
+    mid-line, a CORE-FILES name we never write, a second role card) is never
+    reduced: a forged marker cannot hide text added around or inside it.
     """
+    if not _markers_like_ours(text):
+        return {hashlib.sha256(v.encode("utf-8")).hexdigest()
+                for v in (text, text.rstrip() + "\n", text.rstrip())}
     bases = []
     role = find_section(text)
     no_role = text[:role[0]] + text[role[1]:] if role else text
