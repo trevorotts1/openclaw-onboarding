@@ -14,6 +14,13 @@
 #   P1  both jobs exist past page one -> NOTHING is added (--query finds them).
 #   P2  a CLI that ignores --query and answers a truncated page -> NOTHING is
 #       added (incomplete page = UNKNOWN, never "absent").
+# STATEFUL stub (store mode: add/edit really change a job store, 240 fillers so
+# the plain list is always a truncated page):
+#   S1  two installs in a row on a box without the jobs -> exactly ONE copy each.
+#   S2  an existing flush job with an old schedule/command/delivery, switched
+#       OFF -> rewritten in place (same id, still off), nothing added; a current
+#       intake job is left untouched.
+#   S3  a re-run once everything is current -> no add and no edit at all.
 # Hermetic: temp dir only, synthetic values. Exit 0 = pass, 1 = failure.
 # =============================================================================
 set -uo pipefail
@@ -44,8 +51,31 @@ import json, os, sys
 argv = sys.argv[1:]
 with open(os.environ["RR_STUB_LOG"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps(argv) + "\n")
+def opt(k):
+    return argv[argv.index(k) + 1] if k in argv else None
+mode = os.environ["RR_STUB_MODE"]
+if mode == "store":
+    st = os.environ["RR_STUB_STORE"]
+    jobs = json.load(open(st))
+    if argv[:2] == ["cron", "add"]:
+        jobs.append({"id": "new-%d" % len(jobs), "name": opt("--name"), "enabled": True,
+                     "schedule": {"kind": "cron", "expr": opt("--cron")},
+                     "payload": {"kind": "command", "argv": ["sh", "-lc", opt("--command")]},
+                     "delivery": {"mode": "none" if "--no-deliver" in argv else "announce"}})
+    elif argv[:2] == ["cron", "edit"]:
+        j = [j for j in jobs if j["id"] == argv[2]][0]
+        if opt("--cron"): j["schedule"] = {"kind": "cron", "expr": opt("--cron")}
+        if opt("--command"): j["payload"] = {"kind": "command", "argv": ["sh", "-lc", opt("--command")]}
+        if "--no-deliver" in argv: j["delivery"] = {"mode": "none"}
+        if "--enable" in argv: j["enabled"] = True
+        if "--disable" in argv: j["enabled"] = False
+    elif argv[:2] == ["cron", "list"]:
+        q = opt("--query")
+        hit = [j for j in jobs if q in j["name"]] if q else jobs[:200]
+        print(json.dumps({"jobs": hit, "total": len(hit) if q else len(jobs), "hasMore": not q and len(jobs) > 200}))
+    json.dump(jobs, open(st, "w"))
+    sys.exit(0)
 if argv[:2] == ["cron", "list"]:
-    mode = os.environ["RR_STUB_MODE"]
     if mode == "empty":
         print(json.dumps({"jobs": []})); sys.exit(0)
     jobs = [{"id": "f%03d" % i, "name": "filler-%d" % i, "enabled": True} for i in range(240)]
@@ -66,7 +96,7 @@ SH
 run_wire() { # <box> <mode>
   env RR_ROOT="$1/.openclaw" OC_CONFIG_ROOT="$1/.openclaw" OC_PLATFORM=mac OC_TARGET_MODE=launchd \
     OC_TARGET_ID=ai.openclaw.gateway OC_SERVICE_LABEL=ai.openclaw.gateway OC_SKIP_CLI_PROBE=1 \
-    RR_STUB_LOG="$1/argv.jsonl" RR_STUB_MODE="$2" HOME="$1" PATH="$1/bin:$PATH" \
+    RR_STUB_LOG="$1/argv.jsonl" RR_STUB_MODE="$2" RR_STUB_STORE="$1/store.json" HOME="$1" PATH="$1/bin:$PATH" \
     bash "$1/.openclaw/skills/65-rescue-receiver/wire.sh" 2>&1
 }
 
@@ -93,6 +123,52 @@ check() { # <label> <mode> <expect-intake> <expect-flush>
 check K1-control-empty-list empty 1 1
 check P1-jobs-past-page-one paged 0 0
 check P2-truncated-page-is-unknown paged-noquery 0 0
+
+# ---- stateful store --------------------------------------------------------
+calls() { # <argv.jsonl> <verb> -> number of `cron <verb>` calls
+  RR_LOG="$1" RR_VERB="$2" python3 -c '
+import json,os
+print(sum(1 for l in open(os.environ["RR_LOG"]) if json.loads(l)[:2]==["cron",os.environ["RR_VERB"]]))'
+}
+jobs_named() { # <store> <name> -> "id enabled expr|command|delivery" per job
+  RR_ST="$1" RR_NAME="$2" python3 -c '
+import json,os
+for j in json.load(open(os.environ["RR_ST"])):
+    if j["name"]==os.environ["RR_NAME"]:
+        print(j["id"], j["enabled"], "%s|%s|%s" % (j["schedule"]["expr"], j["payload"]["argv"][2], j["delivery"]["mode"]))'
+}
+seed_store() { # <box> <extra-jobs-json>
+  RR_ST="$1/store.json" RR_EXTRA="$2" python3 -c '
+import json,os
+j=[{"id":"f%03d"%i,"name":"filler-%d"%i,"enabled":True,"schedule":{"kind":"cron","expr":"0 0 * * *"},"payload":{"kind":"command","argv":["sh","-lc","true"]},"delivery":{"mode":"none"}} for i in range(240)]
+json.dump(j+json.loads(os.environ["RR_EXTRA"]),open(os.environ["RR_ST"],"w"))'
+}
+
+B="$WORK/S1"; make_box "$B"; seed_store "$B" '[]'
+run_wire "$B" store >/dev/null; run_wire "$B" store >/dev/null
+_nf="$(jobs_named "$B/store.json" rr-escalate-flush | wc -l | tr -d ' ')"
+_ni="$(jobs_named "$B/store.json" rr-intake-auth-check | wc -l | tr -d ' ')"
+[ "$_nf" = 1 ] && [ "$_ni" = 1 ] \
+  && pass "S1: two installs leave exactly one flush ($_nf) and one intake ($_ni)" \
+  || fail "S1: after two installs flush=$_nf intake=$_ni (want 1 and 1)"
+
+B="$WORK/S2"; make_box "$B"; OCD="$B/.openclaw"
+FLUSH_WANT="*/5 * * * *|python3 $OCD/skills/65-rescue-receiver/rr_escalate.py flush|none"
+AUTH_WANT="23 7 * * *|bash $OCD/skills/65-rescue-receiver/rr-intake-auth-check.sh|none"
+seed_store "$B" '[{"id":"flush-old","name":"rr-escalate-flush","enabled":false,"schedule":{"kind":"cron","expr":"*/10 * * * *"},"payload":{"kind":"command","argv":["sh","-lc","python3 /old/rr_escalate.py flush"]},"delivery":{"mode":"announce"}},
+ {"id":"auth-cur","name":"rr-intake-auth-check","enabled":true,"schedule":{"kind":"cron","expr":"23 7 * * *"},"payload":{"kind":"command","argv":["sh","-lc","bash '"$OCD"'/skills/65-rescue-receiver/rr-intake-auth-check.sh"]},"delivery":{"mode":"none"}}]'
+run_wire "$B" store >/dev/null
+[ "$(jobs_named "$B/store.json" rr-escalate-flush)" = "flush-old False $FLUSH_WANT" ] \
+  && pass "S2: a changed flush job is updated in place (same id, still off)" \
+  || fail "S2: flush job after install: $(jobs_named "$B/store.json" rr-escalate-flush)"
+[ "$(calls "$B/argv.jsonl" add)" = 0 ] && [ "$(jobs_named "$B/store.json" rr-intake-auth-check)" = "auth-cur True $AUTH_WANT" ] \
+  && pass "S2: nothing added and the current intake job is untouched" \
+  || fail "S2: adds=$(calls "$B/argv.jsonl" add) intake=$(jobs_named "$B/store.json" rr-intake-auth-check)"
+
+: > "$B/argv.jsonl"; run_wire "$B" store >/dev/null
+[ "$(calls "$B/argv.jsonl" add)" = 0 ] && [ "$(calls "$B/argv.jsonl" edit)" = 0 ] \
+  && pass "S3: a re-run on current jobs adds nothing and edits nothing" \
+  || fail "S3: re-run made adds=$(calls "$B/argv.jsonl" add) edits=$(calls "$B/argv.jsonl" edit)"
 
 echo "pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

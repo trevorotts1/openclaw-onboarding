@@ -247,7 +247,7 @@ esac
 # empty answer retries without it.
 # ---------------------------------------------------------------------------
 _cron_count() {
-  _CRON_N=0; _CRON_IDS=""
+  _CRON_N=0; _CRON_IDS=""; _CRON_DEF=""
   # Ask the gateway for ONLY the jobs matching this name (--query), so the answer
   # stays far below the CLI page size (200) however many jobs the box holds. An
   # unfiltered list on a box with >200 jobs is a first page that can omit a job
@@ -258,19 +258,22 @@ _cron_count() {
   [ -n "$_cc_json" ] || _cc_json="$("$_OC_BIN" cron list --json --query "$1" 2>/dev/null)"
   [ -n "$_cc_json" ] || _cc_json="$("$_OC_BIN" cron list --json --all 2>/dev/null)"
   [ -n "$_cc_json" ] || _cc_json="$("$_OC_BIN" cron list --json 2>/dev/null)"
-  _cc_js='let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const n=process.argv[1],h=[];const x=JSON.parse(d);if(x&&(x.hasMore===true||(typeof x.total==="number"&&Array.isArray(x.jobs)&&x.total>x.jobs.length))){console.log("-1 ");return}(function w(o){if(Array.isArray(o))o.forEach(w);else if(o&&typeof o==="object"){if(o.name===n)h.push(o.id||o.jobId||"?");Object.values(o).forEach(w)}})(x);console.log(h.length+" "+h.join(","))})'
+  _cc_js='let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const n=process.argv[1],h=[];let f="";const x=JSON.parse(d);if(x&&(x.hasMore===true||(typeof x.total==="number"&&Array.isArray(x.jobs)&&x.total>x.jobs.length))){console.log("-1 ");return}(function w(o){if(Array.isArray(o))o.forEach(w);else if(o&&typeof o==="object"){if(o.name===n){h.push(o.id||o.jobId||"?");if(f===""){const s=o.schedule||{},p=o.payload||{},a=Array.isArray(p.argv)?p.argv:[];f=(s.expr||"")+"|"+(a[0]==="sh"&&a[1]==="-lc"?(a[2]||""):(p.command||a.join(" ")))+"|"+((o.delivery||{}).mode||"")}}Object.values(o).forEach(w)}})(x);console.log(h.length+" "+h.join(",")+" "+f)})'
   _cc_py='import json,sys
-n=sys.argv[1];h=[]
+n=sys.argv[1];h=[];f=[]
 def w(o):
     if isinstance(o,list):
         [w(x) for x in o]
     elif isinstance(o,dict):
-        if o.get("name")==n:h.append(str(o.get("id") or o.get("jobId") or "?"))
+        if o.get("name")==n:
+            h.append(str(o.get("id") or o.get("jobId") or "?"))
+            s=o.get("schedule") or {};p=o.get("payload") or {};a=p.get("argv") if isinstance(p.get("argv"),list) else []
+            f.append("%s|%s|%s"%(s.get("expr") or "",(a[2] if len(a)>2 else "") if a[:2]==["sh","-lc"] else (p.get("command") or " ".join(map(str,a))),(o.get("delivery") or {}).get("mode") or ""))
         [w(v) for v in o.values()]
 x=json.load(sys.stdin)
 if isinstance(x,dict) and (x.get("hasMore") is True or (isinstance(x.get("total"),int) and isinstance(x.get("jobs"),list) and x["total"]>len(x["jobs"]))):
     print(-1,"");sys.exit(0)
-w(x);print(len(h),",".join(h))'
+w(x);print(len(h),",".join(h),f[0] if f else "")'
   _cc_out=""
   if command -v node >/dev/null 2>&1; then
     _cc_out="$(printf '%s' "$_cc_json" | node -e "$_cc_js" "$1" 2>/dev/null)"
@@ -279,7 +282,7 @@ w(x);print(len(h),",".join(h))'
     _cc_out="$(printf '%s' "$_cc_json" | python3 -c "$_cc_py" "$1" 2>/dev/null)"
   fi
   if [ -n "$_cc_out" ]; then
-    _CRON_N="${_cc_out%% *}"; _CRON_IDS="${_cc_out#* }"
+    _CRON_N="${_cc_out%% *}"; _cc_rest="${_cc_out#* }"; _CRON_IDS="${_cc_rest%% *}"; _CRON_DEF="${_cc_rest#* }"
     [ "$_CRON_N" = "-1" ] && echo "65-rescue-receiver: the cron list for $1 is incomplete (more jobs exist than the page returned); treating it as UNKNOWN and adding nothing" >&2
   else
     # RRX-018: neither node nor python3 could read the cron list. That is
@@ -291,6 +294,26 @@ w(x);print(len(h),",".join(h))'
     echo "65-rescue-receiver: WARNING $_CRON_N crons named $1 exist (ids: $_CRON_IDS); not deleting anything" >&2
   fi
   [ "$_CRON_N" -ne 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# _cron_converge NAME CRON COMMAND - run right after _cron_count found NAME.
+# Exactly ONE job by that name whose schedule, command or delivery differs from
+# what this installer adds is rewritten IN PLACE (same id; `cron edit` without
+# --enable/--disable leaves its on/off switch alone). Duplicates (ambiguous),
+# an unknown count, or a job with no id are never edited. Never adds a job.
+# ---------------------------------------------------------------------------
+_cron_converge() {
+  [ "$_CRON_N" = 1 ] && [ -n "$_CRON_IDS" ] && [ "$_CRON_IDS" != "?" ] || return 0
+  [ "$_CRON_DEF" = "$2|$3|none" ] && return 0
+  _cv_id="$_CRON_IDS"; _cv_was="$_CRON_DEF"
+  if "$_OC_BIN" cron edit "$_cv_id" --cron "$2" --command "$3" --no-deliver >&2 \
+     && _cron_count "$1" && [ "$_CRON_DEF" = "$2|$3|none" ]; then
+    echo "65-rescue-receiver: cron $1 ($_cv_id) updated in place to $2 -> $3, delivery none (was: $_cv_was) (READ BACK)"
+  else
+    echo "65-rescue-receiver: WARNING cron $1 ($_cv_id) differs from this installer (now: $_cv_was) and the in-place edit did not read back; left for the next run" >&2
+  fi
+  return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -317,6 +340,7 @@ register_intake_auth_cron() {
   fi
   if _cron_count "$_AUTH_NAME"; then
     echo "65-rescue-receiver: cron $_AUTH_NAME present or unknown (count=$_CRON_N); not added"
+    _cron_converge "$_AUTH_NAME" "$_AUTH_CRON" "bash $_AUTH_CHECK"
     return 0
   fi
   if "$_OC_BIN" cron add --name "$_AUTH_NAME" --cron "$_AUTH_CRON" --no-deliver \
@@ -361,6 +385,7 @@ register_escalate_flush_cron() {
   fi
   if _cron_count "$_FLUSH_NAME"; then
     echo "65-rescue-receiver: cron $_FLUSH_NAME present or unknown (count=$_CRON_N); not added"
+    _cron_converge "$_FLUSH_NAME" "$_FLUSH_CRON" "python3 $_FLUSH_CHECK flush"
     return 0
   fi
   if "$_OC_BIN" cron add --name "$_FLUSH_NAME" --cron "$_FLUSH_CRON" --no-deliver \
