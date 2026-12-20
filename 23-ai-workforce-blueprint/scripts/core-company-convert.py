@@ -3577,6 +3577,46 @@ def _archive_precondition(box, agent_id):
     return True, ""
 
 
+FOLD_MOVES_NAME = "department-fold-moves.json"
+
+
+def _fold_move_rows(src, dest):
+    """[{old_path,new_path,sha256}] for every real file of a folder about to move."""
+    rows = []
+    for dirpath, _dirs, names in os.walk(str(src), followlinks=False):
+        for name in sorted(names):
+            f = Path(dirpath, name)
+            if f.is_symlink():
+                continue
+            try:
+                digest = _sha(f)
+            except OSError:
+                continue
+            rel = f.relative_to(src)
+            rows.append({"old_path": str(f), "new_path": str(Path(dest) / rel), "sha256": digest})
+    return rows
+
+
+def _record_fold_moves(box, rows):
+    """Append the fold's move record to <root>/state/department-fold-moves.json
+    (read by scripts/ready-check.py so moved-with-identical-bytes is not a loss)."""
+    if not rows:
+        return
+    path = Path(box.root) / "state" / FOLD_MOVES_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    moves = [r for r in (data.get("moves") if isinstance(data, dict) else None) or [] if isinstance(r, dict)]
+    seen = {(r.get("old_path"), r.get("new_path")) for r in moves}
+    moves += [r for r in rows if (r["old_path"], r["new_path"]) not in seen]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_json(path, {"moves": moves})
+    except OSError as exc:
+        print("fold-moves record not written (%s): %s" % (path, exc))
+
+
 def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     """MOVE agents/<id> -> agents-retired/<id> (rename only, bytes intact).
 
@@ -3608,7 +3648,9 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     # access scope/head BEFORE the first move, so the first inventory is
     # the loss evidence and no later run can replace it with less.
     _obligation = _persist_obligation(box, dest.name, _freeze_obligation(box, src, dest.name, head_id=head, agent_id=aid))
+    _fold_rows = _fold_move_rows(src, dest)
     _move_folder(src, dest)
+    _record_fold_moves(box, _fold_rows)
     # R1 retention stamp: written into the folder that just landed in
     # agents-retired/, atomically (temp file + os.replace in same dir),
     # before this record is returned/receipted. A crash between rename and
