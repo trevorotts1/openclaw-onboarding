@@ -1086,8 +1086,10 @@ def _cron_owners_map(root):
 def _oneshot_jobs(jobs):
     # A job that runs once and deletes itself (Rescue Rangers rr-check-*, rr-wake-*):
     # read from the job's own schedule kind / delete flag, never from its name.
+    # OpenClaw deletes only when BOTH hold: kind at/on-exit AND deleteAfterRun true
+    # (recurring + deleteAfterRun is never deleted; at + deleteAfterRun false is kept disabled).
     return sorted(_job_name(j) for j in jobs or ()
-                  if j.get("deleteAfterRun") is True or (j.get("schedule") or {}).get("kind") == "at")
+                  if j.get("deleteAfterRun") is True and (j.get("schedule") or {}).get("kind") in ("at", "on-exit"))
 def _jobs_bindings_snapshot(root):
     try: cfg = load(root / "openclaw.json")
     except (OSError, ValueError): cfg = {}

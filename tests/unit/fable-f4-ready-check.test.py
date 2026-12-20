@@ -875,8 +875,12 @@ class ReadyCheck(unittest.TestCase):
         # schedule kind / deleteAfterRun says so; a recurring job that vanishes still fails.
         cfg = json.loads((self.root / "openclaw.json").read_text())
         cfg["cron"] = {"jobs": [
-            {"name": "rr-check-A", "agentId": "main", "deleteAfterRun": True, "schedule": {"kind": "every"}},
-            {"name": "rr-wake-B", "agentId": "main", "schedule": {"kind": "at", "at": "2026-12-12T12:00:00Z"}},
+            {"name": "rr-check-A", "agentId": "main", "deleteAfterRun": True, "schedule": {"kind": "at", "at": "2026-12-12T12:00:00Z"}},
+            {"name": "rr-wake-B", "agentId": "main", "deleteAfterRun": True, "schedule": {"kind": "on-exit"}},
+            # one-shot NAME and delete flag but a recurring schedule: OpenClaw never deletes it.
+            {"name": "rr-check-C", "agentId": "main", "deleteAfterRun": True, "schedule": {"kind": "every", "everyMs": 60000}},
+            # one-shot schedule kept after run (deleteAfterRun false): it stays, disabled.
+            {"name": "rr-check-D", "agentId": "main", "deleteAfterRun": False, "schedule": {"kind": "at", "at": "2026-12-12T12:00:00Z"}},
             {"name": "rr-poll", "agentId": "main", "schedule": {"kind": "every", "everyMs": 300000}}]}
         (self.root / "openclaw.json").write_text(json.dumps(cfg))
         rc_ = json.loads((self.root / "workspace/.core-company-convert.receipt.json").read_text())
@@ -884,14 +888,14 @@ class ReadyCheck(unittest.TestCase):
         (self.root / "workspace/.core-company-convert.receipt.json").write_text(json.dumps(rc_))
         before = self.snap("before.json")
         self.assertEqual(json.loads(before.read_text())["oneshot_jobs"], ["rr-check-A", "rr-wake-B"])
-        cfg["cron"]["jobs"] = [j for j in cfg["cron"]["jobs"] if j["name"] == "rr-poll"]
+        cfg["cron"]["jobs"] = [j for j in cfg["cron"]["jobs"] if j["name"] not in ("rr-check-A", "rr-wake-B")]
         (self.root / "openclaw.json").write_text(json.dumps(cfg))
         rc, out = self.verify(before)
         self.assertEqual(rc, 0, out); self.assertNotIn("job(s) gone", out); self.assertNotIn("retained identities missing", out)
         cfg["cron"]["jobs"] = []
         (self.root / "openclaw.json").write_text(json.dumps(cfg))
         rc, out = self.verify(before)
-        self.assertEqual(rc, 1, out); self.assertIn("1 job(s) gone: rr-poll", out)
+        self.assertEqual(rc, 1, out); self.assertIn("3 job(s) gone: rr-check-C, rr-check-D, rr-poll", out)
 
     def test_cc_db_found_now_when_snapshot_predates_resolver(self):
         # Snapshot taken before shared-utils/cc_paths.py was rolled: deployment null, no db recorded.
