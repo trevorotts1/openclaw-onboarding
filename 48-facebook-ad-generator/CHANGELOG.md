@@ -1,5 +1,31 @@
 # Changelog — Skill 48 (Facebook & Instagram Ad Generator)
 
+## [2.0.17] - 2026-12-20
+
+- Export the ten reviewed S2 primary texts to the PLAI brief verbatim in selection order, including Unicode and line breaks. S7 rejects placeholders, missing text, altered text and reordering; a failed rebuild removes a stale brief. Older receipts must be repaired from the reviewed copy, without regenerating images or changing publish approval.
+
+### Superseded SOP excerpts
+
+These excerpts document the v2.0.16 behavior. The current S2 and S7 SOPs govern the v2.0.17 receipt and handoff.
+
+**Autofail ruleset**
+
+```text
+| AF-FBAD-PLAI-FIELDS | S7-DELIVER | JOB | auto:3 | the PLAI brief is missing a required builder field | `_chk_plai_fields`: every REQUIRED_PLAI_FIELDS field present |
+```
+
+**S2 receipt example**
+
+```text
+    { "hook_chars": 118, "cta_count": 3, "emoji_count": 4 },
+```
+
+**S7 delivery**
+
+```text
+included), plus a human paste-guide. A missing field fails the gate.
+```
+
 ## [2.0.8] - 2026-10-08 - INF002
 
 - Installer installs with or without a KIE key: a keyless box gets one note (install log + install-status.txt), a box with a key gets none. The self-test no longer fails on a box that holds a real key (the keyless proof now hides every store). The KIE lookup reads every store and alias (adds workspace/.env, workspace/secrets/.env, clawd/secrets, service-env, /home/node root), skips a placeholder in favour of a real key in another store, and the balance check stays a run-time check (INF002 A, G).

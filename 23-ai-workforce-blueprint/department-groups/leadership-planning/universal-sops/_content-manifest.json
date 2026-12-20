@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-06T02:08:12Z",
+  "generated_at": "2026-12-20T18:13:56Z",
   "file_count": 116,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -113,12 +113,12 @@
       "bytes": 2456
     },
     "fb-ad-craft/AD-PIPELINE-MANIFEST.json": {
-      "sha256": "4215416f94b75d8acc0d39095437b39eda4d4bdf7657062c68d8a7b177d46c67",
-      "bytes": 39132
+      "sha256": "6c7bfc9e57e34c79187197e81ed50b48fd696b1abf2d60b62ecf8468379065a0",
+      "bytes": 39143
     },
     "fb-ad-craft/MASTER-AD-QC-AUTOFAIL-RULESET.md": {
-      "sha256": "78f5ae473efe51e89ebfbbbada00d01abea77ab6c9dd6bdc728da8058d3f2da3",
-      "bytes": 17582
+      "sha256": "f3622d2689fc920e1a54a509ea4705e86f5f41294b40c8d7706b9b2e5452d253",
+      "bytes": 17679
     },
     "fb-ad-craft/README.md": {
       "sha256": "1797f343117c9872fa1097a7f481841161ab13901ffe4f61c75f46f1981ba9b0",
@@ -137,8 +137,8 @@
       "bytes": 2485
     },
     "fb-ad-craft/SOP-FBAD-04-PRIMARY-TEXT.md": {
-      "sha256": "94cfea3dfec5434440bc7ba744525a7092ae079fcec5a52a5b506e63b49fa08a",
-      "bytes": 3104
+      "sha256": "1202ffca40bdcb85e4a7e961e8f69dc0eab4ca46df327b6d4c221d596a7d5dcb",
+      "bytes": 3577
     },
     "fb-ad-craft/SOP-FBAD-05-HEADLINES.md": {
       "sha256": "8775de7e17de1a31371f9e972c84d78af9daf49c19e29994b88aee5e26fc55da",
@@ -153,8 +153,8 @@
       "bytes": 3375
     },
     "fb-ad-craft/SOP-FBAD-08-DELIVERY.md": {
-      "sha256": "db8359f8d4bc65b92d37173864230193ec27e42d3913df303339c2522fb7afba",
-      "bytes": 4931
+      "sha256": "7a6cc0ef8e8286b408b6ef3aa6fac26cca92a1b13568331376bc1460f10f5ede",
+      "bytes": 5330
     },
     "form-craft/FORM-PIPELINE-MANIFEST.json": {
       "sha256": "f5fa3da222d8751c2b8f8ce6911475eb531595731e01f2bf6ff1d0b14eeda73f",
