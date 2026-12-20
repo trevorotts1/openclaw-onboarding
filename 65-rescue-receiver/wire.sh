@@ -248,9 +248,17 @@ esac
 # ---------------------------------------------------------------------------
 _cron_count() {
   _CRON_N=0; _CRON_IDS=""
-  _cc_json="$("$_OC_BIN" cron list --json --all 2>/dev/null)"
+  # Ask the gateway for ONLY the jobs matching this name (--query), so the answer
+  # stays far below the CLI page size (200) however many jobs the box holds. An
+  # unfiltered list on a box with >200 jobs is a first page that can omit a job
+  # that exists, and the job was re-added on every roll (Beverly Sanders: 24
+  # copies). A CLI without --query falls back to the unfiltered list, and a page
+  # that says more exist (hasMore / total) is UNKNOWN below, never "absent".
+  _cc_json="$("$_OC_BIN" cron list --json --all --query "$1" 2>/dev/null)"
+  [ -n "$_cc_json" ] || _cc_json="$("$_OC_BIN" cron list --json --query "$1" 2>/dev/null)"
+  [ -n "$_cc_json" ] || _cc_json="$("$_OC_BIN" cron list --json --all 2>/dev/null)"
   [ -n "$_cc_json" ] || _cc_json="$("$_OC_BIN" cron list --json 2>/dev/null)"
-  _cc_js='let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const n=process.argv[1],h=[];(function w(o){if(Array.isArray(o))o.forEach(w);else if(o&&typeof o==="object"){if(o.name===n)h.push(o.id||o.jobId||"?");Object.values(o).forEach(w)}})(JSON.parse(d));console.log(h.length+" "+h.join(","))})'
+  _cc_js='let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const n=process.argv[1],h=[];const x=JSON.parse(d);if(x&&(x.hasMore===true||(typeof x.total==="number"&&Array.isArray(x.jobs)&&x.total>x.jobs.length))){console.log("-1 ");return}(function w(o){if(Array.isArray(o))o.forEach(w);else if(o&&typeof o==="object"){if(o.name===n)h.push(o.id||o.jobId||"?");Object.values(o).forEach(w)}})(x);console.log(h.length+" "+h.join(","))})'
   _cc_py='import json,sys
 n=sys.argv[1];h=[]
 def w(o):
@@ -259,7 +267,10 @@ def w(o):
     elif isinstance(o,dict):
         if o.get("name")==n:h.append(str(o.get("id") or o.get("jobId") or "?"))
         [w(v) for v in o.values()]
-w(json.load(sys.stdin));print(len(h),",".join(h))'
+x=json.load(sys.stdin)
+if isinstance(x,dict) and (x.get("hasMore") is True or (isinstance(x.get("total"),int) and isinstance(x.get("jobs"),list) and x["total"]>len(x["jobs"]))):
+    print(-1,"");sys.exit(0)
+w(x);print(len(h),",".join(h))'
   _cc_out=""
   if command -v node >/dev/null 2>&1; then
     _cc_out="$(printf '%s' "$_cc_json" | node -e "$_cc_js" "$1" 2>/dev/null)"
@@ -269,6 +280,7 @@ w(json.load(sys.stdin));print(len(h),",".join(h))'
   fi
   if [ -n "$_cc_out" ]; then
     _CRON_N="${_cc_out%% *}"; _CRON_IDS="${_cc_out#* }"
+    [ "$_CRON_N" = "-1" ] && echo "65-rescue-receiver: the cron list for $1 is incomplete (more jobs exist than the page returned); treating it as UNKNOWN and adding nothing" >&2
   else
     # RRX-018: neither node nor python3 could read the cron list. That is
     # UNKNOWN, not "absent". Callers must not add a job on an unknown.
