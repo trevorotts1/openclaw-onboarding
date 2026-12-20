@@ -611,6 +611,26 @@ python3 "$GUARD" --departments-dir "$UM_DD" --build-state "$TMP/um-bs.json" --js
 python3 "$GUARD" --check-add listings --declared "sales-ops" --naming-map "$NAMING_MAP" >/dev/null 2>&1
 [ "$?" -ne 0 ] && ok "(um-c) new provisioning of undeclared listings still refused" || bad "(um-c) --check-add was not refused"
 
+# um-d — the REAL run-full-install.sh phase 3b block (stubbed helpers): update -> continues, symlinked dept kept,
+# not stamped done; full install -> fail_install. Mirrors the 2026-12-19 box layout (listings -> marketing-growth/listings).
+RFI="$SCRIPT_DIR/../../32-command-center-setup/scripts/run-full-install.sh"
+p3b() { ( UPDATE_ONLY="$1"; BLOCK_B_UPDATE_ONLY="$2"; T="$TMP/p3b"; rm -rf "$T"
+  mkdir -p "$T/oc/workspace/departments/marketing-growth/listings/some-role"; ln -s marketing-growth/listings "$T/oc/workspace/departments/listings"
+  STATE_FILE="$T/state.json"; printf '{}' > "$STATE_FILE"; OC_ROOT="$T/oc"; DEPT_SRC="$T/oc/workspace/departments"; LOG_FILE="$T/log"
+  SKILL_DIR="$SCRIPT_DIR/../../32-command-center-setup"; HOME="$T"
+  log() { echo "[$1] $2"; }; state_get() { echo ""; }; state_set() { echo "STATE_SET $1"; }
+  fail_install() { echo "FAIL_INSTALL $1"; exit 2; }
+  eval "$(sed -n '/^log "INFO" "phase=3b vertical-derivation-guard: starting"/,/^# PHASE 4 — Materialize/p' "$RFI")"
+  [ -L "$DEPT_SRC/listings" ] && [ -d "$DEPT_SRC/marketing-growth/listings/some-role" ] && echo DEPT_KEPT ); }
+O="$(p3b true true)"; RC=$?
+if [ "$RC" = 0 ] && printf '%s' "$O" | grep -q "UNDECLARED_VERTICAL_KEPT: department 'listings' (pack 'real-estate')" \
+   && printf '%s' "$O" | grep -q DEPT_KEPT && ! printf '%s' "$O" | grep -q "STATE_SET\|FAIL_INSTALL"; then
+  ok "(um-d) phase 3b --update-only: WARN, continues, dept kept, not stamped done"
+else bad "(um-d) phase 3b --update-only: rc $RC: $O"; fi
+O="$(p3b false false)"; RC=$?
+[ "$RC" = 2 ] && printf '%s' "$O" | grep -q "FAIL_INSTALL.*VERTICAL_NOT_DECLARED" \
+  && ok "(um-e) phase 3b full install with undeclared listings still fail_install" || bad "(um-e) full install not refused: rc $RC: $O"
+
 echo ""
 echo "--------------------------------------------"
 echo "RESULT: $PASS passed, $FAIL failed"
