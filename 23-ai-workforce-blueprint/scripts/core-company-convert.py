@@ -5190,6 +5190,13 @@ def _canonical_shared_digests(box):
     return out
 
 
+def _outside_digest(text):
+    """sha256 of ``text`` minus machine-written spans, or None if markers look forged."""
+    if _core_files is None or not _core_files._markers_like_ours(text):
+        return None
+    return hashlib.sha256(_outside_blocks(text).encode("utf-8")).hexdigest()
+
+
 def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     """Every moved file still hashes to its recorded ``moved_hashes`` digest.
 
@@ -5209,8 +5216,10 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     if not isinstance(moved_hashes, dict) or not moved_hashes:
         return True, ""
     canonical = _canonical_shared_digests(box)
+    outside = receipt.get("moved_hashes_outside")
+    outside = outside if isinstance(outside, dict) else {}
 
-    def _passes(path_text, now, digests):
+    def _passes(path_text, now, digests, keys=()):
         if now in digests:
             return True
         base = Path(str(path_text)).name
@@ -5224,7 +5233,11 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
                 text = Path(str(path_text)).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 return False
-            return bool(_core_files.writer_reductions(text) & digests)
+            if _core_files.writer_reductions(text) & digests:
+                return True
+            # Changed only INSIDE a machine block after recording (CORE-05 SCOPE-SOUL/MEMORY).
+            want = {outside[k] for k in keys if k in outside}
+            return bool(want) and _outside_digest(text) in want
         return False
 
     covered = set()
@@ -5239,7 +5252,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             now = _sha(text)
         except OSError:
             return False, "moved file missing: %s" % text
-        if not _passes(text, now, digests):
+        if not _passes(text, now, digests, _rel_keys(text, depts_root, agents_dir)):
             return False, "moved file digest mismatch: %s" % text
     for key, digest in moved_hashes.items():
         if key in covered:
@@ -5258,7 +5271,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             now = _sha(hit)
         except OSError:
             return False, "moved file missing: %s" % key
-        if not _passes(hit, now, {digest}):
+        if not _passes(hit, now, {digest}, {key}):
             return False, "moved file digest mismatch: %s" % key
     return True, ""
 
@@ -5454,6 +5467,7 @@ def _record_moved(receipt, written, depts_root, agents_dir):
     if not isinstance(moved_hashes, dict):
         moved_hashes = {}
         receipt["moved_hashes"] = moved_hashes
+    outside = receipt.setdefault("moved_hashes_outside", {})
     moved = []
     for raw in written or ():
         text = str(raw)
@@ -5461,8 +5475,16 @@ def _record_moved(receipt, written, depts_root, agents_dir):
         digest = _moved_hash_at(text, depts_root, agents_dir)
         if digest is None:
             continue
+        try:
+            out_digest = _outside_digest(Path(text).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            out_digest = None
         for key in _rel_keys(text, depts_root, agents_dir):
             moved_hashes[key] = digest
+            if out_digest:
+                outside[key] = out_digest
+            else:
+                outside.pop(key, None)
     return moved
 
 
@@ -6886,6 +6908,7 @@ def _do_convert(box):
         receipt["verdict_before"] = verdict(state)
         receipt["files_moved"] = []
         receipt["moved_hashes"] = {}
+        receipt["moved_hashes_outside"] = {}
         receipt.pop("refused", None)
     before_verdict = receipt.get("verdict_before") or verdict(state)
     receipt["verdict_before"] = before_verdict
