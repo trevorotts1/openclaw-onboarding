@@ -1601,7 +1601,11 @@ class UnreadableFoldersAndNoCommandCenter(unittest.TestCase):
                              local=True, force_cc=False, expected_sha=None)
         self.assertEqual(res.outcome, "FAILED")
         self.assertIn("/Users/x/Downloads/openclaw-master-files", res.outcome_detail)
-        self.assertIn("Full Disk Access", res.outcome_detail)
+        self.assertIn("sandboxd", res.outcome_detail)
+        self.assertIn("smbfs", res.outcome_detail)
+        self.assertIn("Nothing was changed", res.outcome_detail)
+        self.assertNotIn("Full Disk Access", res.outcome_detail)
+        self.assertNotIn("sshd-keygen-wrapper", res.outcome_detail)
 
     def test_detect_on_a_box_without_a_command_center(self):
         res = fr.BoxResult("t", dry_run=False)

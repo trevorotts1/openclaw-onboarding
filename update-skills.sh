@@ -7401,12 +7401,35 @@ release_update_lock() {
   return 0
 }
 
+#=== BEGIN STEP-CLOCK ===
+# Step times: one START and one END line per numbered step, in US Eastern 12-hour
+# time, with the step's elapsed seconds, so a slow box shows which step ate the time.
+# oc_step_begin closes any open step first; the exit trap closes the last one.
+_OC_STEP_LABEL=""
+_OC_STEP_T0=0
+oc_step_clock() { TZ=America/New_York date '+%I:%M:%S %p'; }
+oc_step_end() {
+  [ -n "${_OC_STEP_LABEL:-}" ] || return 0
+  echo "  [step] END   ${_OC_STEP_LABEL} at $(oc_step_clock) Eastern, $((SECONDS - _OC_STEP_T0))s elapsed"
+  _OC_STEP_LABEL=""
+  return 0
+}
+oc_step_begin() {
+  oc_step_end
+  _OC_STEP_LABEL="$1"
+  _OC_STEP_T0=$SECONDS
+  echo "  [step] START ${_OC_STEP_LABEL} at $(oc_step_clock) Eastern"
+  return 0
+}
+#=== END STEP-CLOCK ===
+
 # main()'s EXIT trap. The box-state hook runs GUARDED, so nothing inside it
 # can abort the trap under set -e and skip the lock release; the lock is then
 # ALWAYS released; and the script exits with the status it was already
 # exiting with, never the hook's.
 oc_update_exit_trap() {
   local _rc=$?
+  oc_step_end || true
   oc_skill_box_state_on_exit || true
   oc_run_record_write finished "$_rc" || true
   release_update_lock || true
@@ -12426,6 +12449,7 @@ PYEOF
   # resolve the coaching DB dir inline using the same platform detection
   # already set at the top of this script (OC_CONFIG).
   # ----------------------------------------------------------
+  oc_step_begin "U6b persona index"
   _U6B_MANIFEST="$SKILLS_DIR/shared-utils/prebuilt-index/INDEX-MANIFEST.json"
   [ -f "$_U6B_MANIFEST" ] || _U6B_MANIFEST="$EXTRACTED_DIR/shared-utils/prebuilt-index/INDEX-MANIFEST.json"
 
@@ -12587,6 +12611,8 @@ except Exception:
     _U6B_PERSONA_FAIL=1  # D3: manifest/helper missing means U6b genuinely did not run -- completeness-critical, not benign
     echo "  ⚠️  Persona-index provisioning SKIPPED: manifest or provision helper not found — Step U6b did not run"
   fi
+
+  oc_step_begin "U6c SOP library"
 
   # ----------------------------------------------------------
   # >>> U6C-SOP-LIBRARY-BEGIN  (extracted verbatim by tests/unit/update-skills-u6c-set-e-continuation.test.sh)
@@ -12832,6 +12858,7 @@ except Exception:
   _U6C_CRAFT_PY="$SKILLS_DIR/32-command-center-setup/scripts/ingest-sop-library.py"
   [ -f "$_U6C_CRAFT_PY" ] || _U6C_CRAFT_PY="$EXTRACTED_DIR/32-command-center-setup/scripts/ingest-sop-library.py"
   echo ""
+  oc_step_begin "U6c1b craft-cluster SOPs"
   echo "  Step U6c1b: universal-sops craft-cluster SOP ingest..."
   if [ -z "$_U6C_DB" ] || [ ! -f "$_U6C_DB" ]; then
     echo "  - craft-cluster SOPs: no mission-control.db on this box (Command Center not installed); SKIP (informational)."
@@ -12848,6 +12875,8 @@ except Exception:
     fi
   fi
   unset _U6C_CRAFT_PY _U6C_CRAFT_N
+
+  oc_step_begin "U6c2 SOP embeddings"
 
   # ----------------------------------------------------------
   # >>> U6C2-SOP-EMBEDDINGS-BEGIN  (extracted verbatim by tests/unit/sop-embeddings-independent-gate.test.sh)
@@ -13050,6 +13079,7 @@ except Exception:
   unset _U6D_CANDIDATE _U6D_CC_CANDIDATES _U6D_REMOTE
 
   echo ""
+  oc_step_begin "U6d Command Center config"
   echo "  Step U6d: Command Center departments + branding population check..."
   if [ -z "$_U6D_CC_DIR" ]; then
     echo "  — Command Center runtime config: no installed Command Center checkout — SKIP (informational)."
@@ -13125,6 +13155,8 @@ sys.exit(0 if (isinstance(logo.get("logoUrl"),str) and logo["logoUrl"].strip()) 
       echo "  ⚠ Command Center runtime config verified (departments non-empty; branding non-placeholder); logoUrl is empty — ADVISORY branding gap, NOT blocking the version stamp."
     fi
   fi
+
+  oc_step_end
 
   # ----------------------------------------------------------
   # v10.15.47: WIRING PHASE -- per-skill executed steps (not prose).
@@ -14060,6 +14092,7 @@ PYEOF
         ;;
     esac
 
+    oc_step_begin "skill $SKILL_NAME step 1 installer"
     # Step 1: Run the skill's own executable installer if present
     # Priority: wire.sh > install.sh > scripts/install.sh > scripts/install-*.sh
     #           > setup-*.sh (first match).
@@ -14158,14 +14191,17 @@ PYEOF
       fi
     fi
 
+    oc_step_begin "skill $SKILL_NAME step 2 CORE_UPDATES merge"
     # Step 2: Idempotently merge CORE_UPDATES.md into workspace files
     wire_core_updates "$SKILL_NAME"
 
+    oc_step_begin "skill $SKILL_NAME step 3 OS prereqs"
     # Step 3: Install OS prereqs (ffmpeg/imagemagick for video skills)
     wire_prereqs "$SKILL_NAME"
 
     # Step 4: (GHL MCP wiring moved ABOVE the sentinel -- see the note there.)
 
+    oc_step_begin "skill $SKILL_NAME step 5 prereq check"
     # Step 5 (v12.0.0): Per-skill prerequisite check -- NOT sentinel-gated.
     # Runs on every wiring pass so a prereq satisfied between runs clears on
     # the next update. Exit 2 = installed-with-missing-prereqs (note + continue).
@@ -14181,6 +14217,7 @@ PYEOF
       fi
     fi
 
+    oc_step_end
     # Mark skill as wired for this version -- UNLESS its own installer
     # failed. This is the fix for tonight's false alarm: the sentinel used to
     # be written unconditionally, so a failed `wire.sh` (e.g. the Rescue
