@@ -44,6 +44,24 @@ else
   echo "OK: README top banner version matches /version ($BANNER_VER)"
 fi
 
+# Banner headline must be the latest CHANGELOG entry: same version AND same title
+# (bump-version.sh step 13 writes it; this catches a number bumped over old words).
+if [ -f CHANGELOG.md ]; then
+  if ! python3 - <<'PYEOF'
+import re, sys
+cl = re.search(r'^## \[(v[0-9.]+)\]\s+-\s+\S+\s+-\s+(.+?)\s*$', open("CHANGELOG.md").read(), re.M)
+bn = re.search(r'^> \*\*(v[0-9.]+) *[-\u2014] *(.*?)\*\*', open("README.md").read(), re.M)
+norm = lambda t: t.strip().rstrip('.').strip()
+if not cl or not bn:
+    sys.exit("README DRIFT: cannot parse latest CHANGELOG entry or README banner headline")
+if (cl.group(1), norm(cl.group(2))) != (bn.group(1), norm(bn.group(2))):
+    sys.exit("README DRIFT: banner headline '%s - %s' != latest CHANGELOG entry '%s - %s'"
+             % (bn.group(1), norm(bn.group(2)), cl.group(1), norm(cl.group(2))))
+print("OK: README banner headline matches latest CHANGELOG entry (%s)" % cl.group(1))
+PYEOF
+  then FAIL=1; fi
+fi
+
 # Banner's "Paired Command Center: **vX.Y.Z**" must equal cc-compat.json's pinnedTag.
 if [ -f cc-compat.json ]; then
   PINNED_TAG=$(python3 -c "import json; print(json.load(open('cc-compat.json'))['commandCenter']['pinnedTag'])" 2>/dev/null || echo "MISSING")

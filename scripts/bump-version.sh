@@ -805,6 +805,20 @@ new = re.sub(r'(^## Current release: )v[0-9]+\.[0-9]+\.[0-9]+',
              r'\1' + target, content, count=1, flags=re.MULTILINE)
 new = re.sub(r'(^> \*\*)v[0-9]+\.[0-9]+\.[0-9]+( )',
              r'\1' + target + r'\2', new, count=1, flags=re.MULTILINE)
+# Headline TEXT follows the CHANGELOG entry title for TARGET (when that entry
+# already exists), so the banner never names a new version over an old release's
+# words. check-readme-current-release.sh fails CI if they ever differ.
+try:
+    m = re.search(r'^## \[' + re.escape(target) + r'\]\s+-\s+\S+\s+-\s+(.+?)\s*$',
+                  open("$REPO_ROOT/CHANGELOG.md").read(), flags=re.MULTILINE)
+except OSError:
+    m = None
+if m:
+    title = m.group(1).rstrip('.')
+    new = re.sub(r'^> \*\*v[0-9]+\.[0-9]+\.[0-9]+ *[-\u2014] *.*?\*\*',
+                 lambda _: '> **' + target + ' - ' + title + '.**', new, count=1, flags=re.MULTILINE)
+else:
+    print("WARN: no CHANGELOG entry for " + target + " yet - README headline text NOT updated; add the entry and re-run bump-version.sh", file=__import__('sys').stderr)
 open(p, "w").write(new)
 PYEOF
   if [ -f "$F_CC_COMPAT" ]; then

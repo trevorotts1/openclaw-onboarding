@@ -7,7 +7,9 @@
 > or unused evidence fails closed. This release does not change numeric quotas
 > or the duration formula, and does not update active client runs.
 
-> **v28.0.25 - Roll blockers: one-shot rescue jobs, vertical departments on update, digest records, converter digest, duplicate rescue cron jobs, test home leak.** See the CHANGELOG entry for each fix.
+> **v28.0.25 - Fold moves recorded and proved: alias renames, links back into a folded folder, ready-check fold rules.** See the CHANGELOG entry for each fix.
+>
+> **v28.0.23 - Roll blockers: one-shot rescue jobs, vertical departments on update, digest records, converter digest, duplicate rescue cron jobs, test home leak.** See the CHANGELOG entry for each fix.
 >
 > **v28.0.22 - Another program on the GHL MCP port, a linked runtime media folder and a twin General head card no longer fail updates.** The GHL MCP retirement check counts its port as live only when this install's own GHL MCP holds it; any other program (the operator Mac's Freefall app) gets one info line and is left running. An OpenClaw runtime `media/` folder, direct or linked, is never read as a department by the library gate. `reconcile_cc` no longer makes a second `dept-general` workspace beside `general-task`, so the twin head card is cleared.
 >

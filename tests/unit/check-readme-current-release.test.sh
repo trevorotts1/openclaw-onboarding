@@ -32,6 +32,7 @@ write_fixture() {
 
 Body text.
 EOF
+  rm -f "$TMP/CHANGELOG.md"
   cat > "$TMP/cc-compat.json" <<EOF
 {"onboardingVersion": "${repo_ver}", "commandCenter": {"pinnedTag": "${pinned}"}}
 EOF
@@ -85,6 +86,13 @@ expect_fail "stale top-banner version"
 #    pin frozen at v7.1.5 while cc-compat.json pinnedTag moved to v7.6.68) -> fails.
 write_fixture "v25.1.95" "v25.1.95" "v25.1.95" "v7.6.68" "v7.1.5"
 expect_fail "stale paired Command Center pin"
+
+# 5-6. Banner headline vs latest CHANGELOG entry (the v28.0.23-text-under-v28.0.25 defect).
+write_fixture "v25.1.95" "v25.1.95" "v25.1.95" "v7.6.68" "v7.6.68"
+printf '## [v25.1.95]  -  2026-01-01  -  Some description\n\n- x\n' > "$TMP/CHANGELOG.md"
+expect_pass "banner headline matches CHANGELOG"
+printf '## [v25.1.95]  -  2026-01-01  -  Different words\n\n- x\n' > "$TMP/CHANGELOG.md"
+expect_fail "banner headline text differs from CHANGELOG"
 
 echo ""
 echo "check-readme-current-release.test.sh: $pass passed, $fail failed"
