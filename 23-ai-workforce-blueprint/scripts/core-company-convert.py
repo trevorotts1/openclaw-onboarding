@@ -3608,8 +3608,8 @@ def _record_fold_moves(box, rows):
     except (OSError, ValueError):
         data = {}
     moves = [r for r in (data.get("moves") if isinstance(data, dict) else None) or [] if isinstance(r, dict)]
-    seen = {(r.get("old_path"), r.get("new_path")) for r in moves}
-    moves += [r for r in rows if (r["old_path"], r["new_path"]) not in seen]
+    seen = {(r.get("old_path"), r.get("new_path"), r.get("sha256")) for r in moves}
+    moves += [r for r in rows if (r["old_path"], r["new_path"], r["sha256"]) not in seen]
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         _write_json(path, {"moves": moves})
