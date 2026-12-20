@@ -308,9 +308,15 @@ log() { echo "[weekly-full-update $(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 # is killed on every exit path (trap below). Still never messages the client.
 WFU_STARTED_AT="$(date +%s)"
 WFU_HEARTBEAT_PID=""
+# Eastern 12-hour clock on every step start and end, so a slow box shows which step ate the time.
+_wfu_clock() { TZ=America/New_York date '+%I:%M:%S %p'; }
+_wfu_stage_begin() {
+  WFU_STARTED_AT="$(date +%s)"
+  log "step START $1 at $(_wfu_clock) Eastern"
+}
 _wfu_stage() {
   local now; now="$(date +%s)"
-  log "stage: $1 took $((now - WFU_STARTED_AT))s (cumulative)"
+  log "stage: $1 took $((now - WFU_STARTED_AT))s (cumulative); step END $1 at $(_wfu_clock) Eastern, $((now - WFU_STARTED_AT))s elapsed"
   WFU_STARTED_AT="$now"
 }
 _wfu_heartbeat_start() {
@@ -510,6 +516,7 @@ R="${ONBOARDING_CLONE:-$B/fleet-refresh/onboarding}"
 if [ -z "${ONBOARDING_CLONE:-}" ] && [ -e "$R" ] && [ "$(git -C "$R" remote get-url origin 2>/dev/null)" != "$REPO_URL" ]; then
   rm -rf "$R"
 fi
+_wfu_stage_begin "sync-onboarding-copy"
 PREV="$(git -C "$R" rev-parse HEAD 2>/dev/null || true)"
 if [ -d "$R/.git" ]; then
   # Tool-owned copy, but an old scrub (or anyone) can leave edits in it, and
@@ -551,6 +558,7 @@ elif ! { mkdir -p "$(dirname "$R")" && _release_clone_source "$R" "$REPO_URL"; }
   # path — overwriting it leaked the heartbeat and the shared lease
   # (QC finding, weekly-full-update.sh:420).
   trap '_wfu_heartbeat_stop; _wfu_stage "total"; _wfu_lease_release; rm -f "$tmp"' EXIT
+  _wfu_stage_begin "download-fallback-updater"
   curl -fsSL --max-time 60 "$UPDATER_URL" -o "$tmp" || { log "ERROR: could not download update-skills.sh"; exit 1; }
   _wfu_stage "download-fallback-updater"
   _wfu_heartbeat_start "update-skills (fallback transport)"
@@ -568,6 +576,7 @@ export FLEET_PREV_ONBOARDING_SHA="$PREV"   # rollback target for the snapshot
 # No `exec`: stage timing + heartbeat need the parent alive around the long
 # fleet-refresh stage (incl. the slow update-skills stage inside it). The
 # fleet-refresh exit code still passes straight through as this script's.
+_wfu_stage_begin "fleet-refresh"
 _wfu_heartbeat_start "fleet-refresh (onboarding + command-center update)"
 bash "$R/scripts/fleet-refresh.sh" --local --apply $WFU_FLAGS
 _rc=$?
