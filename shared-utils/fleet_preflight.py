@@ -450,7 +450,11 @@ def check_providers(root: Path, wanted: set | None = None) -> dict:
         if p not in MODEL_PROVIDERS:
             repo = _repo_smoke(p, root) if p in REPO_SMOKE else None
             if repo and repo[0] != "warn":
-                out[p] = {"status": repo[0], "source": "repo-smoke", "detail": repo[1]}
+                # Trevor, 2026-12-20: a Gemini 402/any Gemini failure is a WARN, never a fail.
+                st = "warn" if p == "gemini" and repo[0] == "fail" else repo[0]
+                out[p] = {"status": st, "source": "repo-smoke", "detail": repo[1]}
+                if p == "gemini":
+                    out[p].update(enforced=False, informational=True)
                 continue
             ext = read_external_provider_standing(root, p)
             if ext:

@@ -1968,6 +1968,11 @@ def step_embedding_health(
                                          if emb_result.get("overall") == "pass" else "warn")
     except Exception as exc:
         msg = f"embedding_health.run_embedding_health raised: {exc}"
+        if _gemini_related_update_error(msg) or "payment required" in msg.lower() or "402" in msg:
+            # Trevor, 2026-12-20: a Gemini 402 / billing error never fails the update.
+            res.steps["embedding-health"] = "warn:gemini informational only"
+            _warn(f"  embedding-health: Gemini-related, informational (never fails an update): {exc}")
+            return {"overall": "warn", "errors": [], "warnings": [msg]}
         res.step_fail("embedding-health", msg)
         return {"overall": "fail", "errors": [msg]}
 
