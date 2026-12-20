@@ -1,3 +1,10 @@
+## [v28.0.24]  -  2026-12-20  -  Mac app self-update during an atomic upgrade, one forced doctor pass, outage clock, and legacy-gate test coverage
+
+Merges two branches (PRs 4675, 4676) on top of v28.0.23.
+
+- `scripts/oc-atomic-upgrade.sh` (4675): the Mac app's self-update keys are turned off while the app is quit and verified after relaunch; `doctor` runs once with `--force` when the workspace-moves proof is clean; the down-time window closes a tenth early; the outage clock stops at the first healthz 200. Tests in `tests/unit/oc-atomic-upgrade.test.sh`.
+- `tests/unit/legacy-agents-list-gate.test.sh`, `tests/unit/oc-atomic-upgrade.test.sh` (4676, test only): the legacy gate test extracts the four Z21 store-cap helpers and builds a fake install; the atomic upgrade test setup copies `oc-sqlite-store-cap.py` next to the mutation copies, uses a non-empty fake `dist/index.js`, and uses `id -u` instead of 501. Both branches touched `oc-atomic-upgrade.test.sh`; every change from both is kept. Risk: LOW.
+
 ## [v28.0.23]  -  2026-12-19  -  Roll blockers: one-shot rescue jobs, vertical departments on update, digest records, converter digest, duplicate rescue cron jobs, test home leak
 
 Merges six branches (PRs 4668, 4669, 4670, 4671, 4672, 4673) on top of v28.0.22.
