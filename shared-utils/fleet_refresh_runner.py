@@ -1968,7 +1968,8 @@ def step_embedding_health(
                                          if emb_result.get("overall") == "pass" else "warn")
     except Exception as exc:
         msg = f"embedding_health.run_embedding_health raised: {exc}"
-        if _gemini_related_update_error(msg) or "payment required" in msg.lower() or "402" in msg:
+        # Only an error that names Gemini: a non-Gemini 402 (e.g. OpenRouter out of credit) still fails.
+        if _gemini_related_update_error(msg) or re.search(r"gemini|generativelanguage\.googleapis", msg, re.I):
             # Trevor, 2026-12-20: a Gemini 402 / billing error never fails the update.
             res.steps["embedding-health"] = "warn:gemini informational only"
             _warn(f"  embedding-health: Gemini-related, informational (never fails an update): {exc}")
