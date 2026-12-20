@@ -4812,22 +4812,40 @@ def _cron_session_key_for(job, head_id):
     """The job's session key moved to the new agent: ``agent:<old>:<rest>`` -> ``agent:<new>:<rest>``.
 
     The gateway refuses an agent change that leaves the key on the old agent, so
-    agent and session go in one edit. None when the job has no such key.
+    agent and session go in one edit. The key is read from every shape a list or
+    store row carries it in (top level, ``session.key``, payload). A main-session
+    job that lists no key at all is on the agent's default ``agent:<old>:main``.
+    None when the job has no key to move.
     """
-    key = str(job.get("sessionKey") or job.get("session_key") or "")
+    if not isinstance(job, dict):
+        return None
+    sess = job.get("session") if isinstance(job.get("session"), dict) else {}
+    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    key = ""
+    for cand in (job.get("sessionKey"), job.get("session_key"), sess.get("key"),
+                 sess.get("sessionKey"), payload.get("sessionKey")):
+        if isinstance(cand, str) and cand.strip():
+            key = cand.strip()
+            break
+    if not key and str(job.get("sessionTarget") or "").strip().lower() == "main" and _job_agent(job):
+        key = "agent:%s:main" % _job_agent(job)
     parts = key.split(":", 2)
     if len(parts) == 3 and parts[0] == "agent" and parts[1]:
         return "agent:%s:%s" % (head_id, parts[2])
     return None
 
 
-def _cron_repoint(job_id, head_id, box=None):
+def _cron_repoint(job_id, head_id, box=None, job=None):
     """Re-point one job through the gateway (``openclaw cron edit``), agent and session together.
 
     The flag is the one ``openclaw cron edit --help`` literally lists. The job's
     session key moves to the new agent in the same edit; enabled state and
-    schedule are never passed, so they stay as they are. There is no direct
-    state-DB write: a gateway refusal comes back as ``(False, <gateway error>)``
+    schedule are never passed, so they stay as they are. ``job`` is the row the
+    caller already holds (a second list can miss it); without it the job is
+    looked up. If the gateway still answers that an agent-scoped session key
+    belongs to the old agent (the key was not visible to read), the edit is
+    retried once with the head's default ``agent:<head>:main`` key. There is no
+    direct state-DB write: a refusal comes back as ``(False, <gateway error>)``
     and the store is left alone, so the gateway's view and the store cannot split.
     """
     exe = _openclaw()
@@ -4840,12 +4858,19 @@ def _cron_repoint(job_id, head_id, box=None):
     if code != 0 or flag is None:
         return False, "installed build has no cron edit agent flag"
     argv = [exe, "cron", "edit", str(job_id), flag, str(head_id)]
-    jobs, _ok = _cron_list(box)
-    job = next((j for j in jobs if _job_key(j) == str(job_id)), None)
+    if job is None:
+        jobs, _ok = _cron_list(box)
+        job = next((j for j in jobs if _job_key(j) == str(job_id)), None)
     skey = _cron_session_key_for(job, head_id) if job else None
-    if skey and "--session-key" in text:
+    can_key = "--session-key" in text
+    if skey and can_key:
         argv += ["--session-key", skey]
     code, out = _run(argv, timeout=30, env_extra=env)
+    target = str((job or {}).get("sessionTarget") or "main").strip().lower()
+    if code != 0 and can_key and not skey and target == "main" \
+            and "session key belongs to" in (out or ""):
+        code, out = _run(argv + ["--session-key", "agent:%s:main" % head_id],
+                         timeout=30, env_extra=env)
     return code == 0, (out or "cron edit")[-200:]
 
 
@@ -6158,7 +6183,7 @@ def _bindings_undo(box, agent_id, moved):
     _config_write(box, back)
 
 
-def _move_jobs(box, agent_id, head_id):
+def _move_jobs(box, agent_id, head_id, failed=None):
     """Item 6: re-point each job with the installed build's own command, then prove it.
 
     Z06 B1/B2: the list is the whole cross-checked inventory (``_cron_inventory``),
@@ -6173,8 +6198,11 @@ def _move_jobs(box, agent_id, head_id):
     for job in owned:
         key = _job_key(job)
         name = str(job.get("name") or key)
-        good, detail = _cron_repoint(key, head_id, box)
+        good, detail = _cron_repoint(key, head_id, box, job=job)
         if not good:
+            if failed is not None:
+                failed.append({"name": name, "id": key, "from": agent_id, "to": head_id,
+                               "error": str(detail).strip()})
             return False, "scheduled job not moved: %s (%s)" % (name, str(detail).strip()), moved
         moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
     if moved:
@@ -6254,8 +6282,10 @@ def _fold_one(box, receipt, agent_id, head_id):
     flush_receipt(box, receipt)  # receipt on disk BEFORE anything is removed
     if not ok:
         return "failed", detail
-    ok, detail, moved_j = _move_jobs(box, agent_id, head_id)
+    not_moved = []
+    ok, detail, moved_j = _move_jobs(box, agent_id, head_id, failed=not_moved)
     row["jobs_moved"] = moved_j
+    row["jobs_not_moved"] = not_moved
     if not ok and moved_b:
         _bindings_undo(box, agent_id, moved_b)
         # Z06 B4: keep the before/after record (with each row's undo verdict)
