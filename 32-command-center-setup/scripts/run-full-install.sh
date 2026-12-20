@@ -3460,7 +3460,10 @@ else
   elif [[ ! -d "$DEPT_SRC" ]]; then
     log "WARN" "phase=3b vertical-derivation-guard: $DEPT_SRC missing — nothing to audit yet, skipping"
   else
-    VG_OUT="$(python3 "$VERTICAL_GUARD" --departments-dir "$DEPT_SRC" \
+    # Update mode: a department already on disk warns and is kept (never fails
+    # the update, never removed); a full install / new provisioning stays fatal.
+    VG_MODE_ARG=""; [[ "$BLOCK_B_UPDATE_ONLY" == "true" ]] && VG_MODE_ARG="--update-mode"
+    VG_OUT="$(python3 "$VERTICAL_GUARD" --departments-dir "$DEPT_SRC" $VG_MODE_ARG \
       --build-state "$STATE_FILE" \
       --out "$OC_ROOT/workspace/provisioning/vertical-derivation.json" --json 2>>"$LOG_FILE")"
     VG_RC=$?

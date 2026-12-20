@@ -596,6 +596,21 @@ RC=$(sp_run '{"companyMode":"interview","verticalPacks":{"detectedPacks":[]},"st
 python3 "$GUARD" --check-add listings --declared "sales-ops" --naming-map "$NAMING_MAP" >/dev/null 2>&1
 [ "$?" -ne 0 ] && ok "(sp-d) --check-add listings still refused" || bad "(sp-d) --check-add was not refused"
 
+# um — UPDATE MODE: undeclared dept already on disk -> WARN, rc 0, untouched; new add still refused.
+UM_DD="$(mk_departments_dir um listings)"; printf '%s' "$BS_NONE" > "$TMP/um-bs.json"
+UM_OUT="$(python3 "$GUARD" --departments-dir "$UM_DD" --build-state "$TMP/um-bs.json" --update-mode --json --out "$TMP/um.json" 2>"$TMP/um.err")"; RC=$?
+if [ "$RC" = 0 ] && printf '%s' "$UM_OUT" | python3 -c "
+import json,sys;r=json.load(sys.stdin);assert r['verdict']=='WARN' and not r['violations']
+assert [x['id'] for x in r['undeclaredKeptDepartments']]==['listings']
+assert any('UNDECLARED_VERTICAL_KEPT' in w and \"'listings'\" in w and \"'real-estate'\" in w for w in r['warnings'])" \
+   && [ -d "$UM_DD/listings/some-role" ]; then
+  ok "(um-a) update mode: undeclared existing listings -> WARN, rc 0, dept untouched"
+else bad "(um-a) expected rc 0 + WARN + dept kept, got rc $RC"; fi
+python3 "$GUARD" --departments-dir "$UM_DD" --build-state "$TMP/um-bs.json" --json --out "$TMP/um2.json" >/dev/null 2>&1
+[ "$?" = 3 ] && ok "(um-b) same dir WITHOUT --update-mode still rc 3" || bad "(um-b) install-mode must still fail"
+python3 "$GUARD" --check-add listings --declared "sales-ops" --naming-map "$NAMING_MAP" >/dev/null 2>&1
+[ "$?" -ne 0 ] && ok "(um-c) new provisioning of undeclared listings still refused" || bad "(um-c) --check-add was not refused"
+
 echo ""
 echo "--------------------------------------------"
 echo "RESULT: $PASS passed, $FAIL failed"

@@ -113,10 +113,14 @@ WHY THIS CANNOT BECOME A BLANKET BYPASS
 
 USAGE
   python3 vertical-derivation-guard.py --departments-dir DIR [--build-state PATH]
-      [--core-answers PATH] [--naming-map PATH] [--out PATH] [--json]
+      [--core-answers PATH] [--naming-map PATH] [--out PATH] [--json] [--update-mode]
   python3 vertical-derivation-guard.py --check-add DEPT_ID
       [--declared pack1,pack2 | --build-state PATH | --core-answers PATH]
       [--naming-map PATH]
+
+UPDATE MODE (--update-mode): a department already on disk and undeclared is a WARN
+  (rc 0, verdict "WARN"), kept exactly as is -- never removed. New provisioning is
+  still refused by --check-add. run-full-install.sh phase 3b passes it on --update-only.
 
 EXIT CODES (audit mode, mirrors department-floor.py's convention)
   0  PASS — provisioned vertical-specific departments subset declared verticals
@@ -616,8 +620,12 @@ def grandfather_ruling(provisioned_entry, demotion, build_state, departments_dir
 
 
 def evaluate_vertical_derivation(departments_dir=None, build_state=None, core_answers=None,
-                                 naming_map=None, dir_birth_times=None):
+                                 naming_map=None, dir_birth_times=None, update_mode=False):
     """
+    update_mode=True: a department ALREADY on disk is never a failure and is never
+    removed -- each undeclared one becomes ONE WARN line, rc 0, verdict "WARN".
+    New provisioning is gated by check_add(), which update_mode does not touch.
+
     Compare provisioned vertical-specific departments (disk truth) to
     declared verticals (build-state record, or re-derived from core_answers,
     or fail-closed empty). Returns a verdict dict — see module docstring for
@@ -735,9 +743,18 @@ def evaluate_vertical_derivation(departments_dir=None, build_state=None, core_an
                 n=len(grandfathered), ids=", ".join(sorted(g["id"] for g in grandfathered)))
         )
 
-    verdict = "FAIL" if violations else "PASS"
+    undeclared_kept = []
+    if update_mode and violations:
+        undeclared_kept, violations = violations, []
+        for v in undeclared_kept:
+            warnings.append(
+                f"UNDECLARED_VERTICAL_KEPT: department '{v['id']}' (pack '{v['pack']}') is on disk "
+                f"without an interview declaration; update mode keeps it exactly as it is -- "
+                f"never removed, never fails the update.")
+    verdict = "FAIL" if violations else ("WARN" if undeclared_kept else "PASS")
     return {
         "rc": 3 if violations else 0,
+        "undeclaredKeptDepartments": undeclared_kept,
         "departmentsDir": str(dd),
         "declaredSource": declared_source,
         "declaredVerticals": [{"pack": k, "matchedKeywords": v} for k, v in sorted(declared.items())],
@@ -767,6 +784,8 @@ def evaluate_vertical_derivation(departments_dir=None, build_state=None, core_an
                 "department(s) [" + ", ".join(sorted(g["id"] for g in grandfathered))
                 + "] — reported, not fatal, NOT cleaned up"
             )
+            if not violations and not undeclared_kept else
+            "update mode: " + str(len(undeclared_kept)) + " undeclared department(s) already on disk kept, WARN only"
             if not violations else "; ".join(v["reason"] for v in violations)
         ),
     }
@@ -947,7 +966,8 @@ def main(argv):
     ca_path = _arg("--core-answers")
     ca = _load_json_arg(ca_path) if ca_path else None
 
-    verdict = evaluate_vertical_derivation(departments_dir=dd, build_state=bs, core_answers=ca, naming_map=nm)
+    verdict = evaluate_vertical_derivation(departments_dir=dd, build_state=bs, core_answers=ca, naming_map=nm,
+                                           update_mode="--update-mode" in argv)
 
     out_arg = _arg("--out")
     if out_arg:
