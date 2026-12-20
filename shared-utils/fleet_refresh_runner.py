@@ -2761,8 +2761,11 @@ def _find_999_checkout() -> Optional[Path]:
     for cand in seen:
         # A real checkout carries the repo's own install doc + skill manifest;
         # an installed skill copy under ~/.claude does not.
-        if all((cand / f).is_file() for f in (_999_INSTALLER, "AGENT_INSTALL.md", "CONTROL/bundled-skills.txt")):
-            return cand
+        try:
+            if all((cand / f).is_file() for f in (_999_INSTALLER, "AGENT_INSTALL.md", "CONTROL/bundled-skills.txt")):
+                return cand
+        except OSError as e:  # ~/Documents or ~/Downloads refused to a background job (macOS privacy)
+            _warn(f"WARN: cannot read {cand} ({e.strerror}); not checked for 999-setup")
     return None
 
 
@@ -4656,11 +4659,12 @@ def _finish_run(res: BoxResult, compat: dict, pinned_onboarding_tag: str, paths:
     # Step 9: log (skipped in verify-only as it's read-only mode)
     if not verify_only:
         try:
-            step_log(paths, res, dry_run, pinned_onboarding_tag, cc_tag)
-        except OSError as e:
-            # ~/Downloads denied to a background job (macOS privacy): the log is optional.
-            _warn(f"WARN: cannot write the refresh log in {paths.get('master_files')} ({e.strerror}); skipping that step")
-            res.step_skip("log", f"folder not writable: {e.strerror}")
+            # The log lives in ~/Downloads on a Mac: refused (macOS privacy) or hung, it is
+            # skipped with one WARN (bounded_probe), never a failed or hung box.
+            from detect_platform import bounded_probe  # type: ignore
+            if bounded_probe(lambda: step_log(paths, res, dry_run, pinned_onboarding_tag, cc_tag) or True,
+                             f"{paths.get('master_files')}/zero-human-company", False) is not True:
+                res.step_skip("log", "refresh-log folder unreadable or not answering (macOS privacy)")
         except Exception as e:
             res.step_fail("log", str(e))  # noqa: PERF203
 
