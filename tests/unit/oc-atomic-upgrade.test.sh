@@ -3029,10 +3029,11 @@ else
   fail "Wsm-e: mutant=${MUTWE:-none} rc=$RCWE doctor_calls=$(doctor_calls "$KST"). Output: $OUTWE"
 fi
 
-# g. THE 2026-12-19 SHAPE: a slow doctor (310 simulated seconds per run) on a box with a moved folder. One run fits in the
-#    box's life; the old order needed two, and the second never got to start inside the 300s down-time rule.
+# g. THE 2026-12-19 SHAPE: a slow doctor (200 simulated seconds per run) on a box with a moved folder. One run fits inside
+#    the 270s window (300s less the tenth kept for the restart); the old order needed two (400s), past the 300s rule.
+#    (A 310s run can never pass: one run alone is over the 300s rule and the summary says so.)
 ws_box bwsg; echo wsmove > "$KST/doctor_mode"
-printf '%s' "$(date +%s)" > "$KST/clock"; printf '1' > "$KST/clock_rate"; printf '310' > "$KST/doctor_burn"
+printf '%s' "$(date +%s)" > "$KST/clock"; printf '1' > "$KST/clock_rate"; printf '200' > "$KST/doctor_burn"
 OUTWG="$(T_CLOCK_CMD="$KS/clock" run_atomic "$KH" "$KS" "$KST")"; RCWG=$?
 if [ "$RCWG" -eq 0 ] && [ "$(doctor_calls "$KST")" = "1" ] && [ "$(cat "$KST/version")" = "$NEW_V" ] && ! grep -q 'the 300s rule' <<<"$OUTWG"; then
   pass "Wsm-g: with a slow doctor and a moved department folder the upgrade needs ONE doctor run and finishes (rc=0), not two"
