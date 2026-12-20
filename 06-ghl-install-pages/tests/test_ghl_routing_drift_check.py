@@ -401,3 +401,18 @@ class TestThrowawayCleanup:
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+# ── no Vercel token anywhere: clean skip, not an error ───────────────────────
+
+def test_main_skips_cleanly_when_no_vercel_token(monkeypatch, capsys, tmp_path):
+    import ghl_vercel
+
+    def _none(env=None):
+        raise ghl_vercel.VercelTokenError("No Vercel API token found.")
+
+    monkeypatch.setattr(ghl_vercel, "resolve_token", _none)
+    rc = rdc.main(
+        ["--evidence-root", str(tmp_path / "e"), "--project-dir", str(tmp_path / "p")])
+    out = capsys.readouterr().out.strip()
+    assert rc == 0 and out == "skipped: no Vercel token"
