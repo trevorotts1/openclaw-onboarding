@@ -1580,6 +1580,10 @@ def verify(a):
         if name.lower() in _old: continue  # shipped old name, folded to its new home (bytes proven by the digest check)
         if name not in now_cust: fails.append("1 data-safe: custom department folder gone: %s" % name)
         elif now_cust[name] < cnt: fails.append("1 data-safe: custom %s files %d -> %d" % (name, cnt, now_cust[name]))
+    for t in trees:  # a top-level department link whose folder was renamed away (billing -> finance-legal/billing)
+        try: warns += ["dangling department link: %s -> %s" % (p, os.readlink(p))
+                       for p in sorted(e.path for e in os.scandir(t) if e.is_symlink() and not os.path.exists(e.path))]
+        except OSError: continue
     # 2 box healthy
     # Z07/B2: missing expected evidence (no updater rc, no CC health url) is
     # NOT a warning any more - absence of proof cannot read READY. The one
