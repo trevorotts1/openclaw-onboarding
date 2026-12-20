@@ -254,7 +254,21 @@ def is_live_state(rel):
     if parts[-1] == "SUPERVISOR_CHECKPOINT.md" and "recovery-supervisor" in parts: return True
     if parts[-1] == "supervisor-state.json" and "recovery-supervisor" in parts and "state" in parts: return True
     if "repair-desk" in parts and "state" in parts and parts[-1] == "state.json": return True
+    # Presentations scheduler status: two launchd jobs and the updater rewrite these with timestamps every few minutes.
+    if "presentations" in parts:
+        if parts[-1] == ".scheduler-readiness.json": return True
+        if "runs" in parts and parts[-1] in ("scheduler-readiness-watchdog.json", "supervisor-restarts.json",
+                                              "scheduler-readiness-intake-poll.json"): return True
     return False
+def norm_dept_path(rel, table):
+    # A folder fold renames a specialty to its alias and nests it under its group; compare paths with both undone.
+    al = {str(k).lower(): str(v).lower() for k, v in ((table or {}).get("aliases") or {}).items()}
+    deps = (table or {}).get("departments") or {}
+    groups = {str(g).lower() for g in deps}
+    specs = {str(x).lower() for d in deps.values() if isinstance(d, dict) for x in (d.get("specialties") or ())}
+    segs = [al.get(p, p) for p in (p.lower() for p in str(rel).replace("\\", "/").split("/") if p)]
+    # Only a group that NESTS a specialty is dropped: finance-legal/MEMORY.md never equals creative-media/MEMORY.md (D04).
+    return "/".join(p for i, p in enumerate(segs) if not (p in groups and i + 1 < len(segs) and segs[i + 1] in specs))
 def is_append_only(rel):
     parts = [p for p in str(rel).replace("\\", "/").split("/") if p]
     return bool(parts) and parts[-1] == "PLAYBOOK.md" and "repair-desk" in parts
@@ -1019,6 +1033,12 @@ def path_identity_verify(before, root, fails, warns):
     plan = move_plan([Path(p) for p in before.get("trees") or []])
     for old, row in plan["by_before"].items():
         if row.get("path_after"): pairs.add((old, row["path_after"]))
+    table = table_of(root)
+    moved = []  # (old_path, new_path, sha) rows the fold recorded
+    _fm = _json_state(root / "state" / FOLD_MOVES)
+    for r in (_fm.get("moves") or []) if isinstance(_fm, dict) else []:
+        if isinstance(r, dict) and r.get("old_path") and r.get("new_path") and r.get("sha256"):
+            moved.append((str(r["old_path"]).replace(os.sep, "/"), str(r["new_path"]), str(r["sha256"])))
     bad = []
     for tkey, rels in ((before.get("hash_set") or {}).get("departments") or {}).items():
         tree = Path(tkey)
@@ -1036,6 +1056,20 @@ def path_identity_verify(before, root, fails, warns):
         for rel, d in cur.items(): by_digest.setdefault(d, []).append(rel)
         for rel, digest in rels.items():
             if rel in cur or is_live_state(rel) or is_append_only(rel): continue
+            # The same file reached through an alias link (walk keys it by the name that sorts first).
+            try:
+                if sha_file(tree / rel) == digest: continue
+            except OSError: pass
+            _old = (str(tree) + "/" + rel).replace(os.sep, "/")
+            _hit_new = False
+            for o, n, d in moved:
+                if d == digest and (o == _old or o.endswith("/" + rel)):
+                    try: _hit_new = sha_file(n) == digest
+                    except OSError: _hit_new = False
+                    if _hit_new: break
+            if _hit_new: continue
+            # Same specialty after undoing alias rename and group nesting: a fold move, not another team's copy.
+            if any(norm_dept_path(rel, table) == norm_dept_path(h, table) for h in by_digest.get(digest, [])): continue
             for hit in by_digest.get(digest, []):
                 if hit.split("/")[0] == rel.split("/")[0]: continue
                 if (rel, hit) in pairs: continue
@@ -1064,7 +1098,25 @@ def client_identity_verify(before, root, fails, warns):
     # Z09-R01/R05: preservation is scoped to the lost logical file. A sibling
     # preserves only the file beside it (same directory, same basename), and
     # only when its bytes match that file's recorded whole-file digest.
-    kept_whole = set()  # (tree_name, rel_without_suffix, whole_digest)
+    kept_whole = set()  # (tree_name, rel_without_suffix, whole_digest); rel has alias rename and group nesting undone
+    table = table_of(root)
+    # Core text the updater stamped into 3+ different folders is shared core, not one client's words
+    # (an old revision of AGENTS/TOOLS left in a folder the fold retired, kept as .bak-unify elsewhere).
+    core_dirs = {}
+    for _b in list(Path(root).glob("workspace*/*.bak-unify*")) + list(Path(root).glob("agents/*/workspace/*.bak-unify*")):
+        if _b.name.split(".bak-unify")[0] in SHIPPED_CORE:
+            try: core_dirs.setdefault(hashlib.sha256(_b.read_bytes()).hexdigest(), set()).add(str(_b.parent))
+            except OSError: pass
+    moved = []
+    _fm = _json_state(root / "state" / FOLD_MOVES)
+    for r in (_fm.get("moves") or []) if isinstance(_fm, dict) else []:
+        if isinstance(r, dict) and r.get("old_path") and r.get("new_path") and r.get("sha256"):
+            moved.append((str(r["old_path"]).replace(os.sep, "/"), str(r["new_path"]), str(r["sha256"])))
+    now_norm = {}
+    for k, v in now.items():
+        if k.startswith("tree:") and "/" in k:
+            _tn, _, _rl = k[len("tree:"):].partition("/")
+            now_norm[(_tn, norm_dept_path(_rl, table))] = v.get("sha256")
     archived = set()
     for t in [Path(p) for p in before.get("trees") or []]:
         for r, files in walk(t, skip_dot=False):
@@ -1073,7 +1125,7 @@ def client_identity_verify(before, root, fails, warns):
                 f = Path(r) / n
                 try: rel = str(f.relative_to(t)).split(".bak-unify")[0].replace(os.sep, "/")
                 except ValueError: continue
-                try: kept_whole.add((Path(t).name, rel, hashlib.sha256(f.read_bytes()).hexdigest()))
+                try: kept_whole.add((Path(t).name, norm_dept_path(rel, table), hashlib.sha256(f.read_bytes()).hexdigest()))
                 except OSError: pass
     base = root / "agents-retired"
     if base.is_dir():
@@ -1099,8 +1151,15 @@ def client_identity_verify(before, root, fails, warns):
         # preservation (key = tree name + logical path + whole digest).
         scope = key[len("tree:"):] if key.startswith("tree:") else None
         tname = scope.split("/", 1)[0] if scope else None
-        if scope and (tname, "/".join(scope.split("/")[1:]), rec.get("whole")) in kept_whole:
+        nrel = norm_dept_path("/".join(scope.split("/")[1:]), table) if scope else None
+        if scope and (tname, nrel, rec.get("whole")) in kept_whole:
             restamp += 1; continue
+        if scope and now_norm.get((tname, nrel)) == rec.get("sha256"): continue  # folded: same bytes at the new home
+        if scope and any(d == str(rec.get("sha256")) and o.endswith("/" + "/".join(scope.split("/")[1:]))
+                         and os.path.isfile(n) and sha_file(n) == d for o, n, d in moved): continue
+        if scope and "/" in scope.split("/", 1)[-1] and Path(key).name in ("AGENTS.md", "TOOLS.md") \
+                and len(core_dirs.get(str(rec.get("whole")), ())) >= 3:
+            shipped_regen += 1; continue
         if rec.get("whole") in archived: archive += 1; continue
         lost.append(key)
     if restamp or archive:
@@ -1417,6 +1476,10 @@ def verify(a):
         for rel, rec in (m or {}).items():
             live_excluded += 1
             _drop(rec.get("sha256") if isinstance(rec, dict) else (_hsd.get(tkey) or {}).get(rel))
+    for tkey, m in _hsd.items():  # snapshot predates the current is_live_state(): classify its paths now
+        for rel, sha in (m or {}).items():
+            if is_live_state(rel) and rel not in ((before.get("live_state") or {}).get(tkey) or {}):
+                live_excluded += 1; _drop(sha)
     if live_excluded:
         print("EXCLUDED-LIVE-STATE: %d live runtime-state digests excluded (rewritten each tick; changed/missing not counted as loss)" % live_excluded)
     safe_append = 0; unverifiable = 0
@@ -1690,7 +1753,14 @@ def verify(a):
             # One-shot jobs (per the snapshot's own record) delete themselves; a recurring job gone still fails.
             _vanished = sorted(set(_prev_jobs) - set(_now_jobs) - set(before.get("oneshot_jobs") or []))
             if _vanished: fails.append("3 counts: %d job(s) gone: %s" % (len(_vanished), ", ".join(_vanished[:5])))
-            _ownerchg = sorted(k for k in _prev_jobs if k in _now_jobs and str(_prev_jobs[k] or "") != str(_now_jobs.get(k) or ""))[:5]
+            # A job whose owner the converter retired into a head moved with it: the receipt names old -> head.
+            _heads = {}
+            try: _rc = load(root / "workspace" / ".core-company-convert.receipt.json")
+            except (OSError, ValueError): _rc = {}
+            for _r in (_rc.get("retired") or []) if isinstance(_rc, dict) else []:
+                if isinstance(_r, dict) and _r.get("done") and _r.get("id") and _r.get("head"): _heads[str(_r["id"]).lower()] = str(_r["head"]).lower()
+            _ownerchg = sorted(k for k in _prev_jobs if k in _now_jobs and str(_prev_jobs[k] or "") != str(_now_jobs.get(k) or "")
+                               and _heads.get(str(_prev_jobs[k] or "").lower()) != str(_now_jobs.get(k) or "").lower())[:5]
             if _ownerchg: fails.append("3 counts: job owner(s) changed: %s" % ", ".join(_ownerchg))
     _prev_bind = before.get("bindings")
     if isinstance(_prev_bind, list) and _prev_bind:

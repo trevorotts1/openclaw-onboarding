@@ -1,3 +1,12 @@
+## [v28.0.25]  -  2026-12-20  -  Fold moves recorded and proved: alias renames, links back into a folded folder, ready-check fold rules
+
+Merges one branch (PR 4681) on top of v28.0.24.
+
+- `23-ai-workforce-blueprint/scripts/core_ceo_repair.py`: `consolidate_homes` records every file of a rename (`billing` to `billing-finance`) through `record_fold_moves` before the folder moves, and unlinks a symlink that points back into the folder being merged so the only copy is never archived behind a link.
+- `scripts/ready-check.py`: a move is proved from the fold-move record, the alias/group-normalised path, or an alias link; `norm_dept_path` drops a group segment only when it nests a specialty (so `finance-legal/MEMORY.md` and `creative-media/MEMORY.md` never compare equal); `path_identity_verify` clears a row when any identical copy sits at the same specialty; shared core text kept in 3+ workspaces is accepted for department AGENTS/TOOLS only (USER.md and tree-root copies stay protected); presentations scheduler status files are live state, and old baselines that recorded none drop those digests; a job owner maps through the converter receipt's retired-to-head row.
+- `update-skills.sh`: the SOP backfill key loader also reads `secrets/.env`.
+- Tests: `tests/unit/dec20-er-spaulding-moves.test.py` (20 tests). Skill 23 to v28.0.25. Risk: LOW.
+
 ## [v28.0.24]  -  2026-12-20  -  Mac app self-update during an atomic upgrade, one forced doctor pass, outage clock, and legacy-gate test coverage
 
 Merges two branches (PRs 4675, 4676) on top of v28.0.23.

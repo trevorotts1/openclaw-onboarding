@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.24"
+ONBOARDING_VERSION="v28.0.25"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2869,7 +2869,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.24 - safe_json_edit
+# v28.0.25 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -8017,7 +8017,7 @@ try:
 except Exception:
     v=""
 print(v if isinstance(v,str) else "")' 2>/dev/null || echo "")" && [ -n "$_v" ] && export "$_k=$_v" && continue
-    for _f in "${OC_CONFIG:-$HOME/.openclaw}/service-env/ai.openclaw.gateway.env" "/data/.openclaw/service-env/ai.openclaw.gateway.env"; do
+    for _f in "${OC_CONFIG:-$HOME/.openclaw}/service-env/ai.openclaw.gateway.env" "/data/.openclaw/service-env/ai.openclaw.gateway.env" "${OC_CONFIG:-$HOME/.openclaw}/secrets/.env"; do
       [ -f "$_f" ] || continue
       _v="$(sed -n "s/^export ${_k}=//p; s/^${_k}=//p" "$_f" | head -1 | tr -d '\"'"'"'')"
       [ -n "$_v" ] && export "$_k=$_v" && break
