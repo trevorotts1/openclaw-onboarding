@@ -4367,10 +4367,11 @@ def run_box(
     try:
         paths = _load_paths(shared_utils)
     except OSError as e:
-        # e.g. macOS refusing ~/Downloads to the SSH process ("Interrupted system call").
+        # e.g. ~/Downloads not answering the SSH process ("Interrupted system call"): a stuck sandboxd, usually a stale smbfs mount.
         res.result, res.outcome = "failed", "FAILED"
         res.outcome_detail = (f"cannot read {e.filename or 'the OpenClaw folders'} ({e.strerror}); "
-                              "on a Mac, give sshd-keygen-wrapper Full Disk Access. Nothing was changed.")
+                              "the Downloads folder did not answer; check for a stale network-drive (smbfs) mount "
+                              "and the stuck sandboxd; restarting sandboxd or the Mac clears it. Nothing was changed.")
         res.errors.append(res.outcome_detail)
         return res
 

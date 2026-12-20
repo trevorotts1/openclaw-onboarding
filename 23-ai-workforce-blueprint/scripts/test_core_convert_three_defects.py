@@ -130,7 +130,7 @@ class CeoRoutingWithoutBlock(unittest.TestCase):
 
 
 class MovedJobStore(unittest.TestCase):
-    def test_d1_cli_edit_that_leaves_the_store_row_is_still_proven(self):
+    def test_d1_cli_edit_that_leaves_the_store_row_is_not_proven_and_not_written(self):
         tmp = Path(tempfile.mkdtemp(prefix="d1m-"))
         root = tmp / ".openclaw"
         (root / "state").mkdir(parents=True)
@@ -150,8 +150,14 @@ class MovedJobStore(unittest.TestCase):
             ok, why, moved = conv._move_jobs(conv.Box(root), "dept-funnels", "dept-web")
         finally:
             os.environ["PATH"] = saved
-        self.assertTrue(ok, why)
-        self.assertEqual(len(moved), 1)
+        # dec19 cron fix: the gateway is the only writer. An edit it accepted but
+        # that left the job on the old agent is NOT proven, and the store row is
+        # never repointed behind the gateway's back.
+        self.assertFalse(ok)
+        self.assertIn("scheduled job", why)
+        con = sqlite3.connect(str(root / "state" / "openclaw.sqlite"))
+        self.assertEqual(con.execute("select agent_id from cron_jobs").fetchone()[0], "dept-funnels")
+        con.close()
 
 
 class ModelsProof(unittest.TestCase):

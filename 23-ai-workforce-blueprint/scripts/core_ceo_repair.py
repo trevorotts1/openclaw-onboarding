@@ -904,13 +904,16 @@ def consolidate_homes(root, depts_root, tbl=None):
                 folder.rename(target)
                 moves.append((str(folder), str(target)))
                 continue
+            fold_rows = []  # old path -> the home copy holding the same bytes (ready-check reads it)
             for path in sorted(folder.rglob("*")):
                 if path.is_symlink() or not path.is_file():
                     continue
                 rel = path.relative_to(folder)
                 dst = target / rel
                 data = path.read_bytes()
+                row = {"old_path": str(path), "new_path": str(dst), "sha256": hashlib.sha256(data).hexdigest()}
                 if dst.is_file() and dst.read_bytes() == data:
+                    fold_rows.append(row)
                     continue
                 if dst.exists():
                     dst = dst.with_name("%s.from-%s-%s%s" % (dst.stem, group, hashlib.sha256(data).hexdigest()[:8], dst.suffix))
@@ -918,6 +921,11 @@ def consolidate_homes(root, depts_root, tbl=None):
                         continue
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(data)
+                fold_rows.append(dict(row, new_path=str(dst)))
+            try:
+                _load("cer_migrate", "migrate-departments-to-ten.py").record_fold_moves(root, fold_rows)
+            except Exception as exc:  # noqa: BLE001 - no record means ready-check still flags it: fail-safe
+                print("fold-moves record not written: %s" % exc)
             keep = archive / ("%s-%s" % (group, folder.name))
             keep.parent.mkdir(parents=True, exist_ok=True)
             n = 1
