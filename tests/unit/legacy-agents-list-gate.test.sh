@@ -293,7 +293,10 @@ UPDATER_PATH="$UPDATER" GATE_LIB_PATH="$GATE_LIB" python3 - <<'PY'
 import os, re, sys
 src = open(os.environ["UPDATER_PATH"], encoding="utf-8").read().splitlines()
 wanted = ["agents_list_gate", "_agents_list_detect", "_agents_list_workspace",
-          "_agents_list_restore", "_agents_list_refuse_banner"]
+          "_agents_list_restore", "_agents_list_refuse_banner",
+          # Z21 store-cap gate helpers called by agents_list_gate() in migrate mode
+          "_oc_apply_store_cap_inline", "_oc_agent_db_count",
+          "_oc_store_needed", "_oc_store_fit_ok"]
 out, found = [], []
 for name in wanted:
     start = None
@@ -303,8 +306,10 @@ for name in wanted:
             break
     if start is None:
         continue
-    end = None
+    end = start if src[start].rstrip().endswith("}") else None  # one-line function
     for j in range(start + 1, len(src)):
+        if end is not None:
+            break
         if src[j] == "}":
             end = j
             break
@@ -321,7 +326,7 @@ if missing:
 PY
 extract_rc=$?
 if [ "$extract_rc" -eq 0 ]; then
-  pass "5a: agents_list_gate() and its 4 helpers were found and extracted from update-skills.sh"
+  pass "5a: agents_list_gate() and its 8 helpers (4 agents-list + 4 Z21 store-cap) were found and extracted from update-skills.sh"
 else
   fail "5a: could not extract agents_list_gate() from update-skills.sh (renamed or deleted?)"
 fi
@@ -472,7 +477,12 @@ PY
 exit 0
 ATOMICSTUB
 chmod +x "$H_TOOL/.openclaw/scripts/oc-atomic-upgrade.sh"
-out5k="$(HOME="$H_TOOL" PATH="$STUBS:/usr/bin:/bin" bash -c '
+# Z21: migrate is gated on a proven store cap; give it a fake live dist already at 200.
+CAPDIST="$SANDBOX/cap-prefix/lib/node_modules/openclaw"
+mkdir -p "$CAPDIST/dist"
+echo '{}' > "$CAPDIST/package.json"
+echo 'const x = { maxStores: 200 };' > "$CAPDIST/dist/store.mjs"
+out5k="$(OC_SQLITECAP_PREFIX="$SANDBOX/cap-prefix" HOME="$H_TOOL" PATH="$STUBS:/usr/bin:/bin" bash -c '
   set -uo pipefail
   . "$1"
   agents_list_gate migrate
