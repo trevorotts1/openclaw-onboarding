@@ -21,6 +21,10 @@
 #       OFF -> rewritten in place (same id, still off), nothing added; a current
 #       intake job is left untouched.
 #   S3  a re-run once everything is current -> no add and no edit at all.
+#   S4  three copies of each name (+ a similar-name job) -> one left each, the
+#       newest ENABLED one; the similar-name job is untouched; nothing added.
+#   S5  the same duplicates but the list is a truncated page (count UNKNOWN)
+#       -> nothing removed.
 # Hermetic: temp dir only, synthetic values. Exit 0 = pass, 1 = failure.
 # =============================================================================
 set -uo pipefail
@@ -69,8 +73,10 @@ if mode == "store":
         if "--no-deliver" in argv: j["delivery"] = {"mode": "none"}
         if "--enable" in argv: j["enabled"] = True
         if "--disable" in argv: j["enabled"] = False
+    elif argv[:2] == ["cron", "rm"]:
+        jobs = [j for j in jobs if j["id"] != argv[2]]
     elif argv[:2] == ["cron", "list"]:
-        q = opt("--query")
+        q = opt("--query") if not os.environ.get("RR_STUB_NOQUERY") else None
         hit = [j for j in jobs if q in j["name"]] if q else jobs[:200]
         print(json.dumps({"jobs": hit, "total": len(hit) if q else len(jobs), "hasMore": not q and len(jobs) > 200}))
     json.dump(jobs, open(st, "w"))
@@ -96,7 +102,7 @@ SH
 run_wire() { # <box> <mode>
   env RR_ROOT="$1/.openclaw" OC_CONFIG_ROOT="$1/.openclaw" OC_PLATFORM=mac OC_TARGET_MODE=launchd \
     OC_TARGET_ID=ai.openclaw.gateway OC_SERVICE_LABEL=ai.openclaw.gateway OC_SKIP_CLI_PROBE=1 \
-    RR_STUB_LOG="$1/argv.jsonl" RR_STUB_MODE="$2" RR_STUB_STORE="$1/store.json" HOME="$1" PATH="$1/bin:$PATH" \
+    RR_STUB_NOQUERY="${RR_STUB_NOQUERY:-}" RR_STUB_LOG="$1/argv.jsonl" RR_STUB_MODE="$2" RR_STUB_STORE="$1/store.json" HOME="$1" PATH="$1/bin:$PATH" \
     bash "$1/.openclaw/skills/65-rescue-receiver/wire.sh" 2>&1
 }
 
@@ -169,6 +175,34 @@ run_wire "$B" store >/dev/null
 [ "$(calls "$B/argv.jsonl" add)" = 0 ] && [ "$(calls "$B/argv.jsonl" edit)" = 0 ] \
   && pass "S3: a re-run on current jobs adds nothing and edits nothing" \
   || fail "S3: re-run made adds=$(calls "$B/argv.jsonl" add) edits=$(calls "$B/argv.jsonl" edit)"
+
+# ---- duplicates ------------------------------------------------------------
+dup() { # <id> <name> <enabled> <createdAtMs> <expr> <command> <delivery>
+  printf '{"id":"%s","name":"%s","enabled":%s,"createdAtMs":%s,"schedule":{"kind":"cron","expr":"%s"},"payload":{"kind":"command","argv":["sh","-lc","%s"]},"delivery":{"mode":"%s"}}' "$@"
+}
+mk_dups() { # <box> -> store with 3 copies of each name + similar-name jobs, dups listed FIRST
+  OCD="$1/.openclaw"; FC="python3 $OCD/skills/65-rescue-receiver/rr_escalate.py flush"; AC="bash $OCD/skills/65-rescue-receiver/rr-intake-auth-check.sh"
+  _x="[$(dup f-old rr-escalate-flush true 100 '*/5 * * * *' "$FC" none),$(dup f-new-off rr-escalate-flush false 300 '*/5 * * * *' "$FC" none),$(dup f-mid rr-escalate-flush true 200 '*/5 * * * *' "$FC" none),
+$(dup a-old rr-intake-auth-check true 100 '23 7 * * *' "$AC" none),$(dup a-new-off rr-intake-auth-check false 300 '23 7 * * *' "$AC" none),$(dup a-mid rr-intake-auth-check true 200 '23 7 * * *' "$AC" none),
+$(dup similar-1 rr-escalate-flush-extra true 50 '0 1 * * *' true none),$(dup similar-2 my-rr-intake-auth-check true 60 '0 2 * * *' true none)]"
+  RR_ST="$1/store.json" RR_X="$_x" python3 -c '
+import json,os
+f=[{"id":"f%03d"%i,"name":"filler-%d"%i,"enabled":True,"schedule":{"kind":"cron","expr":"0 0 * * *"},"payload":{"kind":"command","argv":["sh","-lc","true"]},"delivery":{"mode":"none"}} for i in range(240)]
+json.dump(json.loads(os.environ["RR_X"])+f,open(os.environ["RR_ST"],"w"))'
+}
+ids() { RR_ST="$1" python3 -c '
+import json,os
+print(" ".join(sorted(j["id"] for j in json.load(open(os.environ["RR_ST"])) if "rr-" in j["name"])))'; }
+
+B="$WORK/S4"; make_box "$B"; mk_dups "$B"; run_wire "$B" store >/dev/null
+[ "$(ids "$B/store.json")" = "a-mid f-mid similar-1 similar-2" ] && [ "$(calls "$B/argv.jsonl" add)" = 0 ] \
+  && pass "S4: 3 copies -> 1 each (newest enabled), similar names untouched, nothing added" \
+  || fail "S4: left: $(ids "$B/store.json") adds=$(calls "$B/argv.jsonl" add)"
+
+B="$WORK/S5"; make_box "$B"; mk_dups "$B"; RR_STUB_NOQUERY=1 run_wire "$B" store >/dev/null
+[ "$(calls "$B/argv.jsonl" rm)" = 0 ] && [ "$(ids "$B/store.json" | wc -w | tr -d ' ')" = 8 ] \
+  && pass "S5: unknown (truncated) count -> nothing removed" \
+  || fail "S5: rm calls=$(calls "$B/argv.jsonl" rm) left: $(ids "$B/store.json")"
 
 echo "pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -291,9 +291,45 @@ w(x);print(len(h),",".join(h),f[0] if f else "")'
     echo "65-rescue-receiver: cannot read the cron list as JSON (node and python3 both unavailable or the list was not JSON); treating $1 as UNKNOWN and adding nothing" >&2
   fi
   if [ "$_CRON_N" -gt 1 ]; then
-    echo "65-rescue-receiver: WARNING $_CRON_N crons named $1 exist (ids: $_CRON_IDS); not deleting anything" >&2
+    echo "65-rescue-receiver: WARNING $_CRON_N crons named $1 exist (ids: $_CRON_IDS)" >&2
   fi
   [ "$_CRON_N" -ne 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# _cron_dedupe NAME - run right after _cron_count found MORE than one job with
+# exactly NAME (callers: only the two names this installer owns). Keeps ONE (the
+# newest enabled; none enabled -> the newest by createdAtMs), removes the rest
+# with `cron rm`, logging every removed id and definition, then re-counts so the
+# caller converges the survivor. An unknown count (-1), a job without an id, or a
+# parse that disagrees with the count removes nothing. Exact name only. Needs
+# python3 (the list read in _cron_count is reused); without it nothing happens.
+# ---------------------------------------------------------------------------
+_cron_dedupe() {
+  [ "$_CRON_N" -gt 1 ] 2>/dev/null || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  _dd_out="$(printf '%s' "$_cc_json" | python3 -c '
+import json,sys
+n=sys.argv[1];c=int(sys.argv[2]);h=[]
+def w(o):
+    if isinstance(o,list):
+        [w(x) for x in o]
+    elif isinstance(o,dict):
+        if o.get("name")==n: h.append(o)
+        [w(v) for v in o.values()]
+w(json.load(sys.stdin))
+if len(h)!=c or any(not j.get("id") for j in h): sys.exit(0)
+h.sort(key=lambda j:(j.get("enabled") is True,j.get("createdAtMs") or 0))
+for j in h[:-1]: print("RM\t%s\t%s"%(j["id"],json.dumps(j,sort_keys=True)))
+' "$1" "$_CRON_N" 2>/dev/null)" || return 0
+  [ -n "$_dd_out" ] || return 0
+  _dd_tab="$(printf '\t')"
+  printf '%s\n' "$_dd_out" | while IFS="$_dd_tab" read -r _dd_k _dd_id _dd_def; do
+    echo "65-rescue-receiver: removing duplicate cron $1 id=$_dd_id definition=$_dd_def" >&2
+    "$_OC_BIN" cron rm "$_dd_id" >&2 || echo "65-rescue-receiver: WARNING cron rm $_dd_id failed" >&2
+  done
+  _cron_count "$1" || true
+  return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -339,6 +375,7 @@ register_intake_auth_cron() {
     return 0
   fi
   if _cron_count "$_AUTH_NAME"; then
+    _cron_dedupe "$_AUTH_NAME"
     echo "65-rescue-receiver: cron $_AUTH_NAME present or unknown (count=$_CRON_N); not added"
     _cron_converge "$_AUTH_NAME" "$_AUTH_CRON" "bash $_AUTH_CHECK"
     return 0
@@ -384,6 +421,7 @@ register_escalate_flush_cron() {
     return 0
   fi
   if _cron_count "$_FLUSH_NAME"; then
+    _cron_dedupe "$_FLUSH_NAME"
     echo "65-rescue-receiver: cron $_FLUSH_NAME present or unknown (count=$_CRON_N); not added"
     _cron_converge "$_FLUSH_NAME" "$_FLUSH_CRON" "python3 $_FLUSH_CHECK flush"
     return 0
