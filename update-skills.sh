@@ -8017,7 +8017,7 @@ try:
 except Exception:
     v=""
 print(v if isinstance(v,str) else "")' 2>/dev/null || echo "")" && [ -n "$_v" ] && export "$_k=$_v" && continue
-    for _f in "${OC_CONFIG:-$HOME/.openclaw}/service-env/ai.openclaw.gateway.env" "/data/.openclaw/service-env/ai.openclaw.gateway.env"; do
+    for _f in "${OC_CONFIG:-$HOME/.openclaw}/service-env/ai.openclaw.gateway.env" "/data/.openclaw/service-env/ai.openclaw.gateway.env" "${OC_CONFIG:-$HOME/.openclaw}/secrets/.env"; do
       [ -f "$_f" ] || continue
       _v="$(sed -n "s/^export ${_k}=//p; s/^${_k}=//p" "$_f" | head -1 | tr -d '\"'"'"'')"
       [ -n "$_v" ] && export "$_k=$_v" && break

@@ -902,7 +902,22 @@ def consolidate_homes(root, depts_root, tbl=None):
             if not target.exists():
                 if not (depts / home).is_dir():
                     continue
+                # Record every file BEFORE the rename: the old paths vanish with it and
+                # ready-check proves a move only from this record (billing -> billing-finance).
+                _rows = []
+                for _f in sorted(folder.rglob("*")):
+                    if _f.is_symlink() or not _f.is_file():
+                        continue
+                    try:
+                        _rows.append({"old_path": str(_f), "new_path": str(target / _f.relative_to(folder)),
+                                      "sha256": hashlib.sha256(_f.read_bytes()).hexdigest()})
+                    except OSError:
+                        pass
                 folder.rename(target)
+                try:
+                    _load("cer_migrate", "migrate-departments-to-ten.py").record_fold_moves(root, _rows)
+                except Exception as exc:  # noqa: BLE001 - no record means ready-check still flags it: fail-safe
+                    print("fold-moves record not written: %s" % exc)
                 moves.append((str(folder), str(target)))
                 continue
             fold_rows = []  # old path -> the home copy holding the same bytes (ready-check reads it)
@@ -913,6 +928,9 @@ def consolidate_homes(root, depts_root, tbl=None):
                 dst = target / rel
                 data = path.read_bytes()
                 row = {"old_path": str(path), "new_path": str(dst), "sha256": hashlib.sha256(data).hexdigest()}
+                if dst.is_symlink() and folder.resolve() in dst.resolve().parents:
+                    # A link back into the folder being archived is not a second copy: it dangles once the folder moves.
+                    dst.unlink()
                 if dst.is_file() and dst.read_bytes() == data:
                     fold_rows.append(row)
                     continue
