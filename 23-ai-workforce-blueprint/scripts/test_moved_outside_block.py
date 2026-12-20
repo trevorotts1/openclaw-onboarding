@@ -54,6 +54,49 @@ class T(unittest.TestCase):
         self.f.write_text(BASE + BLOCK)
         self.assertTrue(self.ok(old))
 
+    def test_end_moved_to_swallow_client_text_refuses(self):
+        self.f.write_text(BASE + BLOCK + "tail client words\n")
+        self.cc._record_moved(self.rc, [str(self.f)], None, self.tmp / "agents")
+        self.f.write_text(BASE + BLOCK.replace("<!-- CORE-05:END SCOPE-SOUL -->\n", "")
+                          + "tail client words EDITED\n<!-- CORE-05:END SCOPE-SOUL -->\n")
+        self.assertFalse(self.ok())
+
+    def test_duplicated_begin_marker_swallowing_client_text_refuses(self):
+        self.f.write_text("# Soul\n<!-- CORE-05:BEGIN SCOPE-SOUL -->\nclient words EDITED\n" + BLOCK.lstrip("\n"))
+        self.assertFalse(self.ok())
+
+    def test_own_line_forged_block_wrapping_client_text_refuses(self):
+        self.f.write_text("# Soul\n\n<!-- CORE-05:BEGIN EVIL -->\nclient words\n<!-- CORE-05:END EVIL -->\n" + BLOCK)
+        self.assertFalse(self.ok())
+
+    def test_newline_style_change_outside_refuses(self):
+        self.f.write_bytes((BASE + BLOCK).replace("\n", "\r\n").encode())
+        self.cc._record_moved(self.rc, [str(self.f)], None, self.tmp / "agents")
+        self.f.write_bytes((BASE.replace("\n", "\r\n") + BLOCK.replace("scope v1", "v2")).encode())
+        self.assertFalse(self.ok())
+
+    def test_stale_outside_digest_never_borrowed(self):
+        # another writer legitimately rewrites outside text and re-records only the full digest
+        self.f.write_text(BASE.replace("client", "the CEO's") + BLOCK)
+        new = hashlib.sha256(self.f.read_bytes()).hexdigest()
+        for k in self.rc["moved_hashes"]:
+            self.rc["moved_hashes"][k] = new
+        self.assertTrue(self.ok())
+        self.f.write_text(BASE + BLOCK.replace("scope v1", "v2"))  # revert outside text
+        self.assertFalse(self.ok())
+
+    def test_core_files_sync_keeps_outside_digest(self):
+        import core_files, json
+        rp = self.tmp / "receipt.json"; rp.write_text(json.dumps(self.rc))
+        before = {self.f.resolve(): self.rc["moved_hashes"][str(self.f)]}
+        self.f.write_text(BASE + BLOCK + "\n<!-- CORE-FILES:BEGIN ROLE-CARD -->\ncard\n<!-- CORE-FILES:END ROLE-CARD -->\n")
+        core_files._sync_convert_digests((rp, self.rc, before, {}), [{"file": str(self.f)}], {})
+        self.assertTrue(self.ok())
+        self.f.write_text(self.f.read_text().replace("scope v1", "scope v2"))
+        self.assertTrue(self.ok())
+        self.f.write_text(self.f.read_text().replace("client words", "edited"))
+        self.assertFalse(self.ok())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5192,9 +5192,7 @@ def _canonical_shared_digests(box):
 
 def _outside_digest(text):
     """sha256 of ``text`` minus machine-written spans, or None if markers look forged."""
-    if _core_files is None or not _core_files._markers_like_ours(text):
-        return None
-    return hashlib.sha256(_outside_blocks(text).encode("utf-8")).hexdigest()
+    return None if _core_files is None else _core_files.outside_digest(text)
 
 
 def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
@@ -5219,7 +5217,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     outside = receipt.get("moved_hashes_outside")
     outside = outside if isinstance(outside, dict) else {}
 
-    def _passes(path_text, now, digests, keys=()):
+    def _passes(path_text, now, digests):
         if now in digests:
             return True
         base = Path(str(path_text)).name
@@ -5230,13 +5228,16 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
         # outside those spans still fails.
         if _core_files is not None:
             try:
-                text = Path(str(path_text)).read_text(encoding="utf-8")
+                # bytes, not read_text: newline translation would hide a CRLF/LF edit
+                text = Path(str(path_text)).read_bytes().decode("utf-8")
             except (OSError, UnicodeDecodeError):
                 return False
             if _core_files.writer_reductions(text) & digests:
                 return True
             # Changed only INSIDE a machine block after recording (CORE-05 SCOPE-SOUL/MEMORY).
-            want = {outside[k] for k in keys if k in outside}
+            # Keyed by the full digest it was taken with, so a digest another writer
+            # re-recorded never borrows a stale outside digest.
+            want = {outside[d] for d in digests if d in outside}
             return bool(want) and _outside_digest(text) in want
         return False
 
@@ -5252,7 +5253,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             now = _sha(text)
         except OSError:
             return False, "moved file missing: %s" % text
-        if not _passes(text, now, digests, _rel_keys(text, depts_root, agents_dir)):
+        if not _passes(text, now, digests):
             return False, "moved file digest mismatch: %s" % text
     for key, digest in moved_hashes.items():
         if key in covered:
@@ -5271,7 +5272,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             now = _sha(hit)
         except OSError:
             return False, "moved file missing: %s" % key
-        if not _passes(hit, now, {digest}, {key}):
+        if not _passes(hit, now, {digest}):
             return False, "moved file digest mismatch: %s" % key
     return True, ""
 
@@ -5446,14 +5447,6 @@ def _rel_keys(text, depts_root, agents_dir):
     return out
 
 
-def _moved_hash_at(path, depts_root, agents_dir):
-    """Hash of one moved file right after this run wrote it, or None."""
-    try:
-        return _sha(path)
-    except OSError:
-        return None
-
-
 def _record_moved(receipt, written, depts_root, agents_dir):
     """Record each just-written file's hash at write time (QC C1 fix).
 
@@ -5472,19 +5465,19 @@ def _record_moved(receipt, written, depts_root, agents_dir):
     for raw in written or ():
         text = str(raw)
         moved.append(text)
-        digest = _moved_hash_at(text, depts_root, agents_dir)
-        if digest is None:
-            continue
         try:
-            out_digest = _outside_digest(Path(text).read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
+            data = Path(text).read_bytes()
+        except OSError:
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        try:
+            out_digest = _outside_digest(data.decode("utf-8"))
+        except UnicodeDecodeError:
             out_digest = None
+        if out_digest:
+            outside[digest] = out_digest  # keyed by the full digest it belongs to
         for key in _rel_keys(text, depts_root, agents_dir):
             moved_hashes[key] = digest
-            if out_digest:
-                outside[key] = out_digest
-            else:
-                outside.pop(key, None)
     return moved
 
 
@@ -7788,6 +7781,10 @@ def do_rerecord_moved(box, path, reason, prior_bytes):
     new = hashlib.sha256(live_bytes).hexdigest()
     for k in keys:
         hashes[k] = new
+    out_map = receipt.get("moved_hashes_outside")
+    out_new = _outside_digest(live_text)
+    if isinstance(out_map, dict) and out_new:
+        out_map[new] = out_new
     receipt.setdefault("moved_rerecorded", []).append({
         "path": str(live), "old": sorted(old)[0], "new": new, "reason": reason,
         "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
