@@ -78,6 +78,7 @@ def _opt(name):
 
 roster = _opt("core_roster")          # CORE-04
 agent_files = _opt("core_agent_files")  # CORE-05
+_core_files = _opt("core_files")        # machine-block spans (ROLE-CARD, SCOPE-IDENTITY)
 layout = _opt("department_layout")
 repair = _opt("core_ceo_repair")        # CEO role, names, delegation, memory carry, CC board
 try:
@@ -466,6 +467,18 @@ def _put_entry_exact(cfg, agent_id, entry):
             return True
     lst.append({"id": agent_id, **entry})
     return True
+
+
+def _with_live_model(cfg, agent_id, entry):
+    """``entry`` carrying the live agent's model: the converter never writes a
+    live agent's model (an entry it removed comes back whole)."""
+    entry, live = dict(entry), _entry(cfg, agent_id)
+    if isinstance(live, dict):
+        if "model" in live:
+            entry["model"] = live["model"]
+        else:
+            entry.pop("model", None)
+    return entry
 
 
 def _del_entry(cfg, agent_id):
@@ -5201,7 +5214,18 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
         if now in digests:
             return True
         base = Path(str(path_text)).name
-        return base in SHARED_CORE_NAMES and canonical.get(base) == now
+        if base in SHARED_CORE_NAMES and canonical.get(base) == now:
+            return True
+        # A difference that is ONLY a machine-written block (ROLE-CARD, other
+        # CORE-FILES spans, SCOPE-IDENTITY) is not a client edit; any change
+        # outside those spans still fails.
+        if _core_files is not None:
+            try:
+                text = Path(str(path_text)).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return False
+            return bool(_core_files.writer_reductions(text) & digests)
+        return False
 
     covered = set()
     for raw in receipt.get("files_moved") or ():
@@ -5672,9 +5696,27 @@ def _rebase_unowned(box, before_copy, receipt):
         m_agents = merged["agents"] = {}
     for key in ("entries", "list"):
         if key in f_agents:
-            m_agents[key] = f_agents[key]
+            m_agents[key] = json.loads(json.dumps(f_agents[key]))
         else:
             m_agents.pop(key, None)
+    # The converter never writes an existing agent's model: take the live model
+    # (primary and fallbacks) for every agent in both copies, so a model-id
+    # update made by someone else since the first run is not judged as ours.
+    live_agents = live.get("agents") if isinstance(live.get("agents"), dict) else {}
+    live_entries = live_agents.get("entries") if isinstance(live_agents.get("entries"), dict) else {}
+    for aid, row in (m_agents.get("entries") or {}).items() if isinstance(m_agents.get("entries"), dict) else ():
+        if isinstance(row, dict) and isinstance(live_entries.get(aid), dict):
+            if "model" in live_entries[aid]:
+                row["model"] = live_entries[aid]["model"]
+            else:
+                row.pop("model", None)
+    live_rows = {r.get("id"): r for r in live_agents.get("list") or [] if isinstance(r, dict)}
+    for row in m_agents.get("list") or ():
+        if isinstance(row, dict) and row.get("id") in live_rows:
+            if "model" in live_rows[row["id"]]:
+                row["model"] = live_rows[row["id"]]["model"]
+            else:
+                row.pop("model", None)
     for key in OWNED_ROOT_KEYS:
         if key in frozen:
             merged[key] = frozen[key]
@@ -7515,7 +7557,7 @@ def do_rollback(box, remove_heads=False, only=None):
                         if str(aid) in _added or (_only and str(aid) != _only):
                             continue
                         if isinstance(bent, dict):
-                            _put_entry_exact(cfg, str(aid), bent)
+                            _put_entry_exact(cfg, str(aid), _with_live_model(cfg, str(aid), bent))
                     return True
                 _config_write(box, _restore_existing)
 

@@ -870,4 +870,43 @@ class ReadyCheck(unittest.TestCase):
                                   "--pass1", str(self.snap("f4-p1-4.json")), "--pass2", str(self.snap("f4-p2-4.json")))
         self.assertEqual(rc, 1, out); self.assertIn("Command Center identity wantedcompany is not this box", out)
 
+    def test_oneshot_jobs_vanishing_is_not_loss_but_recurring_is(self):
+        # Rescue Rangers rr-check-* run once and delete themselves. The snapshot's own
+        # schedule kind / deleteAfterRun says so; a recurring job that vanishes still fails.
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["cron"] = {"jobs": [
+            {"name": "rr-check-A", "agentId": "main", "deleteAfterRun": True, "schedule": {"kind": "at", "at": "2026-12-12T12:00:00Z"}},
+            {"name": "rr-wake-B", "agentId": "main", "deleteAfterRun": True, "schedule": {"kind": "on-exit"}},
+            # one-shot NAME and delete flag but a recurring schedule: OpenClaw never deletes it.
+            {"name": "rr-check-C", "agentId": "main", "deleteAfterRun": True, "schedule": {"kind": "every", "everyMs": 60000}},
+            # one-shot schedule kept after run (deleteAfterRun false): it stays, disabled.
+            {"name": "rr-check-D", "agentId": "main", "deleteAfterRun": False, "schedule": {"kind": "at", "at": "2026-12-12T12:00:00Z"}},
+            {"name": "rr-poll", "agentId": "main", "schedule": {"kind": "every", "everyMs": 300000}}]}
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        rc_ = json.loads((self.root / "workspace/.core-company-convert.receipt.json").read_text())
+        rc_["kept"] += [{"id": n, "kind": "job", "reason": "operator rescue desk"} for n in ("rr-check-A", "rr-poll")]
+        (self.root / "workspace/.core-company-convert.receipt.json").write_text(json.dumps(rc_))
+        before = self.snap("before.json")
+        self.assertEqual(json.loads(before.read_text())["oneshot_jobs"], ["rr-check-A", "rr-wake-B"])
+        cfg["cron"]["jobs"] = [j for j in cfg["cron"]["jobs"] if j["name"] not in ("rr-check-A", "rr-wake-B")]
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertNotIn("job(s) gone", out); self.assertNotIn("retained identities missing", out)
+        cfg["cron"]["jobs"] = []
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("3 job(s) gone: rr-check-C, rr-check-D, rr-poll", out)
+
+    def test_cc_db_found_now_when_snapshot_predates_resolver(self):
+        # Snapshot taken before shared-utils/cc_paths.py was rolled: deployment null, no db recorded.
+        before = self.snap("before.json")
+        s = json.loads(before.read_text())
+        s.update({"deployment": None, "cc_db_path": None, "sop_row_ids": []}); before.write_text(json.dumps(s))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("CC-DB-FOUND-NOW", out); self.assertNotIn("no active Command Center database", out)
+        # Control: the resolver sees no database now either -> still NOT READY.
+        (self.root.parent / "ccfixture" / "mission-control.db").unlink()
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("no active Command Center database", out)
+
 if __name__ == "__main__": unittest.main(verbosity=2)
