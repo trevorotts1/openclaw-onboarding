@@ -4795,80 +4795,45 @@ def _cron_list(box=None):
     return _cron_list_from_db(box)
 
 
-def _cron_repoint_db(root, job_id, head_id):
-    """Re-point one job in the state DB store (the CLI-unavailable fallback)."""
-    import sqlite3
-    for cand in _state_db_candidates(root):
-        if not cand.is_file() or not cand.stat().st_size:
-            continue
-        try:
-            con = sqlite3.connect(str(cand))
-            try:
-                rows = con.execute(
-                    "select job_id, job_json from cron_jobs").fetchall()
-                for jid, blob in rows:
-                    try:
-                        job = json.loads(blob)
-                    except ValueError:
-                        continue
-                    if str(job.get("id") or job.get("name")) != str(job_id):
-                        continue
-                    job["agent"] = str(head_id)
-                    job.pop("agentId", None)
-                    con.execute(
-                        "update cron_jobs set job_json=?, agent_id=? where job_id=?",
-                        (json.dumps(job), str(head_id), jid))
-                    con.commit()
-                    return True, "edited (state db)"
-            finally:
-                con.close()
-        except sqlite3.Error:
-            continue
-    return False, "job not found in state db"
+def _cron_session_key_for(job, head_id):
+    """The job's session key moved to the new agent: ``agent:<old>:<rest>`` -> ``agent:<new>:<rest>``.
+
+    The gateway refuses an agent change that leaves the key on the old agent, so
+    agent and session go in one edit. None when the job has no such key.
+    """
+    key = str(job.get("sessionKey") or job.get("session_key") or "")
+    parts = key.split(":", 2)
+    if len(parts) == 3 and parts[0] == "agent" and parts[1]:
+        return "agent:%s:%s" % (head_id, parts[2])
+    return None
 
 
 def _cron_repoint(job_id, head_id, box=None):
-    """Re-point one job with the installed build's own edit command (never a guess).
+    """Re-point one job through the gateway (``openclaw cron edit``), agent and session together.
 
-    Item 6: the flag is the one ``openclaw cron edit --help`` literally lists.
-    If the build lists no agent flag, the job is not moved and the caller turns
-    that into ``retire-pending reason=scheduled job not moved: <name>``.
-    F5: the CLI runs pointed at this box (``_cron_env``); when the CLI cannot
-    edit the store at all, the edit lands in the state DB store instead and
-    the caller's DB-backed re-list proves it.
+    The flag is the one ``openclaw cron edit --help`` literally lists. The job's
+    session key moves to the new agent in the same edit; enabled state and
+    schedule are never passed, so they stay as they are. There is no direct
+    state-DB write: a gateway refusal comes back as ``(False, <gateway error>)``
+    and the store is left alone, so the gateway's view and the store cannot split.
     """
     exe = _openclaw()
+    if not exe:
+        return False, "openclaw CLI not found"
     env = _cron_env(box)
-    if exe:
-        code, helptext = _run([exe, "cron", "edit", "--help"], timeout=30,
-                               env_extra=env)
-        text = helptext or ""
-        flag = None
-        for candidate in ("--agent", "--agent-id"):
-            if candidate in text:
-                flag = candidate
-                break
-        if code == 0 and flag is not None:
-            code, out = _run([exe, "cron", "edit", str(job_id), flag, str(head_id)],
-                             timeout=30, env_extra=env)
-            if code == 0:
-                # The CLI edit can leave the store's own row (job_json + agent_id)
-                # on the old owner; the post-move proof reads that row, so write it too.
-                root = Path(box.root) if box is not None else resolve_root(None)
-                stored, sok = _cron_jobs_from_db(root)
-                row = next((j for j in stored if _job_key(j) == str(job_id)), None)
-                if sok and row is not None and _job_agent(row) != str(head_id):
-                    _cron_repoint_db(root, job_id, head_id)
-                return True, (out or "cron edit")[-200:]
-        else:
-            # No agent flag on this build: not movable by the CLI. Fall
-            # through to the DB store only when the CLI also cannot list
-            # (a readable list with no edit flag keeps item 6's refusal).
-            _, listed = _cron_list(box)
-            if listed:
-                return False, "installed build has no cron edit agent flag"
-    root = Path(box.root) if box is not None else resolve_root(None)
-    return _cron_repoint_db(root, job_id, head_id)
+    code, helptext = _run([exe, "cron", "edit", "--help"], timeout=30, env_extra=env)
+    text = helptext or ""
+    flag = next((c for c in ("--agent", "--agent-id") if c in text), None)
+    if code != 0 or flag is None:
+        return False, "installed build has no cron edit agent flag"
+    argv = [exe, "cron", "edit", str(job_id), flag, str(head_id)]
+    jobs, _ok = _cron_list(box)
+    job = next((j for j in jobs if _job_key(j) == str(job_id)), None)
+    skey = _cron_session_key_for(job, head_id) if job else None
+    if skey and "--session-key" in text:
+        argv += ["--session-key", skey]
+    code, out = _run(argv, timeout=30, env_extra=env)
+    return code == 0, (out or "cron edit")[-200:]
 
 
 def _job_key(job):
@@ -6168,7 +6133,7 @@ def _move_jobs(box, agent_id, head_id):
         name = str(job.get("name") or key)
         good, detail = _cron_repoint(key, head_id, box)
         if not good:
-            return False, "scheduled job not moved: %s" % name, moved
+            return False, "scheduled job not moved: %s (%s)" % (name, str(detail).strip()), moved
         moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
     if moved:
         jobs2, ok2, why2 = _cron_inventory(box)
