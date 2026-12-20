@@ -7718,6 +7718,57 @@ def do_catchup_retired(box):
                  reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
 
 
+def _outside_blocks(text):
+    """Text with every machine-written block cut out (what a client may edit)."""
+    out, last = [], 0
+    for start, stop in _core_files.generated_spans(text):
+        if start >= last:
+            out.append(text[last:start])
+            last = stop
+    out.append(text[last:])
+    return "".join(out)
+
+
+def do_rerecord_moved(box, path, reason, prior_bytes):
+    """Re-record one moved file's digest after an authorized edit. Never edits the file.
+
+    Beverly canary: Trevor ordered a name removed from text inside converter-
+    written blocks; the recorded digest then mismatched forever. Proof the
+    operator must give: the exact earlier text (``prior_bytes``). It must hash to
+    the recorded digest, and equal the live file once machine blocks are cut out.
+    """
+    if not str(reason or "").strip():
+        return _emit(box, "refused", reason="--reason is required")
+    if _core_files is None:
+        return _emit(box, "refused", reason="core_files missing")
+    live = Path(path)
+    receipt = box.rc()
+    hashes = receipt.get("moved_hashes")
+    keys = {k for k in _rel_keys(str(live), departments_trees(box, box.st()), box.agents)
+            if isinstance(hashes, dict) and k in hashes}
+    if not keys:
+        return _emit(box, "refused", reason="not a recorded moved file: %s" % live)
+    try:
+        live_bytes = live.read_bytes()
+        live_text, prior_text = live_bytes.decode("utf-8"), prior_bytes.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return _emit(box, "refused", reason="unreadable: %s" % exc)
+    old = {hashes[k] for k in keys}
+    if hashlib.sha256(prior_bytes).hexdigest() not in old:
+        return _emit(box, "refused", reason="earlier text does not hash to the recorded digest")
+    if _outside_blocks(prior_text) != _outside_blocks(live_text):
+        return _emit(box, "refused", reason="difference lies outside machine blocks")
+    new = hashlib.sha256(live_bytes).hexdigest()
+    for k in keys:
+        hashes[k] = new
+    receipt.setdefault("moved_rerecorded", []).append({
+        "path": str(live), "old": sorted(old)[0], "new": new, "reason": reason,
+        "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+    flush_receipt(box, receipt)
+    print("%s re-recorded %s %s -> %s" % (P, live.name, sorted(old)[0][:8], new[:8]))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="CORE-09 core company converter")
     parser.add_argument("--root", help="OpenClaw root (default: /data/.openclaw or ~/.openclaw)")
@@ -7735,12 +7786,17 @@ def main(argv=None):
     parser.add_argument("--unarchive-retired-folders", action="store_true",
                         help="undo R1 folder moves (folders back; config untouched)")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--rerecord-moved", metavar="PATH",
+                        help="re-record one moved file's digest; needs --prior-bytes - and --reason")
+    parser.add_argument("--prior-bytes", choices=("-",),
+                        help="read the file's earlier text from stdin (never written to disk)")
+    parser.add_argument("--reason", help="why the digest changed (audit row)")
     args = parser.parse_args(argv)
     box = Box(resolve_root(args.root))
     if not box.config.is_file():
         print("%s refused: no openclaw.json at %s" % (P, box.config))
         return _emit(box, "refused", reason="no openclaw.json")
-    if (args.apply or args.rollback) and is_root():
+    if (args.apply or args.rollback or args.rerecord_moved) and is_root():
         print("%s refused: running as root" % P)
         return _emit(box, "refused", reason="running as root")
     try:
@@ -7750,6 +7806,11 @@ def main(argv=None):
         return _emit(box, "refused", reason="openclaw.json is not strict JSON")
     _bind_ceo(box)
     try:
+        if args.rerecord_moved:
+            if args.prior_bytes != "-":
+                return _emit(box, "refused", reason="--prior-bytes - is required")
+            return do_rerecord_moved(box, args.rerecord_moved, args.reason,
+                                     sys.stdin.buffer.read())
         if args.rollback:
             return do_rollback(box, args.remove_heads, args.only)
         if args.archive_stale_parity_marker:
