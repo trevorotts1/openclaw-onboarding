@@ -9,11 +9,10 @@
 # pinnedTag had moved on to v25.1.95 / v7.6.68. Readers of README.md — the first
 # thing anyone sees — got a stale story.
 #
-# scripts/bump-version.sh now rolls the version numbers in both lines on every
-# bump (it does not, and cannot, auto-write the surrounding description — that
-# stays hand-authored per release, exactly like CHANGELOG.md entries already are).
-# This script is the CI-side half: it fails the build if either number drifts
-# from its source of truth.
+# scripts/bump-version.sh rolls the heading number and writes the banner headline
+# from the release's CHANGELOG entry title (a new row per release). This script is
+# the CI-side half: it fails the build if a number drifts from its source of
+# truth or the headline differs from the latest CHANGELOG entry.
 #
 # Usage: bash scripts/check-readme-current-release.sh   (run from repo root)
 set -euo pipefail
