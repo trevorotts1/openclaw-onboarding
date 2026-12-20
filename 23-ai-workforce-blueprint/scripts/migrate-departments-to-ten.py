@@ -1223,6 +1223,50 @@ def _apply_merge_one(move, plan):
         raise
     shutil.rmtree(str(aside))
     _journal_write(old.parent, _journal_read(old.parent) - {aside.name})
+    try:
+        record_fold_moves(_oc_root_for(new), _merge_fold_rows(old, new, plan))
+    except OSError as exc:  # no record means ready-check still counts the dedupe as loss: fail-safe
+        print("fold-moves record not written: %s" % exc, file=sys.stderr)
+
+
+FOLD_MOVES_NAME = "department-fold-moves.json"
+
+
+def _merge_fold_rows(old, new, plan):
+    """[{old_path,new_path,sha256}] for every file a merge folded: moved, deduped
+    (identical) or kept beside under its clash name. Links carry no bytes."""
+    rows = []
+    for e in plan:
+        if e.get("kind") != "file" or not e.get("sha256"):
+            continue
+        dest = e["dest"] if e["action"] == "clash" else e["rel"] if e["action"] in ("move", "identical") else None
+        if dest:
+            rows.append({"old_path": str(Path(old) / e["rel"]), "new_path": str(Path(new) / dest),
+                         "sha256": e["sha256"]})
+    return rows
+
+
+def record_fold_moves(oc_root, rows):
+    """Append move rows to <OpenClaw root>/state/department-fold-moves.json.
+
+    scripts/ready-check.py reads it: a digest the fold deduped or moved is not a
+    loss while the recorded new path still holds those exact bytes.
+    """
+    if not oc_root or not rows:
+        return None
+    path = Path(oc_root) / "state" / FOLD_MOVES_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    moves = [r for r in ((data.get("moves") if isinstance(data, dict) else None) or []) if isinstance(r, dict)]
+    seen = {(r.get("old_path"), r.get("new_path"), r.get("sha256")) for r in moves}
+    moves += [r for r in rows if (r["old_path"], r["new_path"], r["sha256"]) not in seen]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"moves": moves}, indent=2) + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(path))
+    return str(path)
 
 
 def split_moves(moves):
