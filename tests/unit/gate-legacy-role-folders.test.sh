@@ -47,6 +47,12 @@ gt "$B"; want "general-task-check: real role missing how-to.md still FAILs" 1 'r
 B="$T/emptytwin"; build "$B"; G="$B/departments/general-task"
 mkdir -p "$G/foo" "$G/foo--general-task"; echo id > "$G/foo/IDENTITY.md"; : > "$G/foo--general-task/how-to.md"
 gt "$B"; want "empty twin does not cover the legacy folder" 1 'foo/how-to.md \(missing\)'
+# an ARCHIVED twin (skipped by the gate) does not cover the legacy folder either
+B="$T/archtwin"; build "$B"; G="$B/departments/general-task"
+mkdir -p "$G/bar" "$G/bar--general-task.doctor-archived.X1"; echo id > "$G/bar/IDENTITY.md"; body > "$G/bar--general-task.doctor-archived.X1/how-to.md"
+gt "$B"; want "general-task-check: archived twin does not cover the legacy folder" 1 'bar/how-to.md \(missing\)'
+C="$B/departments/sales"; mkdir -p "$C/baz" "$C/baz--sales.doctor-archived.X1"; echo id > "$C/baz/IDENTITY.md"; body > "$C/baz--sales.doctor-archived.X1/how-to.md"
+gate "$B"; want "library gate: archived twin does not cover the legacy folder" 1 'baz/how-to.md \(missing how-to.md\)'
 
 # Donna Izzard: HEARTBEAT.md.doctor-archived.<id> inside general-task
 B="$T/donna"; build "$B"; G="$B/departments/general-task"
@@ -65,11 +71,16 @@ gate "$B"; want "library gate: presentations/runs runtime folder skipped" 0 'RES
 mkdir -p "$C/presentations/02-real-role"; echo id > "$C/presentations/02-real-role/IDENTITY.md"
 gate "$B"; want "library gate: real role missing how-to.md still FAILs" 1 '02-real-role/how-to.md \(missing how-to.md\)'
 
-# Christy Staples / Monique Tucker: flat devils-advocate thin SOP.md and converter merge copies
-B="$T/christy"; build "$B"; S="$B/departments/sales/devils-advocate"; mkdir -p "$S"
-echo "Jun 2026 v12 stub, short but real" > "$S/SOP.md"
+# Monique Tucker: converter merge copies *.from-<dept>-*.md in flat devils-advocate are skipped
+B="$T/monique"; build "$B"; S="$B/departments/sales/devils-advocate"; mkdir -p "$S"; body > "$S/SOP.md"
 for k in HEARTBEAT IDENTITY MEMORY SOUL; do echo "tiny" > "$S/$k.from-finance-legal-x.md"; done
-gate "$B"; want "library gate: thin flat devils-advocate SOP + .from- merge copies pass" 0 'RESULT: PASS'
+gate "$B"; want "library gate: .from- merge copies in devils-advocate skipped" 0 'RESULT: PASS'
+# a thin flat devils-advocate SOP with NO real devils-advocate role beside it still fails the floor
+echo "Jun 2026 v12 stub, short but real" > "$S/SOP.md"
+gate "$B"; want "library gate: thin devils-advocate SOP with no real twin still FAILs" 1 'devils-advocate/SOP.md \(thin'
+# Christy Staples: the same thin stub beside a real devils-advocate-<specialty> role is a legacy duplicate
+mkdir -p "$B/departments/sales/devils-advocate-sales"; body > "$B/departments/sales/devils-advocate-sales/how-to.md"
+gate "$B"; want "library gate: thin legacy devils-advocate SOP beside a real twin passes" 0 'RESULT: PASS'
 : > "$S/SOP.md"
 gate "$B"; want "library gate: EMPTY devils-advocate SOP.md still FAILs" 1 'devils-advocate/SOP.md \(empty\)'
 printf '[PENDING - FILL FROM LIBRARY]\n' > "$S/SOP.md"; echo "real" > "$S/DMAIC.md"; : > "$S/DMAIC.md"
