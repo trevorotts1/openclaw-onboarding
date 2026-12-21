@@ -5210,10 +5210,12 @@ if isinstance(rows, list):
     for row in rows:
         if not isinstance(row, dict) or not row.get('id'):
             continue
-        if row.get('restored'):
-            continue
+        # done first: a later run that finished the fold (done + archived_to)
+        # outranks a stale restored=true left by an earlier failed fold.
         if row.get('done'):
             ids.add(str(row['id']).strip().lower())
+        elif row.get('restored'):
+            continue
         elif isinstance(row.get('entry'), dict) and row.get('head'):
             ids.add(str(row['id']).strip().lower())
 print(','.join(sorted(ids)))
