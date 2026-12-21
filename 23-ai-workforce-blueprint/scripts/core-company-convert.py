@@ -2643,8 +2643,16 @@ def _session_last_activity():
     # can answer while sessions still fails — so readiness for THIS
     # read means this read parses.
     deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    # OpenClaw 2026.12.x with several agents refuses a bare list (rc=1,
+    # "Pass --agent or --all-agents"). Ask for every agent; if the installed
+    # build predates the flag, drop it and read the bare list as before.
+    list_args = [exe, "sessions", "list", "--json", "--all-agents"]
     while True:
-        code, out = _run([exe, "sessions", "list", "--json"])
+        code, out = _run(list_args)
+        if code != 0 and "--all-agents" in list_args and _re.search(
+                r"unknown (option|argument|flag)|unrecognized", out or "", _re.I):
+            list_args = [exe, "sessions", "list", "--json"]
+            continue
         if code == 0:
             try:
                 doc = json.loads(out)
@@ -2666,7 +2674,7 @@ def _session_last_activity():
         doc.get("sessions") if isinstance(doc, dict) else None)
     if not isinstance(rows, list):
         return None
-    newest = {}
+    newest, oldest = {}, float("inf")
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -2684,6 +2692,13 @@ def _session_last_activity():
         if stamp is None:
             continue
         newest[agent] = max(newest.get(agent, 0), stamp)
+        oldest = min(oldest, stamp)
+    # The list is capped (default --limit 100, newest first). When it was cut
+    # off inside the activity window, an agent missing from it may still be
+    # busy: report unreadable (every agent deferred) instead of idle.
+    if isinstance(doc, dict) and doc.get("hasMore") and (
+            oldest >= time.time() - SESSION_WINDOW_SECONDS):
+        return None
     return newest
 
 
