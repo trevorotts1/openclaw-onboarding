@@ -17473,7 +17473,8 @@ EOF_CC_LO_BRS
       # layouts silently refreshed $HOME/projects/command-center instead (or did
       # nothing). The installer also proves it is on the origin default branch,
       # contains latest origin/main, and ends on a freshly-built GREEN deployment.
-      if ONBOARDING_VERSION="${ONBOARDING_VERSION:-}" bash "$_CC_RUN_INSTALL" --update-only --app-dir "$_CC_DIR" \
+      # OC_CONVERT_RUNS_NEXT=1 (item 45): an unconsolidated box defers phase 7z to the re-proof after the converter below.
+      if ONBOARDING_VERSION="${ONBOARDING_VERSION:-}" OC_CONVERT_RUNS_NEXT=1 bash "$_CC_RUN_INSTALL" --update-only --app-dir "$_CC_DIR" \
           "${_CC_SLUG:-}" "${_CC_COMPANY:-}" "${_CC_EMAIL:-}" >>"$LOG_FILE" 2>&1; then
         _CC_BRANCH="$(git -C "$_CC_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
         # `|| true`: a checkout with no refs/remotes/origin/HEAD (never cloned
@@ -17712,6 +17713,28 @@ except Exception:
       echo "  ⚠ [core-company] conversion NOT complete (STATUS=${_OC_CC_STATUS}) -- this run will NOT report success (exit 2 at the final verdict)" >&2
       ;;
   esac
+  # Item 45: the CC refresh above deferred its phase-7z ZHE gate on an unconsolidated box until
+  # this conversion ran. Prove it now; a FAIL (converter not-applicable, or heads still missing
+  # after it) exits 2 at the final verdict, same as a failed convert.
+  _OC_ZHE_STATE="${OC_WORKSPACE_DEFAULT:-${OC_ROOT:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
+  if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("zheGateStatus") or "")' "$_OC_ZHE_STATE" 2>/dev/null || true)" = "deferred-until-conversion" ]; then
+    _OC_ZHE_RC=0
+    python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" >>"$LOG_FILE" 2>&1 || _OC_ZHE_RC=$?
+    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass; else
+      _OC_ZHE_WORD=failed
+      _CC_CONVERT_FATAL="yes"
+      _CC_CONVERT_DETAIL="phase 7z ZHE gate (deferred until conversion) still FAILS after core-company convert STATUS=${_OC_CC_STATUS:-not-run} (prove-zhe rc=$_OC_ZHE_RC); see $LOG_FILE"
+      echo "  ⚠ [core-company] deferred ZHE gate FAILED after conversion (prove-zhe rc=$_OC_ZHE_RC) -- exit 2 at the final verdict" >&2
+    fi
+    python3 -I -c 'import json,sys
+p, w = sys.argv[1], sys.argv[2]
+d = json.load(open(p)); d["zheGateStatus"] = w
+if w == "failed":
+    d["commandCenterStatus"] = "done-degraded"
+    d["commandCenterDegradedPhases"] = ", ".join(x for x in [d.get("commandCenterDegradedPhases") or "", "zheGate(failed)"] if x)
+json.dump(d, open(p + ".i45", "w"), indent=2)' "$_OC_ZHE_STATE" "$_OC_ZHE_WORD" 2>/dev/null \
+      && mv -f "$_OC_ZHE_STATE.i45" "$_OC_ZHE_STATE" || rm -f "$_OC_ZHE_STATE.i45"
+  fi
   # WS20 step 6 record: the one conversion call above set the status word.
   oc_dec8_record_cc_from_call
   # WS20 step 7: own files (core_files.py, WS19) -- guarded, one warning when
