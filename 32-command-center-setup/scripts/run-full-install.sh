@@ -2630,6 +2630,12 @@ if [[ "$UPDATE_ONLY" == "true" ]] && [[ -z "$CLIENT_SLUG" ]] && [[ -f "$STATE_FI
   [[ -n "$CLIENT_SLUG" ]] && log "INFO" "update-only: read client slug from state file: $CLIENT_SLUG"
 fi
 
+# Item 59: refuse a placeholder company id, and report (never repair) a board that belongs to another company.
+python3 "$SKILL_DIR/../shared-utils/company_identity_guard.py" --state "$STATE_FILE" --env-file "$DASHBOARD_DIR/.env.local" --slug "$CLIENT_SLUG" >>"$LOG_FILE" 2> >(tee -a "$LOG_FILE" >&2) || {
+  log "ERROR" "company identity refused (placeholder id or company split); nothing was changed. See [company-identity] lines above."
+  exit 8
+}
+
 log "INFO" "run-full-install starting: update_only=$UPDATE_ONLY slug=${CLIENT_SLUG:-?} company=${COMPANY_NAME:-?} email=${CONTACT_EMAIL:-?}"
 if [[ -f "$STATE_FILE" ]]; then
   state_set '.commandCenterStatus = "building"'
