@@ -502,6 +502,9 @@ def check_providers(root: Path, wanted: set | None = None) -> dict:
         out[p] = {"status": status, "source": "repo-probe", "detail": _redact(detail)}
         seen[p] = status
 
+    g = out.get("gemini")
+    if g and g["status"] == "fail":   # Trevor, 2026-12-20: any Gemini failure (repo smoke or external) is a WARN.
+        g.update(status="warn", enforced=False, informational=True)
     gate = _or_gate(seen, out)
     if gate:
         out["_model_provider_gate"] = gate

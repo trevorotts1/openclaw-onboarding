@@ -297,6 +297,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    try:  # no token anywhere = skip cleanly (exit 0), never an error that piles up
+        ghl_vercel.resolve_token()
+    except ghl_vercel.VercelTokenError:
+        print("skipped: no Vercel token")
+        return 0
+
     try:
         receipt = run_routing_drift_check(args.evidence_root, args.project_dir)
     except (ValueError, RoutingDriftCheckError) as exc:

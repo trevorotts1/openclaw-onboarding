@@ -541,6 +541,7 @@ class TestResolveTokenStoreFallback:
         if store_text is not None:
             store.write_text(store_text, encoding="utf-8")
         monkeypatch.setattr(helper, "ENV_FILE_CANDIDATES", [str(store)])
+        monkeypatch.setenv("HOME", str(tmp_path))  # hermetic: no real ~/.openclaw/openclaw.json
         for name in ("VERCEL_TOKEN", "VERCEL_API_TOKEN", "VERCEL_API_KEY"):
             monkeypatch.delenv(name, raising=False)
 
@@ -563,6 +564,23 @@ class TestResolveTokenStoreFallback:
         self._isolate(monkeypatch, tmp_path, None)
         with pytest.raises(gv.VercelTokenError):
             gv.resolve_token()
+
+    def test_openclaw_json_env_vars_is_a_source(self, monkeypatch, tmp_path):
+        self._isolate(monkeypatch, tmp_path, None)
+        (tmp_path / ".openclaw").mkdir()
+        (tmp_path / ".openclaw" / "openclaw.json").write_text(
+            '{"env": {"vars": {"VERCEL_TOKEN": "%s"}}}' % _FAKE_TOKEN, encoding="utf-8")
+        assert gv.resolve_token() == _FAKE_TOKEN
+
+    @pytest.mark.parametrize("bad", ["${VERCEL_TOKEN}", "PASTE_REAL_TOKEN", "your_vercel_token_here"])
+    def test_openclaw_json_placeholder_is_not_a_token(self, monkeypatch, tmp_path, bad):
+        self._isolate(monkeypatch, tmp_path, None)
+        (tmp_path / ".openclaw").mkdir()
+        (tmp_path / ".openclaw" / "openclaw.json").write_text(
+            '{"env": {"vars": {"VERCEL_TOKEN": "%s"}}}' % bad, encoding="utf-8")
+        with pytest.raises(gv.VercelTokenError) as exc:
+            gv.resolve_token()
+        assert bad not in str(exc.value)
 
     def test_store_token_never_appears_in_error_or_files(self, monkeypatch, tmp_path):
         self._isolate(monkeypatch, tmp_path, f"VERCEL_TOKEN={_FAKE_TOKEN}\n")

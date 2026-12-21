@@ -1337,11 +1337,11 @@ class CeoRouting(unittest.TestCase):
         def patch(conv):
             real = conv._move_jobs
 
-            def mj(box, agent_id, head_id):
+            def mj(box, agent_id, head_id, **kw):
                 calls.append(agent_id)
                 if len(calls) >= 2 and agent_id == calls[1]:
                     raise conv.Failed("forced settings write did not read back")
-                return real(box, agent_id, head_id)
+                return real(box, agent_id, head_id, **kw)
             conv._move_jobs = mj
         self._run_patched(root, "t_conv_mid", patch)
         bad = calls[1]

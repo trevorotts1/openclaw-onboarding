@@ -38,7 +38,7 @@ from departments_payload import (  # noqa: E402  (same-dir shared helper)
 )
 from urllib.parse import quote
 
-from detect_platform import get_openclaw_paths
+from detect_platform import bounded_probe, get_openclaw_paths
 
 
 TEMPLATE_COMPANY_NAME = "Your Company"
@@ -136,7 +136,9 @@ def _resolve_company_dir(
 
     roots = _company_roots(master_files)
     if slug:
-        matches = [root / slug for root in roots if (root / slug / "departments.json").is_file()]
+        # bounded_probe: a root macOS privacy refuses (or that hangs) is skipped with one WARN.
+        matches = [root / slug for root in roots
+                   if bounded_probe(lambda: (root / slug / "departments.json").is_file(), str(root), False)]
         if len(matches) > 1:
             real_matches = {os.path.realpath(match) for match in matches}
             if len(real_matches) > 1:
@@ -147,11 +149,10 @@ def _resolve_company_dir(
 
     candidates: List[Path] = []
     for root in roots:
-        if not root.is_dir():
-            continue
-        for child in root.iterdir():
-            if child.is_dir() and not child.name.startswith(".") and (child / "departments.json").is_file():
-                candidates.append(child)
+        candidates += bounded_probe(
+            lambda: [child for child in root.iterdir()
+                     if child.is_dir() and not child.name.startswith(".") and (child / "departments.json").is_file()]
+            if root.is_dir() else [], str(root), [])
     unique = {os.path.realpath(candidate): candidate for candidate in candidates}
     if len(unique) == 1:
         return next(iter(unique.values()))

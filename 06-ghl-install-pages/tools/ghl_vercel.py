@@ -180,6 +180,27 @@ class VercelTokenError(RuntimeError):
 
 # ── Token resolution ──────────────────────────────────────────────────────────
 
+def _openclaw_json_env_token(looks_real=None) -> str:
+    """Token from openclaw.json ``env.vars`` (the updater's 4th key source), else "".
+
+    Never raises and never prints; placeholder-shaped values are skipped via
+    ``looks_real`` (secret_helper.looks_like_real_key) when it loaded."""
+    for root in (os.path.expanduser("~/.openclaw"), "/data/.openclaw"):
+        try:
+            with open(os.path.join(root, "openclaw.json"), encoding="utf-8") as fh:
+                vars_ = (json.load(fh).get("env") or {}).get("vars") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        for name in VERCEL_TOKEN_ENV_CANDIDATES:
+            val = vars_.get(name)
+            val = val.strip() if isinstance(val, str) else ""
+            if val and (looks_real(val, "VERCEL_TOKEN") if looks_real else not re.match(
+                r"(?i)^(paste|your|changeme|placeholder|xxx|todo|<|\$\{)", val
+            )):
+                return val
+    return ""
+
+
 def resolve_token(env: dict | None = None) -> str:
     """Resolve the Vercel API token.
 
@@ -216,6 +237,9 @@ def resolve_token(env: dict | None = None) -> str:
             val, _src = helper.resolve_real_secret_with_source("VERCEL_TOKEN")
             if val:
                 return val
+        val = _openclaw_json_env_token(getattr(helper, "looks_like_real_key", None))
+        if val:
+            return val
     raise VercelTokenError(
         "No Vercel API token found. Set one of: "
         + ", ".join(VERCEL_TOKEN_ENV_CANDIDATES)
