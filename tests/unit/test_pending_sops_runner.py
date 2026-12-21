@@ -119,6 +119,26 @@ class TestFillRunner(_Box):
         self.fill("--apply")
         self.assertEqual(after, {p: p.read_bytes() for p in before}, "second --apply is a no-op")
 
+    def test_empty_how_to_is_filled_but_real_and_unmatched_stay(self):
+        zero = self.depts / "paid-advertisement" / "05-facebook-instagram-ad-run-producer" / "how-to.md"
+        blank = self.depts / "video" / "07-automated-video-production-specialist-openmontage" / "how-to.md"
+        stranger = self.depts / "showings" / "01-buyer-agent" / "how-to.md"
+        # only a NEAR template exists (nearest-in-dept conversion-copywriter): an empty file is never filled from it
+        near = self.depts / "marketing" / "05-brand-copywriter" / "how-to.md"
+        real = self.role("marketing", "01-cmo", body="# CMO how-to\n\nOwner-written content.\n")
+        for f, body in ((zero, ""), (blank, " \n\t\n"), (stranger, ""), (near, "")):
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(body)
+        real_before = real.read_bytes()
+        self.assertEqual(self.fill("--apply").returncode, 3)
+        self.assertIn("generator=fill-pending-howtos.py", zero.read_text())
+        self.assertIn("match=exact", zero.read_text())
+        self.assertGreaterEqual(len(zero.read_bytes()), 3072)
+        self.assertIn("role-slug=automated-video-production-specialist-openmontage", blank.read_text())
+        self.assertEqual(stranger.read_bytes(), b"", "empty with no template stays empty and reported")
+        self.assertEqual(near.read_bytes(), b"", "empty with only a near template stays empty and reported")
+        self.assertEqual(real.read_bytes(), real_before)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

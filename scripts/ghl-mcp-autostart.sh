@@ -591,7 +591,9 @@ _ghl_ret_verify() {
     _ret_v_ok "pm2:not-installed"
   fi
 
-  if command -v systemctl >/dev/null 2>&1; then
+  # systemd not booted (Docker, PID 1 = tini): systemctl exists but cannot answer, so there is no
+  # systemd residual to observe. Same test as sd_booted(3). Override dir is for tests only.
+  if command -v systemctl >/dev/null 2>&1 && [ -d "${GHL_SYSTEMD_RUN_DIR:-/run/systemd/system}" ]; then
     _en="$(systemctl is-enabled "$RETIRE_SYSTEMD_UNIT" 2>/dev/null || true)"
     _ac="$(systemctl is-active "$RETIRE_SYSTEMD_UNIT" 2>/dev/null || true)"
     case "$_en" in enabled|enabled-runtime) _ret_v_live "systemd-enabled:$_en" ;; esac

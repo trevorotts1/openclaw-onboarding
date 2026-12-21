@@ -15,3 +15,12 @@ set -uo pipefail
 mkdir -p "$TMPDIR"
 python3 tests/e2e/core-company/test_core_company_e2e.py
 )
+( # step: Item 52 converter progress streams to the job log
+echo "--- step: "'Item 52 converter progress streams to the job log'
+set -e
+fg_step='Item 52 converter progress streams to the job log'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+bash tests/unit/item52-converter-progress-streams.test.sh
+)

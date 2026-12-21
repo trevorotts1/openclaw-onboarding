@@ -8827,7 +8827,10 @@ oc_convert_core_company() {
   fi
   if [ "$mode" = "add" ]; then phase="add"; else phase="convert"; fi
   rc=0
-  out="$(python3 "$py" --apply --phase "$phase" 2>&1)" || rc=$?
+  # Item 52: agents.delete can take ~89 s per agent, so echo each converter line
+  # to stderr as it arrives (the roll's stall check reads the job log) while
+  # still capturing it; the exit code stays the converter's own.
+  out="$(python3 -u "$py" --apply --phase "$phase" 2>&1 | while IFS= read -r _l || [ -n "$_l" ]; do printf '%s\n' "$_l"; printf '    %s\n' "$_l" >&2; done; exit "${PIPESTATUS[0]}")" || rc=$?
   word="$(_oc_cc_field "$out" word)"
   [ -n "$word" ] || word="failed"
   _OC_CC_STATUS="$word"
