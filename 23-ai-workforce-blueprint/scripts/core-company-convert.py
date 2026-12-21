@@ -2643,8 +2643,16 @@ def _session_last_activity():
     # can answer while sessions still fails — so readiness for THIS
     # read means this read parses.
     deadline = time.monotonic() + GATEWAY_WAIT_SECONDS
+    # OpenClaw 2026.12.x with several agents refuses a bare list (rc=1,
+    # "Pass --agent or --all-agents"). Ask for every agent; if the installed
+    # build predates the flag, drop it and read the bare list as before.
+    list_args = [exe, "sessions", "list", "--json", "--all-agents"]
     while True:
-        code, out = _run([exe, "sessions", "list", "--json"])
+        code, out = _run(list_args)
+        if code != 0 and "--all-agents" in list_args and _re.search(
+                r"unknown (option|argument|flag)|unrecognized", out or "", _re.I):
+            list_args = [exe, "sessions", "list", "--json"]
+            continue
         if code == 0:
             try:
                 doc = json.loads(out)
