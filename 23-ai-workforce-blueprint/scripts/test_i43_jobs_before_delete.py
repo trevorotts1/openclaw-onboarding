@@ -94,6 +94,15 @@ class Item43(unittest.TestCase):
         ok, why, moved = run(fake, cfg=cfg, agent="dept-legal")  # not the default: still moved
         self.assertEqual((ok, [m["id"] for m in moved]), (True, ["j"]), why)
 
+    def test_gateway_effective_agent_beats_the_config_guess(self):
+        # The gateway's cron list row says who owns an agentless job (a retained legacy
+        # default the settings file does not show); agents.delete removes by that owner.
+        jobs = [{"id": "gw", "name": "gw", "effectiveAgentId": "dept-legal"},
+                {"id": "other", "name": "other", "effectiveAgentId": "dept-customer-success"}]
+        fake = Fake(jobs)
+        ok, why, moved = run(fake, agent="dept-legal")  # not the config default
+        self.assertEqual((ok, [m["id"] for m in moved]), (True, ["gw"]), why)
+
     def test_system_agent_is_the_default_when_set(self):
         cfg = {"agents": {"defaults": {"systemAgent": {"agentId": "main"}},
                           "list": [{"id": "dept-account-management", "default": True}, {"id": "main"}]}}
