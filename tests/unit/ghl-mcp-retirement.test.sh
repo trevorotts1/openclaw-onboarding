@@ -518,6 +518,41 @@ esac
 OUT="$(run_as "$BOX9" "" --status)"; S="$(status_of "$OUT")"
 case "$S" in *RETIRED_VERIFIED_OFF*) pass "(N15e) with the official entry present the box is still RETIRED_VERIFIED_OFF" ;; *) fail "(N15e) status with the official entry present: '$S'" ;; esac
 
+# ── O. Docker boxes (Beverly Grandison, Donna Izzard; roll 2026-12-21): PID 1 is
+# tini, systemctl exists but "System has not been booted with systemd". It answers
+# nothing, which is NOT an unknown residual. A booted systemd that answers
+# nothing, or one that reports the unit enabled, must still fail.
+cat > "$WORK/bin/systemctl" <<'STUB'
+#!/bin/sh
+# Modes: SYSTEMCTL_MODE=docker (silent stdout, stderr complaint, rc 1) | enabled
+if [ "${SYSTEMCTL_MODE:-docker}" = "enabled" ]; then
+  case "$1" in is-enabled) echo enabled; exit 0 ;; is-active) echo active; exit 0 ;; esac
+  exit 0
+fi
+echo "System has not been booted with systemd as init system (PID 1). Can't operate." >&2
+exit 1
+STUB
+chmod +x "$WORK/bin/systemctl"
+# extra env words are unquoted in run_as, so use space-free values ("/" always exists = booted).
+
+BOX10="$WORK/box10"; make_box "$BOX10"
+OUT="$(run_as "$BOX10" "GHL_SYSTEMD_RUN_DIR=/nonexistent-ghl-systemd" --retire)"; RC=$?; S="$(status_of "$OUT")"
+case "$S" in *VERIFIED_OFF*) pass "(O1) Docker box (systemd not booted) retires to VERIFIED_OFF" ;; *) fail "(O1) Docker box: '$S'" ;; esac
+[ "$RC" = "0" ] && pass "(O1b) Docker box exits 0" || fail "(O1b) Docker box rc=$RC"
+
+BOX11="$WORK/box11"; make_box "$BOX11"
+OUT="$(run_as "$BOX11" "GHL_SYSTEMD_RUN_DIR=/" --retire)"; RC=$?; S="$(status_of "$OUT")"
+case "$S" in *MIGRATION_FAILED*) pass "(O2) control: booted systemd that answers nothing is still an unknown residual" ;; *) fail "(O2) booted+silent: '$S'" ;; esac
+
+BOX12="$WORK/box12"; make_box "$BOX12"
+OUT="$(run_as "$BOX12" "SYSTEMCTL_MODE=enabled GHL_SYSTEMD_RUN_DIR=/" --retire)"; RC=$?; S="$(status_of "$OUT")"
+case "$S" in *MIGRATION_FAILED*) pass "(O3) a real enabled systemd unit still fails the retirement" ;; *) fail "(O3) enabled unit: '$S'" ;; esac
+
+# The Docker carve-out covers systemd only: any other live residual on a Docker box still fails.
+BOX13="$WORK/box13"; make_box "$BOX13"
+OUT="$(run_as "$BOX13" "LC_UNDEAD=1 GHL_SYSTEMD_RUN_DIR=/nonexistent-ghl-systemd" --retire)"; RC=$?; S="$(status_of "$OUT")"
+case "$S" in *MIGRATION_FAILED*) pass "(O4) Docker box with another live residual still fails" ;; *) fail "(O4) Docker + live residual: '$S'" ;; esac
+
 echo ""
 echo "ghl-mcp-retirement: $PASS passed, $FAIL failed"
 [ "$FAIL" = "0" ] || exit 1
