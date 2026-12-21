@@ -15,6 +15,10 @@ python3 tests/unit/test_owner_sends_hold.py
 set -e
 python3 tests/unit/test_board_company_repair.py
 )
+( # step: Item 59 company identity (placeholder refused, real name everywhere, splits reported)
+set -e
+python3 tests/unit/test_company_identity_guard.py
+)
 ( # step: Structural 'default' lane gets no head agent and no departments/default
 set -e
 python3 tests/unit/test_no_department_for_default_lane.py

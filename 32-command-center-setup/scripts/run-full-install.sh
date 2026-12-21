@@ -2212,6 +2212,14 @@ PYCID
   owner="$(printf '%s\n' "$out" | sed -n '1p')"
   split="$(printf '%s\n' "$out" | sed -n '2p')"
   [[ -n "$owner" ]] || return 0
+  # Item 59: a board owned by a template placeholder (default/my-company/your-company) is an identity
+  # decision; never copy the placeholder into .env.local and never treat it as a match. Report only.
+  if python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from company_identity_guard import is_placeholder_company_id as p; sys.exit(0 if p(sys.argv[2]) else 1)' "$SKILL_DIR/../shared-utils" "$owner"; then
+    echo "[company-identity] REFUSED: board owner '$owner' is a template placeholder (env MC_COMPANY_ID=$env_id, split: $split); nothing rewritten, an operator must pick the real company" >&2
+    log "ERROR" "[company-identity] REFUSED: board owner '$owner' is a template placeholder (env MC_COMPANY_ID=$env_id, split: $split); nothing rewritten"
+    [[ -f "$STATE_FILE" ]] && state_set ".commandCenterCompanyIdMismatch = \"placeholder owner=$owner env=$env_id\""
+    return 0
+  fi
   if [[ "$owner" == "$env_id" ]]; then
     log "INFO" "[cc-env] MC_COMPANY_ID=$env_id matches the company owning the board (split: $split)"
     return 0
@@ -2629,6 +2637,12 @@ if [[ "$UPDATE_ONLY" == "true" ]] && [[ -z "$CLIENT_SLUG" ]] && [[ -f "$STATE_FI
   CONTACT_EMAIL=$(state_get '.contactEmail')
   [[ -n "$CLIENT_SLUG" ]] && log "INFO" "update-only: read client slug from state file: $CLIENT_SLUG"
 fi
+
+# Item 59: refuse a placeholder company id, and report (never repair) a board that belongs to another company.
+python3 "$SKILL_DIR/../shared-utils/company_identity_guard.py" --state "$STATE_FILE" --env-file "$DASHBOARD_DIR/.env.local" --slug "$CLIENT_SLUG" >>"$LOG_FILE" 2> >(tee -a "$LOG_FILE" >&2) || {
+  log "ERROR" "company identity refused (placeholder id or company split); nothing was changed. See [company-identity] lines above."
+  exit 8
+}
 
 log "INFO" "run-full-install starting: update_only=$UPDATE_ONLY slug=${CLIENT_SLUG:-?} company=${COMPANY_NAME:-?} email=${CONTACT_EMAIL:-?}"
 if [[ -f "$STATE_FILE" ]]; then
