@@ -3076,11 +3076,14 @@ def _contained_path(box, raw):
     return remapped_real if _inside_root(box, remapped_real) else None
 
 
-def _head_workspace(box, head_id):
+def _head_workspace(box, head_id, tree=False):
     """Workspace Path for head entry, or None. Never invents, never leaves
     the given root: an absolute workspace outside the root remaps by
     suffix (_remap_under_root) and is used only when that folder exists
-    under the root; otherwise None (carry refuses loudly)."""
+    under the root; otherwise None (carry refuses loudly). ``tree=True``
+    (item 61, carry and read-only proof callers only) also accepts a folder in
+    the box's own departments tree outside the root; repair writes and the
+    legacy-carry drains keep the strict default."""
     if not head_id:
         return None
     entry = _entry(box.maybe_cfg(), head_id)
@@ -3090,7 +3093,35 @@ def _head_workspace(box, head_id):
     if not _valid_workspace(ws):
         return None
     path = _contained_path(box, ws)
-    return path if path is not None and path.is_dir() else None
+    if path is not None and path.is_dir():
+        return path
+    return _tree_head_workspace(box, ws) if tree else None
+
+
+def _tree_head_workspace(box, ws):
+    """Item 61: a head workspace that lives inside one of THIS box's own
+    departments trees (build-state companyRoot, ~/Downloads/openclaw-master-files/
+    zero-human-company/<slug>/departments, ...) even though that tree is outside
+    the box root. Only an existing folder under a tree departments_trees() names
+    (copy-mode pins still filtered by _inside_copy); anything else stays None."""
+    path = Path(str(ws)).expanduser()
+    if not path.is_absolute():
+        return None
+    try:
+        real = path.resolve()
+        if not real.is_dir():
+            return None
+        for tree in departments_trees(box, box.st()):
+            if _inside_copy(tree, box) and _under_dir(tree.resolve(), real):
+                return real
+    except OSError:
+        return None
+    return None
+
+
+def _under_dir(base, path):
+    """Resolved *path* is *base* or inside it."""
+    return path == base or base in path.parents
 
 
 def _head_covered_hashes(box, head_id, receipt=None):
@@ -3107,7 +3138,7 @@ def _head_covered_hashes(box, head_id, receipt=None):
     ponytail: workspace walk is authoritative for live tree.
     Upgrade: resolve extraPaths symlinks."""
     hashes = set()
-    ws = _head_workspace(box, head_id)
+    ws = _head_workspace(box, head_id, tree=True)
     if ws is not None:
         for path in ws.rglob("*"):
             if path.is_file() and not path.is_symlink():
@@ -3435,7 +3466,7 @@ def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     # archived folder; carry copy goes to workspace/memory/r1-carry/orphan/<id>/
     # with NO extraPath registration (no head). Still hash-verified.
     orphan = not head_id
-    ws = _head_workspace(box, head_id) if head_id else (Path(box.root) / "workspace")
+    ws = _head_workspace(box, head_id, tree=True) if head_id else (Path(box.root) / "workspace")
     if ws is None:
         raise Refused("zero-loss carry: head %s workspace missing for %s; "
                       "%d uncarried file(s), refusing move"
@@ -3521,7 +3552,7 @@ def _carry_retired_client_sops(box, agent_id, head_id, receipt=None):
         candidates.append(path)
     if not candidates:
         return []
-    ws = _head_workspace(box, head_id) if head_id else None
+    ws = _head_workspace(box, head_id, tree=True) if head_id else None
     if ws is None:
         if head_id:
             raise Refused("zero-loss client-sop carry: head %s workspace missing for %s; "
@@ -3532,7 +3563,7 @@ def _carry_retired_client_sops(box, agent_id, head_id, receipt=None):
     for path in candidates:
         rel = path.relative_to(src_root)
         dst = ws / CLIENT_SOP_DIRNAME / str(agent_id) / rel
-        if not _inside_root(box, dst):
+        if not (_inside_root(box, dst) or _under_dir(ws.resolve(), dst.resolve())):
             raise Refused("zero-loss client-sop carry: destination outside root %s -> %s; "
                           "refusing move" % (dst, box.root))
         if dst.exists() or dst.is_symlink():
@@ -3991,7 +4022,7 @@ def _surviving_copy(box, row, digest):
     if not head:
         return None
     try:
-        roots = [_head_workspace(box, head), _carry_home(box, head)]
+        roots = [_head_workspace(box, head, tree=True), _carry_home(box, head)]
     except Exception:  # noqa: BLE001
         return None
     try:
