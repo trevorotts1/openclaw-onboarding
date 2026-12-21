@@ -4315,6 +4315,14 @@ fi
 # 0). An explicit ZHE_ENFORCE=0 escape hatch is retained to unblock a box while a
 # genuine prover regression is triaged. A hard fail marks the install failed so the
 # resume cron re-proves on the next update (auto-repair).
+# zhe_conversion_pending: true while core-company-convert has not finished on this box (same test as
+# update-skills.sh _oc_already_converted: core-v1 + retired marker AND receipt completed=true).
+zhe_conversion_pending() {
+  local _receipt="$(dirname "$STATE_FILE")/.core-company-convert.receipt.json"
+  [[ "$(jq -r '(.rosterModel // "") + "/" + (.coreCompanyPhase // "")' "$STATE_FILE" 2>/dev/null)" == "core-v1/retired" \
+     && "$(jq -r '.completed // empty' "$_receipt" 2>/dev/null)" == "true" ]] && return 1
+  return 0
+}
 log "INFO" "phase=7z zhe-gate: starting"
 ZHE_PROVER=""
 for _cand in \
@@ -4345,7 +4353,12 @@ else
     # Blocking BY DEFAULT (Issue #6): ZHE_ENFORCE unset behaves as =1. The only way
     # to reach the FINAL block with a failed ZHE gate is the explicit ZHE_ENFORCE=0
     # escape hatch — the FINAL fail-closed stamp then surfaces it as done-degraded.
-    if [[ "${ZHE_ENFORCE:-1}" == "1" ]]; then
+    if [[ "$UPDATE_ONLY" == "true" ]] && zhe_conversion_pending; then
+      # Item 45: the updater refreshes the Command Center BEFORE core-company-convert, and the
+      # core heads this gate demands exist only after it. Defer; the converter latches its own failure.
+      log "WARN" "phase=7z zhe-gate: DEFERRED -- box not consolidated yet; the updater converter runs next"
+      [[ -f "$STATE_FILE" ]] && state_set ".zheGateStatus = \"deferred-until-conversion\""
+    elif [[ "${ZHE_ENFORCE:-1}" == "1" ]]; then
       fail_install "phase=7z: ZERO HUMAN EXPERIENCE acceptance gate failed (ZHE_ENFORCE=1 default, prove-zhe rc=$ZHE_RC)"
     else
       log "WARN" "phase=7z zhe-gate: NOT blocking install (ZHE_ENFORCE=0 escape hatch); resume cron re-proves on next update"
