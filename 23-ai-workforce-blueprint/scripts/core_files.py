@@ -1566,6 +1566,35 @@ def writer_reductions(text):
 _writer_reductions = writer_reductions
 
 
+def client_text(text):
+    """``text`` with every generated span cut out (the role card's own "# name"
+    heading is part of its span, see find_section) and each seam re-joined with
+    one blank line; every other byte is kept. None when the markers are not
+    shaped like ours."""
+    if not _markers_like_ours(text):
+        return None
+    return _without_spans(text, generated_spans(text), "\n\n").strip("\n")
+
+
+def matches_archived_prior(path, live_text, digests):
+    """True when an archived copy beside ``path`` (identity-archive/IDENTITY.*.md)
+    hashes to a recorded digest and has the same client text as the live file,
+    both sides with generated spans removed. Any client edit still differs."""
+    live = client_text(live_text)
+    if live is None:
+        return False
+    for arch in sorted((Path(path).parent / "identity-archive").glob("IDENTITY.*.md")):
+        try:
+            data = arch.read_bytes()
+        except OSError:
+            continue
+        if hashlib.sha256(data).hexdigest() in digests:
+            prior = client_text(data.decode("utf-8", "replace"))
+            if prior is not None and prior == live:
+                return True
+    return False
+
+
 def _moved_snapshot(root, live):
     """(receipt, its moved-file digests before any write, writer-output digests) for the C3 sync."""
     starts = [root] + [workspace_of(entry) for _, entry in live]
