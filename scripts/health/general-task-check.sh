@@ -42,7 +42,23 @@ SIG = re.compile(
     r"|\[ROUTED\W{1,6}WORK HANDLED BY GENERAL-TASK\]",
     re.IGNORECASE)
 BAK = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)
-NONROLE = {"sops", "_sops", "scripts", "memory", "roles", "identity-archive"}  # identity-archive: preserved prior identities, not a live role (Fable F3 3a)
+NONROLE = {"sops", "_sops", "scripts", "memory", "roles", "identity-archive", "runs"}  # runs: Presentations scheduler runtime folder; identity-archive: preserved prior identities, not a live role (Fable F3 3a)
+ARCHIVED = re.compile(r"\.doctor-archived(\.|$)", re.IGNORECASE)   # <name>.doctor-archived.<id>: a preserved copy, not a live role
+
+def live(r):
+    return r.is_dir() and not r.name.startswith((".", "_")) and r.name.lower() not in NONROLE and not ARCHIVED.search(r.name)
+
+def covered_legacy(r):
+    """Legacy flat role folder with no how-to.md beside the real, live <name>--<dept> / <dept>--<name> role that has one."""
+    if (r / "how-to.md").is_file():
+        return False
+    n = r.name.lower()
+    try:
+        return any(s != r and live(s) and (s.name.lower().startswith(n + "--") or s.name.lower().endswith("--" + n))
+                   and (s / "how-to.md").is_file() and (s / "how-to.md").stat().st_size > 0 for s in r.parent.iterdir())
+    except OSError:
+        return False
+
 DECOR = re.compile(r"^dept[-_]|[-_]dept$")
 SHOW = 15
 
@@ -119,7 +135,7 @@ if dept is None:
 else:
     line("department-present", "PASS", "general-task found at %s" % dept.name)
     roles = [r for r in sorted(dept.iterdir())
-             if r.is_dir() and not r.name.startswith((".", "_")) and r.name.lower() not in NONROLE
+             if live(r) and not covered_legacy(r)
              and ((r / "how-to.md").is_file() or (r / "IDENTITY.md").is_file())]
     verdicts = [(r, bad_reason(r / "how-to.md")) for r in roles]
     real = [r for r, why in verdicts if why is None]
