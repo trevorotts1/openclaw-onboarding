@@ -368,6 +368,46 @@ class CanaryConvertFinish(unittest.TestCase):
             self.assertEqual(mine.read_bytes(),
                              (root / "agents" / "main" / name).read_bytes(), name)
 
+    def test_item52_progress_line_per_retired_agent_with_elapsed(self):
+        root = self.fresh("progress")
+        proc = self.run_conv(root, {"STUB_DELETE_SLEEP": "1.2"})
+        self.assert_consolidated(proc)
+        ids = [r["id"] for r in self.receipt(root)["retired"]]
+        self.assertTrue(ids)
+        for agent in ids:
+            self.assertRegex(proc.stdout, r"retire %s: deleted after \d+s" % agent)
+
+    def test_item52_progress_streams_before_run_ends(self):
+        root = self.fresh("stream")
+        env = dict(os.environ, HOME=str(root.parent), STUB_BOX=str(root),
+                   STUB_JOBS=str(self.stub / "jobs.json"), STUB_DELETE_SLEEP="1.2",
+                   PATH=str(self.stub) + os.pathsep + os.environ.get("PATH", ""))
+        proc = subprocess.Popen(
+            [sys.executable, "-I", str(CONVERTER), "--root", str(root),
+             "--apply", "--phase", "convert"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        try:
+            for line in proc.stdout:
+                if " retire " in line and "after" in line:
+                    self.assertIsNone(proc.poll(), "progress line arrived only at exit")
+                    return
+            self.fail("no progress line printed")
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def test_item52_failed_delete_still_fails_and_is_reported(self):
+        probe = self.fresh("probe")
+        self.assert_consolidated(self.run_conv(probe))
+        bad = self.receipt(probe)["retired"][0]["id"]
+        root = self.fresh("faildel")
+        proc = self.run_conv(root, {"STUB_FAIL_DELETE": bad,
+                                    "OC_CONVERT_DELETE_POLL_SECONDS": "1",
+                                    "OC_CONVERT_DELETE_POLL_INTERVAL": "0.2"})
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"retire %s: delete failed after \d+s" % bad)
+        self.assertIn(bad, self.entries(root))
+
     def test_delete_that_never_completes_fails_bounded(self):
         root = self.fresh("bound")
         proc = self.run_conv(root, {
