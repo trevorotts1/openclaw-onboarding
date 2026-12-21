@@ -13,7 +13,7 @@ Cases:
            folders only, scrubs backups + journal, writes a receipt file,
            second run moves 0, --unarchive-retired-folders restores bytes.
   retention a later --apply deletes agents-retired/<id> folders ONLY when
-           .moved-at parseable and >48h old AND the Z01 obligation resolves
+           .moved-at parseable and >60 days old AND the Z01 obligation resolves
            (frozen inventory + distinct surviving copy + proven restore):
            no surviving copy held, 1h stamp kept, no-stamp kept forever,
            malformed kept+warned, symlink in agents-retired refused, live
@@ -777,8 +777,8 @@ class RetiredFolders(unittest.TestCase):
             return d
 
         now = _time.time()
-        old3d = archived("dept-old3d"); stamp(old3d, now - 3 * 86400)
-        edge49 = archived("dept-edge49h"); stamp(edge49, now - 49 * 3600)
+        old3d = archived("dept-old3d"); stamp(old3d, now - 61 * 86400)
+        edge49 = archived("dept-edge49h"); stamp(edge49, now - (60 * 86400 + 3600))
         fresh1h = archived("dept-fresh1h"); stamp(fresh1h, now - 3600)
         nostamp = archived("dept-nostamp")
         badstamp = archived("dept-badstamp")
@@ -884,7 +884,7 @@ class RetiredFolders(unittest.TestCase):
         (held_dir / "agent").mkdir(parents=True, exist_ok=True)
         (held_dir / "MEMORY.md").write_text("unique-and-unrecoverable\n", encoding="utf-8")
         now = _time.time()
-        old = now - 3 * 86400
+        old = now - 61 * 86400
         iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
         for d in (arch, held_dir):
             Path(d, ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
@@ -910,7 +910,7 @@ class RetiredFolders(unittest.TestCase):
         legacy = root / "agents-retired" / "dept-legacy"
         (legacy / "agent").mkdir(parents=True, exist_ok=True)
         (legacy / "MEMORY.md").write_text("pre-inventory bytes\n", encoding="utf-8")
-        old = _time.time() - 10 * 86400
+        old = _time.time() - 61 * 86400
         iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
         (legacy / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
         proc = self.run_conv(root)
@@ -933,7 +933,7 @@ class RetiredFolders(unittest.TestCase):
         (d / "agent").mkdir(parents=True, exist_ok=True)
         (d / "MEMORY.md").write_text("operator kept\n", encoding="utf-8")
         (d / "retire-receipt.json").write_text(json.dumps({"agentId": "custom-operator"}))
-        old = _time.time() - 30 * 86400
+        old = _time.time() - 61 * 86400
         iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
         (d / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
         proc = self.run_conv(root)
@@ -1021,9 +1021,9 @@ class RetiredFolders(unittest.TestCase):
         row = (cert.get("obligations") or {}).get("dept-video") or {}
         self.assertEqual(row.get("state"), "archive", row)
         self.assertTrue(row.get("inventory_digest"), row)
-        # Age stamp past 48h; no surviving head copy -> held, not deleted,
+        # Age stamp past 60 days; no surviving head copy -> held, not deleted,
         # and state leaves 'archive' for unresolved with a named reason.
-        old = _time.time() - 3 * 86400
+        old = _time.time() - 61 * 86400
         iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
         (arch / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
         self.assert_consolidated(self.run_conv(root))
@@ -1111,7 +1111,7 @@ class RetiredFolders(unittest.TestCase):
         # Extra bytes outside MEMORY scope must survive in the archive.
         (arch / "sessions" / "extra.log").write_text("extra-session\n", encoding="utf-8")
         (arch / "agent" / "extra.bin").write_bytes(b"\x00\x01extra")
-        old = _time.time() - 3 * 86400
+        old = _time.time() - 61 * 86400
         iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(old))
         (arch / ".moved-at").write_text("%s\n%d\n" % (iso, int(old)), encoding="utf-8")
         before = manifest(arch)
@@ -1152,6 +1152,66 @@ class RetiredFolders(unittest.TestCase):
         self.assertEqual(deleted, [])
         self.assertTrue((arch2 / "MEMORY.md").is_file(), "proof-fail keeps folder")
         self.assertTrue((arch2 / "sessions" / "sessions.jsonl").is_file())
+
+
+    def test_retention_is_60_days_old_receipt_rows_cannot_shorten_it(self):
+        # Trevor 2026-12-21: keep archives >= 60 days. A receipt row that
+        # stored the old 172800 (48h) must not shorten the sweep.
+        import time as _time
+        root = self.fresh("retention-60d")
+        self.assert_consolidated(self.run_conv(root))
+        for aid in set(self.entries(root)):
+            make_agent_folder(root, aid)
+        make_agent_folder(root, "dept-video")
+        self.assert_consolidated(self.run_conv(root))
+        arch = root / "agents-retired" / "dept-video"
+        head_ws = root / "agents" / "dept-marketing" / "workspace"
+        head_ws.mkdir(parents=True, exist_ok=True)
+        (head_ws / "MEMORY.md").write_bytes((arch / "MEMORY.md").read_bytes())
+
+        def stamp(days):
+            t = _time.time() - days * 86400
+            iso = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(t))
+            (arch / ".moved-at").write_text("%s\n%d\n" % (iso, int(t)), encoding="utf-8")
+
+        stamp(5)
+        self.assert_consolidated(self.run_conv(root))
+        self.assertTrue(arch.is_dir(), "5-day-old archive must be kept")
+        rp = root / "workspace" / ".agents-retired-folders.receipt.json"
+        cert = json.loads(rp.read_text())
+        row = (cert.get("obligations") or {}).get("dept-video")
+        self.assertTrue(row, cert)
+        row["retention_seconds"] = 172800
+        rp.write_text(json.dumps(cert), encoding="utf-8")
+        self.assert_consolidated(self.run_conv(root))
+        self.assertTrue(arch.is_dir(), "stored 172800 must not shorten retention")
+        stamp(61)
+        self.assert_consolidated(self.run_conv(root))
+        self.assertFalse(arch.exists(), "61-day-old proven archive is eligible")
+
+    def test_retention_env_override_clamped_to_60_days(self):
+        import importlib.util as _ilu
+        def load(val):
+            old = os.environ.get("OPENCLAW_RETIRED_RETENTION_DAYS")
+            if val is None:
+                os.environ.pop("OPENCLAW_RETIRED_RETENTION_DAYS", None)
+            else:
+                os.environ["OPENCLAW_RETIRED_RETENTION_DAYS"] = val
+            try:
+                spec = _ilu.spec_from_file_location("conv_ret", str(CONVERTER))
+                mod = _ilu.module_from_spec(spec); spec.loader.exec_module(mod)
+                return mod.RETIRED_RETENTION_SECONDS
+            finally:
+                if old is None:
+                    os.environ.pop("OPENCLAW_RETIRED_RETENTION_DAYS", None)
+                else:
+                    os.environ["OPENCLAW_RETIRED_RETENTION_DAYS"] = old
+        d = 86400
+        self.assertEqual(load(None), 60 * d)
+        self.assertEqual(load("2"), 60 * d)
+        self.assertEqual(load("-5"), 60 * d)
+        self.assertEqual(load("junk"), 60 * d)
+        self.assertEqual(load("90"), 90 * d)
 
 
 if __name__ == "__main__":

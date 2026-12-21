@@ -12,7 +12,7 @@
     core-company-convert.py [--root DIR] --status [--json]
     core-company-convert.py [--root DIR] --unarchive-retired-folders  # undo R1 folder moves
     # R1 retention: archived folders in agents-retired/ are deleted by a
-    # later --apply run once their .moved-at stamp is >48h old. Nothing
+    # later --apply run once their .moved-at stamp is >60 days old. Nothing
     # outside agents-retired/ is ever deleted by the sweep.
     core-company-convert.py [--root DIR] --apply --phase catchup-retired  # catch-up sweep
 
@@ -42,7 +42,7 @@ every recorded binding's ``agentId`` back and restores every job owner.
 Nothing under the departments tree or agents/ is ever deleted in any mode.
 The sole exception is the R1 retention sweep: folders inside
 <root>/agents-retired/ carrying a valid .moved-at stamp older than
-48 hours are deleted on a later --apply run (see _sweep_retired_folders).
+60 days are deleted on a later --apply run (see _sweep_retired_folders).
 Files a head owns are written only when missing (CORE-05); with CORE-05 absent
 they are skipped. Run as the node user; root refuses.
 
@@ -131,11 +131,23 @@ FORBIDDEN = ADD_GUARD | {GENERAL_ID}                 # never retired (7D.2 allow
 P = "core-convert:"
 BUILDING = ("building", "running", "in_progress")
 CC_STATE = "skills/.command-center-state"
-# R1 retention (Trevor 2-day backup rule): an archived folder in
-# agents-retired/ becomes ELIGIBLE after its .moved-at stamp is older than
-# this. Age alone never deletes: the sweep also requires the Z01 obligation
-# (below) to be resolved for that folder.
-RETIRED_RETENTION_SECONDS = 48 * 60 * 60
+# R1 retention (Trevor 2026-12-21: keep archives at least 60 days): an
+# archived folder in agents-retired/ becomes ELIGIBLE after its .moved-at
+# stamp is older than this. Age alone never deletes: the sweep also requires
+# the Z01 obligation (below) to be resolved for that folder.
+RETIRED_RETENTION_MIN_DAYS = 60
+
+
+def _retention_seconds():
+    # OPENCLAW_RETIRED_RETENTION_DAYS may lengthen retention, never shorten it below 60 days.
+    try:
+        days = int(os.environ.get("OPENCLAW_RETIRED_RETENTION_DAYS", ""))
+    except ValueError:
+        days = RETIRED_RETENTION_MIN_DAYS
+    return max(days, RETIRED_RETENTION_MIN_DAYS) * 24 * 60 * 60
+
+
+RETIRED_RETENTION_SECONDS = _retention_seconds()
 # Item 6: whole-folder archive home before any sweep delete.
 RETIRED_ARCHIVE_DIRNAME = ".retired-folder-archives"
 RETIRED_STAMP_NAME = ".moved-at"
@@ -4224,7 +4236,7 @@ _SWEEP_OK = False  # set only by do_convert once every proof passed in this run
 
 
 def _receipt_allows_sweep(box, receipt):
-    """The 48-hour sweep never runs on a failed or partial conversion.
+    """The retention sweep never runs on a failed or partial conversion.
 
     It needs the marker (phase added or retired) and a receipt that is not
     refused or marked incomplete. Anything else keeps every archived folder.
@@ -4245,7 +4257,7 @@ def _receipt_allows_sweep(box, receipt):
 
 def _pending_retention_sweep(box):
     """Read-only: [(id, epoch, age_seconds)] for agents-retired/ folders
-    whose valid .moved-at stamp is >48h old AND whose frozen obligation is
+    whose valid .moved-at stamp is >60 days old AND whose frozen obligation is
     already resolved or still 'archive' (unclassified; the converter
     classifies it at the sweep boundary). Containment is rechecked in
     _sweep_retired_folders before any delete; this only sizes the work so
@@ -4332,8 +4344,8 @@ def _obligation_ready_to_sweep(box, folder, aid, now, prev_row=None):
         if row.get("legacy"):
             return False, "legacy archive: no pre-move inventory", row
         epoch, _text, _why = _retired_stamp_epoch(folder)
-        if epoch is None or (now - epoch) <= int(row.get("retention_seconds")
-                                                 or RETIRED_RETENTION_SECONDS):
+        if epoch is None or (now - epoch) <= max(
+                int(row.get("retention_seconds") or 0), RETIRED_RETENTION_SECONDS):
             return False, "retention not elapsed", row
         if not Path(folder).is_dir() or Path(folder).is_symlink():
             return False, "destination unreadable at delete boundary", row
@@ -4354,7 +4366,7 @@ def _obligation_ready_to_sweep(box, folder, aid, now, prev_row=None):
 
 def _sweep_retired_folders(box, receipt=None, now=None):
     """R1 retention sweep: delete agents-retired/<id> folders whose valid
-    .moved-at stamp is >48h old AND whose Z01 obligation is resolved.
+    .moved-at stamp is >60 days old AND whose Z01 obligation is resolved.
     Called on --apply runs only (convert / add / retire success paths and
     the consolidated no-op path), never on check/status/rollback.
 
@@ -4362,9 +4374,9 @@ def _sweep_retired_folders(box, receipt=None, now=None):
     delete): entry is a real directory (never a symlink) directly inside
     <root>/agents-retired; realpath containment holds for both the base
     and the candidate (symlink escape refused); .moved-at present and
-    parseable; age > 48h; the frozen inventory (B1) resolves to a distinct
+    parseable; age > 60 days; the frozen inventory (B1) resolves to a distinct
     surviving copy plus a proven restore (B2), re-checked under the lock
-    (B3). No stamp -> keep forever. Malformed -> keep + warn. Age <=48h ->
+    (B3). No stamp -> keep forever. Malformed -> keep + warn. Age <=60 days ->
     keep. A folder archived before the inventory existed -> hold. An
     explicit operator retirement (retire-receipt.json, or a protected id)
     is never swept. Nothing outside agents-retired/ is touched; agents/
@@ -4525,7 +4537,7 @@ def _catchup_retired_folders(box, receipt=None):
     in receipt); live-target symlink left. Unshaped dirs left + named.
     Idempotent: second run moves 0. Raises Refused/Failed loud on refusal;
     no partial move for refused id. Runs the R1 retention sweep FIRST
-    (folders stamped >48h ago are deleted before any new move, so a
+    (folders stamped >60 days ago are deleted before any new move, so a
     same-id re-archive can never collide with a swept leftover with a
     suffix). Returns moved records."""
     _sweep_retired_folders(box, receipt)
@@ -5290,7 +5302,7 @@ def consolidated_now(box, plan=None):
         return False
     if _repair_blockers(box) or _memory_uncarried(box):
         return False  # a converted box with defects is repaired by the next apply
-    # R1 retention: a due sweep (>48h stamps) is pending work for the same
+    # R1 retention: a due sweep (>60 day stamps) is pending work for the same
     # reason -- the updater only applies when the check says work, and the
     # sweep runs inside --apply catch-up. Read-only; deletes nothing.
     return not _pending_retention_sweep(box)
