@@ -503,14 +503,25 @@ def _jobs(cfg):
     return jobs
 
 
-def _job_agent(job, default=""):
-    """The agent a job runs as. A job with no agent field runs as the roster's
-    default agent (``default``): deleting that agent deletes those jobs too."""
+def _job_agent(job):
     for key in ("agent", "agentId"):
         if job.get(key):
             return str(job[key])
     payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
-    return str(payload.get("agent") or payload.get("agentId") or default or "")
+    return str(payload.get("agent") or payload.get("agentId") or "")
+
+
+def _job_runs_as(job, default=""):
+    """The agent the gateway runs a job as, as OpenClaw's tryResolveCronJobEffectiveAgentId
+    does: its agent field, else the agent its session key names, else the box default
+    (``default``). Item 43: deleting that agent deletes the job too."""
+    agent = _job_agent(job)
+    if agent:
+        return agent
+    parts = str(job.get("sessionKey") or job.get("session_key") or "").split(":", 2)
+    if len(parts) == 3 and parts[0] == "agent" and parts[1]:
+        return parts[1]
+    return default or ""
 
 
 def _box_default_agent(box):
@@ -521,12 +532,20 @@ def _box_default_agent(box):
 
 
 def _default_agent(cfg):
-    """The gateway's default agent: the roster row marked default, else the first row, else main."""
+    """The agent an agentless job runs as: agents.defaults.systemAgent.agentId when set
+    (OpenClaw's ambient owner), else under explicit ownership the sole agent or none,
+    else the roster row marked default, else the first row (older builds), else main."""
     agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
     rows = [r for r in (agents.get("list") or []) if isinstance(r, dict) and r.get("id")]
     ent = agents.get("entries")
     if not rows and isinstance(ent, dict):
         rows = [dict(v, id=k) for k, v in ent.items() if isinstance(v, dict)]
+    dflts = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+    system = dflts.get("systemAgent") if isinstance(dflts.get("systemAgent"), dict) else {}
+    if str(system.get("agentId") or "").strip():
+        return str(system["agentId"]).strip()
+    if agents.get("ownership") == "explicit":
+        return str(rows[0]["id"]) if len(rows) == 1 else ""
     marked = [r for r in rows if r.get("default") is True]
     return str((marked or rows or [{"id": "main"}])[0]["id"])
 
@@ -6242,7 +6261,7 @@ def _move_jobs(box, agent_id, head_id, failed=None):
     if not ok:
         return False, "scheduled jobs unread: %s" % (why or "unreadable"), []
     dflt = _box_default_agent(box)
-    owned = [j for j in jobs if _job_agent(j, dflt).lower() == agent_id.lower()]
+    owned = [j for j in jobs if _job_runs_as(j, dflt).lower() == agent_id.lower()]
     moved, first_bad = [], ""
     for job in owned:
         key = _job_key(job)
@@ -6366,7 +6385,7 @@ def _fold_one(box, receipt, agent_id, head_id):
         return "retire-pending", "scheduled jobs unread before delete: %s (%s)" % (
             agent_id, _jobs_why_now or "unreadable")
     _dflt = _box_default_agent(box)  # item 43: agentless jobs resolve to the default agent
-    _still = [j for j in _jobs_now if _job_agent(j, _dflt).lower() == agent_id.lower()]
+    _still = [j for j in _jobs_now if _job_runs_as(j, _dflt).lower() == agent_id.lower()]
     if _still:
         row["done"] = False
         flush_receipt(box, receipt)

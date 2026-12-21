@@ -32,7 +32,10 @@ class Fake:
         self.calls.append(key)
         if key in self.refuse:
             return False, "session key belongs to x"
-        next(j for j in self.jobs if j["id"] == key)["agentId"] = head
+        row = next(j for j in self.jobs if j["id"] == key)
+        row["agentId"] = head  # the real edit moves agent and session key together
+        if row.get("sessionKey"):
+            row["sessionKey"] = conv._cron_session_key_for(row, head)
         return True, "ok"
 
 
@@ -77,6 +80,50 @@ class Item43(unittest.TestCase):
         self.assertFalse(ok)  # _fold_one returns retire-pending and never calls gateway_delete
         self.assertIn("not moved", why)
 
+
+    def test_session_key_owner_beats_default(self):
+        # OpenClaw: agentId, else the session key's agent, else the default.
+        jobs = [{"id": "other", "name": "other", "sessionKey": "agent:dept-legal:main"},
+                {"id": "mine", "name": "mine", "sessionKey": "agent:dept-customer-success:main"}]
+        fake = Fake(jobs)
+        ok, why, moved = run(fake)  # retiring the default agent
+        self.assertTrue(ok, why)
+        self.assertEqual(fake.calls, [])  # dept-legal's job is never pulled to the head
+        cfg = {"agents": {"list": [{"id": "a"}, {"id": "dept-legal"}]}}
+        fake = Fake([{"id": "j", "name": "j", "sessionKey": "agent:dept-legal:main"}])
+        ok, why, moved = run(fake, cfg=cfg, agent="dept-legal")  # not the default: still moved
+        self.assertEqual((ok, [m["id"] for m in moved]), (True, ["j"]), why)
+
+    def test_system_agent_is_the_default_when_set(self):
+        cfg = {"agents": {"defaults": {"systemAgent": {"agentId": "main"}},
+                          "list": [{"id": "dept-account-management", "default": True}, {"id": "main"}]}}
+        self.assertEqual(conv._default_agent(cfg), "main")
+        fake = Fake([{"id": "j", "name": "j"}])
+        ok, _why, moved = run(fake, cfg=cfg)
+        self.assertEqual((ok, moved, fake.calls), (True, [], []))
+        explicit = {"agents": {"ownership": "explicit", "list": [{"id": "a", "default": True}, {"id": "b"}]}}
+        self.assertEqual(conv._default_agent(explicit), "")
+
+    def test_fold_refuses_delete_while_an_agentless_job_still_resolves_to_the_agent(self):
+        jobs = [{"id": "j", "name": "client briefing"}]  # no agentId: runs as the default
+        deleted = []
+        saved = {k: getattr(conv, k) for k in ("_active_recently", "_move_bindings", "_move_jobs",
+                                               "flush_receipt", "_cron_inventory", "gateway_delete")}
+        try:
+            conv._active_recently = lambda ids: (set(), False)
+            conv._move_bindings = lambda box, a, h, journal=None: (True, "", [])
+            conv._move_jobs = lambda box, a, h, failed=None: (True, "", [])  # a move that left a job behind
+            conv.flush_receipt = lambda box, receipt: None
+            conv._cron_inventory = lambda box=None: ([dict(j) for j in jobs], True, "")
+            conv.gateway_delete = lambda a: deleted.append(a) or (True, "ok")
+            box = SimpleNamespace(cfg=lambda: CFG)
+            word, why = conv._fold_one(box, {"retired": []}, "dept-account-management", "dept-customer-success")
+        finally:
+            for k, v in saved.items():
+                setattr(conv, k, v)
+        self.assertEqual(word, "retire-pending")
+        self.assertIn("client briefing", why)
+        self.assertEqual(deleted, [])  # the agent (and its jobs) are never deleted
 
 if __name__ == "__main__":
     unittest.main()
