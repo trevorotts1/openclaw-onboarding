@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1968,6 +1969,12 @@ def step_embedding_health(
                                          if emb_result.get("overall") == "pass" else "warn")
     except Exception as exc:
         msg = f"embedding_health.run_embedding_health raised: {exc}"
+        # Only an error that names Gemini: a non-Gemini 402 (e.g. OpenRouter out of credit) still fails.
+        if _gemini_related_update_error(msg) or re.search(r"gemini|generativelanguage\.googleapis", msg, re.I):
+            # Trevor, 2026-12-20: a Gemini 402 / billing error never fails the update.
+            res.steps["embedding-health"] = "warn:gemini informational only"
+            _warn(f"  embedding-health: Gemini-related, informational (never fails an update): {exc}")
+            return {"overall": "warn", "errors": [], "warnings": [msg]}
         res.step_fail("embedding-health", msg)
         return {"overall": "fail", "errors": [msg]}
 
@@ -2747,6 +2754,14 @@ def _999_home() -> Path:
     return Path(fx) / "home" if fx else Path.home()
 
 
+def _is_file_or_raise(p: Path) -> bool:
+    # Path.is_file() swallows PermissionError on Python 3.14+; stat() still raises it.
+    try:
+        return stat.S_ISREG(p.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def _find_999_checkout() -> Optional[Path]:
     home = _999_home()
     seen: list[Path] = []
@@ -2761,8 +2776,11 @@ def _find_999_checkout() -> Optional[Path]:
     for cand in seen:
         # A real checkout carries the repo's own install doc + skill manifest;
         # an installed skill copy under ~/.claude does not.
-        if all((cand / f).is_file() for f in (_999_INSTALLER, "AGENT_INSTALL.md", "CONTROL/bundled-skills.txt")):
-            return cand
+        try:
+            if all(_is_file_or_raise(cand / f) for f in (_999_INSTALLER, "AGENT_INSTALL.md", "CONTROL/bundled-skills.txt")):
+                return cand
+        except OSError as e:  # ~/Documents or ~/Downloads refused to a background job (macOS privacy)
+            _warn(f"WARN: cannot read {cand} ({e.strerror}); not checked for 999-setup")
     return None
 
 
@@ -4656,7 +4674,12 @@ def _finish_run(res: BoxResult, compat: dict, pinned_onboarding_tag: str, paths:
     # Step 9: log (skipped in verify-only as it's read-only mode)
     if not verify_only:
         try:
-            step_log(paths, res, dry_run, pinned_onboarding_tag, cc_tag)
+            # The log lives in ~/Downloads on a Mac: refused (macOS privacy) or hung, it is
+            # skipped with one WARN (bounded_probe), never a failed or hung box.
+            from detect_platform import bounded_probe  # type: ignore
+            if bounded_probe(lambda: step_log(paths, res, dry_run, pinned_onboarding_tag, cc_tag) or True,
+                             f"{paths.get('master_files')}/zero-human-company", False) is not True:
+                res.step_skip("log", "refresh-log folder unreadable or not answering (macOS privacy)")
         except Exception as e:
             res.step_fail("log", str(e))  # noqa: PERF203
 

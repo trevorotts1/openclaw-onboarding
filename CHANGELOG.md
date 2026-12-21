@@ -1,3 +1,16 @@
+## [v28.0.27]  -  2026-12-20  -  Roll fixes: Gemini 402 never pauses, Downloads privacy denial, dangling department links, cron repoint, SOP row dedupe, Skill 6 drift check, README headline
+
+Merges seven branches (PRs 4685, 4686, 4687, 4689, 4690, 4691, 4692) on top of v28.0.26.
+
+- `shared-utils/fleet_preflight.py`, `shared-utils/fleet_refresh_runner.py` (4692): the preflight Gemini smoke result is capped at warn, and an embedding-health exception on a 402 or Gemini error is a warn, never `step_fail`, so it never pauses or fails the update.
+- `06-ghl-install-pages/tools/ghl_vercel.py`, `06-ghl-install-pages/tools/ghl_routing_drift_check.py` (4691): `resolve_token` also reads `openclaw.json` `env.vars` (never prints a value), and the drift check prints `skipped: no Vercel token` and exits 0 when no token exists anywhere.
+- `shared-utils/detect_platform.py`, `23-ai-workforce-blueprint/lib/detect_platform.py`, `shared-utils/fleet_refresh_runner.py`, `shared-utils/reconcile_command_center_runtime.py`, `update-skills.sh` (4690): every `~/Downloads` probe is bounded (`bounded_probe`, 8 seconds, `OPENCLAW_PROBE_TIMEOUT`); a macOS privacy denial or hang logs one WARN and continues with the other roots, and the refresh-log step skips with a WARN when its Downloads folder is unwritable, so the weekly update no longer fails.
+- `23-ai-workforce-blueprint/scripts/core_ceo_repair.py`, `core-company-convert.py`, `scripts/ready-check.py` (4689): after `consolidate_homes` renames or merges a department, every workspace symlink that pointed at the old path is repointed (`repoint_links`, recorded in `state/department-link-repoints.json`), and `dangling_department_links` flags any broken top-level department link in the report.
+- `23-ai-workforce-blueprint/scripts/core-company-convert.py` (4687): the cron repoint always moves the agent and the session key together, reading the key from every shape the gateway returns.
+- `23-ai-workforce-blueprint/scripts/migrate-departments-to-ten.py`, `update-skills.sh` (4685): `_write_transformations` skips a row already present, and `--compact-transformations` removes exact duplicate rows from `state/sop-transformations.json` once, atomically, before the department migration.
+- `scripts/bump-version.sh`, `scripts/check-readme-current-release.sh`, `.github/workflows/version-consistency.yml`, `README.md` (4686): the bump script writes the README banner headline from the CHANGELOG title, and CI fails when the headline version or title differs from the latest CHANGELOG entry.
+- Tests: `tests/unit/gemini-402-never-pauses.test.py`, `tests/unit/fleet-preflight.test.py`, `06-ghl-install-pages/tests/test_ghl_routing_drift_check.py`, `06-ghl-install-pages/tests/test_ghl_vercel.py`, `tests/unit/test_downloads_tcc.py`, `tests/unit/downloads-tcc-skills-backup.test.sh`, `tests/unit/dec20-dangling-dept-links.test.py`, `tests/unit/dec20-cron-session-key.test.py`, `23-ai-workforce-blueprint/scripts/test_core_ceo_routing.py`, `23-ai-workforce-blueprint/scripts/test_migrate_transformation_rows.py`, `tests/unit/bump-readme-headline.test.sh`, `tests/unit/check-readme-current-release.test.sh`. Risk: LOW.
+
 ## [v28.0.26]  -  2026-12-20  -  Authorized moved-file edits, outside-block digest prevention, ready-check shared-core AGENTS.md false alarm
 
 Merges one branch (PR 4682) on top of v28.0.25.

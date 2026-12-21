@@ -14,11 +14,81 @@ if no platform can be detected.
 """
 
 import os
+import stat
+import sys
 from pathlib import Path
 
 # The VPS / container data volume. A module constant only so tests can point
 # it at a fixture; production code never reassigns it.
 DATA_ROOT = Path("/data")
+
+
+_WARNED = set()
+
+
+def bounded_probe(fn, what, default=None, timeout=None):
+    """Run a filesystem read that may touch ~/Downloads and return its value.
+
+    On a Mac the privacy system (TCC) denies Downloads to a background job
+    (EPERM) or never answers (hangs). A scheduled update must not die on that:
+    the read runs in a helper thread for at most `timeout` seconds (default 8,
+    env OPENCLAW_PROBE_TIMEOUT); on EPERM, any OSError or a hang it logs ONE
+    warning naming `what`, and returns `default` so the caller carries on with
+    the other copies of the data. shortcut: a hung thread is abandoned (daemon),
+    not killed; fine for a short-lived updater process.
+    """
+    import threading
+    if timeout is None:
+        try:
+            timeout = float(os.environ.get("OPENCLAW_PROBE_TIMEOUT", "8"))
+        except ValueError:
+            timeout = 8.0
+    box = {}
+
+    def _run():
+        try:
+            box["v"] = fn()
+        except BaseException as e:  # handed back to the caller's thread below
+            box["e"] = e
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    t.join(timeout)
+    why = None
+    if t.is_alive():
+        why = f"did not answer within {timeout:g}s"
+    elif "e" in box:
+        if not isinstance(box["e"], OSError):
+            raise box["e"]  # a real bug is never reported as "unreadable"
+        why = f"{box['e'].strerror or box['e']}"
+    if why is None:
+        return box["v"]
+    if what not in _WARNED:
+        _WARNED.add(what)
+        print(f"WARN: cannot read {what} ({why}); continuing without it "
+              f"(macOS privacy blocks this folder for background jobs).", file=sys.stderr)
+    return default
+
+
+_UNREADABLE = object()
+
+
+def _isdir(path) -> bool:
+    """os.path.isdir, except a folder the OS refuses (EPERM/EACCES/EINTR) RAISES
+    instead of reading as missing, on every Python version (newer pathlib
+    swallows those errors; a refused canonical root must never look empty)."""
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _subdirs(root):
+    """Visible sub-folders of root; [] when root is missing. Raises OSError when root cannot be read."""
+    try:
+        names = os.listdir(root)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    return [root / n for n in names if not n.startswith(".") and _isdir(root / n)]
 
 
 def _home_master_files(root: Path) -> Path:
@@ -27,7 +97,7 @@ def _home_master_files(root: Path) -> Path:
     temporary layer, so ~/Downloads is wiped by every recreate; one client's
     whole company folder was lost that way). There it lives on the volume."""
     downloads = Path.home() / "Downloads"
-    if os.path.ismount(root) and not os.path.ismount(downloads):
+    if os.path.ismount(root) and not bounded_probe(lambda: os.path.ismount(downloads), str(downloads), True):
         return root / "openclaw-master-files"
     return downloads / "openclaw-master-files"
 
@@ -227,7 +297,9 @@ def build_state_company(workspace=None):
         if not isinstance(state, dict):
             continue
         root = state.get("companyRoot")
-        root = Path(root) if isinstance(root, str) and os.path.isabs(root) and os.path.isdir(root) else None
+        # Bounded: a recorded root inside a refused or hung ~/Downloads reads as "none recorded".
+        root = Path(root) if isinstance(root, str) and os.path.isabs(root) and bounded_probe(
+            lambda: _isdir(root), root, False) else None
         slug = state.get("companySlug") or state.get("clientSlug")
         return root, (slug if isinstance(slug, str) and slug else None)
     return None, None
@@ -272,6 +344,10 @@ def resolve_active_company_dir(company_root: Path, extra_roots=None, workspace=N
            Several companies there require an explicit identity -> None.
 
     Roots are company_root first, then extra_roots (known_company_roots()).
+    A root that cannot be read (macOS privacy denies ~/Downloads to a background
+    job, or it does not answer) is skipped with one WARN, and after it only roots
+    inside `workspace` (~/.openclaw) are trusted: a lower legacy root (~/clawd)
+    can hold a stale copy of the company the unreadable root really holds.
     Returns Path or None.
     """
     roots = [company_root]
@@ -284,6 +360,17 @@ def resolve_active_company_dir(company_root: Path, extra_roots=None, workspace=N
     if state_root is not None and (not env_slug or state_root.name == env_slug):
         return state_root
 
+    ws = Path(workspace) if workspace else None
+    blocked = []  # roots that could not be read
+
+    def readable(root, fn):
+        if blocked and not (ws is not None and ws in root.parents):
+            return _UNREADABLE
+        got = bounded_probe(fn, str(root), _UNREADABLE)
+        if got is _UNREADABLE:
+            blocked.append(root)
+        return got
+
     for slug in (env_slug, state_slug):
         if not slug:
             continue
@@ -292,17 +379,14 @@ def resolve_active_company_dir(company_root: Path, extra_roots=None, workspace=N
                 return None
             continue
         for root in roots:
-            candidate = root / slug
-            if candidate.is_dir():
-                return candidate
+            if readable(root, lambda: _isdir(root / slug)) is True:
+                return root / slug
         if slug == env_slug:
             return None  # An explicit company must never fall back to another tenant.
 
     for root in roots:
-        if not root.exists():
-            continue
-        subdirs = [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")]
-        if not subdirs:
+        subdirs = readable(root, lambda: _subdirs(root))
+        if subdirs is _UNREADABLE or not subdirs:
             continue
         if len(subdirs) == 1:
             return subdirs[0]

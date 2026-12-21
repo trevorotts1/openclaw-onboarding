@@ -2013,6 +2013,50 @@ def _backfill_rows(root):
     return rows
 
 
+_TX_KEY = ("sop_id", "old_path", "new_path", "old_sha256", "new_sha256")
+
+
+def _tx_key(row):
+    return tuple(row.get(k) for k in _TX_KEY)
+
+
+def compact_transformations(oc_root):
+    """One-time cleanup: drop exact duplicate rows from state/sop-transformations.json.
+
+    A row goes only when an earlier row is identical in every field except the
+    write stamp (run_id, and which writer: authority, compared by presence since
+    readers only test it is set). A row that differs in any other field is never
+    touched. Atomic write; no file or no duplicates: nothing written. Returns
+    the number of rows removed.
+    """
+    if not oc_root:
+        return 0
+    path = Path(oc_root) / "state" / "sop-transformations.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    rows = data.get("transformations") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return 0
+    seen, keep = set(), []
+    for r in rows:
+        # re-runs re-appended the same move with a new run_id (operator box: all 4,997)
+        k = json.dumps(dict(r, run_id=None, authority=bool(r.get("authority"))),
+                       sort_keys=True) if isinstance(r, dict) else None
+        if k is not None and k in seen:
+            continue
+        seen.add(k)
+        keep.append(r)
+    removed = len(rows) - len(keep)
+    if removed:
+        data["transformations"] = keep
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(str(tmp), str(path))
+    return removed
+
+
 def _write_transformations(root, rows, run_id, authority="migrate-departments-to-ten"):
     """Append the mover's rows to <OpenClaw root>/state/sop-transformations.json."""
     oc = _oc_root_for(root)
@@ -2026,6 +2070,7 @@ def _write_transformations(root, rows, run_id, authority="migrate-departments-to
     if not isinstance(data, dict):
         data = {}
     keep = [r for r in (data.get("transformations") or []) if isinstance(r, dict)]
+    seen = {_tx_key(r) for r in keep}
     for r in rows:
         r = dict(r)
         if "_new" in r:
@@ -2033,6 +2078,9 @@ def _write_transformations(root, rows, run_id, authority="migrate-departments-to
                 r["new_sha256"] = r["new_file_sha256"] = _sha256_file(r.pop("_new"))
             except OSError:
                 continue
+        if _tx_key(r) in seen:  # a re-run of the same move must not re-append it
+            continue
+        seen.add(_tx_key(r))
         r.update(authority=authority, run_id=run_id)
         keep.append(r)
     data["transformations"] = keep
@@ -2523,6 +2571,8 @@ def main(argv=None):
     mode.add_argument("--apply", action="store_true", help="move, re-index, verify, receipt")
     mode.add_argument("--rollback", action="store_true",
                       help="undo a recorded migration: remove links, move folders back, prove the digest")
+    mode.add_argument("--compact-transformations", action="store_true",
+                      help="remove exact duplicate rows from <OpenClaw root>/state/sop-transformations.json")
     mode.add_argument("--resolve", action="store_true",
                       help="print every distinct departments tree on this box (or the places searched)")
     mode.add_argument("--list-departments", action="store_true",
@@ -2555,6 +2605,11 @@ def main(argv=None):
     if args.tree and args.departments and args.tree != args.departments:
         parser.error("give the tree once: either --departments <dir> or a positional <tree>")
     args.departments = args.tree or args.departments or "departments"
+
+    if args.compact_transformations:
+        n = compact_transformations(_given_oc_root())
+        print("compacted sop-transformations.json: removed %d exact duplicate row(s)" % n)
+        return 0
 
     if args.resolve:
         trees, searched = resolve_departments_trees()

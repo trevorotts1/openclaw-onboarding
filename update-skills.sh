@@ -14,7 +14,7 @@
 
 # Platform detection + bootstrap (MUST run before set -euo pipefail -- VPS container
 # re-exec uses conditional commands that may fail intentionally).
-ONBOARDING_VERSION="v28.0.26"
+ONBOARDING_VERSION="v28.0.27"
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 _PLATFORM_COMMON="$_SCRIPT_DIR/platform/common.sh"
 _PLATFORM_COMMON_TEMP=""
@@ -2869,7 +2869,7 @@ reap_dead_skill_manifest() {
 # --- END REAP-DEAD-SKILL-MANIFEST ---
 
 # ----------------------------------------------------------
-# v28.0.26 - safe_json_edit
+# v28.0.27 - safe_json_edit
 # Harden any direct write to openclaw.json: back up, apply the
 # python3 transform, validate with `openclaw config validate`,
 # and ROLL BACK from the backup on failure so one bad key can
@@ -8454,6 +8454,8 @@ oc_migrate_departments_to_ten() {
     return 0
   fi
   command -v python3 >/dev/null 2>&1 || { echo "  [departments] python3 unavailable -- skipped"; return 0; }
+  # One-time compaction of exact duplicate rows in state/sop-transformations.json (atomic, never fatal).
+  python3 "$py" --compact-transformations 2>&1 | sed 's/^/  [departments] /' || true
 
   # F-05 (I-02): ask the migration itself for EVERY distinct tree. The old
   # four-root loop stopped at the first hit and silently left the others
@@ -11383,6 +11385,13 @@ EOF
   fi
   _sb_skip=0
   if oc_copy_run_deny "$_SKILLS_BACKUP_ROOT" _oc_cat; then _sb_skip=1; fi
+  # DOWNLOADS-TCC (Dec 20): macOS privacy denies ~/Downloads to the scheduled (launchd) update, and a
+  # stuck permission helper can hang it. The way back must still exist: keep it in the OpenClaw root.
+  if [ "$_sb_skip" = 0 ] && [ "$_SKILLS_BACKUP_ROOT" = "$HOME/Downloads/openclaw-backups" ] \
+     && ! oc_bounded_run 10 downloads-probe sh -c 'mkdir -p "$1" && : > "$1/.oc-write-probe" && rm -f "$1/.oc-write-probe"' _ "$_SKILLS_BACKUP_ROOT" >/dev/null 2>&1; then
+    echo "  WARN: cannot write $_SKILLS_BACKUP_ROOT (macOS privacy, or no answer in 10s); the skills rollback goes to $(dirname "$SKILLS_DIR")/backups instead."
+    _SKILLS_BACKUP_ROOT="$(dirname "$SKILLS_DIR")/backups"
+  fi
   if [ "$_sb_skip" = 0 ] && [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
     ROLLBACK_DIR="$_SKILLS_BACKUP_ROOT/skills-rollback-$(date +%Y%m%d-%H%M%S)"
     _RB_GITDIR=""; [ -d "$EXTRACTED_DIR/.git" ] && _RB_GITDIR="$EXTRACTED_DIR/.git"

@@ -18,6 +18,7 @@ import re
 import shutil
 import sys
 import sqlite3
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -860,6 +861,79 @@ def board_unresolved(db_path, cfg, tbl=None):
 PHYSICAL_HOME = {"general-task": "operations-delivery"}
 
 
+def repoint_links(root, old, new, depts=None, exact=None):
+    """After ``old`` is renamed to ``new``, repoint every symlink in the workspace (and in
+    ``depts`` when that tree lives outside it) that targeted it (or something under it),
+    keeping relative links relative. ``exact`` maps an old file path to where its bytes
+    really landed (a differing duplicate kept as ``<name>.from-<group>-<sha8>``). Records each
+    change in state/department-link-repoints.json. Never raises: a link it cannot swap is
+    printed and left as it was. Returns [(link, was, now)]."""
+    old, new, rows = os.path.normpath(str(old)), os.path.normpath(str(new)), []
+    # old is gone, so realpath resolves its parent only: an absolute link spelled through
+    # another path (/var vs /private/var, a symlinked home) still matches on the second pass.
+    old_real, new_real = os.path.realpath(old), os.path.realpath(new)
+    exact = {k2: v2 for k, v in (exact or {}).items()
+             for k2, v2 in ((os.path.normpath(k), os.path.normpath(v)), (os.path.realpath(k), os.path.realpath(v)))}
+    tops = [Path(root) / "workspace"]
+    if depts and not os.path.realpath(depts).startswith(os.path.realpath(tops[0]) + os.sep):
+        tops.append(Path(depts))
+    links = []
+    for top in tops:
+        for here, dirs, files in os.walk(top):  # followlinks=False: never walks into a link
+            dirs[:] = [d for d in dirs if d not in (".consolidated-duplicates", "node_modules", ".git")]
+            links += [os.path.join(here, n) for n in dirs + files if os.path.islink(os.path.join(here, n))]
+
+    def moved(tgt, o, n):
+        return None if tgt != o and not tgt.startswith(o + os.sep) else exact.get(tgt, n + tgt[len(o):])
+
+    def swap(link, raw, fresh):
+        tmp = "%s.repoint-%s" % (link, uuid.uuid4().hex[:8])  # fresh name: a stale temp never blocks the swap
+        try:
+            os.symlink(fresh, tmp)
+            os.replace(tmp, link)  # atomic: the link is never missing
+            rows.append((link, raw, fresh))
+        except OSError as exc:
+            print("link not repointed: %s (%s)" % (link, exc))
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+
+    later = []
+    for link in links:
+        try:
+            raw = os.readlink(link)
+        except OSError:
+            continue
+        here = os.path.dirname(link)
+        fresh = moved(os.path.normpath(raw if os.path.isabs(raw) else os.path.join(here, raw)), old, new)
+        if fresh is None:
+            later.append((link, raw, here))
+        else:
+            swap(link, raw, fresh if os.path.isabs(raw) else os.path.relpath(fresh, here))
+    for link, raw, here in later:  # after the first pass: a link reached through a repointed one already resolves
+        if os.path.exists(link):
+            continue
+        fresh = moved(os.path.realpath(os.path.join(here, raw)), old_real, new_real)
+        if fresh is not None:
+            swap(link, raw, fresh if os.path.isabs(raw) else os.path.relpath(fresh, os.path.realpath(here)))
+    if rows:
+        rec = Path(root) / "state" / "department-link-repoints.json"
+        try:
+            have = json.loads(rec.read_text()).get("repoints", []) if rec.is_file() else []
+            rec.parent.mkdir(parents=True, exist_ok=True)
+            rec.write_text(json.dumps({"repoints": have + [{"link": a, "was": b, "now": c} for a, b, c in rows]}, indent=1))
+        except (OSError, ValueError) as exc:
+            print("link-repoint record not written: %s" % exc)
+    return rows
+
+
+def dangling_department_links(depts_root):
+    """Top-level department symlinks whose target is gone: [(link, target)]."""
+    depts = Path(depts_root)
+    if not depts.is_dir():
+        return []
+    return [(str(p), os.readlink(p)) for p in sorted(depts.iterdir()) if p.is_symlink() and not p.exists()]
+
+
 def consolidate_homes(root, depts_root, tbl=None):
     """Every shipped specialty folder lives under exactly one group.
 
@@ -918,6 +992,7 @@ def consolidate_homes(root, depts_root, tbl=None):
                     _load("cer_migrate", "migrate-departments-to-ten.py").record_fold_moves(root, _rows)
                 except Exception as exc:  # noqa: BLE001 - no record means ready-check still flags it: fail-safe
                     print("fold-moves record not written: %s" % exc)
+                repoint_links(root, folder, target, depts)
                 moves.append((str(folder), str(target)))
                 continue
             fold_rows = []  # old path -> the home copy holding the same bytes (ready-check reads it)
@@ -952,6 +1027,7 @@ def consolidate_homes(root, depts_root, tbl=None):
                 n += 1
                 keep = archive / ("%s-%s-%d" % (group, folder.name, n))
             shutil.move(str(folder), str(keep))
+            repoint_links(root, folder, target, depts, {r["old_path"]: r["new_path"] for r in fold_rows})
             moves.append((str(folder), str(target)))
     return moves
 
@@ -1224,6 +1300,7 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
         retry = bool(((receipt or {}).get("repair") or {}).get("reindex", {}).get("pending"))
         report["reindex"] = reindex_after_moves(depts_root, report["homes"] or retry)
         report["sop_gap"] = sop_placement_gap(depts_root, tbl)
+        report["dangling_links"] = [d for r in (depts_root if isinstance(depts_root, (list, tuple)) else [depts_root]) for d in dangling_department_links(r)]
     db = find_cc_db(root, state)
     report["cc"] = reconcile_cc(db, cfg, state, tbl) if db else {"skipped": "no Command Center database"}
     if db:
