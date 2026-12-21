@@ -7,6 +7,8 @@
 > or unused evidence fails closed. This release does not change numeric quotas
 > or the duration formula, and does not update active client runs.
 
+> **v28.0.28 - Board join (7z) no longer counts the identity-archive folder as a provisioned specialty.** See the CHANGELOG entry for each fix.
+>
 > **v28.0.27 - Roll fixes: Gemini 402 never pauses, Downloads privacy denial, dangling department links, cron repoint, SOP row dedupe, Skill 6 drift check, README headline.** See the CHANGELOG entry for each fix.
 >
 > **v28.0.26 - Authorized moved-file edits, outside-block digest prevention, ready-check shared-core AGENTS.md false alarm.** See the CHANGELOG entry for each fix.
