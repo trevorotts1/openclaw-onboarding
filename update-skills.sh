@@ -17307,7 +17307,13 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
   # Fleet drivers read exit 2 as "box has current skills; CC needs attention."
   # This contract is asserted by U002 and structuralized by U005.
   #
-  if cc_is_valid_checkout "$_CC_DIR" && [ ! -f "$_CC_RUN_INSTALL" ]; then
+  # commandCenterHosting=remote (build-state): the Command Center runs on the operator's server, not on this
+  # box. Never refresh, bootstrap or health-gate a local one (it would clone ~1.8 GB onto a low-disk Mac).
+  _CC_HOSTED_REMOTE=""
+  if [ -f "${_STATE_FILE:-}" ] && [ "$(jq -r '.commandCenterHosting // ""' "$_STATE_FILE" 2>/dev/null)" = "remote" ]; then
+    _CC_HOSTED_REMOTE=1
+  fi
+  if [ -z "$_CC_HOSTED_REMOTE" ] && cc_is_valid_checkout "$_CC_DIR" && [ ! -f "$_CC_RUN_INSTALL" ]; then
     echo "FATAL: Command Center exists at $_CC_DIR but the current Skill-32 updater is missing: $_CC_RUN_INSTALL" >&2
     echo "       Refusing a partial one-repo update." >&2
     echo "       ADVISORY: skills CONTENT is current (.onboarding-version stamp written); CC installer missing, refresh deferred." >&2
@@ -17316,7 +17322,11 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
   # QC2 fix (WS20 step 5): track what the CC section actually did so the
   # record says refreshed/skipped/pending/refused, never a bare "reached".
   _OC_D8_CC_WORD="not-run"; _OC_D8_CC_DETAIL="CC section did not run"
-  if cc_is_valid_checkout "$_CC_DIR" && [ -f "$_CC_RUN_INSTALL" ]; then
+  if [ -n "$_CC_HOSTED_REMOTE" ]; then
+    _OC_D8_CC_WORD="skipped"; _OC_D8_CC_DETAIL="Command Center hosted remotely (commandCenterHosting=remote)"
+    echo ""
+    echo "  ⏭ Command Center refresh/bootstrap SKIPPED — build-state commandCenterHosting=remote: it runs on the operator's server, not on this box."
+  elif cc_is_valid_checkout "$_CC_DIR" && [ -f "$_CC_RUN_INSTALL" ]; then
     echo ""
     # DIRTY-CHECKOUT GUARD (defect fix): `run-full-install.sh --update-only` does
     # a `git pull`, which is unsafe (and unpredictable) against a checkout that

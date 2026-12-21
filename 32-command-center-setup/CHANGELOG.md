@@ -1,5 +1,11 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.117 - 2026-12-21 - feat(32): commandCenterHosting=remote build-state switch (Command Center hosted on the operator server)
+
+- Cause: a client's Command Center runs on the operator Contabo, but the updater saw no local checkout/pm2 app/bound port and bootstrapped a second ~1.8 GB Command Center onto her low-disk Mac (Trevor's order, 9:25 AM Eastern).
+- Fix: when build-state has commandCenterHosting="remote", update-skills.sh skips the CC refresh AND bootstrap branches (word "skipped"), and run-full-install.sh exits 0 before touching anything.
+- Test: scripts/test-updater-traps-1-and-3.sh CASE 12 (remote flag: installer never invoked even with no checkout; control: flag absent still bootstraps).
+
 ## v13.1.107 - 2026-12-13 - fix(32): B18 — invite stage no longer delivers on a repair re-run; log states what happened
 
 - Cause (a client Mac, 12:19 PM Eastern): run-full-install invite stage ran sender unconditionally, delivered interview link to owner Telegram (accepted receipt, messageId recorded), then startability log claimed invitation minted and ticket discarded (nothing sent).

@@ -242,6 +242,12 @@ state_get() {
   jq -r "$1 // empty" "$STATE_FILE" 2>/dev/null
 }
 
+# commandCenterHosting=remote: the Command Center runs on the operator's server; never install or update one on this box.
+if [[ "$(state_get '.commandCenterHosting')" == "remote" ]]; then
+  log "INFO" "commandCenterHosting=remote in build-state: Command Center is hosted remotely - nothing to install here, exiting 0"
+  exit 0
+fi
+
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../23-ai-workforce-blueprint/scripts" && pwd)/lib-workforce-state.sh" || exit 1
 
 state_set() {
