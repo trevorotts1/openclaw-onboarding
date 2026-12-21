@@ -6764,7 +6764,10 @@ def _repair_step(box, state, receipt):
                          "routing_text": report.get("routing"), "config_refused": receipt.get("repair_config_refused"), "shared_unified": report.get("shared"), "shared_mode": report.get("shared_mode"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
                          "cc": report.get("cc"), "error": report.get("error"),
                          "reindex": report.get("reindex"), "sop_gap": report.get("sop_gap"),
-                         "persona_context": report.get("persona_context")}
+                         "persona_context": report.get("persona_context"),
+                         "dangling_links": report.get("dangling_links")}
+    for _link, _to in report.get("dangling_links") or ():
+        print("%s warn: dangling department link %s -> %s" % (P, _link, _to))
     if clean:
         _record_moved(receipt, clean, dr, ad)
     return list(receipt["repair_changed"])
