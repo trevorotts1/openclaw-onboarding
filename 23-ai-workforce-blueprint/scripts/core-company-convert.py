@@ -6393,6 +6393,7 @@ def _fold_one(box, receipt, agent_id, head_id):
     if moved_ref:
         row["delegation_retargeted"] = moved_ref
     row["done"] = True
+    row.pop("restored", None)  # a finished fold clears a stale restore flag
     flush_receipt(box, receipt)
     # F1 (rerun2 item 1): a successful delete leaves a 'retiring' journal row.
     # The gateway refuses to start while that row exists for a configured id;
