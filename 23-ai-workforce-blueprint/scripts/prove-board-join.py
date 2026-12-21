@@ -381,7 +381,9 @@ def read_provisioned(departments_dir, df):
     # WF-11: flat tree and migrated tree report the SAME specialty list. A
     # department container is a container, never a department, and the old-path
     # links are that specialty (one row either way). Fallback = the raw scan.
-    directors = _container_director_names()
+    # identity-archive is the CORE-05 archive folder (the migration moves it into a
+    # container and leaves an old-path link), never a department or specialty.
+    directors = _container_director_names() | {"identity-archive"}
     if _department_layout is not None and root.is_dir():
         is_backup = getattr(df, "_is_backup_dirname", None)
         try:

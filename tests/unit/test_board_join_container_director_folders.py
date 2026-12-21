@@ -188,6 +188,20 @@ class ContainerDirectorFolders(unittest.TestCase):
         self.assertEqual(rc, 2, out)
         self.assertIn("PROVISIONED_NOT_CHOSEN", v["drift_classes"])
 
+    def test_identity_archive_is_not_a_provisioned_specialty(self):
+        # Item 62: the migration moves departments/identity-archive into a container
+        # and leaves an old-path link; the join must not count it (chosen=12 vs 13).
+        home = self.dd / "creative-media" / "identity-archive"
+        home.mkdir(parents=True)
+        if not (self.dd / "identity-archive").exists():
+            os.symlink("creative-media/identity-archive", self.dd / "identity-archive",
+                       target_is_directory=True)
+        rc, v, out = self._join(self.lanes)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(v["counts"]["provisioned"], 66, out)
+        self.assertNotIn("identity-archive", v["provisioned"])
+        self.assertFalse(v["drift_classes"], out)
+
     def test_chosen_department_without_a_board_column_still_fails(self):
         rc, v, out = self._join([s for s in self.lanes if s != "podcast"])
         self.assertEqual(rc, 2, out)

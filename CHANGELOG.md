@@ -1,3 +1,7 @@
+## [v28.0.28]  -  2026-12-21  -  Board join (7z) no longer counts the identity-archive folder as a provisioned specialty
+
+prove-board-join read_provisioned skips identity-archive (moved into a container by migrate-departments-to-ten, old-path link left), so command_center_board_join no longer reports a false DRIFT (chosen=12 provisioned=13).
+
 ## [v28.0.27]  -  2026-12-20  -  Roll fixes: Gemini 402 never pauses, Downloads privacy denial, dangling department links, cron repoint, SOP row dedupe, Skill 6 drift check, README headline
 
 Merges seven branches (PRs 4685, 4686, 4687, 4689, 4690, 4691, 4692) on top of v28.0.26.
