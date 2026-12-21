@@ -3103,20 +3103,36 @@ def _tree_head_workspace(box, ws):
     departments trees (build-state companyRoot, ~/Downloads/openclaw-master-files/
     zero-human-company/<slug>/departments, ...) even though that tree is outside
     the box root. Only an existing folder under a tree departments_trees() names
-    (copy-mode pins still filtered by _inside_copy); anything else stays None."""
+    AND inside the home that owns the box root; anything else stays None.
+    Not _inside_copy: update-skills.sh exports OPENCLAW_ROOT=<live root> on
+    every live run, and _inside_copy treats any pin as a copy, which dropped
+    the live Downloads tree (QC of PR 4719)."""
     path = Path(str(ws)).expanduser()
     if not path.is_absolute():
         return None
     try:
+        home = _box_home(box.root)
+        pin = _copy_root_pin()
+        if pin is not None and _box_home(pin) != home:
+            return None  # pin names another root than the box: stay strict
         real = path.resolve()
         if not real.is_dir():
             return None
         for tree in departments_trees(box, box.st()):
-            if _inside_copy(tree, box) and _under_dir(tree.resolve(), real):
+            tree_real = tree.resolve()
+            if _under_dir(home, tree_real) and _under_dir(tree_real, real):
                 return real
     except OSError:
         return None
     return None
+
+
+def _box_home(root):
+    """Home that owns an OpenClaw root: <home>/.openclaw -> <home>, any other
+    root (a copy-test root) bounds at itself. Same rule as the folder mover's
+    _bound_home (migrate-departments-to-ten.py)."""
+    real = Path(root).expanduser().resolve()
+    return real.parent if real.name == ".openclaw" else real
 
 
 def _under_dir(base, path):
