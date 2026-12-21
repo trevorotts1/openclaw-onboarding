@@ -4353,9 +4353,10 @@ else
     # Blocking BY DEFAULT (Issue #6): ZHE_ENFORCE unset behaves as =1. The only way
     # to reach the FINAL block with a failed ZHE gate is the explicit ZHE_ENFORCE=0
     # escape hatch — the FINAL fail-closed stamp then surfaces it as done-degraded.
-    if [[ "$UPDATE_ONLY" == "true" ]] && zhe_conversion_pending; then
+    if [[ "$UPDATE_ONLY" == "true" && "${OC_CONVERT_RUNS_NEXT:-0}" == "1" ]] && zhe_conversion_pending; then
       # Item 45: the updater refreshes the Command Center BEFORE core-company-convert, and the
-      # core heads this gate demands exist only after it. Defer; the converter latches its own failure.
+      # core heads this gate demands exist only after it. Defer ONLY for the updater (it sets
+      # OC_CONVERT_RUNS_NEXT=1 and re-runs this prover right after its converter, exit 2 on FAIL).
       log "WARN" "phase=7z zhe-gate: DEFERRED -- box not consolidated yet; the updater converter runs next"
       [[ -f "$STATE_FILE" ]] && state_set ".zheGateStatus = \"deferred-until-conversion\""
     elif [[ "${ZHE_ENFORCE:-1}" == "1" ]]; then
