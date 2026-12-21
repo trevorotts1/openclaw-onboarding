@@ -1566,6 +1566,45 @@ def writer_reductions(text):
 _writer_reductions = writer_reductions
 
 
+_GENERATED_TITLE = re.compile(r"(?:^# Head Of [^\n]*\n\s*)+(?=\x00)", re.M)
+
+
+def client_text(text):
+    """Non-blank lines of ``text`` with every updater-generated span cut out,
+    plus the "# Head Of ..." title lines that sit directly above a span (the
+    role card's heading). None when the markers are not shaped like ours."""
+    if not _markers_like_ours(text):
+        return None
+    out, pos = [], 0
+    for start, stop in generated_spans(text):
+        if start >= pos:
+            out.append(text[pos:start])
+            out.append("\x00")
+            pos = stop
+    out.append(text[pos:])
+    flat = _GENERATED_TITLE.sub("", "".join(out)).replace("\x00", "")
+    return [ln.rstrip() for ln in flat.splitlines() if ln.strip()]
+
+
+def matches_archived_prior(path, live_text, digests):
+    """True when an archived copy beside ``path`` (identity-archive/IDENTITY.*.md)
+    hashes to a recorded digest and has the same client text as the live file,
+    both sides with generated spans removed. Any client edit still differs."""
+    live = client_text(live_text)
+    if live is None:
+        return False
+    for arch in sorted((Path(path).parent / "identity-archive").glob("IDENTITY.*.md")):
+        try:
+            data = arch.read_bytes()
+        except OSError:
+            continue
+        if hashlib.sha256(data).hexdigest() in digests:
+            prior = client_text(data.decode("utf-8", "replace"))
+            if prior is not None and prior == live:
+                return True
+    return False
+
+
 def _moved_snapshot(root, live):
     """(receipt, its moved-file digests before any write, writer-output digests) for the C3 sync."""
     starts = [root] + [workspace_of(entry) for _, entry in live]
