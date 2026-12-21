@@ -184,11 +184,11 @@ OUT="$(run_u001 "$BOX")" || fail "U001 first pass rc!=0: $OUT"
 SRC_TXT="$DEPT/sops/MANIFEST-SOURCE.txt"
 test -f "$SRC_TXT" || fail "U001 wrote no MANIFEST-SOURCE.txt: $OUT"
 H1="$(python3 -I -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$SRC_TXT")"
-M1="$(stat -f %m "$SRC_TXT" 2>/dev/null || stat -c %Y "$SRC_TXT")"
+M1="$(stat -c %Y "$SRC_TXT" 2>/dev/null || stat -f %m "$SRC_TXT")"
 sleep 2
 OUT="$(run_u001 "$BOX")" || fail "U001 second pass rc!=0: $OUT"
 H2="$(python3 -I -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$SRC_TXT")"
-M2="$(stat -f %m "$SRC_TXT" 2>/dev/null || stat -c %Y "$SRC_TXT")"
+M2="$(stat -c %Y "$SRC_TXT" 2>/dev/null || stat -f %m "$SRC_TXT")"
 [ "$H1" = "$H2" ] || fail "MANIFEST-SOURCE.txt hash flipped on identical content ($H1 -> $H2): $OUT"
 [ "$M1" = "$M2" ] || fail "MANIFEST-SOURCE.txt mtime flipped on identical content ($M1 -> $M2): $OUT"
 printf '%s\n' "$OUT" | grep -q "MANIFEST-SOURCE.txt unchanged" \

@@ -24,3 +24,12 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 bash tests/unit/item52-converter-progress-streams.test.sh
 )
+( # step: Item 73 retired ids read done before restored
+echo "--- step: "'Item 73 retired ids read done before restored'
+set -e
+fg_step='Item 73 retired ids read done before restored'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+bash tests/unit/item73-retired-ids-done-first.test.sh
+)
