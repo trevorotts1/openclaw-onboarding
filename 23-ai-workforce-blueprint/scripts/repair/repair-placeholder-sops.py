@@ -1216,7 +1216,7 @@ def repair(ddir, manifest, depts, apply):
                         how_to.unlink()
                 continue
             text = read(how_to)
-            found = classify(text)
+            found = classify(text) or ("empty" if not text.strip() else None)
             if found is None:
                 continue
             c["placeholders"] += 1
@@ -1232,7 +1232,7 @@ def repair(ddir, manifest, depts, apply):
                 decided.add(how_to.resolve())
                 c["filled_from_library"] += 1
                 log(f"{'FILLED' if apply else 'WOULD FILL'} {rel} ({why})")
-                if apply and classify(read(how_to)) in ("stub", "routed"):
+                if apply and (classify(read(how_to)) in ("stub", "routed") or not read(how_to).strip()):
                     write_atomic(how_to, new)
                     manifest.mark_authored(role_dir, title, dept.name)
                 continue

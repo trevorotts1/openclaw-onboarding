@@ -148,6 +148,20 @@ class TestRepairPlaceholderSops(_Box):
             self.assertEqual(f[k].read_bytes(), v, k)
         self.assertEqual(sha(self.cfg), self.cfg_sha, "openclaw.json must never change")
 
+    def test_empty_how_to_is_filled_from_library_but_unmatched_and_real_stay(self):
+        zero = self.put("marketing", "07-senior-copywriter", "")
+        nomatch = self.put("showings", "01-buyer-agent", "")
+        real = self.put("marketing", "01-cmo", REAL.format(t="CMO"))
+        real_before = real.read_bytes()
+        r = self.run_repair("--json")
+        counts = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertGreaterEqual(counts["filled_from_library"], 1, counts)
+        text = zero.read_text()
+        self.assertGreaterEqual(len(text.encode()), 3072)
+        self.assertIn("generator=repair-placeholder-sops.py", text)
+        self.assertEqual(nomatch.read_bytes(), b"", "no template: never invented, stays reported")
+        self.assertEqual(real.read_bytes(), real_before)
+
     def test_dry_run_writes_nothing(self):
         self.fixture()
         before = self.snapshot()

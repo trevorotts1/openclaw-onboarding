@@ -56,6 +56,14 @@ def is_pending(how_to):
     return any(m in head for m in PENDING_MARKERS)
 
 
+def is_empty(how_to):
+    """True for a 0-byte or whitespace-only how-to.md: no client text to lose, so it is a placeholder."""
+    try:
+        return not how_to.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return False
+
+
 def is_routed(how_to):
     """True when how-to.md is still the v25.4.0+ routing notice (not yet filled)."""
     try:
@@ -102,7 +110,8 @@ def pending_roles(departments_dir, depts=None):
         if depts and dept_slug not in depts:
             continue
         for role_dir in sorted(p for p in dept_dir.iterdir() if p.is_dir() and p.name not in SKIP_DIRS):
-            if (role_dir / "how-to.md").is_file() and is_pending(role_dir / "how-to.md"):
+            how_to = role_dir / "how-to.md"
+            if how_to.is_file() and (is_pending(how_to) or is_empty(how_to)):
                 out.append((dept_dir, role_dir))
     return out
 
@@ -240,7 +249,7 @@ def fill_one(dept_dir, role_dir, cutoff, apply, library_cutoff=0.85, title=None)
               f"generator=fill-pending-howtos.py match={how} filled-for={role_dir.name} -->\n")
     if apply:
         how_to = role_dir / "how-to.md"
-        if not (is_pending(how_to) or is_routed(how_to)):
+        if not (is_pending(how_to) or is_routed(how_to) or is_empty(how_to)):
             # filled meanwhile: never overwrite real content
             return False, "no longer pending/routed"
         tmp = how_to.with_name(f".how-to.md.tmp-{os.getpid()}")
