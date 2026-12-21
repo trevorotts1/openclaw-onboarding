@@ -1,6 +1,6 @@
 # Changelog — 32-command-center-setup
 
-## v13.1.117 - 2026-12-21 - feat(32): commandCenterHosting=remote build-state switch (Command Center hosted on the operator server)
+## v13.1.118 - 2026-12-21 - feat(32): commandCenterHosting=remote build-state switch (Command Center hosted on the operator server)
 
 - Cause: a client's Command Center runs on the operator Contabo, but the updater saw no local checkout/pm2 app/bound port and bootstrapped a second ~1.8 GB Command Center onto her low-disk Mac (Trevor's order, 9:25 AM Eastern).
 - Fix: when build-state has commandCenterHosting="remote", update-skills.sh skips the CC refresh AND bootstrap branches (word "skipped"), and run-full-install.sh exits 0 before touching anything.
