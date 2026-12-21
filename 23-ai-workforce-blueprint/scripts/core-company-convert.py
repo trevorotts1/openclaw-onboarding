@@ -5268,6 +5268,10 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
                 return False
             if _core_files.writer_reductions(text) & digests:
                 return True
+            # Updater regenerated machine spans (hand-offs line, ROLE-CARD + title)
+            # after the digest was recorded: compare client text on BOTH sides.
+            if _core_files.matches_archived_prior(path_text, text, digests):
+                return True
             # Changed only INSIDE a machine block after recording (CORE-05 SCOPE-SOUL/MEMORY).
             # Keyed by the full digest it was taken with, so a digest another writer
             # re-recorded never borrows a stale outside digest.
