@@ -18,7 +18,8 @@
     "32-command-center-setup/scripts/guard-department-runtime-parity.py",
     "update-skills.sh",
     "scripts/ci/fast-guards.d/core-company-e2e.sh",
-    "tests/unit/item52-converter-progress-streams.test.sh"
+    "tests/unit/item52-converter-progress-streams.test.sh",
+    "tests/unit/item73-retired-ids-done-first.test.sh"
    ]
   },
   "pull_request": {
@@ -34,7 +35,8 @@
     "32-command-center-setup/scripts/guard-department-runtime-parity.py",
     "update-skills.sh",
     "scripts/ci/fast-guards.d/core-company-e2e.sh",
-    "tests/unit/item52-converter-progress-streams.test.sh"
+    "tests/unit/item52-converter-progress-streams.test.sh",
+    "tests/unit/item73-retired-ids-done-first.test.sh"
    ]
   }
  }
