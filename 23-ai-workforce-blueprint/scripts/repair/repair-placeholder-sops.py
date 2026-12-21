@@ -447,10 +447,10 @@ class Manifest:
 
 # --- the repair --------------------------------------------------------------
 
-def library_fill(dept_dir, title, desc, role_dir=None):
-    """(text, why) from the nearest library template, or (None, reason)."""
+def library_fill(dept_dir, title, desc, role_dir=None, exact_only=False):
+    """(text, why) from the nearest library template (only an exact one when exact_only), or (None, reason)."""
     doc, entry, how = fpm.nearest_template(title, dept_dir.name, CUTOFF, LIBRARY_CUTOFF,
-                                           slug_hint=role_dir.name if role_dir else None)
+                                           slug_hint=role_dir.name if role_dir else None, exact_only=exact_only)
     if not doc:
         return None, how
     dept_name = dept_dir.name.replace("-", " ").title()
@@ -1216,7 +1216,7 @@ def repair(ddir, manifest, depts, apply):
                         how_to.unlink()
                 continue
             text = read(how_to)
-            found = classify(text)
+            found = classify(text) or ("empty" if not text.strip() else None)
             if found is None:
                 continue
             c["placeholders"] += 1
@@ -1227,12 +1227,12 @@ def repair(ddir, manifest, depts, apply):
             role_dir = how_to.parent
             title = fpm.role_title(role_dir)
             desc = owner_description(text) if found == "stub" else ""
-            new, why = library_fill(dept, title, desc, role_dir)
+            new, why = library_fill(dept, title, desc, role_dir, exact_only=found == "empty")
             if new is not None:
                 decided.add(how_to.resolve())
                 c["filled_from_library"] += 1
                 log(f"{'FILLED' if apply else 'WOULD FILL'} {rel} ({why})")
-                if apply and classify(read(how_to)) in ("stub", "routed"):
+                if apply and (classify(read(how_to)) in ("stub", "routed") or not read(how_to).strip()):
                     write_atomic(how_to, new)
                     manifest.mark_authored(role_dir, title, dept.name)
                 continue

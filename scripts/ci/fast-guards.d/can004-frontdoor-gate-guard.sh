@@ -8,4 +8,6 @@ bash -n scripts/health/library-gate-check.sh
 python3 -m py_compile shared-utils/oct4_frontdoor.py
 bash tests/unit/frontdoor-gate-fail-not-module-error.test.sh
 bash tests/unit/gate-repair-empty-department.test.sh
+bash -n scripts/health/general-task-check.sh
+bash tests/unit/gate-legacy-role-folders.test.sh
 echo "can004-frontdoor-gate-guard: PASS"

@@ -56,6 +56,14 @@ def is_pending(how_to):
     return any(m in head for m in PENDING_MARKERS)
 
 
+def is_empty(how_to):
+    """True for a 0-byte or whitespace-only how-to.md: no client text to lose, so it is a placeholder."""
+    try:
+        return not how_to.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return False
+
+
 def is_routed(how_to):
     """True when how-to.md is still the v25.4.0+ routing notice (not yet filled)."""
     try:
@@ -102,7 +110,8 @@ def pending_roles(departments_dir, depts=None):
         if depts and dept_slug not in depts:
             continue
         for role_dir in sorted(p for p in dept_dir.iterdir() if p.is_dir() and p.name not in SKIP_DIRS):
-            if (role_dir / "how-to.md").is_file() and is_pending(role_dir / "how-to.md"):
+            how_to = role_dir / "how-to.md"
+            if how_to.is_file() and (is_pending(how_to) or is_empty(how_to)):
                 out.append((dept_dir, role_dir))
     return out
 
@@ -185,7 +194,7 @@ def alias_template(title, dept_slug, slug_hint=None, skill_dir=None, exact_only=
     return None, None
 
 
-def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=None):
+def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=None, exact_only=False):
     """(doc_path, role_entry, how) for the nearest template, or (None, None, reason)."""
     doc, entry = crw.library_lookup(title, dept_slug)
     if doc:
@@ -197,6 +206,9 @@ def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=No
             doc = skill_dir / entry.get("path", "")
             if doc.is_file():
                 return doc, entry, how
+    if exact_only:
+        # an empty how-to.md carries no role intent: a near match would hide a missing role behind another role's SOP
+        return None, None, "no exact role-library template (empty how-to.md fills only from an exact one)"
     by_dept = crw._build_library_index(skill_dir)
     key = crw._clean_role_key(title, "and")
 
@@ -226,7 +238,7 @@ def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=No
 def fill_one(dept_dir, role_dir, cutoff, apply, library_cutoff=0.85, title=None):
     title = title or role_title(role_dir)
     doc, entry, how = nearest_template(title, dept_dir.name, cutoff, library_cutoff,
-                                       slug_hint=role_dir.name)
+                                       slug_hint=role_dir.name, exact_only=is_empty(role_dir / "how-to.md"))
     if not doc:
         return False, how
     dept_name = dept_dir.name.replace("-", " ").title()
@@ -240,7 +252,7 @@ def fill_one(dept_dir, role_dir, cutoff, apply, library_cutoff=0.85, title=None)
               f"generator=fill-pending-howtos.py match={how} filled-for={role_dir.name} -->\n")
     if apply:
         how_to = role_dir / "how-to.md"
-        if not (is_pending(how_to) or is_routed(how_to)):
+        if not (is_pending(how_to) or is_routed(how_to) or is_empty(how_to)):
             # filled meanwhile: never overwrite real content
             return False, "no longer pending/routed"
         tmp = how_to.with_name(f".how-to.md.tmp-{os.getpid()}")

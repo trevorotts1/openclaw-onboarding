@@ -1186,6 +1186,8 @@
      "32-command-center-setup/scripts/repair-board-company.py",
      "tests/unit/test_owner_sends_hold.py",
      "tests/unit/test_board_company_repair.py",
+     "tests/unit/test_company_identity_guard.py",
+     "shared-utils/company_identity_guard.py",
      "tests/unit/test_no_department_for_default_lane.py",
      "32-command-center-setup/scripts/scaffold-agent-files.sh",
      "32-command-center-setup/scripts/run-full-install.sh",
@@ -1211,6 +1213,8 @@
      "32-command-center-setup/scripts/repair-board-company.py",
      "tests/unit/test_owner_sends_hold.py",
      "tests/unit/test_board_company_repair.py",
+     "tests/unit/test_company_identity_guard.py",
+     "shared-utils/company_identity_guard.py",
      "tests/unit/test_no_department_for_default_lane.py",
      "32-command-center-setup/scripts/scaffold-agent-files.sh",
      "32-command-center-setup/scripts/run-full-install.sh",
@@ -2791,7 +2795,9 @@
      "23-ai-workforce-blueprint/scripts/repair/repair-directors-doctrine.py",
      "scripts/ci/fast-guards.d/can004-frontdoor-gate-guard.sh",
      "tests/unit/frontdoor-gate-fail-not-module-error.test.sh",
-     "tests/unit/gate-repair-empty-department.test.sh"
+     "tests/unit/gate-repair-empty-department.test.sh",
+     "scripts/health/general-task-check.sh",
+     "tests/unit/gate-legacy-role-folders.test.sh"
     ]
    },
    "pull_request": {
@@ -2805,7 +2811,9 @@
      "23-ai-workforce-blueprint/scripts/repair/repair-directors-doctrine.py",
      "scripts/ci/fast-guards.d/can004-frontdoor-gate-guard.sh",
      "tests/unit/frontdoor-gate-fail-not-module-error.test.sh",
-     "tests/unit/gate-repair-empty-department.test.sh"
+     "tests/unit/gate-repair-empty-department.test.sh",
+     "scripts/health/general-task-check.sh",
+     "tests/unit/gate-legacy-role-folders.test.sh"
     ]
    }
   }
