@@ -30,18 +30,25 @@ def is_placeholder_company_name(value):
 def check(state, env, slug=''):
     """Return a list of problems; empty means the identity is real and consistent."""
     problems = []
-    slugs = {k: state.get(k) for k in ('companySlug', 'clientSlug', 'companyId')}
+    slugs = {k: state.get(k) for k in ('companySlug', 'clientSlug', 'slug', 'companyId')}
     slugs['argument slug'] = slug
     for key, value in slugs.items():
         if value and is_placeholder_company_id(value):
             problems.append('placeholder company id in %s: %r' % (key, value))
     if state.get('companyName') and is_placeholder_company_name(state['companyName']):
         problems.append('placeholder company name in companyName: %r' % state['companyName'])
-    real = slug or state.get('companySlug') or state.get('clientSlug')
+    real = slug or state.get('companySlug') or state.get('clientSlug') or state.get('slug')
     board = env.get('COMPANY_SLUG')
     if real and board and real != board:
         problems.append('company split: install slug %r but this board (.env.local COMPANY_SLUG) belongs to %r; '
                         'not inventing a new company, an operator must pick the canonical identity' % (real, board))
+    elif not real and board and state.get('companyName'):
+        # Dr. Tola / Lyric: no companySlug, so seed-workspaces.py would slugify the display name (same regex).
+        invented = re.sub(r'[^a-z0-9]+', '-', state['companyName'].lower()).strip('-')
+        if invented != board:
+            problems.append('company split: build-state has no companySlug, so the seeder would invent %r from the '
+                            'display name, but this board (.env.local COMPANY_SLUG) belongs to %r; an operator must '
+                            'pick the canonical identity' % (invented, board))
     return problems
 
 

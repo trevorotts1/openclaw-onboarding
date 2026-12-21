@@ -2212,6 +2212,14 @@ PYCID
   owner="$(printf '%s\n' "$out" | sed -n '1p')"
   split="$(printf '%s\n' "$out" | sed -n '2p')"
   [[ -n "$owner" ]] || return 0
+  # Item 59: a board owned by a template placeholder (default/my-company/your-company) is an identity
+  # decision; never copy the placeholder into .env.local and never treat it as a match. Report only.
+  if python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from company_identity_guard import is_placeholder_company_id as p; sys.exit(0 if p(sys.argv[2]) else 1)' "$SKILL_DIR/../shared-utils" "$owner"; then
+    echo "[company-identity] REFUSED: board owner '$owner' is a template placeholder (env MC_COMPANY_ID=$env_id, split: $split); nothing rewritten, an operator must pick the real company" >&2
+    log "ERROR" "[company-identity] REFUSED: board owner '$owner' is a template placeholder (env MC_COMPANY_ID=$env_id, split: $split); nothing rewritten"
+    [[ -f "$STATE_FILE" ]] && state_set ".commandCenterCompanyIdMismatch = \"placeholder owner=$owner env=$env_id\""
+    return 0
+  fi
   if [[ "$owner" == "$env_id" ]]; then
     log "INFO" "[cc-env] MC_COMPANY_ID=$env_id matches the company owning the board (split: $split)"
     return 0

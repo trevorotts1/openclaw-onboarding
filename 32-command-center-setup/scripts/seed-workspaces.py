@@ -924,6 +924,15 @@ if __name__ == "__main__":
 
     company_info = find_company_info(parent_folder_name)
 
+    # Item 59: never seed a template placeholder company ("My Company" fallback, MC_COMPANY_ID=default ...).
+    from company_identity_guard import is_placeholder_company_id
+    _bad = [v for v in (company_info['slug'], company_info.get('companyId'), os.environ.get('MC_COMPANY_ID'))
+            if v and is_placeholder_company_id(v)]
+    if _bad:
+        print(f"ERROR: [company-identity] REFUSED: placeholder company id {_bad[0]!r}; not seeding a template "
+              "company. Set the real company (build-state companySlug from the interview) first.", file=sys.stderr)
+        sys.exit(8)
+
     print(f"DB: {db}")
     print(f"Source: {source}")
     print(f"Company: {company_info['name']} (slug: {company_info['slug']})")
