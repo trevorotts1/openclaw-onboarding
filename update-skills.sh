@@ -11385,6 +11385,13 @@ EOF
   fi
   _sb_skip=0
   if oc_copy_run_deny "$_SKILLS_BACKUP_ROOT" _oc_cat; then _sb_skip=1; fi
+  # DOWNLOADS-TCC (Dec 20): macOS privacy denies ~/Downloads to the scheduled (launchd) update, and a
+  # stuck permission helper can hang it. The way back must still exist: keep it in the OpenClaw root.
+  if [ "$_sb_skip" = 0 ] && [ "$_SKILLS_BACKUP_ROOT" = "$HOME/Downloads/openclaw-backups" ] \
+     && ! oc_bounded_run 10 downloads-probe sh -c 'mkdir -p "$1" && : > "$1/.oc-write-probe" && rm -f "$1/.oc-write-probe"' _ "$_SKILLS_BACKUP_ROOT" >/dev/null 2>&1; then
+    echo "  WARN: cannot write $_SKILLS_BACKUP_ROOT (macOS privacy, or no answer in 10s); the skills rollback goes to $(dirname "$SKILLS_DIR")/backups instead."
+    _SKILLS_BACKUP_ROOT="$(dirname "$SKILLS_DIR")/backups"
+  fi
   if [ "$_sb_skip" = 0 ] && [ -d "$SKILLS_DIR" ] && [ "$(ls -A "$SKILLS_DIR" 2>/dev/null)" ]; then
     ROLLBACK_DIR="$_SKILLS_BACKUP_ROOT/skills-rollback-$(date +%Y%m%d-%H%M%S)"
     _RB_GITDIR=""; [ -d "$EXTRACTED_DIR/.git" ] && _RB_GITDIR="$EXTRACTED_DIR/.git"
