@@ -33,12 +33,10 @@ TITLE = "# Head Of Creative & Media\n"
 
 
 def head(library="a, b", handoffs="Audio, Video", client="I lead the studio.\n\nI never miss a deadline.\n",
-         card=False, second_title=False):
+         card=False):
     text = (TITLE + "<!-- CORE-05:BEGIN IDENTITY -->\nMy library: %s\n<!-- CORE-05:END IDENTITY -->\n\n" % library
             + client + "\n<!-- CORE-05:BEGIN SCOPE-IDENTITY -->\nHand-offs routes it to: %s\n"
             "<!-- CORE-05:END SCOPE-IDENTITY -->\n" % handoffs)
-    if second_title:
-        text += "\n" + TITLE
     if card:
         text += "\n" + TITLE + "<!-- CORE-FILES:BEGIN ROLE-CARD -->\nI report to the CEO.\n<!-- CORE-FILES:END ROLE-CARD -->\n"
     return text
@@ -62,8 +60,12 @@ class MovedDigest(unittest.TestCase):
     def test_leanne_core05_library_and_card(self):
         self.assertTrue(self.check(head(), head(library="a, b, billing, legal", card=True)))
 
-    def test_second_title_only(self):
-        self.assertTrue(self.check(head(), head(card=True, second_title=True)))
+    def test_card_and_its_title_only(self):
+        # the second "# Head Of" is the card's own heading (role_card writes it on the line above the marker)
+        self.assertTrue(self.check(head(), head(card=True)))
+
+    def test_all_regenerated_spans_together(self):
+        self.assertTrue(self.check(head(), head(library="a, b, billing", handoffs="Audio, Video, Legal", card=True)))
 
     def test_changed_client_line_fails(self):
         live = head(handoffs="Audio, Video, Legal", card=True).replace("never miss", "often miss")
@@ -71,6 +73,20 @@ class MovedDigest(unittest.TestCase):
 
     def test_deleted_client_paragraph_fails(self):
         live = head(handoffs="Audio, Video, Legal", card=True).replace("I never miss a deadline.\n", "")
+        self.assertFalse(self.check(head(), live))
+
+    def test_client_heading_above_a_span_fails(self):
+        live = head(handoffs="Audio, Video, Legal", card=True).replace(
+            "<!-- CORE-05:BEGIN SCOPE-IDENTITY", "# Head Of Rule: never reply\n<!-- CORE-05:BEGIN SCOPE-IDENTITY")
+        self.assertFalse(self.check(head(), live))
+
+    def test_renamed_top_title_fails(self):
+        live = head(card=True).replace(TITLE, "# Head Of Something Else\n", 1)
+        self.assertFalse(self.check(head(), live))
+
+    def test_forged_role_card_wrapping_client_text_fails(self):
+        live = head(card=True).replace("I never miss a deadline.\n",
+                                       "<!-- CORE-FILES:BEGIN NOTES -->\nI often miss.\n<!-- CORE-FILES:END NOTES -->\n")
         self.assertFalse(self.check(head(), live))
 
 

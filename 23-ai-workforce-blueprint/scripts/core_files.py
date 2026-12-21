@@ -1566,24 +1566,14 @@ def writer_reductions(text):
 _writer_reductions = writer_reductions
 
 
-_GENERATED_TITLE = re.compile(r"(?:^# Head Of [^\n]*\n\s*)+(?=\x00)", re.M)
-
-
 def client_text(text):
-    """Non-blank lines of ``text`` with every updater-generated span cut out,
-    plus the "# Head Of ..." title lines that sit directly above a span (the
-    role card's heading). None when the markers are not shaped like ours."""
+    """``text`` with every generated span cut out (the role card's own "# name"
+    heading is part of its span, see find_section) and each seam re-joined with
+    one blank line; every other byte is kept. None when the markers are not
+    shaped like ours."""
     if not _markers_like_ours(text):
         return None
-    out, pos = [], 0
-    for start, stop in generated_spans(text):
-        if start >= pos:
-            out.append(text[pos:start])
-            out.append("\x00")
-            pos = stop
-    out.append(text[pos:])
-    flat = _GENERATED_TITLE.sub("", "".join(out)).replace("\x00", "")
-    return [ln.rstrip() for ln in flat.splitlines() if ln.strip()]
+    return _without_spans(text, generated_spans(text), "\n\n").strip("\n")
 
 
 def matches_archived_prior(path, live_text, digests):
