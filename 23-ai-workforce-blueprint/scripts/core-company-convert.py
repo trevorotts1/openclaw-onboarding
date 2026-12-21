@@ -511,6 +511,45 @@ def _job_agent(job):
     return str(payload.get("agent") or payload.get("agentId") or "")
 
 
+def _job_runs_as(job, default=""):
+    """The agent the gateway runs a job as, as OpenClaw's tryResolveCronJobEffectiveAgentId
+    does: its agent field, else the agent its session key names, else the box default
+    (``default``). Item 43: deleting that agent deletes the job too."""
+    agent = _job_agent(job)
+    if agent:
+        return agent
+    parts = str(job.get("sessionKey") or job.get("session_key") or "").split(":", 2)
+    if len(parts) == 3 and parts[0] == "agent" and parts[1]:
+        return parts[1]
+    return default or ""
+
+
+def _box_default_agent(box):
+    try:
+        return _default_agent(box.cfg())
+    except ValueError:  # no readable settings file: no roster, the gateway's own default
+        return "main"
+
+
+def _default_agent(cfg):
+    """The agent an agentless job runs as: agents.defaults.systemAgent.agentId when set
+    (OpenClaw's ambient owner), else under explicit ownership the sole agent or none,
+    else the roster row marked default, else the first row (older builds), else main."""
+    agents = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+    rows = [r for r in (agents.get("list") or []) if isinstance(r, dict) and r.get("id")]
+    ent = agents.get("entries")
+    if not rows and isinstance(ent, dict):
+        rows = [dict(v, id=k) for k, v in ent.items() if isinstance(v, dict)]
+    dflts = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+    system = dflts.get("systemAgent") if isinstance(dflts.get("systemAgent"), dict) else {}
+    if str(system.get("agentId") or "").strip():
+        return str(system["agentId"]).strip()
+    if agents.get("ownership") == "explicit":
+        return str(rows[0]["id"]) if len(rows) == 1 else ""
+    marked = [r for r in rows if r.get("default") is True]
+    return str((marked or rows or [{"id": "main"}])[0]["id"])
+
+
 def _desk_job(name):
     return str(name).startswith(DESK_JOB_PREFIXES)
 
@@ -3076,11 +3115,14 @@ def _contained_path(box, raw):
     return remapped_real if _inside_root(box, remapped_real) else None
 
 
-def _head_workspace(box, head_id):
+def _head_workspace(box, head_id, tree=False):
     """Workspace Path for head entry, or None. Never invents, never leaves
     the given root: an absolute workspace outside the root remaps by
     suffix (_remap_under_root) and is used only when that folder exists
-    under the root; otherwise None (carry refuses loudly)."""
+    under the root; otherwise None (carry refuses loudly). ``tree=True``
+    (item 61, carry and read-only proof callers only) also accepts a folder in
+    the box's own departments tree outside the root; repair writes and the
+    legacy-carry drains keep the strict default."""
     if not head_id:
         return None
     entry = _entry(box.maybe_cfg(), head_id)
@@ -3090,7 +3132,51 @@ def _head_workspace(box, head_id):
     if not _valid_workspace(ws):
         return None
     path = _contained_path(box, ws)
-    return path if path is not None and path.is_dir() else None
+    if path is not None and path.is_dir():
+        return path
+    return _tree_head_workspace(box, ws) if tree else None
+
+
+def _tree_head_workspace(box, ws):
+    """Item 61: a head workspace that lives inside one of THIS box's own
+    departments trees (build-state companyRoot, ~/Downloads/openclaw-master-files/
+    zero-human-company/<slug>/departments, ...) even though that tree is outside
+    the box root. Only an existing folder under a tree departments_trees() names
+    AND inside the home that owns the box root; anything else stays None.
+    Not _inside_copy: update-skills.sh exports OPENCLAW_ROOT=<live root> on
+    every live run, and _inside_copy treats any pin as a copy, which dropped
+    the live Downloads tree (QC of PR 4719)."""
+    path = Path(str(ws)).expanduser()
+    if not path.is_absolute():
+        return None
+    try:
+        home = _box_home(box.root)
+        pin = _copy_root_pin()
+        if pin is not None and _box_home(pin) != home:
+            return None  # pin names another root than the box: stay strict
+        real = path.resolve()
+        if not real.is_dir():
+            return None
+        for tree in departments_trees(box, box.st()):
+            tree_real = tree.resolve()
+            if _under_dir(home, tree_real) and _under_dir(tree_real, real):
+                return real
+    except OSError:
+        return None
+    return None
+
+
+def _box_home(root):
+    """Home that owns an OpenClaw root: <home>/.openclaw -> <home>, any other
+    root (a copy-test root) bounds at itself. Same rule as the folder mover's
+    _bound_home (migrate-departments-to-ten.py)."""
+    real = Path(root).expanduser().resolve()
+    return real.parent if real.name == ".openclaw" else real
+
+
+def _under_dir(base, path):
+    """Resolved *path* is *base* or inside it."""
+    return path == base or base in path.parents
 
 
 def _head_covered_hashes(box, head_id, receipt=None):
@@ -3107,7 +3193,7 @@ def _head_covered_hashes(box, head_id, receipt=None):
     ponytail: workspace walk is authoritative for live tree.
     Upgrade: resolve extraPaths symlinks."""
     hashes = set()
-    ws = _head_workspace(box, head_id)
+    ws = _head_workspace(box, head_id, tree=True)
     if ws is not None:
         for path in ws.rglob("*"):
             if path.is_file() and not path.is_symlink():
@@ -3435,7 +3521,7 @@ def _carry_retired_memory(box, agent_id, head_id, receipt=None):
     # archived folder; carry copy goes to workspace/memory/r1-carry/orphan/<id>/
     # with NO extraPath registration (no head). Still hash-verified.
     orphan = not head_id
-    ws = _head_workspace(box, head_id) if head_id else (Path(box.root) / "workspace")
+    ws = _head_workspace(box, head_id, tree=True) if head_id else (Path(box.root) / "workspace")
     if ws is None:
         raise Refused("zero-loss carry: head %s workspace missing for %s; "
                       "%d uncarried file(s), refusing move"
@@ -3521,7 +3607,7 @@ def _carry_retired_client_sops(box, agent_id, head_id, receipt=None):
         candidates.append(path)
     if not candidates:
         return []
-    ws = _head_workspace(box, head_id) if head_id else None
+    ws = _head_workspace(box, head_id, tree=True) if head_id else None
     if ws is None:
         if head_id:
             raise Refused("zero-loss client-sop carry: head %s workspace missing for %s; "
@@ -3532,7 +3618,7 @@ def _carry_retired_client_sops(box, agent_id, head_id, receipt=None):
     for path in candidates:
         rel = path.relative_to(src_root)
         dst = ws / CLIENT_SOP_DIRNAME / str(agent_id) / rel
-        if not _inside_root(box, dst):
+        if not (_inside_root(box, dst) or _under_dir(ws.resolve(), dst.resolve())):
             raise Refused("zero-loss client-sop carry: destination outside root %s -> %s; "
                           "refusing move" % (dst, box.root))
         if dst.exists() or dst.is_symlink():
@@ -3991,7 +4077,7 @@ def _surviving_copy(box, row, digest):
     if not head:
         return None
     try:
-        roots = [_head_workspace(box, head), _carry_home(box, head)]
+        roots = [_head_workspace(box, head, tree=True), _carry_home(box, head)]
     except Exception:  # noqa: BLE001
         return None
     try:
@@ -6236,8 +6322,9 @@ def _move_jobs(box, agent_id, head_id, failed=None):
     jobs, ok, why = _cron_inventory(box)
     if not ok:
         return False, "scheduled jobs unread: %s" % (why or "unreadable"), []
-    owned = [j for j in jobs if _job_agent(j) == agent_id]
-    moved = []
+    dflt = _box_default_agent(box)
+    owned = [j for j in jobs if _job_runs_as(j, dflt).lower() == agent_id.lower()]
+    moved, first_bad = [], ""
     for job in owned:
         key = _job_key(job)
         name = str(job.get("name") or key)
@@ -6246,8 +6333,12 @@ def _move_jobs(box, agent_id, head_id, failed=None):
             if failed is not None:
                 failed.append({"name": name, "id": key, "from": agent_id, "to": head_id,
                                "error": str(detail).strip()})
-            return False, "scheduled job not moved: %s (%s)" % (name, str(detail).strip()), moved
+            # Item 34: keep going so every job is tried in one pass.
+            first_bad = first_bad or "scheduled job not moved: %s (%s)" % (name, str(detail).strip())
+            continue
         moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
+    if first_bad:
+        return False, first_bad, moved
     if moved:
         jobs2, ok2, why2 = _cron_inventory(box)
         if not ok2:
@@ -6355,7 +6446,8 @@ def _fold_one(box, receipt, agent_id, head_id):
         flush_receipt(box, receipt)
         return "retire-pending", "scheduled jobs unread before delete: %s (%s)" % (
             agent_id, _jobs_why_now or "unreadable")
-    _still = [j for j in _jobs_now if _job_agent(j) == agent_id]
+    _dflt = _box_default_agent(box)  # item 43: agentless jobs resolve to the default agent
+    _still = [j for j in _jobs_now if _job_runs_as(j, _dflt).lower() == agent_id.lower()]
     if _still:
         row["done"] = False
         flush_receipt(box, receipt)
