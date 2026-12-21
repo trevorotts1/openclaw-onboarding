@@ -2218,6 +2218,14 @@ PYCID
   owner="$(printf '%s\n' "$out" | sed -n '1p')"
   split="$(printf '%s\n' "$out" | sed -n '2p')"
   [[ -n "$owner" ]] || return 0
+  # Item 59: a board owned by a template placeholder (default/my-company/your-company) is an identity
+  # decision; never copy the placeholder into .env.local and never treat it as a match. Report only.
+  if python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from company_identity_guard import is_placeholder_company_id as p; sys.exit(0 if p(sys.argv[2]) else 1)' "$SKILL_DIR/../shared-utils" "$owner"; then
+    echo "[company-identity] REFUSED: board owner '$owner' is a template placeholder (env MC_COMPANY_ID=$env_id, split: $split); nothing rewritten, an operator must pick the real company" >&2
+    log "ERROR" "[company-identity] REFUSED: board owner '$owner' is a template placeholder (env MC_COMPANY_ID=$env_id, split: $split); nothing rewritten"
+    [[ -f "$STATE_FILE" ]] && state_set ".commandCenterCompanyIdMismatch = \"placeholder owner=$owner env=$env_id\""
+    return 0
+  fi
   if [[ "$owner" == "$env_id" ]]; then
     log "INFO" "[cc-env] MC_COMPANY_ID=$env_id matches the company owning the board (split: $split)"
     return 0
@@ -2635,6 +2643,12 @@ if [[ "$UPDATE_ONLY" == "true" ]] && [[ -z "$CLIENT_SLUG" ]] && [[ -f "$STATE_FI
   CONTACT_EMAIL=$(state_get '.contactEmail')
   [[ -n "$CLIENT_SLUG" ]] && log "INFO" "update-only: read client slug from state file: $CLIENT_SLUG"
 fi
+
+# Item 59: refuse a placeholder company id, and report (never repair) a board that belongs to another company.
+python3 "$SKILL_DIR/../shared-utils/company_identity_guard.py" --state "$STATE_FILE" --env-file "$DASHBOARD_DIR/.env.local" --slug "$CLIENT_SLUG" >>"$LOG_FILE" 2> >(tee -a "$LOG_FILE" >&2) || {
+  log "ERROR" "company identity refused (placeholder id or company split); nothing was changed. See [company-identity] lines above."
+  exit 8
+}
 
 log "INFO" "run-full-install starting: update_only=$UPDATE_ONLY slug=${CLIENT_SLUG:-?} company=${COMPANY_NAME:-?} email=${CONTACT_EMAIL:-?}"
 if [[ -f "$STATE_FILE" ]]; then
@@ -4321,6 +4335,14 @@ fi
 # 0). An explicit ZHE_ENFORCE=0 escape hatch is retained to unblock a box while a
 # genuine prover regression is triaged. A hard fail marks the install failed so the
 # resume cron re-proves on the next update (auto-repair).
+# zhe_conversion_pending: true while core-company-convert has not finished on this box (same test as
+# update-skills.sh _oc_already_converted: core-v1 + retired marker AND receipt completed=true).
+zhe_conversion_pending() {
+  local _receipt="$(dirname "$STATE_FILE")/.core-company-convert.receipt.json"
+  [[ "$(jq -r '(.rosterModel // "") + "/" + (.coreCompanyPhase // "")' "$STATE_FILE" 2>/dev/null)" == "core-v1/retired" \
+     && "$(jq -r '.completed // empty' "$_receipt" 2>/dev/null)" == "true" ]] && return 1
+  return 0
+}
 log "INFO" "phase=7z zhe-gate: starting"
 ZHE_PROVER=""
 for _cand in \
@@ -4351,7 +4373,13 @@ else
     # Blocking BY DEFAULT (Issue #6): ZHE_ENFORCE unset behaves as =1. The only way
     # to reach the FINAL block with a failed ZHE gate is the explicit ZHE_ENFORCE=0
     # escape hatch — the FINAL fail-closed stamp then surfaces it as done-degraded.
-    if [[ "${ZHE_ENFORCE:-1}" == "1" ]]; then
+    if [[ "$UPDATE_ONLY" == "true" && "${OC_CONVERT_RUNS_NEXT:-0}" == "1" ]] && zhe_conversion_pending; then
+      # Item 45: the updater refreshes the Command Center BEFORE core-company-convert, and the
+      # core heads this gate demands exist only after it. Defer ONLY for the updater (it sets
+      # OC_CONVERT_RUNS_NEXT=1 and re-runs this prover right after its converter, exit 2 on FAIL).
+      log "WARN" "phase=7z zhe-gate: DEFERRED -- box not consolidated yet; the updater converter runs next"
+      [[ -f "$STATE_FILE" ]] && state_set ".zheGateStatus = \"deferred-until-conversion\""
+    elif [[ "${ZHE_ENFORCE:-1}" == "1" ]]; then
       fail_install "phase=7z: ZERO HUMAN EXPERIENCE acceptance gate failed (ZHE_ENFORCE=1 default, prove-zhe rc=$ZHE_RC)"
     else
       log "WARN" "phase=7z zhe-gate: NOT blocking install (ZHE_ENFORCE=0 escape hatch); resume cron re-proves on next update"

@@ -387,7 +387,7 @@ def _core_head_map():
 
     Only consulted on rosterModel == "core-v1" boxes. Keys are normalized
     (_norm: lowercase, non-alphanumerics stripped) spellings of every shipped
-    specialty / industry / compatibility name plus the head id + agent slug
+    specialty / industry / library_only / compatibility name plus the head id + agent slug
     itself; values are head ids. A missing/unreadable table yields {} (no
     remap, fail closed like today). Sorted iteration keeps the first head
     when a name appears in two heads (kept-three specialties map to their
@@ -414,7 +414,7 @@ def _core_head_map():
         for dept_id in sorted(table.get("departments") or {}):
             dept = table["departments"][dept_id] or {}
             names = [dept_id, str(dept.get("agent") or "").removeprefix("dept-")]
-            for key in ("specialties", "industry", "compatibility"):
+            for key in ("specialties", "industry", "library_only", "compatibility"):
                 names += [str(x) for x in (dept.get(key) or [])]
             for raw in names:
                 if raw:
