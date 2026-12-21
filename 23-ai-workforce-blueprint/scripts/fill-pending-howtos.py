@@ -194,7 +194,7 @@ def alias_template(title, dept_slug, slug_hint=None, skill_dir=None, exact_only=
     return None, None
 
 
-def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=None):
+def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=None, exact_only=False):
     """(doc_path, role_entry, how) for the nearest template, or (None, None, reason)."""
     doc, entry = crw.library_lookup(title, dept_slug)
     if doc:
@@ -206,6 +206,9 @@ def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=No
             doc = skill_dir / entry.get("path", "")
             if doc.is_file():
                 return doc, entry, how
+    if exact_only:
+        # an empty how-to.md carries no role intent: a near match would hide a missing role behind another role's SOP
+        return None, None, "no exact role-library template (empty how-to.md fills only from an exact one)"
     by_dept = crw._build_library_index(skill_dir)
     key = crw._clean_role_key(title, "and")
 
@@ -235,7 +238,7 @@ def nearest_template(title, dept_slug, cutoff, library_cutoff=0.85, slug_hint=No
 def fill_one(dept_dir, role_dir, cutoff, apply, library_cutoff=0.85, title=None):
     title = title or role_title(role_dir)
     doc, entry, how = nearest_template(title, dept_dir.name, cutoff, library_cutoff,
-                                       slug_hint=role_dir.name)
+                                       slug_hint=role_dir.name, exact_only=is_empty(role_dir / "how-to.md"))
     if not doc:
         return False, how
     dept_name = dept_dir.name.replace("-", " ").title()
