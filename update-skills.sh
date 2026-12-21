@@ -7735,7 +7735,7 @@ oc_dec8_core_company_step() {
       _oc_run_retired_catchup "$_py" || true
     else
       _rc=0
-      _out="$(python3 "$_py" --apply --phase catchup-retired 2>&1)" || _rc=$?
+      _out="$(python3 -u "$_py" --apply --phase catchup-retired 2>&1)" || _rc=$?
       _word="$(_oc_cc_field "$_out" word)"
       [ -n "$_word" ] || _word="failed"
       [ "$_word" = "consolidated" ] && [ "$_rc" -eq 0 ] || _word="failed"
@@ -7808,12 +7808,12 @@ except Exception: print("")' 2>/dev/null || true)"
   # the plan -- this seam keeps only convert/add|retire.)
   _rc=0
   if python3 "$_py" --help 2>/dev/null | grep -q -- '--phase {add,retire,convert}'; then
-    _out="$(python3 "$_py" --apply --phase convert 2>&1)" || _rc=$?
+    _out="$(python3 -u "$_py" --apply --phase convert 2>&1)" || _rc=$?
   else
-    _out="$(python3 "$_py" --apply --phase add 2>&1)" || _rc=$?
+    _out="$(python3 -u "$_py" --apply --phase add 2>&1)" || _rc=$?
     if [ "$_rc" -eq 0 ]; then
       local _out2 _rc2=0
-      _out2="$(python3 "$_py" --apply --phase retire 2>&1)" || _rc2=$?
+      _out2="$(python3 -u "$_py" --apply --phase retire 2>&1)" || _rc2=$?
       _out="$_out
 $_out2"; [ "$_rc2" -ne 0 ] && _rc="$_rc2"
     fi
