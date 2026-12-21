@@ -9,11 +9,10 @@
 # pinnedTag had moved on to v25.1.95 / v7.6.68. Readers of README.md — the first
 # thing anyone sees — got a stale story.
 #
-# scripts/bump-version.sh now rolls the version numbers in both lines on every
-# bump (it does not, and cannot, auto-write the surrounding description — that
-# stays hand-authored per release, exactly like CHANGELOG.md entries already are).
-# This script is the CI-side half: it fails the build if either number drifts
-# from its source of truth.
+# scripts/bump-version.sh rolls the heading number and writes the banner headline
+# from the release's CHANGELOG entry title (a new row per release). This script is
+# the CI-side half: it fails the build if a number drifts from its source of
+# truth or the headline differs from the latest CHANGELOG entry.
 #
 # Usage: bash scripts/check-readme-current-release.sh   (run from repo root)
 set -euo pipefail
@@ -42,6 +41,24 @@ if [ "$BANNER_VER" != "$REPO_VER" ]; then
   FAIL=1
 else
   echo "OK: README top banner version matches /version ($BANNER_VER)"
+fi
+
+# Banner headline must be the latest CHANGELOG entry: same version AND same title
+# (bump-version.sh step 13 writes it; this catches a number bumped over old words).
+if [ -f CHANGELOG.md ]; then
+  if ! python3 - <<'PYEOF'
+import re, sys
+cl = re.search(r'^## \[(v[0-9.]+)\]\s+-\s+\S+\s+-\s+(.+?)\s*$', open("CHANGELOG.md").read(), re.M)
+bn = re.search(r'^> \*\*(v[0-9.]+) *[-\u2014] *(.*?)\*\*', open("README.md").read(), re.M)
+norm = lambda t: t.strip().rstrip('.').strip()
+if not cl or not bn:
+    sys.exit("README DRIFT: cannot parse latest CHANGELOG entry or README banner headline")
+if (cl.group(1), norm(cl.group(2))) != (bn.group(1), norm(bn.group(2))):
+    sys.exit("README DRIFT: banner headline '%s - %s' != latest CHANGELOG entry '%s - %s'"
+             % (bn.group(1), norm(bn.group(2)), cl.group(1), norm(cl.group(2))))
+print("OK: README banner headline matches latest CHANGELOG entry (%s)" % cl.group(1))
+PYEOF
+  then FAIL=1; fi
 fi
 
 # Banner's "Paired Command Center: **vX.Y.Z**" must equal cc-compat.json's pinnedTag.

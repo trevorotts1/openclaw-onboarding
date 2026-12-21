@@ -116,6 +116,10 @@ jobs:
         shell: bash
         run: bash tests/unit/check-readme-current-release.test.sh
 
+      - name: "Self-test: bump-version.sh writes a new README headline row per release (tests/unit/bump-readme-headline.test.sh)"
+        shell: bash
+        run: bash tests/unit/bump-readme-headline.test.sh
+
       - name: "Self-test: check-doc-currency-guards.sh (tests/unit/check-doc-currency-guards.test.sh)"
         shell: bash
         run: bash tests/unit/check-doc-currency-guards.test.sh

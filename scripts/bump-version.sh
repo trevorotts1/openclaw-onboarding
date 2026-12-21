@@ -786,10 +786,10 @@ _roll_marker "scripts/guard-agent-browser-managed.sh"        "GUARD_AGENT_BROWSE
 # 13. README.md prose version tokens outside the tracked marker pair (added
 #     alongside scripts/check-readme-current-release.sh). Two more README
 #     version numbers go stale on every release because nothing rolled them:
-#     the "## Current release: vX.Y.Z" heading and the top banner's own
-#     "> **vX.Y.Z — ...**" token. (The banner's description prose still needs
-#     a human/agent rewrite each release — this only keeps the NUMBER from
-#     drifting, exactly like markers #6/#9 above.) The banner's "Paired
+#     the "## Current release: vX.Y.Z" heading and the top banner headline
+#     "> **vX.Y.Z - <title>.**". The headline is written from TARGET's CHANGELOG
+#     entry title as a NEW row above the previous release's row (never by
+#     renumbering the old row). The banner's "Paired
 #     Command Center: **vX.Y.Z**" token is rolled from cc-compat.json's
 #     commandCenter.pinnedTag — a DIFFERENT source of truth than /version —
 #     every bump, so it can never silently lag behind the pin again (it sat
@@ -803,8 +803,25 @@ target = "$TARGET"
 content = open(p).read()
 new = re.sub(r'(^## Current release: )v[0-9]+\.[0-9]+\.[0-9]+',
              r'\1' + target, content, count=1, flags=re.MULTILINE)
-new = re.sub(r'(^> \*\*)v[0-9]+\.[0-9]+\.[0-9]+( )',
-             r'\1' + target + r'\2', new, count=1, flags=re.MULTILINE)
+# Banner headline = the CHANGELOG entry title for TARGET. A NEW release gets its
+# own headline row above the previous one; earlier release rows are history and
+# are never renumbered or rewritten (rolling only the number is what put v28.0.23
+# words under v28.0.25). A re-run for the same TARGET refreshes that row's text.
+# check-readme-current-release.sh fails CI if headline and CHANGELOG ever differ.
+try:
+    m = re.search(r'^## \[' + re.escape(target) + r'\]\s+-\s+\S+\s+-\s+(.+?)\s*$',
+                  open("$REPO_ROOT/CHANGELOG.md").read(), flags=re.MULTILINE)
+except OSError:
+    m = None
+hl = re.search(r'^> \*\*(v[0-9]+\.[0-9]+\.[0-9]+) *[-\u2014] *.*?\*\*', new, flags=re.MULTILINE)
+if m and hl:
+    row = '> **' + target + ' - ' + m.group(1).rstrip('.') + '.**'
+    if hl.group(1) == target:
+        new = new[:hl.start()] + row + new[hl.end():]
+    else:
+        new = new[:hl.start()] + row + ' See the CHANGELOG entry for each fix.\n>\n' + new[hl.start():]
+else:
+    print("WARN: no CHANGELOG entry for " + target + " (or no README banner headline) - README headline NOT updated; add the entry and re-run bump-version.sh", file=__import__('sys').stderr)
 open(p, "w").write(new)
 PYEOF
   if [ -f "$F_CC_COMPAT" ]; then
