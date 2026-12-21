@@ -73,15 +73,19 @@ SIG = re.compile(
     r"|\[ROUTED\W{1,6}WORK HANDLED BY GENERAL-TASK\]",
     re.IGNORECASE)
 BAK = re.compile(r"\.(bak|backup)(\b|[-._]|$)", re.IGNORECASE)   # backup snapshot dirs are not departments
-NONROLE = {"sops", "_sops", "scripts", "memory", "roles", "identity-archive"}  # "roles" holds flat role files; identity-archive: preserved prior identities, not a live role (same set as general-task-check.sh)
+NONROLE = {"sops", "_sops", "scripts", "memory", "roles", "identity-archive", "runs"}  # "roles" holds flat role files; identity-archive: preserved prior identities, not a live role; runs: the Presentations scheduler runtime folder (same set as general-task-check.sh)
+ARCHIVED = re.compile(r"\.doctor-archived(\.|$)", re.IGNORECASE)   # <name>.doctor-archived.<id>: a preserved copy, not a live role
+MERGE_COPY = re.compile(r"\.from-.+\.md$", re.IGNORECASE)         # SOUL.from-<dept>-*.md: converter merge copy, not a playbook
 ROLE_PREFIX = re.compile(r"^\d+-")                               # 00-director-of-<department>, 35-infographic-checklist
 # devils-advocate/ and intake/ are NOT roles for the installer (create_role_workspaces.py SKIP_NAMES),
 # the repair (repair-placeholder-sops.py NOT_ROLES / CONTAINERS) or verify-wiring.sh
 # (NON_ROLE_DIR_NAMES), so the gate does not demand a how-to.md in them either. They are still
 # checked: any how-to.md they hold must not be placeholder text, and devils-advocate/'s real content
-# files (SOP.md and the DMAIC SOP files) get the same placeholder test AND the size floor.
+# files (SOP.md and the DMAIC SOP files) get the same placeholder test AND the size floor, unless a real
+# devils-advocate-<x> / devils-advocate--<x> role folder beside it carries the playbook (then the flat
+# folder is a legacy duplicate: Jun 2026 stubs that no repair refills, Christy Staples).
 SIDE = {"devils-advocate", "intake"}
-FLOORED_SIDE = {"devils-advocate"}   # whose flat content files also get the 3072-byte floor
+FLOORED_SIDE = {"devils-advocate"}   # whose flat content files also get the 3072-byte floor (see above)
 SOPDIRS = {"sops", "_sops", "sop"}
 # An old department merge left folders named roles--from-<old-department>. Like roles/, each is a
 # CONTAINER of flat role documents (<role>.md) beside the old department's scaffold files, never one
@@ -233,8 +237,29 @@ def _is_own_sop_dir(r):
     return r.name.lower() == "sop" and bool(ROLE_PREFIX.match(r.parent.name))
 
 
+def _has_live_twin(r, match):
+    """A sibling LIVE role folder (not archived/hidden/backup; gated itself) whose name matches and
+    whose how-to.md is non-empty."""
+    try:
+        return any(s != r and match(s.name.lower()) and (s / "how-to.md").is_file()
+                   and (s / "how-to.md").stat().st_size > 0 and _is_role_dir(s) for s in r.parent.iterdir())
+    except OSError:
+        return False
+
+
+def _is_covered_legacy(r):
+    """A legacy flat role folder with no how-to.md of its own, beside the real role folder
+    <name>--<dept> (or <dept>--<name>) that has one: the real role covers it (Brandy Adamson,
+    Lyric). A real role with no twin still needs its own how-to.md."""
+    if (r / "how-to.md").is_file():
+        return False
+    n = r.name.lower()
+    return _has_live_twin(r, lambda sn: sn.startswith(n + "--") or sn.endswith("--" + n))
+
+
 def _is_role_dir(r):
     return r.is_dir() and _visible(r) and r.name.lower() not in NONROLE and r.name.lower() not in SIDE \
+        and not ARCHIVED.search(r.name) and not _is_covered_legacy(r) \
         and not _is_runtime_media_dir(r) and not _is_own_sop_dir(r) \
         and not ROLES_FROM.match(r.name) \
         and ((r / "how-to.md").is_file() or (r / "IDENTITY.md").is_file())
@@ -379,9 +404,12 @@ for label, dept, specialty_kids in depts:
             if h.is_file():
                 files.setdefault(h, bad_reason(h, False))   # present, so it must not be placeholder text
             if r.name.lower() in FLOORED_SIDE:
+                n = r.name.lower()
+                floor = not _has_live_twin(r, lambda sn: sn.startswith(n + "-") or sn.endswith("--" + n))
                 for f in sorted(r.glob("*.md")):
-                    if f.is_file() and not f.is_symlink() and f.name not in CORE and f.name != "how-to.md":
-                        files.setdefault(f, bad_reason(f, True))
+                    if f.is_file() and not f.is_symlink() and f.name not in CORE and f.name != "how-to.md" \
+                            and not MERGE_COPY.search(f.name):
+                        files.setdefault(f, bad_reason(f, floor))
             continue
         if _is_runtime_media_dir(r):   # not a role (no how-to.md demanded), but a how-to.md that is present must not be placeholder text
             h = r / "how-to.md"
