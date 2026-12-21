@@ -60,6 +60,19 @@ class SessionsAllAgents(unittest.TestCase):
         self.assertIsNone(got)
         self.assertTrue(all("--all-agents" in c for c in calls))
 
+    def test_list_cut_off_inside_window_is_unreadable(self):
+        # 12.16 caps the list at 100 newest rows (hasMore). Cut off inside the
+        # 15-min window, a busy agent may be missing: must not read as idle.
+        import time
+        now_ms = int(time.time() * 1000)
+        doc = {"hasMore": True, "sessions": [
+            {"agentId": "dept-a", "updatedAt": now_ms - 60_000}]}
+        got, _ = self.run_with(lambda a: (0, json.dumps(doc)))
+        self.assertIsNone(got)
+        doc["sessions"].append({"agentId": "dept-b", "updatedAt": now_ms - 3_600_000})
+        got, _ = self.run_with(lambda a: (0, json.dumps(doc)))
+        self.assertEqual(set(got), {"dept-a", "dept-b"})
+
     def test_unreadable_marks_every_agent_active(self):
         saved = conv._session_last_activity
         conv._session_last_activity = lambda: None

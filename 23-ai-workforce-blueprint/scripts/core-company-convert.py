@@ -2674,7 +2674,7 @@ def _session_last_activity():
         doc.get("sessions") if isinstance(doc, dict) else None)
     if not isinstance(rows, list):
         return None
-    newest = {}
+    newest, oldest = {}, float("inf")
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -2692,6 +2692,13 @@ def _session_last_activity():
         if stamp is None:
             continue
         newest[agent] = max(newest.get(agent, 0), stamp)
+        oldest = min(oldest, stamp)
+    # The list is capped (default --limit 100, newest first). When it was cut
+    # off inside the activity window, an agent missing from it may still be
+    # busy: report unreadable (every agent deferred) instead of idle.
+    if isinstance(doc, dict) and doc.get("hasMore") and (
+            oldest >= time.time() - SESSION_WINDOW_SECONDS):
+        return None
     return newest
 
 
