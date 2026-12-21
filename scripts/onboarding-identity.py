@@ -71,6 +71,10 @@ def ensure(root, workspace, owner='', company='', interactive=False, slug='', em
         if slug:
             if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug):
                 raise ValueError('Invalid company slug')
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'shared-utils'))
+            from company_identity_guard import is_placeholder_company_id
+            if is_placeholder_company_id(slug):
+                raise ValueError('Company slug is a template placeholder; refusing')
             if values.get('companySlug') and values['companySlug'] != slug:
                 raise ValueError('Company slug conflicts with saved identity')
             values['companySlug'] = slug

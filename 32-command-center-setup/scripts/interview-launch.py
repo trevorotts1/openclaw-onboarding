@@ -10,6 +10,7 @@ from workforce_state import read, update, atomic_write, lock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared-utils"))
 from canonical_slug import canonical_dept_slug
 from service_env import read_env, encode_assignment
+from company_identity_guard import check as company_identity_problems
 from private_host import is_private_host
 
 
@@ -39,6 +40,9 @@ def initialize(path, slug, name, email, env):
     # error — identity allocation must proceed so the launch gate can classify
     # it. Never invent a sign-in identity to satisfy this check.
     if not name.strip(): raise ValueError('explicit installation owner name is required')
+    # Item 59: never seed a template placeholder company; the real name/slug comes from the interview.
+    bad = company_identity_problems({'companyName': name}, {}, slug) + (['placeholder company id in MC_COMPANY_ID'] if env.get('MC_COMPANY_ID') and company_identity_problems({'companyId': env['MC_COMPANY_ID']}, {}) else [])
+    if bad: raise ValueError('refusing placeholder company identity: ' + '; '.join(bad))
     email = str(email or '').strip()
     # A supplied address that is not one syntactically valid email is treated
     # as not supplied (pending), never stored; the pending+ path is unchanged.
@@ -183,6 +187,7 @@ def provision(path, app, root, env):
             values[key] = value
         for key, variable in [('companyId','MC_COMPANY_ID'), ('tenantId','MC_TENANT_ID'), ('installationId','MC_INSTALLATION_ID')]:
             preserve(variable, s[key])
+        preserve('COMPANY_SLUG', s['companySlug'])  # Item 59: .env.local carries the same real slug; a different one is a split, reported not overwritten
         preserve('OPENCLAW_WORKSPACE_PATH', str(Path(path).resolve().parent))
         preserve('OPENCLAW_WORKSPACE_ROOT', str(Path(path).resolve().parent))
         preserve('WORKFORCE_BUILD_STATE_PATH', str(Path(path).resolve()))
