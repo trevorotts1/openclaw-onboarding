@@ -548,6 +548,11 @@ BOX12="$WORK/box12"; make_box "$BOX12"
 OUT="$(run_as "$BOX12" "SYSTEMCTL_MODE=enabled GHL_SYSTEMD_RUN_DIR=/" --retire)"; RC=$?; S="$(status_of "$OUT")"
 case "$S" in *MIGRATION_FAILED*) pass "(O3) a real enabled systemd unit still fails the retirement" ;; *) fail "(O3) enabled unit: '$S'" ;; esac
 
+# The Docker carve-out covers systemd only: any other live residual on a Docker box still fails.
+BOX13="$WORK/box13"; make_box "$BOX13"
+OUT="$(run_as "$BOX13" "LC_UNDEAD=1 GHL_SYSTEMD_RUN_DIR=/nonexistent-ghl-systemd" --retire)"; RC=$?; S="$(status_of "$OUT")"
+case "$S" in *MIGRATION_FAILED*) pass "(O4) Docker box with another live residual still fails" ;; *) fail "(O4) Docker + live residual: '$S'" ;; esac
+
 echo ""
 echo "ghl-mcp-retirement: $PASS passed, $FAIL failed"
 [ "$FAIL" = "0" ] || exit 1
