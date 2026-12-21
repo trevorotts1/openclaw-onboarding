@@ -514,8 +514,10 @@ def _job_agent(job):
 def _job_runs_as(job, default=""):
     """The agent the gateway runs a job as, as OpenClaw's tryResolveCronJobEffectiveAgentId
     does: its agent field, else the agent its session key names, else the box default
-    (``default``). Item 43: deleting that agent deletes the job too."""
-    agent = _job_agent(job)
+    (``default``). Item 43: deleting that agent deletes the job too. The gateway's own
+    ``effectiveAgentId`` (cron list rows) wins over the config guess: it sees a retained
+    legacy default the settings file does not show."""
+    agent = _job_agent(job) or str(job.get("effectiveAgentId") or "").strip()
     if agent:
         return agent
     parts = str(job.get("sessionKey") or job.get("session_key") or "").split(":", 2)
