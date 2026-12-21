@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2753,6 +2754,14 @@ def _999_home() -> Path:
     return Path(fx) / "home" if fx else Path.home()
 
 
+def _is_file_or_raise(p: Path) -> bool:
+    # Path.is_file() swallows PermissionError on Python 3.14+; stat() still raises it.
+    try:
+        return stat.S_ISREG(p.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def _find_999_checkout() -> Optional[Path]:
     home = _999_home()
     seen: list[Path] = []
@@ -2768,7 +2777,7 @@ def _find_999_checkout() -> Optional[Path]:
         # A real checkout carries the repo's own install doc + skill manifest;
         # an installed skill copy under ~/.claude does not.
         try:
-            if all((cand / f).is_file() for f in (_999_INSTALLER, "AGENT_INSTALL.md", "CONTROL/bundled-skills.txt")):
+            if all(_is_file_or_raise(cand / f) for f in (_999_INSTALLER, "AGENT_INSTALL.md", "CONTROL/bundled-skills.txt")):
                 return cand
         except OSError as e:  # ~/Documents or ~/Downloads refused to a background job (macOS privacy)
             _warn(f"WARN: cannot read {cand} ({e.strerror}); not checked for 999-setup")
