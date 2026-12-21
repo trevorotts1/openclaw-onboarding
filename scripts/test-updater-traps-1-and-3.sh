@@ -315,6 +315,20 @@ out="$(t3_run 'make_checkout "$HOME/projects/command-center" https://github.com/
 grep -q 'INSTALLER_INVOKED args=--update-only --app-dir' "$T3_BOX/invocations" && ok "installer WAS invoked for a clean checkout (guard does not over-block)" || bad "installer not invoked for a clean checkout"
 echo "$out" | grep -qi "UNCOMMITTED local changes" && bad "false-positive dirty warning on a clean checkout" || ok "no dirty warning on a clean checkout"
 
+hdr "TRAP 3 / CASE 12 — commandCenterHosting=remote: no CC on box, must NOT bootstrap or refresh"
+export _CC_SLUG=acme _CC_COMPANY=Acme _CC_EMAIL=a@b.co FAKE_PM2_JLIST='[]' FAKE_PORT_BOUND_RC=1 FAKE_INSTALLER_EXIT=0
+T3_BOX="$(mktemp -d)"
+out="$(t3_run '_STATE_FILE="$HOME/state.json"; echo "{\"commandCenterHosting\":\"remote\"}" > "$_STATE_FILE"')"; rc=$?
+[ "$rc" = "0" ] && ok "exit 0" || bad "expected exit 0, got $rc"
+grep -q 'INSTALLER_INVOKED' "$T3_BOX/invocations" && bad "installer invoked on a remote-hosted box" || ok "installer NOT invoked (no local CC bootstrap)"
+echo "$out" | grep -q "commandCenterHosting=remote" && ok "skip reason stated" || bad "no skip message"
+T3_BOX="$(mktemp -d)"
+out="$(t3_run '_STATE_FILE="$HOME/state.json"; echo "{\"commandCenterHosting\":\"remote\"}" > "$_STATE_FILE"; make_checkout "$HOME/projects/command-center" https://github.com/trevorotts1/blackceo-command-center.git')"
+grep -q 'INSTALLER_INVOKED' "$T3_BOX/invocations" && bad "installer invoked (refresh) on a remote-hosted box" || ok "refresh also skipped on a remote-hosted box"
+T3_BOX="$(mktemp -d)"
+out="$(t3_run '_STATE_FILE="$HOME/state.json"; echo "{}" > "$_STATE_FILE"')"
+grep -q 'INSTALLER_INVOKED args=acme Acme' "$T3_BOX/invocations" && ok "CONTROL: flag absent still bootstraps" || bad "control failed: flag absent did not bootstrap"
+
 printf '\n=========================================\n'
 printf 'TRAPS 1+3 REGRESSION SUITE: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 printf '=========================================\n'
