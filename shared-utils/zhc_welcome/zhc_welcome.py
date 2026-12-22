@@ -275,6 +275,16 @@ def _held(st):
     return "held: %s" % h if h else ""
 
 
+def _already_sent(s):
+    """Message 1 already went out: anything but an absent or pending-send marker refuses both gates."""
+    status = s.get("status")
+    if status not in (None, "pending-send"):
+        return "already-sent: %s" % status
+    if s.get("sent_at") is not None or s.get("queue") is not None or s.get("answers") is not None or "index" in s:
+        return "already-sent: %s" % (status or "sent")  # written only after message 1
+    return ""
+
+
 def gate(root):
     """(ok, reason): the consolidation is verified complete, never on a partial run."""
     st = _json(root / "workspace" / ".workforce-build-state.json")
@@ -293,6 +303,9 @@ def gate(root):
         return False, "convert receipt finished phase %r, not convert" % rc.get("finished_phase")
     if rc.get("pending") or rc.get("step_failures"):  # settings_proof_failure is a warning (C2)
         return False, "convert receipt still lists pending or failed steps"
+    sent = _already_sent(load_state(root))
+    if sent:
+        return False, sent
     return True, "convert finished"
 
 
@@ -322,6 +335,9 @@ def gate_built(root):
     gone = [a for a in HEAD_AGENT.values() if a not in live]
     if gone:
         return False, "department heads missing: %s" % ", ".join(sorted(gone))
+    sent = _already_sent(load_state(root))
+    if sent:
+        return False, sent
     return True, "interview complete and workforce build verified"
 
 
@@ -330,6 +346,8 @@ def any_gate(root):
     ok, why = gate(root)
     if ok:
         return True, why, False
+    if why.startswith("already-sent:"):  # the marker is shared by both paths: no need to probe the other gate
+        return False, why, False
     ok2, why2 = gate_built(root)
     return (True, why2, True) if ok2 else (False, "%s; new team: %s" % (why, why2), False)
 
