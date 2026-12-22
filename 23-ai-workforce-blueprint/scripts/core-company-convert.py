@@ -6159,13 +6159,31 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
                 recorded_empty = any(d in outside for d in digests) and all(
                     outside.get(d) == _EMPTY_SHA for d in digests if d in outside)
                 if _recorded_all_machine(box, digests) or recorded_empty:
-                    rebaseline.append((str(path_text), now, text))
+                    rebaseline.append((str(path_text), now, text, "machine-only file"))
                     return True
             # Changed only INSIDE a machine block after recording (CORE-05 SCOPE-SOUL/MEMORY).
             # Keyed by the full digest it was taken with, so a digest another writer
             # re-recorded never borrows a stale outside digest.
             want = {outside[d] for d in digests if d in outside}
-            return bool(want) and _outside_digest(text) in want
+            if not want:
+                return False
+            out_now = _outside_digest(text)
+            if out_now is None:
+                return False
+            if out_now in want:
+                return True
+            # U20: an agent may APPEND its own notes to a moved file after the move.
+            # Accept only an append-only change: the live text outside machine blocks
+            # starts with a proper prefix whose outside digest was the recorded one.
+            # Removing or editing any earlier client byte breaks the prefix -> fail.
+            live_out = _outside_blocks(text)
+            h = hashlib.sha256()
+            for cut in range(len(live_out)):
+                if h.hexdigest() in want and _outside_digest(live_out[:cut]) in want:
+                    rebaseline.append((str(path_text), now, text, "append-only change"))
+                    return True
+                h.update(live_out[cut].encode("utf-8"))
+            return False
         return False
 
     def _archived_hit(key, retired):
@@ -6270,7 +6288,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     if rebaseline:
         now_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         rows = receipt.setdefault("moved_rebaselined", [])
-        for path_text, new, text in rebaseline:
+        for path_text, new, text, why in rebaseline:
             keys = _rel_keys(path_text, depts_root, agents_dir)
             old = {moved_hashes.get(k) for k in keys
                    if k in moved_hashes and moved_hashes.get(k) != new}
@@ -6280,7 +6298,7 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             if out_new:
                 outside[new] = out_new
             rows.append({"path": path_text, "old": sorted(x for x in old if x),
-                         "new": new, "why": "machine-only file", "utc": now_utc})
+                         "new": new, "why": why, "utc": now_utc})
         receipt["moved_hashes_outside"] = outside
     if (rebaseline or dropped) and box is not None and hasattr(box, "receipt"):
         try:

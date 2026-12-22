@@ -168,7 +168,9 @@ class IdentityDigestSync(unittest.TestCase):
         root = self.fresh("external")
         self.assert_consolidated(self.run_conv(root))
         ident = self.identity(root)
-        ident.write_text(ident.read_text() + "\nEXTERNAL WRITER CHANGED\n",
+        # A pure append is proofed (U20); a change BEFORE the recorded client
+        # text is not, so prepend the external writer's edit.
+        ident.write_text("EXTERNAL WRITER CHANGED\n" + ident.read_text(),
                          encoding="utf-8")
         tampered = _sha(ident)
 

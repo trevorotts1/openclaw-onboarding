@@ -235,7 +235,9 @@ class VerifiedFinish(unittest.TestCase):
         root = self.retire_style_fixture("a1-moved")
         ident = (Path(root) / "workspace" / "departments" / "creative-media"
                  / "IDENTITY.md")
-        ident.write_text(ident.read_text() + "\nEXTERNAL WRITER CHANGED\n",
+        # A pure append is now proofed (U20); a change BEFORE the recorded
+        # client text is not, so prepend the external writer's edit.
+        ident.write_text("EXTERNAL WRITER CHANGED\n" + ident.read_text(),
                          encoding="utf-8")
         proc = self.run_conv(root)
         self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
