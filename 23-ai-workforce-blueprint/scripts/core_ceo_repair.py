@@ -146,16 +146,63 @@ def repair_cfg(cfg, state, tbl=None):
         entry = rows.get(aid)
         if isinstance(entry, dict) and _fill_delegation(entry):
             changed.add(aid)
-    if _rebind_owner_channel(cfg, ceo, rows, tbl):
+    if _rebind_owner_channel(cfg, ceo, rows, tbl, state):
         changed.add(ceo)
     return sorted(changed)
 
 
-def _rebind_owner_channel(cfg, ceo, rows, tbl):
+def _state_dict(state):
+    """Build state as a dict; a callable (e.g. box.st) is called, anything else is {}."""
+    if callable(state):
+        try:
+            state = state()
+        except Exception:  # noqa: BLE001 - an unreadable state carries no keep evidence
+            return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _kept_ids(state):
+    """Lower-cased ids recorded as named keeps in build state keptAgents (D3),
+    both in their stored form and with/without the dept- prefix (the roster's
+    kept-id contract)."""
+    out = set()
+    for key in roster._kept_agent_ids(_state_dict(state)):
+        key = str(key).strip().lower()
+        if key:
+            out.add(key)
+            out.add(key[5:] if key.startswith("dept-") else "dept-" + key)
+    return out
+
+
+def _kept_owner_binding(cfg, rows, state):
+    """The owner-channel binding that reaches a kept client front door, or None.
+
+    A no-peer, wildcard-account binding (the _rebind_owner_channel account
+    filter; a route-type wildcard counts — the client's front door is one)
+    whose target is live and recorded in keptAgents."""
+    kept = _kept_ids(state)
+    if not kept:
+        return None
+    live = {str(k).lower() for k in rows}
+    for b in (cfg.get("bindings") or ()):
+        if not isinstance(b, dict) or not isinstance(b.get("match"), dict):
+            continue
+        match = b["match"]
+        if any(match.get(k) for k in ("peer", "guildId", "teamId")):
+            continue
+        if str(match.get("accountId") or "*").lower() not in ("*", "default"):
+            continue
+        aid = str(b.get("agentId") or "").lower()
+        if aid and aid in kept and aid in live:
+            return b
+    return None
+
+
+def _rebind_owner_channel(cfg, ceo, rows, tbl, state=None):
     """A bound specialty that folded had its binding moved to a head, so no
     channel reaches the CEO: point the first account-level binding (Telegram
     first) back at the CEO. Only a binding naming a shipped head or kept id is
-    touched; a client's own agent never is."""
+    touched; a client's own agent and a named keep in keptAgents never are."""
     if ceo not in rows:
         return False
     owner = [(0 if str((b.get("match") or {}).get("channel") or "").lower() == "telegram" else 1, i, b)
@@ -167,6 +214,8 @@ def _rebind_owner_channel(cfg, ceo, rows, tbl):
     if not owner or any(str(b.get("agentId")) == ceo for _r, _i, b in owner):
         return False
     first = min(owner, key=lambda r: (r[0], r[1]))[2]
+    if str(first.get("agentId") or "").lower() in _kept_ids(state):
+        return False  # a named keep is the client's front door: never re-point it
     if str(first.get("agentId")) not in (set(head_map(tbl)) | set(KEPT_IDS)):
         return False
     first["agentId"] = ceo
@@ -182,9 +231,11 @@ def duplicate_names(cfg):
     return sorted((n, sorted(ids)) for n, ids in seen.items() if len(ids) > 1)
 
 
-def completion_path(cfg, head_id):
+def completion_path(cfg, head_id, state=None):
     """(ok, why): can ``head_id`` hand a finished task to the CEO, and does the
-    CEO reach the owner? Owner channel -> CEO -> head and head -> CEO."""
+    CEO reach the owner? Owner channel -> CEO -> head and head -> CEO.
+    A kept client front door (keptAgents) on an owner-channel binding is the
+    owner reach, the same as a binding straight to the CEO."""
     rows = _rows(cfg)
     ceo = roster.resolve_ceo_id(cfg)
     if ceo not in rows:
@@ -213,12 +264,13 @@ def completion_path(cfg, head_id):
         return False, "%s may not report to the CEO" % head_id
     owner = [b for b in (cfg.get("bindings") or ())
              if isinstance(b, dict) and not (b.get("match") or {}).get("peer")]
-    if owner and not any(str(b.get("agentId")) == ceo for b in owner):
+    if owner and not any(str(b.get("agentId")) == ceo for b in owner) \
+            and _kept_owner_binding(cfg, rows, state) is None:
         return False, "no owner-channel binding reaches the CEO %s" % ceo
     return True, "ok"
 
 
-def completion_messages(cfg, head_id, card):
+def completion_messages(cfg, head_id, card, state=None):
     """The messages a head's finished card produces, from the box's own wiring.
 
     One into the CEO's session (``agent:<ceo>:main``, the shape Command Center's
@@ -227,18 +279,22 @@ def completion_messages(cfg, head_id, card):
     report produces nothing, never a second or a misrouted message. A model of
     the delivery graph, not a live send (that needs a gateway and Command Center).
     """
-    ok, _why = completion_path(cfg, head_id)
+    ok, _why = completion_path(cfg, head_id, state=state)
     if not ok:
         return []
     ceo = roster.resolve_ceo_id(cfg)
-    bind = next(b for b in (cfg.get("bindings") or ())
-                if isinstance(b, dict) and not (b.get("match") or {}).get("peer")
-                and str(b.get("agentId")) == ceo)
+    owner = [b for b in (cfg.get("bindings") or ())
+             if isinstance(b, dict) and not (b.get("match") or {}).get("peer")]
+    bind = next((b for b in owner if str(b.get("agentId")) == ceo), None)
+    via = ceo
+    if bind is None:
+        bind = _kept_owner_binding(cfg, _rows(cfg), state) or {}
+        via = str(bind.get("agentId") or ceo)
     match = bind.get("match") or {}
     return [
         {"to": "ceo-session", "session": "agent:%s:main" % ceo, "from": head_id, "card": card},
         {"to": "owner", "channel": match.get("channel"), "account": match.get("accountId"),
-         "via": ceo, "from": head_id, "card": card},
+         "via": via, "from": head_id, "card": card},
     ]
 
 
@@ -265,7 +321,7 @@ def problems(cfg, state, tbl=None):
             out.append("duplicate-name:%s:%s" % (name, ",".join(ids)))
     for aid in sorted(head_map(tbl)):
         if aid in rows and aid != ceo:
-            ok, why = completion_path(cfg, aid)
+            ok, why = completion_path(cfg, aid, state=state)
             if not ok:
                 out.append("completion-path:%s:%s" % (aid, why))
     for aid in sorted(set(KEPT_IDS) | {ceo}):
