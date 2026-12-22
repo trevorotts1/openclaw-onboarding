@@ -129,6 +129,10 @@ HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
 ADD_GUARD = set(KEPT_THREE) | {CEO_ID, DESK_AGENT}  # never registered by the converter (_bind_ceo adds the live CEO)
 FORBIDDEN = ADD_GUARD | {GENERAL_ID}                 # never retired (7D.2 allow-list)
 P = "core-convert:"
+# L2: root refusal names how to run as the box user, including a container.
+_ROOT_REFUSAL = ("running as root -- run as the box user, for a container: "
+                 "docker exec -i -u node -e HOME=/data <container> python3 -I <root>/skills/23-ai-workforce-blueprint/scripts/core-company-convert.py --root <root> --apply ... "
+                 "(a root-owned config freezes the gateway)")
 BUILDING = ("building", "running", "in_progress")
 CC_STATE = "skills/.command-center-state"
 # R1 retention (Trevor 2026-12-21: keep archives at least 60 days): an
@@ -1254,7 +1258,7 @@ def _live_rows(cfg):
 
 def preconditions(box, state):
     if is_root():
-        return "running as root"
+        return _ROOT_REFUSAL
     if str(state.get("status") or "").lower() in BUILDING:
         return "build running"
     _trees = departments_trees(box, state)
@@ -2333,11 +2337,7 @@ def _proof_heads(box, state, plan=None):
         if not workspace.is_dir() or not agent_dir.is_dir():
             return False, "head folder missing: %s" % agent_id
         for name in SHARED_FILES:
-            ref = None
-            for source in (ceo_ws, canonical):
-                if source is not None and (source / name).is_file():
-                    ref = (source / name).read_bytes()
-                    break
+            ref = _shared_ref_bytes(box, state, ceo_ws, canonical, name)
             if ref is None:
                 continue  # no reference copy anywhere: nothing to compare
             effective = workspace / name
@@ -2429,6 +2429,54 @@ def _is_shared_canon(box, state, name, mine):
                 continue
     return False
 
+
+def _shared_ref_bytes(box, state, ceo_ws, canonical, name):
+    """Reference bytes for one shared file (L3).
+
+    Order: the CEO workspace, then the template folder. The template is an
+    agentDir copy that can be an OLD stub while the updater has refreshed
+    every department workspace from the box's canonical: when the CEO
+    workspace holds no copy of ``name`` and the template copy lags behind a
+    shipped shared canon (same bytes in 3+ sibling department folders) that
+    is newer, the shared canon is the reference (Nicole Hill, Brandy
+    Adamson: dept-general-task/TOOLS.md). Anything else keeps the template.
+    """
+    ref = None
+    source = None
+    for cand in (ceo_ws, canonical):
+        if cand is not None and (cand / name).is_file():
+            ref = (cand / name).read_bytes()
+            source = cand
+            break
+    if ref is None or source is ceo_ws:
+        return ref
+    try:
+        for root in departments_trees(box, state):
+            if not root.is_dir():
+                continue
+            for child in sorted(root.iterdir()):
+                if child.is_symlink() or not child.is_dir():
+                    continue
+                cand = child / name
+                if cand.is_symlink() or not cand.is_file():
+                    continue
+                data = cand.read_bytes()
+                if data == ref:
+                    continue
+                newer = _is_lagging_copy(ref, data) or _newer_mtime(cand, source / name)
+                if newer and _is_shared_canon(box, state, name, data):
+                    return data
+    except OSError:
+        pass
+    return ref
+
+def _newer_mtime(a, b):
+    """True when file a's mtime is later than b's (False on any error)."""
+    try:
+        return Path(a).stat().st_mtime > Path(b).stat().st_mtime
+    except OSError:
+        return False
+
 def _heal_stale_shared_copies(box, state, plan=None):
     """Refresh lagging head shared copies from the CEO core (G2 self-heal).
 
@@ -2488,16 +2536,35 @@ def _heal_stale_shared_copies(box, state, plan=None):
         if not workspace.is_dir() or not agent_dir.is_dir():
             continue
         for name in SHARED_FILES:
-            ref = None
-            for source in (ceo_ws, canonical):
-                if source is not None and (source / name).is_file():
-                    ref = (source / name).read_bytes()
-                    break
+            ref = _shared_ref_bytes(box, state, ceo_ws, canonical, name)
             if ref is None:
                 continue
             targets = (agent_dir / name,) if agent_id.lower() in custom_ids else (workspace / name, agent_dir / name)
             for target in targets:
-                if target.is_symlink() or not target.is_file():
+                if target.is_symlink():
+                    continue
+                if not target.is_file():
+                    # L3: a head with NO copy at all (freshly added head whose
+                    # workspace was never seeded) gets the reference bytes;
+                    # the proof would otherwise fall back to the agentDir
+                    # stub and fail (Sheila Reynolds 4 new heads). Fail closed
+                    # when no shared source holds all three (R1 contract).
+                    # Custom workspaces are not in `targets` at all (TOP1).
+                    if template is None:
+                        continue
+                    try:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(ref)
+                    except OSError:
+                        continue
+                    digest = hashlib.sha256(ref).hexdigest()
+                    row = healed_by_id.get(agent_id)
+                    if row is None:
+                        row = {"id": agent_id, "files": {}}
+                        healed_by_id[agent_id] = row
+                        healed.append(row)
+                    row["files"][name] = digest
+                    moved_paths.append(str(target))
                     continue
                 try:
                     mine = target.read_bytes()
@@ -5407,8 +5474,16 @@ def _cap_check(box, agents):
                               "--agents", str(agents)], timeout=180)
             if code == 0:
                 return True, "cap covers %d" % agents
-            return False, "database limit (cap check code %d)" % code
-    return False, "database limit (cap check not bundled)"
+            return False, _cap_refusal("cap check code %d" % code, box)
+    return False, _cap_refusal("cap check not bundled", box)
+
+def _cap_refusal(why, box):
+    """L1: name the supported command and what it does. Never run it here: the
+    cap tool does one gateway restart, which is not the converter's call."""
+    cmd = "python3 %s/scripts/oc-sqlite-store-cap.py --root %s" % (box.root, box.root)
+    return ("database limit (%s); run the supported command: %s "
+            "(raises the SQLite store cap and does one gateway restart; this converter does not run it)"
+            % (why, cmd))
 
 
 # ─── status reporting (spec 3.0) ───────────────────────────────────────────
@@ -8271,12 +8346,17 @@ def _do_convert(box):
                 pending = pending or fold_stop[0]
                 pending_detail.append((agent_id, "not tried: " + fold_stop[0]))
                 continue
+            _f0 = time.monotonic()
             word, why = _fold_step(box, receipt, agent_id, head_id)
             tries = 1
             while word == "failed" and tries < FOLD_TRIES:
                 _undo_failed_fold(box, receipt, agent_id)
                 tries += 1
                 word, why = _fold_step(box, receipt, agent_id, head_id)
+            # Item 52 (L2): one flushed progress line per agent during folds,
+            # same as the per-agent delete line, so a 70-minute run is not silent.
+            print("%s fold %s -> %s: %s after %ds" % (
+                P, agent_id, head_id, word, int(time.monotonic() - _f0)), flush=True)
             if word == "ok":
                 folded += 1
             elif word == "retire-pending":
@@ -9124,8 +9204,9 @@ def main(argv=None):
         print("%s refused: no openclaw.json at %s" % (P, box.config))
         return _emit(box, "refused", reason="no openclaw.json")
     if (args.apply or args.rollback or args.rerecord_moved) and is_root():
-        print("%s refused: running as root" % P)
-        return _emit(box, "refused", reason="running as root")
+        msg = _ROOT_REFUSAL
+        print("%s refused: %s" % (P, msg))
+        return _emit(box, "refused", reason=msg)
     try:
         load_config_strict(box.config)
     except ValueError as exc:
