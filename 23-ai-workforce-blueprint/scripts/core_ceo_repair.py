@@ -867,7 +867,7 @@ def _head_card_for(db, group, company, live, ws_cols, ag_cols=None):
     G2: an inactive head card is never a landing spot for an open task. When the
     head has several cards, pick the active one that carries the live runtime id;
     when the only matching card is inactive (a box whose card was deactivated by
-    an earlier pass, e.g. Star Bobatoon / Lyric Hawkins Mac), reactivate it the
+    an earlier pass, e.g. a client Mac), reactivate it the
     way the Command Center's own roster reconciliation does (is_active = 1) and
     return it: the runtime runs this live head, so its card is active."""
     return _card_for_head(db, _head_agent(group), group, company, live, ws_cols, ag_cols)
@@ -947,7 +947,7 @@ def _no_group_card_for(db, card_id, slug, company, state, tbl, live, ws_cols, ag
         labels = {}
 
     def abbrev(key):
-        # "Gov Contracting" declared without a slug matches workspace gov-contracting
+        # an abbreviated custom department name matches the workspace slug
         kt, wt = key.split("-"), slug_l.split("-")
         return key != slug_l and len(kt) == len(wt) and all(
             x == y or (min(len(x), len(y)) >= 2 and (x.startswith(y) or y.startswith(x)))

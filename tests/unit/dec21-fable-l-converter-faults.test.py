@@ -9,9 +9,9 @@
       folds print one flushed progress line per agent.
   L3  heads proof on freshly added heads and dept-general-task/TOOLS.md:
       a head with NO workspace shared copy gets the reference written before
-      the proof (Sheila Reynolds 4 new heads); a reference that is older than
-      the updater-refreshed departmental canon is not used (Nicole Hill,
-      Brandy Adamson general-task TOOLS.md).
+      the proof (a box with 4 new heads); a reference that is older than the
+      updater-refreshed departmental canon is not used (dept-general-task/TOOLS.md
+      on a client box).
 
 Run: python3 -I tests/unit/dec21-fable-l-converter-faults.test.py
 """
@@ -193,9 +193,9 @@ class L3HeadsProof(_BoxFixture):
         return cfg
 
     def test_new_head_without_workspace_copy_gets_reference_and_consolidates(self):
-        """Sheila Reynolds: 4 new heads had NO workspace shared copy; the proof
+        """4 new heads had NO workspace shared copy; the proof
         fell back to the agentDir copy and failed."""
-        root = self.fresh("sheila")
+        root = self.fresh("new-heads")
         core = {"AGENTS.md": "# CEO canonical AGENTS\n" + "rule line\n" * 600,
                 "TOOLS.md": "# canonical tools\n" + "tool line\n" * 200,
                 "USER.md": "# canonical user\n" + "user line\n" * 80}
@@ -234,7 +234,7 @@ class L3HeadsProof(_BoxFixture):
         self.assertIn("AGENTS.md", healed["dept-personal-assistance"].get("files") or {})
 
     def test_reference_older_than_updater_refreshed_canon_is_not_used(self):
-        """Nicole Hill / Brandy Adamson: dept-general-task/TOOLS.md; the
+        """dept-general-task/TOOLS.md on a client box; the
         reference copy (agentDir) was older than the updater-refreshed
         department copies."""
         root = self.fresh("gtools")

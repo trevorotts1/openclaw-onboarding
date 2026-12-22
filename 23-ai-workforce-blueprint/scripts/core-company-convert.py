@@ -964,7 +964,7 @@ def _diff_paths(a, b, prefix="", limit=6):
 def _kept_repair_only(b_entry, a_entry, agent_id):
     """G2: a kept-three entry whose only delta is its package label and the
     memory-search guard toggle -- the two legitimate writes an update makes to
-    a kept id (Jocelyn McClure: "settings changed an agent outside the plan:
+    a kept id (a client box: "settings changed an agent outside the plan:
     dept-podcast": name "Podcast" -> the kept label from the package, and
     memory.search.enabled=false from the updater's embeddings guard). Anything
     else (a client rename, a changed model, tools, subagents) still fails."""
@@ -1282,7 +1282,7 @@ def departments_trees(box, state):
     """Every departments tree for this box, first tree first.
 
     F1 (RC1, Dec 18): ``departments_root`` returns the first existing tree
-    only, so a department that lives in a second tree (Eddie Otts's Mac:
+    only, so a department that lives in a second tree (a client Mac:
     zero-human-company tree holds 7 shipped departments, workspace tree
     holds all 11) never got its head registered and its specialties never
     folded. Order: the converter's own candidates that exist, then every
@@ -2744,8 +2744,8 @@ def _shared_ref_bytes(box, state, ceo_ws, canonical, name):
     every department workspace from the box's canonical: when the CEO
     workspace holds no copy of ``name`` and the template copy lags behind a
     shipped shared canon (same bytes in 3+ sibling department folders) that
-    is newer, the shared canon is the reference (Nicole Hill, Brandy
-    Adamson: dept-general-task/TOOLS.md). Anything else keeps the template.
+    is newer, the shared canon is the reference (e.g. a client box's
+    dept-general-task/TOOLS.md). Anything else keeps the template.
     """
     ref = None
     source = None
@@ -2853,7 +2853,7 @@ def _heal_stale_shared_copies(box, state, plan=None):
                     # L3: a head with NO copy at all (freshly added head whose
                     # workspace was never seeded) gets the reference bytes;
                     # the proof would otherwise fall back to the agentDir
-                    # stub and fail (Sheila Reynolds 4 new heads). Fail closed
+                    # stub and fail (a box with 4 new heads). Fail closed
                     # when no shared source holds all three (R1 contract).
                     # Custom workspaces are not in `targets` at all (TOP1).
                     if template is None:
@@ -5594,7 +5594,7 @@ def _cron_repoint_gateway(job_id, head_id, box=None, job=None, info=None):
     passes ``--session session:<moved key>`` so the gateway resolves the moved
     key. An ``isolated``/``current`` target stays as-is: only the key moves,
     never a ``--session`` flag (a re-point must not turn ``isolated`` into
-    ``session:<key>``; Aurelia Gardner's two TEDCO jobs proved that).
+    ``session:<key>``; two disabled client jobs proved that).
     Enabled state and schedule are never passed, so they stay as they are.
     H2: a refusal naming the automation's stored account retries once with the
     job's OWN inferenceBinding as ``--model <provider>/<model>@<profileId>``
@@ -10460,7 +10460,7 @@ def _outside_blocks(text):
 def do_rerecord_moved(box, path, reason, prior_bytes):
     """Re-record one moved file's digest after an authorized edit. Never edits the file.
 
-    Beverly canary: Trevor ordered a name removed from text inside converter-
+    Redaction canary: Trevor ordered a name removed from text inside converter-
     written blocks; the recorded digest then mismatched forever. Proof the
     operator must give: the exact earlier text (``prior_bytes``). It must hash to
     the recorded digest, equal the live file once machine blocks are cut out, and

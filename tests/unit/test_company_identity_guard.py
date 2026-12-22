@@ -4,6 +4,8 @@ import importlib.util, json, os, sqlite3, subprocess, sys, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / 'shared-utils/company_identity_guard.py'
+_gspec = importlib.util.spec_from_file_location('cig', GUARD)
+cig = importlib.util.module_from_spec(_gspec); _gspec.loader.exec_module(cig)
 spec = importlib.util.spec_from_file_location('launch', ROOT / '32-command-center-setup/scripts/interview-launch.py')
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 
@@ -21,28 +23,28 @@ class Identity(unittest.TestCase):
                                str(self.app / '.env.local'), '--slug', slug], capture_output=True, text=True)
 
     def test_every_observed_placeholder_is_refused(self):
-        for bad in ('default', 'my-company', 'your-company', 'stephanie'):
+        for bad in sorted(cig.PLACEHOLDER_COMPANY_IDS):
             with self.subTest(bad=bad):
-                r = self.guard({'companySlug': bad, 'companyName': 'Stephanie Brown'})
+                r = self.guard({'companySlug': bad, 'companyName': 'Client A'})
                 self.assertEqual(r.returncode, 8); self.assertIn(bad, r.stderr)
                 with self.assertRaises(ValueError):
-                    m.initialize(self.state, bad, 'Stephanie Brown', '', {})
+                    m.initialize(self.state, bad, 'Client A', '', {})
         with self.assertRaises(ValueError):
-            m.initialize(self.state, 'janet-pinkney', 'Janet Pinkney', '', {'MC_COMPANY_ID': 'default'})
+            m.initialize(self.state, 'client-a', 'Client A', '', {'MC_COMPANY_ID': 'default'})
 
     def test_split_board_is_reported_not_silently_replaced(self):
-        # a3go: state slug differs from the company that owns the board in .env.local
-        r = self.guard({'companySlug': 'dr-stephanie-brown'}, 'COMPANY_SLUG=other-company\n')
+        # a box: state slug differs from the company that owns the board in .env.local
+        r = self.guard({'companySlug': 'client-a'}, 'COMPANY_SLUG=other-company\n')
         self.assertEqual(r.returncode, 8); self.assertIn('company split', r.stderr)
 
     def test_null_slug_never_invents_a_slug_from_the_display_name(self):
-        # Dr. Tola (h7rp) and Lyric (4pkz): build-state companySlug null, board already owned by another slug.
-        for name, board in (('Dr. Tola Wellness Practice', 'dr-tola-wellness'), ('7 Figure Childcare CEO', 'lyric')):
+        # build-state companySlug null, board already owned by another slug.
+        for name, board in (('Client A Wellness Practice', 'client-a-wellness'), ('Client B Childcare', 'client-b')):
             with self.subTest(board=board):
                 r = self.guard({'companySlug': None, 'companyName': name}, 'COMPANY_SLUG=%s\n' % board)
                 self.assertEqual(r.returncode, 8); self.assertIn('would invent', r.stderr); self.assertIn(board, r.stderr)
         # the display name slugifies to the board's own slug: nothing invented, passes
-        self.assertEqual(self.guard({'companyName': 'Media Boss Pro'}, 'COMPANY_SLUG=media-boss-pro\n').returncode, 0)
+        self.assertEqual(self.guard({'companyName': 'Client C'}, 'COMPANY_SLUG=client-c\n').returncode, 0)
 
     def seeder(self, config, env):
         company = self.root / 'zhc'; company.mkdir(exist_ok=True)
@@ -58,14 +60,14 @@ class Identity(unittest.TestCase):
         return r, tables
 
     def test_seeder_refuses_placeholder_company_and_seeds_a_real_one(self):
-        # Janet Pinkney: MC_COMPANY_ID=default with a real slug; Barrett-style template slug in company-config.
-        for config, env in (({'name': 'Walking On Broken Glass LLC', 'slug': 'walking-on-broken-glass-llc'}, {'MC_COMPANY_ID': 'default'}),
+        # a client box: MC_COMPANY_ID=default with a real slug; a template slug in company-config.
+        for config, env in (({'name': 'Client A LLC', 'slug': 'client-a-llc'}, {'MC_COMPANY_ID': 'default'}),
                             ({'name': 'Your Company', 'slug': 'your-company'}, {})):
             with self.subTest(env=env, slug=config['slug']):
                 r, tables = self.seeder(config, env)
                 self.assertEqual(r.returncode, 8, r.stdout + r.stderr); self.assertIn('REFUSED', r.stderr)
                 self.assertEqual(tables, set())  # nothing created or seeded
-        r, tables = self.seeder({'name': 'Walking On Broken Glass LLC', 'slug': 'walking-on-broken-glass-llc'}, {})
+        r, tables = self.seeder({'name': 'Client A LLC', 'slug': 'client-a-llc'}, {})
         self.assertNotIn('REFUSED', r.stderr)
         self.assertIn('companies', tables)
 
@@ -82,15 +84,15 @@ class Identity(unittest.TestCase):
                               'SKILL_DIR': str(ROOT / '32-command-center-setup'), 'DATABASE_PATH': str(db), 'MC_COMPANY_ID': env_id})
 
     def test_board_owned_by_placeholder_is_never_copied_into_env(self):
-        r = self.board_check('default', 'walking-on-broken-glass-llc')
+        r = self.board_check('default', 'client-a-llc')
         self.assertNotIn('REPAIR', r.stdout); self.assertIn('REFUSED', r.stderr)
-        r = self.board_check('default', 'default')  # Janet: consistent placeholder is not a "match"
+        r = self.board_check('default', 'default')  # a consistent placeholder is not a "match"
         self.assertIn('REFUSED', r.stderr)
         # the real repair (env still on a placeholder, board owned by the real company) still runs
         self.assertIn('REPAIR media-boss-pro', self.board_check('media-boss-pro', 'your-company').stdout)
 
     def test_real_name_written_everywhere_and_rerun_is_unchanged(self):
-        m.initialize(self.state, 'janet-pinkney', 'Janet Pinkney', '', {})
+        m.initialize(self.state, 'client-a', 'Client A', '', {})
         (self.app / '.env.local').write_text('MC_API_TOKEN=fixture-token\n')
         m.provision(self.state, self.app, self.root, {})
         with sqlite3.connect(self.app / 'mission-control.db') as db:
@@ -100,17 +102,17 @@ class Identity(unittest.TestCase):
         cfg = json.loads((Path(env['ZERO_HUMAN_COMPANY_DIR']) / 'company-config.json').read_text())
         with sqlite3.connect(self.app / 'mission-control.db') as db:
             row = db.execute('SELECT id,name,slug FROM companies').fetchall()
-        self.assertEqual((s['companySlug'], s['companyName']), ('janet-pinkney', 'Janet Pinkney'))
-        self.assertEqual((cfg['companySlug'], cfg['companyName']), ('janet-pinkney', 'Janet Pinkney'))
-        self.assertEqual((env['COMPANY_SLUG'], env['MC_COMPANY_ID']), ('janet-pinkney', s['companyId']))
-        self.assertEqual(row, [(s['companyId'], 'Janet Pinkney', 'janet-pinkney')])
+        self.assertEqual((s['companySlug'], s['companyName']), ('client-a', 'Client A'))
+        self.assertEqual((cfg['companySlug'], cfg['companyName']), ('client-a', 'Client A'))
+        self.assertEqual((env['COMPANY_SLUG'], env['MC_COMPANY_ID']), ('client-a', s['companyId']))
+        self.assertEqual(row, [(s['companyId'], 'Client A', 'client-a')])
         self.assertEqual(self.guard(s, (self.app / '.env.local').read_text()).returncode, 0)
         before = m.env_read(self.app / '.env.local')
         m.provision(self.state, self.app, self.root, {})
         self.assertEqual(m.env_read(self.app / '.env.local'), before)
 
     def test_provision_refuses_a_board_owned_by_another_company(self):
-        m.initialize(self.state, 'janet-pinkney', 'Janet Pinkney', '', {})
+        m.initialize(self.state, 'client-a', 'Client A', '', {})
         (self.app / '.env.local').write_text('MC_API_TOKEN=t\nCOMPANY_SLUG=my-company\n')
         before = (self.app / '.env.local').read_bytes()
         with self.assertRaises(ValueError):

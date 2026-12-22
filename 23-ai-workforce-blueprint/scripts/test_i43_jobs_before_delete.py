@@ -3,8 +3,8 @@
 
     python3 -I test_i43_jobs_before_delete.py
 
-Sheila Reynolds (20 jobs with no agentId lost with the default agent), Talaya Kelley
-(14 jobs, then 22 more) and Sonatta Camara (23 jobs in a second set).
+Real boxes lost jobs with no agentId (20), 14 jobs and then 22 more, and 23 jobs
+in a second set.
 """
 import importlib.util
 import unittest
@@ -45,7 +45,7 @@ def run(fake, cfg=CFG, agent="dept-account-management"):
 
 
 class Item43(unittest.TestCase):
-    def test_sheila_agentless_jobs_resolve_to_default_and_move(self):
+    def test_agentless_jobs_resolve_to_default_and_move(self):
         jobs = [{"id": "j%d" % i, "name": "n%d" % i} for i in range(20)] + [{"id": "x", "agentId": "other"}]
         fake = Fake(jobs)
         ok, why, moved = run(fake)
@@ -65,7 +65,7 @@ class Item43(unittest.TestCase):
         self.assertEqual((ok, moved), (True, []))
         self.assertEqual(fake.calls, [])
 
-    def test_talaya_sonatta_all_waves_tried_in_one_pass(self):
+    def test_all_waves_tried_in_one_pass(self):
         jobs = [{"id": "j%d" % i, "name": "n%d" % i, "agentId": "dept-account-management"} for i in range(36)]
         fake = Fake(jobs, refuse={"j0"})  # first job refused: the rest must still move
         ok, why, moved = run(fake)

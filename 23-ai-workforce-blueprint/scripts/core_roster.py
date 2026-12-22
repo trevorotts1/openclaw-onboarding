@@ -964,7 +964,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
         info = resolve_ours(real_id, table)
         # F1: a -dept twin of a declared custom department is not a second
         # custom department: it folds into the client's one custom head
-        # (Eddie Otts: dept-trading-operations-dept -> dept-trading-operations).
+        # (a client box: dept-trading-operations-dept -> dept-trading-operations).
         twin_head = ""
         if info["kind"] is None and custom:
             stripped = re.sub(r"^dept-|[-_]dept$", "", real_id.lower())

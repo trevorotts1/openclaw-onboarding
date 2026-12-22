@@ -420,15 +420,15 @@ class TestShrink(unittest.TestCase):
             identity.write_text("\n\n".join(SHARED_BLOCKS * 5)
                                 + "\n\n<!-- BEGIN dept-head-identity -->\n"
                                   "Your chain of command: Trevor (owner) -> "
-                                  "Stephanie (AI CEO) -> You.\n"
+                                  "OldPersona (AI CEO) -> You.\n"
                                   "<!-- END dept-head-identity -->\n\nMine.\n",
                                 encoding="utf-8")
             original = identity.read_bytes()
-            self.assertIn(b"Stephanie (AI CEO)", original)
+            self.assertIn(b"OldPersona (AI CEO)", original)
             box.add_agent("dept-marketing-growth", workspace=ws)
             self.assertEqual(box.run("--apply").returncode, 0)
             after_first = identity.read_bytes()
-            self.assertNotIn(b"Stephanie (AI CEO)", after_first,
+            self.assertNotIn(b"OldPersona (AI CEO)", after_first,
                              "the generated chain line was rewritten")
             self.assertNotEqual(after_first, original)
             self.assertEqual(box.run("--apply").returncode, 0)
@@ -532,7 +532,7 @@ class TestCompletionVerdict(unittest.TestCase):
         (specialty / "IDENTITY.md").write_text(
             "# Presentations\n\n"
             "<!-- BEGIN dept-head-identity -->\n"
-            "Your chain of command: Trevor (owner) -> Stephanie (AI CEO) -> You.\n"
+            "Your chain of command: Trevor (owner) -> OldPersona (AI CEO) -> You.\n"
             "<!-- END dept-head-identity -->\n",
             encoding="utf-8")
         for name in SHARED_NAMES:

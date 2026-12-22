@@ -3,21 +3,21 @@
 
     python3 -I tests/unit/dec22-u18-followup.test.py
 
-Maria Anderson's board after the combined fix still held two open tasks on cards
+A client board after the combined fix still held two open tasks on cards
 whose workspace has no department_group:
-  - da-agent-executive-office on workspace executive-office (the card of her KEPT
-    front door dept-executive-office, recorded in build-state keptAgents);
-  - head-agent-gov-contracting on workspace gov-contracting (a custom head whose
-    department name "Government Contracting" the alias map folds into sales).
+  - da-agent-frontdoor-a on workspace frontdoor-a (the card of the KEPT front
+    door dept-frontdoor-a, recorded in build-state keptAgents);
+  - head-agent-custom-services on workspace custom-services (a custom head whose
+    department name "Client Acquisition" the alias map folds into sales).
 routing walk then refused retire-pending on task:<id> gaps.
 
   T1  kept front door: a stale task on the da-agent-<kept> alias moves to the
       live kept agent's active card; tasks_left=0 and cc_stale_refs is empty.
-  T2  custom head: a stale task on head-agent-gov-contracting moves to the
-      LIVE matching head's active card (dept-gov-contracting) before the alias
+  T2  custom head: a stale task on head-agent-custom-services moves to the
+      LIVE matching head's active card (dept-custom-services) before the alias
       map is consulted; control: with no live matching head the task resolves
-      through department-aliases.json to the live group head's active card;
-      tasks_left=0.
+      through department-aliases.json (client-acquisition -> sales ->
+      sales-partnerships) to the live group head's active card; tasks_left=0.
   T3  controls: an alias-less no-group card stays in tasks_left; another-company
       card is untouched; an active bound card is untouched.
   T4  an inactive kept card is reactivated (is_active=1) the way _head_card_for
@@ -51,14 +51,14 @@ def _load(name, path):
 repair = _load("u18_repair", SCRIPTS / "core_ceo_repair.py")
 conv = _load("u18_conv", SCRIPTS / "core-company-convert.py")
 
-LIVE = ["main", "dept-executive-office", "dept-gov-contracting", "dept-sales-partnerships"]
+LIVE = ["main", "dept-frontdoor-a", "dept-custom-services", "dept-sales-partnerships"]
 CFG = {"agents": {"entries": {a: {"name": a} for a in LIVE}, "ownership": "explicit"},
        "bindings": [{"agentId": "main", "match": {"channel": "telegram"}}]}
 
 STATE = {
     "companyId": "co",
-    "keptAgents": [{"id": "dept-executive-office", "reason": "owner front door keep"}],
-    "customDepartments": [{"slug": "gov-contracting", "name": "Government Contracting"}],
+    "keptAgents": [{"id": "dept-frontdoor-a", "reason": "owner front door keep"}],
+    "customDepartments": [{"slug": "custom-services", "name": "Client Acquisition"}],
 }
 
 
@@ -86,30 +86,30 @@ def make_board(path, extra=""):
 
 
 def shape(tmp, kept_active=1, extra=""):
-    """Maria's shape: kept front door + gov-contracting custom head + live sales head."""
+    """Combined shape: kept front door + custom head (alias-mapped) + live sales head."""
     inserts = [
         "INSERT INTO workspaces VALUES ('default','Default','default','co','head-agent-default','',NULL);",
-        "INSERT INTO workspaces VALUES ('executive-office','Executive Office','executive-office','co',"
-        "'da-agent-executive-office','',NULL);",
-        "INSERT INTO workspaces VALUES ('gov-contracting','Government Contracting','gov-contracting','co',"
-        "'head-agent-gov-contracting','',NULL);",
+        "INSERT INTO workspaces VALUES ('frontdoor-a','Front Door A','frontdoor-a','co',"
+        "'da-agent-frontdoor-a','',NULL);",
+        "INSERT INTO workspaces VALUES ('custom-services','Client Acquisition','custom-services','co',"
+        "'head-agent-custom-services','',NULL);",
         "INSERT INTO workspaces VALUES ('dept-sales-partnerships','Sales & Partnerships','dept-sales-partnerships',"
         "'co','head-agent-dept-sales-partnerships','sales-partnerships',NULL);",
         "INSERT INTO workspaces VALUES ('ws-b','Default B','ws-b','co-b','','',NULL);",
-        "INSERT INTO agents VALUES ('dept-executive-office','default','Executive Office','Head',0,"
-        "'dept-executive-office',%d);" % kept_active,
-        "INSERT INTO agents VALUES ('dept-gov-contracting','default','Gov Contracting','Head',0,"
-        "'dept-gov-contracting',1);",
-        "INSERT INTO agents VALUES ('da-agent-executive-office','executive-office','DA Exec','da',0,'',1);",
-        "INSERT INTO agents VALUES ('head-agent-gov-contracting','gov-contracting','Gov Head','Head',0,'',1);",
+        "INSERT INTO agents VALUES ('dept-frontdoor-a','default','Front Door A','Head',0,"
+        "'dept-frontdoor-a',%d);" % kept_active,
+        "INSERT INTO agents VALUES ('dept-custom-services','default','Custom Services','Head',0,"
+        "'dept-custom-services',1);",
+        "INSERT INTO agents VALUES ('da-agent-frontdoor-a','frontdoor-a','DA Exec','da',0,'',1);",
+        "INSERT INTO agents VALUES ('head-agent-custom-services','custom-services','Custom Head','Head',0,'',1);",
         "INSERT INTO agents VALUES ('head-agent-dept-sales-partnerships','dept-sales-partnerships',"
         "'Sales Head','Head',0,'dept-sales-partnerships',1);",
-        "INSERT INTO agents VALUES ('card-exec-b','ws-b','Exec B','Head',0,'dept-executive-office',1);",
+        "INSERT INTO agents VALUES ('card-exec-b','ws-b','Exec B','Head',0,'dept-frontdoor-a',1);",
         "INSERT INTO agents VALUES ('card-other-b','ws-b','Old B','r',0,'',1);",
-        "INSERT INTO tasks VALUES ('t-kept','executive-office','Harp Vision report','review',"
-        "'da-agent-executive-office',0,NULL,NULL,NULL,NULL,NULL);",
-        "INSERT INTO tasks VALUES ('t-custom','gov-contracting','SBA page','review',"
-        "'head-agent-gov-contracting',0,NULL,NULL,NULL,NULL,NULL);",
+        "INSERT INTO tasks VALUES ('t-kept','frontdoor-a','Client report','review',"
+        "'da-agent-frontdoor-a',0,NULL,NULL,NULL,NULL,NULL);",
+        "INSERT INTO tasks VALUES ('t-custom','custom-services','Landing page','review',"
+        "'head-agent-custom-services',0,NULL,NULL,NULL,NULL,NULL);",
         "INSERT INTO tasks VALUES ('t-other-b','ws-b','Other company','review','card-other-b',0,"
         "NULL,NULL,NULL,NULL,NULL);",
         "INSERT INTO tasks VALUES ('t-bound','dept-sales-partnerships','Already routed','review',"
@@ -142,9 +142,9 @@ class KeptFrontDoor(_Case):
     def test_t1_kept_front_door_task_moves_to_live_kept_card(self):
         db = shape(self.tmp)
         res = repair.reconcile_cc(db, CFG, STATE)
-        self.assertIn({"task": "t-kept", "from": "da-agent-executive-office", "to": "dept-executive-office"},
+        self.assertIn({"task": "t-kept", "from": "da-agent-frontdoor-a", "to": "dept-frontdoor-a"},
                       res["tasks_moved"])
-        self.assertEqual(self.task(db, "t-kept"), ("dept-executive-office", 1))
+        self.assertEqual(self.task(db, "t-kept"), ("dept-frontdoor-a", 1))
         # tenant scope: co-b's card bound to the same live id never wins
         self.assertEqual(rows(db, "SELECT assigned_agent_id FROM tasks WHERE id='t-other-b'")[0][0], "card-other-b")
         # active bound card untouched
@@ -154,9 +154,9 @@ class KeptFrontDoor(_Case):
     def test_t4_inactive_kept_card_is_reactivated(self):
         db = shape(self.tmp, kept_active=0)
         res = repair.reconcile_cc(db, CFG, STATE)
-        self.assertIn({"task": "t-kept", "from": "da-agent-executive-office", "to": "dept-executive-office"},
+        self.assertIn({"task": "t-kept", "from": "da-agent-frontdoor-a", "to": "dept-frontdoor-a"},
                       res["tasks_moved"])
-        self.assertEqual(rows(db, "SELECT is_active FROM agents WHERE id='dept-executive-office'")[0][0], 1)
+        self.assertEqual(rows(db, "SELECT is_active FROM agents WHERE id='dept-frontdoor-a'")[0][0], 1)
         stale = repair.cc_stale_refs(db, CFG, state=STATE)
         self.assertEqual(stale["tasks_on_dead_cards"], [])
 
@@ -165,23 +165,23 @@ class CustomHead(_Case):
     def test_t2_custom_head_task_moves_to_live_matching_head_card(self):
         db = shape(self.tmp)
         res = repair.reconcile_cc(db, CFG, STATE)
-        self.assertIn({"task": "t-custom", "from": "head-agent-gov-contracting",
-                       "to": "dept-gov-contracting"}, res["tasks_moved"])
-        self.assertEqual(self.task(db, "t-custom"), ("dept-gov-contracting", 1))
+        self.assertIn({"task": "t-custom", "from": "head-agent-custom-services",
+                       "to": "dept-custom-services"}, res["tasks_moved"])
+        self.assertEqual(self.task(db, "t-custom"), ("dept-custom-services", 1))
 
     def test_t2_control_no_live_matching_head_falls_back_to_alias_map_group_head(self):
-        # control: with dept-gov-contracting absent from the live roster the alias
-        # map still folds government-contracting -> sales -> sales-partnerships
+        # control: with dept-custom-services absent from the live roster the alias
+        # map still folds client-acquisition -> sales -> sales-partnerships
         cfg = json.loads(json.dumps(CFG))
-        cfg["agents"]["entries"].pop("dept-gov-contracting")
+        cfg["agents"]["entries"].pop("dept-custom-services")
         db = shape(self.tmp)
         res = repair.reconcile_cc(db, cfg, STATE)
-        self.assertIn({"task": "t-custom", "from": "head-agent-gov-contracting",
+        self.assertIn({"task": "t-custom", "from": "head-agent-custom-services",
                        "to": "head-agent-dept-sales-partnerships"}, res["tasks_moved"])
         self.assertEqual(self.task(db, "t-custom"), ("head-agent-dept-sales-partnerships", 1))
 
 
-class MariaShape(_Case):
+class CombinedShape(_Case):
     def test_t2b_stale_refs_zero_after_reconcile(self):
         db = shape(self.tmp)
         res = repair.reconcile_cc(db, CFG, STATE)
@@ -221,8 +221,8 @@ class MariaShape(_Case):
         finally:
             conv.repair.find_cc_db = real
         self.assertEqual([g for g in gap if g.startswith("task:")], [])
-        self.assertNotIn("card:da-agent-executive-office", gap)
-        self.assertNotIn("card:head-agent-gov-contracting", gap)
+        self.assertNotIn("card:da-agent-frontdoor-a", gap)
+        self.assertNotIn("card:head-agent-custom-services", gap)
 
 
 if __name__ == "__main__":

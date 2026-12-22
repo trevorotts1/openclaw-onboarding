@@ -370,7 +370,7 @@ Monitor where people drop off and adjust accordingly. The goal is 80%+ completio
 <opening-hook>
 **STOP.** This application will challenge everything you believe about leaving corporate America. If you're not ready to confront the real reasons you're still sitting in that corner office instead of building your empire, close this page now.
 
-I'm ER Spaulding, and I only work with TEN Black women executives per year who are serious about converting their corporate expertise into million-dollar businesses. Not hundreds. Not dozens. Ten.
+I'm the founder, and I only work with TEN Black women executives per year who are serious about converting their corporate expertise into million-dollar businesses. Not hundreds. Not dozens. Ten.
 
 **This year's cohort is 70% full.**
 
