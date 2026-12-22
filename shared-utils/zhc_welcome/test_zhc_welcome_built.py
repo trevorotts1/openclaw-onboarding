@@ -75,6 +75,14 @@ class Built(unittest.TestCase):
         (self.root / "workspace" / z.STATE_NAME).write_text(json.dumps({"status": "pending-send", "failed_at": 1}))
         self.assertEqual(self.run_cmd("gate")[0], 0)
 
+    def test_built_gate_is_a_build_verdict_owner_chat_refusal_lives_in_any_gate(self):
+        base.T.tg(self, allow=[sorted(z.OPERATOR_CHAT_IDS)[0]])  # no resolvable owner chat
+        self.assertEqual(z.gate_built(self.root), (True, "interview complete and workforce build verified"))
+        self.assertEqual(z.any_gate(self.root), (False, z.OWNER_CHAT_UNRESOLVED, False))
+        self.assertEqual(self.run_cmd("start")[0], 1)
+        self.assertEqual(self.calls("agent"), [])
+        self.assertFalse((self.root / "workspace" / z.STATE_NAME).exists())
+
     def test_operator_hold_stops_the_built_gate(self):
         # C3: zhcWelcomeHold in build state holds the new-client gate too.
         self.state(zhcWelcomeHold="interview not started")

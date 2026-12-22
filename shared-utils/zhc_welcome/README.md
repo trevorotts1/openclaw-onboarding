@@ -39,8 +39,9 @@ delivered one never repeats).
 
 Delivery: the CEO is the agent core_roster.resolve_ceo_id picks (the owner-bound agent first) when
 the box has it, else the same walk done locally. The welcome only goes to a Telegram owner chat and
-never to the app chat: with no Telegram owner chat both gates refuse with `owner chat unresolved
-(no Telegram owner chat)`, `start` exits 1 without running the agent turn or writing a marker, and
+never to the app chat: with no Telegram owner chat the delivery gate (`any_gate`, behind the
+`gate`/`start` commands) refuses with `owner chat unresolved (no Telegram owner chat)`, `start`
+exits 1 without running the agent turn or writing a marker, and
 `deliver()` itself refuses. Owner chat order: the explicit pin (`--chat <id>` on `gate` or `start`,
 or env `OPENCLAW_OWNER_CHAT_ID`) — an explicit pin may be an operator id (a team member who owns
 her own box), still a valid id and not the bot; then the CEO's Telegram direct session (`agent:<ceo>:

@@ -299,14 +299,12 @@ def _owner_chat_ok(root, cfg=None, ceo=None):
 
 
 def gate(root):
-    """(ok, reason): the consolidation is verified complete, never on a partial run."""
+    """(ok, reason): the consolidation is verified complete, never on a partial run.
+    Receipt/build-state verdict only; the owner-chat (delivery) refusal lives in any_gate."""
     st = _json(root / "workspace" / ".workforce-build-state.json")
     rc = _json(root / "workspace" / ".core-company-convert.receipt.json")
     if _held(st):
         return False, _held(st)
-    ok, why = _owner_chat_ok(root)
-    if not ok:
-        return False, why
     if st.get(MARKER_KEY) != MARKER:
         return False, "rosterModel marker %s not present" % MARKER
     if str(st.get(PHASE_KEY) or "") != "retired":
@@ -332,9 +330,6 @@ def gate_built(root):
     st = _json(root / "workspace" / ".workforce-build-state.json")
     if _held(st):
         return False, _held(st)
-    ok, why = _owner_chat_ok(root)
-    if not ok:
-        return False, why
     if st.get(MARKER_KEY) != MARKER:
         return False, "rosterModel marker %s not present" % MARKER
     if st.get(PHASE_KEY) or _json(root / "workspace" / ".core-company-convert.receipt.json"):
@@ -361,14 +356,19 @@ def gate_built(root):
 
 
 def any_gate(root):
-    """(ok, reason, built): the update gate first (unchanged), then the new-team gate."""
+    """(ok, reason, built): receipt/build gate plus the owner-chat (delivery) refusal, update path
+    first, then the new-team gate. The per-path gate() stays a pure receipt verdict."""
     ok, why = gate(root)
     if ok:
-        return True, why, False
-    if why.startswith("already-sent:") or why == OWNER_CHAT_UNRESOLVED:  # shared by both paths: no need to probe the other gate
+        cok, cwhy = _owner_chat_ok(root)
+        return (True, why, False) if cok else (False, cwhy, False)
+    if why.startswith("already-sent:"):  # shared by both paths: no need to probe the other gate
         return False, why, False
     ok2, why2 = gate_built(root)
-    return (True, why2, True) if ok2 else (False, "%s; new team: %s" % (why, why2), False)
+    if ok2:
+        cok, cwhy = _owner_chat_ok(root)
+        return (True, why2, True) if cok else (False, cwhy, False)
+    return False, "%s; new team: %s" % (why, why2), False
 
 
 def _live_identity_names():

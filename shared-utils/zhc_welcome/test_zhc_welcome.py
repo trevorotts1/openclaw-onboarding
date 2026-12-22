@@ -399,6 +399,20 @@ class T(unittest.TestCase):
         self.assertEqual(self.agent_argv(), [])
         self.assertFalse(z.state_path(self.root).exists())
 
+    def test_gate_is_a_receipt_verdict_owner_chat_refusal_lives_in_any_gate(self):
+        # U5 fix: gate()/gate_built() judge receipt+build state only (the converter's finished-receipt
+        # control calls gate() on a box with no resolvable owner chat); the owner-chat refusal is
+        # enforced by any_gate (the CLI gate/start path) and by deliver().
+        self.tg(allow=[OPERATOR])  # no resolvable owner chat
+        self.assertEqual(z.gate(self.root), (True, "convert finished"))
+        self.assertEqual(z.any_gate(self.root), (False, z.OWNER_CHAT_UNRESOLVED, False))
+        rc, out = self.run_cmd("gate")
+        self.assertEqual(rc, 3); self.assertIn("owner chat unresolved", out)
+        rc, out = self.run_cmd("start")
+        self.assertNotEqual(rc, 0); self.assertIn("owner chat unresolved", out)
+        self.assertEqual(self.agent_argv(), [])
+        self.assertFalse(z.state_path(self.root).exists())
+
     def test_a_send_that_reports_no_target_is_not_a_sent_welcome(self):
         self.tg()
         (self.fake / "fail-text").write_text("x")
