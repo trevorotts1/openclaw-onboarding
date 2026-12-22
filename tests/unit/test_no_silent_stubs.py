@@ -139,11 +139,11 @@ class TestAiCeoToken(unittest.TestCase):
         filled = crw.fill_tokens("Hello {{AI_CEO_NAME}}", "R", "D", True)
         self.assertIn("AI CEO", filled)
         self.assertNotIn("{{AI_CEO_NAME}}", filled)
-        self.assertNotIn("Stephanie", filled)
+        self.assertNotIn("OldPersona", filled)
 
     def test_no_hardcoded_ceo_name_in_templates(self):
         ceo = (LIB / "master-orchestrator" / "master-orchestrator.md").read_text()
-        self.assertNotIn("Stephanie", ceo)
+        self.assertNotIn("OldPersona", ceo)
         self.assertIn("{{AI_CEO_NAME}}", ceo)
 
 
@@ -172,7 +172,7 @@ class TestDoctrineInTemplates(unittest.TestCase):
         self.assertGreaterEqual(len(scaf.read_bytes()), 3072)
         text = scaf.read_text(encoding="utf-8")
         self.assertIn("{{AI_CEO_NAME}}", text)
-        self.assertNotIn("Stephanie", text)
+        self.assertNotIn("OldPersona", text)
 
 
 class TestNoScaffoldNoise(unittest.TestCase):

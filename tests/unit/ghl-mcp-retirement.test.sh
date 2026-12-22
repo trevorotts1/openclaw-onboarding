@@ -518,7 +518,7 @@ esac
 OUT="$(run_as "$BOX9" "" --status)"; S="$(status_of "$OUT")"
 case "$S" in *RETIRED_VERIFIED_OFF*) pass "(N15e) with the official entry present the box is still RETIRED_VERIFIED_OFF" ;; *) fail "(N15e) status with the official entry present: '$S'" ;; esac
 
-# ── O. Docker boxes (Beverly Grandison, Donna Izzard; roll 2026-12-21): PID 1 is
+# ── O. Docker boxes (roll 2026-12-21): PID 1 is
 # tini, systemctl exists but "System has not been booted with systemd". It answers
 # nothing, which is NOT an unknown residual. A booted systemd that answers
 # nothing, or one that reports the unit enabled, must still fail.

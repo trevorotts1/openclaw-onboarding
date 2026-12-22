@@ -87,9 +87,9 @@ class LegacyBoard(unittest.TestCase):
     def test_d2_ceo_row_resolves_on_the_older_schema(self):
         self.assertEqual(repair.board_unresolved(self.db, self.cfg), [])
 
-    def test_d2_barrett_board_without_a_bound_ceo_row_is_unresolved_then_minted(self):
+    def test_d2_board_without_a_bound_ceo_row_is_unresolved_then_minted(self):
         con = sqlite3.connect(str(self.db))
-        con.execute("DELETE FROM agents")  # Barrett: no agents row carries 'main', none is_master
+        con.execute("DELETE FROM agents")  # no agents row carries 'main', none is_master
         con.commit(); con.close()
         self.assertEqual(repair.board_unresolved(self.db, self.cfg), ["ceo"])
         repair.reconcile_cc(self.db, self.cfg, {})

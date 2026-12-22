@@ -11,8 +11,8 @@ Team config lives in: ~/.openclaw/skills/15-blackceo-team-management/TEAM_CONFIG
 ---
 
 > 🔴 CO-MINGLING GUARD (v12.4.0): the blocks below are the CLIENT-box defaults —
-> reply-to-sender + owner-only. The BlackCEO operator team (Trevor / LeAnne /
-> Spaulding) must NEVER be stamped here as routable "workers." Operators get
+> reply-to-sender + owner-only. The BlackCEO operator team (the owner and team
+> members) must NEVER be stamped here as routable "workers." Operators get
 > INBOUND access via the separate remote-rescue agent (Skill 15 Step 0.5). The
 > multi-member operator "Dispatcher Protocol" block is OPERATOR-BOX ONLY
 > (IS_OPERATOR_BOX=1) — see INSTALL.md Step 0c. Replace {{OWNER_CHAT_ID}} /

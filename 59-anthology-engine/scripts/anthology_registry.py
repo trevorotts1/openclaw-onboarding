@@ -257,7 +257,7 @@ def resolve_location(override: str = ""):
 # (agency -> own sub-account) requires locations.write scope, which only the
 # agency PIT carries; the client's location-scoped PIT cannot push. Resolved
 # across the same stores as everything else. Operator-owned by doctrine
-# (Trevor's keys are for Spaulding/Convert-and-Flow only); a value is NEVER
+# (the owner's keys are for the operator's own accounts only); a value is NEVER
 # printed. Absent -> callers fall back to the client PIT (old behavior).
 AGENCY_PIT_LABELS = (
     "GOHIGHLEVEL_CONVERTANDFLOW_AGENCY_PIT",

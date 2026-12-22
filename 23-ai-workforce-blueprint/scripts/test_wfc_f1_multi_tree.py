@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """F1 (RC1, Dec 18): the converter reads EVERY departments tree on the box.
 
-Eddie Otts's Mac shape (root-cause file RC1): two departments trees.
+A client Mac shape (root-cause file RC1): two departments trees.
 ``~/Downloads/openclaw-master-files/zero-human-company/<slug>/departments``
 holds 7 shipped departments + the client's own trading departments;
 ``~/.openclaw/workspace/departments`` holds all eleven. Before the fix
@@ -119,8 +119,8 @@ class MultiTree(unittest.TestCase):
     def receipt(self, root):
         return json.loads((Path(root) / "workspace" / ".core-company-convert.receipt.json").read_text())
 
-    def eddie_shape(self, root):
-        """Two trees like Eddie Otts's Mac; returns (first_tree, ws_tree, custom_folder)."""
+    def two_tree_shape(self, root):
+        """Two trees like a client Mac; returns (first_tree, ws_tree, custom_folder)."""
         home = Path(root).parent
         first = (home / "Downloads" / "openclaw-master-files"
                  / "zero-human-company" / "acme" / "departments")
@@ -177,8 +177,8 @@ class MultiTree(unittest.TestCase):
         return first, ws, custom
 
     def test_all_heads_register_and_13_fold_across_two_trees(self):
-        root = self.fresh("eddie")
-        first, ws, custom = self.eddie_shape(root)
+        root = self.fresh("two-tree")
+        first, ws, custom = self.two_tree_shape(root)
         before_custom = tree_hashes(custom)
         proc = self.run_conv(root, "--apply", "--phase", "convert")
         out = proc.stdout + proc.stderr
@@ -223,7 +223,7 @@ class MultiTree(unittest.TestCase):
         excluded from the add list (plan_add) and do_check never lists it
         as would-add. The converter does not fabricate a folder."""
         root = self.fresh("control")
-        first, ws, custom = self.eddie_shape(root)
+        first, ws, custom = self.two_tree_shape(root)
         # Remove customer-success from BOTH trees (first tree never had it).
         shutil.rmtree(ws / "customer-success")
         shutil.rmtree(first / "customer-success", ignore_errors=True)

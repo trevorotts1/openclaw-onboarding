@@ -87,7 +87,7 @@ The dispatcher (main session) routes each owner-side sender to their own worker 
 
 ### Layer 2: Operator/owner session isolation (cross-box management path)
 
-When Trevor, Spaulding, or LeAnne DM the client's bot to manage the box, they must land in a DIFFERENT session from the client-owner's session. OpenClaw keys sessions as `agent:<agentId>:telegram:<chatId>`. Isolation requires a distinct `agentId`.
+When the owner or an operator team member DMs the client's bot to manage the box, they must land in a DIFFERENT session from the client-owner's session. OpenClaw keys sessions as `agent:<agentId>:telegram:<chatId>`. Isolation requires a distinct `agentId`.
 
 **How this skill achieves it (as of v6.7.0):**
 

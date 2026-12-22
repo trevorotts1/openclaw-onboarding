@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dec 20 (E.R. Spaulding box): consolidate_homes renames finance-legal/billing -> billing-finance and
+"""Dec 20 (a client box): consolidate_homes renames finance-legal/billing -> billing-finance and
 legal-compliance -> legal, and the top-level department symlinks dangled. Placeholder bodies only.
 Run: python3 -I tests/unit/dec20-dangling-dept-links.test.py
 """

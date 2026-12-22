@@ -162,7 +162,7 @@ the existing `canonicalReconciliation` block. Per department:
         }
       ]
     },
-    "gov-contracting": {
+    "custom-department-a": {
       "isCustomDept": true,
       "hostDeptCanonical": false,
       "customRoles": [ ... ],

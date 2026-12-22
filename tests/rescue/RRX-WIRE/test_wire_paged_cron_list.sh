@@ -2,7 +2,7 @@
 # =============================================================================
 # tests/rescue/RRX-WIRE/test_wire_paged_cron_list.sh
 # =============================================================================
-# Beverly Sanders' box held 24 copies of rr-escalate-flush (and 27 of
+# A client box held 24 copies of rr-escalate-flush (and 27 of
 # rr-intake-auth-check). wire.sh decided "absent" from ONE unfiltered
 # `cron list`, which is a page of at most 200 jobs; the box held 375, so the
 # existing job sat past the page and every roll added another copy.

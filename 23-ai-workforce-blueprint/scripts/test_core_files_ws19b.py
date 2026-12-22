@@ -16,8 +16,8 @@ Prove line::
 
 Cases:
 
-  U1. A generated section naming an old top agent ("Stephanie (AI CEO)",
-      "Stefanie (AI CEO, #34)") ends with zero old-chain lines after --apply;
+  U1. A generated section naming an old top agent ("OldPersona (AI CEO)",
+      "OldPersona (AI CEO, #34)") ends with zero old-chain lines after --apply;
       a line naming the current CEO ("CEO", "CEO - Tom") is left alone.
   U2. The agent's own text (outside every generated span) is untouched, and
       reported as OWN-TEXT.
@@ -60,17 +60,17 @@ LEGACY_IDENTITY = """\
 
 You are the **Head of Marketing**, head of the Marketing department.
 
-Your chain of command: Trevor (owner) -> Stephanie (AI CEO) -> You (department head).
+Your chain of command: Trevor (owner) -> OldPersona (AI CEO) -> You (department head).
 <!-- END dept-head-identity -->
 
 # Notes I wrote myself
 
-I asked Stephanie (AI CEO) about the launch and she said yes.
+I asked OldPersona (AI CEO) about the launch and she said yes.
 """
 
 CLEAN_IDENTITY = LEGACY_IDENTITY.replace(
-    "Stephanie (AI CEO) -> You", "the CEO -> You").replace(
-    "I asked Stephanie (AI CEO)", "I asked the CEO")
+    "OldPersona (AI CEO) -> You", "the CEO -> You").replace(
+    "I asked OldPersona (AI CEO)", "I asked the CEO")
 
 SHARED = "# AGENTS.md\nshared block\n"
 
@@ -127,7 +127,7 @@ class TestChainOfCommand(unittest.TestCase):
             _run(root, "--apply")
             after = identity.read_text(encoding="utf-8")
             generated = after.split("<!-- END dept-head-identity -->")[0]
-            self.assertNotIn("Stephanie", generated,
+            self.assertNotIn("OldPersona", generated,
                              "generated section still names the old top agent")
             self.assertIn("the CEO -> You", generated)
             # The base WS19 tool also puts its own short role card at the end;
@@ -136,11 +136,11 @@ class TestChainOfCommand(unittest.TestCase):
             own = after.split("<!-- END dept-head-identity -->")[1]
             own = own.split("\n# Head Of Marketing & Growth\n")[0]
             self.assertEqual(own, before_own, "own text must be byte-identical")
-            self.assertIn("Stephanie (AI CEO)", own,
+            self.assertIn("OldPersona (AI CEO)", own,
                           "own-text reference is reported, not changed")
             code, out = _run(root, "--check")
             self.assertIn("OWN-TEXT", out)
-            self.assertIn("line 11: Stephanie (AI CEO)", out)
+            self.assertIn("line 11: OldPersona (AI CEO)", out)
 
     def test_u1_current_ceo_names_are_never_hits(self):
         # A file that already names the CEO has nothing for the chain fix to
@@ -162,11 +162,11 @@ class TestChainOfCommand(unittest.TestCase):
                               "<!-- END dept-head-identity -->")[0])
 
     def test_u1_given_name_form_is_a_ceo_name(self):
-        text = LEGACY_IDENTITY.replace("Stephanie (AI CEO) -> You",
+        text = LEGACY_IDENTITY.replace("OldPersona (AI CEO) -> You",
                                        "CEO - Tom (AI CEO) -> You")
         names = files._ceo_names({"company": {"agentNames": {"ceo": "Tom"}}})
         hits = files.chain_hits(text, names)
-        self.assertTrue(all("Stephanie" in hit["text"] for hit in hits),
+        self.assertTrue(all("OldPersona" in hit["text"] for hit in hits),
                         "the CEO's own given-name form is not an old chain")
 
     def test_u3_check_reports_and_changes_nothing(self):
