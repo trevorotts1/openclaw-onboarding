@@ -79,18 +79,18 @@ def _rows(db, sql, args=()):
 
 
 def _clean_board(root, live_ids, company="co"):
-    """A clean Command Center board: one active head card + group row per live dept head."""
+    """A clean Command Center board: one active card per live agent, every row headed by one."""
     db = _make_board(Path(root).parent / "mission-control.db", company)
     con = sqlite3.connect(str(db))
     for aid in sorted(live_ids):
-        if not aid.startswith("dept-"):
-            continue
-        ws = "ws-" + aid[5:]
-        con.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,NULL)",
-                    (ws, aid, aid[5:], company, aid, aid[5:]))
+        ws = "ws-" + aid[5:] if aid.startswith("dept-") else "default"
+        if ws != "default":
+            con.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,NULL)",
+                        (ws, aid, aid[5:], company, "card-" + aid, aid[5:]))
         con.execute("INSERT INTO agents (id, workspace_id, name, role, is_master, "
                     "openclaw_agent_id, is_active) VALUES (?,?,?,?,0,?,1)",
                     ("card-" + aid, ws, aid, "Head", aid))
+    con.execute("UPDATE workspaces SET head_agent_id='card-main' WHERE id='default'")
     con.commit()
     con.close()
     return db
@@ -218,11 +218,11 @@ class G2ReconcileBeforeGate(_BoxCase):
         self.assertTrue(any(m.get("task") == "t-dead" for m in rc.get("cc_tasks_moved") or []))
         self.assertTrue(any(m.get("id") == "j-dead" and m.get("to") == "dept-creative-media"
                             for m in rc.get("jobs_moved") or []))
-        # prove-consolidated agrees: all eight pass
+        # prove-consolidated agrees: all nine pass
         proc = self.run_conv(root, "--prove-consolidated",
                              env_extra={"DATABASE_PATH": str(db), "MC_COMPANY_ID": "co"})
         self.assertEqual(proc.returncode, 0, proc.stdout)
-        self.assertIn("PROVE-CONSOLIDATED: PASS (8/8)", proc.stdout)
+        self.assertIn("PROVE-CONSOLIDATED: PASS (9/9)", proc.stdout)
 
     def test_real_dead_card_with_no_live_head_still_fails(self):
         # no tamper-weakening: a task on a card with no group and no live head

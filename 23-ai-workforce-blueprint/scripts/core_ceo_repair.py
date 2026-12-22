@@ -10,14 +10,17 @@ deletes a folder, or writes outside the markers it owns.
 The CEO is a ROLE above the eleven departments: the agent the owner's channel
 reaches (``core_roster.resolve_ceo_id``), not the literal id ``main``.
 """
+import datetime
 import hashlib
 import importlib.util
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import sqlite3
+import time
 import uuid
 from pathlib import Path
 
@@ -667,16 +670,155 @@ def regenerate_files(root, cfg, state, tbl=None):
 
 
 # ─── Command Center board (criterion 4) ────────────────────────────────────
-def find_cc_db(root, state=None):
-    """The board the running Command Center opens, by the repo's shared
-    resolver (env, .env.local DATABASE_PATH, ~/data/mission-control.db); a
-    0-byte layout file never wins. None when the resolver finds no file."""
-    path = HERE.parent.parent / "shared-utils" / "resolve_db.py"
-    if not path.is_file():
-        return None
-    found = _load_path("cer_resolve_db", path).resolve_cc_db()
-    return found if str(found) not in ("", ".") and found.is_file() else None
+class BoardUnproven(RuntimeError):
+    """More than one board could be the live one and nothing says which: none may be written."""
 
+# Where a board nobody names has been found on a box, besides resolve_db.py's own layouts.
+_BOARD_SPOTS = ("~/.openclaw/data/mission-control.db", "~/.openclaw/data/openclaw.db",
+                "~/.openclaw/workspace/mission-control.db", "~/.openclaw/workspace/openclaw.db",
+                "~/command-center/data/mission-control.db")
+_BOARD_TABLES = {"workspaces", "agents", "tasks"}
+_APP_NAMES = ("mission-control", "command-center", "blackceo-command-center")  # package.json names of the app
+_APP_OF = {}        # real board path -> the install dir that opened or named it
+_OPEN_BOARDS = {}   # (home, root) -> (when, rows): one process scan serves a run's many lookups
+
+def _at(root, raws):
+    """Each ``~/`` path under this HOME and under the root's own home (/data on a container box)."""
+    homes = list(dict.fromkeys([Path.home(), Path(root).parent]))
+    return list(dict.fromkeys(p for raw in raws for p in (
+        [h / raw[2:] for h in homes] if raw.startswith("~/") else [Path(raw)])))
+
+def _has_tables(path, want):
+    try:
+        if not path.is_file() or not path.stat().st_size:
+            return False
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            return want <= {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            db.close()
+    except (OSError, sqlite3.Error):
+        return False
+
+def _app_dirs(root):
+    """The Command Center install dirs on this box: a known folder holding the app's own files."""
+    return [d for d in _at(root, CC_APP_CANDIDATES)
+            if any((d / f).is_file() for f in ("package.json", "ecosystem.config.cjs", ".env.local"))]
+
+def _open_boards(root):
+    """[(board, pid, install dir)] the RUNNING Command Center holds open. A process counts by its
+    working directory (an install dir of the app under this box's home), never by its name: the
+    OpenClaw gateway is another process with databases of its own. Read-only; an unreadable process
+    list is an empty answer."""
+    key = (str(Path.home()), str(root))
+    if key in _OPEN_BOARDS and time.monotonic() - _OPEN_BOARDS[key][0] < 20:
+        return _OPEN_BOARDS[key][1]
+    known = {os.path.realpath(d) for d in _app_dirs(root)}
+    homes = [os.path.realpath(h) + os.sep for h in (Path.home(), Path(root).parent)]
+
+    def is_app(cwd):
+        cwd = os.path.realpath(cwd)
+        if cwd in known:
+            return any(os.path.isfile(os.path.join(cwd, f)) for f in ("package.json", "ecosystem.config.cjs"))
+        try:
+            return any(cwd.startswith(h) for h in homes) and json.loads(
+                Path(cwd, "package.json").read_text(encoding="utf-8")).get("name") in _APP_NAMES
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def lsof(*args):
+        tool = shutil.which("lsof") or "/usr/sbin/lsof"
+        out = subprocess.run([tool, "-a", "-nP", "-Fpn"] + list(args), capture_output=True, text=True, timeout=20).stdout
+        pid = ""
+        for line in out.splitlines():
+            if line[:1] == "p":
+                pid = line[1:]
+            elif line[:1] == "n":
+                yield pid, line[1:]
+
+    found = []
+    try:
+        if os.path.isdir("/proc/self/fd"):
+            for pid in filter(str.isdigit, os.listdir("/proc")):
+                try:
+                    cwd = os.readlink("/proc/%s/cwd" % pid)
+                    if is_app(cwd):
+                        found += [(pid, cwd, os.readlink("/proc/%s/fd/%s" % (pid, fd)))
+                                  for fd in os.listdir("/proc/%s/fd" % pid)]
+                except OSError:
+                    continue  # another user's process, or one that just ended
+        else:
+            apps = {pid: cwd for pid, cwd in lsof("-u", str(os.getuid()), "-d", "cwd") if is_app(cwd)}
+            if apps:
+                found = [(pid, apps.get(pid, ""), name) for pid, name in lsof("-p", ",".join(sorted(apps)))]
+    except (OSError, AttributeError, subprocess.SubprocessError):
+        found = []
+    rows = {}
+    for pid, cwd, name in found:
+        path = Path(name)
+        if name.startswith("/") and os.path.realpath(name) not in rows and _has_tables(path, _BOARD_TABLES):
+            rows[os.path.realpath(name)] = (path, pid, Path(cwd))
+    _OPEN_BOARDS[key] = (time.monotonic(), list(rows.values()))
+    return _OPEN_BOARDS[key][1]
+
+def board_choice(root):
+    """{"path", "rule", "also"}: the board the running Command Center opened, and how we know; None
+    when this box has none. ``also`` lists the other boards seen. The file's NAME decides nothing.
+
+    In order: DASHBOARD_DB_PATH / DATABASE_PATH in our own environment; the file a running Command
+    Center holds open; the app's own configuration (an install dir's .env.local, then the default
+    its ecosystem.config.cjs starts it on); the one populated board in the known layouts. Two boards
+    nothing tells apart raise BoardUnproven: a stale copy is never written. Boards are compared by
+    real path, so a symlink and its target are one."""
+    shared = HERE.parent.parent / "shared-utils" / "resolve_db.py"
+    if not shared.is_file():
+        return None
+    res, real = _load_path("cer_resolve_db", shared), os.path.realpath
+    for key in ("DASHBOARD_DB_PATH", "DATABASE_PATH"):
+        path = Path(os.path.expanduser(os.environ.get(key, "").strip()))
+        if str(path) != "." and path.is_file():
+            return {"path": path, "rule": "environment %s" % key, "also": []}
+    dirs, board = _app_dirs(root), {"workspaces"}
+    open_now = {real(p): (p, "open in the running Command Center (pid %s)" % pid, app)
+                for p, pid, app in _open_boards(root)}
+    told, usual, seen = {}, {}, {}
+    for d in dirs:
+        path = res._env_local_db(d)
+        if path and path.is_file():
+            told.setdefault(real(path), (path, "%s/.env.local" % d, d))
+        path = d.parent / "data" / "mission-control.db"
+        if not _has_tables(path, board) and not (d / "ecosystem.config.cjs").is_file():
+            path = d / "mission-control.db"  # started without the ecosystem file the app opens its own folder's
+        if _has_tables(path, board):
+            usual.setdefault(real(path), (path, "the default of %s" % d, d))
+    for path in [b() for b in res._LAYOUT_CANDIDATES] + _at(root, _BOARD_SPOTS) + [d / "mission-control.db" for d in dirs]:
+        for p in (path, path.with_name("openclaw.db")):
+            if _has_tables(p, board):
+                seen.setdefault(real(p), (p, "the only board on this box", next((d for d in dirs if d == p.parent), None)))
+    everything = {**seen, **usual, **told, **open_now}
+    picks = open_now or told or usual or seen
+    if len(picks) > 1 and set(picks) & set(told):
+        picks = {k: v for k, v in picks.items() if k in told}  # two open boards: the configured one is the app's
+    if picks is usual:  # nobody NAMED it: a board called openclaw.db beside it may be the live one
+        picks = {**usual, **{k: v for k, v in seen.items()
+                             if v[0].name == "openclaw.db" and any(v[0].parent == u[0].parent for u in usual.values())}}
+    if len(picks) > 1:
+        raise BoardUnproven("%d Command Center boards and nothing says which one the app opened: %s"
+                            % (len(picks), ", ".join(sorted(str(v[0]) for v in picks.values()))))
+    if not picks:
+        path = res.resolve_cc_db()  # a Command Center that has not migrated yet
+        return {"path": path, "rule": "install layout", "also": []} \
+            if str(path) not in ("", ".") and path.is_file() else None
+    (key, (path, rule, app)), = picks.items()
+    if app is not None:
+        _APP_OF[key] = app
+    return {"path": path, "rule": rule, "also": sorted(str(v[0]) for k, v in everything.items() if k != key)}
+
+def find_cc_db(root, state=None):
+    """The board the running Command Center opens (``board_choice``), or None when there is none.
+    Raises BoardUnproven when two boards cannot be told apart."""
+    found = board_choice(root)
+    return found["path"] if found else None
 
 def _cols(db, table_name):
     return [r[1] for r in db.execute("PRAGMA table_info(%s)" % table_name)]
@@ -684,7 +826,8 @@ def _cols(db, table_name):
 
 RELEASE_REASON = "core-convert: head gone"  # stamped on the group row release_group archives
 _CC_PLACEHOLDER_COMPANIES = frozenset({"default", "my-company", "your-company", "stephanie", "client",
-                                       "your-company-name", "company", "example", "template"})
+                                       "your-company-name", "company", "example", "template",
+                                       "command-center"})
 _OPEN_TASK_EXCLUDED = ("done", "completed", "cancelled", "canceled")
 
 
@@ -839,18 +982,18 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
 
     - every workspace row filed under an ours alias gets its ``department_group``
       (so the resolver reaches the live head); a declared custom keeps none;
-    - a workspace row exists for every live head's department;
+    - a workspace row exists for every live head's department, in the client's
+      company (a row an older build filed under the placeholder moves there);
     - a card bound to a retired runtime id is UNBOUND (old value in ``was``),
       never rebound to the head: that is the duplicate the resolver calls
       ambiguous. A legacy card a workspace names as head first drops that link;
-    - open tasks on inactive, unbound or dead-bound cards move to the
-      same-company group head card (``tasks_moved`` for rollback; with no
-      department_group a recorded keep's or custom head's card follows its live
-      head, and an unresolved card is left and counted in ``tasks_left``);
+    - ``_settle_board`` (U26): one active card per live agent, every live
+      workspace headed by one, open tasks on that card;
     - the master (CEO) card carries the CEO name and the CEO's runtime id.
-    Writes are restricted to the tenant company (``tenant``); other companies
-    are reported in ``others`` and never changed. Returns a dict of counts
-    (all zero on a reconciled board)."""
+    Writes stay inside the client's company and the placeholder rows
+    (``_company_scope``); a second real company is reported in ``others`` and
+    never changed. ``changes`` is the before/after journal the converter keeps
+    for rollback. Returns a dict of counts (all zero on a reconciled board)."""
     tbl = tbl or table()
     rows = _rows(cfg)
     live = {k for k in rows}
@@ -864,6 +1007,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
         except Exception:  # noqa: BLE001 - a broken state never blocks the board
             custom = set()
     result = {"grouped": 0, "head_rows": 0, "rebound": 0, "ceo_card": 0,
+              "headed": 0, "rehomed": 0, "cards_made": 0, "cards_retired": 0, "tasks_assigned": 0,
               "tasks_moved": [], "tasks_left": 0, "tenant": tenant, "others": []}
     was = result["was"] = {}  # agent row id -> runtime id it carried before we cleared it (first one wins)
     db = sqlite3.connect(str(db_path))
@@ -873,17 +1017,27 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
             return result
         has_co = "company_id" in ws_cols
         has_oco = "openclaw_agent_id" in ag_cols
-        has_active = "is_active" in ag_cols
-        co_sql, co_args = (" AND company_id=?", (tenant,)) if tenant and has_co else ("", ())
-        if tenant and has_co and has_oco:
+        scope, client, result["company_note"] = _company_scope(db, db_path, ws_cols, tenant)
+        co_sql, co_args = ("", ()) if scope is None else (
+            " AND COALESCE(company_id,'') IN (%s)" % (",".join("?" * len(scope)) or "NULL"), tuple(scope))
+        if scope is not None and has_oco:
             # other companies are reported (cards naming a non-live runtime id), never changed
             result["others"] = sorted(r[0] for r in db.execute(
-                "SELECT a.id, a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
-                "WHERE w.company_id IS NOT NULL AND w.company_id<>? AND COALESCE(a.openclaw_agent_id,'')<>''",
-                (tenant,)) if str(r[1]).lower() not in low_live)
+                "SELECT a.id, a.openclaw_agent_id, w.company_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                "WHERE COALESCE(a.openclaw_agent_id,'')<>''")
+                if str(r[2] or "") not in scope and str(r[1]).lower() not in low_live)
+        before = _board_state(db, ws_cols, ag_cols)
         with db:
+            if client:
+                for dept_id in (tbl.get("departments") or {}):
+                    for wid, co in db.execute("SELECT id, company_id FROM workspaces WHERE id=?" + (
+                            " AND archived_at IS NULL" if "archived_at" in ws_cols else ""),
+                            ("dept-%s" % dept_id,)).fetchall():
+                        if _placeholder_company(co):
+                            db.execute("UPDATE workspaces SET company_id=? WHERE id=?", (client, wid))
+                            result["rehomed"] += 1
             if "department_group" in ws_cols:
-                where = " WHERE archived_at IS NULL" if "archived_at" in ws_cols else ""
+                where = " WHERE archived_at IS NULL" if "archived_at" in ws_cols else " WHERE 1=1"
                 for wid, slug, group in db.execute(
                         "SELECT id, slug, department_group FROM workspaces" + where + co_sql, co_args).fetchall():
                     if str(group or "").strip():
@@ -904,7 +1058,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                     if has_co else None
                 for dept_id, dept in sorted((tbl.get("departments") or {}).items()):
                     agent = str(dept.get("agent") or "dept-%s" % dept_id)
-                    if agent not in live or dept_id in existing:
+                    if agent not in live or dept_id in existing or scope == []:
                         continue
                     # the group's physical home already answers for it (group "general" lives in the
                     # general-task workspace): a second group row would split its head card in two
@@ -914,12 +1068,11 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         continue
                     cols = ["id", "name", "slug", "department_group"]
                     vals = ["dept-%s" % dept_id, str(dept.get("label") or dept_id), dept_id, dept_id]
-                    if has_co and (tenant or company):
+                    if has_co and (client or tenant or company):
                         cols.append("company_id")
-                        vals.append(tenant or company[0])
-                    db.execute("INSERT OR IGNORE INTO workspaces (%s) VALUES (%s)" % (
-                        ",".join(cols), ",".join("?" * len(cols))), vals)
-                    result["head_rows"] += 1
+                        vals.append(client or tenant or company[0])  # never the first id found when the client is known
+                    result["head_rows"] += max(0, db.execute("INSERT OR IGNORE INTO workspaces (%s) VALUES (%s)" % (
+                        ",".join(cols), ",".join("?" * len(cols))), vals).rowcount)
             held = set()  # live heads whose group row an operator (or dedupe) archived: nothing is bound into it
             if "department_group" in ws_cols and "archived_at" in ws_cols:
                 for dept_id, dept in sorted((tbl.get("departments") or {}).items()):
@@ -929,152 +1082,37 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                     if "archived_reason" in ws_cols:
                         # only our own release comes back; an operator or dedupe archive stays archived
                         db.execute("UPDATE workspaces SET archived_at=NULL, archived_reason=NULL WHERE id=? "
-                                   "AND archived_at IS NOT NULL AND archived_reason=?" + co_sql.replace("company_id", "company_id"),
+                                   "AND archived_at IS NOT NULL AND archived_reason=?" + co_sql,
                                    ("dept-%s" % dept_id, RELEASE_REASON) + co_args)
                     arch = " AND archived_at IS NOT NULL" + co_sql
                     if db.execute("SELECT 1 FROM workspaces WHERE slug=?" + arch, (dept_id,) + co_args).fetchone():
                         held.add(agent)
             result["held"] = sorted(held)
             if has_oco:
-                sql = "SELECT a.id, a.openclaw_agent_id, a.is_master FROM agents a" \
-                    if "is_master" in ag_cols else "SELECT a.id, a.openclaw_agent_id, 0 FROM agents a"
-                args = ()
-                if tenant and has_co:
-                    sql += " JOIN workspaces w ON w.id=a.workspace_id AND w.company_id=?"
-                    args = (tenant,)
                 # U2: the CEO card of an older build was bound to the literal ``main``
                 # (or dept-ceo) when the box's CEO is another agent: re-point it to the
                 # live CEO (never leave it flagged as dead-bound). A card that is not
                 # the master card is unbound, the same as any other retired binding;
-                # the one-card-per-live-id dedupe below settles any duplicate.
+                # _settle_board below settles any duplicate.
                 legacy_ceo = ("main", "dept-ceo")
-                for aid, bound, is_master in db.execute(sql, args).fetchall():
-                    if bound and bound.lower() in low_live:
+                for aid, bound, is_master, co in db.execute(
+                        "SELECT a.id, a.openclaw_agent_id, %s, %s FROM agents a LEFT JOIN workspaces w ON w.id=a.workspace_id" % (
+                            "a.is_master" if "is_master" in ag_cols else "0",
+                            "w.company_id" if has_co else "NULL")).fetchall():
+                    if not bound or bound.lower() in low_live or (scope is not None and str(co or "") not in scope):
                         continue
-                    if not bound and aid in live:
-                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (aid, aid))
-                        result["rebound"] += 1
-                        continue
-                    if not bound:
-                        continue
+                    was.setdefault(aid, bound)
                     if bound.lower() in legacy_ceo and ceo.lower() in low_live \
                             and int(is_master or 0) == 1:
-                        was.setdefault(aid, bound)
                         db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=? AND openclaw_agent_id=?",
                                    (ceo, aid, bound))
                         result["ceo_card"] += 1
                         continue
-                    was.setdefault(aid, bound)
                     if "head_agent_id" in ws_cols:
                         # G4a: drop a retired workspace's head link to this legacy card first
-                        _drop_retired_ws_head(db, ws_cols, live, low_live, aid, tenant)
+                        _drop_retired_ws_head(db, ws_cols, low_live, aid, co_sql, co_args)
                     db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=? AND openclaw_agent_id=?", (aid, bound))
                     result["rebound"] += 1
-                # a row per head: the runtime id and the workspace's head_agent_id
-                if "department_group" in ws_cols:
-                    for dept_id, dept in sorted((tbl.get("departments") or {}).items()):
-                        agent = str(dept.get("agent") or "dept-%s" % dept_id)
-                        if agent not in live or agent == ceo or agent in held:
-                            continue
-                        live_only = " AND archived_at IS NULL" if "archived_at" in ws_cols else ""
-                        # an existing live head binding outranks picking a new workspace: a live workspace that
-                        # names a card in itself bound to this head (e.g. head-agent-marketing in ws marketing)
-                        # wins, then one naming any live-bound card, then the group's own row, then the lowest id.
-                        live_ws = " AND wa.archived_at IS NULL" if "archived_at" in ws_cols else ""
-                        own_card = any_card = ""
-                        bound_args = (agent, agent)
-                        if "head_agent_id" in ws_cols:
-                            own_card = ("CASE WHEN COALESCE(w.head_agent_id,'')<>'' AND w.head_agent_id IN "
-                                        "(SELECT a.id FROM agents a WHERE a.workspace_id=w.id AND lower(a.openclaw_agent_id)=lower(?)) "
-                                        "THEN 0 ELSE 1 END, ")
-                            any_card = ("CASE WHEN COALESCE(w.head_agent_id,'')<>'' AND w.head_agent_id IN "
-                                        "(SELECT a.id FROM agents a JOIN workspaces wa ON wa.id=a.workspace_id "
-                                        "WHERE lower(a.openclaw_agent_id)=lower(?)" + live_ws + ") THEN 0 ELSE 1 END, ")
-                            bound_args = (agent, agent)
-                        else:
-                            bound_args = ()
-                        # one head row per company that has cards in this department, not just the first company
-                        if has_co:
-                            wids = []
-                            for (co,) in db.execute("SELECT DISTINCT company_id FROM workspaces WHERE department_group=? "
-                                                    "AND company_id IS NOT NULL" + live_only + co_sql,
-                                                    (dept_id,) + co_args).fetchall():
-                                w = db.execute("SELECT w.id FROM workspaces w WHERE w.company_id=? AND w.department_group=?" +
-                                               (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else "") +
-                                               " ORDER BY " + own_card + any_card +
-                                               "(lower(w.slug)=lower(?)) DESC, (lower(w.id)=lower(?)) DESC, w.id LIMIT 1",
-                                               (co, dept_id) + bound_args + (dept_id, dept_id)).fetchone()
-                                if w:
-                                    wids.append(w[0])
-                        else:
-                            got = db.execute("SELECT w.id FROM workspaces w WHERE (lower(w.department_group)=lower(?) "
-                                             "OR lower(w.slug)=lower(?))" +
-                                             (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else "") +
-                                             " ORDER BY " + own_card + any_card +
-                                             "(lower(w.slug)=lower(?)) DESC, (lower(w.id)=lower(?)) DESC, w.id LIMIT 1",
-                                             (dept_id, dept_id) + bound_args + (dept_id, dept_id)).fetchone()
-                            wids = [got[0]] if got else []
-                        for wid in wids:
-                            # prefer the card this group row names, then a card any workspace names as head, so the
-                            # unnamed duplicate is the one cleared below. Only cards in LIVE workspaces count.
-                            live_card = ("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
-                                         "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.workspace_id=?" +
-                                         (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else ""))
-                            row = db.execute(live_card +
-                                             " ORDER BY (a.id=(SELECT head_agent_id FROM workspaces WHERE id=?)) DESC, "
-                                             "(a.id IN (SELECT head_agent_id FROM workspaces WHERE COALESCE(head_agent_id,'')<>'')) DESC, a.id",
-                                             (agent, wid, wid)).fetchone() \
-                                or db.execute("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
-                                              "WHERE a.id=? AND a.workspace_id=?" +
-                                              (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else ""),
-                                              ("head-agent-%s" % wid, wid)).fetchone()
-                            if row:
-                                hid = row[0]
-                            else:
-                                hid = "head-agent-%s" % wid
-                                db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, "
-                                           "openclaw_agent_id) VALUES (?,?,?,?,0,?)",
-                                           (hid, wid, str((rows.get(agent) or {}).get("name") or dept.get("label")),
-                                            "Head Of %s" % dept.get("label"), agent))
-                                result["head_rows"] += 1
-                            if db.execute("SELECT 1 FROM agents WHERE id=? AND workspace_id<>?", (hid, wid)).fetchone():
-                                continue  # that head id sits in another workspace; never rebind it from here
-                            _cur = (db.execute("SELECT openclaw_agent_id FROM agents WHERE id=?", (hid,)).fetchone() or [""])[0] or ""
-                            if _cur and _cur.lower() in low_live and _cur.lower() != agent.lower():
-                                continue  # already a live agent's head card: never rebind it to this department's agent
-                            # The Command Center resolver holds a task when two live rows share one runtime id
-                            # (or one rank answers twice): the head row owns the id, legacy rows are cleared.
-                            db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (agent, hid))
-                            for other, other_bound in db.execute(
-                                    "SELECT a.id, a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
-                                    "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.id<>?" + (
-                                        " AND w.company_id IS (SELECT company_id FROM workspaces WHERE id=?)"
-                                        if has_co else ""),
-                                    (agent, hid) + ((wid,) if has_co else ())).fetchall():
-                                if other_bound != agent:
-                                    was.setdefault(other, other_bound)
-                                if "head_agent_id" in ws_cols:
-                                    # G4a: a legacy head card answered as its workspace's head; drop that link first
-                                    _drop_retired_ws_head(db, ws_cols, live, low_live, other, tenant)
-                                    if db.execute("SELECT 1 FROM workspaces WHERE head_agent_id=?", (other,)).fetchone():
-                                        continue  # a live workspace's own agent still names this card: never clear it
-                                db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=?", (other,))
-                                result["rebound"] += 1
-                            if "head_agent_id" in ws_cols:
-                                # one answer per rank: only the group's own workspace names the head
-                                _dead = ("(head_agent_id IS NULL OR head_agent_id='' OR head_agent_id NOT IN "
-                                         "(SELECT id FROM agents WHERE COALESCE(openclaw_agent_id,'')<>''))")
-                                db.execute("UPDATE workspaces SET head_agent_id=? WHERE id=? AND " + _dead, (hid, wid))
-                                # folded old cards of this company+department keep no head unless a live agent answers for it.
-                                # Never clear a LIVE workspace that names a head card: the live workspaces of a group
-                                # legitimately share one head, and clearing them is what left board_unresolved=5.
-                                _keep = " AND archived_at IS NOT NULL" if "archived_at" in ws_cols else ""
-                                db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE department_group=? AND id<>? "
-                                           "AND (head_agent_id=? OR (head_agent_id IS NOT NULL AND head_agent_id<>'' AND head_agent_id NOT IN "
-                                           "(SELECT id FROM agents WHERE COALESCE(openclaw_agent_id,'')<>'')))"
-                                           + _keep
-                                           + (" AND company_id IS (SELECT company_id FROM workspaces WHERE id=?)" if has_co else ""),
-                                           (dept_id, wid, hid) + ((wid,) if has_co else ()))
             # persona assignments keyed to a retired department follow it to the group
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='persona_assignment'").fetchone():
                 pa = _cols(db, "persona_assignment")
@@ -1092,79 +1130,28 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                             result["personas"] = result.get("personas", 0) + 1
             if "is_master" in ag_cols:
                 want = desired_names(cfg, state, tbl).get(ceo) or str(rows[ceo].get("name") or "")
-                ceo_live = ceo.lower() in low_live
-                for aid, name, bound in db.execute(
-                        "SELECT id, name, %s FROM agents WHERE is_master=1" % (
-                            "openclaw_agent_id" if has_oco else "''")).fetchall():
+                for aid, name in db.execute("SELECT id, name FROM agents WHERE is_master=1").fetchall():
                     if want and roster.is_shipped_default_name(name, aid) and name != want:
                         db.execute("UPDATE agents SET name=? WHERE id=?", (want, aid))
                         result["ceo_card"] += 1
-                    if has_oco and not bound:
-                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (ceo, aid))
-                        result["ceo_card"] += 1
-                # An older board never minted the master row (newer builds do): without it the CEO
-                # card answers from nothing the board can prove. Make one in the CEO's own workspace.
-                ceo_ws = db.execute("SELECT id FROM workspaces WHERE lower(slug)='ceo'%s" % (
-                    " AND archived_at IS NULL" if "archived_at" in ws_cols else "")).fetchone()
-                if ceo_ws and has_oco and ceo_live and not db.execute(
-                        "SELECT 1 FROM agents WHERE lower(openclaw_agent_id)=lower(?)", (ceo,)).fetchone():
-                    db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, "
-                               "openclaw_agent_id) VALUES (?,?,?,?,1,?)",
-                               ("ceo-agent-%s" % ceo_ws[0], ceo_ws[0], want, "CEO", ceo))
-                    result["ceo_card"] += 1
-            # U2: one card per live CEO id, per company (the head cards already do this in the
-            # loop above: the Command Center resolver holds a task when two live rows share one
-            # runtime id). The active/master/company-matching card keeps the id; every other
-            # card carrying it is unbound (``was`` records what it held) - never deleted.
-            if has_oco and ceo.lower() in low_live:
-                co_sel = "COALESCE(w.company_id,'')" if has_co else "''"
-                co_sql_card = " AND w.company_id=?" if tenant and has_co else ""
-                rows_ceo = db.execute(
-                    "SELECT a.id, a.openclaw_agent_id, COALESCE(%s,1), COALESCE(%s,0), a.workspace_id, "
-                    "COALESCE(w.slug,''), %s "
-                    "FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
-                    "WHERE lower(a.openclaw_agent_id)=lower(?)" % (
-                        "a.is_active" if has_active else "1",
-                        "a.is_master" if "is_master" in ag_cols else "0", co_sel) + co_sql_card,
-                    ([ceo] + ([tenant] if tenant and has_co else []))).fetchall()
-                groups = {}
-                for aid, bound, active, is_master, wsid, slug, company in rows_ceo:
-                    groups.setdefault(company, []).append(
-                        (str(aid), str(bound), int(active or 0), int(is_master or 0), str(wsid), str(slug)))
-                for _company, cards in groups.items():
-                    if len(cards) < 2:
-                        continue
-                    # the owner keeps the id: active first, then the master CEO card, then a
-                    # company-matching (non-default) workspace, then the workspace id.
-                    keeper = max(cards, key=lambda c: (
-                        c[2], c[3], 0 if c[5].lower() == "default" else 1, c[4]))
-                    for c in cards:
-                        if c[0] == keeper[0]:
-                            continue
-                        was.setdefault(c[0], c[1])
-                        db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=? AND openclaw_agent_id=?",
-                                   (c[0], c[1]))
-                        result["rebound"] += 1
-            # G2: open tasks on inactive, unbound or dead-bound cards move to the same-company group head
-            if "department_group" in ws_cols and has_oco:
-                _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result,
-                                 state=state, tbl=tbl)
+            if scope != []:
+                _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, scope, client, result)
+            after = _board_state(db, ws_cols, ag_cols)
+            if len(after["tasks"]) != len(before["tasks"]):  # raising here undoes the whole pass
+                raise RuntimeError("open task count changed: %d -> %d" % (len(before["tasks"]), len(after["tasks"])))
+            result["changes"] = _board_diff(before, after)
     finally:
         db.close()
     return result
 
 
-def _drop_retired_ws_head(db, ws_cols, live, low_live, card_id, tenant):
+def _drop_retired_ws_head(db, ws_cols, low_live, card_id, co_sql, co_args):
     """G4a: clear workspaces.head_agent_id naming ``card_id`` where that workspace's own
     agent (dept-<slug> / <slug>) is not live."""
     if "head_agent_id" not in ws_cols:
         return
-    sql = "SELECT id, slug FROM workspaces WHERE head_agent_id=?"
-    args = [card_id]
-    if tenant and "company_id" in ws_cols:
-        sql += " AND company_id=?"
-        args.append(tenant)
-    for wid, slug in db.execute(sql, args).fetchall():
+    for wid, slug in db.execute("SELECT id, slug FROM workspaces WHERE head_agent_id=?" + co_sql,
+                                (card_id,) + co_args).fetchall():
         slug = str(slug or "").strip().lower()
         own = {x for x in ("dept-%s" % slug, slug) if x}
         if own & low_live:
@@ -1172,58 +1159,485 @@ def _drop_retired_ws_head(db, ws_cols, live, low_live, card_id, tenant):
         db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE id=?", (wid,))
 
 
-def _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result, state=None, tbl=None):
-    """G2, inside reconcile_cc's transaction: move open tasks off inactive/unbound/dead-bound
-    cards to the same-company group head card; compare-and-set on the old assignee."""
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone():
-        return
+# ─── U26: every live workspace is headed by a live agent's one active card ──
+# The Command Center app is the other writer of these rows, so every choice here
+# has to survive its next pass. Its rules, ported from blackceo-command-center:
+#   src/lib/agents/roster-reconcile.ts   one ACTIVE row per registered id over the
+#       WHOLE table: in table order the first row whose id, else openclaw_agent_id,
+#       is that id; a shipped seed card with no registered id is retired;
+#   src/lib/jobs/heal-phantom-assignments.ts   a task on an inactive or missing
+#       card loses its assignee, then department-router.ts gives it to a card of
+#       the workspace named by tasks.department (is_active is not read there);
+#   src/lib/jobs/intake-advance-sweep.ts   an assigned task starts only when its
+#       card sits in the task's own workspace.
+_WS_READ = ("id", "slug", "name", "company_id", "department_group", "head_agent_id", "archived_at", "archived_reason")
+_CARD_READ = ("id", "workspace_id", "name", "role", "role_type", "openclaw_agent_id", "is_active", "is_master")
+_CEO_SLUGS = ("ceo", "master-orchestrator", "ceo-com")
+_CATCH_ALL_SLUGS = _CEO_SLUGS + ("default", "general", "general-task")
+_ENGINE_SOURCES = ("build_deck", "build_deck_phase", "podcast-engine", "ad-campaign")  # the engine owns these cards
+_SEED_ID = re.compile(r"^(head-agent|qc-agent|research-agent|da-agent|dept)-")
+_SEED_IDS = ("podcast-editor", "podcast-producer", "show-notes-writer")
+_SEED_ROLES = ("healer", "deep-research")
+# canonical-slug.ts entries shared-utils/canonical_slug.py does not carry
+_APP_ALIASES = {"finance-accounting": "accounting", "bookkeeping": "accounting",
+                "comms": "communications", "communication": "communications",
+                "billing": "billing-finance", "legal-compliance": "legal"}
+_APP_SLUGS = frozenset((
+    "master-orchestrator marketing sales billing-finance customer-support web-development app-development "
+    "graphics video audio research communications crm openclaw-maintenance legal social-media "
+    "paid-advertisement presentations client-coaches course-creator podcast community-management "
+    "personal-assistant general-task engineering funnels").split())
+
+def _placeholder_company(company):
+    value = str(company or "").strip().lower()
+    return not value or value in _CC_PLACEHOLDER_COMPANIES
+
+def _company_scope(db, db_path, ws_cols, tenant):
+    """(ours, client, note): whose rows may be written, resolved the way the app picks its
+    company (branding-seed.ts resolveSeedingCompanyId: the installed identity, else the first
+    real ``companies`` row). ``ours`` is None when the board holds at most one real company (every
+    row is this client's), [] when it cannot be told; ``client`` is the one real company, set only
+    when there is exactly one and the app is not pinned to another."""
+    if "company_id" not in ws_cols:
+        return None, None, ""
+    every = sorted({str(r[0] or "") for r in db.execute("SELECT DISTINCT company_id FROM workspaces")})
+    real = [c for c in every if not _placeholder_company(c)]
+    pinned = _cc_env_company(db_path)
+    if len(real) <= 1:
+        if real and not _placeholder_company(pinned) and pinned != real[0]:
+            return None, None, "the app is pinned to company %s, the board's rows belong to %s" % (pinned, real[0])
+        return None, (real or [None])[0], "" if real else "no client company on the board"
+    if tenant not in real:
+        tenant = next((r[0] for r in db.execute("SELECT id FROM companies ORDER BY rowid") if r[0] in real), None) \
+            if _cols(db, "companies") else None
+    if not tenant:
+        return [], None, "%d client companies on the board and none is named as this box's" % len(real)
+    return [c for c in every if c == tenant or _placeholder_company(c)], None, \
+        "%d client companies on the board" % len(real)
+
+def _read_board(db):
+    """(workspaces, cards) as dicts, None where this board has no such column. Cards stay in
+    TABLE order, the order the app's own pass reads: ``n`` is that position."""
+    out = []
+    for name, want in (("workspaces", _WS_READ), ("agents", _CARD_READ)):
+        have = _cols(db, name)
+        out.append([dict(zip(want, r)) for r in db.execute("SELECT %s FROM %s" % (
+            ", ".join(c if c in have else "NULL" for c in want), name)).fetchall()] if have else [])
+    for n, card in enumerate(out[1]):
+        card["n"], card["is_active"] = n, 0 if card["is_active"] == 0 else 1  # no column or NULL reads active, as in the app
+    return out
+
+def _claim(card, live):
+    """The live runtime id this card stands for, or None (the app's registeredIdForRow)."""
+    return card["id"] if card["id"] in live.values() else live.get(str(card["openclaw_agent_id"] or "").lower())
+
+def _app_group(row, tbl):
+    """departments.config.ts departmentGroupForWorkspaceRow: the shipped department one
+    workspace row belongs to; None for a client's own team and for a department's own row."""
+    alias, home = dict(_APP_ALIASES), {}
+    path = HERE.parent.parent / "shared-utils" / "canonical_slug.py"
+    if path.is_file():
+        alias.update(_load_path("cer_canonical_slug", path).ALIAS_MAP)
+    departments = tbl.get("departments") or {}
+    for gid, dept in departments.items():
+        for key in roster.SHIPPED_LISTS:
+            home.update({str(i): gid for i in dept.get(key) or ()})
+    for raw in (row["slug"], row["id"], row["name"]):
+        name = re.sub(r"[\s_]+", "-", re.sub(r"^dept-", "", str(raw or "").strip().lower()))
+        name = re.sub(r"^dept-", "", name)
+        bare = name[:-5] if name.endswith("-dept") else name
+        if name in alias:
+            name = alias[name]
+        elif name not in _APP_SLUGS and (bare in alias or bare in _APP_SLUGS):
+            name = alias.get(bare, bare)
+        if name and name not in departments and name in home:
+            return home[name]
+    return None
+
+def _client_teams(ws, cards, tbl):
+    """Workspace ids the app treats as a client's own team: their cards are never retired."""
+    teams = {w["id"] for w in ws if _app_group(w, tbl) is None}
+    return teams | {c["workspace_id"] for c in cards if c["workspace_id"] and not _app_seed(c) and (
+        str(c["role"] or "").endswith("Department Head") or str(c["role"] or "").startswith("Head Of "))}
+
+def _app_seed(card):
+    """isShippedSeedRow: a card the shipped seeders wrote, never a client's own agent."""
+    return bool(_SEED_ID.match(card["id"])) or card["id"] in _SEED_IDS or card["role_type"] in _SEED_ROLES or (
+        bool(re.fullmatch(r"[0-9a-f]{16}", card["id"])) and str(card["role"] or "").endswith("Department Head"))
+
+def _app_retires(card, teams):
+    """True when the app's own pass would set this card, which no live agent answers, inactive."""
+    if card["workspace_id"] is None:
+        return _app_seed(card)
+    return card["workspace_id"] not in teams or card["role_type"] in _SEED_ROLES
+
+def _bare_slug(w):
+    return re.sub(r"^dept-", "", str(w["slug"] or w["id"]).strip().lower())
+
+def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, client, result):
+    """One active card per live agent, every live workspace headed by one, open tasks on it.
+
+    - each live agent keeps ONE bound card in the whole table (a department head's in the
+      department's own workspace); its other cards are unbound and set inactive, never deleted;
+      an agent with no card gets one in the row shape the app itself would mint;
+    - a live workspace is headed by its OWN live agent's card, else by its department head's.
+      A folded specialty is re-headed, never archived: with the row archived the app sends work
+      addressed to the old slug to General Task, not to the department (company-scope.ts
+      resolveWorkspaceId and department-router.ts comDispatch read live rows only);
+    - the CEO row, 'default' and a declared custom department keep any head that already is an
+      active card of a live agent; nothing resolvable means nothing is changed;
+    - an active card no live agent answers is set inactive only where the app would do it too."""
+    rows = _rows(cfg)
+    live = {k.lower(): k for k in rows}
+    ceo = roster.resolve_ceo_id(cfg)
+    was = result["was"]
+    ws, cards = _read_board(db)
+    by_ws, by_card = {w["id"]: w for w in ws}, {c["id"]: c for c in cards}
+    heads = {str(d.get("agent") or "dept-%s" % k): k for k, d in (tbl.get("departments") or {}).items()}
+    claimed = {c["id"]: _claim(c, live) for c in cards}  # before anything is settled
+
+    def mine(company):
+        return ours is None or str(company or "") in ours
+
+    def company_of(card):
+        return (by_ws.get(card["workspace_id"]) or {}).get("company_id")
+
+    # the client's own rows first: they outrank a placeholder row of the same slug
+    open_ws = sorted((w for w in ws if w["archived_at"] is None and mine(w["company_id"])),
+                     key=lambda w: _placeholder_company(w["company_id"]))
+    open_ids = {w["id"] for w in open_ws}
+    my_cards = [c for c in cards if c["workspace_id"] not in by_ws or mine(company_of(c))]
+
+    def find(*names):
+        return next((w for n in names for w in open_ws if n and n in (_bare_slug(w), w["id"].lower())), None)
+
+    def put(card, **new):
+        new = {k: v for k, v in new.items() if k in ag_cols and (card[k] or "") != (v or "")}
+        if not new:
+            return
+        db.execute("UPDATE agents SET %s WHERE id=?" % ", ".join("%s=?" % k for k in new), list(new.values()) + [card["id"]])
+        card.update(new)
+        if "openclaw_agent_id" in new:
+            result["ceo_card" if ceo in (new["openclaw_agent_id"], claimed.get(card["id"])) else "rebound"] += 1
+
+    def mint(agent, place, spot):
+        dept = (tbl["departments"][heads[agent]] if agent in heads else {})
+        cid = "head-agent-%s" % place["id"] if dept and place and "openclaw_agent_id" in ag_cols else agent
+        cid = agent if cid in by_card else cid
+        if cid in by_card:
+            return  # that id is another company's card: named by the proof, never taken
+        name = str(rows[agent].get("name") or dept.get("label") or agent)
+        master = next((live[x] for x in ("main", "master-orchestrator", "main-agent") if x in live), ceo)
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        row = {"id": cid, "name": name, "role": "Head Of %s" % dept["label"] if dept.get("label") else name,
+               "description": "Synced from the OpenClaw registry (%s)." % agent, "avatar_emoji": "\U0001F916",
+               "status": "standby", "is_master": int(agent == master), "workspace_id": spot["id"],
+               "specialist_type": "permanent", "created_at": now, "updated_at": now, "is_active": 1,
+               "openclaw_agent_id": agent}
+        row = {k: v for k, v in row.items() if k in ag_cols}
+        db.execute("INSERT INTO agents (%s) VALUES (%s)" % (",".join(row), ",".join("?" * len(row))), list(row.values()))
+        by_card[cid] = dict({k: row.get(k) for k in _CARD_READ}, n=len(cards), is_active=1)
+        cards.append(by_card[cid])
+        my_cards.append(by_card[cid])
+        keepers[agent] = cid
+        result["cards_made"] += 1
+
+    keepers = {}  # live agent -> the one card that answers for it
+    for agent in sorted(rows):
+        gid = heads.get(agent)
+        place = find(gid, agent[5:]) if gid else find(_bare_slug({"slug": agent}), *(_CEO_SLUGS if agent == ceo else ()))
+        spot = place or find("default", *_CEO_SLUGS) or next(iter(open_ws), None)
+        if spot is None:
+            continue
+        own = [c for c in my_cards if _claim(c, live) == agent]
+        if "openclaw_agent_id" in ag_cols:
+            # an unbound card already seeded for this very seat is reused before one is made
+            seat = by_card.get("head-agent-%s" % place["id"]) if gid and place else None
+            spare = [seat] if seat else [c for c in my_cards if agent == ceo and c["is_master"]] if not own else []
+            own += [c for c in spare if c in my_cards and _claim(c, live) is None]
+        itself = by_card.get(agent)
+        if itself in own:  # its id can never be unbound: only a card the app reads before it can stay the active one
+            own = [c for c in own if c["n"] <= itself["n"]]
+        if not own:
+            mint(agent, place, spot)
+            continue
+        at, named = (place or spot)["id"], (place or {}).get("head_agent_id")
+        rank = (lambda c: (c["workspace_id"] not in open_ids, c["workspace_id"] != at, c["id"] != named,
+                           not c["is_active"], c["n"])) if gid else \
+               (lambda c: (c["workspace_id"] not in open_ids, not c["is_active"], c["id"] != named,
+                           c["workspace_id"] != at, not c["is_master"], c["n"]))
+        card = min(own, key=rank)
+        keepers[agent] = card["id"]
+        new = {"openclaw_agent_id": agent, "is_active": 1}
+        if card["workspace_id"] not in open_ids or (place and (gid or agent == ceo) and (
+                company_of(card) != place["company_id"] if agent == ceo else not _placeholder_company(
+                    place["company_id"]) or _placeholder_company(company_of(card)))):
+            new["workspace_id"] = spot["id"]  # never out of the client's company into a placeholder row
+        for c in [card] + [c for c in my_cards if c is not card and _claim(c, live) == agent]:
+            old = str(c["openclaw_agent_id"] or "")
+            if old and (c is not card or old.lower() != agent.lower()):
+                was.setdefault(c["id"], old)
+            # unbound here, set inactive below where the app would; a card whose id IS the agent stays its row
+            put(c, **(new if c is card else {"openclaw_agent_id": "", "is_active": 0} if c is itself else {"openclaw_agent_id": ""}))
+            if c is not card and "head_agent_id" in ws_cols and "archived_at" in ws_cols:
+                db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE head_agent_id=? AND archived_at IS NOT NULL", (c["id"],))
+
+    def own_agent(w):
+        slug = _bare_slug(w)
+        return None if slug == "default" else live.get("dept-" + slug) or live.get(slug)
+
+    def is_custom(w):
+        return _bare_slug(w) in custom or "dept-" + _bare_slug(w) in custom
+
+    def group_head(w):
+        """The live head agent of the department this row is filed under, or None."""
+        gid = str(w["department_group"] or "").strip().lower()
+        if not gid and "department_group" not in ws_cols and not is_custom(w):
+            info = _resolve_ours(_bare_slug(w), tbl)
+            found = roster.department_for_specialty(info.get("name") or _bare_slug(w), tbl)
+            gid = info.get("group") or (found[0] if found else "")
+        return live.get(_head_agent(gid, tbl).lower()) if gid else None
+
+    def folded(w):
+        """A shipped specialty whose own agent is gone and whose department head is live."""
+        return not own_agent(w) and _bare_slug(w) not in _CEO_SLUGS + ("default",) \
+            and not is_custom(w) and group_head(w) is not None
+
+    def answer(w, card_id=""):
+        """The card that answers for this workspace row, or "" when nothing resolves (never a guess)."""
+        slug, scope = _bare_slug(w), None if ours is None else w["company_id"]
+        card_id = "" if re.fullmatch(r"[0-9a-f-]{16,36}", card_id) else card_id  # a generated id is no name to resolve
+        if own_agent(w):
+            return keepers.get(own_agent(w), "")
+        named = _no_group_card_for(db, card_id, slug, scope, state, tbl, live.values(), ws_cols, ag_cols) \
+            if "openclaw_agent_id" in ag_cols and (card_id or not (folded(w) or slug in _CEO_SLUGS + ("default",))) \
+            and not folded(w) else ""
+        if named:
+            return named
+        if slug in _CEO_SLUGS:
+            return keepers.get(ceo, "")
+        if slug == "default":  # the app's catch-all: General Task's worker, else the CEO
+            return keepers.get(GENERAL_HEAD) or keepers.get(ceo, "")
+        head = group_head(w)
+        if not head or head in held:
+            return ""  # an operator archived the department's own row: nothing answers for it
+        if ours is None or "openclaw_agent_id" not in ag_cols:
+            return keepers.get(head, "")
+        return _head_card_for(db, w["department_group"], scope, live.values(), ws_cols, ag_cols)
+
+    fixed = set()
+    for w in (open_ws if "head_agent_id" in ws_cols else ()):
+        now = by_card.get(w["head_agent_id"] or "")
+        agent = _claim(now, live) if now and now["is_active"] else None
+        # a kept or custom department never answers through a shipped group head
+        if agent and not folded(w) and not (own_agent(w) and own_agent(w) not in heads and agent in heads):
+            continue
+        card = answer(w, w["head_agent_id"] or "")
+        if card and card != w["head_agent_id"]:
+            db.execute("UPDATE workspaces SET head_agent_id=? WHERE id=?", (card, w["id"]))
+            w["head_agent_id"] = card
+            fixed.add(w["id"])
+            result["headed"] += 1
+    if "is_active" in ag_cols:
+        teams = _client_teams(ws, cards, tbl)
+        for c in my_cards:
+            w = by_ws.get(c["workspace_id"])
+            if c["is_active"] and not _claim(c, live) and _app_retires(c, teams) and not (w and group_head(w) in held):
+                put(c, is_active=0)
+                result["cards_retired"] += 1
+    if _cols(db, "tasks"):
+        _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine, fixed, folded, answer, tbl, result)
+
+def _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine, fixed, folded, answer, tbl, result):
+    """G2, inside reconcile_cc's transaction: every open task on an inactive, unbound, dead-bound or
+    missing card goes to the live head; compare-and-set on the old assignee.
+
+    A task in a folded specialty's workspace moves to the head's own workspace and department with it:
+    the app starts an assigned task only from its card's workspace, and re-routes an unassigned one by
+    tasks.department, which is how a moved task came back to the dead card. The task's company and
+    status never change. An unassigned task is assigned only where this run corrected the head: the
+    app picks a card out of the workspace, never the workspace's head, so it would get the dead one."""
     t_cols = _cols(db, "tasks")
     if not {"id", "assigned_agent_id", "status"} <= set(t_cols):
         return
-    has_co = "company_id" in ws_cols
-    has_active = "is_active" in ag_cols
-    has_head = "head_agent_id" in ws_cols
-    has_version = "assignment_version" in t_cols
-    ph = ",".join("?" * len(_OPEN_TASK_EXCLUDED))
-    sql = ("SELECT t.id, t.assigned_agent_id, a.id, COALESCE(a.openclaw_agent_id,''), COALESCE(%s,1), "
-           "w.company_id, COALESCE(w.department_group,''), COALESCE(w.slug,'') "
-           "FROM tasks t JOIN agents a ON a.id=t.assigned_agent_id "
-           "JOIN workspaces w ON w.id=a.workspace_id "
-           "WHERE COALESCE(t.assigned_agent_id,'')<>'' "
-           "AND lower(COALESCE(t.status,'')) NOT IN (%s)" % (
-               "a.is_active" if has_active else "1", ph))
-    args = list(_OPEN_TASK_EXCLUDED)
-    if "archived_at" in t_cols:
-        sql += " AND COALESCE(t.archived_at,'')=''"
-    if tenant and has_co:
-        sql += " AND w.company_id=?"
-        args.append(tenant)
-    for tid, assigned, aid, bound, active, company, group, slug in db.execute(sql + " ORDER BY t.id", args).fetchall():
-        stale = (has_active and int(active or 0) == 0) or not bound or bound.lower() not in low_live
-        if not stale:
+    want = ("id", "assigned_agent_id", "workspace_id", "assignment_version", "killed_at", "source")
+    closed = " lower(COALESCE(status,'')) NOT IN (%s)" % ",".join("?" * len(_OPEN_TASK_EXCLUDED))
+    for tid, assigned, twid, version, killed, source in db.execute(
+            "SELECT %s FROM tasks WHERE" % ", ".join(c if c in t_cols else "NULL" for c in want) + closed + (
+                " AND COALESCE(archived_at,'')=''" if "archived_at" in t_cols else "") + " ORDER BY id",
+            _OPEN_TASK_EXCLUDED).fetchall():
+        assigned, lane, card = str(assigned or ""), by_ws.get(twid), by_card.get(assigned)
+        home = by_ws.get(card["workspace_id"]) if card else None
+        if not all(mine(w["company_id"]) for w in (lane, home) if w):
             continue
-        group = str(group or "").strip()
-        if group:
-            target = _head_card_for(db, group, company, live, ws_cols, ag_cols)
-        else:
-            target = _no_group_card_for(db, aid, slug, company, state, tbl, live, ws_cols, ag_cols)
-        if not target or target == aid:
-            result["tasks_left"] += 1
+        to = assigned
+        if not assigned:
+            if twid not in fixed or killed or source in _ENGINE_SOURCES or _bare_slug(lane) in _CATCH_ALL_SLUGS:
+                continue
+            to = answer(lane)
+        elif not (card and card["is_active"] and _claim(card, live)):
+            to = keepers.get(live.get(assigned.lower())) or (answer(home, assigned) if home else "") or (
+                answer(lane, assigned) if lane else "") or keepers.get(claimed.get(assigned)) or keepers.get(
+                _head_for(re.sub(r"^(?:da|qc|research|head)-agent-", "", assigned), tbl), "")
+            if not to or to == assigned:
+                result["tasks_left"] += 1
+                continue
+        new = {"assigned_agent_id": to} if to != assigned else {}
+        dest = by_ws.get(by_card[to]["workspace_id"])
+        if lane and dest and lane is not dest and {twid, dest["id"]} <= open_ids and folded(lane) \
+                and to == answer(lane) and str(lane["company_id"] or "") == str(dest["company_id"] or ""):
+            new.update(workspace_id=dest["id"], department=dest["slug"])
+        if new and "assignment_version" in t_cols:
+            new["assignment_version"] = int(version or 0) + 1
+        if "assigned_agent_id" in new:
+            new["routing_reason"] = None  # the app's own trigger: a new assignee starts with no old reason
+        new = {k: v for k, v in new.items() if k in t_cols}
+        if not new:
             continue
-        sets, vals = ["assigned_agent_id=?"], [target]
-        if has_version:
-            cur = db.execute("SELECT COALESCE(assignment_version,0) FROM tasks WHERE id=?", (tid,)).fetchone()
-            sets.append("assignment_version=?")
-            vals.append(int((cur or [0])[0] or 0) + 1)
-        n = db.execute("UPDATE tasks SET " + ", ".join(sets) +
-                       " WHERE id=? AND assigned_agent_id=? AND lower(COALESCE(status,'')) NOT IN (%s)" % ph,
-                       vals + [tid, assigned] + list(_OPEN_TASK_EXCLUDED)).rowcount
-        if n:
-            if has_head and bound:
-                # G4a: a workspace naming this legacy card as its head drops that link
-                _drop_retired_ws_head(db, ws_cols, live, low_live, aid, tenant)
-            result["tasks_moved"].append({"task": tid, "from": assigned, "to": target})
+        done = db.execute("UPDATE tasks SET %s WHERE id=? AND COALESCE(assigned_agent_id,'')=? AND" % ", ".join(
+            "%s=?" % k for k in new) + closed, list(new.values()) + [tid, assigned] + list(_OPEN_TASK_EXCLUDED)).rowcount
+        if done and to != assigned:
+            if assigned:
+                result["tasks_moved"].append({"task": tid, "from": assigned, "to": to})
+            else:
+                result["tasks_assigned"] += 1
 
+# ─── U26: the before/after journal --rollback replays ──────────────────────
+_JOURNAL = {"workspaces": ("head_agent_id", "company_id", "department_group", "archived_at", "archived_reason"),
+            "agents": ("openclaw_agent_id", "is_active", "workspace_id", "name"),
+            "tasks": ("assigned_agent_id", "workspace_id", "department")}
+
+def _board_state(db, ws_cols, ag_cols):
+    """{table: {row id: {column: value}}} of what a reconcile may write; tasks: the open ones."""
+    out = {}
+    for name, want in _JOURNAL.items():
+        have = _cols(db, name)
+        cols = [c for c in want if c in have]
+        sql, args = "SELECT id%s FROM %s" % ("".join(", " + c for c in cols), name), ()
+        if name == "tasks":
+            if "status" not in have:
+                out[name] = {}
+                continue
+            sql, args = sql + " WHERE lower(COALESCE(status,'')) NOT IN (%s)" % ",".join(
+                "?" * len(_OPEN_TASK_EXCLUDED)), _OPEN_TASK_EXCLUDED
+        out[name] = {r[0]: dict(zip(cols, r[1:])) for r in db.execute(sql, args)} if have else {}
+    return out
+
+def _board_diff(before, after):
+    """{table: {row id: {column: [old, new]}}}; a row this pass made is {"made": True}."""
+    out = {}
+    for name, rows in after.items():
+        for rid, new in rows.items():
+            old = before[name].get(rid)
+            diff = {"made": True} if old is None else {c: [old[c], v] for c, v in new.items() if old[c] != v}
+            if diff:
+                out.setdefault(name, {})[rid] = diff
+    return out
+
+def merge_changes(kept, new):
+    """Fold one run's journal into the receipt's: the first old value and the newest one win. A value
+    somebody else wrote in between becomes the old value: a rollback returns to the last state not ours."""
+    for name, rows in (new or {}).items():
+        for rid, diff in rows.items():
+            row = kept.setdefault(name, {}).setdefault(rid, {})
+            for col, pair in diff.items():
+                if col == "made":
+                    row["made"] = True
+                elif not row.get("made"):
+                    first = row[col][0] if col in row and row[col][1] == pair[0] else pair[0]
+                    row[col] = [first, pair[1]]
+                    if first == pair[1]:
+                        del row[col]
+            if not row:
+                del kept[name][rid]
+    return kept
+
+def undo_changes(db_path, changes, cfg, only=None):
+    """Put back exactly the rows the journal names, and only where they still hold what the reconcile
+    wrote. ``only`` (an agent id) limits it to that agent's cards, its workspace and its tasks. A card
+    this converter made is never deleted: it stays while its agent is live, else it is unbound and set
+    inactive. Returns (rows put back, the journal that is left)."""
+    live = {k.lower() for k in _rows(cfg)}
+    n, left = 0, {}
+    agents = changes.get("agents") or {}
+    cards = {rid for rid, d in agents.items() if only and only.lower() in (
+        rid.lower(), str((d.get("openclaw_agent_id") or [""])[0] or "").lower())}
+    slug = re.sub(r"^dept-", "", str(only or "").lower())
+    db = sqlite3.connect(str(db_path))
+    try:
+        with db:
+            for name in ("tasks", "workspaces", "agents"):
+                have = _cols(db, name)
+                for rid, diff in sorted((changes.get(name) or {}).items()):
+                    row = db.execute("SELECT * FROM %s WHERE id=?" % name, (rid,)).fetchone() if have else None
+                    row = dict(zip(have, row)) if row else None
+                    if only and not (rid in cards if name == "agents" else
+                                     (diff.get("assigned_agent_id") or [None])[0] in cards | {only} if name == "tasks"
+                                     else row and _bare_slug({"id": rid, "slug": row.get("slug")}) == slug):
+                        left.setdefault(name, {})[rid] = diff
+                        continue
+                    if row is None:
+                        continue
+                    if diff.get("made"):
+                        new = {"openclaw_agent_id": "", "is_active": 0} if name == "agents" and str(
+                            row.get("openclaw_agent_id") or rid).lower() not in live else {}
+                    elif name == "tasks" and row.get("assigned_agent_id") not in (
+                            diff.get("assigned_agent_id") or [row.get("assigned_agent_id")]):
+                        continue  # reassigned since: a later edit owns it
+                    else:
+                        new = {c: pair[0] for c, pair in diff.items() if row.get(c) == pair[1]}
+                    if name == "tasks" and new and "assignment_version" in have:
+                        new["assignment_version"] = int(row.get("assignment_version") or 0) + 1
+                    new = {c: v for c, v in new.items() if c in have and row.get(c) != v}
+                    if new:
+                        n += db.execute("UPDATE %s SET %s WHERE id=?" % (name, ", ".join("%s=?" % c for c in new)),
+                                        list(new.values()) + [rid]).rowcount
+    finally:
+        db.close()
+    return n, left
+
+def cc_head_gaps(db_path, cfg, tbl=None):
+    """Proof condition 9: where the board does not match the live roster. EVERY company counts.
+
+    - heads: [[slug, company, why]] - a live workspace with no head, or whose head is no card, an
+      inactive card, or a card bound to no live agent;
+    - no_card: [[agent, why]] - a live agent with no active card;
+    - two_cards: [[agent, [card ids]]] - one live agent on two cards, anywhere in the table;
+    - retire: [card id] - an active card no live agent answers that the app itself would retire."""
+    tbl = tbl or table()
+    live = {k.lower(): k for k in _rows(cfg)}
+    db = sqlite3.connect(str(db_path))
+    try:
+        ws_cols, ag_cols = _cols(db, "workspaces"), _cols(db, "agents")
+        if not ws_cols or not ag_cols:
+            raise RuntimeError("no workspaces/agents tables in %s" % db_path)
+        ws, cards = _read_board(db)
+    finally:
+        db.close()
+    by_card = {c["id"]: c for c in cards}
+    rows = [w for w in ws if w["archived_at"] is None]
+    out = {"workspaces": len(rows), "agents": len(live), "cards": sum(c["is_active"] for c in cards),
+           "companies": len({w["company_id"] for w in rows}), "heads": [], "no_card": [], "two_cards": [], "retire": [],
+           "note": "" if "head_agent_id" in ws_cols else "this board has no head_agent_id column: heads not checked"}
+    for w in (rows if "head_agent_id" in ws_cols else ()):
+        card = by_card.get(w["head_agent_id"])
+        why = "no head" if not w["head_agent_id"] else "head %s is no card" % w["head_agent_id"] if card is None else \
+            "head %s is inactive" % card["id"] if not card["is_active"] else \
+            "head %s is bound to no live agent" % card["id"] if not _claim(card, live) else ""
+        if why:
+            out["heads"].append([w["slug"] or w["id"], w["company_id"], why])
+    for low, agent in sorted(live.items()):
+        answers = [c["id"] for c in cards if _claim(c, live) == agent]
+        active = [i for i in answers if by_card[i]["is_active"]]
+        bound = [c["id"] for c in cards if str(c["openclaw_agent_id"] or "").lower() == low]
+        if not active:
+            out["no_card"].append([agent, "card %s is inactive" % answers[0] if answers else "no card"])
+        if len(active) > 1 or len(bound) > 1:
+            out["two_cards"].append([agent, sorted(set(active) | set(bound))])
+    teams = _client_teams(ws, cards, tbl)
+    if "is_active" in ag_cols:  # an older board records no retirement: every card there reads active
+        out["retire"] = sorted(c["id"] for c in cards if c["is_active"] and not _claim(c, live) and _app_retires(c, teams))
+    return out
 
 def release_group(db_path, cfg, group, head, was):
     """The head of ``group`` cannot come back, so its old agents did: bind every agent row
@@ -1237,7 +1651,8 @@ def release_group(db_path, cfg, group, head, was):
         with db:
             for aid, old in sorted((was or {}).items()):
                 got = db.execute("SELECT openclaw_agent_id FROM agents WHERE id=?", (aid,)).fetchone()
-                if got and old in live and str(got[0] or "") not in live:
+                if got and old in live and str(got[0] or "") not in live and not db.execute(
+                        "SELECT 1 FROM agents WHERE lower(openclaw_agent_id)=lower(?)", (old,)).fetchone():
                     db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?", (old, aid))
                     n += 1
             cols = _cols(db, "workspaces")
@@ -1289,6 +1704,8 @@ def _ambiguous_groups(db, ws_cols, live, heads, tenant=None):
     out = []
     low_live = {str(x).lower() for x in live}
     companies = _tenant_scope(db, ws_cols, tenant, live)
+    # the app never answers for the placeholder company once a client's own is on the board
+    companies = [c for c in companies if not _placeholder_company(c)] or companies
     for co in companies:
         for rid, dept in sorted(heads.items()):
             if rid.lower() not in low_live:
@@ -1361,9 +1778,10 @@ def cc_stale_refs(db_path, cfg, state=None, tenant=None):
                 sql = ("SELECT w.company_id, t.id, a.id, COALESCE(a.openclaw_agent_id,''), COALESCE(%s,1) "
                        "FROM tasks t JOIN agents a ON a.id=t.assigned_agent_id "
                        "JOIN workspaces w ON w.id=a.workspace_id "
-                       "WHERE COALESCE(t.assigned_agent_id,'')<>'' AND COALESCE(w.archived_at,'')='' "
+                       "WHERE COALESCE(t.assigned_agent_id,'')<>'' AND COALESCE(%s,'')='' "
                        "AND lower(COALESCE(t.status,'')) NOT IN (%s)" % (
-                           "a.is_active" if has_active else "1", ph))
+                           "a.is_active" if has_active else "1",
+                           "w.archived_at" if "archived_at" in ws_cols else "NULL", ph))
                 if "archived_at" in t_cols:
                     sql += " AND COALESCE(t.archived_at,'')=''"
                 sql += co_sql + " ORDER BY w.company_id, t.id"
@@ -1398,12 +1816,17 @@ def board_unresolved(db_path, cfg, tbl=None, state=None, tenant=None):
             "SELECT a.openclaw_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id" +
             (where.replace("archived_at", "w.archived_at") if where else " WHERE 1=1"), co_args)} \
             if "openclaw_agent_id" in _cols(db, "agents") else None
+        # head card id -> the live agent it answers for (None: this board has no binding column to read)
+        answers = None if bound is None else {r[0]: str(r[1] or r[0]).lower() for r in db.execute(
+            "SELECT id, openclaw_agent_id FROM agents") if str(r[1] or r[0]).lower() in low_live}
         # resolver rank 2: a live workspace of the group must name the head. A group row archived
-        # by someone else leaves the head with no workspace to answer from.
+        # by someone else leaves the head with no workspace to answer from. A kept department of the
+        # group is headed by its own agent: that does not name the group's head.
         group_named = "head_agent_id" in cols and "department_group" in cols
-        named = {str(r[0] or "").lower() for r in db.execute(
-            "SELECT department_group FROM workspaces%s%s head_agent_id IS NOT NULL AND head_agent_id<>''" % (
-                where, " AND" if where else " WHERE"), co_args)} if group_named else set()
+        heads_on = [(r[0], str(r[1] or "").lower(), r[2]) for r in db.execute(
+            "SELECT slug, %s, head_agent_id FROM workspaces%s" % ("department_group" if group_named else "NULL", where),
+            co_args) if r[2]] if "head_agent_id" in cols else []
+        named = {g for _s, g, c in heads_on if answers is None or answers.get(c) == _head_agent(g, tbl).lower()}
         sql = "SELECT slug, %s, company_id FROM workspaces%s" % (
             "department_group" if "department_group" in cols else "NULL", where) \
             if "company_id" in cols else "SELECT slug, %s, NULL FROM workspaces%s" % (
@@ -1429,6 +1852,8 @@ def board_unresolved(db_path, cfg, tbl=None, state=None, tenant=None):
             head = _head_agent(group) if group else ""
             if head and head.lower() in low_live and (not group_named or str(group or "").lower() in named):
                 continue
+            if not own and not head and answers and any(s == slug and c in answers for s, _g, c in heads_on):
+                continue  # a client's own team with no agent of its own, headed by a live agent's card
             out.append(slug)
         return sorted(out)
     finally:
@@ -1821,7 +2246,8 @@ def reindex_after_moves(depts_root, moved):
 CC_APP_CANDIDATES = ("~/projects/command-center", "/data/projects/command-center",
                      "~/projects/blackceo-command-center", "/data/projects/blackceo-command-center",
                      "~/projects/mission-control", "~/blackceo-command-center",
-                     "/opt/mission-control", "/app")
+                     "/opt/mission-control", "/app",
+                     "~/.openclaw/command-center", "~/.openclaw/workspaces/command-center", "~/command-center")
 
 
 def cc_app_dir(db):
@@ -1829,7 +2255,8 @@ def cc_app_dir(db):
     the board's folder, then the same checkout list update-skills.sh walks (the
     board can live in ``~/data`` while the app runs from ``~/projects/mission-control``).
     None when no checkout has one."""
-    cands = [os.environ.get("CC_APP_DIR") or "", str(Path(db).parent)] + list(CC_APP_CANDIDATES)
+    cands = [os.environ.get("CC_APP_DIR") or "", str(_APP_OF.get(os.path.realpath(db)) or ""),
+             str(Path(db).parent)] + list(CC_APP_CANDIDATES)
     for raw in cands:
         if raw and (Path(os.path.expanduser(raw)) / ".env.local").is_file():
             return Path(os.path.expanduser(raw))
@@ -1879,8 +2306,11 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
         report["reindex"] = reindex_after_moves(depts_root, report["homes"] or retry)
         report["sop_gap"] = sop_placement_gap(depts_root, tbl)
         report["dangling_links"] = [d for r in (depts_root if isinstance(depts_root, (list, tuple)) else [depts_root]) for d in dangling_department_links(r)]
-    db = find_cc_db(root, state)
-    report["cc"] = reconcile_cc(db, cfg, state, tbl) if db else {"skipped": "no Command Center database"}
+    try:
+        db = find_cc_db(root, state)
+        report["cc"] = reconcile_cc(db, cfg, state, tbl) if db else {"skipped": "no Command Center database"}
+    except BoardUnproven as exc:
+        db, report["cc"] = None, {"skipped": str(exc)}
     if db:
         report["persona_context"] = persona_context(db, root)
     return report
