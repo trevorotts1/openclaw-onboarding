@@ -1687,6 +1687,7 @@ jobs:
           # the same pattern as the Skill 41 L0 checklist step above.
           bash 53-book-writer/verify.sh
           bash 53-book-writer/qc-book-writer.sh
+          python3 -I tests/unit/dec22-u21-book-writer-verify-no-board.test.py
           echo "✓ Skill 53 book-writer: verify.sh + QC battery green"
 
       - name: Skill 41 browser-harness static gate (L0) + negative self-test

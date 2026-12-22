@@ -1196,6 +1196,10 @@ def run(bk: Book) -> int:
 # is a VIEW, never a gate, and can never affect this assembler's exit code.
 # ---------------------------------------------------------------------------
 def _mc_board_begin(run_dir):
+    # Explicit off switch for verify/golden runs (belt and braces alongside the
+    # mc_board no-op when COMMAND_CENTER_URL/MISSION_CONTROL_URL are unset).
+    if os.environ.get("BOOK_WRITER_NO_BOARD", "").strip():
+        return None
     try:
         import mc_board
         # FIX-BK-DEPT-01: "books" was never a real, seeded department (no script

@@ -288,7 +288,11 @@ else
     trap 'rm -rf "$TMP" "$DLROOT"' EXIT
     mkdir -p "$TMP/run"
     cp -R "$EX/run/." "$TMP/run/"
-    if BOOK_WRITER_DELIVERY_ROOT="$DLROOT" bash "$SKILL_DIR/book-writer-entry.sh" --run-dir "$TMP" >/dev/null 2>&1; then
+    # Never create a client-visible Command Center card from a verify run: the golden
+    # tmp run dir would open a real "Book Writer — tmp.*" task on any box whose env
+    # carries COMMAND_CENTER_URL / MISSION_CONTROL_URL. Board disabled = clean no-op.
+    if env -u COMMAND_CENTER_URL -u MISSION_CONTROL_URL BOOK_WRITER_NO_BOARD=1 \
+        BOOK_WRITER_DELIVERY_ROOT="$DLROOT" bash "$SKILL_DIR/book-writer-entry.sh" --run-dir "$TMP" >/dev/null 2>&1; then
         FRESH="$(find "$TMP/delivery" -maxdepth 2 -name PROCESS-CERTIFICATE.json 2>/dev/null | head -1)"
         if [ -n "$FRESH" ]; then
             FSHA="$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["certificate_sha"])' "$FRESH")"
