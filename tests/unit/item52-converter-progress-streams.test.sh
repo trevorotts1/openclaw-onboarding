@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Item 52: the converter's agents.delete takes ~89 s per agent on some Docker
-# boxes (openclaw-lydh 70+ min, c54p ~10 min) and the updater captured its
+# boxes (one took 70+ min, another ~10 min) and the updater captured its
 # whole output in $(...), so the roll's job log did not grow and the roll
 # judged the box stalled. The REAL oc_convert_core_company must pass each
 # converter line to stderr while the converter is still running, and must

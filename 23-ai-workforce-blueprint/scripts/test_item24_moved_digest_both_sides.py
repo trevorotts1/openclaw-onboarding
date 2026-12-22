@@ -54,10 +54,10 @@ class MovedDigest(unittest.TestCase):
         receipt = {"files_moved": [str(ident)], "moved_hashes": {str(ident): sha(recorded)}}
         return CONV._moved_digests_ok(receipt, tmp / "departments", None)[0]
 
-    def test_hy5t_handoffs_regenerated_plus_title_and_card(self):
+    def test_handoffs_regenerated_plus_title_and_card(self):
         self.assertTrue(self.check(head(), head(handoffs="Audio, Video, Legal, Billing", card=True)))
 
-    def test_leanne_core05_library_and_card(self):
+    def test_core05_library_and_card(self):
         self.assertTrue(self.check(head(), head(library="a, b, billing, legal", card=True)))
 
     def test_card_and_its_title_only(self):

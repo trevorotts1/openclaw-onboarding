@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Beverly prevent: a moved file that later changes INSIDE a CORE-05 machine block
+"""Redaction protection: a moved file that later changes INSIDE a CORE-05 machine block
 still passes via moved_hashes_outside; any outside change, forged marker, or an
 old receipt without the field behaves as before.  Run: python3 -I test_moved_outside_block.py"""
 import hashlib, importlib.util, shutil, sys, tempfile, unittest

@@ -106,7 +106,7 @@ class T(unittest.TestCase):
             self.assertIn(str(self.zhc), err)
 
     def test_refused_downloads_never_takes_a_stale_legacy_copy(self):
-        # Barrett's Mac: live company in Downloads, an old June copy in ~/clawd.
+        # A client Mac: live company in Downloads, an old June copy in ~/clawd.
         (self.zhc / "media-boss-pro").mkdir()
         (self.legacy / "media-boss-pro").mkdir()
         got, err, _ = self.resolve(deny=True)
@@ -114,8 +114,8 @@ class T(unittest.TestCase):
         self.assertIn("WARN: cannot read", err)
 
     def test_refused_downloads_never_takes_a_departments_link_as_the_company(self):
-        # Star's Mac: ~/clawd/zero-human-company holds only a departments link.
-        (self.zhc / "star-co").mkdir()
+        # Another client Mac: ~/clawd/zero-human-company holds only a departments link.
+        (self.zhc / "client-co").mkdir()
         (self.legacy / "departments").symlink_to(self.ws)
         self.assertIsNone(self.resolve(deny=True)[0])
 

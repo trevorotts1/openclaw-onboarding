@@ -464,7 +464,7 @@ _is_excluded() {
     # published book — proper names are the intended content, not incidental.
     */22-book-to-persona-coaching-leadership-system/personas/*) return 0 ;;
     # The operator co-mingling-guard skill exists specifically to repeatedly
-    # name the BlackCEO operator team (Trevor / LeAnne / Spaulding) so a
+    # name the BlackCEO operator team (the owner and team members) so a
     # client box never routes to them as "workers" — see this script's own
     # ALWAYS_ON_TOKENS comment: "the AGENCY and operator team members are NOT
     # clients." One operator team member's surname also happens to match a

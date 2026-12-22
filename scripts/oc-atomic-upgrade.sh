@@ -1172,7 +1172,7 @@ _down_over_budget() {
   # NEW_GATEWAY_RAN does not switch the rule off: _rollback keeps the new build in that case (_keep_new_binary),
   # so a doctor killed at the budget ends with the new build kept and the gateway restarted, just sooner.
   elapsed=$(( $(_now) - DOWN_STARTED ))
-  # Dec 19 2026 (er-spaulding: doctor killed AT 300s, the restart after it made the outage 332s): the window
+  # Dec 19 2026 (a client box: doctor killed AT 300s, the restart after it made the outage 332s): the window
   # closes a tenth of the budget early, so the restart that follows a kill still lands inside the budget.
   [ "$elapsed" -ge "$(( DOWN_BUDGET - DOWN_BUDGET / 10 ))" ] || return 1
   return 0
@@ -1262,7 +1262,7 @@ _trap_exit() {
 # the proof is a bounded poll, never a one-shot check. Shared by the quiesce and by the npm
 # window (_gateway_stop_for_npm). rc 1 = it is still there; the caller refuses to go on.
 # Seconds to wait for the gateway to leave after a stop. A new gateway that is still migrating
-# per-agent databases finishes each one before it honours SIGTERM (~3s each; Kofi Bryant, 59 agents,
+# per-agent databases finishes each one before it honours SIGTERM (~3s each; a 59-agent box,
 # 2026-12-15: it outlived the flat 60s, the run refused to stop, refused to roll back, and the box
 # sat down ~7.5 min). So the default scales with the agent count; an explicit
 # OC_ATOMIC_BOOTOUT_TIMEOUT always wins. Capped at 600.
@@ -1770,7 +1770,7 @@ _term_by_identity() {
   _poll 3 _pid_gone "$pid"
 }
 
-# Dec 19 2026 (er-spaulding roll): the app Sparkle-updated itself to 2026.12.15 mid-roll while the gateway was
+# Dec 19 2026 (a client roll): the app Sparkle-updated itself to 2026.12.15 mid-roll while the gateway was
 # 2026.12.8 and then refused to connect. On every launch the app copies ITS OWN key autoUpdateEnabled (missing =
 # on) into SUEnableAutomaticChecks / SUAutomaticallyUpdate, so setting only the two Sparkle keys never sticks:
 # all three are set to false, and only while the app is QUIT (a running app rewrites its preferences on exit).
@@ -2458,7 +2458,7 @@ _migrate_state_with_doctor() {
   _repair_fts5 || return 1
   out="$(mktemp "${TMPDIR:-/tmp}/oc-doctor.XXXXXX")" || {
     DOCTOR_WHY="could not create a temp file for the doctor output"; return 1; }
-  # THE WORKSPACE-MOVE PROOF, BEFORE DOCTOR (v1.9.1, er-spaulding roll Dec 19 2026). The gateway is stopped
+  # THE WORKSPACE-MOVE PROOF, BEFORE DOCTOR (v1.9.1, a client roll Dec 19 2026). The gateway is stopped
   # now, so the state database can be read (read-only) and every moved department folder proven a plain
   # move from the database's own workspace records (old path is a link left by the move, records belong to it, it
   # resolves to a directory that owns none, no two share a destination). When EVERY finding is plain
@@ -2899,7 +2899,7 @@ _rollback() {
   # into a keep-new-binary run.
   if [ "$DOCTOR_RAN" = "1" ] && [ "$DOCTOR_BOUNDED_BY_DOWN" != "1" ]; then _keep_new_binary "$why"; return $?; fi
   # The gateway died while the new build was installing under it: that new gateway may have migrated agent
-  # databases (59 of them, ~3 s each, on Kofi), which the previous build cannot read. Same rule as DOCTOR_RAN.
+  # databases (59 of them, ~3 s each), which the previous build cannot read. Same rule as DOCTOR_RAN.
   if [ "$NEW_GATEWAY_RAN" = "1" ]; then _keep_new_binary "$why"; return $?; fi
   if [ "$DOCTOR_BOUNDED_BY_DOWN" = "1" ] && [ "$DOCTOR_RAN" = "1" ]; then
     _warn "doctor was recorded as having exited 0 AND as killed by the ${DOWN_BUDGET}s down-time rule; the down-time rule wins: restoring the config copy and starting the previous build"

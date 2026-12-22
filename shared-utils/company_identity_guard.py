@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Refuse template placeholder company ids; report (never repair) a company split.
 
-Item 59: Command Center installs were seeded as "default"/"my-company"/
-"your-company"/"stephanie" while build-state held the client's real company.
+Item 59: Command Center installs were seeded with a template placeholder company id
+while build-state held the client's real company.
 The real name/slug is captured at the interview and is the only identity the
 installer may write; a placeholder or a board owned by another company stops
 the run with a report. Nothing here edits any file.
@@ -43,7 +43,7 @@ def check(state, env, slug=''):
         problems.append('company split: install slug %r but this board (.env.local COMPANY_SLUG) belongs to %r; '
                         'not inventing a new company, an operator must pick the canonical identity' % (real, board))
     elif not real and board and state.get('companyName'):
-        # Dr. Tola / Lyric: no companySlug, so seed-workspaces.py would slugify the display name (same regex).
+        # no companySlug: seed-workspaces.py would slugify the display name (same regex).
         invented = re.sub(r'[^a-z0-9]+', '-', state['companyName'].lower()).strip('-')
         if invented != board:
             problems.append('company split: build-state has no companySlug, so the seeder would invent %r from the '

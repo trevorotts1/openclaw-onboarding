@@ -252,10 +252,10 @@ CORE05_BLOCK = re.compile(r"<!-- CORE-05:BEGIN ([A-Za-z0-9_-]+) -->")
 CORE05_BEGIN = "<!-- CORE-05:BEGIN %s -->"
 CORE05_END = "<!-- CORE-05:END %s -->"
 REPLACEMENT = "the CEO"
-# "Stephanie (AI CEO)", "Stefanie (AI CEO, #34)".
+# "OldPersona (AI CEO)", "OldPersona (AI CEO, #34)".
 TAGGED_TOP = re.compile(
     r"([A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*){0,3})\s*\(AI\s+CEO[^)]*\)")
-# "You are Stephanie, the AI CEO."
+# "You are OldPersona, the AI CEO."
 SELF_TOP = re.compile(
     r"\b(?:You are|I am)\s+([A-Z][\w.'’-]*),?\s+the\s+AI\s+CEO\b")
 

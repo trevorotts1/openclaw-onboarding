@@ -1,0 +1,21 @@
+{
+ "name": "no-client-names-guard",
+ "was": "no-client-names-guard.yml",
+ "script": "scripts/ci/fast-guards.d/no-client-names-guard.sh",
+ "python311": true,
+ "suite": "secrets-and-credentials",
+ "events": {
+  "push": {
+   "branches": [
+    "main"
+   ],
+   "paths": null
+  },
+  "pull_request": {
+   "branches": [
+    "main"
+   ],
+   "paths": null
+  }
+ }
+}

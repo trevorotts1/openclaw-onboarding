@@ -192,7 +192,7 @@ class G3Grouping(unittest.TestCase):
 
 class G4LegacyHeadAndStaleRefs(unittest.TestCase):
     def _ambiguous_fixture(self, tmp):
-        """The 11-group ambiguous board (Lyric Hawkins Mac 2:41 PM evidence): every group has
+        """The 11-group ambiguous board (a client Mac 2:41 PM evidence): every group has
         its own head card bound to the live head id, AND a legacy specialty card (the head of
         that specialty's workspace, e.g. head-agent-audio for audio) still bound to the same
         live id: rank 1 answers twice."""
@@ -269,7 +269,7 @@ class G4aHeadLink(unittest.TestCase):
 
 
 class G6ArchivedHead(unittest.TestCase):
-    """Dec 22 Nicole Hill: reconcile_cc picked ARCHIVED workspace 'anthology' (department_group
+    """Dec 22: reconcile_cc picked ARCHIVED workspace 'anthology' (department_group
     marketing-growth, id sorts first) as the marketing-growth head: re-bound head-agent-anthology
     to dept-marketing-growth, unbound head-agent-marketing, and cleared head_agent_id on the five
     live marketing-growth workspaces (board_unresolved=5)."""

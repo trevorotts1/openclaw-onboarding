@@ -3,10 +3,9 @@
 
     python3 -I tests/unit/dec22-u2-ceo-id-not-main.test.py
 
-Boxes whose CEO is dept-master-orchestrator (no "main" agent at all - Maria
-Anderson, Lyric Hawkins, Jocelyn McClure) had cron jobs owned by the literal
-"main" that no converter pass re-pointed, and a Command Center CEO card bound
-to "main" left flagged as dead-bound.
+Boxes whose CEO is dept-master-orchestrator (no "main" agent at all) had cron
+jobs owned by the literal "main" that no converter pass re-pointed, and a
+Command Center CEO card bound to "main" left flagged as dead-bound.
 
   U2.1  _repoint_ceo_jobs: jobs whose agentId is the non-live CEO literal
         "main" (or the older "dept-ceo") are re-pointed to the live CEO via
@@ -66,7 +65,7 @@ ENTRIES[CEO] = {"name": roster.CEO_DISPLAY_NAME}
 ENTRIES["dept-presentations"] = {"name": roster.KEPT_LABELS["dept-presentations"]}
 ENTRIES["dept-podcast"] = {"name": roster.KEPT_LABELS["dept-podcast"]}
 ENTRIES["dept-rescue-rangers"] = {"name": "Rescue Rangers"}
-ENTRIES["dept-executive-office"] = {"name": "Executive Office"}
+ENTRIES["dept-custom-a"] = {"name": "Custom Dept A"}
 CFG = {"agents": {"entries": ENTRIES, "ownership": "explicit"},
        "bindings": [{"agentId": CEO, "match": {"channel": "telegram"}}]}
 
@@ -313,7 +312,7 @@ class JobRepoint(_TmpCase):
 # ── U2.2: the CEO card in reconcile_cc ─────────────────────────────────────
 class CeoCard(_TmpCase):
     def test_master_card_bound_to_non_live_main_is_repointed_to_the_live_ceo(self):
-        # Maria shape: the master CEO card is bound to the non-live "main" and a
+        # Shape A: the master CEO card is bound to the non-live "main" and a
         # second card already carries the live CEO id -> re-point the master card and
         # leave ONE card per live id (live_id_on_two_cards empty), nothing dead-bound.
         db = _make_board(self.tmp / "m.db", """
@@ -458,7 +457,7 @@ class RoutingWalk(_TmpCase):
         self.assertEqual(gap_after, [])
 
     def test_a_master_card_bound_to_the_wrong_id_clears_too(self):
-        # Maria/Lyric shape: master card bound to non-live "main" plus a second card on
+        # Shape B: master card bound to non-live "main" plus a second card on
         # the live CEO id -> the walk reports the dead-bound card; the reconcile leaves
         # one card on the live CEO and the walk has no CEO gap at all.
         db = _make_board(self.tmp / "m.db", """

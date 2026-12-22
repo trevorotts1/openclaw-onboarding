@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dec 19 cron repoint: agent AND session move in ONE gateway edit; no direct DB write.
 
-Real failure (Beverly Sanders' box, jobs ec5b6af3 3e7b1bab fb9cef90): _cron_repoint passed
+Real failure (a client box, jobs ec5b6af3 3e7b1bab fb9cef90): _cron_repoint passed
 only --agent, the gateway answered INVALID_REQUEST (session key still on the old agent), then
 the DB fallback wrote the store directly and the gateway view disagreed with the store.
 

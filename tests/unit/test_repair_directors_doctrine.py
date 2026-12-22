@@ -216,7 +216,7 @@ class TestRepairDirectorsDoctrine(unittest.TestCase):
         self.assertEqual(rep["ai_ceo_name_source"], "default")
         out = (box.depts / "ai-ceo" / "01-ai-ceo" / "how-to.md").read_text()
         self.assertIn("AI CEO", out)
-        for persona in ("Stephanie", "Stefanie"):
+        for persona in ("OldPersona",):
             self.assertNotIn(persona, out)
             self.assertNotIn(persona, json.dumps(rep))
 
@@ -273,7 +273,7 @@ class TestRepairDirectorsDoctrine(unittest.TestCase):
 
     def test_script_source_hardcodes_no_persona_name(self):
         src = SCRIPT.read_text()
-        for persona in ("Stephanie", "Stefanie", "Trevor", "BlackCEO"):
+        for persona in ("OldPersona", "Trevor", "BlackCEO"):
             self.assertNotIn(persona, src)
 
 
