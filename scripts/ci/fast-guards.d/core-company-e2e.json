@@ -24,7 +24,8 @@
     "tests/unit/dec21-fable-l-converter-faults.test.py",
     "tests/unit/dec21-fable-f-planner-blind-spot.test.py",
     "tests/unit/dec22-u4-settings-proof-resnapshot.test.py",
-    "tests/unit/dec22-u6-routing-walk-repoint.test.py"
+    "tests/unit/dec22-u6-routing-walk-repoint.test.py",
+    "tests/unit/dec21-fable-g2-reconcile-before-gate.test.py"
    ]
   },
   "pull_request": {
@@ -46,7 +47,8 @@
     "tests/unit/dec21-fable-l-converter-faults.test.py",
     "tests/unit/dec21-fable-f-planner-blind-spot.test.py",
     "tests/unit/dec22-u4-settings-proof-resnapshot.test.py",
-    "tests/unit/dec22-u6-routing-walk-repoint.test.py"
+    "tests/unit/dec22-u6-routing-walk-repoint.test.py",
+    "tests/unit/dec21-fable-g2-reconcile-before-gate.test.py"
    ]
   }
  }
