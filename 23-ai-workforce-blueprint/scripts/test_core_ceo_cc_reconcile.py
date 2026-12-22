@@ -268,6 +268,76 @@ class G4aHeadLink(unittest.TestCase):
         self.assertEqual(repair.board_unresolved(db, CFG, state={"companyId": "co"}), [])
 
 
+class G6ArchivedHead(unittest.TestCase):
+    """Dec 22 Nicole Hill: reconcile_cc picked ARCHIVED workspace 'anthology' (department_group
+    marketing-growth, id sorts first) as the marketing-growth head: re-bound head-agent-anthology
+    to dept-marketing-growth, unbound head-agent-marketing, and cleared head_agent_id on the five
+    live marketing-growth workspaces (board_unresolved=5)."""
+
+    LIVE_WS = ("marketing", "communications", "community-management", "paid-advertisement", "social-media")
+
+    def _fixture(self, tmp, anthology_bound=False):
+        cards = "'head-agent-anthology'" if anthology_bound else "NULL"
+        lines = ["INSERT INTO workspaces VALUES ('anthology','Anthology','anthology','co',%s,'marketing-growth','2026-09-06');"
+                 % cards]
+        for slug in self.LIVE_WS:
+            lines.append("INSERT INTO workspaces VALUES ('%s','%s','%s','co','head-agent-marketing','marketing-growth',NULL);"
+                         % (slug, slug.title(), slug))
+        lines.append("INSERT INTO agents VALUES ('head-agent-marketing','marketing','Marketing','Head',0,'dept-marketing-growth',1);")
+        lines.append("INSERT INTO agents VALUES ('head-agent-anthology','anthology','Anthology','Head',0,%s,1);"
+                     % ("'dept-marketing-growth'" if anthology_bound else "NULL"))
+        return make_board(tmp / "m.db", "\n".join(lines))
+
+    def _assert_kept(self, db):
+        c = sqlite3.connect(str(db))
+        bound = dict(c.execute("SELECT id, COALESCE(openclaw_agent_id,'') FROM agents WHERE id IN "
+                               "('head-agent-marketing','head-agent-anthology')").fetchall())
+        heads = dict(c.execute("SELECT slug, COALESCE(head_agent_id,'') FROM workspaces WHERE archived_at IS NULL "
+                               "AND slug IN ('marketing','communications','community-management','paid-advertisement','social-media')").fetchall())
+        arch = c.execute("SELECT archived_at, COALESCE(head_agent_id,'') FROM workspaces WHERE id='anthology'").fetchone()
+        c.close()
+        self.assertEqual(bound["head-agent-marketing"], "dept-marketing-growth")   # live head binding kept
+        self.assertNotEqual(bound["head-agent-anthology"], "dept-marketing-growth")  # archived card never rebound
+        for slug in self.LIVE_WS:
+            self.assertEqual(heads[slug], "head-agent-marketing", slug)  # live workspaces keep their head
+        self.assertEqual(arch[0], "2026-09-06")                        # archived row stays archived
+        self.assertEqual(arch[1], "")                                  # and gets no head from the reconcile
+        stale = repair.cc_stale_refs(db, CFG, state={"companyId": "co"})
+        self.assertEqual(stale["tasks_on_dead_cards"], [])
+        self.assertEqual(stale["dead_bound"], [])
+        self.assertEqual(stale["live_id_on_two_cards"], [])
+        self.assertEqual(repair.board_unresolved(db, CFG, state={"companyId": "co"}), [])
+
+    def test_archived_alias_workspace_is_never_the_head_and_live_bindings_survive(self):
+        tmp = Path(tempfile.mkdtemp(prefix="G6a-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        db = self._fixture(tmp, anthology_bound=False)
+        repair.reconcile_cc(db, CFG, {"companyId": "co"})
+        self._assert_kept(db)
+
+    def test_archived_card_bound_elsewhere_is_unbound_not_kept_as_head(self):
+        tmp = Path(tempfile.mkdtemp(prefix="G6b-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        db = self._fixture(tmp, anthology_bound=True)
+        repair.reconcile_cc(db, CFG, {"companyId": "co"})
+        self._assert_kept(db)
+
+    def test_a_live_group_workspace_with_no_prior_head_binding_still_gets_its_head_card(self):
+        tmp = Path(tempfile.mkdtemp(prefix="G6c-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        db = make_board(tmp / "m.db", """
+            INSERT INTO workspaces VALUES ('dept-marketing-growth','Marketing & Growth','marketing-growth','co',NULL,'marketing-growth',NULL);
+        """)
+        repair.reconcile_cc(db, CFG, {"companyId": "co"})
+        c = sqlite3.connect(str(db))
+        card = c.execute("SELECT id, workspace_id, openclaw_agent_id FROM agents WHERE lower(openclaw_agent_id)='dept-marketing-growth'").fetchall()
+        head = c.execute("SELECT head_agent_id FROM workspaces WHERE id='dept-marketing-growth'").fetchone()
+        c.close()
+        self.assertEqual(card, [("head-agent-dept-marketing-growth", "dept-marketing-growth", "dept-marketing-growth")])
+        self.assertEqual(head[0], "head-agent-dept-marketing-growth")
+        self.assertEqual(repair.board_unresolved(db, CFG, state={"companyId": "co"}), [])
+
+
 class RollbackTasks(unittest.TestCase):
     def test_restore_cc_tasks_puts_the_moved_task_back_for_a_restored_agent(self):
         tmp = Path(tempfile.mkdtemp(prefix="G4roll-"))
