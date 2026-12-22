@@ -6577,6 +6577,44 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
     row["restored"] = True
 
 
+def _restore_cc_tasks(box, receipt, ids):
+    """A4 step 3: put back every task reconcile_cc moved off a restored agent's card
+    (compare-and-set on the target the board move wrote). Returns rows restored."""
+    want = {str(x) for x in (ids or ()) if x}
+    if not want or not (receipt.get("cc_tasks_moved") or []):
+        return 0
+    db = repair.find_cc_db(box.root, box.st()) if repair is not None else None
+    if not db:
+        return 0
+    import sqlite3
+    con = sqlite3.connect(str(db))
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(tasks)")}
+        if not {"id", "assigned_agent_id"} <= cols:
+            return 0
+        n = 0
+        with con:
+            for r in list(receipt.get("cc_tasks_moved") or []):
+                if not isinstance(r, dict) or str(r.get("from") or "") not in want:
+                    continue
+                cur = con.execute("SELECT assigned_agent_id FROM tasks WHERE id=?", (r.get("task"),)).fetchone()
+                if not cur or cur[0] != r.get("to"):
+                    continue  # reassigned since: a later edit owns it
+                if "assignment_version" in cols:
+                    v = con.execute("SELECT COALESCE(assignment_version,0) FROM tasks WHERE id=?",
+                                    (r["task"],)).fetchone()
+                    sets, args = "assigned_agent_id=?, assignment_version=?", [r["from"], int((v or [0])[0] or 0) + 1]
+                else:
+                    sets, args = "assigned_agent_id=?", [r["from"]]
+                if con.execute("UPDATE tasks SET " + sets + " WHERE id=? AND assigned_agent_id=?",
+                               args + [r["task"], r["to"]]).rowcount:
+                    n += 1
+                    receipt["cc_tasks_moved"].remove(r)
+        return n
+    finally:
+        con.close()
+
+
 def _failure_kind(why, agent_id):
     """The reason with this agent's id and any numbers (request ids, ports) dropped, so
     the same refusal for two agents compares equal."""
@@ -6618,6 +6656,16 @@ def _note_step_failures(receipt, failed):
     receipt["step_failures"] = now
 
 
+def _record_cc_tasks(receipt, res):
+    """Record the board task moves reconcile_cc made, {task, from, to}, for rollback."""
+    for row in (res or {}).get("tasks_moved") or ():
+        if isinstance(row, dict) and row.get("task") and row.get("from") and row.get("to"):
+            key = (row["task"], row["from"], row["to"])
+            if not any(isinstance(r, dict) and (r.get("task"), r.get("from"), r.get("to")) == key
+                       for r in receipt.get("cc_tasks_moved") or ()):
+                receipt.setdefault("cc_tasks_moved", []).append(dict(row))
+
+
 _ROUTING_WHY = ""  # why the last routing walk failed (gaps and the board read error), for rule 9 and the STATUS line
 
 
@@ -6654,7 +6702,12 @@ def _routing_unresolved(box):
         try:
             db = repair.find_cc_db(box.root, box.st())
             if db:
-                out += ["board:%s" % s for s in repair.board_unresolved(db, cfg)]
+                out += ["board:%s" % s for s in repair.board_unresolved(db, cfg, state=box.st())]
+                if hasattr(repair, "cc_stale_refs"):
+                    stale = repair.cc_stale_refs(db, cfg, state=box.st())
+                    out += ["card:%s" % row[1] for row in stale.get("dead_bound") or ()]
+                    out += ["task:%s" % row[1] for row in stale.get("tasks_on_dead_cards") or ()]
+                    out += ["card:%s" % row[1] for row in (stale.get("live_id_on_two_cards") or ()) if isinstance(row, (list, tuple)) and len(row) > 1]
         except Exception as exc:  # noqa: BLE001 - a board that cannot be read cannot be proven
             print("%s routing walk: Command Center board unreadable: %s" % (P, exc))
             out.append("board:unreadable")
@@ -6718,8 +6771,10 @@ def _fix_board_link(box, receipt, slug):
             res = repair.reconcile_cc(db, box.cfg(), box.st())
             for k, v in (res.pop("was", None) or {}).items():
                 receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+            _record_cc_tasks(receipt, res)
             flush_receipt(box, receipt)
-            return changed or bool(res.get("rebound") or res.get("grouped") or res.get("head_rows"))
+            return changed or bool(res.get("rebound") or res.get("grouped") or res.get("head_rows")
+                                   or res.get("tasks_moved"))
         # Rule 9: the group row was archived by someone else, so the head has no workspace to answer
         # from and nothing may be bound into an archived workspace. The old agents answer instead.
         msg = "board row %s: its group row is archived (not by the converter); old agents of %s kept live" % (slug, group)
@@ -6890,6 +6945,7 @@ def _repair_step(box, state, receipt):
         print("%s warn: repair step failed: %s" % (P, exc))
     for k, v in ((report.get("cc") or {}).pop("was", None) or {}).items():
         receipt.setdefault("cc_rebound", {}).setdefault(k, v)  # what the board step moved, for rule 6
+    _record_cc_tasks(receipt, report.get("cc") or {})
     receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],
@@ -7757,6 +7813,13 @@ def do_rollback(box, remove_heads=False, only=None):
             st.pop(PHASE_KEY, None)
 
         _state_update(box, clear)
+    # A4 step 3: every task the board move reassigned for a restored agent goes back to it.
+    try:
+        _tasks_back = _restore_cc_tasks(box, receipt, [only] if only else None)
+        if _tasks_back:
+            print("%s rolled-back: %d task(s) returned to their restored card" % (P, _tasks_back))
+    except Exception as exc:  # noqa: BLE001 - named, never silent
+        print("%s warn: task restore failed: %s" % (P, exc))
     # Row A4: put the CEO's old name back when this conversion replaced it.
     old_name = str(receipt.get("ceo_name_before") or "")
     if old_name:
