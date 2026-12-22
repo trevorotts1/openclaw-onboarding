@@ -3745,6 +3745,36 @@ def _record_fold_moves(box, rows):
         print("fold-moves record not written (%s): %s" % (path, exc))
 
 
+def _rewrite_moved_keys_for_archive(receipt, src, dest):
+    """B2: a moved file key under the agent's folder follows the folder from
+    agents/<id>/ to agents-retired/<id>[-N]/ so later proofs need no fallback."""
+    if not isinstance(receipt, dict):
+        return False
+    src_s = str(src).rstrip("/")
+    dest_s = str(dest).rstrip("/")
+    aid = Path(src).name
+    changed = False
+    moved = receipt.get("moved_hashes")
+    if isinstance(moved, dict):
+        for key in list(moved):
+            ks = str(key)
+            if ks.startswith(src_s + "/"):
+                moved[dest_s + ks[len(src_s):]] = moved.pop(key)
+                changed = True
+            elif ks.startswith(aid + "/"):
+                moved[dest_s + ks[len(aid):]] = moved.pop(key)
+                changed = True
+    rows = receipt.get("files_moved")
+    if isinstance(rows, list):
+        for i, raw in enumerate(rows):
+            rs = str(raw)
+            if rs.startswith(src_s + "/"):
+                rows[i] = dest_s + rs[len(src_s):]
+                changed = True
+    return changed
+
+
+
 def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     """MOVE agents/<id> -> agents-retired/<id> (rename only, bytes intact).
 
@@ -3779,6 +3809,7 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     _fold_rows = _fold_move_rows(src, dest)
     _move_folder(src, dest)
     _record_fold_moves(box, _fold_rows)
+    _rewrite_moved_keys_for_archive(receipt, src, dest)
     # R1 retention stamp: written into the folder that just landed in
     # agents-retired/, atomically (temp file + os.replace in same dir),
     # before this record is returned/receipted. A crash between rename and
@@ -5344,6 +5375,29 @@ def _outside_digest(text):
     return None if _core_files is None else _core_files.outside_digest(text)
 
 
+_EMPTY_SHA = hashlib.sha256(b"").hexdigest()
+_BAD_KEY_HEADS = ("None", "null", "")
+
+
+def _recorded_all_machine(box, digests):
+    """True when the rewrite ledger (<root>/state/sop-transformations.json) proves
+    a recorded digest was itself written by our writer with an empty outside."""
+    if box is None or not digests:
+        return False
+    try:
+        rows = _json(Path(box.root) / "state" / "sop-transformations.json").get("transformations") or []
+    except Exception:  # noqa: BLE001 - unreadable ledger is no proof
+        return False
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("new_file_sha256") in digests \
+                and row.get("authority") in ("core-05", "core-files") \
+                and row.get("new_outside_sha256") == _EMPTY_SHA:
+            return True
+    return False
+
+
 def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     """Every moved file still hashes to its recorded ``moved_hashes`` digest.
 
@@ -5356,15 +5410,28 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     workspace copy (link-shared restamp; old bytes in .bak-unify beside).
     Requires ``box``; legacy callers without it keep the strict proof.
     Non-shared mismatches and non-canonical shared bytes still FAIL.
+
+    Fable B: machine-only moved files re-baseline with a receipt row; archived
+    agents' files are found under agents-retired/<id>[-N]; None/ keys drop;
+    every mismatch is listed in moved_mismatches. Re-baselines are flushed
+    when ``box`` is given.
     """
     if not isinstance(receipt, dict):
         return True, ""
+    if box is not None and receipt.get("rewrite_in_progress"):
+        try:
+            _recover_rewrite_in_progress(box, receipt, depts_root, agents_dir)
+        except Exception:  # noqa: BLE001 - recovery never weakens the proof
+            pass
     moved_hashes = receipt.get("moved_hashes")
     if not isinstance(moved_hashes, dict) or not moved_hashes:
         return True, ""
     canonical = _canonical_shared_digests(box)
     outside = receipt.get("moved_hashes_outside")
     outside = outside if isinstance(outside, dict) else {}
+    rebaseline = []
+    dropped = []
+    mismatches = []
 
     def _passes(path_text, now, digests):
         if now in digests:
@@ -5387,6 +5454,15 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             # after the digest was recorded: compare client text on BOTH sides.
             if _core_files.matches_archived_prior(path_text, text, digests):
                 return True
+            # B1: nothing outside our own blocks: pass only when the recorded
+            # version was also all-machine (ledger row or empty outside digest).
+            live_client = _core_files.client_text(text)
+            if live_client is not None and not live_client.strip():
+                recorded_empty = any(d in outside for d in digests) and all(
+                    outside.get(d) == _EMPTY_SHA for d in digests if d in outside)
+                if _recorded_all_machine(box, digests) or recorded_empty:
+                    rebaseline.append((str(path_text), now, text))
+                    return True
             # Changed only INSIDE a machine block after recording (CORE-05 SCOPE-SOUL/MEMORY).
             # Keyed by the full digest it was taken with, so a digest another writer
             # re-recorded never borrows a stale outside digest.
@@ -5394,22 +5470,64 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             return bool(want) and _outside_digest(text) in want
         return False
 
+    def _archived_hit(key, retired):
+        """B2: resolve a moved-file path/key that now lives in agents-retired/<id>[-N]/."""
+        k = str(key)
+        if Path(k).is_absolute():
+            try:
+                k = str(Path(k).relative_to(Path(agents_dir))) if agents_dir else ""
+            except (ValueError, TypeError):
+                parts = Path(k).parts
+                k = "/".join(parts[parts.index("agents") + 1:]) if "agents" in parts else ""
+        if k.startswith("agents/"):
+            k = k[len("agents/"):]
+        head, _, rest = k.partition("/")
+        if not rest or head not in retired:
+            return None
+        root = Path(agents_dir).parent if agents_dir else Path(box.root)
+        for cand in [root / "agents-retired" / head / rest] + [
+                root / "agents-retired" / ("%s-%d" % (head, n)) / rest for n in (2, 3)]:
+            if cand.is_file():
+                return cand
+        return None
+
+    retired = _receipt_retired_ids(box, receipt) if box is not None else set()
     covered = set()
     for raw in receipt.get("files_moved") or ():
         text = str(raw)
+        head = text.split("/", 1)[0]
+        if "/" in text and not Path(text).is_absolute() and head in _BAD_KEY_HEADS:
+            dropped.append({"path": text, "why": "key has no workspace"})
+            continue
         digests = {moved_hashes[k] for k in _rel_keys(text, depts_root, agents_dir)
                    if k in moved_hashes}
         if not digests:
-            return False, "moved file digest missing: %s" % text
+            mismatches.append((text, "moved file digest missing: %s" % text))
+            continue
         covered |= _rel_keys(text, depts_root, agents_dir)
+        target = Path(text)
         try:
-            now = _sha(text)
+            now = _sha(target)
         except OSError:
-            return False, "moved file missing: %s" % text
-        if not _passes(text, now, digests):
-            return False, "moved file digest mismatch: %s" % text
+            # B2: the agent's folder was archived; look under agents-retired/<id>[-N]/.
+            hit = _archived_hit(text, retired)
+            if hit is None:
+                mismatches.append((text, "moved file missing: %s" % text))
+                continue
+            target = hit
+            try:
+                now = _sha(target)
+            except OSError:
+                mismatches.append((text, "moved file missing: %s" % text))
+                continue
+        if not _passes(target, now, digests):
+            mismatches.append((text, "moved file digest mismatch: %s" % text))
     for key, digest in moved_hashes.items():
         if key in covered:
+            continue
+        head = str(key).split("/", 1)[0]
+        if "/" in str(key) and not Path(str(key)).is_absolute() and head in _BAD_KEY_HEADS:
+            dropped.append({"path": str(key), "why": "key has no workspace"})
             continue
         if Path(str(key)).is_absolute():
             candidates = [Path(key)]
@@ -5420,13 +5538,57 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             candidates = [Path(base) / key for base in _bases if base]
         hit = next((p for p in candidates if p.is_file()), None)
         if hit is None:
-            return False, "moved file missing: %s" % key
+            # B2: a moved file whose agent was folded lives under agents-retired/<id>[-N].
+            hit = _archived_hit(key, retired)
+        if hit is None:
+            mismatches.append((str(key), "moved file missing: %s" % key))
+            continue
         try:
             now = _sha(hit)
         except OSError:
-            return False, "moved file missing: %s" % key
+            mismatches.append((str(key), "moved file missing: %s" % key))
+            continue
         if not _passes(hit, now, {digest}):
-            return False, "moved file digest mismatch: %s" % key
+            mismatches.append((str(key), "moved file digest mismatch: %s" % key))
+    # B5: every mismatch is recorded (first is the returned reason).
+    receipt["moved_mismatches"] = [
+        {"path": path_text, "why": reason} for path_text, reason in mismatches]
+    # B3: None/ keys dropped once.
+    if dropped:
+        seen = receipt.setdefault("moved_dropped", [])
+        known = {str(r.get("path")) for r in seen if isinstance(r, dict)}
+        for row in dropped:
+            if row["path"] not in known:
+                seen.append(row)
+                known.add(row["path"])
+    if mismatches:
+        if dropped and box is not None and hasattr(box, "receipt"):
+            try:
+                flush_receipt(box, receipt)
+            except Exception:  # noqa: BLE001 - a failed flush never weakens the proof
+                pass
+        return False, mismatches[0][1]
+    # B1: proof holds -- commit the machine-only re-baselines and flush.
+    if rebaseline:
+        now_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        rows = receipt.setdefault("moved_rebaselined", [])
+        for path_text, new, text in rebaseline:
+            keys = _rel_keys(path_text, depts_root, agents_dir)
+            old = {moved_hashes.get(k) for k in keys
+                   if k in moved_hashes and moved_hashes.get(k) != new}
+            for k in keys:
+                moved_hashes[k] = new
+            out_new = _outside_digest(text)
+            if out_new:
+                outside[new] = out_new
+            rows.append({"path": path_text, "old": sorted(x for x in old if x),
+                         "new": new, "why": "machine-only file", "utc": now_utc})
+        receipt["moved_hashes_outside"] = outside
+    if (rebaseline or dropped) and box is not None and hasattr(box, "receipt"):
+        try:
+            flush_receipt(box, receipt)
+        except Exception:  # noqa: BLE001 - a failed flush never weakens the proof
+            pass
     return True, ""
 
 
@@ -5617,6 +5779,11 @@ def _record_moved(receipt, written, depts_root, agents_dir):
     moved = []
     for raw in written or ():
         text = str(raw)
+        for key in _rel_keys(text, depts_root, agents_dir):
+            if Path(key).is_absolute() or "/" not in key:
+                continue
+            if key.split("/", 1)[0] in _BAD_KEY_HEADS:
+                raise HeadFilesFailed("moved file key has no workspace: %s" % key)
         moved.append(text)
         try:
             data = Path(text).read_bytes()
@@ -6831,6 +6998,59 @@ def _canary_gate(box):
     return "canary not proven: %s" % why
 
 
+def _recover_rewrite_in_progress(box, receipt, dr, ad):
+    """B4: a kill between repair.finish and _record_moved leaves a permanent
+    mismatch. When the receipt says a rewrite was in progress, re-record every
+    listed file whose client text equals the client text of its recorded version."""
+    rows = receipt.pop("rewrite_in_progress", None)
+    client_map = receipt.pop("rewrite_in_progress_client", None)
+    if not rows or _core_files is None:
+        return False
+    client_map = client_map if isinstance(client_map, dict) else {}
+    changed = False
+    moved = receipt.get("moved_hashes") if isinstance(receipt.get("moved_hashes"), dict) else {}
+    outside = receipt.get("moved_hashes_outside") if isinstance(receipt.get("moved_hashes_outside"), dict) else {}
+    for raw in rows:
+        text = str(raw)
+        p = Path(text)
+        if not p.is_file():
+            continue
+        try:
+            live_text = p.read_bytes().decode("utf-8")
+            live_client = _core_files.client_text(live_text)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if live_client is None:
+            continue
+        digests = {moved[k] for k in _rel_keys(text, dr, ad) if k in moved}
+        if not digests:
+            continue
+        if _sha(text) in digests:
+            continue
+        want_client = client_map.get(text)
+        if want_client is not None:
+            if hashlib.sha256(live_client.encode("utf-8")).hexdigest() != want_client:
+                continue
+        elif not live_client.strip() and (
+                _recorded_all_machine(box, digests)
+                or (digests & set(outside)) and all(outside.get(d) == _EMPTY_SHA for d in digests if d in outside)):
+            pass  # all-machine recording: empty client text matches empty client text
+        else:
+            continue
+        new = hashlib.sha256(p.read_bytes()).hexdigest()
+        for k in _rel_keys(text, dr, ad):
+            if k in moved:
+                moved[k] = new
+        out_new = _outside_digest(live_text)
+        if out_new:
+            outside[new] = out_new
+        changed = True
+    if changed:
+        receipt["moved_hashes_outside"] = outside
+        flush_receipt(box, receipt)
+    return changed
+
+
 def _repair_step(box, state, receipt):
     """The idempotent repair of a converted or half-converted box.
 
@@ -6874,6 +7094,10 @@ def _repair_step(box, state, receipt):
     _trees = departments_trees(box, box.st())
     dr, ad = _trees, box.agents
     try:
+        _recover_rewrite_in_progress(box, receipt, dr, ad)
+    except Exception:  # noqa: BLE001 - recovery is best-effort, never blocks repair
+        pass
+    try:
         recorded = receipt.get("moved_hashes") if isinstance(receipt.get("moved_hashes"), dict) else {}
         for raw in receipt.get("files_moved") or ():
             text = str(raw)
@@ -6882,6 +7106,19 @@ def _repair_step(box, state, receipt):
                 clean.append(text)
     except Exception:  # noqa: BLE001 - nothing provable: re-baseline nothing
         clean = []
+    if clean:
+        cmap = {}
+        for _t in clean:
+            try:
+                _ct = _core_files.client_text(Path(_t).read_bytes().decode("utf-8")) if _core_files is not None else None
+            except (OSError, UnicodeDecodeError):
+                _ct = None
+            if _ct is not None:
+                cmap[_t] = hashlib.sha256(_ct.encode("utf-8")).hexdigest()
+        receipt["rewrite_in_progress"] = list(clean)
+        if cmap:
+            receipt["rewrite_in_progress_client"] = cmap
+        flush_receipt(box, receipt)
     try:
         report = repair.finish(box.root, box.cfg(), state, receipt,
                                depts_root=_trees)
@@ -6902,6 +7139,9 @@ def _repair_step(box, state, receipt):
         print("%s warn: dangling department link %s -> %s" % (P, _link, _to))
     if clean:
         _record_moved(receipt, clean, dr, ad)
+        receipt.pop("rewrite_in_progress", None)
+        receipt.pop("rewrite_in_progress_client", None)
+        flush_receipt(box, receipt)
     return list(receipt["repair_changed"])
 
 
