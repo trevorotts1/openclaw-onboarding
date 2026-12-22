@@ -13,9 +13,11 @@ routing walk then refused retire-pending on task:<id> gaps.
 
   T1  kept front door: a stale task on the da-agent-<kept> alias moves to the
       live kept agent's active card; tasks_left=0 and cc_stale_refs is empty.
-  T2  custom head: a stale task on head-agent-custom-services resolves through
-      department-aliases.json (client-acquisition -> sales -> sales-partnerships)
-      to the live group head's active card; tasks_left=0.
+  T2  custom head: a stale task on head-agent-custom-services moves to the
+      LIVE matching head's active card (dept-custom-services) before the alias
+      map is consulted; control: with no live matching head the task resolves
+      through department-aliases.json (client-acquisition -> sales ->
+      sales-partnerships) to the live group head's active card; tasks_left=0.
   T3  controls: an alias-less no-group card stays in tasks_left; another-company
       card is untouched; an active bound card is untouched.
   T4  an inactive kept card is reactivated (is_active=1) the way _head_card_for
@@ -160,9 +162,20 @@ class KeptFrontDoor(_Case):
 
 
 class CustomHead(_Case):
-    def test_t2_custom_head_task_resolves_through_alias_map_to_group_head(self):
+    def test_t2_custom_head_task_moves_to_live_matching_head_card(self):
         db = shape(self.tmp)
         res = repair.reconcile_cc(db, CFG, STATE)
+        self.assertIn({"task": "t-custom", "from": "head-agent-custom-services",
+                       "to": "dept-custom-services"}, res["tasks_moved"])
+        self.assertEqual(self.task(db, "t-custom"), ("dept-custom-services", 1))
+
+    def test_t2_control_no_live_matching_head_falls_back_to_alias_map_group_head(self):
+        # control: with dept-custom-services absent from the live roster the alias
+        # map still folds client-acquisition -> sales -> sales-partnerships
+        cfg = json.loads(json.dumps(CFG))
+        cfg["agents"]["entries"].pop("dept-custom-services")
+        db = shape(self.tmp)
+        res = repair.reconcile_cc(db, cfg, STATE)
         self.assertIn({"task": "t-custom", "from": "head-agent-custom-services",
                        "to": "head-agent-dept-sales-partnerships"}, res["tasks_moved"])
         self.assertEqual(self.task(db, "t-custom"), ("head-agent-dept-sales-partnerships", 1))

@@ -784,8 +784,20 @@ def _no_group_card_for(db, card_id, slug, company, state, tbl, live, ws_cols, ag
         if card == k or card_slug == k_slug:
             head = live_by.get(k) or live_by.get("dept-" + k_slug) or live_by.get(k_slug)
             return _card_for_head(db, head or kept_id, k_slug, company, live, ws_cols, ag_cols)
-    names = [slug, card_slug]
     slug_l = str(slug or "").lower()
+    # U24: a live head (kept or custom) whose slug matches the card's workspace
+    # answers for it; the alias map's group head is only the fallback.
+    live_head = ""
+    for cand in sorted({slug_l, card_slug} - {""}):
+        head = live_by.get("dept-" + cand) or live_by.get(cand)
+        if head:
+            live_head = live_head or head
+            card = _card_for_head(db, head, cand, company, live, ws_cols, ag_cols)
+            if card:
+                return card
+    if live_head:
+        return ""
+    names = [slug, card_slug]
     try:
         labels = roster._custom_departments(st, tbl or table())
     except Exception:  # noqa: BLE001 - a broken state never blocks the board
