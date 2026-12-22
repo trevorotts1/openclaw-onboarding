@@ -37,6 +37,7 @@ compares in the SAME normalized space.
 Import-safe and dependency-free (stdlib re/sys only). Read-only. Never writes.
 """
 
+import os
 import re
 import sys
 
@@ -203,6 +204,17 @@ def analyze(build_state, quiet=False):
                     f"Use a dict entry with id+decidedBy+decidedAt provenance, or set "
                     f"ownerDeclineConfirmed=true.")
 
+    # D5 (item 27): a declined department whose state record was lost still
+    # declined while its archive sits in .declined-orphans on disk. The Oct 24
+    # build moved declined folders to <companyRoot>/.declined-orphans (and a
+    # stamped `.declined-orphans-<stamp>` / `.declined-orphans-global-<stamp>`
+    # copy); the folder names are the owner's decline evidence.
+    for orphan_name in _declined_orphan_slugs(bs):
+        ncid = norm(orphan_name)
+        if ncid:
+            declined.add(ncid)
+            decided.setdefault(ncid, "no")
+
     return {
         "decided": decided,
         "declined": declined,
@@ -210,6 +222,64 @@ def analyze(build_state, quiet=False):
         "yes": yes,
         "rejections": rejections,
     }
+
+
+def _declined_orphan_roots(build_state):
+    """Folders that may hold .declined-orphans* archives for this build state."""
+    bs = build_state or {}
+    roots = []
+    for key in ("companyRoot", "companyDir"):
+        value = bs.get(key)
+        if isinstance(value, str) and value.strip():
+            roots.append(value.strip())
+    for root in bs.get("_orphanRoots") or ():
+        if isinstance(root, str) and root.strip():
+            roots.append(root.strip())
+    for key in ("companySlug", "clientSlug"):
+        slug = bs.get(key)
+        if isinstance(slug, str) and slug.strip():
+            for base in (os.path.join(os.path.expanduser("~"), ".openclaw", "workspace",
+                                      "zero-human-company"),
+                         "/data/.openclaw/workspace/zero-human-company"):
+                roots.append(os.path.join(base, slug.strip()))
+    return roots
+
+
+def _declined_orphan_slugs(build_state):
+    """Bare department names inside any .declined-orphans* folder, or []."""
+    out = []
+    seen = set()
+    for root in _declined_orphan_roots(build_state):
+        r = root.rstrip("/")
+        # <companyRoot>/.declined-orphans*, and the workspace's own global
+        # archive <workspace>/.declined-orphans-global-* (two levels up for the
+        # standard <workspace>/zero-human-company/<slug> shape).
+        parents = [r]
+        if os.path.basename(os.path.dirname(r)) == "zero-human-company":
+            parents.append(os.path.dirname(os.path.dirname(r)))
+        for parent in parents:
+            if not parent or not os.path.isdir(parent):
+                continue
+            try:
+                names = sorted(os.listdir(parent))
+            except OSError:
+                continue
+            for name in names:
+                if not (name == ".declined-orphans" or name.startswith(".declined-orphans-")):
+                    continue
+                path = os.path.join(parent, name)
+                if not os.path.isdir(path):
+                    continue
+                try:
+                    children = sorted(os.listdir(path))
+                except OSError:
+                    continue
+                for child in children:
+                    child_path = os.path.join(path, child)
+                    if os.path.isdir(child_path) and child not in seen and not child.startswith("."):
+                        seen.add(child)
+                        out.append(child)
+    return out
 
 
 def canonical_decline_set(build_state, quiet=False):
