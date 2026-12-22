@@ -263,7 +263,11 @@ def _env_seconds(name, default, floor):
 
 
 DELETE_TIMEOUT_SECONDS = _env_seconds("OC_CONVERT_DELETE_TIMEOUT", 120, 0.05)
-DELETE_POLL_SECONDS = _env_seconds("OC_CONVERT_DELETE_POLL_SECONDS", 60, 0.05)
+# U25: the CLI gives up after ~18s while the server-side delete can need ~89s
+# or more, so a timed-out delete gets the full budget. A delete the gateway
+# refused is not in flight and keeps the short one.
+DELETE_POLL_SECONDS = _env_seconds("OC_CONVERT_DELETE_POLL_SECONDS", 300, 0.05)
+DELETE_REFUSED_POLL_SECONDS = min(DELETE_POLL_SECONDS, 60.0)
 DELETE_POLL_INTERVAL = _env_seconds("OC_CONVERT_DELETE_POLL_INTERVAL", 2, 0.05)
 # G5 (roll-4 item 5): mid-restart the gateway answers nothing for minutes.
 # Each agents-list CLI call can itself burn 30s, so the delete-poll budget
@@ -5261,6 +5265,9 @@ def gateway_delete(agent_id):
     for up to ``DELETE_POLL_SECONDS``. Gone from the list (or from the config
     roster, which the gateway rewrites on delete) proves the delete. Only a
     full poll budget with the id still present returns ``(False, ...)``.
+
+    U25: when the call TIMED OUT the delete may still be running, so that
+    case returns ``(None, ...)``: unknown, neither deleted nor refused.
     """
     exe = _openclaw()
     if not exe:
@@ -5274,16 +5281,18 @@ def gateway_delete(agent_id):
     if code == 0:
         return True, (out or "agents.delete")[-300:]
     detail = (out or "agents.delete")[-300:]
+    in_flight = "took too long to respond" in detail or "timed out after" in detail
+    not_gone = None if in_flight else False
     # G5: a mid-restart gateway burns the whole DELETE_POLL budget on
     # unreadable reads (each list call can take 30s). Wait bounded for
     # readability first; an unreadable-after-timeout fails honestly named.
     agents, wait_why = _wait_gateway_readable()
     if agents is None:
-        return False, "gateway list unreadable after %ds wait; last error: %s" % (
+        return not_gone, "gateway list unreadable after %ds wait; last error: %s" % (
             int(GATEWAY_WAIT_SECONDS), detail)
     if agent_id not in agents:
         return True, "delete confirmed by agents list after %s" % detail
-    deadline = time.monotonic() + DELETE_POLL_SECONDS
+    deadline = time.monotonic() + (DELETE_POLL_SECONDS if in_flight else DELETE_REFUSED_POLL_SECONDS)
     last = "still on the gateway list; last error: %s" % detail
     while True:
         # C11: relist after the failed/timed-out delete (a restart point:
@@ -5299,7 +5308,7 @@ def gateway_delete(agent_id):
         else:
             last = "gateway list unreadable; last error: %s" % detail
         if time.monotonic() >= deadline:
-            return False, last
+            return not_gone, last
         time.sleep(min(DELETE_POLL_INTERVAL,
                        max(deadline - time.monotonic(), 0.0)))
 
@@ -7786,6 +7795,49 @@ def _keep_command(box, agent_id, reason, unkeep=False):
     return 0
 
 
+def _finish_gone_rows(box, receipt, only=None):
+    """Finish every not-done row whose agent already left the roster; return the ids.
+
+    The row is flushed BEFORE the delete, so an agent that is gone while its row
+    is not done was deleted by an earlier pass: a killed run (item 14), or a
+    delete that landed after its poll budget (U25). Never issues a delete.
+    """
+    live = {str(x).lower() for x in _live_ids(box.cfg())}
+    finished = []
+    for row in receipt.get("retired") or []:
+        agent_id = str(row.get("id") or "")
+        if row.get("done") or not isinstance(row.get("entry"), dict) \
+                or agent_id.lower() in live or (only and agent_id != only):
+            continue
+        head_id = str(row.get("head") or "")
+        successor = head_id or (GENERAL_ID if row.get("junk") and GENERAL_ID.lower() in live else "")
+        if successor and not row.get("delegation_retargeted"):
+            moved_ref = []
+            _config_write(box, lambda c: bool(moved_ref.extend(
+                _retarget_delegation(c, {agent_id: successor}, record=True))) or True)
+            if moved_ref:
+                row["delegation_retargeted"] = moved_ref
+                if not head_id:
+                    row["rerouted_to"] = successor
+        row["done"] = True
+        row.pop("restored", None)
+        row.pop("delete_pending", None)
+        _state_update(box, lambda st: _mark_retired(st, agent_id, head_id))
+        flush_receipt(box, receipt)
+        _journal_finish_retirement(box, agent_id)
+        _scrub_retired_from_backups(box, [agent_id])
+        try:
+            arc = _archive_agent_folder(box, agent_id, head_id=head_id, receipt=receipt)
+        except Refused as exc:  # the catch-up archives it on a later pass
+            row["archive_refused"] = str(exc)
+        else:
+            if arc:
+                _annotate_archived(receipt, [arc])
+        flush_receipt(box, receipt)
+        print("%s retire %s: already deleted, finished without a new delete" % (P, agent_id), flush=True)
+        finished.append(agent_id)
+    return finished
+
 def _fold_one(box, receipt, agent_id, head_id):
     """One agent: record, move bindings, move jobs, remove, prove. Never blind."""
     junk = not str(head_id or "").strip()  # U24: junk ids retire, never fold into a head
@@ -7888,6 +7940,10 @@ def _fold_one(box, receipt, agent_id, head_id):
                                          disabled_duplicates=dup_disabled)
     else:
         ok, detail, moved_j = True, "", []
+    if row.get("delete_pending"):
+        # U25: jobs moved by the pass whose delete is still pending stay rollbackable.
+        _again = {j.get("id") for j in moved_j}
+        moved_j = [j for j in row.get("jobs_moved") or [] if j.get("id") not in _again] + moved_j
     row["jobs_moved"] = moved_j
     row["jobs_not_moved"] = not_moved
     if dup_disabled:
@@ -7928,17 +7984,30 @@ def _fold_one(box, receipt, agent_id, head_id):
         flush_receipt(box, receipt)
         return "retire-pending", "scheduled job not moved: %s" % str(_still[0].get("name") or _job_key(_still[0]))
     _t0 = time.monotonic()
-    good, detail = gateway_delete(agent_id)
+    # U25: an earlier pass's timed-out delete may have landed since. Off the
+    # gateway list means it did: drop the stale config entry, no second delete.
+    _gw = _gateway_agents() if row.get("delete_pending") else None
+    if _gw is not None and agent_id.lower() not in {str(a).lower() for a in _gw}:
+        _config_write(box, lambda c: _del_entry(c, agent_id))
+        good, detail = True, "already gone from the gateway list"
+    else:
+        good, detail = gateway_delete(agent_id)
     # Item 52: delete takes ~89 s/agent on some Docker boxes; one flushed line
     # per agent keeps outer watchers from judging the run stalled.
     print("%s retire %s: %s after %ds" % (
-        P, agent_id, "deleted" if good else "delete failed", int(time.monotonic() - _t0)),
-        flush=True)
+        P, agent_id, "deleted" if good else "delete pending" if good is None else "delete failed",
+        int(time.monotonic() - _t0)), flush=True)
+    if good is None:
+        row["delete_pending"] = True
+        flush_receipt(box, receipt)
+        return "retire-pending", "%s: %s" % (agent_id, detail)
     if not good:
         return "failed", "%s: %s" % (agent_id, detail)
     if isinstance(_entry(box.cfg(), agent_id), dict):
         # The gateway list confirmed the delete but the config roster still
         # names the agent: it is pending there, never a blind success.
+        row["delete_pending"] = True
+        flush_receipt(box, receipt)
         return "retire-pending", "%s still on the roster after delete" % agent_id
     good, detail = _bindings_prove(box, conn_head or head_id, moved_b)
     if not good:
@@ -7964,6 +8033,7 @@ def _fold_one(box, receipt, agent_id, head_id):
                 row["rerouted_to"] = conn_head
     row["done"] = True
     row.pop("restored", None)  # a finished fold clears a stale restore flag
+    row.pop("delete_pending", None)
     # D2: the department stays retired -- nothing re-adds it on a later run.
     _state_update(box, lambda st: _mark_retired(st, agent_id, head_id))
     flush_receipt(box, receipt)
@@ -8015,6 +8085,7 @@ def _mark_row_restored(row, now=None):
     if hist:
         row["archived_history"] = hist
     row["done"] = False
+    row.pop("delete_pending", None)
     row["restored"] = True
     row["restored_utc"] = now
     row.pop("archived_to", None)
@@ -9109,11 +9180,7 @@ def _do_convert(box):
     # whose entry is gone from the roster but still says done: false was folded.
     # Prove it here, or --rollback skips it (item 14) and the client's agent
     # never comes back. Any other not-done row is left exactly as it was.
-    live_now_ids = set(_live_ids(box.cfg()))
-    for row in receipt["retired"]:
-        if (not row.get("done") and isinstance(row.get("entry"), dict)
-                and row.get("id") not in live_now_ids):
-            row["done"] = True
+    _finish_gone_rows(box, receipt)
     flush_receipt(box, receipt)
 
     table = _table()
@@ -9282,15 +9349,20 @@ def _do_convert(box):
             else:
                 print("%s retire junk %s: %s after %ds" % (
                     P, agent_id, word, int(time.monotonic() - _f0)), flush=True)
+            in_flight = word == "retire-pending" and any(
+                r.get("id") == agent_id and r.get("delete_pending") for r in receipt["retired"])
             if word == "ok":
                 folded += 1
-            elif word == "retire-pending":
+            elif word == "retire-pending" and not in_flight:
                 pending = pending or why
                 pending_detail.append((agent_id, why))
             else:
                 # Decision 5: after the retries, undo only THIS step; every
                 # other department stays converted and the run goes on.
-                _undo_failed_fold(box, receipt, agent_id)
+                # U25: a delete still in flight is not undone: when it lands it
+                # would take the put-back connections and jobs with it.
+                if not in_flight:
+                    _undo_failed_fold(box, receipt, agent_id)
                 pending = pending or why
                 pending_detail.append((agent_id, why))
                 step_failed[agent_id] = why
@@ -9669,11 +9741,12 @@ def do_retire(box, only=None):
     if not jobs_ok:
         print("%s retire-pending: scheduled jobs unread" % P)
         return _emit(box, "retire-pending", reason="scheduled jobs unread")
+    finished = _finish_gone_rows(box, receipt, only)
     plan = _plan_for(box, state, jobs=jobs)
     allow, kept = _retire_candidates(box, state, plan)
     if only:
         allow = [a for a in allow if a == only]
-        if not allow:
+        if not allow and not finished:
             print("%s refused: %s is not on the fold list" % (P, only))
             return _emit(box, "refused", reason="not on the fold list: %s" % only)
     receipt["kept"] = kept
@@ -9681,7 +9754,7 @@ def do_retire(box, only=None):
     flush_receipt(box, receipt)
     done = {row.get("id") for row in receipt["retired"] if row.get("done")}
     live_now = set(_live_ids(box.cfg()))
-    retired = 0
+    retired = len(finished)
     for agent_id in allow:
         if agent_id in done and agent_id not in live_now:
             continue
@@ -9814,7 +9887,8 @@ def do_rollback(box, remove_heads=False, only=None):
             return True
         _config_write(box, _put_pending)
     for row in reversed(receipt.get("retired") or []):
-        if not row.get("done"):
+        # U25: a pending delete already moved the agent's connections and jobs.
+        if not (row.get("done") or row.get("delete_pending")):
             continue
         agent_id = row.get("id")
         if only and agent_id != only:
