@@ -4,7 +4,10 @@ Sent once per box by its own CEO agent after the consolidation convert finishes
 (`rosterModel: core-v1`, `coreCompanyPhase: retired`, `interviewComplete: true`, receipt
 `completed: true`, no pending or failed steps; receipt `finished_phase` equal to `convert`; a
 receipt without it, or a retire-only one, never opens the gate). A receipt `settings_proof_failure`
-is a warning, not a block. A non-empty `zhcWelcomeHold` in build state holds both gates (`held: <reason>`). Message 1 is a short welcome with the video and
+is a warning, not a block. A non-empty `zhcWelcomeHold` in build state holds both gates (`held: <reason>`).
+Once the once-only marker shows message 1 already went out (status other than absent or `pending-send`,
+or `sent_at` / `queue` / `index` / `answers` recorded), both gates refuse with `already-sent: <status>`.
+Message 1 is a short welcome with the video and
 document links. Then one question at a time: the CEO's name first, then each of
 the 11 department heads, each with one plain sentence about the department.
 "skip" keeps the standard name. The CEO passes only the name from the owner's reply; a reply that is a question or has no name is not saved. A name already set by the owner is never asked
