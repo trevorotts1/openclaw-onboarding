@@ -8014,6 +8014,10 @@ def do_retire(box, only=None):
             ok_fin, why_fin = _finish_verified(box, receipt, _plan_for(box, state), jobs_ok)
             if ok_fin:
                 return _emit(box, "consolidated")
+            receipt = box.rc()
+            receipt["completed"] = False
+            receipt["pending"] = {"left": why_fin}
+            flush_receipt(box, receipt)
             print("%s retire-pending: %s" % (P, why_fin))
             return _emit(box, "retire-pending", reason=why_fin)
     if only is not None:
