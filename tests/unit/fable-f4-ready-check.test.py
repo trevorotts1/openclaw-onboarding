@@ -160,6 +160,76 @@ class ReadyCheck(unittest.TestCase):
         rc, out = self.verify(before)
         self.assertEqual(rc, 1, out); self.assertIn("FAIL 3 counts", out)
 
+    # ---------------------------------------------------------- Dec 22 U8 ---
+    # The converter's roster treats dept-master-orchestrator as the CEO on
+    # boxes whose owner channel reaches it (core_roster.resolve_ceo_id,
+    # KEPT_THREE / CEO_CAPABLE_DEPT_IDS). ready-check must agree: CEO identity
+    # is not a leaked specialty, the expected CEO is the resolved id, and the
+    # kept three + resolved CEO are legal live agents. A real leaked
+    # specialty (dept-video) still fails.
+    def _ceo_mo_box(self):
+        """A consolidated box whose CEO is dept-master-orchestrator: main gone,
+        dept-master-orchestrator live, and NOT in the receipt's kept list."""
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["agents"]["entries"].pop("main", None)
+        cfg["agents"]["list"] = [r for r in cfg["agents"].get("list") or [] if r.get("id") != "main"]
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        rc_ = json.loads((self.root / "workspace/.core-company-convert.receipt.json").read_text())
+        rc_["kept"] = [r for r in rc_["kept"] if r.get("id") != "dept-master-orchestrator"]
+        (self.root / "workspace/.core-company-convert.receipt.json").write_text(json.dumps(rc_))
+        before = self.snap("before.json")
+        self.assertNotIn("dept-master-orchestrator", json.loads(before.read_text())["kept_by_name"])
+        return before
+
+    def test_u8_ceo_dept_master_orchestrator_is_not_leaked_specialty(self):
+        before = self._ceo_mo_box()
+        rc, out = self.verify(before)
+        self.assertNotIn("shipped specialty agents still live", out)
+        self.assertNotIn("expected CEO agent missing", out)
+        self.assertEqual(rc, 0, out)
+
+    def test_u8_ceo_dept_master_orchestrator_is_expected_ceo(self):
+        # retiring the resolved CEO leaves no CEO: the message names the id the
+        # box resolves to now (main, since nothing qualifies live), not a crash.
+        before = self._ceo_mo_box()
+        self.retire_live("dept-master-orchestrator", "none")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("expected CEO agent missing", out)
+
+    def test_u8_ceo_dept_master_orchestrator_resolves_when_main_absent(self):
+        # main absent, dept-master-orchestrator live: the resolved CEO IS it,
+        # so the CEO check is satisfied (only the leak check could differ).
+        before = self._ceo_mo_box()
+        rc, out = self.verify(before)
+        self.assertNotIn("expected CEO agent missing", out)
+
+    def test_u8_ceo_main_live_unchanged(self):
+        before = self.snap("before.json")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertNotIn("expected CEO agent missing", out)
+
+    def test_u8_kept_three_live_not_in_receipt_is_not_leaked(self):
+        # core_roster.KEPT_THREE are legal live agents on every box even when
+        # the converter receipt names none of them (main live here).
+        rc_ = json.loads((self.root / "workspace/.core-company-convert.receipt.json").read_text())
+        rc_["kept"] = [r for r in rc_["kept"] if r.get("id") != "dept-presentations"]
+        (self.root / "workspace/.core-company-convert.receipt.json").write_text(json.dumps(rc_))
+        before = self.snap("before.json")
+        self.assertNotIn("dept-presentations", json.loads(before.read_text())["kept_by_name"])
+        rc, out = self.verify(before)
+        self.assertNotIn("shipped specialty agents still live", out)
+        self.assertNotIn("retained identities missing", out)
+
+    def test_u8_real_leaked_specialty_still_fails(self):
+        before = self._ceo_mo_box()
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        cfg["agents"]["entries"]["dept-video"] = {"name": "Video"}
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("shipped specialty agents still live", out)
+        self.assertIn("dept-video", out)
+        self.assertNotIn("dept-master-orchestrator", out.split("shipped specialty agents still live")[1].splitlines()[0])
+
     def test_resolved_custom_folder_missing_fails_counts(self):
         before = self.snap("before.json")
         shutil.rmtree(self.root / "workspace/departments/daily-briefing-dept")
@@ -454,8 +524,12 @@ class ReadyCheck(unittest.TestCase):
     # than failing everything.
     def test_z07_ceo_missing_is_not_ready(self):
         # False green 1: no CEO. The old gate only walked dept heads.
+        # Dec 22 U8: dept-master-orchestrator is CEO-capable (core_roster
+        # resolve_ceo_id picks it when main is gone), so a box with no CEO at
+        # all retires main AND every CEO-capable id.
         before = self.snap("before.json")
         self.retire_live("main", "none")
+        self.retire_live("dept-master-orchestrator", "none")
         rc, out = self.verify(before)
         self.assertEqual(rc, 1, out); self.assertIn("expected CEO agent missing", out)
         self.assertIn("READY-CHECK: NOT READY", out)

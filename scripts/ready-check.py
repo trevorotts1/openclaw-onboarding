@@ -61,6 +61,48 @@ PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-tea
 # "operator rescue desk" counts as kept by name (converter receipt, core-company-convert.py:3174).
 KEPT_REASONS = {"kept by name", "operator rescue desk", "client-owned"}
 KEPT_FALLBACK = {"dept-presentations", "dept-podcast", "dept-master-orchestrator", "dept-rescue-rangers"}  # core_roster KEPT_THREE + DESK_AGENT
+# core_roster.py constants the CEO check shares (standalone fallback; the
+# module is loaded beside this script when the box has it).
+KEPT_THREE = ("dept-presentations", "dept-podcast", "dept-master-orchestrator")
+CEO_CAPABLE = ("dept-master-orchestrator", "dept-ceo")
+CEO_ID = "main"
+
+def _core_roster():
+    """core_roster.py loaded beside this script (repo checkout or installed
+    skills tree), else None. Mirrors core-company-convert.py's sibling load."""
+    import importlib.util
+    cands = [Path(__file__).resolve().parent.parent / "23-ai-workforce-blueprint" / "scripts" / "core_roster.py",
+             Path(__file__).resolve().parent / "core_roster.py",
+             Path(os.path.expanduser("~/.openclaw")) / "skills" / "23-ai-workforce-blueprint" / "scripts" / "core_roster.py",
+             Path("/data/.openclaw/skills/23-ai-workforce-blueprint/scripts/core_roster.py")]
+    for f in cands:
+        if not f.is_file(): continue
+        try:
+            spec = importlib.util.spec_from_file_location("ready_check_core_roster", str(f))
+            mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+            if callable(getattr(mod, "resolve_ceo_id", None)): return mod
+        except Exception: continue
+    return None
+CORE_ROSTER = _core_roster()
+def _kept_three():
+    return tuple(getattr(CORE_ROSTER, "KEPT_THREE", KEPT_THREE))
+def _ceo_capable():
+    return tuple(getattr(CORE_ROSTER, "CEO_CAPABLE_DEPT_IDS", CEO_CAPABLE))
+def _ceo_id_for(cfg, live):
+    """The box's CEO id: core_roster.resolve_ceo_id when the module is present,
+    else its rule (main live; else a CEO-capable id live; else main)."""
+    fn = getattr(CORE_ROSTER, "resolve_ceo_id", None)
+    if callable(fn):
+        try:
+            rows = list((live or {}).items())
+            got = str(fn(cfg if isinstance(cfg, dict) else {}, live=rows) or "")
+            if got: return got
+        except Exception: pass
+    low = {str(k).lower() for k in (live or {})}
+    for c in (CEO_ID,) + _ceo_capable():
+        if c.lower() in low:
+            return next(str(k) for k in (live or {}) if str(k).lower() == c.lower())
+    return CEO_ID
 
 def sha_file(p):
     h = hashlib.sha256()
@@ -95,12 +137,29 @@ def table_of(root):
             if isinstance(d, dict) and isinstance(d.get("departments"), dict): return d
         except (OSError, ValueError): pass
     return None
+def _ceo_identity_ids(table):
+    """The CEO-capable ids (core_roster KEPT_THREE / CEO_CAPABLE_DEPT_IDS) the
+    table's ceo.identities names. They sit in a department's specialty lists
+    (leadership-planning: master-orchestrator) for layout only -- not shipped
+    specialties a box must fold."""
+    ceo = (table or {}).get("ceo") if isinstance((table or {}).get("ceo"), dict) else {}
+    capable = {str(c).lower() for c in tuple(_kept_three()) + tuple(_ceo_capable())}
+    out = {str(c).lower() for c in _ceo_capable()}
+    for n in ceo.get("identities") or ():
+        s = str(n).strip().lower().replace("_", "-")
+        for cand in (s, "dept-%s" % s):
+            if cand and cand in capable: out.add(cand)
+    return out
 def shipped(table):
     specs, heads, names = set(), set(), set()
+    ceo_ids = _ceo_identity_ids(table)
     for dept, row in ((table or {}).get("departments") or {}).items():
         heads.add(str((row or {}).get("agent") or ("dept-%s" % dept)).lower())
         for k in ("specialties", "industry", "library_only", "compatibility"):
-            for n in (row or {}).get(k) or (): specs.add(("dept-%s" % n).lower()); names.add(str(n).lower())
+            for n in (row or {}).get(k) or ():
+                id_ = ("dept-%s" % n).lower()
+                if id_ in ceo_ids: continue  # the CEO's identity, never a leaked specialty
+                specs.add(id_); names.add(str(n).lower())
     return specs, heads | {"dept-general-task", "main"}, names
 def customs_of(root, table):
     p = Path(os.environ["WORKFORCE_BUILD_STATE_FILE"]) if os.environ.get("WORKFORCE_BUILD_STATE_FILE") else root / "workspace" / ".workforce-build-state.json"
@@ -1737,9 +1796,16 @@ def verify(a):
     if miss_heads and table is not None: fails.append("3 counts: department heads missing: %s" % ", ".join(miss_heads[:6]))
     # Z07/B2: the expected CEO is mandatory evidence. The old gate only walked
     # dept heads, so a box with no `main` agent read READY (false green #1).
-    # Identity is the converter's own constant, core_roster.py:63 CEO_ID="main".
-    if "main" not in live_low:
-        fails.append("3 counts: expected CEO agent missing (main)")
+    # Dec 22 U8: the CEO id is resolved from the box (core_roster.resolve_ceo_id):
+    # some boxes bind the owner channel to dept-master-orchestrator with no main.
+    _cfg_now = None
+    try:
+        _cfg_now = load(root / "openclaw.json")
+    except (OSError, ValueError):
+        _cfg_now = {}
+    ceo_id = _ceo_id_for(_cfg_now, live)
+    if ceo_id.lower() not in live_low:
+        fails.append("3 counts: expected CEO agent missing (%s)" % ceo_id)
     # Z07/B2: every retained-by-name identity must still be live. The old gate
     # used `kept` only to EXEMPT an agent from the gone/specialty tests, so a
     # deleted retained Presentations head read READY (false green #2).
@@ -1754,7 +1820,10 @@ def verify(a):
         # Fallback constants only: cannot prove the retained set either way.
         fails.append("3 counts: retained identities unproven (no converter receipt; constant fallback cannot prove %s live)"
                      % ", ".join(_kept_gone[:6]))
-    bad = [o for l, o in live_low.items() if l in specs and l not in heads and l not in kept and l != "dept-general-task"]
+    # Dec 22 U8: the kept three and the resolved CEO are legal live agents on
+    # every box (core_roster KEPT_THREE / CEO_CAPABLE_DEPT_IDS), never leaks.
+    _legal_live = set(_kept_three()) | {ceo_id.lower()}
+    bad = [o for l, o in live_low.items() if l in specs and l not in heads and l not in kept and l not in _legal_live and l != "dept-general-task"]
     if table is not None and bad: fails.append("3 counts: shipped specialty agents still live: %s" % ", ".join(sorted(bad)[:6]))
     retired = r2_retired_of(root)
     gone, accepted = [], 0
