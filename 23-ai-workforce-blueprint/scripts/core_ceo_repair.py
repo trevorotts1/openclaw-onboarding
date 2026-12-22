@@ -1455,8 +1455,10 @@ def _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine,
     A task in a folded specialty's workspace moves to the head's own workspace and department with it:
     the app starts an assigned task only from its card's workspace, and re-routes an unassigned one by
     tasks.department, which is how a moved task came back to the dead card. The task's company and
-    status never change. An unassigned task is assigned only where this run corrected the head: the
-    app picks a card out of the workspace, never the workspace's head, so it would get the dead one."""
+    status never change. Where this run corrected a department's head, its other open tasks go to that
+    head too, unassigned ones included: the app picks a card out of the workspace, never the
+    workspace's head, so it would pick the dead one. The CEO, default and General Task lanes hold work
+    for everybody: what sits there on a live card, or on none, is the app's to route."""
     t_cols = _cols(db, "tasks")
     if not {"id", "assigned_agent_id", "status"} <= set(t_cols):
         return
@@ -1471,17 +1473,17 @@ def _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine,
         if not all(mine(w["company_id"]) for w in (lane, home) if w):
             continue
         to = assigned
-        if not assigned:
-            if twid not in fixed or killed or source in _ENGINE_SOURCES or _bare_slug(lane) in _CATCH_ALL_SLUGS:
-                continue
-            to = answer(lane)
-        elif not (card and card["is_active"] and _claim(card, live)):
+        if assigned and not (card and card["is_active"] and _claim(card, live)):
             to = keepers.get(live.get(assigned.lower())) or (answer(home, assigned) if home else "") or (
                 answer(lane, assigned) if lane else "") or keepers.get(claimed.get(assigned)) or keepers.get(
                 _head_for(re.sub(r"^(?:da|qc|research|head)-agent-", "", assigned), tbl), "")
             if not to or to == assigned:
                 result["tasks_left"] += 1
                 continue
+        elif twid in fixed and not killed and source not in _ENGINE_SOURCES and _bare_slug(lane) not in _CATCH_ALL_SLUGS:
+            to = answer(lane)
+        if not to:
+            continue
         new = {"assigned_agent_id": to} if to != assigned else {}
         dest = by_ws.get(by_card[to]["workspace_id"])
         if lane and dest and lane is not dest and {twid, dest["id"]} <= open_ids and folded(lane) \

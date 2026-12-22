@@ -73,18 +73,6 @@ _LAYOUT_CANDIDATES = [
 _CC_APP_DIRS = (lambda: Path.home() / "projects" / "command-center",
                 lambda: Path("/data/projects/command-center"))
 
-# Dec 22 2026: install dirs measured on live boxes. Read only when nothing above
-# resolves a board, so a box that resolved before keeps its answer. A live board
-# there can be called openclaw.db: it is taken when a .env.local names it, and
-# before the older mission-control.db seen lying stale in the same data folder.
-_LATER_APP_DIRS = (lambda: Path.home() / ".openclaw" / "command-center",
-                   lambda: Path.home() / ".openclaw" / "workspaces" / "command-center",
-                   lambda: Path.home() / "blackceo-command-center")
-_LATER_LAYOUTS = (lambda: Path.home() / ".openclaw" / "data" / "openclaw.db",
-                  lambda: Path.home() / ".openclaw" / "data" / "mission-control.db",
-                  lambda: Path.home() / ".openclaw" / "command-center" / "mission-control.db",
-                  lambda: Path.home() / ".openclaw" / "workspaces" / "command-center" / "mission-control.db")
-
 
 def _env_local_db(app_dir: Path) -> "Path | None":
     """DATABASE_PATH from <app_dir>/.env.local, or None when not set there.
@@ -120,8 +108,7 @@ def resolve_cc_db(skipped: "list | None" = None) -> Path:
     """The mission-control.db the running Command Center uses, or Path("").
 
     Order: $DASHBOARD_DB_PATH, $DATABASE_PATH, a CC app dir's .env.local
-    DATABASE_PATH, then the install-layout candidates, then the same two steps
-    over the later-found install dirs. An EXPLICIT path that
+    DATABASE_PATH, then the install-layout candidates. An EXPLICIT path that
     exists is taken as-is, even at 0 bytes: it is the file the app opens (a
     fresh DB the seeder is about to migrate), and answering with any other file
     is the DATA-08 app/scripts mismatch. A LAYOUT candidate is never taken at 0
@@ -135,11 +122,9 @@ def resolve_cc_db(skipped: "list | None" = None) -> Path:
     explicit = [os.environ.get(k, "").strip() for k in ("DASHBOARD_DB_PATH", "DATABASE_PATH")]
     explicit = [Path(os.path.expanduser(v)) for v in explicit if v]
     explicit += [p for p in (_env_local_db(d()) for d in _CC_APP_DIRS) if p]
-    later = [p for p in (_env_local_db(d()) for d in _LATER_APP_DIRS) if p]
     fallback = None
     seen = set()
-    for authoritative, cands in ((True, explicit), (False, [b() for b in _LAYOUT_CANDIDATES]),
-                                 (True, later), (False, [b() for b in _LATER_LAYOUTS])):
+    for authoritative, cands in ((True, explicit), (False, [b() for b in _LAYOUT_CANDIDATES])):
         for p in cands:
             key = os.path.realpath(p)
             if key in seen:

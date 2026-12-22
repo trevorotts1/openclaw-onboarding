@@ -267,7 +267,9 @@ class Consolidated(g2._BoxCase):
         b.task("t-podcast", "head-agent-podcast", "podcast")
         b.task("t-gone", "card-that-never-was", "sales")
         b.task("t-nobody", None, "marketing", status="inbox")
+        b.task("t-other", "main", "video")           # on a live card, in a lane whose head was wrong
         b.task("t-inbox", None, "ceo", status="inbox")
+        b.task("t-given", "dept-podcast", "ceo")     # handed out from the CEO's lane, on a live card
         b.task("t-done", "head-agent-video", "video", status="done")
         return b
 
@@ -352,7 +354,8 @@ class EvidenceShape(Consolidated):
         self.assertEqual(b.open_tasks(), {
             "t-folded": "head-agent-dept-finance-legal", "t-review": "head-agent-dept-creative-media",
             "t-podcast": "dept-podcast", "t-gone": "head-agent-dept-sales-partnerships",
-            "t-nobody": "head-agent-dept-marketing-growth", "t-inbox": None})  # the app routes the CEO's inbox by content
+            "t-nobody": "head-agent-dept-marketing-growth", "t-other": "head-agent-dept-creative-media",
+            "t-given": "dept-podcast", "t-inbox": None})  # the CEO's lane holds work for everybody: the app routes it
         self.assertEqual(b.run("SELECT assigned_agent_id, workspace_id FROM tasks WHERE id='t-done'"), [("head-agent-video", "video")])
         self.assertEqual(b.run("SELECT DISTINCT w.company_id FROM tasks t JOIN workspaces w ON w.id=t.workspace_id "
                                "WHERE t.id<>'t-podcast'"), [("client-a",)])
