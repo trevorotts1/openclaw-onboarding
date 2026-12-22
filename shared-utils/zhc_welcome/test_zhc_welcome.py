@@ -41,7 +41,16 @@ if sys.argv[1:3] == ["config", "set"]:
 
 
 OPERATOR = sorted(z.OPERATOR_CHAT_IDS)[0]  # read from resolve-owner-chat.sh, never copied here
+OPERATOR_B = [i for i in sorted(z.OPERATOR_CHAT_IDS) if i != OPERATOR][0]  # a second operator chat (e.g. a team member's own)
 OWNER = "1234500001"  # made-up owner chat
+
+
+def write_tg(root, **extra):
+    """Give the test box a Telegram block with an explicit owner chat (OPERATOR, OWNER)."""
+    cfg = json.loads((Path(root) / "openclaw.json").read_text())
+    cfg["channels"] = {"telegram": {"botToken": "999999:abc", "allowFrom": extra.pop("allow", [OPERATOR, OWNER])}}
+    cfg.update(extra)
+    (Path(root) / "openclaw.json").write_text(json.dumps(cfg))
 
 
 class Hand(BaseHTTPRequestHandler):
@@ -76,6 +85,7 @@ class T(unittest.TestCase):
         (self.root / "openclaw.json").write_text(json.dumps({"agents": {"list": agents}}))
         for a in agents:
             Path(a["workspace"]).mkdir(); (Path(a["workspace"]) / "IDENTITY.md").write_text("# old\n<!-- X -->\nbody\n")
+        write_tg(self.root)  # default: a box with an explicit Telegram owner chat (the app chat is never a delivery target)
         self.finish()
         Hand.log = []
         self.srv = HTTPServer(("127.0.0.1", 0), Hand)
@@ -336,10 +346,7 @@ class T(unittest.TestCase):
 
     # delivery route
     def tg(self, **extra):
-        cfg = json.loads((self.root / "openclaw.json").read_text())
-        cfg["channels"] = {"telegram": {"botToken": "999999:abc", "allowFrom": extra.pop("allow", [OPERATOR, OWNER])}}
-        cfg.update(extra)
-        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        write_tg(self.root, **extra)
 
     def agent_argv(self):
         return [c for c in self.calls("agent")]
@@ -371,19 +378,140 @@ class T(unittest.TestCase):
             self.assertEqual(argv[argv.index("--reply-account") + 1], "owner")
             self.assertEqual(argv[argv.index("--session-key") + 1], "agent:main:main")
 
-    def test_app_chat_box_runs_in_the_main_session_without_deliver(self):
-        self.run_cmd("start")
-        argv = self.agent_argv()[0]
-        self.assertNotIn("--deliver", argv); self.assertNotIn("--reply-to", argv)
-        self.assertEqual(argv[argv.index("--session-key") + 1], "agent:main:main")
+    def test_app_chat_box_never_sends_and_gate_refuses(self):
+        # U5: the app chat is never a delivery target. No Telegram owner chat -> the gate is
+        # not-eligible and start refuses before deliver: no agent turn, no sent marker.
         self.tg(allow=[OPERATOR])  # only an operator chat: not an owner target
         self.assertEqual(z.owner_route(self.root, "main"), ("app", "", ""))
+        rc, out = self.run_cmd("gate")
+        self.assertEqual(rc, 3); self.assertIn("owner chat unresolved", out)
+        rc, out = self.run_cmd("start")
+        self.assertNotEqual(rc, 0); self.assertIn("owner chat unresolved", out)
+        self.assertEqual(self.agent_argv(), [])
+        self.assertFalse(z.state_path(self.root).exists())  # no sent marker, no pending-send
+        self.assertFalse(z.deliver(self.root, "main", "hi"))  # deliver itself refuses the app chat
+        self.assertEqual(self.agent_argv(), [])
+        cfg = json.loads((self.root / "openclaw.json").read_text())
+        del cfg["channels"]  # no telegram block at all
+        (self.root / "openclaw.json").write_text(json.dumps(cfg))
+        self.assertEqual(self.run_cmd("gate")[0], 3)
+        self.assertEqual(self.run_cmd("start")[0], 1)
+        self.assertEqual(self.agent_argv(), [])
+        self.assertFalse(z.state_path(self.root).exists())
 
     def test_a_send_that_reports_no_target_is_not_a_sent_welcome(self):
         self.tg()
         (self.fake / "fail-text").write_text("x")
         self.assertEqual(self.run_cmd("start")[0], 1)
         self.assertEqual(z.load_state(self.root)["status"], "pending-send")
+
+    def test_explicit_operator_pin_is_honoured(self):
+        # U5: a team member who owns her own box (her id is in the operator list) must be able to
+        # pin her own chat. An explicit pin bypasses the operator filter; allowFrom operator ids stay rejected.
+        self.tg(allow=[OPERATOR, OPERATOR_B])
+        self.assertEqual(z.owner_route(self.root, "main"), ("app", "", ""))  # no pin: operator allowFrom ids rejected
+        with mock.patch.dict(os.environ, {"OPENCLAW_OWNER_CHAT_ID": OPERATOR_B}):
+            self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OPERATOR_B, ""))
+            self.assertEqual(self.run_cmd("gate")[0], 0)
+            rc, out = self.run_cmd("start", "--dry-run")
+            self.assertIn("telegram %s" % OPERATOR_B, out)
+            self.assertNotIn("unresolved", out)
+        # the --chat flag is the same explicit pin; it wins over the env var for this process only
+        self.tg(allow=[OPERATOR])
+        with mock.patch.dict(os.environ, {"OPENCLAW_OWNER_CHAT_ID": OPERATOR}):
+            self.assertEqual(self.run_cmd("gate", "--chat", OPERATOR_B)[0], 0)
+            rc, out = self.run_cmd("start", "--dry-run", "--chat", OPERATOR_B)
+            self.assertIn("telegram %s" % OPERATOR_B, out)
+        self.assertNotEqual(self.run_cmd("gate", "--chat", "12")[0], 0)  # a junk pin is no pin
+        self.assertEqual(self.run_cmd("gate")[0], 3)  # the env pin was for that call only
+        self.assertEqual(self.agent_argv(), [])
+        self.assertFalse(z.state_path(self.root).exists())
+        # a real send with the env pin goes to the pinned operator chat and marks it sent
+        self.tg(allow=[OPERATOR, OPERATOR_B])
+        with mock.patch.dict(os.environ, {"OPENCLAW_OWNER_CHAT_ID": OPERATOR_B}):
+            self.assertEqual(self.run_cmd("start")[0], 0)
+        self.assertEqual(len(self.agent_argv()), 2)
+        for argv in self.agent_argv():
+            self.assertEqual(argv[argv.index("--reply-to") + 1], OPERATOR_B)
+        self.assertEqual(z.load_state(self.root)["status"], "asking")
+
+    def test_ceo_direct_session_chat_wins_over_allowfrom(self):
+        # U5: the CEO's Telegram direct session names the owner chat; it wins over the plain
+        # allowFrom order (even when allowFrom lists another non-operator chat first).
+        self.tg(allow=[OPERATOR, OWNER])
+        (self.root / "state").mkdir()
+        (self.root / "state" / "sessions.json").write_text(json.dumps({
+            "agent:main:telegram:default:direct:%s" % OPERATOR_B: {"updatedAt": 700},
+            "agent:main:telegram:direct:%s" % OWNER: {"updatedAt": 500},
+            "agent:main:main": {"updatedAt": 900}}))
+        self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OPERATOR_B, ""))
+        rc, out = self.run_cmd("start", "--dry-run")
+        self.assertIn("telegram %s" % OPERATOR_B, out); self.assertNotIn("unresolved", out)
+        self.assertEqual(self.run_cmd("gate")[0], 0)
+        self.assertEqual(self.run_cmd("start")[0], 0)
+        for argv in self.agent_argv():
+            self.assertEqual(argv[argv.index("--reply-to") + 1], OPERATOR_B)
+        # the CEO's newest direct session wins among several; no direct session -> allowFrom order
+        (self.root / "state" / "sessions.json").write_text(json.dumps({
+            "agent:main:telegram:default:direct:%s" % OPERATOR_B: {"updatedAt": 300},
+            "agent:main:telegram:default:direct:%s" % OWNER: {"updatedAt": 500}}))
+        self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OWNER, ""))
+        (self.root / "state" / "sessions.json").write_text("{}")
+        self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OWNER, ""))
+
+    def test_owner_id_in_operator_list_is_not_rejected_on_her_own_box(self):
+        # U5: LeAnne Dolce's shape. Every allowFrom id is in the operator list, and the owner's own id
+        # (6663821679 is a BlackCEO team member) is one of them. Her CEO's direct Telegram session
+        # names it -> it is the owner chat (not the operators, not the app chat).
+        third = sorted(z.OPERATOR_CHAT_IDS)[2]
+        self.tg(allow=[OPERATOR, third, OPERATOR_B])
+        (self.root / "state").mkdir()
+        (self.root / "state" / "sessions.json").write_text(json.dumps({
+            "agent:main:telegram:default:direct:%s" % OPERATOR_B: {"updatedAt": 5}}))
+        self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OPERATOR_B, ""))
+        rc, out = self.run_cmd("start", "--dry-run")
+        self.assertIn("telegram %s" % OPERATOR_B, out); self.assertNotIn("unresolved", out)
+        # the operator bot's own DM (named account) is not the owner's chat, even when newer
+        (self.root / "state" / "sessions.json").write_text(json.dumps({
+            "agent:main:telegram:operator:direct:%s" % OPERATOR: {"updatedAt": 9},
+            "agent:main:telegram:direct:%s" % OPERATOR_B: {"updatedAt": 5}}))
+        self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OPERATOR_B, ""))
+        # an operator id that is NOT the CEO's direct chat is still rejected: no owner on this box
+        self.tg(allow=[OPERATOR, OPERATOR_B])
+        (self.root / "state" / "sessions.json").write_text(json.dumps({
+            "agent:rescue:telegram:direct:%s" % OPERATOR_B: {"updatedAt": 10}}))
+        self.assertEqual(z.owner_route(self.root, "main"), ("app", "", ""))
+        # an operator-list id with no CEO direct session is still rejected in allowFrom order:
+        # the operator filter never is relaxed for plain allowFrom ids
+        self.tg(allow=[OPERATOR_B, OPERATOR, third])
+        (self.root / "state" / "sessions.json").write_text("{}")
+        self.assertEqual(z.owner_route(self.root, "main"), ("app", "", ""))
+
+    def test_ceo_direct_session_in_sqlite_store_is_preferred(self):
+        # U5: OpenClaw 2026.9+ keeps sessions in the agent's SQLite db (session_nodes), not sessions.json.
+        import sqlite3
+        self.tg(allow=[OPERATOR, OPERATOR_B])
+        db = self.root / "agents" / "main" / "agent" / "openclaw-agent.sqlite"
+        db.parent.mkdir(parents=True)
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE session_nodes (session_key TEXT PRIMARY KEY, updated_at INTEGER)")
+        con.execute("INSERT INTO session_nodes VALUES (?, ?)",
+                    ("agent:main:telegram:default:direct:%s" % OWNER, 1797900000000))
+        con.execute("INSERT INTO session_nodes VALUES (?, ?)",
+                    ("agent:main:telegram:default:direct:%s" % OPERATOR, 1))
+        con.commit(); con.close()
+        self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OWNER, ""))
+        self.assertEqual(self.run_cmd("gate")[0], 0)
+
+    def test_allowfrom_of_three_operator_ids_without_a_direct_session_is_unresolved(self):
+        # U5: three allowFrom ids all in the operator list and no CEO direct session -> no owner chat:
+        # gate refuses and start sends nothing (never the app chat).
+        self.tg(allow=[OPERATOR, OPERATOR_B, sorted(z.OPERATOR_CHAT_IDS)[2]])
+        self.assertEqual(z.owner_route(self.root, "main"), ("app", "", ""))
+        self.assertEqual(self.run_cmd("gate")[0], 3)
+        self.assertNotEqual(self.run_cmd("start")[0], 0)
+        self.assertEqual(self.agent_argv(), [])
+        self.assertFalse(z.state_path(self.root).exists())
 
     def test_first_question_that_fails_to_send_is_resent_without_a_second_welcome(self):
         (self.fake / "fail-question").write_text("x")
