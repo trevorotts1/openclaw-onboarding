@@ -226,6 +226,38 @@ class TestNewDepartmentHeadName(unittest.TestCase):
                              "Head Of Something Else")
             self.assertNotEqual(head_display_name("Something Else"), before)
 
+    # Fable Dec 21 unit J (J1/J2): a junk folder name, a junk id pattern or an
+    # old/twin shape is refused on a core-v1 box before any DB row is written.
+    def test_F_junk_slugs_are_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            _, db_path = _make_fixture(home)
+            for slug in ("departments", "company", "memory", "total-departments"):
+                r = _run(home, ["--slug", slug, "--name", "Not A Dept"])
+                self.assertEqual(r.returncode, 1, slug + ": " + r.stdout + r.stderr)
+                self.assertIn("REFUSED slug", r.stderr)
+            db = sqlite3.connect(str(db_path))
+            n = db.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0]
+            db.close()
+            self.assertEqual(n, 0, "a refused slug still wrote a workspaces row")
+
+    def test_G_core_v1_refuses_an_old_or_twin_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            _make_fixture(home)
+            st_path = home / ".openclaw" / "workspace" / ".workforce-build-state.json"
+            st = json.loads(st_path.read_text(encoding="utf-8"))
+            st["rosterModel"] = "core-v1"
+            st_path.write_text(json.dumps(st), encoding="utf-8")
+            # Before core-v1 the twin is allowed through to the normal path; on
+            # core-v1 every old/twin shape is refused.
+            legacy = _run(home, ["--slug", "grant-writing", "--name", "Grant Writing"])
+            self.assertEqual(legacy.returncode, 0, legacy.stdout + legacy.stderr)
+            for slug in ("healer-marketing", "cc-sales", "dept-foo"):
+                r = _run(home, ["--slug", slug, "--name", "Old Shape"])
+                self.assertEqual(r.returncode, 1, slug + ": " + r.stdout + r.stderr)
+                self.assertIn("REFUSED slug", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

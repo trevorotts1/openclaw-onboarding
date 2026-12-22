@@ -121,7 +121,7 @@ _zhc_source_env_file() {
     [[ -n "${!key:-}" ]] && continue
     val="${line#*=}"
     if [[ ${#val} -ge 2 && "${val:0:1}" == "${val: -1}" && ( "${val:0:1}" == '"' || "${val:0:1}" == "'" ) ]]; then
-      val="${val:1:-1}"
+      val="${val:1:$(( ${#val}-2 ))}"
     fi
     export "$key=$val"
   done < "$f"
@@ -245,6 +245,21 @@ _zhc_operator_notice() {
 # retries. Never fatal; never touches the build; no chat configured = log only.
 _zhc_unbuilt_notice() {
   [[ "$(state_get '.interviewComplete')" == "true" ]] || return 0
+  # I2: a hold stops the automatic owner line (closeout lessons 2026-12-21).
+  # A roll (BFR_ROLL_TAG) sends nothing at all; every other hold skips only the
+  # owner line -- the operator line is not a client message.
+  local _hold="" _v
+  if [[ -n "${BFR_ROLL_TAG:-}" ]]; then
+    log "INFO" "unbuilt-notice: held (BFR_ROLL_TAG=${BFR_ROLL_TAG}) -- nothing sent"
+    return 0
+  fi
+  [[ "${OC_ZHC_WELCOME:-1}" == "0" ]] && _hold="OC_ZHC_WELCOME=0"
+  [[ -z "$_hold" && -n "${OWNER_SENDS_HOLD_REASON:-}" ]] && _hold="OWNER_SENDS_HOLD_REASON"
+  _v="$(state_get '.ownerSendsHold')"
+  case "$_v" in ""|false|null|0) ;; *) [[ -z "$_hold" ]] && _hold="ownerSendsHold" ;; esac
+  _v="$(state_get '.zhcWelcomeHold')"
+  case "$_v" in ""|false|null) ;; *) [[ -z "$_hold" ]] && _hold="zhcWelcomeHold" ;; esac
+  [[ -n "$_hold" ]] && log "INFO" "unbuilt-notice: owner line held (${_hold}) -- operator line only"
   local _hrs="${ZHC_UNBUILT_NOTICE_HOURS:-24}" _now _ref _marker _parked="no" _m _age_h
   [[ "$_hrs" =~ ^[0-9]+$ ]] || _hrs=24
   _now="$(date -u +%s)"
@@ -282,7 +297,7 @@ _zhc_unbuilt_notice() {
       log "WARN" "unbuilt-notice: operator line not sent (no chat configured or send failed); will retry next run"
     fi
   fi
-  if [[ -z "$_ow_sent" ]]; then
+  if [[ -z "$_ow_sent" && -z "$_hold" ]]; then
     if [[ -n "$_owner_chat" && "$_owner_chat" != "0" ]] && command -v openclaw >/dev/null 2>&1 \
        && openclaw message send --channel telegram --target "$_owner_chat" \
             --message "Hi ${_owner_name}, your interview is complete, thank you. Your team is still being built, so your celebration and your dashboard are not ready yet. We are on it and will message you here as soon as it is finished." \
@@ -614,9 +629,11 @@ fi
 
 # ZHC welcome for a NEW client (shared-utils/zhc_welcome): once, after the interview is complete and the
 # build is verified with closeout done. The script gates, locks and keeps the once-only marker shared with
-# the update path; a failed send is retried by the next closeout run. Never fatal. OC_ZHC_WELCOME=0 turns it off.
+# the update path; a failed send is retried by the next closeout run. Never fatal. OC_ZHC_WELCOME=0 turns it off;
+# a fleet roll (BFR_ROLL_TAG set) never messages a client either.
 zhc_welcome_step() {
   [[ "${OC_ZHC_WELCOME:-1}" == "0" ]] && return 0
+  [[ -n "${BFR_ROLL_TAG:-}" ]] && return 0
   command -v python3 >/dev/null 2>&1 || return 0
   # A copy or fixture run (state file outside this root) must never message a live owner.
   [[ "$STATE_FILE" == "$OC_ROOT/workspace/.workforce-build-state.json" ]] || return 0

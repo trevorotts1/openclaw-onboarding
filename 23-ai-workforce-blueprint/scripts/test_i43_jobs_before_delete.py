@@ -121,7 +121,7 @@ class Item43(unittest.TestCase):
         try:
             conv._active_recently = lambda ids: (set(), False)
             conv._move_bindings = lambda box, a, h, journal=None: (True, "", [])
-            conv._move_jobs = lambda box, a, h, failed=None: (True, "", [])  # a move that left a job behind
+            conv._move_jobs = lambda box, a, h, failed=None, **kw: (True, "", [])  # a move that left a job behind
             conv.flush_receipt = lambda box, receipt: None
             conv._cron_inventory = lambda box=None: ([dict(j) for j in jobs], True, "")
             conv.gateway_delete = lambda a: deleted.append(a) or (True, "ok")

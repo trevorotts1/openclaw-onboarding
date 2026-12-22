@@ -1,5 +1,12 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.119 - 2026-12-21 - fix(32): the agent builder never turns a junk folder or an old/twin id into an agent (Fable Dec 21 plan, unit J)
+
+- Cause: materialize-dept-agents.sh registered a folder called `departments`, `company`, `memory`, `identity-archive`, `runs`, `total-departments` or `total-roles` as `dept-<name>` (observed on client boxes: dept-company, dept-departments, dept-memory, dept-total-departments, dept-total-roles), and on a core-v1 box still registered ours-old role folders such as `healer-marketing` or `cc-sales`. add-department.sh accepted junk and old/twin slugs.
+- Fix (J1): materialize skips `junk_names` read from 23-ai-workforce-blueprint/department-aliases.json (plan list as fallback until unit E lands) on every path, legacy and core-v1.
+- Fix (J2): on a core-v1 box materialize refuses any id that resolves as ours-old or junk (core_roster.resolve_ours when shipped; the same E2 rule applied locally until then), one refusal line per id, before any roster lookup. add-department.sh refuses junk slugs on every box and old/twin shapes (cc-, healer-, brainstorming-buddy-, -dept, -bak) on a core-v1 box before any DB write.
+- Test: materialize-dept-agents-roster-shape.test.sh T8 (junk folders -> zero agents, legacy path; fails on main) and T9 (core-v1 `healer-marketing` and `cc-sales` refused with one line each, standard head still registers; fails on main); test_add_department_head_name.py cases F and G (fails on main).
+
 ## v13.1.118 - 2026-12-21 - feat(32): commandCenterHosting=remote build-state switch (Command Center hosted on the operator server)
 
 - Cause: a client's Command Center runs on the operator Contabo, but the updater saw no local checkout/pm2 app/bound port and bootstrapped a second ~1.8 GB Command Center onto her low-disk Mac (Trevor's order, 9:25 AM Eastern).

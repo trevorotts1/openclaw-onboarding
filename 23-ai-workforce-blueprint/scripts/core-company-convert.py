@@ -1118,6 +1118,10 @@ def plan_add(box, state, plan=None):
         return [], {"heads": [], "custom": [], "depts_root": str(departments_root(box, state))}
     live_ids = {rid.lower() for rid in _live_ids(cfg)}
     _journal_all = set(_journal_ids(box)[1])
+    # D2: a converter-retired department never comes back, even when a caller
+    # passes a stale plan. Compare bare and dept- forms.
+    _retired = {str(x).lower() for x in (rows.get("removed_departments") or ())}
+    _retired |= {"dept-%s" % x for x in list(_retired) if not x.startswith("dept-")}
     # F1 (RC1): resolve every department's folder across every tree; a head
     # whose folder lives only in a second tree registers at that folder.
     _trees = departments_trees(box, state)
@@ -1131,6 +1135,8 @@ def plan_add(box, state, plan=None):
         # F1: never re-register retired id; pre-repair clears live rows, but
         # a row with no live entry here blocks the add until repair runs.
         if agent_id.lower() in _journal_all:
+            continue
+        if agent_id.lower() in _retired:
             continue
         if not agent_id or agent_id.lower() in live_ids or agent_id in ADD_GUARD:
             continue
@@ -3812,6 +3818,36 @@ def _record_fold_moves(box, rows):
         print("fold-moves record not written (%s): %s" % (path, exc))
 
 
+def _rewrite_moved_keys_for_archive(receipt, src, dest):
+    """B2: a moved file key under the agent's folder follows the folder from
+    agents/<id>/ to agents-retired/<id>[-N]/ so later proofs need no fallback."""
+    if not isinstance(receipt, dict):
+        return False
+    src_s = str(src).rstrip("/")
+    dest_s = str(dest).rstrip("/")
+    aid = Path(src).name
+    changed = False
+    moved = receipt.get("moved_hashes")
+    if isinstance(moved, dict):
+        for key in list(moved):
+            ks = str(key)
+            if ks.startswith(src_s + "/"):
+                moved[dest_s + ks[len(src_s):]] = moved.pop(key)
+                changed = True
+            elif ks.startswith(aid + "/"):
+                moved[dest_s + ks[len(aid):]] = moved.pop(key)
+                changed = True
+    rows = receipt.get("files_moved")
+    if isinstance(rows, list):
+        for i, raw in enumerate(rows):
+            rs = str(raw)
+            if rs.startswith(src_s + "/"):
+                rows[i] = dest_s + rs[len(src_s):]
+                changed = True
+    return changed
+
+
+
 def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     """MOVE agents/<id> -> agents-retired/<id> (rename only, bytes intact).
 
@@ -3846,6 +3882,7 @@ def _archive_agent_folder(box, agent_id, head_id=None, receipt=None):
     _fold_rows = _fold_move_rows(src, dest)
     _move_folder(src, dest)
     _record_fold_moves(box, _fold_rows)
+    _rewrite_moved_keys_for_archive(receipt, src, dest)
     # R1 retention stamp: written into the folder that just landed in
     # agents-retired/, atomically (temp file + os.replace in same dir),
     # before this record is returned/receipted. A crash between rename and
@@ -5027,18 +5064,111 @@ def _cron_session_agents(job):
     return {p[1] for p in parts if len(p) == 3 and p[0] == "agent" and p[1]}
 
 
-def _cron_repoint(job_id, head_id, box=None, job=None):
+_CRON_ACCOUNT_REFUSALS = (
+    "cannot use this automation's account",
+    "cannot use this automation account",
+    "inference account was replaced",
+    "explicitly select an authorized account again",
+)
+
+
+def _job_enabled(job):
+    """A job row's enabled bit (CLI and store shapes), or None when it carries none."""
+    enabled = job.get("enabled") if isinstance(job, dict) else None
+    if enabled is None:
+        return None
+    if isinstance(enabled, str):
+        return enabled.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(enabled)
+
+
+def _cron_account_refusal(text):
+    low = str(text or "").lower()
+    return any(needle in low for needle in _CRON_ACCOUNT_REFUSALS)
+
+
+def _cron_inference_binding(job):
+    """(provider, model, profileId) of the job's own stored inference binding, or None.
+
+    Read only: the binding carries an authorization id that is never copied or
+    printed, and only the three values the gateway's --model flag needs return.
+    """
+    if not isinstance(job, dict):
+        return None
+    binding = job.get("inferenceBinding")
+    if not isinstance(binding, dict):
+        return None
+    provider = str(binding.get("provider") or "").strip()
+    model = str(binding.get("model") or "").strip()
+    profile_id = str(binding.get("profileId") or "").strip()
+    if provider and model and profile_id:
+        return provider, model, profile_id
+    return None
+
+
+def _cron_payload_model(job):
+    payload = job.get("payload") if isinstance(job, dict) and isinstance(job.get("payload"), dict) else {}
+    return str(payload.get("model") or "").strip()
+
+
+def _cron_model_core(model):
+    """The model part of a payload model ref: ``provider/model@profile`` -> ``provider/model``."""
+    text = str(model or "").strip()
+    slash = text.rfind("/")
+    at = text.find("@", slash + 1) if slash >= 0 else -1
+    return text[:at].strip() if at > 0 else text
+
+
+_CRON_PROFILE_CACHE = {}
+
+
+def _cron_head_has_profile(head_id, profile_id, box=None):
+    """True when the head's own auth store holds ``profile_id``; None when unreadable.
+
+    ``openclaw models auth list --agent <head> --json`` is the CLI's own view of
+    the head's profile store. A head with no such profile must not be sent a
+    --model naming it (the gateway would refuse the same edit again).
+    """
+    exe = _openclaw()
+    if not exe:
+        return None
+    env = _cron_env(box) if getattr(box, "root", None) is not None else _cron_env(None)
+    key = (exe, env.get("OPENCLAW_STATE_DIR", ""), str(head_id))
+    if key not in _CRON_PROFILE_CACHE:
+        code, out = _run([exe, "models", "auth", "list", "--agent", str(head_id), "--json"],
+                         timeout=30, env_extra=env)
+        data = None
+        if code == 0:
+            try:
+                data = json.loads(out[out.index("{"):]) if "{" in out else None
+            except ValueError:
+                data = None
+        rows = data.get("profiles") if isinstance(data, dict) else None
+        _CRON_PROFILE_CACHE[key] = ({str(r.get("id") or "") for r in rows if isinstance(r, dict)}
+                                   if isinstance(rows, list) else None)
+    ids = _CRON_PROFILE_CACHE[key]
+    return None if ids is None else (profile_id in ids)
+
+
+def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
     """Re-point one job through the gateway (``openclaw cron edit``), agent and session together.
 
     The flags are the ones ``openclaw cron edit --help`` literally lists. The
     job's session key and agent-scoped session target move to the new agent in
     the same edit; a build that cannot pass one the job needs is not asked to
-    edit at all (the job stays whole on the old agent). Enabled state and
-    schedule are never passed, so they stay as they are. ``job`` is the row the
-    caller already holds (a second list can miss it); without it the job is
-    looked up. There is no direct state-DB write: a refusal comes back as
-    ``(False, <gateway error>)`` and the store is left alone, so the gateway's
-    view and the store cannot split.
+    edit at all (the job stays whole on the old agent). H1: a job whose session
+    key is agent-scoped but whose target is empty/``main``/``isolated`` also
+    passes ``--session session:<moved key>`` so the gateway resolves the moved
+    key. Enabled state and schedule are never passed, so they stay as they are.
+    H2: a refusal naming the automation's stored account retries once with the
+    job's OWN inferenceBinding as ``--model <provider>/<model>@<profileId>``
+    (no model is chosen here), followed by ``--clear-model`` when the job had
+    no payload model. When the head lacks that profile the edit is not retried:
+    ``info["operator_question"]`` is filled and the refusal comes back. ``job``
+    is the row the caller already holds (a second list can miss it); without it
+    the job is looked up. There is no direct state-DB write: a refusal comes
+    back as ``(False, <gateway error>)`` and the store is left alone, so the
+    gateway's view and the store cannot split.
     """
     exe = _openclaw()
     if not exe:
@@ -5054,15 +5184,70 @@ def _cron_repoint(job_id, head_id, box=None, job=None):
         jobs, _ok = _cron_list(box)
         job = next((j for j in jobs if _job_key(j) == str(job_id)), None)
     tokens = text.split()
-    for opt, value in (("--session-key", _cron_session_key_for(job, head_id) if job else None),
-                       ("--session", _cron_session_target_for(job, head_id) if job else None)):
+    moved_key = _cron_session_key_for(job, head_id) if job else None
+    moved_target = _cron_session_target_for(job, head_id) if job else None
+    session_pairs = [("--session-key", moved_key), ("--session", moved_target)]
+    if moved_key and not moved_target:
+        # UNDETERMINED on 2026.12.16: whether the gateway refuses a moved key
+        # when the target is empty/main/isolated. When the build offers
+        # --session, also pass session:<moved key>; a build without the flag
+        # is asked --session-key alone, as before.
+        if any(t == "--session" or t.startswith("--session=") for t in tokens):
+            session_pairs[1] = ("--session", "session:" + moved_key)
+    for opt, value in session_pairs:
         if not value:
             continue
         if not any(t == opt or t.startswith(opt + "=") for t in tokens):
             return False, "installed build has no cron edit %s flag; job left on its agent" % opt
         argv += [opt, value]
     code, out = _run(argv, timeout=30, env_extra=env)
-    return code == 0, (out or "cron edit")[-200:]
+    if code == 0:
+        return True, (out or "cron edit")[-200:]
+    refusal = (out or "cron edit")[-200:]
+    if not _cron_account_refusal(out):
+        return False, refusal
+    binding = _cron_inference_binding(job) if job else None
+    if binding is None:
+        return False, refusal
+    provider, model, profile_id = binding
+    has_profile = _cron_head_has_profile(head_id, profile_id, box)
+    if has_profile is not True:
+        name = str((job or {}).get("name") or job_id)
+        q = ("operator question: job %s (%s) needs auth profile %s but head %s does not hold it; "
+             "job left on its agent, agent held: %s"
+             % (name, job_id, profile_id, head_id, refusal))
+        if isinstance(info, dict):
+            info["operator_question"] = q
+        return False, q
+    if not any(t == "--model" or t.startswith("--model=") for t in tokens):
+        return False, "installed build has no cron edit --model flag; job left on its agent"
+    before_model = _cron_payload_model(job)
+    before_binding = job.get("inferenceBinding") if isinstance(job.get("inferenceBinding"), dict) else {}
+    retry = argv + ["--model", "%s/%s@%s" % (provider, model, profile_id)]
+    code, out = _run(retry, timeout=30, env_extra=env)
+    if code != 0:
+        return False, (out or "cron edit")[-200:]
+    if not before_model:
+        if not any(t == "--clear-model" or t.startswith("--clear-model=") for t in tokens):
+            return False, "installed build has no cron edit --clear-model flag; job left on its agent"
+        code, out = _run([exe, "cron", "edit", str(job_id), "--clear-model"],
+                         timeout=30, env_extra=env)
+        if code != 0:
+            return False, (out or "cron edit --clear-model")[-200:]
+    after = _cron_store_job(box, job_id)
+    if after is None:
+        after = next((j for j in _cron_list(box)[0] if _job_key(j) == str(job_id)), None)
+    if after is None:
+        return False, "scheduled job %s unreadable after the account retry" % job_id
+    if _job_agent(after) != head_id:
+        return False, "account retry did not prove the owner: %s" % job_id
+    after_binding = after.get("inferenceBinding") if isinstance(after.get("inferenceBinding"), dict) else {}
+    if str(after_binding.get("profileId") or "") != str(before_binding.get("profileId") or "") \
+            or str(after_binding.get("provider") or "") != str(before_binding.get("provider") or ""):
+        return False, "account retry changed the binding profile: %s" % job_id
+    if _cron_model_core(_cron_payload_model(after)) != _cron_model_core(before_model):
+        return False, "account retry changed the payload model: %s" % job_id
+    return True, (out or "cron edit")[-200:]
 
 
 def _job_key(job):
@@ -5419,6 +5604,29 @@ def _outside_digest(text):
     return None if _core_files is None else _core_files.outside_digest(text)
 
 
+_EMPTY_SHA = hashlib.sha256(b"").hexdigest()
+_BAD_KEY_HEADS = ("None", "null", "")
+
+
+def _recorded_all_machine(box, digests):
+    """True when the rewrite ledger (<root>/state/sop-transformations.json) proves
+    a recorded digest was itself written by our writer with an empty outside."""
+    if box is None or not digests:
+        return False
+    try:
+        rows = _json(Path(box.root) / "state" / "sop-transformations.json").get("transformations") or []
+    except Exception:  # noqa: BLE001 - unreadable ledger is no proof
+        return False
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("new_file_sha256") in digests \
+                and row.get("authority") in ("core-05", "core-files") \
+                and row.get("new_outside_sha256") == _EMPTY_SHA:
+            return True
+    return False
+
+
 def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     """Every moved file still hashes to its recorded ``moved_hashes`` digest.
 
@@ -5431,15 +5639,28 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
     workspace copy (link-shared restamp; old bytes in .bak-unify beside).
     Requires ``box``; legacy callers without it keep the strict proof.
     Non-shared mismatches and non-canonical shared bytes still FAIL.
+
+    Fable B: machine-only moved files re-baseline with a receipt row; archived
+    agents' files are found under agents-retired/<id>[-N]; None/ keys drop;
+    every mismatch is listed in moved_mismatches. Re-baselines are flushed
+    when ``box`` is given.
     """
     if not isinstance(receipt, dict):
         return True, ""
+    if box is not None and receipt.get("rewrite_in_progress"):
+        try:
+            _recover_rewrite_in_progress(box, receipt, depts_root, agents_dir)
+        except Exception:  # noqa: BLE001 - recovery never weakens the proof
+            pass
     moved_hashes = receipt.get("moved_hashes")
     if not isinstance(moved_hashes, dict) or not moved_hashes:
         return True, ""
     canonical = _canonical_shared_digests(box)
     outside = receipt.get("moved_hashes_outside")
     outside = outside if isinstance(outside, dict) else {}
+    rebaseline = []
+    dropped = []
+    mismatches = []
 
     def _passes(path_text, now, digests):
         if now in digests:
@@ -5462,6 +5683,15 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             # after the digest was recorded: compare client text on BOTH sides.
             if _core_files.matches_archived_prior(path_text, text, digests):
                 return True
+            # B1: nothing outside our own blocks: pass only when the recorded
+            # version was also all-machine (ledger row or empty outside digest).
+            live_client = _core_files.client_text(text)
+            if live_client is not None and not live_client.strip():
+                recorded_empty = any(d in outside for d in digests) and all(
+                    outside.get(d) == _EMPTY_SHA for d in digests if d in outside)
+                if _recorded_all_machine(box, digests) or recorded_empty:
+                    rebaseline.append((str(path_text), now, text))
+                    return True
             # Changed only INSIDE a machine block after recording (CORE-05 SCOPE-SOUL/MEMORY).
             # Keyed by the full digest it was taken with, so a digest another writer
             # re-recorded never borrows a stale outside digest.
@@ -5469,22 +5699,64 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             return bool(want) and _outside_digest(text) in want
         return False
 
+    def _archived_hit(key, retired):
+        """B2: resolve a moved-file path/key that now lives in agents-retired/<id>[-N]/."""
+        k = str(key)
+        if Path(k).is_absolute():
+            try:
+                k = str(Path(k).relative_to(Path(agents_dir))) if agents_dir else ""
+            except (ValueError, TypeError):
+                parts = Path(k).parts
+                k = "/".join(parts[parts.index("agents") + 1:]) if "agents" in parts else ""
+        if k.startswith("agents/"):
+            k = k[len("agents/"):]
+        head, _, rest = k.partition("/")
+        if not rest or head not in retired:
+            return None
+        root = Path(agents_dir).parent if agents_dir else Path(box.root)
+        for cand in [root / "agents-retired" / head / rest] + [
+                root / "agents-retired" / ("%s-%d" % (head, n)) / rest for n in (2, 3)]:
+            if cand.is_file():
+                return cand
+        return None
+
+    retired = _receipt_retired_ids(box, receipt) if box is not None else set()
     covered = set()
     for raw in receipt.get("files_moved") or ():
         text = str(raw)
+        head = text.split("/", 1)[0]
+        if "/" in text and not Path(text).is_absolute() and head in _BAD_KEY_HEADS:
+            dropped.append({"path": text, "why": "key has no workspace"})
+            continue
         digests = {moved_hashes[k] for k in _rel_keys(text, depts_root, agents_dir)
                    if k in moved_hashes}
         if not digests:
-            return False, "moved file digest missing: %s" % text
+            mismatches.append((text, "moved file digest missing: %s" % text))
+            continue
         covered |= _rel_keys(text, depts_root, agents_dir)
+        target = Path(text)
         try:
-            now = _sha(text)
+            now = _sha(target)
         except OSError:
-            return False, "moved file missing: %s" % text
-        if not _passes(text, now, digests):
-            return False, "moved file digest mismatch: %s" % text
+            # B2: the agent's folder was archived; look under agents-retired/<id>[-N]/.
+            hit = _archived_hit(text, retired)
+            if hit is None:
+                mismatches.append((text, "moved file missing: %s" % text))
+                continue
+            target = hit
+            try:
+                now = _sha(target)
+            except OSError:
+                mismatches.append((text, "moved file missing: %s" % text))
+                continue
+        if not _passes(target, now, digests):
+            mismatches.append((text, "moved file digest mismatch: %s" % text))
     for key, digest in moved_hashes.items():
         if key in covered:
+            continue
+        head = str(key).split("/", 1)[0]
+        if "/" in str(key) and not Path(str(key)).is_absolute() and head in _BAD_KEY_HEADS:
+            dropped.append({"path": str(key), "why": "key has no workspace"})
             continue
         if Path(str(key)).is_absolute():
             candidates = [Path(key)]
@@ -5495,13 +5767,57 @@ def _moved_digests_ok(receipt, depts_root=None, agents_dir=None, box=None):
             candidates = [Path(base) / key for base in _bases if base]
         hit = next((p for p in candidates if p.is_file()), None)
         if hit is None:
-            return False, "moved file missing: %s" % key
+            # B2: a moved file whose agent was folded lives under agents-retired/<id>[-N].
+            hit = _archived_hit(key, retired)
+        if hit is None:
+            mismatches.append((str(key), "moved file missing: %s" % key))
+            continue
         try:
             now = _sha(hit)
         except OSError:
-            return False, "moved file missing: %s" % key
+            mismatches.append((str(key), "moved file missing: %s" % key))
+            continue
         if not _passes(hit, now, {digest}):
-            return False, "moved file digest mismatch: %s" % key
+            mismatches.append((str(key), "moved file digest mismatch: %s" % key))
+    # B5: every mismatch is recorded (first is the returned reason).
+    receipt["moved_mismatches"] = [
+        {"path": path_text, "why": reason} for path_text, reason in mismatches]
+    # B3: None/ keys dropped once.
+    if dropped:
+        seen = receipt.setdefault("moved_dropped", [])
+        known = {str(r.get("path")) for r in seen if isinstance(r, dict)}
+        for row in dropped:
+            if row["path"] not in known:
+                seen.append(row)
+                known.add(row["path"])
+    if mismatches:
+        if dropped and box is not None and hasattr(box, "receipt"):
+            try:
+                flush_receipt(box, receipt)
+            except Exception:  # noqa: BLE001 - a failed flush never weakens the proof
+                pass
+        return False, mismatches[0][1]
+    # B1: proof holds -- commit the machine-only re-baselines and flush.
+    if rebaseline:
+        now_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        rows = receipt.setdefault("moved_rebaselined", [])
+        for path_text, new, text in rebaseline:
+            keys = _rel_keys(path_text, depts_root, agents_dir)
+            old = {moved_hashes.get(k) for k in keys
+                   if k in moved_hashes and moved_hashes.get(k) != new}
+            for k in keys:
+                moved_hashes[k] = new
+            out_new = _outside_digest(text)
+            if out_new:
+                outside[new] = out_new
+            rows.append({"path": path_text, "old": sorted(x for x in old if x),
+                         "new": new, "why": "machine-only file", "utc": now_utc})
+        receipt["moved_hashes_outside"] = outside
+    if (rebaseline or dropped) and box is not None and hasattr(box, "receipt"):
+        try:
+            flush_receipt(box, receipt)
+        except Exception:  # noqa: BLE001 - a failed flush never weakens the proof
+            pass
     return True, ""
 
 
@@ -5596,6 +5912,7 @@ def do_check(box, as_json=False):
               "would_add": [a["id"] for a in adds],
               "would_retire": allow, "marker": state.get(MARKER_KEY),
               "held": plan.get("held") or [],
+              "unknown_departments": plan.get("unknown_departments") or [],
               "expected": plan.get("expected_agents") or [],
               "live": _live_ids(box.cfg())}
     if as_json:
@@ -5607,6 +5924,8 @@ def do_check(box, as_json=False):
             print("  add    %-30s %s" % (row["id"], row["name"]))
         for agent_id in allow:
             print("  fold   %s" % agent_id)
+        for slug in plan.get("unknown_departments") or []:
+            print("  unknown %s" % slug)
     if is_done and not adds and not allow:
         return _emit(box, "consolidated", plan=plan)
     return _emit(box, "work", plan=plan)
@@ -5692,6 +6011,11 @@ def _record_moved(receipt, written, depts_root, agents_dir):
     moved = []
     for raw in written or ():
         text = str(raw)
+        for key in _rel_keys(text, depts_root, agents_dir):
+            if Path(key).is_absolute() or "/" not in key:
+                continue
+            if key.split("/", 1)[0] in _BAD_KEY_HEADS:
+                raise HeadFilesFailed("moved file key has no workspace: %s" % key)
         moved.append(text)
         try:
             data = Path(text).read_bytes()
@@ -6218,7 +6542,9 @@ def plan_roster(state, cfg, jobs=None, live=None):
             "held": rows.get("held", []),
             "client_owned": rows.get("client_owned", []),
             "move_bindings": rows.get("move_bindings", []),
-            "move_jobs": rows.get("move_jobs", [])}
+            "move_jobs": rows.get("move_jobs", []),
+            "removed_departments": rows.get("removed_departments", []),
+            "unknown_departments": rows.get("unknown_departments", [])}
 
 
 def planner_name():
@@ -6401,22 +6727,130 @@ def _bindings_undo(box, agent_id, moved):
     _config_write(box, back)
 
 
-def _move_jobs(box, agent_id, head_id, failed=None):
+def _cron_set_enabled(job_id, want, box=None):
+    """Enable or disable one job through the gateway's own ``cron enable``/``cron disable``."""
+    exe = _openclaw()
+    if not exe:
+        return False, "openclaw CLI not found"
+    verb = "enable" if want else "disable"
+    env = _cron_env(box) if getattr(box, "root", None) is not None else {}
+    code, out = _run([exe, "cron", verb, str(job_id)], timeout=30, env_extra=env)
+    return code == 0, (out or "cron %s" % verb)[-200:]
+
+
+def _cron_store_job(box, job_id):
+    """The state-store row for a job (carries inferenceBinding and payload.model), or None."""
+    root = getattr(box, "root", None)
+    if root is None:
+        return None
+    try:
+        store_jobs, ok = _cron_list_from_db(box)
+    except (OSError, TypeError):
+        return None
+    if not ok:
+        return None
+    return next((j for j in store_jobs if _job_key(j) == str(job_id)), None)
+
+
+def _cron_dup_fingerprint(job, mask=()):
+    """Fingerprint for duplicate detection: _cron_fingerprint minus owner/enabled.
+
+    The Agent id and name are masked out of the payload text; an ``every``
+    schedule keeps its interval (anchors differ by creation time) so a 6-hour
+    heartbeat never collides with an hourly one.
+    """
+    fp = _cron_fingerprint(job)
+    for key in ("owner", "enabled"):
+        fp.pop(key, None)
+    sched = job.get("schedule") if isinstance(job.get("schedule"), dict) else {}
+    if not fp.get("schedule") and sched:
+        fp["schedule"] = json.dumps(
+            {k: sched[k] for k in ("kind", "expr", "everyMs", "at", "tz")
+             if sched.get(k) is not None}, sort_keys=True, default=str) or None
+    payload = fp.get("payload") or ""
+    for token in mask:
+        if token:
+            payload = payload.replace(str(token), "<masked>")
+    fp["payload"] = payload or None
+    if fp.get("schedule") is None and fp.get("payload") is None:
+        return None  # nothing to compare: never a duplicate on missing data
+    return json.dumps(fp, sort_keys=True, default=str)
+
+
+def _cron_disable_duplicates(box, head_id, jobs, moved_ids, disabled=None):
+    """H3: keep one enabled job per duplicate group on the head, disable the rest.
+
+    Groups the head's enabled jobs by schedule+payload with agent id and name
+    masked; a group of two or more that includes a moved job keeps one enabled
+    (a pre-existing head job first, else the first moved) and disables every
+    other member through ``openclaw cron disable``. Never deletes; each
+    disabled row is recorded as ``{id, name}`` in ``disabled`` for rollback.
+    Returns (ok, why).
+    """
+    dflt = _box_default_agent(box)
+    moved_ids = {str(x) for x in moved_ids}
+    heads = [j for j in jobs
+             if _job_runs_as(j, dflt).lower() == head_id.lower()
+             and _job_enabled(j) is True]
+    mask_by_id = {}
+    for j in heads:
+        mask_by_id[_job_key(j)] = [head_id, _job_agent(j), j.get("name"), j.get("displayName")]
+    groups = {}
+    for j in heads:
+        key = _cron_dup_fingerprint(j, mask_by_id.get(_job_key(j), ()))
+        if key is None:
+            continue  # nothing to compare: never a duplicate on missing data
+        groups.setdefault(key, []).append(j)
+    for members in groups.values():
+        if len(members) < 2 or not any(_job_key(j) in moved_ids for j in members):
+            continue
+        keep = next((j for j in members if _job_key(j) not in moved_ids), members[0])
+        for j in members:
+            if j is keep:
+                continue
+            key = _job_key(j)
+            good, detail = _cron_set_enabled(key, False, box)
+            if not good:
+                return False, "duplicate job not disabled: %s (%s)" % (
+                    j.get("name") or key, str(detail).strip())
+            if disabled is not None:
+                disabled.append({"id": key, "name": str(j.get("name") or key)})
+    return True, ""
+
+
+def _move_jobs(box, agent_id, head_id, failed=None, disabled_duplicates=None):
     """Item 6: re-point each job with the installed build's own command, then prove it.
 
     Z06 B1/B2: the list is the whole cross-checked inventory (``_cron_inventory``),
     so disabled jobs are moved too and an unexplained CLI/store disagreement
-    refuses the migration instead of moving from a short list.
+    refuses the migration instead of moving from a short list. H4: a move that
+    flips a job's enabled bit is re-applied to its before value and re-proven.
+    H3: after the move, duplicate enabled jobs on the head (schedule + payload
+    with agent id and name masked) are reduced to one, the rest disabled and
+    recorded in ``disabled_duplicates``; nothing is ever deleted.
     """
     jobs, ok, why = _cron_inventory(box)
     if not ok:
         return False, "scheduled jobs unread: %s" % (why or "unreadable"), []
     dflt = _box_default_agent(box)
     owned = [j for j in jobs if _job_runs_as(j, dflt).lower() == agent_id.lower()]
-    moved, first_bad = [], ""
+    store_by_key = None
+    if getattr(box, "root", None) is not None and any(
+            _cron_inference_binding(j) is None for j in owned):
+        try:
+            srows, sok = _cron_list_from_db(box)
+        except (OSError, TypeError):
+            srows, sok = [], False
+        if sok:
+            store_by_key = {_job_key(j): j for j in srows}
+    moved, first_bad, before_enabled = [], "", {}
     for job in owned:
         key = _job_key(job)
         name = str(job.get("name") or key)
+        if store_by_key is not None and _cron_inference_binding(job) is None:
+            store_row = store_by_key.get(key)
+            if store_row is not None and isinstance(store_row.get("inferenceBinding"), dict):
+                job = dict(job, inferenceBinding=store_row["inferenceBinding"])
         good, detail = _cron_repoint(key, head_id, box, job=job)
         if not good:
             if failed is not None:
@@ -6425,6 +6859,7 @@ def _move_jobs(box, agent_id, head_id, failed=None):
             # Item 34: keep going so every job is tried in one pass.
             first_bad = first_bad or "scheduled job not moved: %s (%s)" % (name, str(detail).strip())
             continue
+        before_enabled[key] = _job_enabled(job)
         moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
     if first_bad:
         return False, first_bad, moved
@@ -6433,12 +6868,143 @@ def _move_jobs(box, agent_id, head_id, failed=None):
         if not ok2:
             return False, "scheduled jobs unread after the move: %s" % (why2 or "unreadable"), moved
         by_key = {_job_key(j): j for j in jobs2}
+        reapplied = False
         for m in moved:
             now = by_key.get(m["id"])
             if now is None or _job_agent(now) != head_id \
                     or _cron_session_agents(now) - {head_id}:
                 return False, "scheduled job not proven: %s" % m["name"], moved
+            want = before_enabled.get(m["id"])
+            got = _job_enabled(now)
+            if want is not None and got is not None and got != want:
+                good_e, detail_e = _cron_set_enabled(m["id"], want, box)
+                if not good_e:
+                    return False, "scheduled job enabled state not re-applied: %s (%s)" % (
+                        m["name"], str(detail_e).strip()), moved
+                reapplied = True
+        if reapplied:
+            jobs3, ok3, why3 = _cron_inventory(box)
+            if not ok3:
+                return False, "scheduled jobs unread after re-applying enabled: %s" % (
+                    why3 or "unreadable"), moved
+            by_key = {_job_key(j): j for j in jobs3}
+            for m in moved:
+                want = before_enabled.get(m["id"])
+                got = _job_enabled(by_key.get(m["id"]))
+                if want is not None and got is not None and got != want:
+                    return False, "scheduled job enabled state not proven: %s" % m["name"], moved
+        jobs_now = list(by_key.values()) if reapplied else jobs2
+        dup = []
+        ok_dup, why_dup = _cron_disable_duplicates(
+            box, head_id, jobs_now, [m["id"] for m in moved], disabled=dup)
+        if not ok_dup:
+            return False, why_dup, moved
+        if disabled_duplicates is not None:
+            disabled_duplicates.extend(dup)
     return True, "", moved
+
+
+def _utc_now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _mark_retired(state, agent_id, head_id=""):
+    """D2: record a converter fold so the planner never re-adds a folded dept.
+
+    Appends {"id", "slug", "head", "utc"} to state["convertRetired"] once per
+    id. This is a machine list (not an owner decline), so the roster honours
+    it for custom heads only, never for a standard head (D4).
+    """
+    rows = state.get("convertRetired")
+    if not isinstance(rows, list):
+        rows = []
+    agent_id = str(agent_id or "").strip()
+    if not agent_id:
+        return
+    slug = agent_id[5:] if agent_id.startswith("dept-") else agent_id
+    for row in rows:
+        if isinstance(row, dict) and str(row.get("id") or "") == agent_id:
+            if head_id and not row.get("head"):
+                row["head"] = head_id
+            state["convertRetired"] = rows
+            return
+    rows.append({"id": agent_id, "slug": slug, "head": str(head_id or ""), "utc": _utc_now()})
+    state["convertRetired"] = rows
+
+
+def _unmark_retired(state, agent_id):
+    """D2: a rolled-back fold leaves convertRetired (it is live again)."""
+    agent_id = str(agent_id or "").strip().lower()
+    slug = agent_id[5:] if agent_id.startswith("dept-") else agent_id
+    rows = state.get("convertRetired")
+    if not isinstance(rows, list):
+        return
+    keep = []
+    for row in rows:
+        if isinstance(row, dict):
+            rid = str(row.get("id") or "").strip().lower()
+            rslug = str(row.get("slug") or "").strip().lower()
+            if rid in (agent_id, slug) or rslug in (agent_id, slug) \
+                    or "dept-%s" % rslug in (agent_id, slug):
+                continue
+        elif str(row).strip().lower() in (agent_id, slug):
+            continue
+        keep.append(row)
+    state["convertRetired"] = keep
+
+
+def _keep_agent(state, agent_id, reason, by="operator"):
+    """D3: record a named keep in state["keptAgents"] (no duplicates)."""
+    rows = state.get("keptAgents")
+    if not isinstance(rows, list):
+        rows = []
+    agent_id = str(agent_id or "").strip()
+    if not agent_id:
+        return
+    for row in rows:
+        if isinstance(row, dict) and str(row.get("id") or "") == agent_id:
+            if reason:
+                row["reason"] = str(reason)
+            row.setdefault("by", by)
+            row.setdefault("utc", _utc_now())
+            state["keptAgents"] = rows
+            return
+    rows.append({"id": agent_id, "reason": str(reason or ""), "by": str(by or ""),
+                 "utc": _utc_now()})
+    state["keptAgents"] = rows
+
+
+def _unkeep_agent(state, agent_id):
+    """D3: drop a keptAgents row by id."""
+    agent_id = str(agent_id or "").strip().lower()
+    rows = state.get("keptAgents")
+    if not isinstance(rows, list):
+        return
+    state["keptAgents"] = [
+        row for row in rows
+        if str((row.get("id") if isinstance(row, dict) else row) or "").strip().lower() != agent_id]
+
+
+def _keep_command(box, agent_id, reason, unkeep=False):
+    """D3: --keep ID --reason TEXT / --unkeep ID, on the live roster only."""
+    agent_id = str(agent_id or "").strip()
+    if not agent_id:
+        return _emit(box, "refused", reason="--keep/--unkeep needs an id")
+    live = {str(x).lower() for x in _live_ids(box.maybe_cfg())}
+    if unkeep:
+        def drop(st):
+            _unkeep_agent(st, agent_id)
+        _state_update(box, drop)
+        print("%s unkept %s" % (P, agent_id))
+        return 0
+    if agent_id.lower() not in live:
+        print("%s refused: --keep id is not live: %s" % (P, agent_id))
+        return _emit(box, "refused", reason="keep id not live: %s" % agent_id)
+    def keep(st):
+        _keep_agent(st, agent_id, reason)
+    _state_update(box, keep)
+    print("%s kept %s (%s)" % (P, agent_id, reason or "no reason given"))
+    return 0
 
 
 def _fold_one(box, receipt, agent_id, head_id):
@@ -6467,6 +7033,7 @@ def _fold_one(box, receipt, agent_id, head_id):
             if moved_ref:
                 row["delegation_retargeted"] = moved_ref
             row["done"] = True
+            _state_update(box, lambda st: _mark_retired(st, agent_id, head))
             flush_receipt(box, receipt)
         return "ok", "already gone"
     row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
@@ -6507,9 +7074,17 @@ def _fold_one(box, receipt, agent_id, head_id):
     if not ok:
         return "failed", detail
     not_moved = []
-    ok, detail, moved_j = _move_jobs(box, agent_id, head_id, failed=not_moved)
+    dup_disabled = []
+    ok, detail, moved_j = _move_jobs(box, agent_id, head_id, failed=not_moved,
+                                     disabled_duplicates=dup_disabled)
     row["jobs_moved"] = moved_j
     row["jobs_not_moved"] = not_moved
+    if dup_disabled:
+        row["jobs_disabled_duplicates"] = dup_disabled
+    if "operator question:" in str(detail):
+        if str(detail) not in _OPERATOR_NOTES:
+            _OPERATOR_NOTES.append(str(detail))
+        print("%s %s" % (P, detail), flush=True)
     if not ok and moved_b:
         _bindings_undo(box, agent_id, moved_b)
         # Z06 B4: keep the before/after record (with each row's undo verdict)
@@ -6575,6 +7150,8 @@ def _fold_one(box, receipt, agent_id, head_id):
         row["delegation_retargeted"] = moved_ref
     row["done"] = True
     row.pop("restored", None)  # a finished fold clears a stale restore flag
+    # D2: the department stays retired -- nothing re-adds it on a later run.
+    _state_update(box, lambda st: _mark_retired(st, agent_id, head_id))
     flush_receipt(box, receipt)
     # F1 (rerun2 item 1): a successful delete leaves a 'retiring' journal row.
     # The gateway refuses to start while that row exists for a configured id;
@@ -6648,8 +7225,56 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         key = moved.get("id") if isinstance(moved, dict) else None
         if key:
             _cron_repoint(key, agent_id, box)
+    # H3 rollback: duplicate jobs this fold disabled come back enabled.
+    for dup in row.get("jobs_disabled_duplicates") or []:
+        key = dup.get("id") if isinstance(dup, dict) else None
+        if key:
+            _cron_set_enabled(key, True, box)
     row["done"] = False
     row["restored"] = True
+    # D2: the department is back, so a later --check must not suppress it.
+    try:
+        _state_update(box, lambda st: _unmark_retired(st, agent_id))
+    except Exception:  # noqa: BLE001 - the entry is back; the state write is best-effort
+        pass
+
+
+def _restore_cc_tasks(box, receipt, ids):
+    """A4 step 3: put back every task reconcile_cc moved off a restored agent's card
+    (compare-and-set on the target the board move wrote). Returns rows restored."""
+    want = {str(x) for x in (ids or ()) if x}
+    if not want or not (receipt.get("cc_tasks_moved") or []):
+        return 0
+    db = repair.find_cc_db(box.root, box.st()) if repair is not None else None
+    if not db:
+        return 0
+    import sqlite3
+    con = sqlite3.connect(str(db))
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(tasks)")}
+        if not {"id", "assigned_agent_id"} <= cols:
+            return 0
+        n = 0
+        with con:
+            for r in list(receipt.get("cc_tasks_moved") or []):
+                if not isinstance(r, dict) or str(r.get("from") or "") not in want:
+                    continue
+                cur = con.execute("SELECT assigned_agent_id FROM tasks WHERE id=?", (r.get("task"),)).fetchone()
+                if not cur or cur[0] != r.get("to"):
+                    continue  # reassigned since: a later edit owns it
+                if "assignment_version" in cols:
+                    v = con.execute("SELECT COALESCE(assignment_version,0) FROM tasks WHERE id=?",
+                                    (r["task"],)).fetchone()
+                    sets, args = "assigned_agent_id=?, assignment_version=?", [r["from"], int((v or [0])[0] or 0) + 1]
+                else:
+                    sets, args = "assigned_agent_id=?", [r["from"]]
+                if con.execute("UPDATE tasks SET " + sets + " WHERE id=? AND assigned_agent_id=?",
+                               args + [r["task"], r["to"]]).rowcount:
+                    n += 1
+                    receipt["cc_tasks_moved"].remove(r)
+        return n
+    finally:
+        con.close()
 
 
 def _failure_kind(why, agent_id):
@@ -6693,6 +7318,16 @@ def _note_step_failures(receipt, failed):
     receipt["step_failures"] = now
 
 
+def _record_cc_tasks(receipt, res):
+    """Record the board task moves reconcile_cc made, {task, from, to}, for rollback."""
+    for row in (res or {}).get("tasks_moved") or ():
+        if isinstance(row, dict) and row.get("task") and row.get("from") and row.get("to"):
+            key = (row["task"], row["from"], row["to"])
+            if not any(isinstance(r, dict) and (r.get("task"), r.get("from"), r.get("to")) == key
+                       for r in receipt.get("cc_tasks_moved") or ()):
+                receipt.setdefault("cc_tasks_moved", []).append(dict(row))
+
+
 _ROUTING_WHY = ""  # why the last routing walk failed (gaps and the board read error), for rule 9 and the STATUS line
 
 
@@ -6729,7 +7364,12 @@ def _routing_unresolved(box):
         try:
             db = repair.find_cc_db(box.root, box.st())
             if db:
-                out += ["board:%s" % s for s in repair.board_unresolved(db, cfg)]
+                out += ["board:%s" % s for s in repair.board_unresolved(db, cfg, state=box.st())]
+                if hasattr(repair, "cc_stale_refs"):
+                    stale = repair.cc_stale_refs(db, cfg, state=box.st())
+                    out += ["card:%s" % row[1] for row in stale.get("dead_bound") or ()]
+                    out += ["task:%s" % row[1] for row in stale.get("tasks_on_dead_cards") or ()]
+                    out += ["card:%s" % row[1] for row in (stale.get("live_id_on_two_cards") or ()) if isinstance(row, (list, tuple)) and len(row) > 1]
         except Exception as exc:  # noqa: BLE001 - a board that cannot be read cannot be proven
             print("%s routing walk: Command Center board unreadable: %s" % (P, exc))
             out.append("board:unreadable")
@@ -6793,8 +7433,10 @@ def _fix_board_link(box, receipt, slug):
             res = repair.reconcile_cc(db, box.cfg(), box.st())
             for k, v in (res.pop("was", None) or {}).items():
                 receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+            _record_cc_tasks(receipt, res)
             flush_receipt(box, receipt)
-            return changed or bool(res.get("rebound") or res.get("grouped") or res.get("head_rows"))
+            return changed or bool(res.get("rebound") or res.get("grouped") or res.get("head_rows")
+                                   or res.get("tasks_moved"))
         # Rule 9: the group row was archived by someone else, so the head has no workspace to answer
         # from and nothing may be bound into an archived workspace. The old agents answer instead.
         msg = "board row %s: its group row is archived (not by the converter); old agents of %s kept live" % (slug, group)
@@ -6906,6 +7548,59 @@ def _canary_gate(box):
     return "canary not proven: %s" % why
 
 
+def _recover_rewrite_in_progress(box, receipt, dr, ad):
+    """B4: a kill between repair.finish and _record_moved leaves a permanent
+    mismatch. When the receipt says a rewrite was in progress, re-record every
+    listed file whose client text equals the client text of its recorded version."""
+    rows = receipt.pop("rewrite_in_progress", None)
+    client_map = receipt.pop("rewrite_in_progress_client", None)
+    if not rows or _core_files is None:
+        return False
+    client_map = client_map if isinstance(client_map, dict) else {}
+    changed = False
+    moved = receipt.get("moved_hashes") if isinstance(receipt.get("moved_hashes"), dict) else {}
+    outside = receipt.get("moved_hashes_outside") if isinstance(receipt.get("moved_hashes_outside"), dict) else {}
+    for raw in rows:
+        text = str(raw)
+        p = Path(text)
+        if not p.is_file():
+            continue
+        try:
+            live_text = p.read_bytes().decode("utf-8")
+            live_client = _core_files.client_text(live_text)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if live_client is None:
+            continue
+        digests = {moved[k] for k in _rel_keys(text, dr, ad) if k in moved}
+        if not digests:
+            continue
+        if _sha(text) in digests:
+            continue
+        want_client = client_map.get(text)
+        if want_client is not None:
+            if hashlib.sha256(live_client.encode("utf-8")).hexdigest() != want_client:
+                continue
+        elif not live_client.strip() and (
+                _recorded_all_machine(box, digests)
+                or (digests & set(outside)) and all(outside.get(d) == _EMPTY_SHA for d in digests if d in outside)):
+            pass  # all-machine recording: empty client text matches empty client text
+        else:
+            continue
+        new = hashlib.sha256(p.read_bytes()).hexdigest()
+        for k in _rel_keys(text, dr, ad):
+            if k in moved:
+                moved[k] = new
+        out_new = _outside_digest(live_text)
+        if out_new:
+            outside[new] = out_new
+        changed = True
+    if changed:
+        receipt["moved_hashes_outside"] = outside
+        flush_receipt(box, receipt)
+    return changed
+
+
 def _repair_step(box, state, receipt):
     """The idempotent repair of a converted or half-converted box.
 
@@ -6949,6 +7644,10 @@ def _repair_step(box, state, receipt):
     _trees = departments_trees(box, box.st())
     dr, ad = _trees, box.agents
     try:
+        _recover_rewrite_in_progress(box, receipt, dr, ad)
+    except Exception:  # noqa: BLE001 - recovery is best-effort, never blocks repair
+        pass
+    try:
         recorded = receipt.get("moved_hashes") if isinstance(receipt.get("moved_hashes"), dict) else {}
         for raw in receipt.get("files_moved") or ():
             text = str(raw)
@@ -6957,6 +7656,19 @@ def _repair_step(box, state, receipt):
                 clean.append(text)
     except Exception:  # noqa: BLE001 - nothing provable: re-baseline nothing
         clean = []
+    if clean:
+        cmap = {}
+        for _t in clean:
+            try:
+                _ct = _core_files.client_text(Path(_t).read_bytes().decode("utf-8")) if _core_files is not None else None
+            except (OSError, UnicodeDecodeError):
+                _ct = None
+            if _ct is not None:
+                cmap[_t] = hashlib.sha256(_ct.encode("utf-8")).hexdigest()
+        receipt["rewrite_in_progress"] = list(clean)
+        if cmap:
+            receipt["rewrite_in_progress_client"] = cmap
+        flush_receipt(box, receipt)
     try:
         report = repair.finish(box.root, box.cfg(), state, receipt,
                                depts_root=_trees)
@@ -6965,6 +7677,7 @@ def _repair_step(box, state, receipt):
         print("%s warn: repair step failed: %s" % (P, exc))
     for k, v in ((report.get("cc") or {}).pop("was", None) or {}).items():
         receipt.setdefault("cc_rebound", {}).setdefault(k, v)  # what the board step moved, for rule 6
+    _record_cc_tasks(receipt, report.get("cc") or {})
     receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],
@@ -6977,6 +7690,9 @@ def _repair_step(box, state, receipt):
         print("%s warn: dangling department link %s -> %s" % (P, _link, _to))
     if clean:
         _record_moved(receipt, clean, dr, ad)
+        receipt.pop("rewrite_in_progress", None)
+        receipt.pop("rewrite_in_progress_client", None)
+        flush_receipt(box, receipt)
     return list(receipt["repair_changed"])
 
 
@@ -6996,6 +7712,27 @@ def _repair_blockers(box):
     except Exception:  # noqa: BLE001 - a read error never blocks; the repair run reports it
         pass
     return out
+
+
+def _migrate_convert_retired(box, receipt):
+    """D2 one-time: every receipt row done and not restored gets a convertRetired entry.
+
+    Older boxes folded departments before convertRetired existed. This reads
+    the receipt (done, not restored) and ensures the state entry exists; entries
+    the lanes wrote into removedDepartments stay where they are.
+    """
+    rows = [r for r in (receipt or {}).get("retired") or []
+            if isinstance(r, dict) and r.get("done") and not r.get("restored")
+            and r.get("id")]
+    if not rows:
+        return
+    def mutate(st):
+        for row in rows:
+            _mark_retired(st, str(row.get("id")), str(row.get("head") or ""))
+    try:
+        _state_update(box, mutate)
+    except Exception:  # noqa: BLE001 - the migration is best-effort
+        pass
 
 
 def _do_convert(box):
@@ -7053,6 +7790,7 @@ def _do_convert(box):
             _pre.setdefault("added", [])
             _pre.setdefault("retired", [])
             flush_receipt(box, _pre)
+        _migrate_convert_retired(box, _pre)  # D2 one-time
         ok_moved, why_moved = _moved_digests_ok(
             _pre, departments_trees(box, state), box.agents, box=box)
         if not ok_moved:
@@ -7525,6 +8263,7 @@ def _do_convert(box):
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan2)
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
+        _migrate_convert_retired(box, receipt)  # D2 one-time
         receipt["completed"] = True
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
         receipt["step_failures"] = {}
@@ -7801,7 +8540,26 @@ def do_rollback(box, remove_heads=False, only=None):
             key = moved.get("id") if isinstance(moved, dict) else None
             if key and _openclaw() is not None:
                 _cron_repoint(key, agent_id, box)  # proven by _prove_rollback below
+        # H3 rollback: duplicate jobs this fold disabled come back enabled.
+        for dup in row.get("jobs_disabled_duplicates") or []:
+            key = dup.get("id") if isinstance(dup, dict) else None
+            if key and _openclaw() is not None:
+                _cron_set_enabled(key, True, box)
         restored += 1
+        # D2: the rolled-back department is live again and must not stay
+        # suppressed as converter-retired.
+        try:
+            _state_update(box, lambda st, _aid=agent_id: _unmark_retired(st, _aid))
+        except Exception:  # noqa: BLE001 - the entry is back; state write best-effort
+            pass
+        # D3 (A4 step 5): a rollback of one fold keeps that agent kept, so no
+        # later run folds it again.
+        if only:
+            try:
+                _state_update(box, lambda st, _aid=agent_id: _keep_agent(
+                    st, _aid, "restored by rollback --only"))
+            except Exception:  # noqa: BLE001
+                pass
     if remove_heads:
         for row in receipt.get("added") or []:
             agent_id = row.get("id")
@@ -7837,6 +8595,13 @@ def do_rollback(box, remove_heads=False, only=None):
             st.pop(PHASE_KEY, None)
 
         _state_update(box, clear)
+    # A4 step 3: every task the board move reassigned for a restored agent goes back to it.
+    try:
+        _tasks_back = _restore_cc_tasks(box, receipt, [only] if only else None)
+        if _tasks_back:
+            print("%s rolled-back: %d task(s) returned to their restored card" % (P, _tasks_back))
+    except Exception as exc:  # noqa: BLE001 - named, never silent
+        print("%s warn: task restore failed: %s" % (P, exc))
     # Row A4: put the CEO's old name back when this conversion replaced it.
     old_name = str(receipt.get("ceo_name_before") or "")
     if old_name:
@@ -8070,6 +8835,10 @@ def main(argv=None):
     parser.add_argument("--prior-bytes", choices=("-",),
                         help="read the file's earlier text from stdin (never written to disk)")
     parser.add_argument("--reason", help="why the digest changed (audit row)")
+    parser.add_argument("--keep", metavar="ID",
+                        help="record a named keep in build-state keptAgents (with --reason)")
+    parser.add_argument("--unkeep", metavar="ID",
+                        help="drop an id from build-state keptAgents")
     args = parser.parse_args(argv)
     box = Box(resolve_root(args.root))
     if not box.config.is_file():
@@ -8086,6 +8855,13 @@ def main(argv=None):
         return _emit(box, "refused", reason="openclaw.json is not strict JSON")
     _bind_ceo(box)
     try:
+        if args.keep or args.unkeep:
+            if is_root():
+                print("%s refused: running as root" % P)
+                return _emit(box, "refused", reason="running as root")
+            if args.unkeep:
+                return _keep_command(box, args.unkeep, args.reason, unkeep=True)
+            return _keep_command(box, args.keep, args.reason)
         if args.rerecord_moved:
             if args.prior_bytes != "-":
                 return _emit(box, "refused", reason="--prior-bytes - is required")
