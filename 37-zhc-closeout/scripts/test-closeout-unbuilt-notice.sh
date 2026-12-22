@@ -54,11 +54,12 @@ seed() {
   } + (if $at == "" then {} else {interviewCompletedAt: $at} end)' > "$1"
 }
 
-run_box() { # <box> <state> <log>
-  env -i "PATH=$1/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" "HOME=$1" "TMPDIR=$WORK" \
-    "OC_LOG=$3" "OPENCLAW_ROOT=$1/.openclaw" "ZHC_SKIP_TG_PREFLIGHT=1" \
-    "ZHC_STATE_FILE=$2" "WORKFORCE_BUILD_STATE_FILE=$2" \
-    bash "$1/.openclaw/skills/37-zhc-closeout/scripts/run-closeout.sh" >"$WORK/run.out" 2>&1
+run_box() { # <box> <state> <log> [extra env assignments...]
+  local _box="$1" _st="$2" _log="$3"; shift 3
+  env -i "PATH=$_box/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" "HOME=$_box" "TMPDIR=$WORK" \
+    "OC_LOG=$_log" "OPENCLAW_ROOT=$_box/.openclaw" "ZHC_SKIP_TG_PREFLIGHT=1" \
+    "ZHC_STATE_FILE=$_st" "WORKFORCE_BUILD_STATE_FILE=$_st" "$@" \
+    bash "$_box/.openclaw/skills/37-zhc-closeout/scripts/run-closeout.sh" >"$WORK/run.out" 2>&1
 }
 
 count() { local n=0; [[ -f "$1" ]] && n="$(grep -c "$2" "$1" || true)"; echo "${n:-0}"; }
@@ -114,6 +115,34 @@ seed "$ST" true "$(date -u -v-3d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '
 sed -i.bak 's/^  _zhc_unbuilt_notice$/  :/' "$B/.openclaw/skills/37-zhc-closeout/scripts/run-closeout.sh"
 run_box "$B" "$ST" "$L"
 [[ ! -s "$L" ]] && pass "C6 MUT: without the call the box stays silent (the defect), so C1 discriminates" || fail "C6 MUT: still messaged without the call"
+
+# ---- C7: I2 holds. One case per switch: the OWNER is never messaged. ---------
+# Closeout lessons 2026-12-21 3:57-3:59 PM: _zhc_unbuilt_notice ignored every
+# hold. Each switch below must suppress the owner line. The operator line (not
+# a client message) still goes, except under BFR_ROLL_TAG where nothing is sent.
+hold_case() { # <name> <want-op 0|1> <setup fn> [env assignments...]
+  local name="$1" want_op="$2" setup="$3"; shift 3
+  local B="$WORK/h-$name" ST L
+  build_box "$B" || { echo "fixture build failed" >&2; exit 2; }
+  ST="$B/.openclaw/workspace/.workforce-build-state.json"; L="$WORK/h-$name.log"; : > "$L"
+  seed "$ST" true "$(date -u -v-3d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+  "$setup" "$ST"
+  run_box "$B" "$ST" "$L" "$@"
+  [[ "$(count "$L" '9999999999')" == 0 ]] && pass "C7-$name: owner NOT messaged" || fail "C7-$name: owner messaged: $(cat "$L")"
+  if [[ "$want_op" == "1" ]]; then
+    [[ "$(count "$L" '8888888888')" == 1 ]] && pass "C7-$name: operator line still sent (not a client message)" || fail "C7-$name: operator line missing (log: $(cat "$L"))"
+  else
+    [[ ! -s "$L" ]] && pass "C7-$name: nothing at all sent" || fail "C7-$name: a message went out: $(cat "$L")"
+  fi
+}
+noop() { :; }
+set_owner_hold() { jq --arg k ownerSendsHold '.[$k] = true' "$1" > "$1.t" && mv "$1.t" "$1"; }
+set_welcome_hold() { jq '.zhcWelcomeHold = "interview not started"' "$1" > "$1.t" && mv "$1.t" "$1"; }
+hold_case "OC_ZHC_WELCOME=0" 1 noop "OC_ZHC_WELCOME=0"
+hold_case "BFR_ROLL_TAG" 0 noop "BFR_ROLL_TAG=roll-x"
+hold_case "OWNER_SENDS_HOLD_REASON" 1 noop "OWNER_SENDS_HOLD_REASON=held for review"
+hold_case "ownerSendsHold" 1 set_owner_hold
+hold_case "zhcWelcomeHold" 1 set_welcome_hold
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

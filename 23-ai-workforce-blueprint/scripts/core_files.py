@@ -1577,13 +1577,14 @@ def client_text(text):
 
 
 def matches_archived_prior(path, live_text, digests):
-    """True when an archived copy beside ``path`` (identity-archive/IDENTITY.*.md)
+    """True when an archived copy beside ``path`` (identity-archive/<stem>.*.md)
     hashes to a recorded digest and has the same client text as the live file,
     both sides with generated spans removed. Any client edit still differs."""
     live = client_text(live_text)
     if live is None:
         return False
-    for arch in sorted((Path(path).parent / "identity-archive").glob("IDENTITY.*.md")):
+    for arch in sorted((Path(path).parent / "identity-archive").glob(
+            "%s.*.md" % Path(path).stem)):
         try:
             data = arch.read_bytes()
         except OSError:

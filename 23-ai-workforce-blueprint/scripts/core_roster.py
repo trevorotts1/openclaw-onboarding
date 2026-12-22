@@ -448,8 +448,35 @@ def _agent_names(state):
     return names if isinstance(names, dict) else {}
 
 
-def _removed_departments(state):
-    """Departments the owner removed: no head is printed for any of them."""
+def _convert_retired_ids(state):
+    """Departments a converter fold retired: ids and slugs in ``convertRetired``.
+
+    D2: this is a machine list, not an owner statement -- a fold must never
+    remove a standard head (D4), so callers read it separately from the
+    owner-provenanced removals below.
+    """
+    out = set()
+    for entry in state.get("convertRetired") or ():
+        if isinstance(entry, dict):
+            for key in ("id", "slug"):
+                value = str(entry.get(key) or "").strip()
+                if value:
+                    out.add(value)
+                    out.add("dept-%s" % value if not value.startswith("dept-") else value)
+        elif entry:
+            out.add(str(entry).strip())
+    out.discard("")
+    return out
+
+
+def _removed_departments(state, include_retired=True):
+    """Departments the owner removed (plus converter-retired unless told not to).
+
+    D4: at the standard-head loop honour ONLY owner-provenanced removals
+    (``removedDepartments``, ``declinedDepartments``, reconciliation decisions,
+    removed-status rows), so a fold of an old alias can never remove a
+    standard head. Everywhere else a retired department also has no head.
+    """
     removed = set()
     recon = state.get("canonicalReconciliation") if isinstance(state.get("canonicalReconciliation"), dict) else {}
     for key in ("removedDepartments", "declinedDepartments"):
@@ -461,6 +488,8 @@ def _removed_departments(state):
     for row in state.get("departments") or ():
         if isinstance(row, dict) and str(row.get("status", "")).lower() == "removed":
             removed.add(str(row.get("slug") or row.get("id") or "").strip())
+    if include_retired:
+        removed |= _convert_retired_ids(state)
     removed.discard("")
     return removed
 
@@ -555,8 +584,8 @@ def _explicit_custom(state):
     return declared, rows
 
 
-def _custom_departments(state, table):
-    """Client departments: explicit declarations first, then the outside rule.
+def _custom_departments(state, table, unknown=None):
+    """Client departments: ONLY rows the client declared (D1).
 
     B1/B2: an explicit ``customDepartments``/``customKeeps`` declaration is the
     client's own creation, so a declared name outside the shipped set is a
@@ -565,18 +594,60 @@ def _custom_departments(state, table):
     may duplicate a shipped head -- so it becomes a live client head only when
     the box actually runs that agent; ``_client_owned_ids`` reads that from the
     live entry, never from this slug.
+
+    D1: a row in ``state["departments"]`` or ``clientCustoms`` is a machine
+    list our own build wrote, NEVER the client's voice. A slug there that is
+    neither shipped nor declared goes to ``unknown`` (the plan's
+    ``unknown_departments``), never a custom head. ``offFloorSelections`` is
+    the renamed machine list (clientCustoms kept as an alias for one release).
     """
     known = shipped_slugs(table)
     out, _rows = _explicit_custom(state)
     out = {slug: label for slug, label in out.items() if slug.lower() not in known}
-    for row in state.get("departments") or ():
-        if not isinstance(row, dict):
-            continue
-        slug = str(row.get("slug") or row.get("id") or "").strip()
-        if slug and slug.lower() not in known \
-                and not is_placeholder_department(slug) \
-                and not is_placeholder_department(row.get("name")):
-            out.setdefault(slug, str(row.get("name") or slug.replace("-", " ").title()))
+    if unknown is not None:
+        recon = state.get("canonicalReconciliation") \
+            if isinstance(state.get("canonicalReconciliation"), dict) else {}
+        machine = []
+        for row in state.get("departments") or ():
+            if isinstance(row, dict):
+                slug = str(row.get("slug") or row.get("id") or "").strip()
+                if slug:
+                    machine.append(slug)
+        for source in (state, recon):
+            for key in ("offFloorSelections", "clientCustoms"):
+                for item in (source.get(key) or ()):
+                    if isinstance(item, dict):
+                        slug = str(item.get("slug") or item.get("id") or item.get("name") or "").strip()
+                    else:
+                        slug = str(item or "").strip()
+                    if slug:
+                        machine.append(slug)
+        seen = set()
+        for slug in machine:
+            key = slug.lower()
+            if key in known or key in {s.lower() for s in out} or key in seen \
+                    or is_placeholder_department(slug):
+                continue
+            seen.add(key)
+            unknown.append(slug)
+    return out
+
+
+def _kept_agent_ids(state):
+    """id -> reason for build-state ``keptAgents`` rows (D3).
+
+    A named keep (person lines, client DM carve-outs) is written by the
+    converter's ``--keep`` or by a rollback of one fold. The id is returned in
+    its stored form and also with/without the ``dept-`` prefix, so a bare id
+    and a dept- id both resolve.
+    """
+    out = {}
+    for row in state.get("keptAgents") or ():
+        if isinstance(row, dict) and str(row.get("id") or "").strip():
+            agent_id = str(row["id"]).strip()
+            out[agent_id] = str(row.get("reason") or "").strip() or "recorded keep"
+        elif isinstance(row, str) and row.strip():
+            out[row.strip()] = "recorded keep"
     return out
 
 
@@ -584,11 +655,13 @@ def _client_owned_ids(state, live_by_id):
     """agent id -> reason, for live ids that are the client's whatever their name.
 
     B1: company plus stable agent identity, never display name, slug or
-    activity. Two kinds of evidence are read here -- a live entry that states
-    client/AI creation, and an explicit declaration of the same stable id (or
-    its slug). Both are positive; their absence is not proof of shipped origin.
+    activity. Evidence read here: a live entry that states client/AI creation,
+    an explicit declaration of the same stable id (or its slug), and a
+    recorded ``keptAgents`` row (D3). Each is positive; their absence is not
+    proof of shipped origin.
     """
     declared, _rows = _explicit_custom(state)
+    kept = _kept_agent_ids(state)
     owned = {}
     declared_slugs = set(declared) | {_slugify(slug) for slug in declared}
     for agent_id in live_by_id:
@@ -603,6 +676,15 @@ def _client_owned_ids(state, live_by_id):
         if real_id in declared_slugs or slug in declared_slugs \
                 or _slugify(slug) in declared_slugs:
             owned[real_id] = "explicit custom declaration"
+            continue
+        # D3: a recorded keep names this id (or its bare/dept- form).
+        keep_id = None
+        for candidate in (real_id, slug, "dept-%s" % slug, real_id[5:] if real_id.startswith("dept-") else "dept-%s" % real_id):
+            if candidate in kept:
+                keep_id = candidate
+                break
+        if keep_id is not None:
+            owned[real_id] = "recorded keep: %s" % kept[keep_id]
     return owned
 
 
@@ -726,16 +808,20 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     bindings = [b for b in (bindings or []) if isinstance(b, dict)]
     names = _agent_names(state)
     removed = _removed_departments(state)
-    custom = _custom_departments(state, table)
+    unknown = []
+    custom = _custom_departments(state, table, unknown=unknown)
     shipped = shipped_agent_ids(table)
     ceo_id = resolve_ceo_id(config, live)
     live_ids = {rid.lower() for rid, _ in live}
     live_by_id = {rid.lower(): (rid, entry) for rid, entry in live}
     client_owned = _client_owned_ids(state, live_by_id)
 
+    # D4: a standard head is dropped only by an owner-provenanced removal --
+    # never by convertRetired (a machine list a fold writes).
+    owner_removed = _removed_departments(state, include_retired=False)
     heads, custom_heads = [], []
     for dept_id, dept in sorted(table.get("departments", {}).items()):
-        if dept_id in removed or dept.get("agent", "dept-%s" % dept_id) in removed:
+        if dept_id in owner_removed or dept.get("agent", "dept-%s" % dept_id) in owner_removed:
             continue
         agent_id = str(dept.get("agent") or "dept-%s" % dept_id)
         label = str(dept.get("label") or dept_id)
@@ -934,6 +1020,7 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
         "move_bindings": move_bindings,
         "move_jobs": move_jobs,
         "removed_departments": sorted(removed),
+        "unknown_departments": sorted(unknown),
         "unshipped": unshipped,
         "departments": reviewed_departments(state, table, departments_dir),
     }

@@ -1,8 +1,10 @@
 # ZHC update welcome
 
 Sent once per box by its own CEO agent after the consolidation convert finishes
-(`rosterModel: core-v1`, `coreCompanyPhase: retired`, receipt `completed: true`,
-no pending or failed steps; receipt `finished_phase` equal to `convert`; a receipt without it, or a retire-only one, never opens the gate). Message 1 is a short welcome with the video and
+(`rosterModel: core-v1`, `coreCompanyPhase: retired`, `interviewComplete: true`, receipt
+`completed: true`, no pending or failed steps; receipt `finished_phase` equal to `convert`; a
+receipt without it, or a retire-only one, never opens the gate). A receipt `settings_proof_failure`
+is a warning, not a block. A non-empty `zhcWelcomeHold` in build state holds both gates (`held: <reason>`). Message 1 is a short welcome with the video and
 document links. Then one question at a time: the CEO's name first, then each of
 the 11 department heads, each with one plain sentence about the department.
 "skip" keeps the standard name. The CEO passes only the name from the owner's reply; a reply that is a question or has no name is not saved. A name already set by the owner is never asked
@@ -46,5 +48,6 @@ A name write (IDENTITY.md, gateway name, Command Center card) that failed is ret
 Wiring: `update-skills.sh` runs `zhc_welcome.py start` through `oc_zhc_welcome_step` at the end of a
 full update and on the content-current fast path (so a box whose convert finished on a later run still
 gets it). It is a no-op until the gate passes and after the marker is written. `OC_ZHC_WELCOME=0`
-turns it off. This edits `update-skills.sh`, which the consolidation fix (#4619) also edits; the two
+turns it off (checked by the callers and by `start` itself); `BFR_ROLL_TAG` set (a fleet roll)
+also skips the callers, so a roll never messages a client. This edits `update-skills.sh`, which the consolidation fix (#4619) also edits; the two
 changes touch different lines.

@@ -2140,7 +2140,15 @@ def _write_canonical_reconciliation(record):
         # Preserve any operator-set decisions; only refresh the audit fields.
         existing.setdefault("decisions", record.get("decisions", {}))
         existing["autoIncluded"] = record.get("autoIncluded", [])
-        existing["clientCustoms"] = record.get("clientCustoms", [])
+        # D1: offFloorSelections is the renamed machine list (selected ids not
+        # on the floor). clientCustoms stays as an alias for one release so
+        # readers not yet updated keep working; it is machine-written, never
+        # the client's voice.
+        off_floor = record.get("offFloorSelections")
+        if off_floor is None:
+            off_floor = record.get("clientCustoms", [])
+        existing["offFloorSelections"] = off_floor
+        existing["clientCustoms"] = off_floor
         existing["reconciledAt"] = datetime.now().isoformat()
         existing["floorSize"] = record.get("floorSize", 0)
         existing["source"] = record.get("source", "build-workforce.py")
@@ -3016,7 +3024,7 @@ def reconcile_canonical_floor(selected_departments, core_answers, departments_co
         ]
         _write_canonical_reconciliation({
             "autoIncluded": [],
-            "clientCustoms": client_customs,
+            "offFloorSelections": client_customs,
             "floorSize": len(floor),
             "decisions": build_state.get("canonicalReconciliation", {}).get("decisions", {}) or {},
             "source": ("build-workforce.py reconcile_canonical_floor "
@@ -3076,7 +3084,7 @@ def reconcile_canonical_floor(selected_departments, core_answers, departments_co
     if not had_reconciliation:
         _write_canonical_reconciliation({
             "autoIncluded": auto_included,
-            "clientCustoms": client_customs,
+            "offFloorSelections": client_customs,
             "floorSize": len(canonical_ids),
             "decisions": {},
             "source": "build-workforce.py reconcile_canonical_floor (no prior reconciliation)",
@@ -3085,7 +3093,7 @@ def reconcile_canonical_floor(selected_departments, core_answers, departments_co
         # Refresh the audit fields even when honoring prior decisions.
         _write_canonical_reconciliation({
             "autoIncluded": auto_included,
-            "clientCustoms": client_customs,
+            "offFloorSelections": client_customs,
             "floorSize": len(canonical_ids),
             "decisions": build_state.get("canonicalReconciliation", {}).get("decisions", {}),
             "source": "build-workforce.py reconcile_canonical_floor (honoring prior decisions)",
