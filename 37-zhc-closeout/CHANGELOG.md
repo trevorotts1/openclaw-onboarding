@@ -1,6 +1,10 @@
 # Changelog - Skill 37: ZHC Closeout
 ## v13.2.37 - 2026-12-21 - the welcome step never messages a client during a fleet roll
 - `scripts/run-closeout.sh` `zhc_welcome_step` returns 0 when `BFR_ROLL_TAG` is set (the roll tool exports it), as well as when `OC_ZHC_WELCOME=0`, so a roll never invokes the welcome script.
+## v13.2.37 - 2026-12-21 - closeout script: bash 3.2 quoted env values, unbuilt notice honours every hold (Fable repo-fix PR I)
+
+- `run-closeout.sh` `_zhc_source_env_file`: `${val:1:-1}` (bash 4.2 negative-length substring) aborted on Mac bash 3.2 with "substring expression < 0" for every quoted value in a box env file. Now `${val:1:$(( ${#val}-2 ))}`; a quoted `A="x y"` reads back `x y` under `/bin/bash` 3.2. `scripts/test-closeout-env-quotes.sh` (SKIP line when `/bin/bash` is 4+).
+- `run-closeout.sh` `_zhc_unbuilt_notice`: the automatic owner line now honours every hold: `OC_ZHC_WELCOME=0`, `OWNER_SENDS_HOLD_REASON` non-empty, state `ownerSendsHold` truthy, state `zhcWelcomeHold` set. Under `BFR_ROLL_TAG` nothing is sent (operator line included). The operator line still goes under the other holds (it is not a client message). `scripts/test-closeout-unbuilt-notice.sh` C7 cases: one per switch.
 
 ## v13.2.34 - 2026-12-14 - comment wording only: client names removed from comments (no behavior change)
 
