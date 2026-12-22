@@ -66,6 +66,16 @@ class Built(unittest.TestCase):
         self.state(coreCompanyPhase="added")
         self.assertEqual(self.run_cmd("gate")[0], 3)
 
+    def test_operator_hold_stops_the_built_gate(self):
+        # C3: zhcWelcomeHold in build state holds the new-client gate too.
+        self.state(zhcWelcomeHold="interview not started")
+        rc, out = self.run_cmd("gate")
+        self.assertEqual(rc, 3)
+        self.assertIn("held: interview not started", out)
+        self.run_cmd("start")
+        self.assertEqual(self.calls("agent"), [])
+        self.assertFalse((self.root / "workspace" / z.STATE_NAME).exists())
+
     def test_failed_send_retries_then_delivered_never_repeats(self):
         (self.fake / "fail-send").write_text("")
         self.assertEqual(self.run_cmd("start")[0], 1)
@@ -80,7 +90,7 @@ class Built(unittest.TestCase):
 
     def test_update_welcome_then_build_gate_never_second(self):
         # update path fires first (convert finished), then a built-looking state must not resend
-        base.T.finish(self, rosterModel="core-v1", coreCompanyPhase="retired")
+        base.T.finish(self, rosterModel="core-v1", coreCompanyPhase="retired", interviewComplete=True)
         self.run_cmd("start")
         self.assertEqual(self.prompts().count("You have been updated"), 1)
         self.state()
@@ -89,7 +99,7 @@ class Built(unittest.TestCase):
 
     def test_built_welcome_then_update_gate_never_second(self):
         self.run_cmd("start")
-        base.T.finish(self, rosterModel="core-v1", coreCompanyPhase="retired")
+        base.T.finish(self, rosterModel="core-v1", coreCompanyPhase="retired", interviewComplete=True)
         self.run_cmd("start")
         self.assertNotIn("You have been updated", self.prompts())
         self.assertEqual(self.prompts().count("Your AI team is ready."), 1)

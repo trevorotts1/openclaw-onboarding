@@ -1,4 +1,7 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.37 - 2026-12-21 - the welcome step never messages a client during a fleet roll
+- `scripts/run-closeout.sh` `zhc_welcome_step` returns 0 when `BFR_ROLL_TAG` is set (the roll tool exports it), as well as when `OC_ZHC_WELCOME=0`, so a roll never invokes the welcome script.
+
 ## v13.2.34 - 2026-12-14 - comment wording only: client names removed from comments (no behavior change)
 
 ## v13.2.33 - 2026-12-09 - Opus QC round 2 (qc4-onb-4284): merge re-stamp after batch #4323

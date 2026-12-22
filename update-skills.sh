@@ -7095,9 +7095,11 @@ _oc_catchup_before_ghl_exit() {
 # ZHC update welcome (shared-utils/zhc_welcome): once per box, after the consolidation is verified
 # complete (rosterModel core-v1 + phase retired + finished receipt), the CEO tells the owner about the
 # update and asks for names. The script gates, locks and keeps its own once-only marker; this only
-# calls it. Never fatal, never blocks the verdict. OC_ZHC_WELCOME=0 turns it off.
+# calls it. Never fatal, never blocks the verdict. OC_ZHC_WELCOME=0 turns it off; a fleet roll
+# (BFR_ROLL_TAG set) never messages a client either.
 oc_zhc_welcome_step() {
   [ "${OC_ZHC_WELCOME:-1}" = "0" ] && return 0
+  [ -n "${BFR_ROLL_TAG:-}" ] && return 0
   _oc_copy_mode && return 0  # a copy run must never message the live owner or burn the once-only marker
   command -v python3 >/dev/null 2>&1 || return 0
   local _zw="" _zc

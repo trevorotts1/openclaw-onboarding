@@ -614,9 +614,11 @@ fi
 
 # ZHC welcome for a NEW client (shared-utils/zhc_welcome): once, after the interview is complete and the
 # build is verified with closeout done. The script gates, locks and keeps the once-only marker shared with
-# the update path; a failed send is retried by the next closeout run. Never fatal. OC_ZHC_WELCOME=0 turns it off.
+# the update path; a failed send is retried by the next closeout run. Never fatal. OC_ZHC_WELCOME=0 turns it off;
+# a fleet roll (BFR_ROLL_TAG set) never messages a client either.
 zhc_welcome_step() {
   [[ "${OC_ZHC_WELCOME:-1}" == "0" ]] && return 0
+  [[ -n "${BFR_ROLL_TAG:-}" ]] && return 0
   command -v python3 >/dev/null 2>&1 || return 0
   # A copy or fixture run (state file outside this root) must never message a live owner.
   [[ "$STATE_FILE" == "$OC_ROOT/workspace/.workforce-build-state.json" ]] || return 0

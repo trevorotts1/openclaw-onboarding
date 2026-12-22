@@ -269,19 +269,29 @@ def has_own_name(entry, agent_id, live_id_name=None):
     return not all(is_default_name(n, agent_id) for n in persona_names(entry, live_id_name))
 
 
+def _held(st):
+    """Operator hold: a non-empty zhcWelcomeHold string in build state stops both gates."""
+    h = str(st.get("zhcWelcomeHold") or "").strip()
+    return "held: %s" % h if h else ""
+
+
 def gate(root):
     """(ok, reason): the consolidation is verified complete, never on a partial run."""
     st = _json(root / "workspace" / ".workforce-build-state.json")
     rc = _json(root / "workspace" / ".core-company-convert.receipt.json")
+    if _held(st):
+        return False, _held(st)
     if st.get(MARKER_KEY) != MARKER:
         return False, "rosterModel marker %s not present" % MARKER
     if str(st.get(PHASE_KEY) or "") != "retired":
         return False, "convert phase is %r, not retired" % st.get(PHASE_KEY)
+    if st.get("interviewComplete") is not True:
+        return False, "interview not complete"
     if rc.get("completed") is not True:
         return False, "convert receipt is not finished"
     if rc.get("finished_phase") != "convert":  # the retire path (--only one agent) also writes completed=true
         return False, "convert receipt finished phase %r, not convert" % rc.get("finished_phase")
-    if rc.get("pending") or rc.get("step_failures") or rc.get("settings_proof_failure"):
+    if rc.get("pending") or rc.get("step_failures"):  # settings_proof_failure is a warning (C2)
         return False, "convert receipt still lists pending or failed steps"
     return True, "convert finished"
 
@@ -291,6 +301,8 @@ def gate_built(root):
     Needs: interview complete, build verified for this build id, closeout done, a fresh core-v1 box
     (no convert in flight), and the CEO plus all 11 head agents live."""
     st = _json(root / "workspace" / ".workforce-build-state.json")
+    if _held(st):
+        return False, _held(st)
     if st.get(MARKER_KEY) != MARKER:
         return False, "rosterModel marker %s not present" % MARKER
     if st.get(PHASE_KEY) or _json(root / "workspace" / ".core-company-convert.receipt.json"):
@@ -633,13 +645,20 @@ def core_ok(res):
 
 # ─── commands ───────────────────────────────────────────────────────────────
 def cmd_gate(a):
-    ok, why, _b = any_gate(find_root(a.root))
+    root = find_root(a.root)
+    ok, why, _b = any_gate(root)
     print("%s: %s" % ("eligible" if ok else "not-eligible", why))
+    proof = str(_json(root / "workspace" / ".core-company-convert.receipt.json").get("settings_proof_failure") or "").strip()
+    if proof:  # recorded by the converter, finish anyway: tell the operator, never block the welcome (C2)
+        print("warning: convert settings proof failure: %s" % proof)
     return 0 if ok else 3
 
 
 def cmd_start(a):
     root = find_root(a.root)
+    if os.environ.get("OC_ZHC_WELCOME", "1") == "0":  # the switch holds on its own, not only in the two callers (C3)
+        print("zhc-welcome: off (OC_ZHC_WELCOME=0); nothing sent")
+        return 0
     if a.dry_run:
         ceo, items = build_plan(root)
         ok, why, built = any_gate(root)

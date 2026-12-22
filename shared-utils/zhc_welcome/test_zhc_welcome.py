@@ -95,7 +95,8 @@ class T(unittest.TestCase):
 
     def finish(self, **over):
         (self.root / "workspace" / ".workforce-build-state.json").write_text(
-            json.dumps({"rosterModel": "core-v1", "coreCompanyPhase": "retired", **over}))
+            json.dumps({"rosterModel": "core-v1", "coreCompanyPhase": "retired",
+                        "interviewComplete": True, **over}))
         (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(
             json.dumps({"completed": True, "finished_phase": "convert"}))
 
@@ -127,6 +128,86 @@ class T(unittest.TestCase):
         self.run_cmd("start")
         self.assertEqual(self.calls("agent"), [])
         self.assertFalse(z.state_path(self.root).exists())
+
+    def test_gate_refuses_when_interview_not_complete(self):
+        # C1: a finished convert without the interview must not introduce a team or ask names.
+        for val in ({"interviewComplete": False}, {"interviewComplete": "true"}):
+            self.finish(**val)
+            rc, out = self.run_cmd("gate")
+            self.assertEqual(rc, 3, val)
+            self.assertIn("interview not complete", out)
+            self.run_cmd("start")
+        self.finish()
+        self.assertEqual(self.run_cmd("gate")[0], 0)
+        self.assertEqual(self.calls("agent"), [])
+        self.assertFalse(z.state_path(self.root).exists())
+
+    def test_settings_proof_failure_is_a_warning_not_a_block(self):
+        # C2: the converter records it, finishes, and tells the operator; it must not block the welcome.
+        self.finish()
+        (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(json.dumps(
+            {"completed": True, "finished_phase": "convert",
+             "settings_proof_failure": "settings changed an agent outside the plan: prompt-writer"}))
+        rc, out = self.run_cmd("gate")
+        self.assertEqual(rc, 0)
+        self.assertIn("warning: convert settings proof failure: settings changed an agent outside the plan", out)
+        self.assertEqual(self.run_cmd("start")[0], 0)
+        self.assertEqual(len(self.calls("agent")), 2)
+        for field in ("pending", "step_failures"):
+            (self.root / "workspace" / ".core-company-convert.receipt.json").write_text(json.dumps(
+                {"completed": True, "finished_phase": "convert", field: {"x": 1}}))
+            self.assertEqual(self.run_cmd("gate")[0], 3, field)
+
+    def test_operator_hold_stops_the_update_gate_and_the_env_switch_stops_start_itself(self):
+        # C3: zhcWelcomeHold in build state holds the update gate (the built gate: test_zhc_welcome_built).
+        self.finish(zhcWelcomeHold="interview not started")
+        rc, out = self.run_cmd("gate")
+        self.assertEqual(rc, 3)
+        self.assertIn("held: interview not started", out)
+        self.run_cmd("start")
+        self.assertEqual(self.calls("agent"), [])
+        self.assertFalse(z.state_path(self.root).exists())
+        # OC_ZHC_WELCOME=0 is honoured by start itself, not only by the two shell callers.
+        self.finish()
+        with mock.patch.dict(os.environ, {"OC_ZHC_WELCOME": "0"}):
+            self.assertEqual(self.run_cmd("start")[0], 0)
+            self.assertEqual(self.run_cmd("start", "--dry-run")[0], 0)
+        self.assertEqual(self.calls("agent"), [])
+        self.assertFalse(z.state_path(self.root).exists())
+
+    def test_both_shell_callers_skip_on_bfr_roll_tag(self):
+        # C4: a fleet roll never messages a client: BFR_ROLL_TAG=x must skip before python3 is invoked.
+        import subprocess
+        tmp = self.tmp / "c4"; tmp.mkdir()
+        (tmp / "workspace").mkdir(); (tmp / "skill").mkdir()
+        zw = tmp / "shared-utils" / "zhc_welcome"; zw.mkdir(parents=True)
+        (zw / "zhc_welcome.py").write_text("open(%r, 'a').write('INVOKED\\n')\n" % str(tmp / "invoked"))
+        us = tmp / "c4-update.sh"
+        us.write_text(self.shell_fn("update-skills.sh", "oc_zhc_welcome_step") + "\n"
+                      '_oc_copy_mode() { return 1; }\nSKILLS_DIR=%s\n_oc_root_dir() { printf %%s "$SKILLS_DIR"; }\n'
+                      'oc_zhc_welcome_step; echo rc=$?\n' % z.shlex.quote(str(tmp)))
+        rc_ = tmp / "c4-closeout.sh"
+        rc_.write_text(self.shell_fn("37-zhc-closeout/scripts/run-closeout.sh", "zhc_welcome_step") + "\n"
+                       'SKILL_DIR=%s; OC_ROOT=%s; STATE_FILE="$OC_ROOT/workspace/.workforce-build-state.json"; LOG_FILE=%s\n'
+                       'log() { :; }\nzhc_welcome_step; echo rc=$?\n'
+                       % (z.shlex.quote(str(tmp / "skill")), z.shlex.quote(str(tmp)), z.shlex.quote(str(tmp / "log"))))  # $SKILL_DIR/../shared-utils resolves to tmp/shared-utils
+        base = {k: v for k, v in os.environ.items() if k not in ("BFR_ROLL_TAG", "OC_ZHC_WELCOME")}
+        for script in (us, rc_):
+            for env in ({"BFR_ROLL_TAG": "x"}, {"OC_ZHC_WELCOME": "0"}):
+                out = subprocess.run(["bash", str(script)], env={**base, **env}, capture_output=True, text=True)
+                self.assertEqual(out.stdout.strip(), "rc=0", (script.name, env, out.stderr[-300:]))
+        self.assertFalse((tmp / "invoked").exists(), "python3 was invoked under BFR_ROLL_TAG or OC_ZHC_WELCOME=0")
+        # control: with neither set the step does reach python3 (the guard is the env check, not a broken harness)
+        for script in (us, rc_):
+            out = subprocess.run(["bash", str(script)], env=base, capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), "rc=0", out.stderr[-300:])
+        self.assertEqual((tmp / "invoked").read_text().count("INVOKED"), 2)
+
+    def shell_fn(self, rel, name):
+        src = (Path(__file__).resolve().parents[2] / rel).read_text(encoding="utf-8")
+        start = src.index("\n%s() {" % name) + 1
+        end = src.index("\n}\n", start) + 3
+        return src[start:end]
 
     # dry-run
     def test_dry_run_prints_everything_sends_nothing(self):
