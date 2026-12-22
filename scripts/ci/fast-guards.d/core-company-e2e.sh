@@ -33,3 +33,12 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 bash tests/unit/item73-retired-ids-done-first.test.sh
 )
+( # step: Fable PR L converter operating faults
+echo "--- step: "'Fable PR L converter operating faults'
+set -e
+fg_step='Fable PR L converter operating faults'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+python3 -I tests/unit/dec21-fable-l-converter-faults.test.py
+)
