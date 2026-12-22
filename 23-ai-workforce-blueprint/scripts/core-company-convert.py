@@ -126,8 +126,22 @@ SHARED_FILES = ("AGENTS.md", "TOOLS.md", "USER.md")
 SHARED_CORE_NAMES = frozenset(SHARED_FILES + ("ROSTER.md",))
 HEAD_FILES = ("AGENTS.md", "TOOLS.md", "USER.md", "MEMORY.md", "HEARTBEAT.md",
               "SOUL.md", "IDENTITY.md")
-ADD_GUARD = set(KEPT_THREE) | {CEO_ID, DESK_AGENT}  # never registered by the converter (_bind_ceo adds the live CEO)
-FORBIDDEN = ADD_GUARD | {GENERAL_ID}                 # never retired (7D.2 allow-list)
+# F3 (Fable Dec 21): the kept three are REGISTERED by plan_add when absent and
+# their department folder exists (creative-media/podcast, creative-media/
+# presentations, leadership-planning/master-orchestrator). They stay FORBIDDEN
+# (never retired); only the CEO and the operator desk are never registered.
+ADD_GUARD = {CEO_ID, DESK_AGENT}                     # never registered by the converter (_bind_ceo adds the live CEO)
+FORBIDDEN = set(KEPT_THREE) | ADD_GUARD | {GENERAL_ID}  # never retired (7D.2 allow-list)
+KEPT_FOLDERS = {
+    "dept-podcast": ("creative-media", "podcast"),
+    "dept-presentations": ("creative-media", "presentations"),
+    "dept-master-orchestrator": ("leadership-planning", "master-orchestrator"),
+}
+KEPT_LABELS = {
+    "dept-presentations": "Presentations Specialist (Creative & Media)",
+    "dept-podcast": "Podcast Specialist (Creative & Media)",
+    "dept-master-orchestrator": "Master Orchestrator Desk (Leadership & Planning)",
+}
 P = "core-convert:"
 # L2: root refusal names how to run as the box user, including a container.
 _ROOT_REFUSAL = ("running as root -- run as the box user, for a container: "
@@ -1080,6 +1094,22 @@ def _placeholder_slug(value):
                    "no-teams", "no-team", "no-custom")
 
 
+def _kept_folder(trees, agent_id):
+    """F3: the real folder for one kept-by-name agent, or None.
+
+    creative-media/podcast, creative-media/presentations,
+    leadership-planning/master-orchestrator (see KEPT_FOLDERS).
+    """
+    pair = KEPT_FOLDERS.get(str(agent_id))
+    if not pair:
+        return None
+    for tree in trees or ():
+        cand = Path(tree) / pair[0] / pair[1]
+        if cand.is_dir():
+            return cand
+    return None
+
+
 def head_folder(depts_root, dept_id):
     """Real folder for a department slug, or None. Never invents a folder.
 
@@ -1214,6 +1244,30 @@ def plan_add(box, state, plan=None):
         adds.append({
             "id": agent_id,
             "name": str(head.get("name") or agent_id),
+            "workspace": str(folder),
+            "agentDir": str(box.agents / agent_id),
+        })
+    # F3 (Fable Dec 21): the kept three are expected but were never registered;
+    # allow them when absent and their department folder exists (creative-media/
+    # podcast, creative-media/presentations, leadership-planning/master-
+    # orchestrator). A missing folder prints why and plan_add skips it.
+    for agent_id, (dept_id, sub) in sorted(KEPT_FOLDERS.items()):
+        if agent_id in ADD_GUARD or agent_id.lower() in live_ids \
+                or agent_id.lower() in _journal_all or agent_id.lower() in _retired:
+            continue
+        folder = None
+        for tree in _trees:
+            cand = Path(tree) / dept_id / sub
+            if cand.is_dir():
+                folder = cand
+                break
+        if folder is None:
+            print("%s kept %s: no folder %s/%s, dropped from expected"
+                  % (P, agent_id, dept_id, sub))
+            continue
+        adds.append({
+            "id": agent_id,
+            "name": KEPT_LABELS.get(agent_id, agent_id),
             "workspace": str(folder),
             "agentDir": str(box.agents / agent_id),
         })
@@ -5509,7 +5563,13 @@ def _cap_refusal(why, box):
 def _plan_for(box, state=None, jobs=None, live=None):
     state = state if state is not None else box.st()
     cfg = box.maybe_cfg()
-    return plan_roster(state, cfg, jobs=jobs, live=live)
+    # F3: the departments tree tells the planner which kept-by-name folders
+    # exist (a missing folder drops that id from expected and says why).
+    try:
+        depts = departments_trees(box, state)
+    except Exception:  # noqa: BLE001 - a degraded read keeps the legacy expected
+        depts = None
+    return plan_roster(state, cfg, jobs=jobs, live=live, departments_dir=depts)
 
 
 def _counts(box, plan=None):
@@ -5664,6 +5724,10 @@ def consolidated_now(box, plan=None):
         return False
     expected = set(plan.get("expected_agents") or [])
     if not (bool(expected) and set(_live_ids(box.maybe_cfg())) == expected):
+        return False
+    # F2: an extra (a live ours-old/junk agent a fold could not take, e.g. jobs
+    # unreadable) is never done, even when the live count happens to match.
+    if plan.get("extras"):
         return False
     # C1R: a retired box still missing a custom folder in the workspace
     # tree is not done; the check must say work so the updater applies.
@@ -6023,24 +6087,37 @@ def do_check(box, as_json=False):
     adds, _info = plan_add(box, state, plan)
     allow = plan.get("retire_allow_list") or []
     is_done = consolidated_now(box, plan)
+    unknown_agents = plan.get("unknown_agents") or []
+    extras = plan.get("extras") or []
     result = {"mode": "check", "changes": len(adds) + len(allow),
               "would_add": [a["id"] for a in adds],
               "would_retire": allow, "marker": state.get(MARKER_KEY),
               "held": plan.get("held") or [],
               "unknown_departments": plan.get("unknown_departments") or [],
               "expected": plan.get("expected_agents") or [],
+              "unknown_agents": unknown_agents,
+              "extras": extras,
+              "kept_no_folder": plan.get("kept_no_folder") or [],
+              "unknown": len(unknown_agents),
               "live": _live_ids(box.cfg())}
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
-        print("%s checked -- would add %d head(s), would fold %d, marker=%s"
-              % (P, len(adds), len(allow), state.get(MARKER_KEY) or "none"))
+        print("%s checked -- would add %d head(s), would fold %d, marker=%s unknown=%d"
+              % (P, len(adds), len(allow), state.get(MARKER_KEY) or "none",
+                 len(unknown_agents)))
         for row in adds:
             print("  add    %-30s %s" % (row["id"], row["name"]))
         for agent_id in allow:
             print("  fold   %s" % agent_id)
         for slug in plan.get("unknown_departments") or []:
             print("  unknown %s" % slug)
+        # F5: what the planner could not classify, one line each (never blocks).
+        # A kept id with no folder is printed by plan_add ("no folder ...").
+        for row in unknown_agents:
+            print("unknown %s %s" % (row.get("id"), row.get("reason") or ""))
+        for row in extras:
+            print("extra %s %s" % (row.get("id"), row.get("reason") or ""))
     if is_done and not adds and not allow:
         return _emit(box, "consolidated", plan=plan)
     return _emit(box, "work", plan=plan)
@@ -6641,13 +6718,13 @@ def planner_missing():
     return roster is None or not hasattr(roster, "roster")
 
 
-def plan_roster(state, cfg, jobs=None, live=None):
+def plan_roster(state, cfg, jobs=None, live=None, departments_dir=None):
     """CORE-04's roster, or ``None`` with no planner. The second copy is gone."""
     if planner_missing():
         return None
     try:
         rows = roster.roster(state, live if live is not None else roster.read_live_roster(cfg),
-                             cfg, jobs=jobs)
+                             cfg, jobs=jobs, departments_dir=departments_dir)
     except TypeError:
         # CORE-04 without the jobs parameter: the plan still binds, folding waits.
         rows = roster.roster(state, live if live is not None else roster.read_live_roster(cfg),
@@ -6665,7 +6742,14 @@ def plan_roster(state, cfg, jobs=None, live=None):
             "move_bindings": rows.get("move_bindings", []),
             "move_jobs": rows.get("move_jobs", []),
             "removed_departments": rows.get("removed_departments", []),
-            "unknown_departments": rows.get("unknown_departments", [])}
+            "unknown_departments": rows.get("unknown_departments", []),
+            # F2/F3 (Fable Dec 21): the honest plan keys -- extras block
+            # completion; unknown_agents are listed and reported; a kept-three
+            # id with no folder is dropped from expected and says why.
+            "extras": rows.get("extras", []),
+            "unknown_agents": rows.get("unknown_agents", []),
+            "kept_no_folder": rows.get("kept_no_folder", []),
+            "departments_dir": str(departments_dir[0]) if isinstance(departments_dir, (list, tuple)) and departments_dir else (str(departments_dir) if departments_dir else "")}
 
 
 def planner_name():
@@ -8441,6 +8525,39 @@ def _do_convert(box):
             continue
         fold_dept(dept_id)
 
+    # F3 (Fable Dec 21): register the three kept-by-name agents when they are
+    # absent and their department folder exists (creative-media/podcast,
+    # creative-media/presentations, leadership-planning/master-orchestrator).
+    # They are never folded (FORBIDDEN); a missing folder says why and skips.
+    for agent_id in KEPT_THREE:
+        if agent_id.lower() in {str(x).lower() for x in _live_ids(box.cfg())}:
+            continue
+        folder = _kept_folder(_trees, agent_id)
+        if folder is None:
+            print("%s kept %s: no folder, dropped from expected" % (P, agent_id))
+            continue
+        if _depth(box.cfg()) + 1 > limit:
+            print("%s kept %s: no budget (count would rise past %d)" % (P, agent_id, limit))
+            continue
+        row = {"id": agent_id, "name": KEPT_LABELS.get(agent_id, agent_id),
+               "workspace": str(folder), "agentDir": str(box.agents / agent_id)}
+        for _try in range(FOLD_TRIES):
+            try:
+                _add_head(box, receipt, row, _trees)
+                added += 1
+                peak = max(peak, _depth(box.cfg()))
+                break
+            except HeadFilesFailed as exc:
+                pending = pending or str(exc)
+                pending_detail.append((agent_id, str(exc)))
+                step_failed[agent_id] = str(exc)
+                break
+            except (Failed, ValueError, OSError) as exc:
+                if _try == FOLD_TRIES - 1:
+                    pending = pending or "kept add failed: %s" % exc
+                    pending_detail.append((agent_id, str(exc)))
+                    step_failed[agent_id] = str(exc)
+
     # Canary problem 4: a head registered by an earlier killed run may hold no
     # shared copies; pass 1 never calls add_head_now for it, so the heads
     # proof failed forever. Heal every registered head's missing shared
@@ -9084,6 +9201,8 @@ def do_status(box, as_json=False):
                           len([r for r in (receipt.get("retired") or []) if r.get("done")]),
                           len([k for k in (plan or {}).get("kept") or []
                                if k.get("kind", "agent") == "agent"]), "-")
+    unknown_agents = (plan or {}).get("unknown_agents") or []
+    extras = (plan or {}).get("extras") or []
     result = {
         "root": str(box.root),
         "marker": state.get(MARKER_KEY),
@@ -9098,6 +9217,10 @@ def do_status(box, as_json=False):
         "would_add": [row["id"] for row in (adds or [])],
         "would_fold": (plan or {}).get("retire_allow_list") or [],
         "held": (plan or {}).get("held") or [],
+        "unknown_agents": unknown_agents,
+        "extras": extras,
+        "unknown": len(unknown_agents),
+        "kept_no_folder": (plan or {}).get("kept_no_folder") or [],
         "receipt_phase": receipt.get("phase"),
         "receipt_completed": receipt.get("completed"),
         "added": [row.get("id") for row in receipt.get("added") or []],
@@ -9111,9 +9234,9 @@ def do_status(box, as_json=False):
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
-        print("%s status marker=%s phase=%s live=%d expected=%d"
+        print("%s status marker=%s phase=%s live=%d expected=%d unknown=%d"
               % (P, result["marker"] or "none", result["phase"] or "none",
-                 len(live), len(expected)))
+                 len(live), len(expected), len(unknown_agents)))
         print("  heads: %d core + %d custom team head(s)"
               % (result["core_heads"], len(result["custom_team_heads"])))
         for key in ("added", "retired"):
@@ -9123,8 +9246,272 @@ def do_status(box, as_json=False):
             print("  pending: %s" % ", ".join(sorted(result["pending"])))
         if result["retire_partial"]:
             print("  retire-partial: %s" % result["retire_partial"])
+        for row in unknown_agents:
+            print("unknown %s %s" % (row.get("id"), row.get("reason") or ""))
+        for row in extras:
+            print("extra %s %s" % (row.get("id"), row.get("reason") or ""))
     print(line)
     return EXIT.get(word, 0)
+
+
+def _live_ids_lower(cfg):
+    return {str(x).lower() for x in _live_ids(cfg)}
+
+
+def _prove_board(box):
+    """F4 condition 5: Command Center stale refs and board_unresolved.
+
+    Returns {"checked": bool, "dead_bound": [...], "tasks_on_dead_cards": [...],
+    "live_id_on_two_cards": [...], "board_unresolved": [...], "why": ""}.
+    ``checked`` False when no board could be found or read (then the caller
+    reports it as unproven, never as zero).
+    """
+    out = {"checked": False, "dead_bound": [], "tasks_on_dead_cards": [],
+           "live_id_on_two_cards": [], "board_unresolved": [], "why": ""}
+    if repair is None:
+        out["why"] = "core_ceo_repair missing"
+        return out
+    try:
+        db = repair.find_cc_db(box.root, box.st())
+    except Exception as exc:  # noqa: BLE001
+        out["why"] = "board lookup failed: %s" % exc
+        return out
+    if not db:
+        out["why"] = "no Command Center board"
+        return out
+    cfg = box.maybe_cfg() or {}
+    try:
+        if hasattr(repair, "cc_stale_refs"):
+            stale = repair.cc_stale_refs(db, cfg, state=box.st()) or {}
+            out["dead_bound"] = list(stale.get("dead_bound") or [])
+            out["tasks_on_dead_cards"] = list(stale.get("tasks_on_dead_cards") or [])
+            out["live_id_on_two_cards"] = list(stale.get("live_id_on_two_cards") or [])
+        out["board_unresolved"] = list(repair.board_unresolved(db, cfg, state=box.st()) or [])
+        out["checked"] = True
+    except Exception as exc:  # noqa: BLE001 - an unreadable board cannot be proven
+        out["why"] = "board unread: %s" % exc
+    return out
+
+
+def _prove_retired_rows(box):
+    """F4 condition 3: every receipt row done and not restored has a folder
+    under agents-retired/ and no entry in openclaw.json. Returns (bad, total)."""
+    rc = box.rc()
+    cfg = box.maybe_cfg() or {}
+    live = _live_ids_lower(cfg)
+    retired = Path(box.agents_retired)
+    bad, total = [], 0
+    for row in rc.get("retired") or []:
+        if not isinstance(row, dict) or not row.get("done") or row.get("restored"):
+            continue
+        aid = str(row.get("id") or "")
+        if not aid:
+            continue
+        total += 1
+        has_folder = False
+        arch = row.get("archived_to") or row.get("archived") or ""
+        if arch and Path(str(arch)).is_dir():
+            has_folder = True
+        if not has_folder:
+            # a swept folder is legitimate only when a sweep row records it
+            swept = {str(d.get("id")) for d in
+                     ((_json(Path(box.retired_receipt)).get("sweep") or {}).get("deleted") or [])
+                     if isinstance(d, dict)}
+            if aid in swept:
+                has_folder = True
+            elif any(retired.glob(aid)) or any(retired.glob(aid + "-*")):
+                has_folder = True
+        if not has_folder:
+            bad.append({"id": aid, "why": "no folder under agents-retired/"})
+        if aid.lower() in live:
+            bad.append({"id": aid, "why": "entry still in openclaw.json"})
+    return bad, total
+
+
+def _prove_bindings_and_jobs(box):
+    """F4 condition 4: no binding names a non-live id; no scheduled job (read
+    with the full-visibility flag, _cron_inventory) runs as a non-live id."""
+    cfg = box.maybe_cfg() or {}
+    live = _live_ids_lower(cfg)
+    bad = []
+    for row in cfg.get("bindings") or []:
+        if not isinstance(row, dict):
+            continue
+        aid = str(row.get("agentId") or "")
+        if aid and aid.lower() not in live:
+            bad.append({"kind": "binding", "id": aid, "why": "binding names a non-live id"})
+    jobs, ok, why = _cron_inventory(box)
+    if not ok:
+        bad.append({"kind": "jobs", "id": "", "why": "scheduled jobs unread: %s" % (why or "unreadable")})
+    else:
+        default = _box_default_agent(box)
+        for job in jobs or []:
+            owner = _job_runs_as(job, default)
+            if owner and owner.lower() not in live:
+                bad.append({"kind": "job", "id": str(job.get("name") or job.get("id") or ""),
+                            "agent": owner, "why": "job runs as a non-live id"})
+    return bad, len(jobs or [])
+
+
+def prove_consolidated(box, as_json=False):
+    """F4: read-only proof that a box is consolidated; exit 0 only when ALL hold.
+
+    Eight conditions (Fable Dec 21-22 F4), each printed with its number:
+      1 live ids == expected ids (F2), with live and target counts;
+      2 extras empty;
+      3 every receipt row done and not restored has a folder under agents-retired/
+        and no entry in openclaw.json;
+      4 no binding names a non-live id; no scheduled job runs as a non-live id;
+      5 Command Center cc_stale_refs zero dead-bound cards and zero open tasks on
+        dead/unbound/inactive cards; board_unresolved [];
+      6 receipt completed True, finished_phase convert, no pending / step_failures
+        / refused / rolledBackAt;
+      7 --check would add 0 and fold 0;
+      8 unknown_agents listed (does not fail).
+    """
+    state = box.st()
+    receipt = box.rc()
+    jobs, jobs_ok = _cron_list(box)
+    plan = _plan_for(box, state, jobs=jobs if jobs_ok else None)
+    live = _live_ids(box.maybe_cfg())
+    live_lower = {x.lower() for x in live}
+    expected = list((plan or {}).get("expected_agents") or [])
+    exp_lower = {str(x).lower() for x in expected}
+    extras = list((plan or {}).get("extras") or [])
+    unknown_agents = list((plan or {}).get("unknown_agents") or [])
+    adds, _info = plan_add(box, state, plan) if plan is not None else ([], {})
+    allow = list((plan or {}).get("retire_allow_list") or [])
+
+    checks = []
+
+    def add(num, name, ok, detail=""):
+        checks.append({"n": num, "name": name, "ok": bool(ok), "detail": str(detail)})
+        return ok
+
+    # 1 live ids == expected ids
+    missing = sorted(exp_lower - live_lower)
+    extra_ids = sorted(live_lower - exp_lower)
+    add(1, "live == expected",
+        bool(expected) and not missing and not extra_ids and len(live) == len(expected),
+        "live=%d target=%d%s%s" % (
+            len(live), len(expected),
+            (" missing=" + ",".join(missing[:8])) if missing else "",
+            (" extra=" + ",".join(extra_ids[:8])) if extra_ids else ""))
+    # 2 extras empty
+    add(2, "extras empty", not extras,
+        "extras=%d%s" % (len(extras),
+                         (" " + ",".join(str(e.get("id")) for e in extras[:8])) if extras else ""))
+    # 3 retired rows archived and off the config
+    bad_rows, total_rows = _prove_retired_rows(box)
+    add(3, "retired rows archived", not bad_rows,
+        "rows=%d bad=%d%s" % (total_rows, len(bad_rows),
+                              (" " + "; ".join("%s: %s" % (b["id"], b["why"]) for b in bad_rows[:6]))
+                              if bad_rows else ""))
+    # 4 bindings and jobs name only live ids
+    bad_refs, job_count = _prove_bindings_and_jobs(box)
+    add(4, "bindings and jobs live", not bad_refs,
+        "jobs=%d bad=%d%s" % (job_count, len(bad_refs),
+                              (" " + "; ".join("%s %s" % (b["kind"], b["why"]) for b in bad_refs[:6]))
+                              if bad_refs else ""))
+    # 5 Command Center
+    board = _prove_board(box)
+    if not board["checked"]:
+        add(5, "command center clean", False, "unproven: %s" % (board["why"] or "board unread"))
+    else:
+        # plan F4 condition 5: zero dead-bound cards, zero open tasks on dead/
+        # unbound/inactive cards, board_unresolved []. live_id_on_two_cards is
+        # printed too (reported, not part of the condition).
+        ok5 = (not board["dead_bound"] and not board["tasks_on_dead_cards"]
+               and not board["board_unresolved"])
+        add(5, "command center clean", ok5,
+            "dead_bound=%d tasks_on_dead_cards=%d live_id_on_two_cards=%d board_unresolved=%d%s"
+            % (len(board["dead_bound"]), len(board["tasks_on_dead_cards"]),
+               len(board["live_id_on_two_cards"]), len(board["board_unresolved"]),
+               (" unresolved=" + ",".join(str(x) for x in board["board_unresolved"][:8]))
+               if board["board_unresolved"] else ""))
+    # 6 receipt is the finished convert receipt
+    r6 = []
+    if receipt.get("completed") is not True:
+        r6.append("completed=%r" % receipt.get("completed"))
+    if receipt.get("finished_phase") != "convert":
+        r6.append("finished_phase=%r" % receipt.get("finished_phase"))
+    for key in ("pending", "step_failures", "refused", "rolledBackAt", "settings_proof_failure"):
+        if receipt.get(key):
+            r6.append(key)
+    add(6, "receipt finished", not r6, "; ".join(r6) if r6 else "completed convert, nothing pending")
+    # 7 --check would add 0 and fold 0
+    add(7, "check would add 0 fold 0", not adds and not allow,
+        "would_add=%d would_fold=%d" % (len(adds), len(allow)))
+    # 8 unknown_agents listed (does not fail)
+    add(8, "unknown agents listed", True,
+        "unknown=%d%s" % (len(unknown_agents),
+                          (" " + ",".join(str(u.get("id")) for u in unknown_agents[:12]))
+                          if unknown_agents else ""))
+    passed = all(c["ok"] for c in checks)
+    result = {"mode": "prove-consolidated", "ok": passed, "checks": checks,
+              "live": len(live), "expected": len(expected), "unknown": len(unknown_agents),
+              "unknown_agents": unknown_agents, "extras": extras}
+    if as_json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        for c in checks:
+            print("%d. %s %s: %s" % (c["n"], "PASS" if c["ok"] else "FAIL", c["name"], c["detail"]))
+        print("PROVE-CONSOLIDATED: %s (%d/%d)" % (
+            "PASS" if passed else "FAIL",
+            sum(1 for c in checks if c["ok"]), len(checks)))
+    return 0 if passed else 1
+
+
+def _proof_condition_1(box, cfg):
+    """Condition 1 for one config: (ok, missing, extra). Shared by the proof
+    and its known-bad selftest."""
+    live = _live_ids(cfg)
+    live_lower = {str(x).lower() for x in live}
+    depts = departments_trees(box, box.st())
+    plan = plan_roster(box.st(), cfg, jobs=[], departments_dir=depts)
+    expected = list((plan or {}).get("expected_agents") or [])
+    exp_lower = {str(x).lower() for x in expected}
+    missing = sorted(exp_lower - live_lower)
+    extra_ids = sorted(live_lower - exp_lower)
+    ok = bool(expected) and not missing and not extra_ids and len(live) == len(expected)
+    return ok, missing, extra_ids
+
+
+def prove_consolidated_selftest(box):
+    """F4 known-bad control: an in-memory copy with one bare `marketing` agent
+    added and one head removed must return non-zero for BOTH; else the
+    instrument is broken and this exits 4."""
+    import copy
+
+    base = copy.deepcopy(box.maybe_cfg() or {})
+
+    def _entries(cfg):
+        agents = cfg.setdefault("agents", {})
+        ent = agents.get("entries")
+        if not isinstance(ent, dict):
+            ent = agents["entries"] = {}
+        return ent
+
+    added = copy.deepcopy(base)
+    _entries(added)["marketing"] = {"name": "marketing"}
+    ok_add, miss_add, extra_add = _proof_condition_1(box, added)
+
+    removed = copy.deepcopy(base)
+    ent = _entries(removed)
+    head = next((str((d or {}).get("agent") or "dept-%s" % k)
+                 for k, d in sorted((_table().get("departments") or {}).items())
+                 if str((d or {}).get("agent") or "dept-%s" % k) in ent), "")
+    if head:
+        del ent[head]
+    ok_rm, miss_rm, extra_rm = _proof_condition_1(box, removed)
+
+    if not ok_add and not ok_rm:
+        print("PROOF INSTRUMENT OK: bare marketing caught (%s); head removed caught (%s)"
+              % (extra_add or miss_add, miss_rm or extra_rm))
+        return 0
+    print("PROOF INSTRUMENT BROKEN: add_marketing_caught=%s head_removed_caught=%s"
+          % (not ok_add, not ok_rm))
+    return 4
 
 
 def do_catchup_retired(box):
@@ -9213,6 +9600,11 @@ def main(argv=None):
     parser.add_argument("--remove-heads", action="store_true",
                         help="with --rollback: also take the added heads off (their files stay)")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--prove-consolidated", action="store_true",
+                        help="F4 read-only proof: exit 0 only when all eight conditions hold; "
+                             "with --selftest run the known-bad control")
+    parser.add_argument("--selftest", action="store_true",
+                        help="with --prove-consolidated: known-bad control (bare marketing added, one head removed)")
     parser.add_argument("--repair-due", action="store_true",
                         help="print yes/no: a converted box still has CEO, label, delegation or carry defects")
     parser.add_argument("--archive-stale-parity-marker", action="store_true", help="archive a stale registry-parity refusal marker (N5); rc0 when clear, rc3 when stands")
@@ -9269,6 +9661,10 @@ def main(argv=None):
             return 0
         if args.status:
             return do_status(box, args.json)
+        if args.prove_consolidated:
+            if args.selftest:
+                return prove_consolidated_selftest(box)
+            return prove_consolidated(box, args.json)
         if not args.apply:
             return do_check(box, args.json)
         if args.phase == "catchup-retired":

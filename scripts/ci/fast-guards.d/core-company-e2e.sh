@@ -51,3 +51,12 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 python3 -I tests/unit/dec21-fable-l-converter-faults.test.py
 )
+( # step: Fable PR F planner blind spot and proof command
+echo "--- step: "'Fable PR F planner blind spot and proof command'
+set -e
+fg_step='Fable PR F planner blind spot and proof command'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+python3 -I tests/unit/dec21-fable-f-planner-blind-spot.test.py
+)
