@@ -60,3 +60,12 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 python3 -I tests/unit/dec21-fable-f-planner-blind-spot.test.py
 )
+( # step: U4 settings proof tolerates updater-owned fields and re-bases them
+echo "--- step: "'U4 settings proof tolerates updater-owned fields and re-bases them'
+set -e
+fg_step='U4 settings proof tolerates updater-owned fields and re-bases them'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+python3 -I tests/unit/dec22-u4-settings-proof-resnapshot.test.py
+)
