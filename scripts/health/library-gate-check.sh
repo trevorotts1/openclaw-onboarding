@@ -83,7 +83,7 @@ ROLE_PREFIX = re.compile(r"^\d+-")                               # 00-director-o
 # checked: any how-to.md they hold must not be placeholder text, and devils-advocate/'s real content
 # files (SOP.md and the DMAIC SOP files) get the same placeholder test AND the size floor, unless a real
 # devils-advocate-<x> / devils-advocate--<x> role folder beside it carries the playbook (then the flat
-# folder is a legacy duplicate: Jun 2026 stubs that no repair refills, Christy Staples).
+# folder is a legacy duplicate: Jun 2026 stubs that no repair refills).
 SIDE = {"devils-advocate", "intake"}
 FLOORED_SIDE = {"devils-advocate"}   # whose flat content files also get the 3072-byte floor (see above)
 SOPDIRS = {"sops", "_sops", "sop"}
@@ -249,8 +249,8 @@ def _has_live_twin(r, match):
 
 def _is_covered_legacy(r):
     """A legacy flat role folder with no how-to.md of its own, beside the real role folder
-    <name>--<dept> (or <dept>--<name>) that has one: the real role covers it (Brandy Adamson,
-    Lyric). A real role with no twin still needs its own how-to.md."""
+    <name>--<dept> (or <dept>--<name>) that has one: the real role covers it. A real
+    role with no twin still needs its own how-to.md."""
     if (r / "how-to.md").is_file():
         return False
     n = r.name.lower()

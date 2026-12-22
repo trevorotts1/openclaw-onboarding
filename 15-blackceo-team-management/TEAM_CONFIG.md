@@ -2,7 +2,7 @@
 # Generated during setup. Edit to update routing.
 #
 # CO-MINGLING GUARD (v12.4.0): a CLIENT box ships REPLY-TO-SENDER + OWNER-ONLY.
-# The BlackCEO operator team (Trevor / LeAnne / Spaulding) must NEVER be stamped
+# The BlackCEO operator team (the owner and team members) must NEVER be stamped
 # here as routable "workers" on a client's `main` agent. Operators get INBOUND
 # access via the separate `remote-rescue` agent (Skill 15 Step 0.5) — that is the
 # only place operator IDs belong on a client box.

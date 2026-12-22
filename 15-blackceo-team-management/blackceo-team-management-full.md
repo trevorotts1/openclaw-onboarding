@@ -465,7 +465,7 @@ Cost note: Each worker has its own token usage. Monitor via usage-tracker report
 🔴 CO-MINGLING GUARD (v12.4.0): a CLIENT box ships REPLY-TO-SENDER + OWNER-ONLY.
 Use the client-box template directly below. The multi-member operator dispatcher
 table (Team Members + Client Team) that follows it is OPERATOR-BOX ONLY
-(IS_OPERATOR_BOX=1). The BlackCEO operator team (Trevor / LeAnne / Spaulding)
+(IS_OPERATOR_BOX=1). The BlackCEO operator team (the owner and team members)
 must NEVER be stamped as routable "workers" on a client's `main` agent — they get
 INBOUND access via the separate remote-rescue agent (Step 0.5).
 

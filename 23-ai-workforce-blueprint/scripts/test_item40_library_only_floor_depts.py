@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Item 40/45: on a core-v1 box a library_only specialty satisfies via its group head.
 
-Stephanie Wall (and LeAnne Dolce) listed client-experience-booking,
-founding-member-concierge, launch-operations, product-production in
-departments.json; the converter retired their dept-<slug> agents. The head
-(customer-success / operations-delivery) must satisfy them; a slug in no group
-must still fail by its own name.
+Two client boxes listed client-experience-booking, founding-member-concierge,
+launch-operations, product-production in departments.json; the converter retired
+their dept-<slug> agents. The head (customer-success / operations-delivery) must
+satisfy them; a slug in no group must still fail by its own name.
 Run: python3 -I test_item40_library_only_floor_depts.py
 """
 import importlib.util, json, pathlib, tempfile
@@ -46,10 +45,10 @@ def check(label, chosen, agents, ok, missing=None):
         assert set(r["files_without_agent"]) == set(missing), (label, r)
 
 
-# Stephanie Wall's four: the heads satisfy them, no dept-<slug> agent needed.
-check("stephanie", FOUR, HEADS + ["main"], True)
-# LeAnne Dolce's four (same slugs, different box): same result with extra live agents.
-check("leanne", FOUR + ["account-management"], HEADS + ["dept-presentations", "main"], True)
+# Shape A's four: the heads satisfy them, no dept-<slug> agent needed.
+check("shape-a", FOUR, HEADS + ["main"], True)
+# Shape B's four (same slugs, different box): same result with extra live agents.
+check("shape-b", FOUR + ["account-management"], HEADS + ["dept-presentations", "main"], True)
 # Head agent missing -> still fails, naming the head not the specialty.
 check("head-missing", FOUR, [h for h in HEADS if h != "dept-operations-delivery"] + ["main"], False, ["operations-delivery"])
 # A slug in no group and with no own agent still fails by its own name.

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Beverly canary: --rerecord-moved re-records a moved file's digest only on proof.
+"""Redaction canary: --rerecord-moved re-records a moved file's digest only on proof.
 
 Shape: a converter-written block inside SOUL.md lost one name by Trevor's order,
 so the recorded digest never matches again. The operator pipes the earlier text
 on stdin; the tool refuses unless that text hashes to the recorded digest and
 differs from the live file only inside machine blocks. Fixtures hold no client text.
 
-Run: python3 -I tests/unit/dec20-beverly-rerecord-moved.test.py
+Run: python3 -I tests/unit/dec20-rerecord-moved.test.py
 """
 from __future__ import annotations
 

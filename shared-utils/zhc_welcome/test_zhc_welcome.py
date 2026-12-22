@@ -172,7 +172,7 @@ class T(unittest.TestCase):
         (self.root / "workspace" / z.STATE_NAME).write_text(json.dumps(st))
 
     def test_gate_refuses_once_the_welcome_was_already_sent(self):
-        # C2: a finished convert whose welcome marker shows message 1 went out (Dr. Trina Coleman's box, Dec 22).
+        # C2: a finished convert whose welcome marker shows message 1 went out (a client box, Dec 22).
         self.finish()
         self.assertEqual(self.run_cmd("gate")[0], 0)  # control: no state file -> eligible
         self.write_welcome_state({"status": "asking", "sent_at": 1797900000, "queue": [], "index": 0})
@@ -474,8 +474,8 @@ class T(unittest.TestCase):
         self.assertEqual(z.owner_route(self.root, "main"), ("telegram", OWNER, ""))
 
     def test_owner_id_in_operator_list_is_not_rejected_on_her_own_box(self):
-        # U5: LeAnne Dolce's shape. Every allowFrom id is in the operator list, and the owner's own id
-        # (6663821679 is a BlackCEO team member) is one of them. Her CEO's direct Telegram session
+        # U5: every allowFrom id is in the operator list, and the owner's own id
+        # (a BlackCEO team member) is one of them. The CEO's direct Telegram session
         # names it -> it is the owner chat (not the operators, not the app chat).
         third = sorted(z.OPERATOR_CHAT_IDS)[2]
         self.tg(allow=[OPERATOR, third, OPERATOR_B])

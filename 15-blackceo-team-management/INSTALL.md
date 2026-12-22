@@ -168,7 +168,7 @@ Before starting, create this checklist and confirm completion after each step:
 ## Step 0: Determine Box Type, Then Load the CORRECT Routing Roster
 
 **🔴 CO-MINGLING GUARD (v12.4.0): a CLIENT box must ship reply-to-sender +
-owner-only routing. The BlackCEO operator team (Trevor / LeAnne / Spaulding)
+owner-only routing. The BlackCEO operator team (the owner and team members)
 must NEVER be stamped as "workers" on a client's `main` agent. Operators get
 INBOUND access via the separate `remote-rescue` agent in Step 0.5 — that is the
 only place operator IDs belong on a client box.**
@@ -225,7 +225,7 @@ provide one, an OPT-IN operator escalation chat in
 `env.vars.OPERATOR_ESCALATION_CHAT_ID` (schema-compliant under the 2026.5.22
 openclaw.json schema).**
 
-Why it exists: operators (Trevor / LeAnne / Spaulding) must be able to message
+Why it exists: operators (the owner and team members) must be able to message
 the client agent (inbound), landing in the isolated `remote-rescue` session —
 NEVER in the owner's `main` session, and NEVER as routed "workers." Separately,
 some skills (23/35/37 + cron-prompt) can escalate maintenance/build status to an

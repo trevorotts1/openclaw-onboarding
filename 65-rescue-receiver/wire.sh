@@ -251,7 +251,7 @@ _cron_count() {
   # Ask the gateway for ONLY the jobs matching this name (--query), so the answer
   # stays far below the CLI page size (200) however many jobs the box holds. An
   # unfiltered list on a box with >200 jobs is a first page that can omit a job
-  # that exists, and the job was re-added on every roll (Beverly Sanders: 24
+  # that exists, and the job was re-added on every roll (a client box: 24
   # copies). A CLI without --query falls back to the unfiltered list, and a page
   # that says more exist (hasMore / total) is UNKNOWN below, never "absent".
   _cc_json="$("$_OC_BIN" cron list --json --all --query "$1" 2>/dev/null)"

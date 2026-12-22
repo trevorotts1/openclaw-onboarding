@@ -8,7 +8,7 @@ voice the cast does not have and still pass every gate. The live-run fault
 against a cast record of MALE.
 
 The cast record used here is the LIVE one, cast/CAST.md
-(qualification/spaulding-gigy-one-check-chanel-150/cast/CAST.md), NOT the
+(the live run's cast/CAST.md), NOT the
 plan-time record: the plan's section A7 was written before the 2026-10-08
 recast. On that day the sung voices in take g1b were measured (desk
 neighbour female, manager male; box coworker L019/L020 P(male) 0.992) and
@@ -78,8 +78,8 @@ import suno_recipe as R                 # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixtures", "one-check-lyrics.txt")
 
-#: The LIVE cast record. Source: cast/CAST.md for the ledger run
-#: spaulding-gigy-one-check-chanel-150, including the 2026-10-08 recast
+#: The LIVE cast record. Source: the ledger run's cast/CAST.md,
+#: including the 2026-10-08 recast
 #: (the plan's A7 record is superseded -- see the module docstring).
 LIVE_CAST = {
     # CAST.md's supporting table (lines 10-17) does not name the friend,

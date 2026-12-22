@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Beverly canary: department AGENTS.md that were byte copies of the workspace core.
+"""Redaction canary: department AGENTS.md that were byte copies of the workspace core.
 
 Shape: the updater regenerated the workspace core AGENTS.md (a shipped block moved
 to a playbook, version lines changed) and every department copy followed it. The
@@ -7,7 +7,7 @@ earlier core stays beside it as AGENTS.md.bak-<stamp>. Those copies are shipped
 template changes, not client tails; client text in one copy must still FAIL.
 Fixtures hold no client text.
 
-Run: python3 -I tests/unit/dec20-beverly-shared-core-copies.test.py
+Run: python3 -I tests/unit/dec20-shared-core-copies.test.py
 """
 import importlib.util, unittest
 from pathlib import Path

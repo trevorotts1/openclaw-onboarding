@@ -62,7 +62,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-# ── DETACH FROM THE GATEWAY (Eddie Otts, 2026-12-15) ─────────────────────────
+# ── DETACH FROM THE GATEWAY (2026-12-15) ─────────────────────────────────────
 # The box's cron job runs this script as a CHILD of the OpenClaw gateway. The
 # departments step stops the gateway on purpose (workspace rebind), which killed
 # this updater mid-run and left onboarding-last-run.json "running" with a dead pid.

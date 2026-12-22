@@ -6,8 +6,8 @@
 Live evidence (fleet-roll-20261222T111943Z-bfr): settings_proof_failure
 "settings changed an agent outside the plan" fired on standard agents the
 UPDATER changed between the frozen before-copy and a later --apply:
-  dept-rescue-rangers on Maria Anderson (memory.search.enabled=false in the
-  frozen copy, absent live), dept-podcast on Jocelyn McClure (name "Podcast"
+  dept-rescue-rangers on one box (memory.search.enabled=false in the
+  frozen copy, absent live), dept-podcast on another (name "Podcast"
   -> "Podcast Specialist (Creative & Media)" + memory.search.enabled=false).
 
 Cases:
@@ -294,7 +294,7 @@ class FullRunFixture(unittest.TestCase):
         return ids
 
     def test_full_run_tolerates_updater_delta_in_frozen_before_copy(self):
-        """Maria/Jocelyn shape: the frozen copy has the updater's delta; a
+        """Updater-delta shape: the frozen copy has the updater's delta; a
         full-run --apply that reaches the settings proof ends consolidated,
         not settings_proof_failure."""
         root = self.fresh("updaterdelta")
@@ -318,8 +318,8 @@ class FullRunFixture(unittest.TestCase):
         (Path(root) / "workspace" / ".core-company-convert.receipt.json").write_text(
             json.dumps(rc, indent=2, sort_keys=True) + "\n")
         # Force the full _do_convert path (the box is not consolidated_now):
-        # the plan/proof runs at all, like the retire-pending boxes Maria and
-        # Jocelyn were on when the updater changed them.
+        # the plan/proof runs at all, like a retire-pending box the updater
+        # changed.
         st_path = Path(root) / "workspace" / ".workforce-build-state.json"
         st = json.loads(st_path.read_text())
         st["coreCompanyPhase"] = "retiring"
