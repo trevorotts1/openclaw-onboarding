@@ -60,3 +60,12 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 python3 -I tests/unit/dec21-fable-f-planner-blind-spot.test.py
 )
+( # step: Dec 22 U6 routing walk re-points jobs on retired junk ids, never restores
+echo "--- step: "'Dec 22 U6 routing walk re-points jobs on retired junk ids, never restores'
+set -e
+fg_step='Dec 22 U6 routing walk re-points jobs on retired junk ids, never restores'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+python3 -I tests/unit/dec22-u6-routing-walk-repoint.test.py
+)
