@@ -137,18 +137,27 @@ def _operator_fixture():
 class TestBuildRecordCustomRule(unittest.TestCase):
     """t1, t8: the custom rule reads one shipped list."""
 
-    def test_t1_sixty_four_shipped_names_give_eleven_heads_one_custom(self):
+    def test_t1_sixty_four_shipped_names_give_eleven_heads_one_unknown(self):
+        # D1: a state["departments"] row is a machine list, never the client's
+        # voice. The one unshipped build-record row is reported as unknown, not
+        # promoted to a client head; only a declaration makes a custom head.
         state, entries = _operator_fixture()
         out = roster_mod.roster(state, config=_config(entries, jobs=[]), jobs=[])
         self.assertEqual(len(out["heads"]), 11, [h["department"] for h in out["heads"]])
-        self.assertEqual([h["department"] for h in out["custom_heads"]],
-                         ["daily-briefings"])
+        self.assertEqual(out["custom_heads"], [])
+        self.assertIn("daily-briefings", out["unknown_departments"])
         # Mutation: the old rule treated every build-record row as custom.
         state["departments"] = [{"slug": "marketing", "status": "done"},
-                                {"slug": "sales", "status": "done"}]
+                                {"slug": "sales", "status": "done"},
+                                {"slug": "general-purpose-1", "status": "done"}]
         out = roster_mod.roster(state, config=_config(entries, jobs=[]), jobs=[])
         self.assertEqual(out["custom_heads"], [],
                          "a shipped name was called a custom department")
+        self.assertIn("general-purpose-1", out["unknown_departments"])
+        # Control: a declared custom is a custom head.
+        state["customDepartments"] = [{"name": "Alumni Community"}]
+        out = roster_mod.roster(state, config=_config(entries, jobs=[]), jobs=[])
+        self.assertIn("alumni-community", [h["department"] for h in out["custom_heads"]])
 
     def test_t8_names_differing_only_in_capitals_are_one_department(self):
         state, entries = _operator_fixture()
