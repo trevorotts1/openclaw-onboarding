@@ -608,16 +608,29 @@ def _resolve_skill_dir():
 # Department-name aliases: suggested-roles dept id / workspace dept folder name
 # → role-library `dept` value in _index.json. Identity for the 16 canonical
 # depts; aliases cover historical/workspace-folder spellings.
-_LIBRARY_DEPT_ALIASES = {
-    "legal": "legal-compliance",
-    "legal-compliance": "legal-compliance",
-    "billing-finance": "billing",
-    "billing": "billing",
-    "video-production": "video",
-    "video": "video",
-    "audio-production": "audio",
-    "audio": "audio",
-}
+# Fable Dec 21 E1: VIEW of the one alias map (department-aliases.json
+# _tables); every reader loads the same file.
+def _alias_tables():
+    try:
+        doc = json.loads((Path(__file__).resolve().parent.parent
+                          / "department-aliases.json").read_text(encoding="utf-8"))
+        tables = doc.get("_tables") if isinstance(doc, dict) else None
+        return tables if isinstance(tables, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+_LIBRARY_DEPT_ALIASES = dict(
+    _alias_tables().get("create_role_workspaces:_LIBRARY_DEPT_ALIASES")
+    or {
+        "legal": "legal-compliance",
+        "legal-compliance": "legal-compliance",
+        "billing-finance": "billing",
+        "billing": "billing",
+        "video-production": "video",
+        "video": "video",
+        "audio-production": "audio",
+        "audio": "audio",
+    })
 
 # Employment / availability qualifier tokens — describe schedule, not the role.
 # Dropped wherever they appear so `Reddit Specialist (full-time-permanent or

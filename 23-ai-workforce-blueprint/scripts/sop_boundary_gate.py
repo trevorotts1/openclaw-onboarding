@@ -142,15 +142,29 @@ CANONICAL_LIBRARY_DEPT_IDS: frozenset = _load_canonical_library_dept_ids()
 # Alias map: some clients store a canonical dept under a variant slug.
 # Mirrors build-workforce.CANONICAL_VARIANT_SLUGS + CANONICAL_ID_ALIASES.
 # The boundary check normalises via this map before lookup.
-_CANONICAL_ALIASES: dict = {
-    "billing-finance": "billing",
-    "billing_finance": "billing",
-    "legal": "legal-compliance",
-    "legal-compliance": "legal-compliance",
-    "customer-service": "customer-support",
-    "cust-support": "customer-support",
-    "support-service": "customer-support",
-}
+# Fable Dec 21 E1: VIEW of the one alias map (department-aliases.json
+# _tables); every reader loads the same file.
+def _alias_table(name, fallback):
+    try:
+        doc = json.loads((SKILL_DIR / "department-aliases.json").read_text(encoding="utf-8"))
+        tables = doc.get("_tables") if isinstance(doc, dict) else None
+        if isinstance(tables, dict) and name in tables:
+            return dict(tables[name])
+    except (OSError, ValueError):
+        pass
+    return dict(fallback)
+
+_CANONICAL_ALIASES: dict = _alias_table(
+    "sop_boundary_gate:_CANONICAL_ALIASES",
+    {
+        "billing-finance": "billing",
+        "billing_finance": "billing",
+        "legal": "legal-compliance",
+        "legal-compliance": "legal-compliance",
+        "customer-service": "customer-support",
+        "cust-support": "customer-support",
+        "support-service": "customer-support",
+    })
 
 
 def _normalise_dept_id(dept_id: str) -> str:

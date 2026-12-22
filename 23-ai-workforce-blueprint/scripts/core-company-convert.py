@@ -5040,8 +5040,27 @@ def _table():
 
 
 def _head_for(name, table=None):
-    """The department head a shipped specialty folds into (alias-aware)."""
+    """The department head a shipped specialty folds into (one resolver).
+
+    Calls core_roster.resolve_ours so the planner, the converter and the
+    Command Center reconcile can never disagree (Fable Dec 21 E2)."""
     table = table if table is not None else _table()
+    if roster is not None and hasattr(roster, "resolve_ours"):
+        info = roster.resolve_ours(name, table)
+        if info["kind"] == "junk":
+            return GENERAL_ID
+        if info["kind"] == "old" and info.get("group"):
+            group = info["group"]
+            if group == "general":
+                return GENERAL_ID
+            dept = (table.get("departments") or {}).get(group) or {}
+            return str(dept.get("agent") or "dept-%s" % group)
+        if info["kind"] == "standard":
+            detail = roster.department_for_specialty(info["name"], table)
+            if detail:
+                return str(detail[1].get("agent") or "dept-%s" % detail[0])
+            return None
+        return None
     name = str(name or "").lower()
     for dept_id, dept in sorted((table.get("departments") or {}).items()):
         for key in SHIPPED_LISTS:
@@ -6140,8 +6159,19 @@ def _record_moved(receipt, written, depts_root, agents_dir):
 # file. Create-only when missing or stub; a valid existing file is never
 # overwritten, so reruns are byte-idempotent.
 _GOVERNING_NAME = "governing-personas.md"
-_GOVERNING_ALIASES = {"billing-finance": "billing", "legal": "legal-compliance"}
-_GOVERNING_SPEC_ALIASES = {"billing-finance": "billing", "legal": "legal-compliance"}
+# The governing-personas library folder names: VIEWS of the one alias map
+# (23-ai-workforce-blueprint/department-aliases.json _tables), Fable Dec 21 E1.
+_ALIAS_TABLES = {}
+try:
+    _ALIAS_DOC = json.loads((HERE.parent / "department-aliases.json").read_text(encoding="utf-8"))
+    if isinstance(_ALIAS_DOC, dict):
+        _ALIAS_TABLES = _ALIAS_DOC.get("_tables") or {}
+except (OSError, ValueError):
+    _ALIAS_TABLES = {}
+_GOVERNING_ALIASES = dict(_ALIAS_TABLES.get("core-company-convert:_GOVERNING_ALIASES")
+                          or {"billing-finance": "billing", "legal": "legal-compliance"})
+_GOVERNING_SPEC_ALIASES = dict(_ALIAS_TABLES.get("core-company-convert:_GOVERNING_SPEC_ALIASES")
+                               or _GOVERNING_ALIASES)
 
 
 def _governing_valid(path):

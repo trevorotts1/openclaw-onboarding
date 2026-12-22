@@ -366,6 +366,11 @@ def _resolve_ours(agent_id, tbl=None, aliases=None):
 
 
 def _head_for(agent_id, tbl):
+    """The head a retired/old id folds into (one resolver, Fable Dec 21 E2).
+
+    Calls core_roster.resolve_ours via core_roster._head_for so a fold and the
+    Command Center reconcile can never disagree (a patched converter _head_for
+    did not reach this module before)."""
     sid = str(agent_id)
     if sid in KEPT_IDS or sid in head_map(tbl):
         return ""
@@ -375,6 +380,8 @@ def _head_for(agent_id, tbl):
     group = info.get("group")
     if not group:
         return GENERAL_HEAD if info.get("kind") == "junk" else ""
+    if group == "general":
+        return GENERAL_HEAD
     return str((head_map(tbl).get(group) or {}).get("agent") or ("dept-%s" % group))
 
 
@@ -743,6 +750,9 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         continue  # a declared client department keeps an empty group and its own head
                     ours = _resolve_ours(slug, tbl)
                     found = ours.get("group") if ours.get("kind") in ("old", "junk") else None
+                    if not found:
+                        detail = roster.department_for_specialty(ours.get("name") or slug, tbl)
+                        found = detail[0] if detail else None
                     if found:
                         db.execute("UPDATE workspaces SET department_group=? WHERE id=?", (found, wid))
                         result["grouped"] += 1
@@ -1184,6 +1194,9 @@ def board_unresolved(db_path, cfg, tbl=None, state=None, tenant=None):
                 # (what migration 182 fills), not the slug itself.
                 ours = _resolve_ours(slug, tbl)
                 group = ours.get("group")
+                if not group:
+                    detail = roster.department_for_specialty(ours.get("name") or slug, tbl)
+                    group = detail[0] if detail else None
             own = [x for x in ("dept-%s" % slug, slug) if x in live]
             if own and (bound is None or {x.lower() for x in own} & bound):
                 continue

@@ -224,23 +224,33 @@ HARDCODED_UNIVERSAL_PRIMARY = [
 # Known legacy aliases + variant slugs a canonical dept can appear under on disk.
 # Mirrors build-workforce.CANONICAL_ID_ALIASES + CANONICAL_VARIANT_SLUGS so a
 # dept that exists under a different folder name still counts as "present".
-CANONICAL_VARIANT_SLUGS = {
-    "billing-finance": ["finance", "finance-ops", "billing", "finance-billing", "accounting"],
-    "customer-support": ["support", "customer-service", "cs", "client-success"],
-    "web-development": ["web-dev", "webdev", "website", "web"],
-    "app-development": ["app-dev", "appdev", "mobile", "application-development"],
-    "legal": ["legal-compliance", "compliance", "legal-ops", "risk-compliance"],
-    "graphics": ["graphics-design", "design", "creative", "graphic-design"],
-    "openclaw-maintenance": ["openclaw", "maintenance", "ops", "platform-maintenance"],
-    "paid-advertisement": ["paid-ads", "paid-advertising", "ads", "advertising", "paid-media"],
-    "social-media": ["social", "smm", "social-media-management"],
-    "crm": ["crm-ops", "customer-relationship-management"],
-    # public-relations and podcast are real identities of their own; do NOT
-    # alias them many-to-one under communications / audio (Fable R5, SUP-1796396048).
-    "communications": ["comms", "communication"],
-    "video": ["video-production", "video-content", "video-editing"],
-    "audio": ["audio-production", "audio-content", "sound"],
-}
+# Fable Dec 21 E1: VIEW of the one alias map (department-aliases.json
+# _tables). Every reader loads the same file so there is never again a short
+# list and a long list.
+_ALIAS_TABLES = {}
+try:
+    _ALIAS_DOC = json.loads((SKILL_DIR / "department-aliases.json").read_text(encoding="utf-8"))
+    if isinstance(_ALIAS_DOC, dict):
+        _ALIAS_TABLES = _ALIAS_DOC.get("_tables") or {}
+except (OSError, ValueError):
+    _ALIAS_TABLES = {}
+CANONICAL_VARIANT_SLUGS = dict(
+    _ALIAS_TABLES.get("department-floor:CANONICAL_VARIANT_SLUGS")
+    or {
+        "billing-finance": ["finance", "finance-ops", "billing", "finance-billing", "accounting"],
+        "customer-support": ["support", "customer-service", "cs", "client-success"],
+        "web-development": ["web-dev", "webdev", "website", "web"],
+        "app-development": ["app-dev", "appdev", "mobile", "application-development"],
+        "legal": ["legal-compliance", "compliance", "legal-ops", "risk-compliance"],
+        "graphics": ["graphics-design", "design", "creative", "graphic-design"],
+        "openclaw-maintenance": ["openclaw", "maintenance", "ops", "platform-maintenance"],
+        "paid-advertisement": ["paid-ads", "paid-advertising", "ads", "advertising", "paid-media"],
+        "social-media": ["social", "smm", "social-media-management"],
+        "crm": ["crm-ops", "customer-relationship-management"],
+        "communications": ["comms", "communication"],
+        "video": ["video-production", "video-content", "video-editing"],
+        "audio": ["audio-production", "audio-content", "sound"],
+    })
 
 
 def _norm(s):

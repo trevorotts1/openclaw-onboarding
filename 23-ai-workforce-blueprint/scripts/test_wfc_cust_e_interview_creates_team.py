@@ -96,6 +96,10 @@ def build_surface():
              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in {
                  "apply_custom_departments", "_name_words", "_department_words",
                  "_net_new_check", "_attach_sentence", "_collapse_to_canonical"}]
+    # Fable Dec 21 E1: the three alias tables are views built from
+    # department-aliases.json by _alias_table; exec that helper too.
+    nodes += [n for n in tree.body
+              if isinstance(n, ast.FunctionDef) and n.name == "_alias_table"]
     nodes += [n for n in tree.body
               if isinstance(n, ast.Assign)
               and all(isinstance(t, ast.Name) for t in n.targets)
