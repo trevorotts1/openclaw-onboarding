@@ -60,7 +60,10 @@ exit "$rc"
 echo "--- step: Install OpenClaw CLI (config validate only)"
 set -e
 trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards skill23-provisioning-tests: step \"Install OpenClaw CLI (config validate only)\" failed (exit $fg_rc)"' EXIT
-npm install -g --no-audit --no-fund --ignore-scripts openclaw@2026.9.4
+# Only GitHub's throwaway machines get this old pinned copy; on a real Mac it shadows the live OpenClaw.
+if [ "${GITHUB_ACTIONS:-}" = true ] || ! command -v openclaw >/dev/null 2>&1; then
+  npm install -g --no-audit --no-fund --ignore-scripts openclaw@2026.9.4
+fi
 )
 ( # step: Non-destructive build on an existing box
 echo "--- step: Non-destructive build on an existing box"
