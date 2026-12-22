@@ -4991,18 +4991,111 @@ def _cron_session_agents(job):
     return {p[1] for p in parts if len(p) == 3 and p[0] == "agent" and p[1]}
 
 
-def _cron_repoint(job_id, head_id, box=None, job=None):
+_CRON_ACCOUNT_REFUSALS = (
+    "cannot use this automation's account",
+    "cannot use this automation account",
+    "inference account was replaced",
+    "explicitly select an authorized account again",
+)
+
+
+def _job_enabled(job):
+    """A job row's enabled bit (CLI and store shapes), or None when it carries none."""
+    enabled = job.get("enabled") if isinstance(job, dict) else None
+    if enabled is None:
+        return None
+    if isinstance(enabled, str):
+        return enabled.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(enabled)
+
+
+def _cron_account_refusal(text):
+    low = str(text or "").lower()
+    return any(needle in low for needle in _CRON_ACCOUNT_REFUSALS)
+
+
+def _cron_inference_binding(job):
+    """(provider, model, profileId) of the job's own stored inference binding, or None.
+
+    Read only: the binding carries an authorization id that is never copied or
+    printed, and only the three values the gateway's --model flag needs return.
+    """
+    if not isinstance(job, dict):
+        return None
+    binding = job.get("inferenceBinding")
+    if not isinstance(binding, dict):
+        return None
+    provider = str(binding.get("provider") or "").strip()
+    model = str(binding.get("model") or "").strip()
+    profile_id = str(binding.get("profileId") or "").strip()
+    if provider and model and profile_id:
+        return provider, model, profile_id
+    return None
+
+
+def _cron_payload_model(job):
+    payload = job.get("payload") if isinstance(job, dict) and isinstance(job.get("payload"), dict) else {}
+    return str(payload.get("model") or "").strip()
+
+
+def _cron_model_core(model):
+    """The model part of a payload model ref: ``provider/model@profile`` -> ``provider/model``."""
+    text = str(model or "").strip()
+    slash = text.rfind("/")
+    at = text.find("@", slash + 1) if slash >= 0 else -1
+    return text[:at].strip() if at > 0 else text
+
+
+_CRON_PROFILE_CACHE = {}
+
+
+def _cron_head_has_profile(head_id, profile_id, box=None):
+    """True when the head's own auth store holds ``profile_id``; None when unreadable.
+
+    ``openclaw models auth list --agent <head> --json`` is the CLI's own view of
+    the head's profile store. A head with no such profile must not be sent a
+    --model naming it (the gateway would refuse the same edit again).
+    """
+    exe = _openclaw()
+    if not exe:
+        return None
+    env = _cron_env(box) if getattr(box, "root", None) is not None else _cron_env(None)
+    key = (exe, env.get("OPENCLAW_STATE_DIR", ""), str(head_id))
+    if key not in _CRON_PROFILE_CACHE:
+        code, out = _run([exe, "models", "auth", "list", "--agent", str(head_id), "--json"],
+                         timeout=30, env_extra=env)
+        data = None
+        if code == 0:
+            try:
+                data = json.loads(out[out.index("{"):]) if "{" in out else None
+            except ValueError:
+                data = None
+        rows = data.get("profiles") if isinstance(data, dict) else None
+        _CRON_PROFILE_CACHE[key] = ({str(r.get("id") or "") for r in rows if isinstance(r, dict)}
+                                   if isinstance(rows, list) else None)
+    ids = _CRON_PROFILE_CACHE[key]
+    return None if ids is None else (profile_id in ids)
+
+
+def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
     """Re-point one job through the gateway (``openclaw cron edit``), agent and session together.
 
     The flags are the ones ``openclaw cron edit --help`` literally lists. The
     job's session key and agent-scoped session target move to the new agent in
     the same edit; a build that cannot pass one the job needs is not asked to
-    edit at all (the job stays whole on the old agent). Enabled state and
-    schedule are never passed, so they stay as they are. ``job`` is the row the
-    caller already holds (a second list can miss it); without it the job is
-    looked up. There is no direct state-DB write: a refusal comes back as
-    ``(False, <gateway error>)`` and the store is left alone, so the gateway's
-    view and the store cannot split.
+    edit at all (the job stays whole on the old agent). H1: a job whose session
+    key is agent-scoped but whose target is empty/``main``/``isolated`` also
+    passes ``--session session:<moved key>`` so the gateway resolves the moved
+    key. Enabled state and schedule are never passed, so they stay as they are.
+    H2: a refusal naming the automation's stored account retries once with the
+    job's OWN inferenceBinding as ``--model <provider>/<model>@<profileId>``
+    (no model is chosen here), followed by ``--clear-model`` when the job had
+    no payload model. When the head lacks that profile the edit is not retried:
+    ``info["operator_question"]`` is filled and the refusal comes back. ``job``
+    is the row the caller already holds (a second list can miss it); without it
+    the job is looked up. There is no direct state-DB write: a refusal comes
+    back as ``(False, <gateway error>)`` and the store is left alone, so the
+    gateway's view and the store cannot split.
     """
     exe = _openclaw()
     if not exe:
@@ -5018,15 +5111,70 @@ def _cron_repoint(job_id, head_id, box=None, job=None):
         jobs, _ok = _cron_list(box)
         job = next((j for j in jobs if _job_key(j) == str(job_id)), None)
     tokens = text.split()
-    for opt, value in (("--session-key", _cron_session_key_for(job, head_id) if job else None),
-                       ("--session", _cron_session_target_for(job, head_id) if job else None)):
+    moved_key = _cron_session_key_for(job, head_id) if job else None
+    moved_target = _cron_session_target_for(job, head_id) if job else None
+    session_pairs = [("--session-key", moved_key), ("--session", moved_target)]
+    if moved_key and not moved_target:
+        # UNDETERMINED on 2026.12.16: whether the gateway refuses a moved key
+        # when the target is empty/main/isolated. When the build offers
+        # --session, also pass session:<moved key>; a build without the flag
+        # is asked --session-key alone, as before.
+        if any(t == "--session" or t.startswith("--session=") for t in tokens):
+            session_pairs[1] = ("--session", "session:" + moved_key)
+    for opt, value in session_pairs:
         if not value:
             continue
         if not any(t == opt or t.startswith(opt + "=") for t in tokens):
             return False, "installed build has no cron edit %s flag; job left on its agent" % opt
         argv += [opt, value]
     code, out = _run(argv, timeout=30, env_extra=env)
-    return code == 0, (out or "cron edit")[-200:]
+    if code == 0:
+        return True, (out or "cron edit")[-200:]
+    refusal = (out or "cron edit")[-200:]
+    if not _cron_account_refusal(out):
+        return False, refusal
+    binding = _cron_inference_binding(job) if job else None
+    if binding is None:
+        return False, refusal
+    provider, model, profile_id = binding
+    has_profile = _cron_head_has_profile(head_id, profile_id, box)
+    if has_profile is not True:
+        name = str((job or {}).get("name") or job_id)
+        q = ("operator question: job %s (%s) needs auth profile %s but head %s does not hold it; "
+             "job left on its agent, agent held: %s"
+             % (name, job_id, profile_id, head_id, refusal))
+        if isinstance(info, dict):
+            info["operator_question"] = q
+        return False, q
+    if not any(t == "--model" or t.startswith("--model=") for t in tokens):
+        return False, "installed build has no cron edit --model flag; job left on its agent"
+    before_model = _cron_payload_model(job)
+    before_binding = job.get("inferenceBinding") if isinstance(job.get("inferenceBinding"), dict) else {}
+    retry = argv + ["--model", "%s/%s@%s" % (provider, model, profile_id)]
+    code, out = _run(retry, timeout=30, env_extra=env)
+    if code != 0:
+        return False, (out or "cron edit")[-200:]
+    if not before_model:
+        if not any(t == "--clear-model" or t.startswith("--clear-model=") for t in tokens):
+            return False, "installed build has no cron edit --clear-model flag; job left on its agent"
+        code, out = _run([exe, "cron", "edit", str(job_id), "--clear-model"],
+                         timeout=30, env_extra=env)
+        if code != 0:
+            return False, (out or "cron edit --clear-model")[-200:]
+    after = _cron_store_job(box, job_id)
+    if after is None:
+        after = next((j for j in _cron_list(box)[0] if _job_key(j) == str(job_id)), None)
+    if after is None:
+        return False, "scheduled job %s unreadable after the account retry" % job_id
+    if _job_agent(after) != head_id:
+        return False, "account retry did not prove the owner: %s" % job_id
+    after_binding = after.get("inferenceBinding") if isinstance(after.get("inferenceBinding"), dict) else {}
+    if str(after_binding.get("profileId") or "") != str(before_binding.get("profileId") or "") \
+            or str(after_binding.get("provider") or "") != str(before_binding.get("provider") or ""):
+        return False, "account retry changed the binding profile: %s" % job_id
+    if _cron_model_core(_cron_payload_model(after)) != _cron_model_core(before_model):
+        return False, "account retry changed the payload model: %s" % job_id
+    return True, (out or "cron edit")[-200:]
 
 
 def _job_key(job):
@@ -6493,22 +6641,130 @@ def _bindings_undo(box, agent_id, moved):
     _config_write(box, back)
 
 
-def _move_jobs(box, agent_id, head_id, failed=None):
+def _cron_set_enabled(job_id, want, box=None):
+    """Enable or disable one job through the gateway's own ``cron enable``/``cron disable``."""
+    exe = _openclaw()
+    if not exe:
+        return False, "openclaw CLI not found"
+    verb = "enable" if want else "disable"
+    env = _cron_env(box) if getattr(box, "root", None) is not None else {}
+    code, out = _run([exe, "cron", verb, str(job_id)], timeout=30, env_extra=env)
+    return code == 0, (out or "cron %s" % verb)[-200:]
+
+
+def _cron_store_job(box, job_id):
+    """The state-store row for a job (carries inferenceBinding and payload.model), or None."""
+    root = getattr(box, "root", None)
+    if root is None:
+        return None
+    try:
+        store_jobs, ok = _cron_list_from_db(box)
+    except (OSError, TypeError):
+        return None
+    if not ok:
+        return None
+    return next((j for j in store_jobs if _job_key(j) == str(job_id)), None)
+
+
+def _cron_dup_fingerprint(job, mask=()):
+    """Fingerprint for duplicate detection: _cron_fingerprint minus owner/enabled.
+
+    The Agent id and name are masked out of the payload text; an ``every``
+    schedule keeps its interval (anchors differ by creation time) so a 6-hour
+    heartbeat never collides with an hourly one.
+    """
+    fp = _cron_fingerprint(job)
+    for key in ("owner", "enabled"):
+        fp.pop(key, None)
+    sched = job.get("schedule") if isinstance(job.get("schedule"), dict) else {}
+    if not fp.get("schedule") and sched:
+        fp["schedule"] = json.dumps(
+            {k: sched[k] for k in ("kind", "expr", "everyMs", "at", "tz")
+             if sched.get(k) is not None}, sort_keys=True, default=str) or None
+    payload = fp.get("payload") or ""
+    for token in mask:
+        if token:
+            payload = payload.replace(str(token), "<masked>")
+    fp["payload"] = payload or None
+    if fp.get("schedule") is None and fp.get("payload") is None:
+        return None  # nothing to compare: never a duplicate on missing data
+    return json.dumps(fp, sort_keys=True, default=str)
+
+
+def _cron_disable_duplicates(box, head_id, jobs, moved_ids, disabled=None):
+    """H3: keep one enabled job per duplicate group on the head, disable the rest.
+
+    Groups the head's enabled jobs by schedule+payload with agent id and name
+    masked; a group of two or more that includes a moved job keeps one enabled
+    (a pre-existing head job first, else the first moved) and disables every
+    other member through ``openclaw cron disable``. Never deletes; each
+    disabled row is recorded as ``{id, name}`` in ``disabled`` for rollback.
+    Returns (ok, why).
+    """
+    dflt = _box_default_agent(box)
+    moved_ids = {str(x) for x in moved_ids}
+    heads = [j for j in jobs
+             if _job_runs_as(j, dflt).lower() == head_id.lower()
+             and _job_enabled(j) is True]
+    mask_by_id = {}
+    for j in heads:
+        mask_by_id[_job_key(j)] = [head_id, _job_agent(j), j.get("name"), j.get("displayName")]
+    groups = {}
+    for j in heads:
+        key = _cron_dup_fingerprint(j, mask_by_id.get(_job_key(j), ()))
+        if key is None:
+            continue  # nothing to compare: never a duplicate on missing data
+        groups.setdefault(key, []).append(j)
+    for members in groups.values():
+        if len(members) < 2 or not any(_job_key(j) in moved_ids for j in members):
+            continue
+        keep = next((j for j in members if _job_key(j) not in moved_ids), members[0])
+        for j in members:
+            if j is keep:
+                continue
+            key = _job_key(j)
+            good, detail = _cron_set_enabled(key, False, box)
+            if not good:
+                return False, "duplicate job not disabled: %s (%s)" % (
+                    j.get("name") or key, str(detail).strip())
+            if disabled is not None:
+                disabled.append({"id": key, "name": str(j.get("name") or key)})
+    return True, ""
+
+
+def _move_jobs(box, agent_id, head_id, failed=None, disabled_duplicates=None):
     """Item 6: re-point each job with the installed build's own command, then prove it.
 
     Z06 B1/B2: the list is the whole cross-checked inventory (``_cron_inventory``),
     so disabled jobs are moved too and an unexplained CLI/store disagreement
-    refuses the migration instead of moving from a short list.
+    refuses the migration instead of moving from a short list. H4: a move that
+    flips a job's enabled bit is re-applied to its before value and re-proven.
+    H3: after the move, duplicate enabled jobs on the head (schedule + payload
+    with agent id and name masked) are reduced to one, the rest disabled and
+    recorded in ``disabled_duplicates``; nothing is ever deleted.
     """
     jobs, ok, why = _cron_inventory(box)
     if not ok:
         return False, "scheduled jobs unread: %s" % (why or "unreadable"), []
     dflt = _box_default_agent(box)
     owned = [j for j in jobs if _job_runs_as(j, dflt).lower() == agent_id.lower()]
-    moved, first_bad = [], ""
+    store_by_key = None
+    if getattr(box, "root", None) is not None and any(
+            _cron_inference_binding(j) is None for j in owned):
+        try:
+            srows, sok = _cron_list_from_db(box)
+        except (OSError, TypeError):
+            srows, sok = [], False
+        if sok:
+            store_by_key = {_job_key(j): j for j in srows}
+    moved, first_bad, before_enabled = [], "", {}
     for job in owned:
         key = _job_key(job)
         name = str(job.get("name") or key)
+        if store_by_key is not None and _cron_inference_binding(job) is None:
+            store_row = store_by_key.get(key)
+            if store_row is not None and isinstance(store_row.get("inferenceBinding"), dict):
+                job = dict(job, inferenceBinding=store_row["inferenceBinding"])
         good, detail = _cron_repoint(key, head_id, box, job=job)
         if not good:
             if failed is not None:
@@ -6517,6 +6773,7 @@ def _move_jobs(box, agent_id, head_id, failed=None):
             # Item 34: keep going so every job is tried in one pass.
             first_bad = first_bad or "scheduled job not moved: %s (%s)" % (name, str(detail).strip())
             continue
+        before_enabled[key] = _job_enabled(job)
         moved.append({"name": name, "id": key, "from": agent_id, "to": head_id})
     if first_bad:
         return False, first_bad, moved
@@ -6525,11 +6782,39 @@ def _move_jobs(box, agent_id, head_id, failed=None):
         if not ok2:
             return False, "scheduled jobs unread after the move: %s" % (why2 or "unreadable"), moved
         by_key = {_job_key(j): j for j in jobs2}
+        reapplied = False
         for m in moved:
             now = by_key.get(m["id"])
             if now is None or _job_agent(now) != head_id \
                     or _cron_session_agents(now) - {head_id}:
                 return False, "scheduled job not proven: %s" % m["name"], moved
+            want = before_enabled.get(m["id"])
+            got = _job_enabled(now)
+            if want is not None and got is not None and got != want:
+                good_e, detail_e = _cron_set_enabled(m["id"], want, box)
+                if not good_e:
+                    return False, "scheduled job enabled state not re-applied: %s (%s)" % (
+                        m["name"], str(detail_e).strip()), moved
+                reapplied = True
+        if reapplied:
+            jobs3, ok3, why3 = _cron_inventory(box)
+            if not ok3:
+                return False, "scheduled jobs unread after re-applying enabled: %s" % (
+                    why3 or "unreadable"), moved
+            by_key = {_job_key(j): j for j in jobs3}
+            for m in moved:
+                want = before_enabled.get(m["id"])
+                got = _job_enabled(by_key.get(m["id"]))
+                if want is not None and got is not None and got != want:
+                    return False, "scheduled job enabled state not proven: %s" % m["name"], moved
+        jobs_now = list(by_key.values()) if reapplied else jobs2
+        dup = []
+        ok_dup, why_dup = _cron_disable_duplicates(
+            box, head_id, jobs_now, [m["id"] for m in moved], disabled=dup)
+        if not ok_dup:
+            return False, why_dup, moved
+        if disabled_duplicates is not None:
+            disabled_duplicates.extend(dup)
     return True, "", moved
 
 
@@ -6599,9 +6884,17 @@ def _fold_one(box, receipt, agent_id, head_id):
     if not ok:
         return "failed", detail
     not_moved = []
-    ok, detail, moved_j = _move_jobs(box, agent_id, head_id, failed=not_moved)
+    dup_disabled = []
+    ok, detail, moved_j = _move_jobs(box, agent_id, head_id, failed=not_moved,
+                                     disabled_duplicates=dup_disabled)
     row["jobs_moved"] = moved_j
     row["jobs_not_moved"] = not_moved
+    if dup_disabled:
+        row["jobs_disabled_duplicates"] = dup_disabled
+    if "operator question:" in str(detail):
+        if str(detail) not in _OPERATOR_NOTES:
+            _OPERATOR_NOTES.append(str(detail))
+        print("%s %s" % (P, detail), flush=True)
     if not ok and moved_b:
         _bindings_undo(box, agent_id, moved_b)
         # Z06 B4: keep the before/after record (with each row's undo verdict)
@@ -6740,6 +7033,11 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         key = moved.get("id") if isinstance(moved, dict) else None
         if key:
             _cron_repoint(key, agent_id, box)
+    # H3 rollback: duplicate jobs this fold disabled come back enabled.
+    for dup in row.get("jobs_disabled_duplicates") or []:
+        key = dup.get("id") if isinstance(dup, dict) else None
+        if key:
+            _cron_set_enabled(key, True, box)
     row["done"] = False
     row["restored"] = True
 
@@ -7961,6 +8259,11 @@ def do_rollback(box, remove_heads=False, only=None):
             key = moved.get("id") if isinstance(moved, dict) else None
             if key and _openclaw() is not None:
                 _cron_repoint(key, agent_id, box)  # proven by _prove_rollback below
+        # H3 rollback: duplicate jobs this fold disabled come back enabled.
+        for dup in row.get("jobs_disabled_duplicates") or []:
+            key = dup.get("id") if isinstance(dup, dict) else None
+            if key and _openclaw() is not None:
+                _cron_set_enabled(key, True, box)
         restored += 1
     if remove_heads:
         for row in receipt.get("added") or []:
