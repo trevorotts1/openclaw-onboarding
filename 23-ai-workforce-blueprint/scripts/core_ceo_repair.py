@@ -663,24 +663,38 @@ def _tenant_company(db_path, state):
 
 
 def _head_card_for(db, group, company, live, ws_cols, ag_cols=None):
-    """The group head card in one company: bound to the live head id, active first."""
+    """The group head card in one company: bound to the live head id, active first.
+
+    G2: an inactive head card is never a landing spot for an open task. When the
+    head has several cards, pick the active one that carries the live runtime id;
+    when the only matching card is inactive (a box whose card was deactivated by
+    an earlier pass, e.g. Star Bobatoon / Lyric Hawkins Mac), reactivate it the
+    way the Command Center's own roster reconciliation does (is_active = 1) and
+    return it: the runtime runs this live head, so its card is active."""
     head_id = _head_agent(group)
     if not head_id or head_id.lower() not in {x.lower() for x in live}:
         return ""
-    sql = ("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
-           "WHERE lower(a.openclaw_agent_id)=lower(?)")
+    ag = set(ag_cols) if ag_cols is not None else set(_cols(db, "agents"))
+    has_active = "is_active" in ag
+    active_expr = "COALESCE(a.is_active,1)" if has_active else "1"
+    sql = ("SELECT a.id, a.workspace_id, %s FROM agents a "
+           "JOIN workspaces w ON w.id=a.workspace_id "
+           "WHERE lower(a.openclaw_agent_id)=lower(?)" % active_expr)
     args = [head_id]
     if company is not None and "company_id" in ws_cols:
         sql += " AND w.company_id=?"
         args.append(company)
-    if "is_active" in (ag_cols if ag_cols is not None else _cols(db, "agents")):
-        sql += " ORDER BY COALESCE(a.is_active,1) DESC, (lower(w.slug)=lower(?) OR lower(w.id)=lower(?)) DESC, a.id"
-        args += [group, group]
-    else:
-        sql += " ORDER BY (lower(w.slug)=lower(?) OR lower(w.id)=lower(?)) DESC, a.id"
-        args += [group, group]
+    sql += " ORDER BY %s DESC, (lower(w.slug)=lower(?) OR lower(w.id)=lower(?)) DESC, a.id" % active_expr
+    args += [group, group]
     row = db.execute(sql + " LIMIT 1", args).fetchone()
-    return row[0] if row else ""
+    if not row:
+        return ""
+    card = row[0]
+    if has_active and int(row[2] or 0) == 0:
+        # the live head runs; reactivate its card the way the Command Center's
+        # own roster reconciliation does (is_active = 1), never a new row
+        db.execute("UPDATE agents SET is_active=1 WHERE id=? AND COALESCE(is_active,0)=0", (card,))
+    return card
 
 
 def _head_agent(group, tbl=None):
