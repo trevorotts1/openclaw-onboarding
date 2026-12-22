@@ -761,7 +761,7 @@ def _memory_only_ids(before, after):
             out.add(aid)
     return out
 
-def _prove_settings(before, after, allowed_ids, successors=None):
+def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
     """Item 9's after-write proof, for the whole settings file.
 
     Every top-level key survives; every section other than ``agents``,
@@ -836,17 +836,85 @@ def _prove_settings(before, after, allowed_ids, successors=None):
     if before.get("bindings") != after.get("bindings"):
         b_rows = before.get("bindings") if isinstance(before.get("bindings"), list) else []
         a_rows = after.get("bindings") if isinstance(after.get("bindings"), list) else []
-        if len(b_rows) != len(a_rows):
+        # A2: compare by stable key (_binding_key), never by list position, so a
+        # binding an owner or the operator moved or re-pointed is not a false
+        # failure. Every before key must survive as many times as it existed
+        # (multiset compare) OR be covered by a recorded bindings_moved row
+        # (key, or match + from -> to when the agentId was re-pointed). A row
+        # only in after is an owner addition (bindings_added_since), not a fail.
+        if not all(isinstance(r, dict) for r in b_rows + a_rows):
             return False, "settings bindings changed shape"
-        for old, new in zip(b_rows, a_rows):
-            if old == new:
+        from collections import Counter as _Counter
+        b_keys = _Counter(_binding_key(r) for r in b_rows)
+        a_keys = _Counter(_binding_key(r) for r in a_rows)
+        moved_keys = _Counter()
+        moved_pairs = _Counter()
+        for row in (receipt or {}).get("retired") or []:
+            if not isinstance(row, dict):
                 continue
-            if not isinstance(old, dict) or not isinstance(new, dict):
-                return False, "settings bindings changed shape"
-            if {k: v for k, v in old.items() if k != "agentId"} != \
-                    {k: v for k, v in new.items() if k != "agentId"}:
-                return False, "settings bindings changed beyond agentId"
+            for m in row.get("bindings_moved") or []:
+                if not isinstance(m, dict):
+                    continue
+                if m.get("key"):
+                    moved_keys[str(m["key"])] += 1
+                if m.get("from") and m.get("to") and m.get("match") is not None:
+                    moved_pairs[(str(m.get("from")), str(m.get("to")))] += 1
+        # match key -> list of (agentId, multiset count) in before / after
+        b_by_match, a_by_match = {}, {}
+        for r in b_rows:
+            b_by_match.setdefault(json.dumps(r.get("match"), sort_keys=True), []).append(str(r.get("agentId") or ""))
+        for r in a_rows:
+            a_by_match.setdefault(json.dumps(r.get("match"), sort_keys=True), []).append(str(r.get("agentId") or ""))
+        for key, n in b_keys.items():
+            need = n - a_keys.get(key, 0)
+            if need <= 0:
+                continue
+            covered = min(need, moved_keys.get(key, 0))
+            if covered >= need:
+                continue
+            # a re-pointed row: its match is present in after under the new head
+            try:
+                _match = json.loads(key).get("match")
+            except ValueError:
+                _match = None
+            _mt = json.dumps(_match, sort_keys=True)
+            for aid in b_by_match.get(_mt, []):
+                if covered >= need:
+                    break
+                for (frm, to), cnt in list(moved_pairs.items()):
+                    if frm == aid and to in a_by_match.get(_mt, []) and cnt > 0:
+                        moved_pairs[(frm, to)] -= 1
+                        covered += 1
+                        break
+            if covered < need:
+                return False, "settings binding changed beyond agentId"
+        added_since = []
+        for key, n in a_keys.items():
+            extra = n - b_keys.get(key, 0)
+            if extra > 0:
+                added_since.extend([key] * extra)
+        if added_since and isinstance(receipt, dict):
+            receipt["bindings_added_since"] = added_since
     return True, "settings proved"
+
+
+def _retire_settings_failure(receipt, reason):
+    """A2: clear a stale settings_proof_failure into settings_proof_history.
+
+    The proof is an after-write proof; its old failure must not survive on a
+    run that wrote nothing (the consolidated verified finish re-evaluates it).
+    """
+    if not isinstance(receipt, dict):
+        return False
+    why = receipt.pop("settings_proof_failure", None)
+    if not why:
+        return False
+    receipt.setdefault("settings_proof_history", []).append({
+        "why": why,
+        "cleared_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "reason": str(reason or ""),
+    })
+    return True
 
 
 def _state_update(box, mutate):
@@ -4109,6 +4177,34 @@ def _persist_obligation(box, name, row):
     return row
 
 
+def _drop_obligation(box, agent_id, archived_to=None):
+    """A4: a folder restored from agents-retired/ is no longer an archive
+    obligation. Drop the row keyed by its agent_id (and by the archive folder
+    name when given). Returns the dropped keys."""
+    path = Path(box.retired_receipt)
+    prev = _json(path)
+    rows = prev.get(RETIRED_OBLIGATIONS_KEY)
+    if not isinstance(rows, dict):
+        return []
+    wanted = {str(agent_id or "")}
+    if archived_to:
+        wanted.add(Path(str(archived_to)).name)
+    drop = sorted(k for k, v in rows.items()
+                  if k in wanted or str(k) == str(agent_id or "")
+                  or (isinstance(v, dict) and str(v.get("agent_id") or "") == str(agent_id or "")))
+    if not drop:
+        return []
+    for k in drop:
+        rows.pop(k, None)
+    prev[RETIRED_OBLIGATIONS_KEY] = rows
+    prev["version"] = 1
+    prev["obligations_dropped"] = list(prev.get("obligations_dropped") or []) + [
+        {"name": k, "reason": "restored by rollback", "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        for k in drop]
+    _write_json(path, prev, sort_keys=True)
+    return drop
+
+
 def _record_obligation(box, folder, name, prev_row=None, legacy=False):
     """Freeze (once) and persist one obligation row. First inventory wins."""
     return _persist_obligation(
@@ -6277,20 +6373,14 @@ def do_add(box):
     # Fable F1 one-time: a consolidated box is done; --apply must not re-run.
     if consolidated_now(box, plan):
         _pre_add = box.rc()
-        ok_moved, why_moved = _moved_digests_ok(
-            _pre_add, departments_trees(box, state), box.agents, box=box)
-        if not ok_moved:
-            return _emit(box, "failed", reason=why_moved, plan=plan)
-        # N3: proof passed on a consolidated box; clear a stale
-        # completed=false/refused so _oc_already_converted stops
-        # re-entering convert forever. Bounded: no live-memory hash.
+        # A1: do_add calls the helper only to decide; it must NOT write
+        # finished_phase = "convert" (the full run owns that phase).
+        ok_fin, word_fin, why_fin = _finish_verified(box, _pre_add, plan, jobs_ok, write_finished=False)
+        if not ok_fin:
+            return _emit(box, word_fin, reason=why_fin, plan=plan)
         _pre_add.setdefault("version", 1)
         _pre_add.setdefault("added", [])
         _pre_add.setdefault("retired", [])
-        if _pre_add.get("completed") is not True or "refused" in _pre_add:
-            _pre_add["completed"] = True
-            _pre_add.pop("refused", None)
-            flush_receipt(box, _pre_add)
         try:
             _catchup_retired_folders(box, _pre_add)
         except Exception as exc:  # noqa: BLE001 - fail closed, never hide it
@@ -6398,7 +6488,8 @@ def do_add(box):
     if before_copy.is_file():
         allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(receipt.get("repair_changed") or ()) | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
-                                           load_config_strict(box.config), allowed, s11)
+                                           load_config_strict(box.config), allowed, s11,
+                                           receipt=receipt)
         if not ok_settings:
             # Never an automatic rollback: the heads that went in stay, the
             # marker stays off, the next run finishes (Trevor, Dec 15 2026).
@@ -6829,6 +6920,38 @@ def _move_jobs(box, agent_id, head_id, failed=None, disabled_duplicates=None):
     return True, "", moved
 
 
+def _board_tasks_for(box, agent_id, head_id):
+    """A4 step 3 / G2: open Command Center task rows still assigned to the
+    retiring agent, as [{task, from, to}]. Read-only; [] when no board.
+    Only rows on the RETIRING id are recorded, so --rollback never touches a
+    task that was already the head's."""
+    if repair is None:
+        return []
+    # ponytail: minimal box stubs (unit tests) have no root; treat as no board.
+    # upgrade: give the stub a root if a test needs real board rows.
+    if not getattr(box, "root", None):
+        return []
+    db_path = repair.find_cc_db(box.root, box.st())
+    if not db_path:
+        return []
+    import sqlite3
+    con = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(tasks)")}
+        if not {"id", "assigned_agent_id"} <= cols:
+            return []
+        status_q = (" AND lower(coalesce(t.status,'')) NOT IN ('done','cancelled','completed')"
+                    if "status" in cols else "")
+        rows = con.execute(
+            "SELECT t.id FROM tasks t WHERE lower(coalesce(t.assigned_agent_id,'')) = ?" + status_q,
+            (str(agent_id).lower(),)).fetchall()
+        return [{"task": str(r[0]), "from": agent_id, "to": head_id} for r in rows if r and r[0]]
+    except Exception:  # noqa: BLE001 - a board read never blocks a fold
+        return []
+    finally:
+        con.close()
+
+
 def _utc_now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -6934,6 +7057,9 @@ def _keep_command(box, agent_id, reason, unkeep=False):
 
 def _fold_one(box, receipt, agent_id, head_id):
     """One agent: record, move bindings, move jobs, remove, prove. Never blind."""
+    # A4 step 3 / G2: record the open Command Center task owners moving off
+    # this agent's cards (row tasks_moved) so --rollback --only puts them back.
+    _tasks_before = _board_tasks_for(box, agent_id, head_id)
     active, unreadable = _active_recently({agent_id})
     if unreadable:
         return "retire-pending", "sessions unreadable; activity unknown, kept: %s" % agent_id
@@ -6968,6 +7094,10 @@ def _fold_one(box, receipt, agent_id, head_id):
     row["entry"] = json.loads(json.dumps(entry))
     row["old_model"] = entry.get("model")
     row["head"] = head_id
+    if _tasks_before:
+        known = {str(m.get("task")) for m in (row.get("tasks_moved") or []) if isinstance(m, dict)}
+        row["tasks_moved"] = list(row.get("tasks_moved") or []) + [
+            m for m in _tasks_before if str(m.get("task")) not in known]
 
     def _journal_bindings(planned):
         # Z06-D4: the planned rows hit the disk before the settings write.
@@ -7112,6 +7242,99 @@ def _fold_one(box, receipt, agent_id, head_id):
         print("%s archived retired folder %s -> %s (%d carried)"
               % (P, _arc["from"], _arc["to"], len(_arc.get("carried") or ())))
     return "ok", ""
+
+
+def _mark_row_restored(row, now=None):
+    """A4 step 1: a restored row is no longer done and keeps its archive paths
+    for audit (archived_history) instead of a dead archived_to."""
+    now = now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    hist = list(row.get("archived_history") or [])
+    arch = {k: row.pop(k) for k in list(row) if k.startswith("archived") and k != "archived_history"}
+    if arch:
+        arch["utc"] = now
+        hist.append(arch)
+    if hist:
+        row["archived_history"] = hist
+    row["done"] = False
+    row["restored"] = True
+    row["restored_utc"] = now
+    row.pop("archived_to", None)
+    return row
+
+
+def _reconcile_receipt_rows_with_live(box, receipt):
+    """A4 step 6: any retired row whose id is live in openclaw.json AND whose
+    folder is in agents/ is a rollback done before this fix; treat it like one.
+    Returns the changed ids."""
+    cfg = box.maybe_cfg() or {}
+    live = {str(x).lower() for x in _live_ids(cfg)}
+    changed = []
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    for row in (receipt or {}).get("retired") or []:
+        if not isinstance(row, dict) or not row.get("done"):
+            continue
+        aid = str(row.get("id") or "")
+        if not aid or aid.lower() not in live:
+            continue
+        if _folder_shaped(Path(box.agents) / aid):
+            archived_to = row.get("archived_to")
+            _mark_row_restored(row, now)
+            _drop_obligation(box, aid, archived_to)
+            changed.append(aid)
+    return changed
+
+
+def _rollback_cc(box, receipt, ids):
+    """A4 step 3: put back the Command Center card binding and task owner the
+    fold moved (receipt cc_rebound / row tasks_moved). One transaction, row
+    counts asserted; returns the number of rows changed. 0 when no board.
+
+    cc_rebound maps one card row id -> the runtime id it carried BEFORE the
+    fold rebound it (repair.reconcile_cc's ``was``): each card whose old id is
+    one of the restored ids gets that id back. Tasks a fold moved are recorded
+    on the row as tasks_moved {task, from, to}: put each back only while it
+    still names ``to``.
+    """
+    if repair is None or not ids:
+        return 0
+    db_path = repair.find_cc_db(box.root, box.st())
+    if not db_path:
+        return 0
+    rebound = receipt.get("cc_rebound") or {}
+    moved_tasks = []
+    for row in receipt.get("retired") or []:
+        if isinstance(row, dict) and str(row.get("id") or "") in ids:
+            moved_tasks += [m for m in row.get("tasks_moved") or [] if isinstance(m, dict)]
+    changed = 0
+    if rebound:
+        for k, v in rebound.items():
+            assert str(k) and str(v), "cc_rebound row %r is malformed" % (k,)
+    import sqlite3
+    db = sqlite3.connect(str(db_path))
+    try:
+        ag_cols = {r[1] for r in db.execute("PRAGMA table_info(agents)")}
+        tk_cols = {r[1] for r in db.execute("PRAGMA table_info(tasks)")}
+        with db:
+            if "openclaw_agent_id" in ag_cols:
+                for card_id, old in rebound.items():
+                    if str(old) not in ids:
+                        continue
+                    cur = db.execute("SELECT openclaw_agent_id FROM agents WHERE id=?",
+                                     (card_id,)).fetchone()
+                    if cur is not None and str(cur[0] or "") != str(old):
+                        changed += db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=?",
+                                              (old, card_id)).rowcount
+            if "assigned_agent_id" in tk_cols:
+                for m in moved_tasks:
+                    tid = m.get("task")
+                    frm, to = m.get("from"), m.get("to")
+                    if tid and frm and to:
+                        changed += db.execute(
+                            "UPDATE tasks SET assigned_agent_id=? WHERE id=? AND assigned_agent_id=?",
+                            (frm, tid, to)).rowcount
+    finally:
+        db.close()
+    return changed
 
 
 def _restore_fold(box, row, agent_id, moved_b, moved_j):
@@ -7639,6 +7862,74 @@ def _repair_blockers(box):
     return out
 
 
+def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
+    """A consolidated box with nothing left to change: prove everything the full
+    run proves at the final consolidated branch, then write the same finished
+    receipt. Returns (ok, reason).
+
+    ``write_finished`` False (do_add's early exit) decides only: never stamps
+    finished_phase = "convert" -- the full run owns that phase.
+
+    Returns (ok, word, reason): ``word`` is the exit the caller emits on
+    failure. A moved-file digest failure is proof of tamper, not pending
+    work, so it keeps the legacy ``failed`` exit (base lines 6956/5958-5959 /
+    test_wfc_c3); every later gap is work left to do -> ``retire-pending``.
+    The moved reason is returned verbatim (no prefix), exactly as the early
+    exits printed it before this helper existed.
+    """
+    state = box.st()
+    trees = departments_trees(box, state)
+    _heal_stale_shared_copies(box, state, plan=plan)
+    receipt = box.rc()
+    _before_bytes = json.dumps(receipt, sort_keys=True, separators=(",", ":")) \
+        if box.receipt.is_file() else None
+    ok_moved, why = _moved_digests_ok(receipt, trees, box.agents, box=box)
+    if not ok_moved:
+        return False, "failed", why
+    ok_heads, why_heads = _proof_heads(box, state)
+    if not ok_heads:
+        return False, "retire-pending", "heads proof: %s" % why_heads
+    if not jobs_ok:
+        return False, "retire-pending", "scheduled jobs unread"
+    gaps = _routing_unresolved(box)
+    if gaps:
+        return False, "retire-pending", "routing walk: %s" % (_ROUTING_WHY or ", ".join(gaps)[:200])
+    blockers = _repair_blockers(box)
+    if blockers:
+        return False, "retire-pending", "consistency: %s" % blockers[0]
+    _already_finished = (receipt.get("completed") is True
+                         and receipt.get("finished_phase") == "convert"
+                         and not receipt.get("pending") and not receipt.get("step_failures")
+                         and "settings_proof_failure" not in receipt
+                         and "rolledBackAt" not in receipt
+                         and "refused" not in receipt)
+    _reconcile_receipt_rows_with_live(box, receipt)
+    if not write_finished:
+        return True, "", ""
+    receipt["completed"] = True
+    receipt["finished_phase"] = "convert"
+    receipt["phase"] = "convert"
+    receipt["pending"] = {}
+    receipt["step_failures"] = {}
+    receipt.pop("refused", None)
+    receipt.pop("retirePartial", None)
+    _retire_settings_failure(receipt, "no converter write in a verified-consolidated run")
+    if receipt.pop("rolledBackAt", None):
+        receipt.setdefault("history", []).append({"event": "rolled-back flag cleared by verified finish",
+                                                  "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+    if not _already_finished:
+        receipt["verified_finish_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    client_note(box, receipt)
+    # A1 acceptance: a second --apply on an already-finished receipt is
+    # byte-identical (no timestamp churn, no flush when nothing changed).
+    _after_bytes = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+    if _before_bytes is not None and _after_bytes == _before_bytes:
+        return True, "", ""
+    flush_receipt(box, receipt)
+    print("%s verified finish: consolidated box proved complete" % P)
+    return True, "", ""
+
+
 def _migrate_convert_retired(box, receipt):
     """D2 one-time: every receipt row done and not restored gets a convertRetired entry.
 
@@ -7716,21 +8007,22 @@ def _do_convert(box):
             _pre.setdefault("retired", [])
             flush_receipt(box, _pre)
         _migrate_convert_retired(box, _pre)  # D2 one-time
-        ok_moved, why_moved = _moved_digests_ok(
-            _pre, departments_trees(box, state), box.agents, box=box)
-        if not ok_moved:
-            return _emit(box, "failed", reason=why_moved, plan=plan)
-        # N3: proof passed on a consolidated box; clear a stale
-        # completed=false/refused (client B2) instead of leaving the
-        # updater to re-enter convert forever. Bounded: moved files
-        # plus at most the shared-core canonical copies, no live-tree hash.
+        # A1: prove everything the full run proves, then write the same finished
+        # receipt (finished_phase convert, pending/step_failures cleared).
+        ok_fin, word_fin, why_fin = _finish_verified(box, _pre, plan, jobs_ok)
+        if not ok_fin:
+            if word_fin == "retire-pending":
+                _pre = box.rc()
+                _pre.setdefault("version", 1)
+                _pre.setdefault("added", [])
+                _pre.setdefault("retired", [])
+                _pre["completed"] = False
+                _pre["pending"] = {"left": why_fin}
+                flush_receipt(box, _pre)
+            return _emit(box, word_fin, reason=why_fin, plan=plan)
         _pre.setdefault("version", 1)
         _pre.setdefault("added", [])
         _pre.setdefault("retired", [])
-        if _pre.get("completed") is not True or "refused" in _pre:
-            _pre["completed"] = True
-            _pre.pop("refused", None)
-            flush_receipt(box, _pre)
         # R1 catch-up: consolidated_now refuses while shaped retired folders
         # remain, so reaching here with leftovers means the roster check
         # passed some other way (e.g. a direct apply); sweep them now.
@@ -8108,9 +8400,15 @@ def _do_convert(box):
     proof_before = load_config_strict(box.receipt.with_suffix(".config.before.json")) \
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
+        # A2: a pre-existing head that received folds now also differs (its own
+        # entry change) -- add retired heads and restored ids to the touched set.
         touched = {r.get("id") for r in receipt.get("added") or []} | \
-            {r.get("id") for r in receipt.get("retired") or []} | {CEO_ID} | set(_mem_changed) | set(_repair_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
-        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11)
+            {r.get("id") for r in receipt.get("retired") or []} | \
+            {str(r.get("head") or "") for r in receipt.get("retired") or [] if r.get("done")} | \
+            {str(r.get("id")) for r in receipt.get("retired") or [] if r.get("restored")} | \
+            {CEO_ID} | set(_mem_changed) | set(_repair_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
+        touched.discard("")
+        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11, receipt=receipt)
         if not ok_settings:
             # Decision: never write a saved copy back and never roll back. A
             # section the converter does not own changed; record it, finish,
@@ -8119,7 +8417,7 @@ def _do_convert(box):
             print("%s settings proof failure recorded, nothing written back: %s" % (P, why))
             _OPERATOR_NOTES.append("settings proof failure recorded: %s" % why)
         else:
-            receipt.pop("settings_proof_failure", None)
+            _retire_settings_failure(receipt, "settings proof passed in this run")
         # F2 (rerun2 item 3b): a refusal from an earlier run must not survive
         # a run whose fresh settings proof passes against the live config.
         # The stale "settings agents.defaults changed" value kept printing
@@ -8321,7 +8619,14 @@ def do_retire(box, only=None):
     depts_root = departments_trees(box, state)
     receipt.update({"phase": "retire", "completed": False, "pending": {}})
     flush_receipt(box, receipt)
-    allow, kept = _retire_candidates(box, state)
+    # A5: the retire phase plans against the job list (core_roster marks every
+    # candidate "scheduled jobs unread" with jobs=None -> empty fold list).
+    jobs, jobs_ok = _cron_list(box)
+    if not jobs_ok:
+        print("%s retire-pending: scheduled jobs unread" % P)
+        return _emit(box, "retire-pending", reason="scheduled jobs unread")
+    plan = _plan_for(box, state, jobs=jobs)
+    allow, kept = _retire_candidates(box, state, plan)
     if only:
         allow = [a for a in allow if a == only]
         if not allow:
@@ -8331,11 +8636,24 @@ def do_retire(box, only=None):
     receipt["delegation_before"] = receipt.get("delegation_before") or _delegation_capture(cfg)
     flush_receipt(box, receipt)
     done = {row.get("id") for row in receipt["retired"] if row.get("done")}
+    live_now = set(_live_ids(box.cfg()))
     retired = 0
     for agent_id in allow:
-        if agent_id in done:
+        if agent_id in done and agent_id not in live_now:
             continue
         row = next((r for r in receipt["retired"] if r.get("id") == agent_id), None)
+        if row is not None and agent_id in done and agent_id in live_now:
+            # A5: a done row whose id came back live (a restore outside
+            # --rollback) folds again; keep the old archive path for audit.
+            hist = list(row.get("archived_history") or [])
+            if row.get("archived_to") or row.get("archived"):
+                hist.append({k: row.pop(k) for k in list(row)
+                             if k.startswith("archived") and k != "archived_history"})
+            row["archived_history"] = hist
+            row["done"] = False
+            row.pop("restored", None)
+            done.discard(agent_id)
+            flush_receipt(box, receipt)
         if row is None:
             row = {"id": agent_id, "done": False}
             receipt["retired"].append(row)
@@ -8404,6 +8722,28 @@ def do_retire(box, only=None):
     if worksheet:
         print("%s reconciliation worksheet: %s" % (P, worksheet))
     print("%s retired %d agent(s)" % (P, retired))
+    # A3: with no --only, a retire that leaves the box consolidated finishes the
+    # receipt at finished_phase=convert in the same run. With --only one agent is
+    # not a finished conversion: leave retire and point at --apply.
+    if only is None:
+        try:
+            _is_cons = consolidated_now(box)
+        except Exception as exc:  # noqa: BLE001 - a pending sweep/read never hides the retire result
+            print("%s note: consolidated check after retire: %s" % (P, exc))
+            _is_cons = False
+        if _is_cons:
+            ok_fin, word_fin, why_fin = _finish_verified(box, receipt, _plan_for(box, state), jobs_ok)
+            if ok_fin:
+                return _emit(box, "consolidated")
+            if word_fin == "retire-pending":
+                receipt = box.rc()
+                receipt["completed"] = False
+                receipt["pending"] = {"left": why_fin}
+                flush_receipt(box, receipt)
+            print("%s %s: %s" % (P, word_fin, why_fin))
+            return _emit(box, word_fin, reason=why_fin)
+    if only is not None:
+        print("%s next: run --apply to verify and finish" % P)
     return _emit(box, "retired")
 
 
@@ -8448,7 +8788,8 @@ def do_rollback(box, remove_heads=False, only=None):
             return True
 
         # Folder first: once the entry is live again the protected-id guard would refuse it.
-        _restore_archived_folder(box, agent_id, row.get("archived_to"))
+        archived_to = row.get("archived_to")
+        _restore_archived_folder(box, agent_id, archived_to)
         _config_write(box, put)
         # Z06 B4: every original id comes back at most once, by key, skipping
         # exact successes and holding a row a later edit owns.
@@ -8465,6 +8806,12 @@ def do_rollback(box, remove_heads=False, only=None):
             key = dup.get("id") if isinstance(dup, dict) else None
             if key and _openclaw() is not None:
                 _cron_set_enabled(key, True, box)
+        # A4 steps 1/4: the row is no longer done (restored, archived paths kept
+        # in history) and its archive obligation is dropped only when the folder
+        # is actually back in agents/ (it may have been swept already).
+        _mark_row_restored(row)
+        if _folder_shaped(Path(box.agents) / str(agent_id)):
+            _drop_obligation(box, agent_id, archived_to)
         restored += 1
         # D2: the rolled-back department is live again and must not stay
         # suppressed as converter-retired.
@@ -8480,6 +8827,16 @@ def do_rollback(box, remove_heads=False, only=None):
                     st, _aid, "restored by rollback --only"))
             except Exception:  # noqa: BLE001
                 pass
+    # A4 step 3: put the Command Center card binding and moved task owners back.
+    if restored:
+        _restore_ids = [str(r.get("id")) for r in receipt.get("retired") or []
+                        if isinstance(r, dict) and r.get("restored") and r.get("restored_utc")
+                        and (not only or str(r.get("id")) == only)]
+        try:
+            _rollback_cc(box, receipt, _restore_ids)
+        except Exception as exc:  # noqa: BLE001 - the gateway proof still decides
+            print("%s warn: Command Center rollback: %s" % (P, exc))
+
     if remove_heads:
         for row in receipt.get("added") or []:
             agent_id = row.get("id")
@@ -8522,9 +8879,10 @@ def do_rollback(box, remove_heads=False, only=None):
             print("%s rolled-back: %d task(s) returned to their restored card" % (P, _tasks_back))
     except Exception as exc:  # noqa: BLE001 - named, never silent
         print("%s warn: task restore failed: %s" % (P, exc))
-    # Row A4: put the CEO's old name back when this conversion replaced it.
+    # Row A4: put the CEO's old name back when this conversion replaced it --
+    # only on a full rollback (A4: --only restores one agent, not the CEO).
     old_name = str(receipt.get("ceo_name_before") or "")
-    if old_name:
+    if only is None and old_name:
         def unname(cfg, old_name=old_name):
             entry = _entry(cfg, CEO_ID)
             if isinstance(entry, dict):
@@ -8532,7 +8890,8 @@ def do_rollback(box, remove_heads=False, only=None):
             return True
 
         _config_write(box, unname)
-    receipt["rolledBackAt"] = True
+    if only is None:
+        receipt["rolledBackAt"] = True
     flush_receipt(box, receipt)
     print("%s rolled-back restored=%d removed=%d" % (P, restored, removed))
     ok_gw, why = _prove_rollback(box, receipt, only)
