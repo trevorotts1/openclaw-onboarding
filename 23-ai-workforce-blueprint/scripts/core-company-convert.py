@@ -586,6 +586,90 @@ def _desk_job(name):
     return str(name).startswith(DESK_JOB_PREFIXES)
 
 
+# The CEO id older builds wrote into jobs: the literal main, or the old dept-ceo.
+LEGACY_CEO_IDS = ("main", "dept-ceo")
+
+
+def _ceo_id(cfg):
+    """The live CEO id for this config (core_roster.resolve_ceo_id, the one rule)."""
+    if roster is not None and hasattr(roster, "resolve_ceo_id"):
+        try:
+            return str(roster.resolve_ceo_id(cfg or {}) or "")
+        except Exception:  # noqa: BLE001 - an unreadable config keeps the legacy id
+            pass
+    return CEO_ID
+
+
+def _job_ceo_redirect(owner, live_lower, ceo):
+    """The CEO id a non-live legacy-CEO owner re-points to, or "" when none.
+
+    A job whose agentId is the literal ``main`` (or the older ``dept-ceo``) on a
+    box where that id is not live is owned by the CEO (the agent the owner's
+    channel reaches). Only those literals are re-pointed, and only to a live
+    CEO: a job owned by any other non-live id is never touched here.
+    """
+    if not owner or owner.lower() in live_lower:
+        return ""
+    if owner.lower() not in LEGACY_CEO_IDS:
+        return ""
+    if not ceo or ceo.lower() not in live_lower:
+        return ""
+    return ceo
+
+
+def _repoint_ceo_jobs(box):
+    """Idempotent repair pass: re-point jobs that run as a non-live CEO literal
+    (main / dept-ceo) to the live CEO through the gateway's own ``cron edit``
+    (``_cron_repoint``, the same command a fold moves jobs with). Never deletes a
+    job, never flips its enabled bit; a job owned by any other non-live id is left
+    alone (the proof reports it).
+
+    Returns (moved, failed): moved = [{id, name, from, to}] (rollback re-points
+    each ``from``); failed = [{id, name, from, to, error}].
+    """
+    moved, failed = [], []
+    jobs, ok, _why = _cron_inventory(box)
+    if not ok:
+        return moved, failed
+    cfg = box.maybe_cfg() or {}
+    live_lower = _live_ids_lower(cfg)
+    ceo = _ceo_id(cfg)
+    dflt = _box_default_agent(box)
+    before_enabled = {}
+    for job in jobs:
+        owner = _job_runs_as(job, dflt)
+        target = _job_ceo_redirect(owner, live_lower, ceo)
+        if not target:
+            continue
+        key = _job_key(job)
+        name = str(job.get("name") or key)
+        row = job
+        if _cron_inference_binding(job) is None:
+            store_row = _cron_store_job(box, key)  # H2: the row's own binding may live in the store
+            if store_row is not None and isinstance(store_row.get("inferenceBinding"), dict):
+                row = dict(job, inferenceBinding=store_row["inferenceBinding"])
+        good, detail = _cron_repoint(key, target, box, job=row)
+        if not good:
+            failed.append({"id": key, "name": name, "from": owner, "to": target,
+                           "error": str(detail).strip()})
+            continue  # item 34: keep going so every job is tried in one pass
+        before_enabled[key] = _job_enabled(job)
+        moved.append({"id": key, "name": name, "from": owner, "to": target})
+    if moved:
+        jobs2, ok2, _why2 = _cron_inventory(box)
+        if ok2:
+            by_key = {_job_key(j): j for j in jobs2}
+            for row in moved:
+                now = by_key.get(row["id"])
+                if now is None:
+                    continue
+                # H4: a move that flipped the enabled bit is re-applied to its before value.
+                want, got = before_enabled.get(row["id"]), _job_enabled(now)
+                if want is not None and got is not None and got != want:
+                    _cron_set_enabled(row["id"], want, box)
+    return moved, failed
+
+
 def _config_write(box, mutate):
     """Every settings write: strict load, no re-sort, then a strict re-read.
 
@@ -8195,6 +8279,16 @@ def _fix_board_link(box, receipt, slug):
         spec = roster.department_for_specialty(slug, repair.table())
         found = [spec[0]] if spec else None
     group = str((found or [None])[0] or slug)
+    if str(slug).lower() == "ceo" or group.lower() == "ceo":
+        # U2: the CEO row is answered by the live CEO card the reconcile binds (the
+        # channel-bound agent, never the literal CEO_ID/main). Reconcile is the fix.
+        res = repair.reconcile_cc(db, box.cfg(), box.st())
+        for k, v in (res.pop("was", None) or {}).items():
+            receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+        _record_cc_tasks(receipt, res)
+        if getattr(box, "receipt", None) is not None:
+            flush_receipt(box, receipt)
+        return bool(res.get("ceo_card") or res.get("rebound") or res.get("tasks_moved"))
     head = "dept-general-task" if group == "general" else "dept-%s" % group
     changed = False
     added = next((r for r in receipt.get("added") or [] if isinstance(r, dict) and r.get("id") == head
@@ -8465,11 +8559,28 @@ def _repair_step(box, state, receipt):
     for k, v in ((report.get("cc") or {}).pop("was", None) or {}).items():
         receipt.setdefault("cc_rebound", {}).setdefault(k, v)  # what the board step moved, for rule 6
     _record_cc_tasks(receipt, report.get("cc") or {})
+    # U2: jobs older builds left on the non-live CEO literal (main / dept-ceo)
+    # run as the live CEO. Idempotent; recorded on the receipt for rollback.
+    try:
+        _moved_jobs, _failed_jobs = _repoint_ceo_jobs(box)
+        if _moved_jobs:
+            for row in _moved_jobs:
+                if not any(isinstance(r, dict) and r.get("id") == row["id"]
+                           for r in receipt.get("jobs_repointed") or ()):
+                    receipt.setdefault("jobs_repointed", []).append(dict(row))
+            print("%s re-pointed %d CEO job(s): %s" % (
+                P, len(_moved_jobs), ", ".join(r["id"] for r in _moved_jobs)))
+        if _failed_jobs:
+            receipt["repair_jobs_failed"] = _failed_jobs
+    except Exception as exc:  # noqa: BLE001 - a job re-point error is named, never a crash
+        report["jobs_error"] = str(exc)
+        print("%s warn: CEO job re-point failed: %s" % (P, exc))
     receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],
                          "routing_text": report.get("routing"), "config_refused": receipt.get("repair_config_refused"), "shared_unified": report.get("shared"), "shared_mode": report.get("shared_mode"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
                          "cc": report.get("cc"), "error": report.get("error"),
+                         "jobs_error": report.get("jobs_error"),
                          "reindex": report.get("reindex"), "sop_gap": report.get("sop_gap"),
                          "persona_context": report.get("persona_context"),
                          "dangling_links": report.get("dangling_links")}
@@ -8481,6 +8592,49 @@ def _repair_step(box, state, receipt):
         receipt.pop("rewrite_in_progress_client", None)
         flush_receipt(box, receipt)
     return list(receipt["repair_changed"])
+
+
+def _finish_repair(box, receipt):
+    """The idempotent repair a consolidated early exit runs before judging the
+    box: the U2 CEO job re-point (main / dept-ceo -> the live CEO) and the
+    Command Center reconcile (which re-points the CEO card and clears dead
+    bindings). Never raises: an error is recorded in receipt["repair"] and
+    reported, the proof then decides. Returns (jobs_moved, cc_result)."""
+    jobs_moved, cc_result = [], None
+    before = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+    try:
+        moved, failed = _repoint_ceo_jobs(box)
+        jobs_moved = moved
+        for row in moved:
+            if not any(isinstance(r, dict) and r.get("id") == row["id"]
+                       for r in receipt.get("jobs_repointed") or ()):
+                receipt.setdefault("jobs_repointed", []).append(dict(row))
+        if failed:
+            receipt["repair_jobs_failed"] = failed
+    except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
+        receipt.setdefault("repair", {})["jobs_error"] = str(exc)
+        print("%s warn: CEO job re-point failed: %s" % (P, exc))
+    if repair is not None:
+        try:
+            db = repair.find_cc_db(box.root, box.st())
+            if db:
+                cc_result = repair.reconcile_cc(db, box.cfg(), box.st())
+                cc_changed = bool(cc_result.get("tasks_moved") or any(
+                    cc_result.get(k) for k in ("grouped", "head_rows", "rebound", "ceo_card")))
+                for k, v in (cc_result.pop("was", None) or {}).items():
+                    receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+                _record_cc_tasks(receipt, cc_result)
+                if cc_changed:
+                    receipt.setdefault("repair", {})["cc"] = {
+                        k: cc_result.get(k) for k in
+                        ("grouped", "head_rows", "rebound", "ceo_card", "tasks_left", "tenant")}
+        except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
+            receipt.setdefault("repair", {})["cc_error"] = str(exc)
+            print("%s warn: Command Center reconcile failed: %s" % (P, exc))
+    after = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+    if after != before:
+        flush_receipt(box, receipt)
+    return jobs_moved, cc_result
 
 
 def _repair_blockers(box):
@@ -8522,6 +8676,10 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
     receipt = box.rc()
     _before_bytes = json.dumps(receipt, sort_keys=True, separators=(",", ":")) \
         if box.receipt.is_file() else None
+    # U2: the consolidated early exit is the only path a finished box takes, so
+    # the CEO job re-point and the board reconcile run here too (idempotent; an
+    # error is recorded, never a crash) before the routing walk judges anything.
+    _finish_repair(box, receipt)
     ok_moved, why = _moved_digests_ok(receipt, trees, box.agents, box=box)
     if not ok_moved:
         return False, "failed", why
@@ -9577,6 +9735,15 @@ def do_rollback(box, remove_heads=False, only=None):
         _config_write(box, unname)
     if only is None:
         receipt["rolledBackAt"] = True
+        # U2: put the jobs the repair re-pointed off "main"/"dept-ceo" back on their
+        # recorded owner (full rollback only; a --only rollback restores one agent).
+        for moved_job in receipt.get("jobs_repointed") or []:
+            if not isinstance(moved_job, dict):
+                continue
+            jkey, old_owner = moved_job.get("id"), moved_job.get("from")
+            if jkey and old_owner and _openclaw() is not None:
+                _cron_repoint(jkey, old_owner, box)
+        receipt.pop("jobs_repointed", None)
     flush_receipt(box, receipt)
     print("%s rolled-back restored=%d removed=%d" % (P, restored, removed))
     ok_gw, why = _prove_rollback(box, receipt, only)
