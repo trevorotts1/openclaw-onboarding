@@ -66,6 +66,15 @@ class Built(unittest.TestCase):
         self.state(coreCompanyPhase="added")
         self.assertEqual(self.run_cmd("gate")[0], 3)
 
+    def test_built_gate_refuses_when_already_sent(self):
+        # C2: a built box whose shared welcome marker shows message 1 went out is already-sent too.
+        (self.root / "workspace" / z.STATE_NAME).write_text(json.dumps({"status": "asking", "sent_at": 1797900000}))
+        rc, out = self.run_cmd("gate")
+        self.assertEqual(rc, 3); self.assertIn("already-sent: asking", out)
+        self.assertEqual(z.gate_built(self.root), (False, "already-sent: asking"))
+        (self.root / "workspace" / z.STATE_NAME).write_text(json.dumps({"status": "pending-send", "failed_at": 1}))
+        self.assertEqual(self.run_cmd("gate")[0], 0)
+
     def test_operator_hold_stops_the_built_gate(self):
         # C3: zhcWelcomeHold in build state holds the new-client gate too.
         self.state(zhcWelcomeHold="interview not started")
