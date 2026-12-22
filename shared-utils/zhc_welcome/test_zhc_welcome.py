@@ -158,6 +158,26 @@ class T(unittest.TestCase):
                 {"completed": True, "finished_phase": "convert", field: {"x": 1}}))
             self.assertEqual(self.run_cmd("gate")[0], 3, field)
 
+    def write_welcome_state(self, st):
+        (self.root / "workspace" / z.STATE_NAME).write_text(json.dumps(st))
+
+    def test_gate_refuses_once_the_welcome_was_already_sent(self):
+        # C2: a finished convert whose welcome marker shows message 1 went out (Dr. Trina Coleman's box, Dec 22).
+        self.finish()
+        self.assertEqual(self.run_cmd("gate")[0], 0)  # control: no state file -> eligible
+        self.write_welcome_state({"status": "asking", "sent_at": 1797900000, "queue": [], "index": 0})
+        self.assertEqual(z.gate(self.root), (False, "already-sent: asking"))
+        rc, out = self.run_cmd("gate")
+        self.assertEqual(rc, 3); self.assertIn("already-sent: asking", out); self.assertIn("not-eligible", out)
+        self.assertEqual(z.any_gate(self.root), (False, "already-sent: asking", False))
+        self.write_welcome_state({"status": "done", "sent_at": 1797900000})
+        rc, out = self.run_cmd("gate")
+        self.assertEqual(rc, 3); self.assertIn("already-sent: done", out)
+        self.write_welcome_state({"sent_at": 1797900000})  # defensive: sent_at with no status
+        self.assertEqual(z.gate(self.root), (False, "already-sent: sent"))
+        self.write_welcome_state({"status": "pending-send", "failed_at": 1797900000})  # send failed: retry still eligible
+        self.assertEqual(self.run_cmd("gate")[0], 0)
+
     def test_operator_hold_stops_the_update_gate_and_the_env_switch_stops_start_itself(self):
         # C3: zhcWelcomeHold in build state holds the update gate (the built gate: test_zhc_welcome_built).
         self.finish(zhcWelcomeHold="interview not started")
