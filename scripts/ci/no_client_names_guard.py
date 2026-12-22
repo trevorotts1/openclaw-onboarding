@@ -4,7 +4,8 @@
 The fleet roster never lives in this repository.  scripts/ci/fast-guards.d/
 no-client-names-guard.hashes holds only lowercase SHA-256 hashes of the roster
 name forms (full names and separator compounds, box slugs/host aliases, first
-names, last names) plus a small Telegram-id allowlist for repo constants.
+names, last names) plus SHA-256 hashes of a small Telegram-id allowlist
+(telegram_id_allowlist; hashed so scrub-operator-chat-id stays green).
 When a line is checked, candidate words / n-grams from the added line are
 hashed the same way and looked up; the matched value is never printed.
 
@@ -54,7 +55,11 @@ def sha(text):
 def load_hashes(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     sets = {k: set(data.get(k) or ()) for k in ("phrases", "tokens_title", "tokens_ci", "tokens_ident")}
-    return sets, {str(v) for v in (data.get("telegram_id_allowlist") or ())}
+    # telegram_id_allowlist entries are stored as SHA-256 hashes; tolerate a
+    # legacy plaintext entry by hashing it at load (never stored plaintext).
+    allow = {str(v) if len(str(v)) == 64 else sha(str(v))
+             for v in (data.get("telegram_id_allowlist") or ())}
+    return sets, allow
 
 
 def scan_line(line, hashes, allow):
@@ -62,7 +67,7 @@ def scan_line(line, hashes, allow):
     hits = []
     for m in NUM_RE.finditer(line):
         value = m.group(0)
-        if value in allow:
+        if sha(value) in allow:
             continue
         if EPOCH_LO <= int(value) <= EPOCH_HI:
             continue
@@ -150,7 +155,8 @@ def selftest():
         "tokens_ci": {sha("xylophone")},
         "tokens_ident": {sha(fake_word)},
     }
-    allow = {"100000001"}
+    allow_plain = "100000001"
+    allow = {sha(allow_plain)}
     fake_id = str(765_432_198)
     epoch = str(1_797_900_000)
     sup = "SUP-" + "179" + "6395796"
@@ -160,7 +166,7 @@ def selftest():
         ("identifier segment", "test_" + fake_word + "_shape", True),
         ("non-dictionary token", "prefix xylophone suffix", True),
         ("9-10 digit id", "chat " + fake_id, True),
-        ("allowlisted id", "chat " + next(iter(allow)), False),
+        ("allowlisted id", "chat " + allow_plain, False),
         ("epoch-like value", "ts " + epoch, False),
         ("SUP id", "ticket " + sup, False),
         ("other proper name", "Garr Quillfeather wrote a book", False),
