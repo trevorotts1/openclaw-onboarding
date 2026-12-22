@@ -581,7 +581,7 @@ class Cond4EndToEnd(_TmpCase):
     def test_control_a_job_on_another_absent_id_is_not_repointed_and_cond_4_still_fails(self):
         root = self._no_main_box("u2-junk-job")
         (self.stub / "jobs.json").write_text(json.dumps([
-            {"id": "j-junk", "name": "orphan", "agentId": "dept-not-live-anywhere", "enabled": False},
+            {"id": "j-junk", "name": "orphan", "agentId": "dept-not-live-anywhere", "enabled": True},
         ], indent=2), encoding="utf-8")
         proc = self._run(root, "--apply", "--phase", "convert")
         # the converter does not touch a job on some other absent id

@@ -9922,6 +9922,9 @@ def _prove_retired_rows(box):
     cfg = box.maybe_cfg() or {}
     live = _live_ids_lower(cfg)
     retired = Path(box.agents_retired)
+    swept = {str(d.get("id")) for d in
+             ((_json(Path(box.retired_receipt)).get("sweep") or {}).get("deleted") or [])
+             if isinstance(d, dict)}
     bad, total = [], 0
     for row in rc.get("retired") or []:
         if not isinstance(row, dict) or not row.get("done") or row.get("restored"):
@@ -9936,23 +9939,23 @@ def _prove_retired_rows(box):
             has_folder = True
         if not has_folder:
             # a swept folder is legitimate only when a sweep row records it
-            swept = {str(d.get("id")) for d in
-                     ((_json(Path(box.retired_receipt)).get("sweep") or {}).get("deleted") or [])
-                     if isinstance(d, dict)}
             if aid in swept:
                 has_folder = True
             elif any(retired.glob(aid)) or any(retired.glob(aid + "-*")):
                 has_folder = True
         if not has_folder:
-            bad.append({"id": aid, "why": "no folder under agents-retired/"})
+            where = str(arch).strip() or "agents-retired/%s" % aid
+            bad.append({"id": aid,
+                        "why": "archived folder missing at %s; sweep receipt holds no record" % where})
         if aid.lower() in live:
             bad.append({"id": aid, "why": "entry still in openclaw.json"})
     return bad, total
 
 
 def _prove_bindings_and_jobs(box):
-    """F4 condition 4: no binding names a non-live id; no scheduled job (read
-    with the full-visibility flag, _cron_inventory) runs as a non-live id."""
+    """F4 condition 4: no binding names a non-live id; no enabled scheduled job
+    (read with the full-visibility flag, _cron_inventory) runs as a non-live id.
+    A job whose own enabled flag is false is not running and does not fail."""
     cfg = box.maybe_cfg() or {}
     live = _live_ids_lower(cfg)
     bad = []
@@ -9968,6 +9971,8 @@ def _prove_bindings_and_jobs(box):
     else:
         default = _box_default_agent(box)
         for job in jobs or []:
+            if _job_enabled(job) is False:
+                continue  # disabled job: it does not run
             owner = _job_runs_as(job, default)
             if owner and owner.lower() not in live:
                 bad.append({"kind": "job", "id": str(job.get("name") or job.get("id") or ""),
@@ -9983,7 +9988,7 @@ def prove_consolidated(box, as_json=False):
       2 extras empty;
       3 every receipt row done and not restored has a folder under agents-retired/
         and no entry in openclaw.json;
-      4 no binding names a non-live id; no scheduled job runs as a non-live id;
+      4 no binding names a non-live id; no enabled scheduled job runs as a non-live id;
       5 Command Center cc_stale_refs zero dead-bound cards and zero open tasks on
         dead/unbound/inactive cards; board_unresolved [];
       6 receipt completed True, finished_phase convert, no pending / step_failures
