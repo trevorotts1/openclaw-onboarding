@@ -591,7 +591,9 @@ def _client_owned_ids(state, live_by_id):
     owned = {}
     declared_slugs = set(declared) | {_slugify(slug) for slug in declared}
     # D3: named keeps recorded in build state (keptAgents) are the client's,
-    # whatever their name; a kept id is never folded again.
+    # whatever their name; a kept id is never folded again. (PLAN A4 step 5:
+    # --rollback --only records the restored id here; the planner must honour
+    # it or the next --apply folds the agent straight back.)
     kept_rows = state.get("keptAgents") if isinstance(state, dict) else None
     kept_reason = {}
     for row in kept_rows or []:

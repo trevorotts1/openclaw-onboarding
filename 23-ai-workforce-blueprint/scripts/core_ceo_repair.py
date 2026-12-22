@@ -169,31 +169,8 @@ def _rebind_owner_channel(cfg, ceo, rows, tbl):
     first = min(owner, key=lambda r: (r[0], r[1]))[2]
     if str(first.get("agentId")) not in (set(head_map(tbl)) | set(KEPT_IDS)):
         return False
-    # Overseer item: when that first owner binding is already the client's
-    # front door (a binding to an explicitly declared custom department, e.g.
-    # the VA), never steal it for the CEO; a kept/head binding is still ours.
-    if _declared_custom_agent(first.get("agentId")):
-        return False
     first["agentId"] = ceo
     return True
-
-
-def _declared_custom_agent(agent_id):
-    """True when agent_id is an explicitly declared custom department in the
-    box's build state (customDepartments / customKeeps) - client's own."""
-    aid = str(agent_id or "").lower()
-    slug = aid[5:] if aid.startswith("dept-") else aid
-    try:
-        for cand in (roster.STATE_CANDIDATES if hasattr(roster, "STATE_CANDIDATES") else ()):
-            path = Path(os.path.expanduser(str(cand)))
-            if not path.is_file():
-                continue
-            state = json.loads(path.read_text(encoding="utf-8"))
-            declared, _ = roster._explicit_custom(state if isinstance(state, dict) else {})
-            return slug in declared
-    except Exception:  # noqa: BLE001 - no state: not a declared custom agent
-        return False
-    return False
 
 
 def duplicate_names(cfg):
@@ -205,7 +182,7 @@ def duplicate_names(cfg):
     return sorted((n, sorted(ids)) for n, ids in seen.items() if len(ids) > 1)
 
 
-def completion_path(cfg, head_id, state=None):
+def completion_path(cfg, head_id):
     """(ok, why): can ``head_id`` hand a finished task to the CEO, and does the
     CEO reach the owner? Owner channel -> CEO -> head and head -> CEO."""
     rows = _rows(cfg)
@@ -236,75 +213,12 @@ def completion_path(cfg, head_id, state=None):
         return False, "%s may not report to the CEO" % head_id
     owner = [b for b in (cfg.get("bindings") or ())
              if isinstance(b, dict) and not (b.get("match") or {}).get("peer")]
-    front = owner_frontdoor(cfg, owner, state=state)
-    if owner and not any(str(b.get("agentId")) == ceo for b in owner) and not front:
+    if owner and not any(str(b.get("agentId")) == ceo for b in owner):
         return False, "no owner-channel binding reaches the CEO %s" % ceo
     return True, "ok"
 
 
-def _state_read():
-    for cand in (roster.STATE_CANDIDATES if hasattr(roster, "STATE_CANDIDATES") else ()):
-        try:
-            path = Path(os.path.expanduser(str(cand)))
-            if path.is_file():
-                value = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(value, dict):
-                    return value
-        except Exception:  # noqa: BLE001 - unreadable state degrades to {}
-            continue
-    return {}
-
-
-def owner_frontdoor(cfg, owner=None, state=None):
-    """Overseer item (Beverly Grandison): a client-chosen front-door agent.
-
-    A wildcard/default-account owner-channel binding whose agent is a named keep
-    (build state keptAgents), a kept/head id, an explicitly declared custom
-    department (e.g. the client's own VA), a client-owned agent, or listed in
-    the build state's explicit allow-list (frontDoorAgents), and that agent can
-    reach the CEO (subagents.allowAgents), is the owner's front door: a binding
-    wildcard to it counts as reaching the CEO. Returns its id or "".
-    """
-    owner = owner if owner is not None else [
-        b for b in (cfg.get("bindings") or ())
-        if isinstance(b, dict) and not (b.get("match") or {}).get("peer")]
-    ceo = roster.resolve_ceo_id(cfg)
-    rows = _rows(cfg)
-    state = state if isinstance(state, dict) else _state_read()
-    allowed = {str(r.get("id") or "").lower() for r in (state.get("keptAgents") or [])
-               if isinstance(r, dict) and r.get("id")}
-    allowed |= {str(k).lower() for k in KEPT_IDS}
-    for key in ("frontDoorAgents", "ownerFrontDoor", "frontDoor"):
-        vals = state.get(key)
-        if isinstance(vals, (list, tuple)):
-            allowed |= {str(v).lower() for v in vals if v}
-        elif isinstance(vals, str) and vals:
-            allowed.add(vals.lower())
-    try:
-        declared, _ = roster._explicit_custom(state)
-        allowed |= {"dept-%s" % s for s in (declared or {})}
-    except Exception:  # noqa: BLE001 - degrade to kept ids
-        pass
-    try:
-        live_by_id = {rid.lower(): (rid, entry) for rid, entry in roster.read_live_roster(cfg)}
-        allowed |= {str(k).lower() for k in roster._client_owned_ids(state, live_by_id)}
-    except Exception:  # noqa: BLE001
-        pass
-    for b in owner:
-        m = b.get("match") if isinstance(b.get("match"), dict) else {}
-        if b.get("type") == "route" or str(m.get("accountId") or "*").lower() not in ("*", "default"):
-            continue
-        aid = str(b.get("agentId") or "")
-        if not aid or aid == ceo or aid.lower() not in allowed:
-            continue
-        sub = (rows.get(aid) or {}).get("subagents") if isinstance(rows.get(aid), dict) else None
-        listed = sub.get("allowAgents") if isinstance(sub, dict) else None
-        if isinstance(listed, list) and ("*" in listed or ceo in listed):
-            return aid
-    return ""
-
-
-def completion_messages(cfg, head_id, card, state=None):
+def completion_messages(cfg, head_id, card):
     """The messages a head's finished card produces, from the box's own wiring.
 
     One into the CEO's session (``agent:<ceo>:main``, the shape Command Center's
@@ -313,16 +227,13 @@ def completion_messages(cfg, head_id, card, state=None):
     report produces nothing, never a second or a misrouted message. A model of
     the delivery graph, not a live send (that needs a gateway and Command Center).
     """
-    ok, _why = completion_path(cfg, head_id, state=state)
+    ok, _why = completion_path(cfg, head_id)
     if not ok:
         return []
     ceo = roster.resolve_ceo_id(cfg)
-    owner = [b for b in (cfg.get("bindings") or ())
-             if isinstance(b, dict) and not (b.get("match") or {}).get("peer")]
-    bind = next((b for b in owner if str(b.get("agentId")) == ceo), None)
-    if bind is None:
-        fd = owner_frontdoor(cfg, owner, state=state)
-        bind = next((b for b in owner if str(b.get("agentId")) == fd), None) or {}
+    bind = next(b for b in (cfg.get("bindings") or ())
+                if isinstance(b, dict) and not (b.get("match") or {}).get("peer")
+                and str(b.get("agentId")) == ceo)
     match = bind.get("match") or {}
     return [
         {"to": "ceo-session", "session": "agent:%s:main" % ceo, "from": head_id, "card": card},
@@ -354,7 +265,7 @@ def problems(cfg, state, tbl=None):
             out.append("duplicate-name:%s:%s" % (name, ",".join(ids)))
     for aid in sorted(head_map(tbl)):
         if aid in rows and aid != ceo:
-            ok, why = completion_path(cfg, aid, state=state)
+            ok, why = completion_path(cfg, aid)
             if not ok:
                 out.append("completion-path:%s:%s" % (aid, why))
     for aid in sorted(set(KEPT_IDS) | {ceo}):

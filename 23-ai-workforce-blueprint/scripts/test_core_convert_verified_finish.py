@@ -32,9 +32,9 @@ build_tree) with the fake openclaw gateway, unchanged. Nothing live is read.
   A5  --phase retire plans with the job list (folds the last agent; unreadable
       jobs -> retire-pending "scheduled jobs unread"); a done row whose id came
       back live folds again and both archive folders exist.
-  OV  Overseer item (Beverly Grandison): an owner-channel wildcard binding to a
-      kept / named-keep front-door agent that can reach the CEO passes the
-      completion-path consistency check; without the keep it still blocks.
+  A1x a moved-file digest mismatch on the consolidated early exit keeps the
+      legacy failed exit (4, "moved file digest mismatch: ..."), never
+      retire-pending (3); a heads-proof gap stays retire-pending (3).
 """
 import importlib.util
 import json
@@ -227,6 +227,21 @@ class VerifiedFinish(unittest.TestCase):
         rc = self.receipt(root)
         self.assertEqual(rc.get("finished_phase"), "convert")
         self.assertTrue(rc.get("verified_finish_utc"))
+
+    def test_a1_moved_digest_mismatch_stays_failed_not_retire_pending(self):
+        # Legacy exit preserved: tamper on a consolidated box is failed/4 with
+        # the verbatim moved reason (base early exit; test_wfc_c3). Only the
+        # later proofs (heads/routing/consistency/jobs) are retire-pending.
+        root = self.retire_style_fixture("a1-moved")
+        ident = (Path(root) / "workspace" / "departments" / "creative-media"
+                 / "IDENTITY.md")
+        ident.write_text(ident.read_text() + "\nEXTERNAL WRITER CHANGED\n",
+                         encoding="utf-8")
+        proc = self.run_conv(root)
+        self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=failed", proc.stdout, proc.stdout + proc.stderr)
+        self.assertIn("moved file digest mismatch", proc.stdout + proc.stderr)
+        self.assertNotIn("STATUS=consolidated", proc.stdout)
 
     # ── A2 ──────────────────────────────────────────────────────────────────
     def test_a2_binding_moved_to_the_end_passes_the_proof(self):
@@ -426,33 +441,6 @@ class VerifiedFinish(unittest.TestCase):
         self.assertTrue(row.get("restored"))
         self.assertNotIn("archived_to", row)
         self.assertTrue(row.get("archived_history"))
-
-    # ── Overseer item: Beverly Grandison front door ─────────────────────────
-    def test_ov_owner_binding_to_a_kept_front_door_passes_completion_path(self):
-        cfg = {"agents": {"entries": {
-                   "main": {"subagents": {"allowAgents": ["*"]}},
-                   "dept-creative-media": {"subagents": {"allowAgents": ["*"]}},
-                   "dept-va-shynmar": {"subagents": {"allowAgents": ["*"]}}}},
-               "bindings": [{"agentId": "dept-va-shynmar", "match": {"channel": "telegram"}}],
-               "tools": {"sessions": {"visibility": "all"},
-                         "agentToAgent": {"enabled": True, "allow": ["*"]}}}
-        state = {"keptAgents": [{"id": "dept-va-shynmar", "reason": "client VA front door"}]}
-        self.assertEqual(self.repair.owner_frontdoor(cfg, state=state), "dept-va-shynmar")
-        ok, why = self.repair.completion_path(cfg, "dept-creative-media", state=state)
-        self.assertTrue(ok, why)
-        msgs = self.repair.completion_messages(cfg, "dept-creative-media", "card-1", state=state)
-        self.assertEqual([m["to"] for m in msgs], ["ceo-session", "owner"])
-        self.assertEqual(msgs[1]["channel"], "telegram")
-        # control: without the keep the completion path still fails
-        ok2, why2 = self.repair.completion_path(cfg, "dept-creative-media", state={})
-        self.assertFalse(ok2)
-        self.assertIn("no owner-channel binding reaches the CEO", why2)
-        # explicit allow-list and a declared custom department both count
-        self.assertTrue(self.repair.completion_path(
-            cfg, "dept-creative-media", state={"frontDoorAgents": ["dept-va-shynmar"]})[0])
-        self.assertTrue(self.repair.completion_path(
-            cfg, "dept-creative-media", state={"customDepartments": [{"name": "Va Shynmar"}]})[0])
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

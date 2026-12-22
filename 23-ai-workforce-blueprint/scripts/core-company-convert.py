@@ -5248,34 +5248,26 @@ def _counts(box, plan=None):
 
 
 def client_note(box, receipt):
-    """A20: print the reorganisation sentence for the relay; return it or None.
+    """A20: print the reorganisation sentence once per box; return it or None.
 
     Called only on the path that just ended ``consolidated`` -- a refused,
     retire-pending or check run never reaches here, so it never sends. The
-    receipt's ``convertedNote.sent`` is set ONLY by a real deliverer
-    (update-skills.sh after a proven send): printing to a log file proves
-    nothing (Kiesett). Until sent is true, a later run prints it again so
-    delivery can still happen.
+    receipt's ``convertedNote`` marker makes the second conversion print
+    nothing, which is what stops the client hearing it twice.
 
     Item 6: "Nothing was deleted" is literally true only because every
     swept folder was whole-folder archived first; the marker records the
     archive proof (count+digest per swept folder from the sweep receipt).
     """
     note = receipt.get(NOTE_KEY)
-    # Only a proven delivery (sent + the delivering path recorded as via) is
-    # silence. A legacy sent=true with no via came from the old converter that
-    # stamped it on print alone (Kiesett) and proves nothing: print again.
-    if isinstance(note, dict) and note.get("sent") and note.get("via"):
+    if isinstance(note, dict) and note.get("sent"):
         return None
     _sw = receipt.get("retention_swept") or {}
     _arch = [{"id": d.get("id"), "archive": d.get("whole_folder_archive"),
               "file_count": d.get("archive_file_count"),
               "manifest_digest": d.get("archive_digest")}
              for d in (_sw.get("deleted") or []) if isinstance(d, dict)]
-    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    prior = note if isinstance(note, dict) else {}
-    receipt[NOTE_KEY] = {"printed": True, "sentence": CLIENT_REORG_SENTENCE,
-                         "printed_utc": prior.get("printed_utc") or now,
+    receipt[NOTE_KEY] = {"sent": True, "sentence": CLIENT_REORG_SENTENCE,
                          "whole_folder_archives": _arch}
     print("CLIENT-NOTE: %s" % CLIENT_REORG_SENTENCE)
     return CLIENT_REORG_SENTENCE
@@ -6000,19 +5992,16 @@ def _rebase_unowned(box, before_copy, receipt):
     receipt["config_sha256_before"] = _sha(before_copy)
 
 
-def _before_copy(box, receipt, fresh=False):
+def _before_copy(box, receipt):
     """Item 9: the byte copy is written ONCE per conversion, never overwritten.
 
     While a receipt with ``completed: false`` exists, the copy already on disk
     IS the before state (possibly proving that sha on the receipt) and is left
     byte-for-byte alone, so a killed-and-resumed run restores the same truth.
-    ``fresh`` (a new run after a finished receipt) re-snapshots from live, so
-    an approved binding change made between runs is not judged against a stale
-    snapshot (Kiesett).
     """
     before_copy = box.receipt.with_suffix(".config.before.json")
     sha = receipt.get("config_sha256_before") or ""
-    if before_copy.is_file() and not fresh:
+    if before_copy.is_file():
         if sha and receipt.get("completed") is False and _sha(before_copy) != sha:
             raise Failed("before copy does not match the receipt; refusing to overwrite")
         if not sha:
@@ -6021,7 +6010,7 @@ def _before_copy(box, receipt, fresh=False):
         return before_copy
     if box.config.is_file():
         _write_bytes_if_changed(before_copy, box.config.read_bytes())
-        if fresh or not sha:
+        if not sha:
             receipt["config_sha256_before"] = _sha(box.config)
     return before_copy
 
@@ -6062,9 +6051,9 @@ def do_add(box):
         _pre_add = box.rc()
         # A1: do_add calls the helper only to decide; it must NOT write
         # finished_phase = "convert" (the full run owns that phase).
-        ok_fin, why_fin = _finish_verified(box, _pre_add, plan, jobs_ok, write_finished=False)
+        ok_fin, word_fin, why_fin = _finish_verified(box, _pre_add, plan, jobs_ok, write_finished=False)
         if not ok_fin:
-            return _emit(box, "retire-pending", reason=why_fin, plan=plan)
+            return _emit(box, word_fin, reason=why_fin, plan=plan)
         _pre_add.setdefault("version", 1)
         _pre_add.setdefault("added", [])
         _pre_add.setdefault("retired", [])
@@ -6113,8 +6102,7 @@ def do_add(box):
     # F1 (RC1): a head added from a second tree records/proves against all.
     _trees = departments_trees(box, state)
     config_sha = _sha(box.config) if box.config.is_file() else ""
-    _was_completed_add = receipt.get("completed") is True
-    _before_copy(box, receipt, fresh=_was_completed_add)
+    _before_copy(box, receipt)
     receipt.update({
         "version": 1, "phase": "add", "completed": False,
         "verdict_before": before_verdict,
@@ -7142,14 +7130,9 @@ def _repair_blockers(box):
         return []
     cfg = box.maybe_cfg() or {}
     out = []
-    fd_ok, _fd = _client_frontdoor_ok(box, cfg)
     for item in repair.problems(cfg, box.st()):
         if item.startswith("completion-path") and "owner-channel binding" not in item:
             continue  # a client's own restriction; recorded, never blocks
-        # Overseer item: a client-chosen front-door agent (a kept or named-keep
-        # agent bound wildcard/default that can reach the CEO) answers the owner.
-        if fd_ok and item.startswith("completion-path") and "owner-channel binding" in item:
-            continue
         out.append(item)
     try:
         out += ["routing-text:%s" % d for d in repair.routing_text(cfg, dry=True)]
@@ -7159,19 +7142,6 @@ def _repair_blockers(box):
     return out
 
 
-def _client_frontdoor_ok(box, cfg):
-    """Overseer item (Beverly Grandison): a client-chosen front-door agent.
-
-    Delegates to the repair module's one owner_frontdoor() rule (keptAgents,
-    kept ids, declared custom departments, explicit allow-list, reachable CEO).
-    Returns (ok, front_door_id_or_"").
-    """
-    if repair is None or not hasattr(repair, "owner_frontdoor"):
-        return False, ""
-    fd = repair.owner_frontdoor(cfg, state=box.st() or {})
-    return bool(fd), fd
-
-
 def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
     """A consolidated box with nothing left to change: prove everything the full
     run proves at the final consolidated branch, then write the same finished
@@ -7179,6 +7149,13 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
 
     ``write_finished`` False (do_add's early exit) decides only: never stamps
     finished_phase = "convert" -- the full run owns that phase.
+
+    Returns (ok, word, reason): ``word`` is the exit the caller emits on
+    failure. A moved-file digest failure is proof of tamper, not pending
+    work, so it keeps the legacy ``failed`` exit (base lines 6956/5958-5959 /
+    test_wfc_c3); every later gap is work left to do -> ``retire-pending``.
+    The moved reason is returned verbatim (no prefix), exactly as the early
+    exits printed it before this helper existed.
     """
     state = box.st()
     trees = departments_trees(box, state)
@@ -7188,18 +7165,18 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
         if box.receipt.is_file() else None
     ok_moved, why = _moved_digests_ok(receipt, trees, box.agents, box=box)
     if not ok_moved:
-        return False, why
+        return False, "failed", why
     ok_heads, why_heads = _proof_heads(box, state)
     if not ok_heads:
-        return False, "heads proof: %s" % why_heads
+        return False, "retire-pending", "heads proof: %s" % why_heads
     if not jobs_ok:
-        return False, "scheduled jobs unread"
+        return False, "retire-pending", "scheduled jobs unread"
     gaps = _routing_unresolved(box)
     if gaps:
-        return False, "routing walk: %s" % (_ROUTING_WHY or ", ".join(gaps)[:200])
+        return False, "retire-pending", "routing walk: %s" % (_ROUTING_WHY or ", ".join(gaps)[:200])
     blockers = _repair_blockers(box)
     if blockers:
-        return False, "consistency: %s" % blockers[0]
+        return False, "retire-pending", "consistency: %s" % blockers[0]
     _already_finished = (receipt.get("completed") is True
                          and receipt.get("finished_phase") == "convert"
                          and not receipt.get("pending") and not receipt.get("step_failures")
@@ -7208,7 +7185,7 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
                          and "refused" not in receipt)
     _reconcile_receipt_rows_with_live(box, receipt)
     if not write_finished:
-        return True, ""
+        return True, "", ""
     receipt["completed"] = True
     receipt["finished_phase"] = "convert"
     receipt["phase"] = "convert"
@@ -7227,10 +7204,10 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
     # byte-identical (no timestamp churn, no flush when nothing changed).
     _after_bytes = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
     if _before_bytes is not None and _after_bytes == _before_bytes:
-        return True, ""
+        return True, "", ""
     flush_receipt(box, receipt)
     print("%s verified finish: consolidated box proved complete" % P)
-    return True, ""
+    return True, "", ""
 
 
 def _do_convert(box):
@@ -7290,16 +7267,17 @@ def _do_convert(box):
             flush_receipt(box, _pre)
         # A1: prove everything the full run proves, then write the same finished
         # receipt (finished_phase convert, pending/step_failures cleared).
-        ok_fin, why_fin = _finish_verified(box, _pre, plan, jobs_ok)
+        ok_fin, word_fin, why_fin = _finish_verified(box, _pre, plan, jobs_ok)
         if not ok_fin:
-            _pre = box.rc()
-            _pre.setdefault("version", 1)
-            _pre.setdefault("added", [])
-            _pre.setdefault("retired", [])
-            _pre["completed"] = False
-            _pre["pending"] = {"left": why_fin}
-            flush_receipt(box, _pre)
-            return _emit(box, "retire-pending", reason=why_fin, plan=plan)
+            if word_fin == "retire-pending":
+                _pre = box.rc()
+                _pre.setdefault("version", 1)
+                _pre.setdefault("added", [])
+                _pre.setdefault("retired", [])
+                _pre["completed"] = False
+                _pre["pending"] = {"left": why_fin}
+                flush_receipt(box, _pre)
+            return _emit(box, word_fin, reason=why_fin, plan=plan)
         _pre.setdefault("version", 1)
         _pre.setdefault("added", [])
         _pre.setdefault("retired", [])
@@ -7390,7 +7368,7 @@ def _do_convert(box):
         receipt.pop("refused", None)
     before_verdict = receipt.get("verdict_before") or verdict(state)
     receipt["verdict_before"] = before_verdict
-    _before_copy(box, receipt, fresh=_was_completed)
+    _before_copy(box, receipt)
     # Z11 B1: capture delegation settings before anything is folded, so the
     # record is the client's own values, not a half-converted state.
     receipt["delegation_before"] = _delegation_capture(box.cfg())
@@ -8011,15 +7989,16 @@ def do_retire(box, only=None):
             print("%s note: consolidated check after retire: %s" % (P, exc))
             _is_cons = False
         if _is_cons:
-            ok_fin, why_fin = _finish_verified(box, receipt, _plan_for(box, state), jobs_ok)
+            ok_fin, word_fin, why_fin = _finish_verified(box, receipt, _plan_for(box, state), jobs_ok)
             if ok_fin:
                 return _emit(box, "consolidated")
-            receipt = box.rc()
-            receipt["completed"] = False
-            receipt["pending"] = {"left": why_fin}
-            flush_receipt(box, receipt)
-            print("%s retire-pending: %s" % (P, why_fin))
-            return _emit(box, "retire-pending", reason=why_fin)
+            if word_fin == "retire-pending":
+                receipt = box.rc()
+                receipt["completed"] = False
+                receipt["pending"] = {"left": why_fin}
+                flush_receipt(box, receipt)
+            print("%s %s: %s" % (P, word_fin, why_fin))
+            return _emit(box, word_fin, reason=why_fin)
     if only is not None:
         print("%s next: run --apply to verify and finish" % P)
     return _emit(box, "retired")

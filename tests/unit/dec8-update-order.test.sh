@@ -250,10 +250,7 @@ else
   bad "O5 second update word: '$W2' (first: '$W1')"
 fi
 
-# ---------------- O6: WS20-a's sentence, once, never again (Kiesett truth) ----
-# Preparing the note must NOT mark the receipt: only a proven delivery does.
-# Unproven runs carry the sentence again; a proven send marks it and silences
-# every later run.
+# ---------------- O6: WS20-a's sentence, once, never again -------------------
 reset_box
 export OC_CONFIG="$OC" SKILLS_DIR="$SK" OC_WORKSPACE_DEFAULT="$WS" LOG_FILE="$T/log.txt"
 printf '{"completed": true, "phase": "retired"}\n' > "$WS/.core-company-convert.receipt.json"
@@ -264,24 +261,15 @@ printf '{"completed": true, "phase": "retired"}\n' > "$WS/.core-company-convert.
   oc_dec8_core_company_notice_once
   echo "FIRST=${_OC_DEC8_CLIENT_NOTICE:-<empty>}"
   _OC_DEC8_CLIENT_NOTICE=""
-  # not delivered (log-only): still unmarked, sentence carried again
-  TELEGRAM_LAST_RESULT="logged-no-operator-chat" _oc_mark_client_note_delivered
   oc_dec8_core_company_notice_once
-  echo "UNDELIVERED=${_OC_DEC8_CLIENT_NOTICE:-<empty>}"
-  _OC_DEC8_CLIENT_NOTICE=""
-  # proven delivery from the updater: the receipt is stamped now
-  TELEGRAM_LAST_RESULT="sent-operator:6663821679" _oc_mark_client_note_delivered
-  oc_dec8_core_company_notice_once
-  echo "AFTER=${_OC_DEC8_CLIENT_NOTICE:-<empty>}"
+  echo "SECOND=${_OC_DEC8_CLIENT_NOTICE:-<empty>}"
 ) > "$T/notice.txt" 2>&1
 SENTENCE="Your team was reorganized: a CEO and a leader for each department. Nothing was deleted. Everything they knew is still there."
-if grep -qF "FIRST=$SENTENCE" "$T/notice.txt" \
-   && grep -qF "UNDELIVERED=$SENTENCE" "$T/notice.txt" \
-   && grep -q "AFTER=<empty>" "$T/notice.txt" \
-   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); n=d.get("convertedNote") or {}; sys.exit(0 if n.get("sent") is True and n.get("via")=="sent-operator" and d.get("clientNoticeSent") is True else 1)' "$WS/.core-company-convert.receipt.json"; then
-  ok "O6 the sentence is carried again until a proven send, then marked once and silenced"
+if grep -qF "FIRST=$SENTENCE" "$T/notice.txt" && grep -q "SECOND=<empty>" "$T/notice.txt" \
+   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("clientNoticeSent") is True else 1)' "$WS/.core-company-convert.receipt.json"; then
+  ok "O6 the sentence is carried once on the converting run and never again (receipt marked)"
 else
-  bad "O6 sentence/once behaviour: $(tr '\n' ' ' < "$T/notice.txt" | cut -c1-240)"
+  bad "O6 sentence/once behaviour: $(tr '\n' ' ' < "$T/notice.txt" | cut -c1-200)"
 fi
 
 # ---------------- O7: an in-limit IDENTITY.md is unchanged by TWO updates ---

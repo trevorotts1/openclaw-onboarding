@@ -7869,12 +7869,9 @@ oc_dec8_record_cc_from_call() {
   return 0
 }
 oc_dec8_core_company_notice_once() {
-  # WS20-a: the client sentence rides the completion note until it is
-  # PROVEN delivered. Preparing the note never marks the receipt (Kiesett:
-  # a detached converter run printed CLIENT-NOTE to a log file and set the
-  # receipt's convertedNote.sent=true; the client never heard it and the
-  # marker blocked every later send). _oc_mark_client_note_delivered stamps
-  # the receipt only after a real send.
+  # WS20-a: exactly one sentence, on the FIRST converting run, never twice.
+  # The marker lives in the converter's own receipt (next to completed/phase)
+  # and in $OC_CONFIG/logs as a fallback when the receipt cannot be written.
   local _receipt
   _receipt="${OC_WORKSPACE_DEFAULT:-$HOME/.openclaw/workspace}/.core-company-convert.receipt.json"
   local _state="${OC_CONFIG:-$HOME/.openclaw}/logs/$_OC_DEC8_CC_SENTINEL"
@@ -7890,50 +7887,21 @@ try:
     d=json.load(open(os.environ["_receipt"]))
 except Exception:
     sys.exit(1)
-cn=d.get("convertedNote") if isinstance(d.get("convertedNote"),dict) else {}
-print("yes" if d.get("clientNoticeSent") is True or cn.get("sent") is True else "no")' 2>/dev/null || echo no)"
-  [ "$_first" = "yes" ] && { : > "$_state" 2>/dev/null || true; return 0; }
-  local _notice="Your team was reorganized: a CEO and a leader for each department. Nothing was deleted. Everything they knew is still there."
-  # carry the sentence in the completion note; NOT yet marked delivered
-  _OC_DEC8_CLIENT_NOTICE="$_notice"
-  return 0
-}
-_oc_mark_client_note_delivered() {
-  # WS20-a truth: stamp the receipt ONLY after a real delivery was proven
-  # (send_telegram_progress returned sent-operator:*, or the roll watcher
-  # actually received the held note in SELF_UPDATE_ESCALATION_FILE). Any
-  # other result (log-only, held with no file, failed) leaves the receipt
-  # unmarked so the next run carries the sentence again.
-  local _receipt _state _via=""
-  _receipt="${OC_WORKSPACE_DEFAULT:-$HOME/.openclaw/workspace}/.core-company-convert.receipt.json"
-  _state="${OC_CONFIG:-$HOME/.openclaw}/logs/$_OC_DEC8_CC_SENTINEL"
-  [ -f "$_receipt" ] || return 0
-  case "${TELEGRAM_LAST_RESULT:-}" in
-    sent-operator:*) _via="sent-operator" ;;
-    held-for-roll-watcher)
-      [ -n "${SELF_UPDATE_ESCALATION_FILE:-}" ] && [ -s "${SELF_UPDATE_ESCALATION_FILE}" ] && _via="roll-watcher-held" ;;
-  esac
-  [ -n "$_via" ] || return 0
-  command -v python3 >/dev/null 2>&1 || return 0
-  _receipt="$_receipt" _via="$_via" python3 -I -c 'import json,os,sys,time
+print("yes" if d.get("clientNoticeSent") is True else "no")' 2>/dev/null || echo no)"
+  [ "$_first" = "yes" ] && { : > "$_state"; return 0; }
+  # First time: carry the sentence in the completion note AND mark the receipt.
+  _OC_DEC8_CLIENT_NOTICE="Your team was reorganized: a CEO and a leader for each department. Nothing was deleted. Everything they knew is still there."
+  if _receipt="$_receipt" python3 -I -c 'import json,os,sys
 p=os.environ["_receipt"]
-try:
-    d=json.load(open(p))
-except Exception:
-    sys.exit(1)
-now=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-cn=d.get("convertedNote") if isinstance(d.get("convertedNote"),dict) else {}
-cn["sent"]=True
-cn["sent_utc"]=now
-cn["via"]=os.environ["_via"]
-d["convertedNote"]=cn
+d=json.load(open(p))
 d["clientNoticeSent"]=True
-tmp=p+".tmp"
-with open(tmp,"w") as h:
-    json.dump(d,h,indent=2,sort_keys=True)
-os.replace(tmp,p)' 2>/dev/null || return 0
-  : > "$_state" 2>/dev/null || true
-  oc_run_warn core-company sent "client sentence carried and delivered ($_via)"
+json.dump(d,open(p,"w"),indent=2)' 2>/dev/null; then
+    : > "$_state" 2>/dev/null || true
+    oc_run_warn core-company sent "first conversion: client sentence carried once"
+  else
+    oc_run_warn core-company unmarked "receipt not writable; sentence NOT carried"
+    _OC_DEC8_CLIENT_NOTICE=""
+  fi
   return 0
 }
 
@@ -18837,12 +18805,6 @@ Paste this to your agent:
     no-openclaw-cli)        echo "  ⚠ Update-result note skipped -- openclaw CLI not on PATH (Terminal backup block below)" ;;
     failed-operator:*)      echo "  ⚠ Update-result operator send FAILED -- see $LOG_FILE (NOT routed to client; Terminal backup block below)" ;;
   esac
-  # WS20-a truth (Kiesett): mark the receipt's convertedNote.sent ONLY here,
-  # after TELEGRAM_LAST_RESULT proves the note was really handed off.
-  if [ -n "${_OC_CC_CLIENT_NOTE:-}${_OC_DEC8_CLIENT_NOTICE:-}" ] \
-     && declare -F _oc_mark_client_note_delivered >/dev/null 2>&1; then
-    _oc_mark_client_note_delivered
-  fi
 
   # Always print the backup block so client is never stranded
   cat <<'BACKUP_BLOCK'
