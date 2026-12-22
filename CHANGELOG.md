@@ -1,3 +1,7 @@
+## [Unreleased]  -  2026-12-22  -  Orphan sweep never deletes live plugin-captures
+
+- `scripts/orphan-temp-sweep.sh`: skip every path under `plugin-captures/`; that tree is live gateway state the runtime sweeps itself (1h grace), and an external sweep deleting capture subdirs silenced every assistant on Cassandra Henriquez's box until one gateway restart ("Captured plugin source is missing"). Test: `tests/unit/orphan-temp-sweep-plugin-captures.test.sh` (fails on main, passes with the guard). Risk: LOW.
+
 ## [v28.0.28]  -  2026-12-21  -  Board join (7z) no longer counts the identity-archive folder as a provisioned specialty
 
 prove-board-join read_provisioned skips identity-archive (moved into a container by migrate-departments-to-ten, old-path link left), so command_center_board_join no longer reports a false DRIFT (chosen=12 provisioned=13).
