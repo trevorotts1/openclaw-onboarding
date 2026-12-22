@@ -7,8 +7,8 @@ Fires ONCE per box, only after the consolidation convert finished (state
 build is verified with closeout done (``gate_built``; the first sentence differs, nothing else).
 Both paths share the one marker file, so a box never gets it twice. The box's own CEO agent delivers it in the owner's
 normal channel: Telegram when the box has an owner chat on it (the agent turn is
-sent with an explicit reply channel and chat), else the app chat (the CEO's main
-session). Then one
+sent with an explicit reply channel and chat). The app chat is never a delivery
+target: an unresolved owner chat refuses the gate and the send. Then one
 question at a time: the CEO first, then each of the 11 department heads.
 Skipping keeps the standard name. Each answer is written to IDENTITY.md line 1,
 the agent's name in the gateway (``openclaw agents set-identity`` plus the
@@ -23,7 +23,9 @@ registered Host, see cc_loopback_host.py).
   zhc_welcome.py next                 print the question now waiting
 
 --dry-run prints every message and sends/writes nothing. --root sets the
-OpenClaw root (default /data/.openclaw, else ~/.openclaw).
+OpenClaw root (default /data/.openclaw, else ~/.openclaw). --chat <id> on gate
+or start (or env OPENCLAW_OWNER_CHAT_ID) pins the Telegram owner chat explicitly;
+the app chat is never a delivery target.
 """
 import argparse
 import importlib.util
@@ -32,6 +34,7 @@ import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -97,6 +100,9 @@ OPERATOR_CHAT_IDS = _operator_chat_ids()
 # Where the shipped planner lives (core_roster.resolve_ceo_id exists once the consolidation fix is in).
 ROSTER_DIRS = (HERE.parent.parent / "23-ai-workforce-blueprint" / "scripts",)
 DELIVERY_FAILED = re.compile(r"requires target|delivery target missing|delivery failed|failed to deliver", re.I)
+OWNER_CHAT_UNRESOLVED = "owner chat unresolved (no Telegram owner chat)"
+DIRECT_TG_RE = re.compile(r"^agent:([^:]+):telegram:(?:([^:]+):)?direct:(-?\d+)$", re.I)
+NON_OWNER_TG_ACCOUNTS = ("operator",)
 
 # slug -> (head label, one plain sentence). Order is the order they are asked.
 HEADS = [
@@ -285,8 +291,16 @@ def _already_sent(s):
     return ""
 
 
+def _owner_chat_ok(root, cfg=None, ceo=None):
+    """(ok, reason): the welcome only goes to a Telegram owner chat, never the app chat."""
+    cfg = cfg if isinstance(cfg, dict) else _json(root / "openclaw.json")
+    ceo = ceo if ceo is not None else resolve_ceo(cfg)
+    return (True, "") if owner_route(root, ceo or "")[0] == "telegram" else (False, OWNER_CHAT_UNRESOLVED)
+
+
 def gate(root):
-    """(ok, reason): the consolidation is verified complete, never on a partial run."""
+    """(ok, reason): the consolidation is verified complete, never on a partial run.
+    Receipt/build-state verdict only; the owner-chat (delivery) refusal lives in any_gate."""
     st = _json(root / "workspace" / ".workforce-build-state.json")
     rc = _json(root / "workspace" / ".core-company-convert.receipt.json")
     if _held(st):
@@ -342,14 +356,19 @@ def gate_built(root):
 
 
 def any_gate(root):
-    """(ok, reason, built): the update gate first (unchanged), then the new-team gate."""
+    """(ok, reason, built): receipt/build gate plus the owner-chat (delivery) refusal, update path
+    first, then the new-team gate. The per-path gate() stays a pure receipt verdict."""
     ok, why = gate(root)
     if ok:
-        return True, why, False
-    if why.startswith("already-sent:"):  # the marker is shared by both paths: no need to probe the other gate
+        cok, cwhy = _owner_chat_ok(root)
+        return (True, why, False) if cok else (False, cwhy, False)
+    if why.startswith("already-sent:"):  # shared by both paths: no need to probe the other gate
         return False, why, False
     ok2, why2 = gate_built(root)
-    return (True, why2, True) if ok2 else (False, "%s; new team: %s" % (why, why2), False)
+    if ok2:
+        cok, cwhy = _owner_chat_ok(root)
+        return (True, why2, True) if cok else (False, cwhy, False)
+    return False, "%s; new team: %s" % (why, why2), False
 
 
 def _live_identity_names():
@@ -425,32 +444,110 @@ def openclaw_bin():
     return os.environ.get("OPENCLAW_BIN") or shutil.which("openclaw") or "openclaw"
 
 
-def _chat_id(v, bot_id=""):
+def _chat_id(v, bot_id="", allow_operator=False):
+    """Valid chat id, or "" (operator ids are dropped unless explicitly pinned / owner-bound)."""
     c = str(v).strip().replace("telegram:", "").replace("tg:", "") if isinstance(v, (str, int)) else ""
     d = c.lstrip("-")
-    return c if d.isdigit() and 6 <= len(d) <= 20 and c != bot_id and c not in OPERATOR_CHAT_IDS else ""
+    return c if d.isdigit() and 6 <= len(d) <= 20 and c != bot_id \
+        and (allow_operator or c not in OPERATOR_CHAT_IDS) else ""
 
 
 def _owns_chat(entry, chat):
     """False when the account lists an allowFrom that lacks the owner's chat (a rescue/operator bot, never the owner's)."""
     af = entry.get("allowFrom") if isinstance(entry, dict) else None
-    return not af or chat in [_chat_id(v) for v in af]
+    return not af or chat in [_chat_id(v, allow_operator=True) for v in af]
+
+
+def _direct_owner_chats(root, ceo):
+    """Chat ids from the CEO's Telegram direct sessions: default-account chats first, newest first.
+
+    Reads the legacy sessions.json files (root/state/sessions.json; agents/<id>/sessions/
+    sessions.json) then the OpenClaw 2026.9+ SQLite session store (agents/<id>/agent/openclaw-agent.sqlite)."""
+    owner = str(ceo or "").lower()
+    if not owner:
+        return []
+    found = {}  # chat id -> (tier, newest updatedAt); tier 0 = default account, 1 = a named account
+
+    def ts_of(v):
+        try:
+            return float(v or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def take(key, ts):
+        m = DIRECT_TG_RE.match(str(key or ""))
+        if not m or m.group(1).lower() != owner:
+            return
+        if (m.group(2) or "").lower() in NON_OWNER_TG_ACCOUNTS:  # the operator/rescue bot is never the owner's chat
+            return
+        c = _chat_id(m.group(3), allow_operator=True)
+        if not c:
+            return
+        tier = 1 if (m.group(2) or "").lower() not in ("", "default") else 0
+        cur = found.get(c)
+        if cur is None or (tier, -ts_of(ts)) < (cur[0], -cur[1]):
+            found[c] = (tier, ts_of(ts))
+
+    paths = [root / "state" / "sessions.json", root / "agents" / owner / "sessions" / "sessions.json"]
+    if (root / "agents").is_dir():
+        paths += sorted((root / "agents").glob("*/sessions/sessions.json"))
+    for p in paths:
+        for k, v in _json(p).items():
+            take(k, v.get("updatedAt") if isinstance(v, dict) else 0)
+    # OpenClaw 2026.9+: the session store moved into the agent's SQLite db (session_nodes).
+    for db in [root / "agents" / owner / "agent" / "openclaw-agent.sqlite"] \
+            + sorted((root / "agents").glob("*/agent/openclaw-agent.sqlite")):
+        if db.is_file():
+            try:
+                con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)
+                try:
+                    for k, t in con.execute("SELECT session_key, updated_at FROM session_nodes"):
+                        take(k, t)
+                finally:
+                    con.close()
+            except sqlite3.Error:
+                pass
+    return [c for c, _tf in sorted(found.items(), key=lambda kv: (kv[1][0], -kv[1][1]))]
+
+
+def _own_tg_token(cfg):
+    """The token of the default Telegram account the CEO (owner) talks on, else the channel-level one."""
+    tg = (cfg.get("channels") or {}).get("telegram") or {}
+    accts = tg.get("accounts") or {}
+    acc = accts.get(tg.get("defaultAccount") or "default") or accts.get("default") or {}
+    for src in (acc, tg):
+        if isinstance(src, dict):
+            t = str(src.get("botToken") or "")
+            if t:
+                return t
+            f = src.get("tokenFile")
+            if isinstance(f, str) and f.strip():
+                try:
+                    return Path(os.path.expanduser(f.strip())).read_text(encoding="utf-8").strip()
+                except OSError:
+                    pass
+    return ""
 
 
 def owner_route(root, ceo):
     """('telegram', chat_id, account) when the box has an owner chat on Telegram, else ('app', '', '').
 
-    Mirrors shared-utils/resolve-owner-chat.sh (env pin, telegram.allowFrom, commands.ownerAllowFrom;
-    operator chats never). The account is the CEO's own Telegram binding when it names one."""
+    Order: the explicit pin (OPENCLAW_OWNER_CHAT_ID, which may be an operator id: a team member who
+    owns her own box), the CEO's Telegram direct-session chat(s), then telegram.allowFrom and
+    commands.ownerAllowFrom (operator ids rejected unless they are the CEO's direct chat). The
+    account is the CEO's own Telegram binding when it names one."""
     cfg = _json(root / "openclaw.json")
     tg = (cfg.get("channels") or {}).get("telegram")
     if not isinstance(tg, dict):
         return "app", "", ""
-    token = str(tg.get("botToken") or "")
-    bot = token.split(":")[0] if ":" in token else ""
-    cands = [os.environ.get("OPENCLAW_OWNER_CHAT_ID", "")] + list(tg.get("allowFrom") or []) \
-        + list((cfg.get("commands") or {}).get("ownerAllowFrom") or [])
-    chat = next((c for c in map(lambda v: _chat_id(v, bot), cands) if c), "")
+    tok = _own_tg_token(cfg)
+    bot = tok.split(":")[0] if ":" in tok else ""
+    pin = _chat_id(os.environ.get("OPENCLAW_OWNER_CHAT_ID", ""), bot, allow_operator=True)
+    directs = _direct_owner_chats(root, ceo)
+    chat = pin or (directs[0] if directs else "")
+    if not chat:
+        cands = list(tg.get("allowFrom") or []) + list((cfg.get("commands") or {}).get("ownerAllowFrom") or [])
+        chat = next((c for c in map(lambda v: _chat_id(v, bot), cands) if c), "")
     if not chat:
         return "app", "", ""
     acct = ""
@@ -468,17 +565,19 @@ def deliver(root, ceo, text, protocol=""):
     """The CEO agent says `text` to the owner. True when the send went out (or timed out, see below).
 
     Telegram: --deliver with an explicit --reply-channel and --reply-to (a bare --deliver cannot find
-    a chat and still exits 0). App chat: the turn runs in the CEO's main session, where the owner's
-    app chat lives. The same --session-key is used for both so the owner's reply lands in the session
+    a chat and still exits 0). No Telegram owner chat: refuses (returns False, prints why) and never
+    sends to the app chat. The same --session-key is used so the owner's reply lands in the session
     that was told how to run the naming chat."""
     prompt = ("Send the owner exactly the message between the lines. Reply with only that text, "
               "no changes, no extra words.\n---\n%s\n---\n%s" % (text, protocol))
     kind, chat, acct = owner_route(root, ceo)
-    argv = [openclaw_bin(), "agent", "--agent", ceo, "--session-key", "agent:%s:main" % ceo]
-    if kind == "telegram":
-        argv += ["--deliver", "--reply-channel", "telegram", "--reply-to", chat]
-        if acct:
-            argv += ["--reply-account", acct]
+    if kind != "telegram":
+        print("zhc-welcome: %s; refusing to send to channel=app" % OWNER_CHAT_UNRESOLVED)
+        return False
+    argv = [openclaw_bin(), "agent", "--agent", ceo, "--session-key", "agent:%s:main" % ceo,
+            "--deliver", "--reply-channel", "telegram", "--reply-to", chat]
+    if acct:
+        argv += ["--reply-account", acct]
     argv += ["--message-file", "-"]
     try:
         r = subprocess.run(argv, input=prompt, text=True, capture_output=True, timeout=SEND_TIMEOUT)
@@ -681,8 +780,10 @@ def cmd_start(a):
         ceo, items = build_plan(root)
         ok, why, built = any_gate(root)
         print("[dry-run] gate: %s (%s). Nothing is sent or written." % ("pass" if ok else "WOULD NOT SEND", why))
-        kind, _chat, _acct = owner_route(root, ceo) if ceo else ("app", "", "")
-        print("[dry-run] CEO agent: %s; channel: %s" % (ceo or "none found", kind))
+        kind, chat, _acct = owner_route(root, ceo) if ceo else ("app", "", "")
+        print("[dry-run] CEO agent: %s; channel: %s" % (
+            ceo or "none found",
+            "telegram %s" % chat if kind == "telegram" else "unresolved (refused: %s)" % OWNER_CHAT_UNRESOLVED))
         print("[message 1]\n%s\n" % welcome_text(built))
         for n, it in enumerate(items, 2):
             print("[message %d]\n%s\n" % (n, question_text(it)))
@@ -699,7 +800,8 @@ def cmd_start(a):
             lock.unlink(missing_ok=True)
     ok, why, built = any_gate(root)
     if not ok:
-        print("zhc-welcome: not yet (%s)" % why); return 0
+        print("zhc-welcome: not yet (%s)" % why)
+        return 1 if why == OWNER_CHAT_UNRESOLVED else 0
     ceo, items = build_plan(root)
     if not ceo:
         print("zhc-welcome: no CEO agent found; not sending"); return 0
@@ -711,7 +813,9 @@ def cmd_start(a):
             return 0
         if not deliver(root, ceo, welcome_text(built)):
             save_state(root, {"status": "pending-send", "failed_at": int(time.time())})
-            print("zhc-welcome: send failed; will retry next run"); return 1
+            print("zhc-welcome: send failed (%s); will retry next run" % (
+                "owner chat unresolved" if owner_route(root, ceo)[0] != "telegram" else "delivery"))
+            return 1
         # Message 1 is out: from here the marker is permanent, a retry never re-sends it.
         st = {"status": "asking", "sent_at": int(time.time()), "ceo": ceo,
               "queue": items, "index": 0, "answers": {}, "question_sent": False}
@@ -804,12 +908,16 @@ def _answer_locked(root, a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root")
+    ap.add_argument("--chat", default=None, help="explicit Telegram owner chat id (also OPENCLAW_OWNER_CHAT_ID); may be an operator id on the owner's own box")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("gate").set_defaults(fn=cmd_gate)
-    p = sub.add_parser("start"); p.add_argument("--dry-run", action="store_true"); p.set_defaults(fn=cmd_start)
+    p = sub.add_parser("gate"); p.add_argument("--chat", default=argparse.SUPPRESS); p.set_defaults(fn=cmd_gate)
+    p = sub.add_parser("start"); p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--chat", default=argparse.SUPPRESS); p.set_defaults(fn=cmd_start)
     sub.add_parser("next").set_defaults(fn=cmd_next)
     p = sub.add_parser("answer"); p.add_argument("--text", default=""); p.set_defaults(fn=cmd_answer)
     a = ap.parse_args(argv)
+    if getattr(a, "chat", None):
+        os.environ["OPENCLAW_OWNER_CHAT_ID"] = str(a.chat).strip()  # this process only: owner_route takes it as the pin
     return a.fn(a)
 
 
