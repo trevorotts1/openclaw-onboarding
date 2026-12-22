@@ -1,3 +1,10 @@
+## v2.0.11 - 2026-12-22 - verify golden pilot opens no Command Center card
+
+- `verify.sh`: the golden pilot now runs with `env -u COMMAND_CENTER_URL -u MISSION_CONTROL_URL` and `BOOK_WRITER_NO_BOARD=1`, so a post-copy verify never creates a real "Book Writer — tmp.*" Command Center task (card b23f4cc2 on a client box during the Dec 22 roll).
+- `run_book_writer.py`: `_mc_board_begin` skips when `BOOK_WRITER_NO_BOARD` is set (belt and braces; the mc_board no-op with no base URL stays the primary).
+- `ENGINE-PIN.sha256` re-minted by `verify.sh stamp-pin` for the changed orchestrator.
+- Regression test: `tests/unit/dec22-u21-book-writer-verify-no-board.test.py` (wired into qc-static) — staged `verify.sh` with `COMMAND_CENTER_URL`/`MISSION_CONTROL_URL` pointed at a local listener passes with ZERO requests (6 on the old tree), plus a control that a plain `_mc_board_begin` still posts.
+
 ## v2.0.5 - 2026-10-09 - operator wording scrub
 
 - Wording scrub, behavior identical: the two-strike gate block in SKILL.md says the unlock is operator-only (no personal name).
