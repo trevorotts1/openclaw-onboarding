@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Dec 20 (E.R. Spaulding box): the department fold's renames leave no move record, and
+"""Dec 20 (a client box): the department fold's renames leave no move record, and
 ready-check, which never read one, read the move as loss. Shapes are the box's real ones
 (billing -> finance-legal/billing-finance, creative-media dangling symlinks, presentations
 scheduler status, a retired head's cron job); every body is a placeholder, no client text.
-Run: python3 -I tests/unit/dec20-er-spaulding-moves.test.py
+Run: python3 -I tests/unit/dec20-fold-moves.test.py
 """
 import hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dec 19 (Beverly Sanders box): a machine-written block is not a client edit.
+"""Dec 19 (a client box): a machine-written block is not a client edit.
 
   C3     core_files syncs the recorded digest when the only drift is a ROLE-CARD
          span appended with its own blank lines (the seam), even if core_files

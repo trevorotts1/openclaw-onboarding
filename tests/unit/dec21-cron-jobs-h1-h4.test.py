@@ -181,7 +181,7 @@ class H1SessionShapes(Base):
         self.assertEqual(e[e.index("--session") + 1], "session:agent:dept-new:cron:k")
 
     def test_shape_isolated_target_with_agent_key_keeps_target(self):
-        # TEDCO shape (Aurelia Gardner, 2026-12-22): isolated stays isolated;
+        # isolated shape (2026-12-22): isolated stays isolated;
         # only the agent id inside the session key moves.
         e = self._edit_for({"id": "i", "name": "i", "agentId": "dept-old", "enabled": False,
                             "sessionKey": "agent:dept-old:main", "sessionTarget": "isolated"})

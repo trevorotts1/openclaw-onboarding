@@ -367,7 +367,7 @@ if [ "\${1:-}" = "install" ]; then
   if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/npm_half_new" ]; then rm -f "\$ENTRY"; echo "npm ERR! killed" >&2; exit 1; fi
   # a reinstall of the OLD build that leaves the same half-written tree
   if [ "\$VER" = "$OLD_V" ] && [ -f "\$STATE/half_old_install" ]; then rm -f "\$ENTRY"; fi
-  # Kofi Bryant 2026-12-15: the respawned NEW gateway is migrating agent databases, so it stops answering /healthz
+  # 2026-12-15: the respawned NEW gateway is migrating agent databases, so it stops answering /healthz
   if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/npm_kills_gateway_health" ]; then touch "\$STATE/healthz_down"; fi
   # npm_respawns_gateway: the install made launchd respawn the gateway ONCE (a new pid, as the new build starting).
   if [ "\$VER" = "$NEW_V" ] && [ -f "\$STATE/npm_respawns_gateway" ]; then printf '%s' "\$(( \$(cat "\$STATE/pid" 2>/dev/null) + 1 ))" > "\$STATE/pid"; fi
@@ -1149,7 +1149,7 @@ else
   fail "11n: last-ditch restore (rc=$RC11N, last-ditch ran=$LD11N). Output: $OUT11N"
 fi
 
-# 11o. KOFI'S SEQUENCE end to end: the gateway is replaced by a new process during the install-first step (the
+# 11o. LARGE-BOX SEQUENCE end to end: the gateway is replaced by a new process during the install-first step (the
 # respawned new build is migrating agent databases) and then ignores the stop signal. doctor hangs. The 300 s rule
 # (budget 2 s here, doctor bound 25 s) must kill doctor AT the budget, the previous build is never reinstalled
 # (it cannot read the migrated databases), the new build stays and the gateway comes back within the budget.
@@ -3560,7 +3560,7 @@ else
   fail "WS10-d1d: the mutation did not apply"
 fi
 
-# ── d5 (Dec 19 2026, er-spaulding: doctor killed AT 300s, outage measured 332s) ──
+# ── d5 (Dec 19 2026, a client box: doctor killed AT 300s, outage measured 332s) ──
 # a: the window closes a tenth of the budget early, so the restart after a kill fits inside the budget.
 ws10_box ws10d5
 OUTD5A="$(direct "$KH" "$KS" 'DOWN_BUDGET=300; DOWN_STARTED=$(( $(date +%s) - 275 )); _down_over_budget && echo over || echo inside')"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Item 45: the Command Center phase 7z ZHE gate must not fail an --update-only refresh on a box the
-# converter has not consolidated yet (Cheryl Guidry, Evelyn Bethune openclaw-c54p), but a consolidated
+# converter has not consolidated yet (two client boxes), but a consolidated
 # box that still misses core heads, and a full install, must still fail. Hermetic: extracts the real
 # gate block from run-full-install.sh and runs it against a fake prover.
 set -uo pipefail
@@ -32,10 +32,10 @@ run_case() {
 CONV='{"rosterModel":"core-v1","coreCompanyPhase":"retired"}'
 REC='{"completed":true}'
 
-run_case cheryl 1 true "" ""
-{ ! grep -q FAIL_INSTALL <<<"$OUT" && grep -q DEFERRED <<<"$OUT"; } && ok "unconverted box (no marker), update-only: gate deferred" || bad "cheryl: $OUT"
-run_case evelyn 1 true '{"rosterModel":"core-v1","coreCompanyPhase":"added"}' '{"completed":false}'
-{ ! grep -q FAIL_INSTALL <<<"$OUT" && grep -q DEFERRED <<<"$OUT"; } && ok "half-converted box (receipt completed=false): gate deferred" || bad "evelyn: $OUT"
+run_case unconverted 1 true "" ""
+{ ! grep -q FAIL_INSTALL <<<"$OUT" && grep -q DEFERRED <<<"$OUT"; } && ok "unconverted box (no marker), update-only: gate deferred" || bad "unconverted: $OUT"
+run_case halfconverted 1 true '{"rosterModel":"core-v1","coreCompanyPhase":"added"}' '{"completed":false}'
+{ ! grep -q FAIL_INSTALL <<<"$OUT" && grep -q DEFERRED <<<"$OUT"; } && ok "half-converted box (receipt completed=false): gate deferred" || bad "halfconverted: $OUT"
 run_case real 1 true "$CONV" "$REC"
 grep -q FAIL_INSTALL <<<"$OUT" && ok "consolidated box still missing heads: still fails" || bad "real: $OUT"
 run_case fresh 1 false "" ""

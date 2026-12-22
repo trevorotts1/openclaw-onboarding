@@ -875,7 +875,7 @@ oc_bounded_run() {
   if [ -z "$helper" ] || ! command -v python3 >/dev/null 2>&1; then
     # Never pretend this is bounded. Run it exactly as before, loudly, so the
     # gap is visible in the log instead of silent.
-    # Kofi Bryant 2026-12-15: an unbounded $(...) hung 9 hours. Prefer any real bound over none.
+    # 2026-12-15: an unbounded $(...) hung 9 hours. Prefer any real bound over none.
     if command -v timeout >/dev/null 2>&1; then timeout -k 5 "$secs" "$@"; return $?; fi
     if command -v gtimeout >/dev/null 2>&1; then gtimeout -k 5 "$secs" "$@"; return $?; fi
     if command -v perl >/dev/null 2>&1; then
@@ -7486,7 +7486,7 @@ oc_run_warn() {
 }
 oc_run_record_reap_dead() {
   # A previous run killed mid-flight (gateway stop, reboot) leaves state "running" with a dead pid
-  # (Eddie Otts 2026-12-15). Name it in this run's warnings; the "running" write that follows
+  # (2026-12-15). Name it in this run's warnings; the "running" write that follows
   # replaces it, so a dead marker can never be read as a live run or block this one.
   local _path _old
   _path="$(oc_run_record_path)" || return 0

@@ -64,7 +64,7 @@ REFRESH_ENV_VARS=(
 )
 
 # Operator Telegram chat IDs — NEVER send notifications here.
-# Trevor + LeAnne + Spaulding (from INSTALL-CONTRACT.md / ensure-pipeline-crons.sh).
+# The owner and operator team (from INSTALL-CONTRACT.md / ensure-pipeline-crons.sh).
 OPERATOR_CHAT_IDS_RE='^(5252140759|6663821679|6771245262)$'
 
 # ---------------------------------------------------------------------------
