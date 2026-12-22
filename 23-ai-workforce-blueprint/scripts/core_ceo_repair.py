@@ -737,6 +737,8 @@ def _head_card_for(db, group, company, live, ws_cols, ag_cols=None):
            "JOIN workspaces w ON w.id=a.workspace_id "
            "WHERE lower(a.openclaw_agent_id)=lower(?)" % active_expr)
     args = [head_id]
+    if "archived_at" in ws_cols:
+        sql += " AND w.archived_at IS NULL"  # a card in an archived workspace is never a live head
     if company is not None and "company_id" in ws_cols:
         sql += " AND w.company_id=?"
         args.append(company)
@@ -904,29 +906,57 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         agent = str(dept.get("agent") or "dept-%s" % dept_id)
                         if agent not in live or agent == ceo or agent in held:
                             continue
+                        live_only = " AND archived_at IS NULL" if "archived_at" in ws_cols else ""
+                        # an existing live head binding outranks picking a new workspace: a live workspace that
+                        # names a card in itself bound to this head (e.g. head-agent-marketing in ws marketing)
+                        # wins, then one naming any live-bound card, then the group's own row, then the lowest id.
+                        live_ws = " AND wa.archived_at IS NULL" if "archived_at" in ws_cols else ""
+                        own_card = any_card = ""
+                        bound_args = (agent, agent)
+                        if "head_agent_id" in ws_cols:
+                            own_card = ("CASE WHEN COALESCE(w.head_agent_id,'')<>'' AND w.head_agent_id IN "
+                                        "(SELECT a.id FROM agents a WHERE a.workspace_id=w.id AND lower(a.openclaw_agent_id)=lower(?)) "
+                                        "THEN 0 ELSE 1 END, ")
+                            any_card = ("CASE WHEN COALESCE(w.head_agent_id,'')<>'' AND w.head_agent_id IN "
+                                        "(SELECT a.id FROM agents a JOIN workspaces wa ON wa.id=a.workspace_id "
+                                        "WHERE lower(a.openclaw_agent_id)=lower(?)" + live_ws + ") THEN 0 ELSE 1 END, ")
+                            bound_args = (agent, agent)
+                        else:
+                            bound_args = ()
                         # one head row per company that has cards in this department, not just the first company
                         if has_co:
                             wids = []
                             for (co,) in db.execute("SELECT DISTINCT company_id FROM workspaces WHERE department_group=? "
-                                                    "AND company_id IS NOT NULL" + (" AND archived_at IS NULL" if "archived_at" in ws_cols else "")
-                                                    + co_sql,
+                                                    "AND company_id IS NOT NULL" + live_only + co_sql,
                                                     (dept_id,) + co_args).fetchall():
-                                w = db.execute("SELECT id FROM workspaces WHERE company_id=? AND slug=?", (co, dept_id)).fetchone() \
-                                    or db.execute("SELECT id FROM workspaces WHERE company_id=? AND department_group=? ORDER BY id LIMIT 1",
-                                                  (co, dept_id)).fetchone()
+                                w = db.execute("SELECT w.id FROM workspaces w WHERE w.company_id=? AND w.department_group=?" +
+                                               (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else "") +
+                                               " ORDER BY " + own_card + any_card +
+                                               "(lower(w.slug)=lower(?)) DESC, (lower(w.id)=lower(?)) DESC, w.id LIMIT 1",
+                                               (co, dept_id) + bound_args + (dept_id, dept_id)).fetchone()
                                 if w:
                                     wids.append(w[0])
                         else:
-                            got = db.execute("SELECT id FROM workspaces WHERE slug=?", (dept_id,)).fetchone()
+                            got = db.execute("SELECT w.id FROM workspaces w WHERE (lower(w.department_group)=lower(?) "
+                                             "OR lower(w.slug)=lower(?))" +
+                                             (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else "") +
+                                             " ORDER BY " + own_card + any_card +
+                                             "(lower(w.slug)=lower(?)) DESC, (lower(w.id)=lower(?)) DESC, w.id LIMIT 1",
+                                             (dept_id, dept_id) + bound_args + (dept_id, dept_id)).fetchone()
                             wids = [got[0]] if got else []
                         for wid in wids:
                             # prefer the card this group row names, then a card any workspace names as head, so the
-                            # unnamed duplicate is the one cleared below
-                            row = db.execute("SELECT id FROM agents WHERE lower(openclaw_agent_id)=lower(?) AND workspace_id=? "
-                                             "ORDER BY (id=(SELECT head_agent_id FROM workspaces WHERE id=?)) DESC, "
-                                             "(id IN (SELECT head_agent_id FROM workspaces WHERE COALESCE(head_agent_id,'')<>'')) DESC, id",
+                            # unnamed duplicate is the one cleared below. Only cards in LIVE workspaces count.
+                            live_card = ("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                                         "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.workspace_id=?" +
+                                         (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else ""))
+                            row = db.execute(live_card +
+                                             " ORDER BY (a.id=(SELECT head_agent_id FROM workspaces WHERE id=?)) DESC, "
+                                             "(a.id IN (SELECT head_agent_id FROM workspaces WHERE COALESCE(head_agent_id,'')<>'')) DESC, a.id",
                                              (agent, wid, wid)).fetchone() \
-                                or db.execute("SELECT id FROM agents WHERE id=? AND workspace_id=?",
+                                or db.execute("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                                              "WHERE a.id=? AND a.workspace_id=?" +
+                                              (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else ""),
                                               ("head-agent-%s" % wid, wid)).fetchone()
                             if row:
                                 hid = row[0]
@@ -965,10 +995,14 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                                 _dead = ("(head_agent_id IS NULL OR head_agent_id='' OR head_agent_id NOT IN "
                                          "(SELECT id FROM agents WHERE COALESCE(openclaw_agent_id,'')<>''))")
                                 db.execute("UPDATE workspaces SET head_agent_id=? WHERE id=? AND " + _dead, (hid, wid))
-                                # folded old cards of this company+department keep no head unless a live agent answers for it
+                                # folded old cards of this company+department keep no head unless a live agent answers for it.
+                                # Never clear a LIVE workspace that names a head card: the live workspaces of a group
+                                # legitimately share one head, and clearing them is what left board_unresolved=5.
+                                _keep = " AND archived_at IS NOT NULL" if "archived_at" in ws_cols else ""
                                 db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE department_group=? AND id<>? "
                                            "AND (head_agent_id=? OR (head_agent_id IS NOT NULL AND head_agent_id<>'' AND head_agent_id NOT IN "
                                            "(SELECT id FROM agents WHERE COALESCE(openclaw_agent_id,'')<>'')))"
+                                           + _keep
                                            + (" AND company_id IS (SELECT company_id FROM workspaces WHERE id=?)" if has_co else ""),
                                            (dept_id, wid, hid) + ((wid,) if has_co else ()))
             # persona assignments keyed to a retired department follow it to the group
