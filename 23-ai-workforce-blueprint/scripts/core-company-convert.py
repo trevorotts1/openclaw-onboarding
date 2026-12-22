@@ -1114,6 +1114,10 @@ def plan_add(box, state, plan=None):
         return [], {"heads": [], "custom": [], "depts_root": str(departments_root(box, state))}
     live_ids = {rid.lower() for rid in _live_ids(cfg)}
     _journal_all = set(_journal_ids(box)[1])
+    # D2: a converter-retired department never comes back, even when a caller
+    # passes a stale plan. Compare bare and dept- forms.
+    _retired = {str(x).lower() for x in (rows.get("removed_departments") or ())}
+    _retired |= {"dept-%s" % x for x in list(_retired) if not x.startswith("dept-")}
     # F1 (RC1): resolve every department's folder across every tree; a head
     # whose folder lives only in a second tree registers at that folder.
     _trees = departments_trees(box, state)
@@ -1127,6 +1131,8 @@ def plan_add(box, state, plan=None):
         # F1: never re-register retired id; pre-repair clears live rows, but
         # a row with no live entry here blocks the add until repair runs.
         if agent_id.lower() in _journal_all:
+            continue
+        if agent_id.lower() in _retired:
             continue
         if not agent_id or agent_id.lower() in live_ids or agent_id in ADD_GUARD:
             continue
@@ -5831,6 +5837,7 @@ def do_check(box, as_json=False):
               "would_add": [a["id"] for a in adds],
               "would_retire": allow, "marker": state.get(MARKER_KEY),
               "held": plan.get("held") or [],
+              "unknown_departments": plan.get("unknown_departments") or [],
               "expected": plan.get("expected_agents") or [],
               "live": _live_ids(box.cfg())}
     if as_json:
@@ -5842,6 +5849,8 @@ def do_check(box, as_json=False):
             print("  add    %-30s %s" % (row["id"], row["name"]))
         for agent_id in allow:
             print("  fold   %s" % agent_id)
+        for slug in plan.get("unknown_departments") or []:
+            print("  unknown %s" % slug)
     if is_done and not adds and not allow:
         return _emit(box, "consolidated", plan=plan)
     return _emit(box, "work", plan=plan)
@@ -6458,7 +6467,9 @@ def plan_roster(state, cfg, jobs=None, live=None):
             "held": rows.get("held", []),
             "client_owned": rows.get("client_owned", []),
             "move_bindings": rows.get("move_bindings", []),
-            "move_jobs": rows.get("move_jobs", [])}
+            "move_jobs": rows.get("move_jobs", []),
+            "removed_departments": rows.get("removed_departments", []),
+            "unknown_departments": rows.get("unknown_departments", [])}
 
 
 def planner_name():
@@ -6818,6 +6829,109 @@ def _move_jobs(box, agent_id, head_id, failed=None, disabled_duplicates=None):
     return True, "", moved
 
 
+def _utc_now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _mark_retired(state, agent_id, head_id=""):
+    """D2: record a converter fold so the planner never re-adds a folded dept.
+
+    Appends {"id", "slug", "head", "utc"} to state["convertRetired"] once per
+    id. This is a machine list (not an owner decline), so the roster honours
+    it for custom heads only, never for a standard head (D4).
+    """
+    rows = state.get("convertRetired")
+    if not isinstance(rows, list):
+        rows = []
+    agent_id = str(agent_id or "").strip()
+    if not agent_id:
+        return
+    slug = agent_id[5:] if agent_id.startswith("dept-") else agent_id
+    for row in rows:
+        if isinstance(row, dict) and str(row.get("id") or "") == agent_id:
+            if head_id and not row.get("head"):
+                row["head"] = head_id
+            state["convertRetired"] = rows
+            return
+    rows.append({"id": agent_id, "slug": slug, "head": str(head_id or ""), "utc": _utc_now()})
+    state["convertRetired"] = rows
+
+
+def _unmark_retired(state, agent_id):
+    """D2: a rolled-back fold leaves convertRetired (it is live again)."""
+    agent_id = str(agent_id or "").strip().lower()
+    slug = agent_id[5:] if agent_id.startswith("dept-") else agent_id
+    rows = state.get("convertRetired")
+    if not isinstance(rows, list):
+        return
+    keep = []
+    for row in rows:
+        if isinstance(row, dict):
+            rid = str(row.get("id") or "").strip().lower()
+            rslug = str(row.get("slug") or "").strip().lower()
+            if rid in (agent_id, slug) or rslug in (agent_id, slug) \
+                    or "dept-%s" % rslug in (agent_id, slug):
+                continue
+        elif str(row).strip().lower() in (agent_id, slug):
+            continue
+        keep.append(row)
+    state["convertRetired"] = keep
+
+
+def _keep_agent(state, agent_id, reason, by="operator"):
+    """D3: record a named keep in state["keptAgents"] (no duplicates)."""
+    rows = state.get("keptAgents")
+    if not isinstance(rows, list):
+        rows = []
+    agent_id = str(agent_id or "").strip()
+    if not agent_id:
+        return
+    for row in rows:
+        if isinstance(row, dict) and str(row.get("id") or "") == agent_id:
+            if reason:
+                row["reason"] = str(reason)
+            row.setdefault("by", by)
+            row.setdefault("utc", _utc_now())
+            state["keptAgents"] = rows
+            return
+    rows.append({"id": agent_id, "reason": str(reason or ""), "by": str(by or ""),
+                 "utc": _utc_now()})
+    state["keptAgents"] = rows
+
+
+def _unkeep_agent(state, agent_id):
+    """D3: drop a keptAgents row by id."""
+    agent_id = str(agent_id or "").strip().lower()
+    rows = state.get("keptAgents")
+    if not isinstance(rows, list):
+        return
+    state["keptAgents"] = [
+        row for row in rows
+        if str((row.get("id") if isinstance(row, dict) else row) or "").strip().lower() != agent_id]
+
+
+def _keep_command(box, agent_id, reason, unkeep=False):
+    """D3: --keep ID --reason TEXT / --unkeep ID, on the live roster only."""
+    agent_id = str(agent_id or "").strip()
+    if not agent_id:
+        return _emit(box, "refused", reason="--keep/--unkeep needs an id")
+    live = {str(x).lower() for x in _live_ids(box.maybe_cfg())}
+    if unkeep:
+        def drop(st):
+            _unkeep_agent(st, agent_id)
+        _state_update(box, drop)
+        print("%s unkept %s" % (P, agent_id))
+        return 0
+    if agent_id.lower() not in live:
+        print("%s refused: --keep id is not live: %s" % (P, agent_id))
+        return _emit(box, "refused", reason="keep id not live: %s" % agent_id)
+    def keep(st):
+        _keep_agent(st, agent_id, reason)
+    _state_update(box, keep)
+    print("%s kept %s (%s)" % (P, agent_id, reason or "no reason given"))
+    return 0
+
+
 def _fold_one(box, receipt, agent_id, head_id):
     """One agent: record, move bindings, move jobs, remove, prove. Never blind."""
     active, unreadable = _active_recently({agent_id})
@@ -6844,6 +6958,7 @@ def _fold_one(box, receipt, agent_id, head_id):
             if moved_ref:
                 row["delegation_retargeted"] = moved_ref
             row["done"] = True
+            _state_update(box, lambda st: _mark_retired(st, agent_id, head))
             flush_receipt(box, receipt)
         return "ok", "already gone"
     row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
@@ -6960,6 +7075,8 @@ def _fold_one(box, receipt, agent_id, head_id):
         row["delegation_retargeted"] = moved_ref
     row["done"] = True
     row.pop("restored", None)  # a finished fold clears a stale restore flag
+    # D2: the department stays retired -- nothing re-adds it on a later run.
+    _state_update(box, lambda st: _mark_retired(st, agent_id, head_id))
     flush_receipt(box, receipt)
     # F1 (rerun2 item 1): a successful delete leaves a 'retiring' journal row.
     # The gateway refuses to start while that row exists for a configured id;
@@ -7040,6 +7157,11 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
             _cron_set_enabled(key, True, box)
     row["done"] = False
     row["restored"] = True
+    # D2: the department is back, so a later --check must not suppress it.
+    try:
+        _state_update(box, lambda st: _unmark_retired(st, agent_id))
+    except Exception:  # noqa: BLE001 - the entry is back; the state write is best-effort
+        pass
 
 
 def _restore_cc_tasks(box, receipt, ids):
@@ -7517,6 +7639,27 @@ def _repair_blockers(box):
     return out
 
 
+def _migrate_convert_retired(box, receipt):
+    """D2 one-time: every receipt row done and not restored gets a convertRetired entry.
+
+    Older boxes folded departments before convertRetired existed. This reads
+    the receipt (done, not restored) and ensures the state entry exists; entries
+    the lanes wrote into removedDepartments stay where they are.
+    """
+    rows = [r for r in (receipt or {}).get("retired") or []
+            if isinstance(r, dict) and r.get("done") and not r.get("restored")
+            and r.get("id")]
+    if not rows:
+        return
+    def mutate(st):
+        for row in rows:
+            _mark_retired(st, str(row.get("id")), str(row.get("head") or ""))
+    try:
+        _state_update(box, mutate)
+    except Exception:  # noqa: BLE001 - the migration is best-effort
+        pass
+
+
 def _do_convert(box):
     canary_refusal = _canary_gate(box)
     if canary_refusal:
@@ -7572,6 +7715,7 @@ def _do_convert(box):
             _pre.setdefault("added", [])
             _pre.setdefault("retired", [])
             flush_receipt(box, _pre)
+        _migrate_convert_retired(box, _pre)  # D2 one-time
         ok_moved, why_moved = _moved_digests_ok(
             _pre, departments_trees(box, state), box.agents, box=box)
         if not ok_moved:
@@ -8039,6 +8183,7 @@ def _do_convert(box):
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan2)
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
+        _migrate_convert_retired(box, receipt)  # D2 one-time
         receipt["completed"] = True
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
         receipt["step_failures"] = {}
@@ -8321,6 +8466,20 @@ def do_rollback(box, remove_heads=False, only=None):
             if key and _openclaw() is not None:
                 _cron_set_enabled(key, True, box)
         restored += 1
+        # D2: the rolled-back department is live again and must not stay
+        # suppressed as converter-retired.
+        try:
+            _state_update(box, lambda st, _aid=agent_id: _unmark_retired(st, _aid))
+        except Exception:  # noqa: BLE001 - the entry is back; state write best-effort
+            pass
+        # D3 (A4 step 5): a rollback of one fold keeps that agent kept, so no
+        # later run folds it again.
+        if only:
+            try:
+                _state_update(box, lambda st, _aid=agent_id: _keep_agent(
+                    st, _aid, "restored by rollback --only"))
+            except Exception:  # noqa: BLE001
+                pass
     if remove_heads:
         for row in receipt.get("added") or []:
             agent_id = row.get("id")
@@ -8596,6 +8755,10 @@ def main(argv=None):
     parser.add_argument("--prior-bytes", choices=("-",),
                         help="read the file's earlier text from stdin (never written to disk)")
     parser.add_argument("--reason", help="why the digest changed (audit row)")
+    parser.add_argument("--keep", metavar="ID",
+                        help="record a named keep in build-state keptAgents (with --reason)")
+    parser.add_argument("--unkeep", metavar="ID",
+                        help="drop an id from build-state keptAgents")
     args = parser.parse_args(argv)
     box = Box(resolve_root(args.root))
     if not box.config.is_file():
@@ -8611,6 +8774,13 @@ def main(argv=None):
         return _emit(box, "refused", reason="openclaw.json is not strict JSON")
     _bind_ceo(box)
     try:
+        if args.keep or args.unkeep:
+            if is_root():
+                print("%s refused: running as root" % P)
+                return _emit(box, "refused", reason="running as root")
+            if args.unkeep:
+                return _keep_command(box, args.unkeep, args.reason, unkeep=True)
+            return _keep_command(box, args.keep, args.reason)
         if args.rerecord_moved:
             if args.prior_bytes != "-":
                 return _emit(box, "refused", reason="--prior-bytes - is required")
