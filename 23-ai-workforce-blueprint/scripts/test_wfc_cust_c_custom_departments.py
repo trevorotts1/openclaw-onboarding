@@ -102,12 +102,16 @@ def _function_nodes(names):
     tree = ast.parse(BUILDER.read_text(encoding="utf-8"))
     nodes = [n for n in tree.body
              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
+    # Fable Dec 21 E1: the three alias tables are views built from
+    # department-aliases.json by _alias_table; exec that helper too.
+    helper = [n for n in tree.body
+              if isinstance(n, ast.FunctionDef) and n.name == "_alias_table"]
     assigns = [n for n in tree.body
                if isinstance(n, ast.Assign)
                and all(isinstance(t, ast.Name) for t in n.targets)
                and all(t.id in ("CANONICAL_ID_ALIASES", "CANONICAL_VARIANT_SLUGS",
                                 "_CUSTOM_STOPWORDS") for t in n.targets)]
-    return nodes + assigns
+    return nodes + helper + assigns
 
 
 def load_builder_surface(names):
