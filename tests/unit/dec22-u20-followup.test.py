@@ -3,7 +3,7 @@
 
     python3 -I tests/unit/dec22-u20-followup.test.py
 
-Beverly Grandison's box: --apply refused departments/marketing-growth/MEMORY.md
+A client box: --apply refused departments/marketing-growth/MEMORY.md
 ("moved file digest mismatch") because the live agent appended a dated note
 after the move and the CORE-05 blocks were regenerated. The recorded
 outside-blocks digest is still the exact prefix of the live outside-blocks
