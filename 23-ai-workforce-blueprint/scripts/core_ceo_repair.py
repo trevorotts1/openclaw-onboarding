@@ -794,12 +794,19 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         held.add(agent)
             result["held"] = sorted(held)
             if has_oco:
-                sql = "SELECT a.id, a.openclaw_agent_id FROM agents a"
+                sql = "SELECT a.id, a.openclaw_agent_id, a.is_master FROM agents a" \
+                    if "is_master" in ag_cols else "SELECT a.id, a.openclaw_agent_id, 0 FROM agents a"
                 args = ()
                 if tenant and has_co:
                     sql += " JOIN workspaces w ON w.id=a.workspace_id AND w.company_id=?"
                     args = (tenant,)
-                for aid, bound in db.execute(sql, args).fetchall():
+                # U2: the CEO card of an older build was bound to the literal ``main``
+                # (or dept-ceo) when the box's CEO is another agent: re-point it to the
+                # live CEO (never leave it flagged as dead-bound). A card that is not
+                # the master card is unbound, the same as any other retired binding;
+                # the one-card-per-live-id dedupe below settles any duplicate.
+                legacy_ceo = ("main", "dept-ceo")
+                for aid, bound, is_master in db.execute(sql, args).fetchall():
                     if bound and bound.lower() in low_live:
                         continue
                     if not bound and aid in live:
@@ -807,6 +814,13 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         result["rebound"] += 1
                         continue
                     if not bound:
+                        continue
+                    if bound.lower() in legacy_ceo and ceo.lower() in low_live \
+                            and int(is_master or 0) == 1:
+                        was.setdefault(aid, bound)
+                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=? AND openclaw_agent_id=?",
+                                   (ceo, aid, bound))
+                        result["ceo_card"] += 1
                         continue
                     was.setdefault(aid, bound)
                     if "head_agent_id" in ws_cols:
@@ -904,6 +918,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                             result["personas"] = result.get("personas", 0) + 1
             if "is_master" in ag_cols:
                 want = desired_names(cfg, state, tbl).get(ceo) or str(rows[ceo].get("name") or "")
+                ceo_live = ceo.lower() in low_live
                 for aid, name, bound in db.execute(
                         "SELECT id, name, %s FROM agents WHERE is_master=1" % (
                             "openclaw_agent_id" if has_oco else "''")).fetchall():
@@ -917,12 +932,45 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                 # card answers from nothing the board can prove. Make one in the CEO's own workspace.
                 ceo_ws = db.execute("SELECT id FROM workspaces WHERE lower(slug)='ceo'%s" % (
                     " AND archived_at IS NULL" if "archived_at" in ws_cols else "")).fetchone()
-                if ceo_ws and has_oco and not db.execute(
+                if ceo_ws and has_oco and ceo_live and not db.execute(
                         "SELECT 1 FROM agents WHERE lower(openclaw_agent_id)=lower(?)", (ceo,)).fetchone():
                     db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, "
                                "openclaw_agent_id) VALUES (?,?,?,?,1,?)",
                                ("ceo-agent-%s" % ceo_ws[0], ceo_ws[0], want, "CEO", ceo))
                     result["ceo_card"] += 1
+            # U2: one card per live CEO id, per company (the head cards already do this in the
+            # loop above: the Command Center resolver holds a task when two live rows share one
+            # runtime id). The active/master/company-matching card keeps the id; every other
+            # card carrying it is unbound (``was`` records what it held) - never deleted.
+            if has_oco and ceo.lower() in low_live:
+                co_sel = "COALESCE(w.company_id,'')" if has_co else "''"
+                co_sql_card = " AND w.company_id=?" if tenant and has_co else ""
+                rows_ceo = db.execute(
+                    "SELECT a.id, a.openclaw_agent_id, COALESCE(%s,1), COALESCE(%s,0), a.workspace_id, "
+                    "COALESCE(w.slug,''), %s "
+                    "FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                    "WHERE lower(a.openclaw_agent_id)=lower(?)" % (
+                        "a.is_active" if has_active else "1",
+                        "a.is_master" if "is_master" in ag_cols else "0", co_sel) + co_sql_card,
+                    ([ceo] + ([tenant] if tenant and has_co else []))).fetchall()
+                groups = {}
+                for aid, bound, active, is_master, wsid, slug, company in rows_ceo:
+                    groups.setdefault(company, []).append(
+                        (str(aid), str(bound), int(active or 0), int(is_master or 0), str(wsid), str(slug)))
+                for _company, cards in groups.items():
+                    if len(cards) < 2:
+                        continue
+                    # the owner keeps the id: active first, then the master CEO card, then a
+                    # company-matching (non-default) workspace, then the workspace id.
+                    keeper = max(cards, key=lambda c: (
+                        c[2], c[3], 0 if c[5].lower() == "default" else 1, c[4]))
+                    for c in cards:
+                        if c[0] == keeper[0]:
+                            continue
+                        was.setdefault(c[0], c[1])
+                        db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=? AND openclaw_agent_id=?",
+                                   (c[0], c[1]))
+                        result["rebound"] += 1
             # G2: open tasks on inactive, unbound or dead-bound cards move to the same-company group head
             if "department_group" in ws_cols and has_oco:
                 _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result)
