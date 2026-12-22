@@ -5215,7 +5215,8 @@ def _cron_session_target_for(job, head_id):
     ``session:agent:<old>:<rest>`` -> ``session:agent:<new>:<rest>``. The gateway
     resolves a job's session from ``sessionTarget`` before ``sessionKey``, so a
     target left on the old agent is refused ("session key belongs to <old>")
-    even when the key moved. ``main``/``isolated``/``current`` follow the agent.
+    even when the key moved. ``main`` follows the agent; ``isolated`` and
+    ``current`` name no agent and stay as-is, so they return None here too.
     """
     target = str(job.get("sessionTarget") or "")
     if not target.startswith("session:"):
@@ -5326,9 +5327,12 @@ def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
     job's session key and agent-scoped session target move to the new agent in
     the same edit; a build that cannot pass one the job needs is not asked to
     edit at all (the job stays whole on the old agent). H1: a job whose session
-    key is agent-scoped but whose target is empty/``main``/``isolated`` also
+    key is agent-scoped but whose target is empty/``main`` also
     passes ``--session session:<moved key>`` so the gateway resolves the moved
-    key. Enabled state and schedule are never passed, so they stay as they are.
+    key. An ``isolated``/``current`` target stays as-is: only the key moves,
+    never a ``--session`` flag (a re-point must not turn ``isolated`` into
+    ``session:<key>``; Aurelia Gardner's two TEDCO jobs proved that).
+    Enabled state and schedule are never passed, so they stay as they are.
     H2: a refusal naming the automation's stored account retries once with the
     job's OWN inferenceBinding as ``--model <provider>/<model>@<profileId>``
     (no model is chosen here), followed by ``--clear-model`` when the job had
@@ -5356,11 +5360,13 @@ def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
     moved_key = _cron_session_key_for(job, head_id) if job else None
     moved_target = _cron_session_target_for(job, head_id) if job else None
     session_pairs = [("--session-key", moved_key), ("--session", moved_target)]
-    if moved_key and not moved_target:
+    job_target = str((job or {}).get("sessionTarget") or "")
+    if moved_key and not moved_target and job_target not in ("isolated", "current"):
         # UNDETERMINED on 2026.12.16: whether the gateway refuses a moved key
-        # when the target is empty/main/isolated. When the build offers
-        # --session, also pass session:<moved key>; a build without the flag
-        # is asked --session-key alone, as before.
+        # when the target is empty/main. When the build offers --session, also
+        # pass session:<moved key>; a build without the flag is asked
+        # --session-key alone, as before. An isolated/current target names no
+        # agent and must stay as-is: the key moves, --session is never passed.
         if any(t == "--session" or t.startswith("--session=") for t in tokens):
             session_pairs[1] = ("--session", "session:" + moved_key)
     for opt, value in session_pairs:
