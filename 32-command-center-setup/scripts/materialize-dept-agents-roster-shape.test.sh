@@ -312,5 +312,57 @@ pass "T7: a head with no name at all still gets one"
   || fail "T7: this run wrote a model/thinkingDefault/provider/models setting onto an agent (only main's pre-existing one may carry one)"
 pass "T7: no model, thinkingDefault, provider or models setting is written on any agent"
 
+# ─── T8: folder names that are not departments become NO agents (J1) ─────────
+# Fable Dec 21 plan unit J1. On main each of these became dept-<name>
+# (observed on client boxes: dept-company, dept-departments, dept-memory,
+# dept-total-departments, dept-total-roles). They must
+# be skipped on EVERY path -- legacy and core-v1 alike -- and the ordinary
+# folder in the control still registers.
+BOXJ="$WORK/junk-folders"
+mkbox "$BOXJ" "$LEGACY" departments company memory identity-archive runs total-departments total-roles
+OUT8="$(runbox "$BOXJ")" || fail "T8: script exited non-zero: $OUT8"
+CFGJ="$BOXJ/.openclaw/openclaw.json"
+[ "$(cfg_probe "$CFGJ" "[a.get('id') for a in ag['list']]")" = "['main']" ] \
+  || fail "T8: a junk folder name became an agent: $(cfg_probe "$CFGJ" "[a.get('id') for a in ag['list']]")"
+echo "$OUT8" | grep -q "added 0 agents" \
+  || fail "T8: junk-only box did not report 0 agents added: $OUT8"
+pass "T8: junk folder names (departments, company, memory, identity-archive, runs, total-departments, total-roles) create zero agents (legacy path)"
+
+BOOLJ="$WORK/junk-folders-control"
+mkbox "$BOOLJ" "$LEGACY" marketing departments company
+runbox "$BOOLJ" >/dev/null || fail "T8b: script exited non-zero"
+[ "$(cfg_probe "$BOOLJ/.openclaw/openclaw.json" "[a.get('id') for a in ag['list']]")" = "['main', 'dept-marketing']" ] \
+  || fail "T8b: a real department was dropped by the junk filter: $(cfg_probe "$BOOLJ/.openclaw/openclaw.json" "[a.get('id') for a in ag['list']]")"
+pass "T8b: control -- a real department beside junk folders still registers; only the junk names are skipped"
+
+# ─── T9: core-v1 refuses an ours-old role folder (J2) ────────────────────────
+# Fable Dec 21 plan unit J2. A role folder healer-marketing must register
+# NOTHING on a core-v1 box (one refusal line), while the standard head beside
+# it still registers.
+BOXJ2="$WORK/core-v1-old-id"
+mkbox "$BOXJ2" "$MODERN" healer-marketing marketing-growth cc-sales
+python3 - "$BOXJ2/.openclaw/workspace/.workforce-build-state.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+st = json.load(open(p))
+st["rosterModel"] = "core-v1"
+st["departments"] = [{"slug": "marketing-growth", "name": "Marketing"},
+                     {"slug": "healer-marketing", "name": "Healer Marketing"}]
+json.dump(st, open(p, "w"))
+PY
+OUT9="$(runbox "$BOXJ2")" || fail "T9: script exited non-zero: $OUT9"
+CFGJ2="$BOXJ2/.openclaw/openclaw.json"
+for bad in dept-healer-marketing dept-cc-sales; do
+  [ "$(cfg_probe "$CFGJ2" "'$bad' in ag['entries']")" = "False" ] \
+    || fail "T9: $bad was REGISTERED on a core-v1 box"
+done
+[ "$(cfg_probe "$CFGJ2" "'dept-marketing-growth' in ag['entries']")" = "True" ] \
+  || fail "T9: the standard head dept-marketing-growth was not registered"
+echo "$OUT9" | grep -q "refused dept-healer-marketing" \
+  || fail "T9: no refusal line for dept-healer-marketing. Output: $OUT9"
+echo "$OUT9" | grep -q "refused dept-cc-sales" \
+  || fail "T9: no refusal line for dept-cc-sales. Output: $OUT9"
+pass "T9: a core-v1 box refuses ours-old ids (healer-marketing, cc-sales) with one line each; the standard head still registers"
+
 echo ""
 echo "All materialize-dept-agents.sh roster-shape tests passed."
