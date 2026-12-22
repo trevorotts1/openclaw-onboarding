@@ -727,7 +727,11 @@ def _head_card_for(db, group, company, live, ws_cols, ag_cols=None):
     an earlier pass, e.g. Star Bobatoon / Lyric Hawkins Mac), reactivate it the
     way the Command Center's own roster reconciliation does (is_active = 1) and
     return it: the runtime runs this live head, so its card is active."""
-    head_id = _head_agent(group)
+    return _card_for_head(db, _head_agent(group), group, company, live, ws_cols, ag_cols)
+
+
+def _card_for_head(db, head_id, hint, company, live, ws_cols, ag_cols=None):
+    """Active card bound to live ``head_id`` in one company (reactivated if inactive)."""
     if not head_id or head_id.lower() not in {x.lower() for x in live}:
         return ""
     ag = set(ag_cols) if ag_cols is not None else set(_cols(db, "agents"))
@@ -743,7 +747,7 @@ def _head_card_for(db, group, company, live, ws_cols, ag_cols=None):
         sql += " AND w.company_id=?"
         args.append(company)
     sql += " ORDER BY %s DESC, (lower(w.slug)=lower(?) OR lower(w.id)=lower(?)) DESC, a.id" % active_expr
-    args += [group, group]
+    args += [hint or "", hint or ""]
     row = db.execute(sql + " LIMIT 1", args).fetchone()
     if not row:
         return ""
@@ -765,6 +769,59 @@ def _head_agent(group, tbl=None):
     return str(dept.get("agent") or ("dept-%s" % g))
 
 
+def _no_group_card_for(db, card_id, slug, company, state, tbl, live, ws_cols, ag_cols):
+    """U18: target card for a stale task on a workspace with no department_group.
+    A recorded keep (keptAgents, or its da-agent-<slug> alias) lands on the live kept
+    agent's active card; a custom head whose name the alias map folds into a live
+    shipped group lands on that group's head card. "" when nothing resolves."""
+    live_by = {str(x).lower(): str(x) for x in live}
+    st = _state_dict(state)
+    card = str(card_id or "").strip().lower()
+    card_slug = re.sub(r"^(?:da-agent-|head-agent-|dept-)", "", card)
+    for kept_id in sorted(roster._kept_agent_ids(st)):
+        k = str(kept_id).strip().lower()
+        k_slug = k[5:] if k.startswith("dept-") else k
+        if card == k or card_slug == k_slug:
+            head = live_by.get(k) or live_by.get("dept-" + k_slug) or live_by.get(k_slug)
+            return _card_for_head(db, head or kept_id, k_slug, company, live, ws_cols, ag_cols)
+    names = [slug, card_slug]
+    slug_l = str(slug or "").lower()
+    try:
+        labels = roster._custom_departments(st, tbl or table())
+    except Exception:  # noqa: BLE001 - a broken state never blocks the board
+        labels = {}
+
+    def abbrev(key):
+        # "Gov Contracting" declared without a slug matches workspace gov-contracting
+        kt, wt = key.split("-"), slug_l.split("-")
+        return key != slug_l and len(kt) == len(wt) and all(
+            x == y or (min(len(x), len(y)) >= 2 and (x.startswith(y) or y.startswith(x)))
+            for x, y in zip(kt, wt))
+
+    for key, label in labels.items():
+        k = str(key).lower()
+        if k in (slug_l, "dept-" + slug_l) or k == card_slug or abbrev(k):
+            names.append(label)
+    # the build-state department row carries the client's display name
+    for row in st.get("departments") or ():
+        if isinstance(row, dict) and str(row.get("slug") or row.get("id") or "").lower() == str(slug or "").lower():
+            names.append(row.get("name") or row.get("label") or "")
+    seen = set()
+    for name in names:
+        s = roster._slugify(name)
+        if not s or s in seen:
+            continue
+        seen.add(s)
+        info = _resolve_ours(s, tbl)
+        group = info.get("group") if info.get("kind") in ("old", "junk") else None
+        if not group:
+            detail = roster.department_for_specialty(s, tbl)
+            group = detail[0] if detail else None
+        if group:
+            return _card_for_head(db, _head_agent(group, tbl), group, company, live, ws_cols, ag_cols)
+    return ""
+
+
 def reconcile_cc(db_path, cfg, state, tbl=None):
     """Make the board match the live roster; never deletes a row.
 
@@ -775,8 +832,9 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
       never rebound to the head: that is the duplicate the resolver calls
       ambiguous. A legacy card a workspace names as head first drops that link;
     - open tasks on inactive, unbound or dead-bound cards move to the
-      same-company group head card (``tasks_moved`` for rollback; cards with no
-      group are left and counted in ``tasks_left``);
+      same-company group head card (``tasks_moved`` for rollback; with no
+      department_group a recorded keep's or custom head's card follows its live
+      head, and an unresolved card is left and counted in ``tasks_left``);
     - the master (CEO) card carries the CEO name and the CEO's runtime id.
     Writes are restricted to the tenant company (``tenant``); other companies
     are reported in ``others`` and never changed. Returns a dict of counts
@@ -1077,7 +1135,8 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         result["rebound"] += 1
             # G2: open tasks on inactive, unbound or dead-bound cards move to the same-company group head
             if "department_group" in ws_cols and has_oco:
-                _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result)
+                _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result,
+                                 state=state, tbl=tbl)
     finally:
         db.close()
     return result
@@ -1101,7 +1160,7 @@ def _drop_retired_ws_head(db, ws_cols, live, low_live, card_id, tenant):
         db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE id=?", (wid,))
 
 
-def _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result):
+def _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result, state=None, tbl=None):
     """G2, inside reconcile_cc's transaction: move open tasks off inactive/unbound/dead-bound
     cards to the same-company group head card; compare-and-set on the old assignee."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone():
@@ -1115,7 +1174,7 @@ def _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result):
     has_version = "assignment_version" in t_cols
     ph = ",".join("?" * len(_OPEN_TASK_EXCLUDED))
     sql = ("SELECT t.id, t.assigned_agent_id, a.id, COALESCE(a.openclaw_agent_id,''), COALESCE(%s,1), "
-           "w.company_id, COALESCE(w.department_group,'') "
+           "w.company_id, COALESCE(w.department_group,''), COALESCE(w.slug,'') "
            "FROM tasks t JOIN agents a ON a.id=t.assigned_agent_id "
            "JOIN workspaces w ON w.id=a.workspace_id "
            "WHERE COALESCE(t.assigned_agent_id,'')<>'' "
@@ -1127,12 +1186,15 @@ def _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result):
     if tenant and has_co:
         sql += " AND w.company_id=?"
         args.append(tenant)
-    for tid, assigned, aid, bound, active, company, group in db.execute(sql + " ORDER BY t.id", args).fetchall():
+    for tid, assigned, aid, bound, active, company, group, slug in db.execute(sql + " ORDER BY t.id", args).fetchall():
         stale = (has_active and int(active or 0) == 0) or not bound or bound.lower() not in low_live
         if not stale:
             continue
         group = str(group or "").strip()
-        target = _head_card_for(db, group, company, live, ws_cols, ag_cols) if group else ""
+        if group:
+            target = _head_card_for(db, group, company, live, ws_cols, ag_cols)
+        else:
+            target = _no_group_card_for(db, aid, slug, company, state, tbl, live, ws_cols, ag_cols)
         if not target or target == aid:
             result["tasks_left"] += 1
             continue
