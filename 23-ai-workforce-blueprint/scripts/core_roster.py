@@ -663,6 +663,15 @@ def _client_owned_ids(state, live_by_id):
     kept = _kept_agent_ids(state)
     owned = {}
     declared_slugs = set(declared) | {_slugify(slug) for slug in declared}
+    # D3: named keeps recorded in build state (keptAgents) are the client's,
+    # whatever their name; a kept id is never folded again. (PLAN A4 step 5:
+    # --rollback --only records the restored id here; the planner must honour
+    # it or the next --apply folds the agent straight back.)
+    kept_rows = state.get("keptAgents") if isinstance(state, dict) else None
+    kept_reason = {}
+    for row in kept_rows or []:
+        if isinstance(row, dict) and row.get("id"):
+            kept_reason[str(row["id"]).lower()] = str(row.get("reason") or "named keep")
     for agent_id in live_by_id:
         real_id, entry = live_by_id[agent_id]
         made_by_client, _shipped = _entry_provenance(entry)
@@ -676,7 +685,9 @@ def _client_owned_ids(state, live_by_id):
                 or _slugify(slug) in declared_slugs:
             owned[real_id] = "explicit custom declaration"
             continue
-        # D3: a recorded keep names this id (or its bare/dept- form).
+        # D3: a recorded keep names this id (or its bare/dept- form);
+        # case-insensitive id match (kept_reason) also honours a keep row
+        # written in a different case than the live id.
         keep_id = None
         for candidate in (real_id, slug, "dept-%s" % slug, real_id[5:] if real_id.startswith("dept-") else "dept-%s" % real_id):
             if candidate in kept:
@@ -684,6 +695,8 @@ def _client_owned_ids(state, live_by_id):
                 break
         if keep_id is not None:
             owned[real_id] = "recorded keep: %s" % kept[keep_id]
+        elif str(real_id).lower() in kept_reason:
+            owned[real_id] = "recorded keep: %s" % kept_reason[str(real_id).lower()]
     return owned
 
 
