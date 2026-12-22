@@ -20,6 +20,12 @@
 #   - Only deletes files older than OC_TMP_MIN_AGE_MIN (default 60) — so an
 #     active reindex's temp file is skipped (it would be younger).
 #   - Stays strictly inside $OC_ROOT/memory.
+#   - NEVER touches $OC_ROOT/tmp/plugin-captures: that tree is live gateway
+#     state (Captured plugin source lives there while the gateway runs; an
+#     external sweep deleting capture subdirs made every assistant on
+#     Cassandra Henriquez's box fail with "Captured plugin source is
+#     missing" until one gateway restart). The runtime sweeps its own
+#     captures hourly (1h grace); this sweep just keeps out of the way.
 #   - Dry-run mode lists candidates without deleting.
 #
 # DESIGN: host-level, idempotent, platform-detected OC_ROOT, dedicated log.
@@ -98,6 +104,9 @@ errors=0
 # -mmin +N: strictly older than N minutes (active reindex temp is younger → skipped)
 while IFS= read -r f; do
   [[ -f "$f" ]] || continue
+  # ponytail: never delete inside plugin-captures (live gateway state) —
+  # scope-independent skip, protects even if this sweep's root ever widens.
+  case "$f" in */plugin-captures/*) continue ;; esac
   # size (portable: macOS stat -f%z, GNU stat -c%s)
   sz=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f" 2>/dev/null || echo 0)
   if [[ "$DRY_RUN" == "1" ]]; then
