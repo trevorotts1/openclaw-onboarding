@@ -196,6 +196,7 @@ export AD_SCRIPT_DIR="$SCRIPT_DIR"
 python3 <<'PYEOF'
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -245,6 +246,69 @@ else:
 NOW = datetime.now(timezone.utc).isoformat()
 
 
+# Fable Dec 21 unit J (J1/J2): the slug must not be a junk folder name or an
+# old/twin id (cc-, healer-, brainstorming-buddy-, -dept, -bak, ...). Read the
+# one alias map beside core_roster.py; the plan's exact list is the fallback.
+# Junk is refused on every box; an old/twin shape is refused only on a
+# core-v1 box, and only for a NEW department (an existing workspace heals).
+def _junk_refusal(slug):
+    doc = {}
+    aliases_json = None
+    for cand in (
+        Path("/data/.openclaw/skills/23-ai-workforce-blueprint/department-aliases.json"),
+        Path.home() / ".openclaw/skills/23-ai-workforce-blueprint/department-aliases.json",
+        Path(SCRIPT_DIR).resolve().parent.parent / "23-ai-workforce-blueprint/department-aliases.json",
+    ):
+        if cand.is_file():
+            aliases_json = cand
+            break
+    if aliases_json is not None:
+        try:
+            doc = json.loads(aliases_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = {}
+    junk = doc.get("junk_names") or [
+        "departments", "company", "total-departments", "total-roles",
+        "memory", "identity-archive", "no-custom-teams", "runs"]
+    junk = {str(n).strip().lower() for n in junk}
+    junk_pats = doc.get("junk_id_patterns") or [
+        "-bak(-|$)", "-backup(-|$)", "-copy(-|$)", "-old$", "-v[0-9]+$", "[0-9]{8}"]
+    prefixes = [str(p).lower() for p in (doc.get("strip_prefixes") or [
+        "dept-", "cc-", "healer-", "brainstorming-buddy-"])]
+    raw = str(slug or "").strip().lower()
+    if not raw:
+        return ""
+    for pat in junk_pats:
+        if re.search(pat, raw):
+            return f"junk id pattern {pat!r}"
+    name = raw
+    for _ in range(4):          # peel stacked affixes: dept-healer-x, cc-dept-x
+        for p in prefixes:
+            if name.startswith(p):
+                name = name[len(p):]
+                break
+        else:
+            break
+    if name.endswith("-dept"):
+        name = name[:-5]
+    name = re.sub(r"-\d+$", "", name).strip("-")
+    if not name or name in junk:
+        return "junk name"
+    if raw != name and _is_core_v1():
+        # An affix of ours was stripped: the id is a shape WE used to make
+        # (cc-<dept>, healer-<dept>, -dept twin), never a new custom department.
+        return f"an old/twin id shape (strips to {name!r})"
+    return ""
+
+
+def _is_core_v1():
+    state = Path(OC_ROOT) / "workspace" / ".workforce-build-state.json"
+    try:
+        return json.loads(state.read_text(encoding="utf-8")).get("rosterModel") == "core-v1"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def emit_summary(payload):
     """Final JSON-shaped summary line (machine-readable)."""
     print("---SUMMARY---")
@@ -252,6 +316,15 @@ def emit_summary(payload):
 
 
 def main():
+    # Fable Dec 21 unit J (J1/J2): a junk folder name or an old/twin id shape
+    # (cc-, healer-, brainstorming-buddy-, -dept, -bak) is never a new custom
+    # department. Refuse before touching the DB, naming the reason.
+    bad = _junk_refusal(SLUG)
+    if bad:
+        print(f"[add-department] REFUSED slug {SLUG!r}: {bad} -- a department "
+              "is never named for a folder, a count file or an old agent id.",
+              file=sys.stderr)
+        sys.exit(1)
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
     try:

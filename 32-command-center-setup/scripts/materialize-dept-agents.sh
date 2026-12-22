@@ -308,6 +308,22 @@ for _cr_cand in \
 done
 export OC_CORE_ROSTER_PY
 unset _cr_cand
+# Fable Dec 21 unit J (E1 file): Skill 23's one alias map. Its junk_names are
+# skipped on every path so a folder called departments/company/memory never
+# becomes a dept-<name> agent. Resolved beside core_roster.py; the Python
+# below falls back to the plan's exact list until the file ships.
+OC_DEPT_ALIASES_JSON=""
+for _da_cand in \
+    "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../23-ai-workforce-blueprint/department-aliases.json" \
+    "$HOME/.openclaw/skills/23-ai-workforce-blueprint/department-aliases.json" \
+    "/data/.openclaw/skills/23-ai-workforce-blueprint/department-aliases.json"; do
+  if [[ -f "$_da_cand" ]]; then
+    OC_DEPT_ALIASES_JSON="$_da_cand"
+    break
+  fi
+done
+export OC_DEPT_ALIASES_JSON
+unset _da_cand
 # WS3/m1: the converter's receipt. An id it lists as retired is never
 # registered again from a department folder still on disk -- not while the
 # heads are being added, not in the window between head registration and the
@@ -467,6 +483,112 @@ SKIP_SLUGS = {
     "templates", "shared", "_archive", "node_modules",
 }
 
+# Fable Dec 21 unit J (J1): folder names that are NOT departments (a parsed
+# heading, a data dir, a count file). Read from Skill 23's one alias map
+# (department-aliases.json, unit E) and skipped on every path -- legacy and
+# core-v1 alike -- so `departments/company` never becomes dept-company.
+# Fallback is the plan's exact list when the file is absent (E not merged yet).
+_JUNK_FALLBACK = (
+    "departments", "company", "total-departments", "total-roles",
+    "memory", "identity-archive", "no-custom-teams", "runs",
+)
+
+_ALIASES_DOC = {}
+_aliases_path = os.environ.get("OC_DEPT_ALIASES_JSON", "")
+if _aliases_path and os.path.isfile(_aliases_path):
+    try:
+        _ALIASES_DOC = json.load(open(_aliases_path, encoding="utf-8"))
+    except (OSError, ValueError):
+        _ALIASES_DOC = {}
+if not isinstance(_ALIASES_DOC, dict):
+    _ALIASES_DOC = {}
+
+def _load_junk_names():
+    names = _ALIASES_DOC.get("junk_names")
+    if isinstance(names, list) and names:
+        return {str(n).strip().lower() for n in names if str(n).strip()}
+    return {n.lower() for n in _JUNK_FALLBACK}
+
+JUNK_NAMES = _load_junk_names()
+_JUNK_ID_PATTERNS = tuple(
+    _ALIASES_DOC.get("junk_id_patterns") or
+    ("-bak(-|$)", "-backup(-|$)", "-copy(-|$)", "-old$", "-v[0-9]+$", "[0-9]{8}"))
+_OURS_PREFIXES = tuple(
+    str(p).lower() for p in (_ALIASES_DOC.get("strip_prefixes") or
+                             ("dept-", "cc-", "healer-", "brainstorming-buddy-")))
+_OURS_STANDARD = frozenset({
+    "main", "dept-ceo", "dept-rescue-rangers", "remote-rescue",
+    "dept-presentations", "dept-podcast", "dept-master-orchestrator",
+})
+
+# Fable Dec 21 unit J (J2): refuse an id that is ours-old or junk on a core-v1
+# box. Call E's core_roster.resolve_ours when it is shipped; until then the
+# same rule (PLAN E2) is applied from the one alias map and department table.
+def _ours_kind(agent_id):
+    mod = CORE_ROSTER_MOD
+    fn = getattr(mod, "resolve_ours", None) if mod is not None else None
+    raw = str(agent_id or "").strip().lower()
+    if not raw:
+        return None, None
+    # Peel stacked affixes (dept-healer-x, cc-dept-x), a -dept suffix and a
+    # trailing number once; the same normalised name feeds the local rule and
+    # E's resolve_ours (which strips ONE prefix, so dept-healer-x needs this).
+    name = raw
+    for _i in range(4):
+        for p in _OURS_PREFIXES:
+            if name.startswith(p):
+                name = name[len(p):]
+                break
+        else:
+            break
+    if name.endswith("-dept"):
+        name = name[:-5]
+    name = re.sub(r"-\d+$", "", name).strip("-")
+    if callable(fn):
+        seen = []
+        for cand in (raw, _strip_dept_affix(raw).lower(), name):
+            if cand and cand not in seen:
+                seen.append(cand)
+        for cand in seen:
+            try:
+                info = fn(cand) or {}
+            except Exception:
+                info = {}
+            if isinstance(info, dict) and info.get("kind"):
+                return info.get("kind"), info.get("group")
+        return None, None
+    for pat in _JUNK_ID_PATTERNS:
+        if re.search(pat, raw):
+            return "junk", None
+    if not name or name in JUNK_NAMES:
+        return "junk", None
+    table = {}
+    if mod is not None and hasattr(mod, "department_table"):
+        try:
+            table = mod.department_table()
+        except Exception:
+            table = {}
+    standard = set(_OURS_STANDARD)
+    for did, row in (table.get("departments") or {}).items():
+        standard.add("dept-%s" % str(did).lower())
+        if isinstance(row, dict) and row.get("agent"):
+            standard.add(str(row["agent"]).lower())
+    if raw in standard or name in standard or ("dept-%s" % name) in standard:
+        return "standard", None
+    detail = None
+    if mod is not None and hasattr(mod, "department_for_specialty"):
+        try:
+            detail = mod.department_for_specialty(name, table)
+        except Exception:
+            detail = None
+    if detail:
+        return "old", detail[0]
+    aliases = {str(k).lower(): str(v).lower()
+               for k, v in (table.get("aliases") or {}).items()}
+    if name in aliases:
+        return "old", aliases[name]
+    return None, None
+
 # Kept specialists carry their OWN label under their group, never the head's
 # "Head Of <group>" (presentations + podcast + the head were three agents on
 # one name). Same strings as core_roster.KEPT_LABELS.
@@ -525,7 +647,10 @@ def is_valid_dept_dir(p: Path) -> bool:
     name = p.name
     if name.startswith(".") or name.startswith("_"):
         return False
-    if name in SKIP_SLUGS or name in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"):
+    if name in SKIP_SLUGS or name.lower() in JUNK_NAMES \
+            or _strip_dept_affix(name).lower() in JUNK_NAMES:
+        return False
+    if name in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"):
         return False
     return True
 
@@ -781,6 +906,7 @@ manifest_rows = []  # (roster_key, pretty name, workspace path, dept slug)
 # registered, renamed or re-created here. No marker: CORE_HEADS stays None and
 # every line of the loop below runs exactly as it does today.
 CORE_HEADS = None   # dept slug -> (roster agent id, roster name)
+CORE_ROSTER_MOD = None  # loaded core_roster module on a core-v1 box (unit J2 reads resolve_ours)
 RETIRED_IDS = set()  # ids the converter's receipt lists as retired -- never re-created
 _receipt_file = os.environ.get("OC_RECEIPT_FILE", "")
 if _receipt_file and os.path.isfile(_receipt_file):
@@ -898,6 +1024,7 @@ if _core_state_file and _core_roster_py and os.path.isfile(_core_state_file):
             "core_roster_for_materialize", _core_roster_py)
         core_roster = importlib.util.module_from_spec(_cr_spec)
         _cr_spec.loader.exec_module(core_roster)
+        CORE_ROSTER_MOD = core_roster
         CORE_HEADS = {}
         # WS3/1: the planner gets what it plans from -- the live config, the
         # gateway's jobs and the config's bindings -- so the head list is the
@@ -994,6 +1121,14 @@ for slug, workspace_path in sorted(discovered.items()):
     # not a roster head is left exactly as found (a retired agent is never
     # re-created), and the head's name comes from CORE-04's one name function.
     if CORE_HEADS is not None:
+        # Fable Dec 21 unit J (J2): on a core-v1 box an id classed ours-old or
+        # junk is refused before any roster lookup -- a role folder like
+        # healer-marketing never becomes dept-healer-marketing. One line each.
+        _kind, _group = _ours_kind(agent_id)
+        if _kind in ("old", "junk"):
+            _why = "junk id" if _kind == "junk" else ("ours-old id -> dept-%s" % _group)
+            print(f"  = refused {roster_key:40s} (core-v1: {_why})")
+            continue
         _head = CORE_HEADS.get(slug)
         if _head is None:
             print(f"  = skipped {roster_key:40s} (not a core-v1 roster head; never re-created)")
