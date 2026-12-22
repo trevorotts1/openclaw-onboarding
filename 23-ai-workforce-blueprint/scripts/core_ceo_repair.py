@@ -282,9 +282,24 @@ def _sha(text):
 
 
 def _head_for(agent_id, tbl):
+    """The head a retired/old id folds into (one resolver, Fable Dec 21 E2).
+
+    Calls core_roster.resolve_ours via core_roster._head_for so a fold and the
+    Command Center reconcile can never disagree (a patched converter _head_for
+    did not reach this module before)."""
     sid = str(agent_id)
     if sid in KEPT_IDS or sid in head_map(tbl):
         return ""
+    if hasattr(roster, "resolve_ours"):
+        info = roster.resolve_ours(sid, tbl)
+        if info["kind"] == "junk":
+            return roster.GENERAL_ID
+        if info["kind"] == "old" and info.get("group"):
+            group = info["group"]
+            if group == "general":
+                return roster.GENERAL_ID
+            dept = (tbl.get("departments") or {}).get(group) or {}
+            return str(dept.get("agent") or "dept-%s" % group)
     return roster._head_for(tbl, {}, sid)
 
 

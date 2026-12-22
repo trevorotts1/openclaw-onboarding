@@ -50,6 +50,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent
 GROUPS_JSON = SKILL / "department-groups.json"
+ALIASES_JSON = SKILL / "department-aliases.json"
 
 STATE_CANDIDATES = (
     "/data/.openclaw/workspace/.workforce-build-state.json",
@@ -945,9 +946,114 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
     return _result
 
 
+def department_aliases():
+    """The one alias map (department-aliases.json), or {} when absent."""
+    try:
+        data = json.loads(ALIASES_JSON.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _standard_names(table):
+    """The standard set in normalised-name space: name -> group id or None.
+
+    The CEO (``main`` / ``ceo``), the 11 heads, KEPT_THREE, the rescue desk and
+    ``remote-rescue``. Names are compared AFTER one prefix/suffix/number strip.
+    """
+    table = table if table is not None else department_table()
+    out = {"main": None, "ceo": None, "remote-rescue": None}
+
+    def add_agent(agent_id, group):
+        agent_id = str(agent_id or "").strip().lower()
+        if not agent_id:
+            return
+        name = agent_id
+        for prefix in ("dept-",):
+            if name.startswith(prefix):
+                name = name[len(prefix):]
+                break
+        out[name] = group
+
+    for dept_id, dept in (table.get("departments") or {}).items():
+        out[str(dept_id).lower()] = dept_id
+        add_agent(dept.get("agent") or "dept-%s" % dept_id, dept_id)
+    for kept in KEPT_THREE:
+        detail = department_for_specialty(kept[5:] if kept.startswith("dept-") else kept, table)
+        add_agent(kept, detail[0] if detail else None)
+    detail = department_for_specialty("rescue-rangers", table)
+    add_agent(DESK_AGENT, detail[0] if detail else None)
+    return out
+
+
+def resolve_ours(agent_id, table=None, aliases=None):
+    """Classify an agent id as ours-standard, ours-old, junk, or None (client's).
+
+    Steps (Fable Dec 21 E2): lower-case; junk pattern or junk name -> junk
+    (head dept-general-task); strip one prefix, one suffix, a trailing -<number>;
+    exact standard set -> standard; then department_for_specialty on the name;
+    then the alias map. Returns {"kind", "group", "name"}.
+    """
+    table = table if table is not None else department_table()
+    amap = aliases if aliases is not None else department_aliases()
+    raw = str(agent_id or "").strip().lower()
+    junk_names = {str(n).strip().lower() for n in (amap.get("junk_names") or ())}
+    if raw in junk_names:
+        return {"kind": "junk", "group": "general", "name": raw}
+    for pattern in amap.get("junk_id_patterns") or ():
+        try:
+            if re.search(pattern, raw):
+                return {"kind": "junk", "group": "general", "name": raw}
+        except re.error:
+            continue
+    name = raw
+    for prefix in amap.get("strip_prefixes") or ():
+        if name.startswith(prefix.lower()):
+            name = name[len(prefix):]
+            break
+    for suffix in amap.get("strip_suffixes") or ():
+        if name.endswith(suffix.lower()):
+            name = name[: -len(suffix)]
+            break
+    if amap.get("strip_trailing_number", True):
+        name = re.sub(r"-\d+$", "", name)
+    name = name.strip("-")
+    if not name:
+        return {"kind": None, "group": None, "name": name}
+    if name in junk_names:
+        return {"kind": "junk", "group": "general", "name": name}
+    standard = _standard_names(table)
+    if name in standard:
+        return {"kind": "standard", "group": None, "name": name}
+    detail = department_for_specialty(name, table)
+    if detail:
+        return {"kind": "old", "group": detail[0], "name": name}
+    target = (amap.get("aliases") or {}).get(name)
+    if target:
+        target = str(target).strip().lower()
+        detail = department_for_specialty(target, table)
+        if detail:
+            return {"kind": "old", "group": detail[0], "name": name}
+        for dept_id, dept in (table.get("departments") or {}).items():
+            if str(dept_id).lower() == target:
+                return {"kind": "old", "group": dept_id, "name": name}
+    return {"kind": None, "group": None, "name": name}
+
+
 def _head_for(table, custom, agent_id, head_ids=None):
     """The department head a shipped specialty agent folds into."""
-    specialty = agent_id[5:] if agent_id.startswith("dept-") else agent_id
+    info = resolve_ours(agent_id, table)
+    if info["kind"] == "junk":
+        return GENERAL_ID
+    if info["kind"] == "old" and info["group"]:
+        group = info["group"]
+        if group == "general":
+            return GENERAL_ID
+        dept = (table.get("departments") or {}).get(group) or {}
+        return str(dept.get("agent") or "dept-%s" % group)
+    # standard or unresolved: the table lookup first, so existing callers keep
+    # their answers (dept-presentations -> dept-creative-media above).
+    specialty = agent_id[5:] if str(agent_id).lower().startswith("dept-") else agent_id
     detail = department_for_specialty(specialty, table)
     if detail:
         dept_id, dept = detail
