@@ -586,6 +586,90 @@ def _desk_job(name):
     return str(name).startswith(DESK_JOB_PREFIXES)
 
 
+# The CEO id older builds wrote into jobs: the literal main, or the old dept-ceo.
+LEGACY_CEO_IDS = ("main", "dept-ceo")
+
+
+def _ceo_id(cfg):
+    """The live CEO id for this config (core_roster.resolve_ceo_id, the one rule)."""
+    if roster is not None and hasattr(roster, "resolve_ceo_id"):
+        try:
+            return str(roster.resolve_ceo_id(cfg or {}) or "")
+        except Exception:  # noqa: BLE001 - an unreadable config keeps the legacy id
+            pass
+    return CEO_ID
+
+
+def _job_ceo_redirect(owner, live_lower, ceo):
+    """The CEO id a non-live legacy-CEO owner re-points to, or "" when none.
+
+    A job whose agentId is the literal ``main`` (or the older ``dept-ceo``) on a
+    box where that id is not live is owned by the CEO (the agent the owner's
+    channel reaches). Only those literals are re-pointed, and only to a live
+    CEO: a job owned by any other non-live id is never touched here.
+    """
+    if not owner or owner.lower() in live_lower:
+        return ""
+    if owner.lower() not in LEGACY_CEO_IDS:
+        return ""
+    if not ceo or ceo.lower() not in live_lower:
+        return ""
+    return ceo
+
+
+def _repoint_ceo_jobs(box):
+    """Idempotent repair pass: re-point jobs that run as a non-live CEO literal
+    (main / dept-ceo) to the live CEO through the gateway's own ``cron edit``
+    (``_cron_repoint``, the same command a fold moves jobs with). Never deletes a
+    job, never flips its enabled bit; a job owned by any other non-live id is left
+    alone (the proof reports it).
+
+    Returns (moved, failed): moved = [{id, name, from, to}] (rollback re-points
+    each ``from``); failed = [{id, name, from, to, error}].
+    """
+    moved, failed = [], []
+    jobs, ok, _why = _cron_inventory(box)
+    if not ok:
+        return moved, failed
+    cfg = box.maybe_cfg() or {}
+    live_lower = _live_ids_lower(cfg)
+    ceo = _ceo_id(cfg)
+    dflt = _box_default_agent(box)
+    before_enabled = {}
+    for job in jobs:
+        owner = _job_runs_as(job, dflt)
+        target = _job_ceo_redirect(owner, live_lower, ceo)
+        if not target:
+            continue
+        key = _job_key(job)
+        name = str(job.get("name") or key)
+        row = job
+        if _cron_inference_binding(job) is None:
+            store_row = _cron_store_job(box, key)  # H2: the row's own binding may live in the store
+            if store_row is not None and isinstance(store_row.get("inferenceBinding"), dict):
+                row = dict(job, inferenceBinding=store_row["inferenceBinding"])
+        good, detail = _cron_repoint(key, target, box, job=row)
+        if not good:
+            failed.append({"id": key, "name": name, "from": owner, "to": target,
+                           "error": str(detail).strip()})
+            continue  # item 34: keep going so every job is tried in one pass
+        before_enabled[key] = _job_enabled(job)
+        moved.append({"id": key, "name": name, "from": owner, "to": target})
+    if moved:
+        jobs2, ok2, _why2 = _cron_inventory(box)
+        if ok2:
+            by_key = {_job_key(j): j for j in jobs2}
+            for row in moved:
+                now = by_key.get(row["id"])
+                if now is None:
+                    continue
+                # H4: a move that flipped the enabled bit is re-applied to its before value.
+                want, got = before_enabled.get(row["id"]), _job_enabled(now)
+                if want is not None and got is not None and got != want:
+                    _cron_set_enabled(row["id"], want, box)
+    return moved, failed
+
+
 def _config_write(box, mutate):
     """Every settings write: strict load, no re-sort, then a strict re-read.
 
@@ -877,6 +961,62 @@ def _diff_paths(a, b, prefix="", limit=6):
     return out[:limit]
 
 
+def _kept_repair_only(b_entry, a_entry, agent_id):
+    """G2: a kept-three entry whose only delta is its package label and the
+    memory-search guard toggle -- the two legitimate writes an update makes to
+    a kept id (Jocelyn McClure: "settings changed an agent outside the plan:
+    dept-podcast": name "Podcast" -> the kept label from the package, and
+    memory.search.enabled=false from the updater's embeddings guard). Anything
+    else (a client rename, a changed model, tools, subagents) still fails."""
+    if agent_id not in KEPT_THREE or not isinstance(b_entry, dict) or not isinstance(a_entry, dict):
+        return False
+    if b_entry == a_entry:
+        return False
+    b = json.loads(json.dumps(b_entry))
+    a = json.loads(json.dumps(a_entry))
+    if b.get("name") != a.get("name"):
+        valid = {KEPT_LABELS.get(agent_id)}
+        if agent_id == "dept-master-orchestrator":
+            valid.add("CEO / Master Orchestrator")
+        if a.get("name") not in valid:
+            return False
+        b["name"] = a["name"]
+    for row in (b, a):
+        mem = row.get("memory") if isinstance(row.get("memory"), dict) else None
+        if isinstance(mem, dict):
+            srch = mem.get("search") if isinstance(mem.get("search"), dict) else None
+            if isinstance(srch, dict):
+                srch.pop("enabled", None)
+                if not srch:
+                    mem.pop("search", None)
+            if not mem:
+                row.pop("memory", None)
+    return b == a
+
+
+def _touched_ids(receipt, changed=()):
+    """G2/4: ids this run itself added/registered, folded, restored, or repaired --
+    the converter's own write touches. Same set the converter's settings proof
+    always allowed (added / retired / folded heads / restored / CEO / repaired /
+    memory-path ids). Real tamper (an agent nobody here touched) still fails;
+    the kept-three repair fields are allowed separately by _kept_repair_only."""
+    touched = set(changed or ())
+    for row in (receipt or {}).get("added") or []:
+        if isinstance(row, dict) and row.get("id"):
+            touched.add(str(row["id"]))
+    for row in (receipt or {}).get("retired") or []:
+        if not isinstance(row, dict):
+            continue
+        if row.get("id"):
+            touched.add(str(row["id"]))
+        if row.get("done") and row.get("head"):
+            touched.add(str(row["head"]))
+        if row.get("restored") and row.get("id"):
+            touched.add(str(row["id"]))
+    touched.add(str(CEO_ID or ""))
+    return {x for x in touched if x}
+
+
 def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
     """Item 9's after-write proof, for the whole settings file.
 
@@ -930,6 +1070,13 @@ def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
                 return False, "settings section changed: models"
             if agent_id in allowed_ids:
                 continue
+            # G2: the converter's own write this run (a kept id registered or
+            # repaired, a head repaired) is never "outside the plan" -- only
+            # when the delta is the repair's own fields (kept label off a
+            # shipped placeholder / memory-search guard toggle). A client name
+            # or any other field still fails.
+            if agent_id in KEPT_THREE and _kept_repair_only(b_entries.get(agent_id), a_entries.get(agent_id), agent_id):
+                continue
             # Z11 B2: a head outside the plan may differ only by a retired id
             # in subagents.allowAgents reading back as its approved successor.
             if successors and _retargeted_equal(
@@ -947,6 +1094,8 @@ def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
             if b_by.get(agent_id) == a_by.get(agent_id):
                 continue
             if agent_id in allowed_ids:
+                continue
+            if agent_id in KEPT_THREE and _kept_repair_only(b_by.get(agent_id), a_by.get(agent_id), agent_id):
                 continue
             if successors and _retargeted_equal(
                     b_by.get(agent_id), a_by.get(agent_id), successors):
@@ -5318,7 +5467,8 @@ def _cron_session_target_for(job, head_id):
     ``session:agent:<old>:<rest>`` -> ``session:agent:<new>:<rest>``. The gateway
     resolves a job's session from ``sessionTarget`` before ``sessionKey``, so a
     target left on the old agent is refused ("session key belongs to <old>")
-    even when the key moved. ``main``/``isolated``/``current`` follow the agent.
+    even when the key moved. ``main`` follows the agent; ``isolated`` and
+    ``current`` name no agent and stay as-is, so they return None here too.
     """
     target = str(job.get("sessionTarget") or "")
     if not target.startswith("session:"):
@@ -5429,9 +5579,12 @@ def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
     job's session key and agent-scoped session target move to the new agent in
     the same edit; a build that cannot pass one the job needs is not asked to
     edit at all (the job stays whole on the old agent). H1: a job whose session
-    key is agent-scoped but whose target is empty/``main``/``isolated`` also
+    key is agent-scoped but whose target is empty/``main`` also
     passes ``--session session:<moved key>`` so the gateway resolves the moved
-    key. Enabled state and schedule are never passed, so they stay as they are.
+    key. An ``isolated``/``current`` target stays as-is: only the key moves,
+    never a ``--session`` flag (a re-point must not turn ``isolated`` into
+    ``session:<key>``; Aurelia Gardner's two TEDCO jobs proved that).
+    Enabled state and schedule are never passed, so they stay as they are.
     H2: a refusal naming the automation's stored account retries once with the
     job's OWN inferenceBinding as ``--model <provider>/<model>@<profileId>``
     (no model is chosen here), followed by ``--clear-model`` when the job had
@@ -5459,11 +5612,13 @@ def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
     moved_key = _cron_session_key_for(job, head_id) if job else None
     moved_target = _cron_session_target_for(job, head_id) if job else None
     session_pairs = [("--session-key", moved_key), ("--session", moved_target)]
-    if moved_key and not moved_target:
+    job_target = str((job or {}).get("sessionTarget") or "")
+    if moved_key and not moved_target and job_target not in ("isolated", "current"):
         # UNDETERMINED on 2026.12.16: whether the gateway refuses a moved key
-        # when the target is empty/main/isolated. When the build offers
-        # --session, also pass session:<moved key>; a build without the flag
-        # is asked --session-key alone, as before.
+        # when the target is empty/main. When the build offers --session, also
+        # pass session:<moved key>; a build without the flag is asked
+        # --session-key alone, as before. An isolated/current target names no
+        # agent and must stay as-is: the key moves, --session is never passed.
         if any(t == "--session" or t.startswith("--session=") for t in tokens):
             session_pairs[1] = ("--session", "session:" + moved_key)
     for opt, value in session_pairs:
@@ -5850,6 +6005,38 @@ def consolidated_now(box, plan=None):
     return not _pending_retention_sweep(box)
 
 
+def _receipt_unfinished(receipt):
+    """G2/3: the receipt is NOT the finished convert receipt -- the same facts
+    prove_consolidated condition 6 checks (completed True, finished_phase
+    convert, no pending / step_failures / refused / rolledBackAt /
+    settings_proof_failure). Returns [] when finished, else a reason list."""
+    r6 = []
+    if (receipt or {}).get("completed") is not True:
+        r6.append("completed=%r" % (receipt or {}).get("completed"))
+    if (receipt or {}).get("finished_phase") != "convert":
+        r6.append("finished_phase=%r" % (receipt or {}).get("finished_phase"))
+    for key in ("pending", "step_failures", "refused", "rolledBackAt", "settings_proof_failure"):
+        if (receipt or {}).get(key):
+            r6.append(key)
+    return r6
+
+
+def _check_word(box, state, plan, receipt):
+    """G2/3: --check's STATUS word and --prove-consolidated agree.
+
+    A box that looks consolidated from state (marker core-v1, phase retired,
+    live == expected) is still ``work`` -- reason receipt-not-finished -- when
+    its receipt is unfinished, exactly as prove condition 6 fails. The proof
+    says "receipt finished" false for the same receipt; one fact, one answer.
+    """
+    if not consolidated_now(box, plan):
+        return "not-applicable" if preconditions(box, state) == "departments tree missing" \
+            else ("refused" if plan is None else "work")
+    if _receipt_unfinished(receipt):
+        return "work"
+    return "consolidated"
+
+
 def _canonical_shared_digests(box):
     """N3: {basename: sha} for canonical copies in the CEO workspace.
 
@@ -6189,7 +6376,9 @@ def do_check(box, as_json=False):
         return _emit(box, "refused", reason="planner missing")
     adds, _info = plan_add(box, state, plan)
     allow = plan.get("retire_allow_list") or []
+    receipt = box.rc()
     is_done = consolidated_now(box, plan)
+    word = _check_word(box, state, plan, receipt)
     unknown_agents = plan.get("unknown_agents") or []
     extras = plan.get("extras") or []
     result = {"mode": "check", "changes": len(adds) + len(allow),
@@ -6221,9 +6410,15 @@ def do_check(box, as_json=False):
             print("unknown %s %s" % (row.get("id"), row.get("reason") or ""))
         for row in extras:
             print("extra %s %s" % (row.get("id"), row.get("reason") or ""))
-    if is_done and not adds and not allow:
-        return _emit(box, "consolidated", plan=plan)
-    return _emit(box, "work", plan=plan)
+    unfinished = _receipt_unfinished(receipt)
+    if not adds and not allow:
+        if word == "consolidated":
+            return _emit(box, "consolidated", plan=plan)
+        if is_done and unfinished:
+            # G2/3: state looks consolidated, the receipt is not finished -- the
+            # proof fails condition 6 for the same reason; say work, name the fact.
+            return _emit(box, "work", reason="receipt-not-finished: %s" % "; ".join(unfinished), plan=plan)
+    return _emit(box, "work" if word == "consolidated" else word, plan=plan)
 
 
 def _ensure_head_folder(box, row, shared_src, custom=False):
@@ -6778,7 +6973,7 @@ def do_add(box):
     flush_receipt(box, receipt)
     before_copy = box.receipt.with_suffix(".config.before.json")
     if before_copy.is_file():
-        allowed = {r.get("id") for r in receipt.get("added") or []} | {CEO_ID} | set(receipt.get("repair_changed") or ()) | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
+        allowed = _touched_ids(receipt, changed=set(receipt.get("repair_changed") or ())) | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
                                            load_config_strict(box.config), allowed, s11,
                                            receipt=receipt)
@@ -7217,6 +7412,83 @@ def _move_jobs(box, agent_id, head_id, failed=None, disabled_duplicates=None):
         if disabled_duplicates is not None:
             disabled_duplicates.extend(dup)
     return True, "", moved
+
+
+def _job_target_for(owner, live, ceo):
+    """G2: the live successor a job owned by a non-live id re-points to, or None.
+
+    The alias map first (core_roster._head_for): dept-* specialties fold into
+    their head, junk ids into dept-general-task. The legacy CEO ids (main /
+    master-orchestrator when the box runs a different CEO) go to the live CEO
+    only when the CEO is a resolved, different agent. Anything the alias map
+    cannot place is left alone (a client's own job is never guessed at)."""
+    owner_s = str(owner or "").strip()
+    if not owner_s:
+        return None
+    low = owner_s.lower()
+    if low in {str(x).lower() for x in live}:
+        return None
+    if low in ("main", "master-orchestrator", "dept-ceo") and ceo and str(ceo).lower() != low \
+            and str(ceo).lower() in {str(x).lower() for x in live}:
+        return str(ceo)
+    if low in {str(x).lower() for x in KEPT_THREE}:
+        return None  # a kept id that is not live has no auto-successor
+    head = _head_for(owner_s[5:] if low.startswith("dept-") else owner_s, _table())
+    if not head and roster is not None:
+        try:
+            info = roster.resolve_ours(owner_s, _table())
+        except Exception:  # noqa: BLE001 - an unreadable resolver never guesses
+            info = {}
+        if info.get("kind") == "junk":
+            head = GENERAL_ID
+    if head and head.lower() in {str(x).lower() for x in live} and head.lower() != low:
+        return head
+    return None
+
+
+def _repoint_dead_jobs(box, receipt):
+    """G2: before the routing walk is judged, re-point every scheduled job whose
+    owner is a non-live id to its live successor (alias map / live CEO). Never
+    deletes. Reuses ``_move_jobs``' own proof (owner, session, enabled state,
+    duplicates kept). Records each move in ``receipt['jobs_moved']``
+    [{'id','name','from','to'}] for rollback. Returns moved count."""
+    if repair is None:
+        return 0
+    jobs, ok, _why = _cron_inventory(box)
+    if not ok:
+        return 0
+    cfg = box.maybe_cfg() or {}
+    live = set(_live_ids(cfg))
+    if not live:
+        return 0
+    ceo = ""
+    try:
+        ceo = roster.resolve_ceo_id(cfg) if roster is not None else ""
+    except Exception:  # noqa: BLE001 - no CEO resolve, main jobs stay unless alias knows them
+        ceo = ""
+    dflt = _box_default_agent(box)
+    by_owner = {}
+    for job in jobs:
+        owner = _job_runs_as(job, dflt)
+        if owner and owner.lower() not in {x.lower() for x in live}:
+            by_owner.setdefault(owner, []).append(job)
+    moved_all = []
+    for owner, _rows in sorted(by_owner.items()):
+        target = _job_target_for(owner, live, ceo)
+        if not target:
+            continue
+        good, _detail, moved = _move_jobs(box, owner, target)
+        # record what actually moved even when a later proof failed: every moved
+        # row needs its rollback record (from -> to).
+        for m in moved:
+            row = {"id": m.get("id"), "name": m.get("name"), "from": m.get("from"), "to": m.get("to")}
+            if not any(isinstance(r, dict) and r.get("id") == row["id"] and r.get("to") == row["to"]
+                       for r in receipt.get("jobs_moved") or ()):
+                receipt.setdefault("jobs_moved", []).append(row)
+        moved_all.extend(moved)
+    if moved_all:
+        flush_receipt(box, receipt)
+    return len(moved_all)
 
 
 def _board_tasks_for(box, agent_id, head_id):
@@ -7775,6 +8047,54 @@ def _record_cc_tasks(receipt, res):
                 receipt.setdefault("cc_tasks_moved", []).append(dict(row))
 
 
+def _reconcile_before_gate(box, receipt):
+    """G2: the converter's own re-point BEFORE the consistency/routing gate.
+
+    On a consolidated box the full convert's repair step never runs (the early
+    exit goes straight to _finish_verified), so the G/H reconcile never fired
+    and --apply stalled at retire-pending on dead cards / non-live job owners.
+    Here, before the routing walk is read:
+      * Command Center: reconcile_cc moves open tasks off inactive/unbound/
+        dead-bound cards onto the active same-company head card, un-binds dead
+        cards and settles the head rows (receipt cc_tasks_moved / cc_rebound);
+      * scheduled jobs: every job owned by a non-live id is re-pointed to its
+        live successor (alias map / live CEO) through _move_jobs' own proof
+        (receipt jobs_moved).
+    Never deletes a card, task or job. Reconcile failures are named and left to
+    the walk to report; they never raise out of the gate. Returns a summary
+    dict (moved counts + errors)."""
+    out = {"cc_tasks_moved": 0, "jobs_moved": 0, "error": ""}
+    if repair is None:
+        return out
+    try:
+        db = repair.find_cc_db(box.root, box.st())
+        if db:
+            res = repair.reconcile_cc(db, box.cfg(), box.st())
+            for k, v in (res.get("was") or {}).items():
+                receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+            _record_cc_tasks(receipt, res)
+            out["cc_tasks_moved"] = len(res.get("tasks_moved") or ())
+            if out["cc_tasks_moved"]:
+                print("%s reconcile: moved %d open task(s) to live head cards"
+                      % (P, out["cc_tasks_moved"]))
+            if res.get("tasks_left"):
+                print("%s reconcile: %d task(s) left on cards with no live head (no group)"
+                      % (P, int(res.get("tasks_left") or 0)))
+            flush_receipt(box, receipt)
+    except Exception as exc:  # noqa: BLE001 - a board write never raises out of the gate
+        out["error"] = "cc reconcile: %s" % exc
+        print("%s warn: %s" % (P, out["error"]))
+    try:
+        out["jobs_moved"] = _repoint_dead_jobs(box, receipt)
+        if out["jobs_moved"]:
+            print("%s reconcile: re-pointed %d job(s) off non-live ids"
+                  % (P, out["jobs_moved"]))
+    except Exception as exc:  # noqa: BLE001 - a job write never raises out of the gate
+        out["error"] = (out["error"] + "; " if out["error"] else "") + "job repoint: %s" % exc
+        print("%s warn: job repoint: %s" % (P, exc))
+    return out
+
+
 _ROUTING_WHY = ""  # why the last routing walk failed (gaps and the board read error), for rule 9 and the STATUS line
 
 
@@ -7802,6 +8122,24 @@ def _routing_unresolved(box):
             continue
         mine = [x for x in specs if x in had and x != head]
         out += mine[:1] or [head]  # one live agent makes the department whole
+    # U6 (Dec 22): a retired junk/old id is not a shipped specialty, so the
+    # by_head walk above never sees it. A cron job still running as it is a gap:
+    # the walk re-points the job to the live head, never restores the agent.
+    live_lower = {x.lower() for x in live}
+    cand = [r for r in rows
+            if isinstance(r.get("entry"), dict) and r.get("done")
+            and str(r.get("id") or "").lower() not in live_lower
+            and _ours_kind(r.get("id"), tbl) in ("junk", "old")
+            and str(r.get("head") or "").lower() in live_lower]
+    if cand:
+        jobs, ok = _cron_list(box)
+        if ok:
+            dflt = _box_default_agent(box)
+            owners = {_job_runs_as(j, dflt).lower() for j in jobs if isinstance(j, dict)}
+            for r in cand:
+                rid = str(r.get("id") or "")
+                if rid and rid.lower() in owners and rid not in out:
+                    out.append(rid)
     if repair is not None:
         try:  # the CEO's own routing table must not still name a folded department (rule 6)
             out += ["ceo-routing:%s" % s for s in repair.routing_text(cfg, tbl, dry=True)]
@@ -7824,21 +8162,101 @@ def _routing_unresolved(box):
     return out
 
 
+def _ours_kind(agent_id, tbl=None):
+    """roster.resolve_ours kind for an id: 'junk', 'old', 'standard' or None.
+    A leading ``task:``/``card:``/``board:`` prefix is a walk label, never an id."""
+    name = str(agent_id or "").strip()
+    if name.startswith(("task:", "card:", "board:", "ceo-routing:")):
+        return None
+    return (roster.resolve_ours(name, tbl or _table()) or {}).get("kind") if roster is not None else None
+
+
+def _repoint_junk_job_gaps(box, receipt, gaps=None):
+    """U6: re-point jobs still on a retired junk/old id to its live head (never
+    restore). Returns True when any job moved."""
+    tbl = _table()
+    live = {x.lower() for x in _live_ids(box.maybe_cfg() or {})}
+    changed = False
+    for spec in (gaps if gaps is not None else _routing_unresolved(box)):
+        if str(spec).startswith(("board:", "ceo-routing:", "task:", "card:")):
+            continue
+        if _ours_kind(spec, tbl) not in ("junk", "old"):
+            continue
+        head = _head_for(str(spec)[5:] if str(spec).startswith("dept-") else str(spec), tbl)
+        if head and head.lower() in live and _fix_routing_link(box, receipt, spec) == "repointed":
+            changed = True
+    return changed
+
+
+def _repoint_jobs_of(box, receipt, row, head):
+    """Re-point every job that still runs as ``row['id']`` to the live ``head``
+    with ``_move_jobs`` (never deletes; enabled state re-applied and proven).
+    Records {id, name, from, to} in row["jobs_repointed"]. Returns (moved, ok, why)."""
+    agent_id = str(row.get("id"))
+    failed = []
+    dup = []
+    ok, why, moved = _move_jobs(box, agent_id, head, failed=failed, disabled_duplicates=dup)
+    if moved or dup:
+        rec = row.setdefault("jobs_repointed", [])
+        known = {str(m.get("id")) for m in rec if isinstance(m, dict)}
+        for m in moved:
+            if str(m.get("id")) not in known:
+                rec.append(m)
+        if dup:
+            drec = row.setdefault("jobs_disabled_duplicates", [])
+            dknown = {str(m.get("id")) for m in drec if isinstance(m, dict)}
+            drec.extend(m for m in dup if str(m.get("id")) not in dknown)
+        flush_receipt(box, receipt)
+    if moved:
+        print("%s routing walk: re-pointed %d job(s) from retired %s to live %s" % (
+            P, len(moved), agent_id, head))
+    if not ok:
+        print("%s routing walk: job(s) on retired %s not re-pointed: %s" % (
+            P, agent_id, str(why).strip()))
+    return moved, ok, why
+
+
 def _fix_routing_link(box, receipt, spec):
     """Rule 6: bring ONE department back to a live agent. Restore its still-
-    receipted old agent (done fold, entry kept); the head add is the caller's."""
+    receipted old agent (done fold, entry kept); the head add is the caller's.
+
+    U6 (Dec 22): a retired JUNK/OLD id whose head is live is never restored;
+    jobs still naming it are re-pointed to that live head. A task:/card: walk
+    label is never an id (a UUID holding 8 digits used to resolve to
+    dept-general-task and restore the retired junk row under it).
+    Returns "restored", "repointed" or None.
+    """
     tbl = _table()
+    if str(spec or "").startswith(("task:", "card:", "board:", "ceo-routing:")):
+        return None
     head = _head_for(spec[5:] if spec.startswith("dept-") else spec, tbl)
     rows = [r for r in receipt.get("retired") or [] if isinstance(r, dict)
             and isinstance(r.get("entry"), dict) and r.get("done")
             and not isinstance(_entry(box.cfg(), r.get("id")), dict)]
-    row = next((r for r in rows if r.get("id") == spec), None) \
-        or next((r for r in rows if r.get("head") == head), None)
+    live = set(_live_ids(box.maybe_cfg() or {}))
+    head_live = bool(head) and head in live
+    row = next((r for r in rows if r.get("id") == spec), None)
     if row is None:
-        return False
+        if head_live:
+            # Only junk/old rows may be matched by head: a head match on a real
+            # specialty row is how a retired junk row was resurrected.
+            row = next((r for r in rows if r.get("head") == head
+                        and _ours_kind(r.get("id"), tbl) in ("junk", "old")), None)
+        else:
+            row = next((r for r in rows if r.get("head") == head), None)
+    if row is None:
+        return None
+    kind = _ours_kind(row.get("id"), tbl)
+    if kind == "junk":
+        if head_live:
+            _repoint_jobs_of(box, receipt, row, head)
+        return "repointed" if head_live else None  # a junk id is never restored
+    if kind == "old" and head_live:
+        _repoint_jobs_of(box, receipt, row, head)
+        return "repointed"  # the live head answers; never restore the old agent
     _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
     flush_receipt(box, receipt)
-    return True
+    return "restored"
 
 
 def _fix_board_link(box, receipt, slug):
@@ -7861,6 +8279,16 @@ def _fix_board_link(box, receipt, slug):
         spec = roster.department_for_specialty(slug, repair.table())
         found = [spec[0]] if spec else None
     group = str((found or [None])[0] or slug)
+    if str(slug).lower() == "ceo" or group.lower() == "ceo":
+        # U2: the CEO row is answered by the live CEO card the reconcile binds (the
+        # channel-bound agent, never the literal CEO_ID/main). Reconcile is the fix.
+        res = repair.reconcile_cc(db, box.cfg(), box.st())
+        for k, v in (res.pop("was", None) or {}).items():
+            receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+        _record_cc_tasks(receipt, res)
+        if getattr(box, "receipt", None) is not None:
+            flush_receipt(box, receipt)
+        return bool(res.get("ceo_card") or res.get("rebound") or res.get("tasks_moved"))
     head = "dept-general-task" if group == "general" else "dept-%s" % group
     changed = False
     added = next((r for r in receipt.get("added") or [] if isinstance(r, dict) and r.get("id") == head
@@ -7890,9 +8318,12 @@ def _fix_board_link(box, receipt, slug):
         print("%s routing walk: %s" % (P, msg))
         if msg not in _OPERATOR_NOTES:
             _OPERATOR_NOTES.append(msg)
+    tbl = _table()
     for row in [r for r in receipt.get("retired") or [] if isinstance(r, dict) and r.get("head") == head
                 and isinstance(r.get("entry"), dict) and r.get("done")
                 and not isinstance(_entry(box.cfg(), r.get("id")), dict)]:
+        if _ours_kind(row.get("id"), tbl) == "junk":
+            continue  # U6: a retired junk id is never restored for a board row
         _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
         flush_receipt(box, receipt)
         changed = True
@@ -7926,8 +8357,11 @@ def _routing_walk_and_switch(box, receipt, phase="added"):
             print("%s routing walk: could not rewrite the CEO routing table: %s" % (P, exc))
     for spec in [g for g in gap if not g.startswith(("board:", "ceo-routing:"))]:
         try:
-            if _fix_routing_link(box, receipt, spec):
+            fixed = _fix_routing_link(box, receipt, spec)
+            if fixed == "restored":
                 print("%s routing walk: restored the old agent for %s" % (P, spec))
+            elif fixed == "repointed":
+                print("%s routing walk: %s re-pointed to its live head" % (P, spec))
         except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
             print("%s routing walk: could not restore %s: %s" % (P, spec, exc))
     gap = _routing_unresolved(box) if gap else gap
@@ -8125,11 +8559,28 @@ def _repair_step(box, state, receipt):
     for k, v in ((report.get("cc") or {}).pop("was", None) or {}).items():
         receipt.setdefault("cc_rebound", {}).setdefault(k, v)  # what the board step moved, for rule 6
     _record_cc_tasks(receipt, report.get("cc") or {})
+    # U2: jobs older builds left on the non-live CEO literal (main / dept-ceo)
+    # run as the live CEO. Idempotent; recorded on the receipt for rollback.
+    try:
+        _moved_jobs, _failed_jobs = _repoint_ceo_jobs(box)
+        if _moved_jobs:
+            for row in _moved_jobs:
+                if not any(isinstance(r, dict) and r.get("id") == row["id"]
+                           for r in receipt.get("jobs_repointed") or ()):
+                    receipt.setdefault("jobs_repointed", []).append(dict(row))
+            print("%s re-pointed %d CEO job(s): %s" % (
+                P, len(_moved_jobs), ", ".join(r["id"] for r in _moved_jobs)))
+        if _failed_jobs:
+            receipt["repair_jobs_failed"] = _failed_jobs
+    except Exception as exc:  # noqa: BLE001 - a job re-point error is named, never a crash
+        report["jobs_error"] = str(exc)
+        print("%s warn: CEO job re-point failed: %s" % (P, exc))
     receipt["repair_changed"] = sorted(set(receipt.get("repair_changed") or ()) | set(changed))
     receipt["repair"] = {"changed": sorted(set(changed)),
                          "carried": [c.get("id") for c in report.get("carried") or ()],
                          "routing_text": report.get("routing"), "config_refused": receipt.get("repair_config_refused"), "shared_unified": report.get("shared"), "shared_mode": report.get("shared_mode"), "shared_drift": report.get("shared_drift"), "homes_merged": report.get("homes"),
                          "cc": report.get("cc"), "error": report.get("error"),
+                         "jobs_error": report.get("jobs_error"),
                          "reindex": report.get("reindex"), "sop_gap": report.get("sop_gap"),
                          "persona_context": report.get("persona_context"),
                          "dangling_links": report.get("dangling_links")}
@@ -8141,6 +8592,49 @@ def _repair_step(box, state, receipt):
         receipt.pop("rewrite_in_progress_client", None)
         flush_receipt(box, receipt)
     return list(receipt["repair_changed"])
+
+
+def _finish_repair(box, receipt):
+    """The idempotent repair a consolidated early exit runs before judging the
+    box: the U2 CEO job re-point (main / dept-ceo -> the live CEO) and the
+    Command Center reconcile (which re-points the CEO card and clears dead
+    bindings). Never raises: an error is recorded in receipt["repair"] and
+    reported, the proof then decides. Returns (jobs_moved, cc_result)."""
+    jobs_moved, cc_result = [], None
+    before = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+    try:
+        moved, failed = _repoint_ceo_jobs(box)
+        jobs_moved = moved
+        for row in moved:
+            if not any(isinstance(r, dict) and r.get("id") == row["id"]
+                       for r in receipt.get("jobs_repointed") or ()):
+                receipt.setdefault("jobs_repointed", []).append(dict(row))
+        if failed:
+            receipt["repair_jobs_failed"] = failed
+    except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
+        receipt.setdefault("repair", {})["jobs_error"] = str(exc)
+        print("%s warn: CEO job re-point failed: %s" % (P, exc))
+    if repair is not None:
+        try:
+            db = repair.find_cc_db(box.root, box.st())
+            if db:
+                cc_result = repair.reconcile_cc(db, box.cfg(), box.st())
+                cc_changed = bool(cc_result.get("tasks_moved") or any(
+                    cc_result.get(k) for k in ("grouped", "head_rows", "rebound", "ceo_card")))
+                for k, v in (cc_result.pop("was", None) or {}).items():
+                    receipt.setdefault("cc_rebound", {}).setdefault(k, v)
+                _record_cc_tasks(receipt, cc_result)
+                if cc_changed:
+                    receipt.setdefault("repair", {})["cc"] = {
+                        k: cc_result.get(k) for k in
+                        ("grouped", "head_rows", "rebound", "ceo_card", "tasks_left", "tenant")}
+        except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
+            receipt.setdefault("repair", {})["cc_error"] = str(exc)
+            print("%s warn: Command Center reconcile failed: %s" % (P, exc))
+    after = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+    if after != before:
+        flush_receipt(box, receipt)
+    return jobs_moved, cc_result
 
 
 def _repair_blockers(box):
@@ -8182,6 +8676,10 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
     receipt = box.rc()
     _before_bytes = json.dumps(receipt, sort_keys=True, separators=(",", ":")) \
         if box.receipt.is_file() else None
+    # U2: the consolidated early exit is the only path a finished box takes, so
+    # the CEO job re-point and the board reconcile run here too (idempotent; an
+    # error is recorded, never a crash) before the routing walk judges anything.
+    _finish_repair(box, receipt)
     ok_moved, why = _moved_digests_ok(receipt, trees, box.agents, box=box)
     if not ok_moved:
         return False, "failed", why
@@ -8190,7 +8688,13 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
         return False, "retire-pending", "heads proof: %s" % why_heads
     if not jobs_ok:
         return False, "retire-pending", "scheduled jobs unread"
+    # G2: the converter's own re-point runs BEFORE the routing walk is read as
+    # a failure -- dead-card tasks and non-live job owners are fixed, never
+    # left for the operator to fix by hand (never delete; receipt recorded).
+    _reconcile_before_gate(box, receipt)
     gaps = _routing_unresolved(box)
+    if _repoint_junk_job_gaps(box, receipt, gaps):
+        gaps = _routing_unresolved(box)
     if gaps:
         return False, "retire-pending", "routing walk: %s" % (_ROUTING_WHY or ", ".join(gaps)[:200])
     blockers = _repair_blockers(box)
@@ -8737,14 +9241,12 @@ def _do_convert(box):
     proof_before = load_config_strict(box.receipt.with_suffix(".config.before.json")) \
         if box.receipt.with_suffix(".config.before.json").is_file() else None
     if proof_before is not None:
-        # A2: a pre-existing head that received folds now also differs (its own
-        # entry change) -- add retired heads and restored ids to the touched set.
-        touched = {r.get("id") for r in receipt.get("added") or []} | \
-            {r.get("id") for r in receipt.get("retired") or []} | \
-            {str(r.get("head") or "") for r in receipt.get("retired") or [] if r.get("done")} | \
-            {str(r.get("id")) for r in receipt.get("retired") or [] if r.get("restored")} | \
-            {CEO_ID} | set(_mem_changed) | set(_repair_changed) | _memory_only_ids(proof_before, load_config_strict(box.config))
-        touched.discard("")
+        # A2/G2: a pre-existing head that received folds now also differs (its own
+        # entry change) -- the touched set names every id this run added,
+        # folded, restored, or repaired this run (kept three included), so
+        # the converter's own write is never "outside the plan".
+        touched = _touched_ids(receipt, changed=set(_repair_changed)) | set(_mem_changed) \
+            | _memory_only_ids(proof_before, load_config_strict(box.config))
         ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11, receipt=receipt)
         if not ok_settings:
             # Decision: never write a saved copy back and never roll back. A
@@ -8794,6 +9296,10 @@ def _do_convert(box):
     ok_heads, why_heads = _proof_heads(box, box.st())
     if not ok_heads:
         print("%s heads proof: %s" % (P, why_heads))
+    # G2: before the walk reads the board and jobs, the converter re-points
+    # dead-card tasks and non-live job owners itself (repair.finish also
+    # reconciles the board; this also runs when the repair could not).
+    _reconcile_before_gate(box, receipt)
     _routing_ok = _routing_walk_and_switch(box, receipt)
     if not _routing_ok:
         step_failed["routing-walk"] = _ROUTING_WHY  # rule 9: a walk that fails every run raises the flag
@@ -9229,6 +9735,15 @@ def do_rollback(box, remove_heads=False, only=None):
         _config_write(box, unname)
     if only is None:
         receipt["rolledBackAt"] = True
+        # U2: put the jobs the repair re-pointed off "main"/"dept-ceo" back on their
+        # recorded owner (full rollback only; a --only rollback restores one agent).
+        for moved_job in receipt.get("jobs_repointed") or []:
+            if not isinstance(moved_job, dict):
+                continue
+            jkey, old_owner = moved_job.get("id"), moved_job.get("from")
+            if jkey and old_owner and _openclaw() is not None:
+                _cron_repoint(jkey, old_owner, box)
+        receipt.pop("jobs_repointed", None)
     flush_receipt(box, receipt)
     print("%s rolled-back restored=%d removed=%d" % (P, restored, removed))
     ok_gw, why = _prove_rollback(box, receipt, only)
@@ -9303,10 +9818,7 @@ def do_status(box, as_json=False):
     adds, _info = plan_add(box, state, plan)
     live = _live_ids(box.maybe_cfg())
     expected = (plan or {}).get("expected_agents") or []
-    word = "consolidated" if consolidated_now(box, plan) else (
-        "not-applicable" if preconditions(box, state) ==
-        "departments tree missing" else
-        ("refused" if plan is None else "work"))
+    word = _check_word(box, state, plan, receipt)
     line = STATUS_LINE % (word, len(live), len(expected), len(receipt.get("added") or []),
                           len([r for r in (receipt.get("retired") or []) if r.get("done")]),
                           len([k for k in (plan or {}).get("kept") or []

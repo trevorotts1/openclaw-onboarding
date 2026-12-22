@@ -3,7 +3,9 @@
 
 H1  a job whose session key is agent-scoped but whose session target is empty/missing
     passes --session session:agent:<head>:<rest> (recorded argv for the four shapes:
-    no key; key only; target-only; key+target).
+    no key; key only; target-only; key+target). A re-point keeps an
+    ``isolated``/``current`` sessionTarget as-is: only the agent id inside the
+    session key moves, ``--session`` is never passed for those shapes.
 H2  a job whose account the head cannot use retries ONCE with the job's OWN
     inferenceBinding as --model <provider>/<model>@<profileId>, then --clear-model
     when payload.model was empty; binding profile and payload model are proven
@@ -178,10 +180,28 @@ class H1SessionShapes(Base):
         self.assertEqual(e[e.index("--session-key") + 1], "agent:dept-new:cron:k")
         self.assertEqual(e[e.index("--session") + 1], "session:agent:dept-new:cron:k")
 
-    def test_shape_isolated_target_with_agent_key_passes_session(self):
-        e = self._edit_for({"id": "i", "name": "i", "agentId": "dept-old", "enabled": True,
-                            "sessionKey": "agent:dept-old:cron:i", "sessionTarget": "isolated"})
-        self.assertEqual(e[e.index("--session") + 1], "session:agent:dept-new:cron:i")
+    def test_shape_isolated_target_with_agent_key_keeps_target(self):
+        # TEDCO shape (Aurelia Gardner, 2026-12-22): isolated stays isolated;
+        # only the agent id inside the session key moves.
+        e = self._edit_for({"id": "i", "name": "i", "agentId": "dept-old", "enabled": False,
+                            "sessionKey": "agent:dept-old:main", "sessionTarget": "isolated"})
+        self.assertEqual(e[e.index("--session-key") + 1], "agent:dept-new:main")
+        self.assertNotIn("--session", e)
+        now = self.read("i")
+        self.assertEqual(now["agentId"], "dept-new")
+        self.assertEqual(now["sessionKey"], "agent:dept-new:main")
+        self.assertEqual(now["sessionTarget"], "isolated")
+        self.assertEqual(self.m._cron_session_agents(now), {"dept-new"})
+
+    def test_shape_isolated_target_on_build_without_session_flag_uses_key_only(self):
+        with mock.patch.dict(os.environ, {"FAKE_HELP": "  --agent <id>  Agent id\n"
+                                      "  --session-key <key>  Session key\n"}):
+            e = self._edit_for({"id": "i", "name": "i", "agentId": "dept-old", "enabled": True,
+                                "sessionKey": "agent:dept-old:cron:i",
+                                "sessionTarget": "isolated"})
+        self.assertEqual(e[e.index("--session-key") + 1], "agent:dept-new:cron:i")
+        self.assertNotIn("--session", e)
+        self.assertEqual(self.read("i")["sessionTarget"], "isolated")
 
     def test_shape_agent_scoped_target_passes_both(self):
         e = self._edit_for({"id": "pc", "name": "pc", "agentId": "dept-old", "enabled": True,
