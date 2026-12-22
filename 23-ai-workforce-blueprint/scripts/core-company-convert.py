@@ -7692,6 +7692,24 @@ def _routing_unresolved(box):
             continue
         mine = [x for x in specs if x in had and x != head]
         out += mine[:1] or [head]  # one live agent makes the department whole
+    # U6 (Dec 22): a retired junk/old id is not a shipped specialty, so the
+    # by_head walk above never sees it. A cron job still running as it is a gap:
+    # the walk re-points the job to the live head, never restores the agent.
+    live_lower = {x.lower() for x in live}
+    cand = [r for r in rows
+            if isinstance(r.get("entry"), dict) and r.get("done")
+            and str(r.get("id") or "").lower() not in live_lower
+            and _ours_kind(r.get("id"), tbl) in ("junk", "old")
+            and str(r.get("head") or "").lower() in live_lower]
+    if cand:
+        jobs, ok = _cron_list(box)
+        if ok:
+            dflt = _box_default_agent(box)
+            owners = {_job_runs_as(j, dflt).lower() for j in jobs if isinstance(j, dict)}
+            for r in cand:
+                rid = str(r.get("id") or "")
+                if rid and rid.lower() in owners and rid not in out:
+                    out.append(rid)
     if repair is not None:
         try:  # the CEO's own routing table must not still name a folded department (rule 6)
             out += ["ceo-routing:%s" % s for s in repair.routing_text(cfg, tbl, dry=True)]
@@ -7714,21 +7732,101 @@ def _routing_unresolved(box):
     return out
 
 
+def _ours_kind(agent_id, tbl=None):
+    """roster.resolve_ours kind for an id: 'junk', 'old', 'standard' or None.
+    A leading ``task:``/``card:``/``board:`` prefix is a walk label, never an id."""
+    name = str(agent_id or "").strip()
+    if name.startswith(("task:", "card:", "board:", "ceo-routing:")):
+        return None
+    return (roster.resolve_ours(name, tbl or _table()) or {}).get("kind") if roster is not None else None
+
+
+def _repoint_junk_job_gaps(box, receipt, gaps=None):
+    """U6: re-point jobs still on a retired junk/old id to its live head (never
+    restore). Returns True when any job moved."""
+    tbl = _table()
+    live = {x.lower() for x in _live_ids(box.maybe_cfg() or {})}
+    changed = False
+    for spec in (gaps if gaps is not None else _routing_unresolved(box)):
+        if str(spec).startswith(("board:", "ceo-routing:", "task:", "card:")):
+            continue
+        if _ours_kind(spec, tbl) not in ("junk", "old"):
+            continue
+        head = _head_for(str(spec)[5:] if str(spec).startswith("dept-") else str(spec), tbl)
+        if head and head.lower() in live and _fix_routing_link(box, receipt, spec) == "repointed":
+            changed = True
+    return changed
+
+
+def _repoint_jobs_of(box, receipt, row, head):
+    """Re-point every job that still runs as ``row['id']`` to the live ``head``
+    with ``_move_jobs`` (never deletes; enabled state re-applied and proven).
+    Records {id, name, from, to} in row["jobs_repointed"]. Returns (moved, ok, why)."""
+    agent_id = str(row.get("id"))
+    failed = []
+    dup = []
+    ok, why, moved = _move_jobs(box, agent_id, head, failed=failed, disabled_duplicates=dup)
+    if moved or dup:
+        rec = row.setdefault("jobs_repointed", [])
+        known = {str(m.get("id")) for m in rec if isinstance(m, dict)}
+        for m in moved:
+            if str(m.get("id")) not in known:
+                rec.append(m)
+        if dup:
+            drec = row.setdefault("jobs_disabled_duplicates", [])
+            dknown = {str(m.get("id")) for m in drec if isinstance(m, dict)}
+            drec.extend(m for m in dup if str(m.get("id")) not in dknown)
+        flush_receipt(box, receipt)
+    if moved:
+        print("%s routing walk: re-pointed %d job(s) from retired %s to live %s" % (
+            P, len(moved), agent_id, head))
+    if not ok:
+        print("%s routing walk: job(s) on retired %s not re-pointed: %s" % (
+            P, agent_id, str(why).strip()))
+    return moved, ok, why
+
+
 def _fix_routing_link(box, receipt, spec):
     """Rule 6: bring ONE department back to a live agent. Restore its still-
-    receipted old agent (done fold, entry kept); the head add is the caller's."""
+    receipted old agent (done fold, entry kept); the head add is the caller's.
+
+    U6 (Dec 22): a retired JUNK/OLD id whose head is live is never restored;
+    jobs still naming it are re-pointed to that live head. A task:/card: walk
+    label is never an id (a UUID holding 8 digits used to resolve to
+    dept-general-task and restore the retired junk row under it).
+    Returns "restored", "repointed" or None.
+    """
     tbl = _table()
+    if str(spec or "").startswith(("task:", "card:", "board:", "ceo-routing:")):
+        return None
     head = _head_for(spec[5:] if spec.startswith("dept-") else spec, tbl)
     rows = [r for r in receipt.get("retired") or [] if isinstance(r, dict)
             and isinstance(r.get("entry"), dict) and r.get("done")
             and not isinstance(_entry(box.cfg(), r.get("id")), dict)]
-    row = next((r for r in rows if r.get("id") == spec), None) \
-        or next((r for r in rows if r.get("head") == head), None)
+    live = set(_live_ids(box.maybe_cfg() or {}))
+    head_live = bool(head) and head in live
+    row = next((r for r in rows if r.get("id") == spec), None)
     if row is None:
-        return False
+        if head_live:
+            # Only junk/old rows may be matched by head: a head match on a real
+            # specialty row is how a retired junk row was resurrected.
+            row = next((r for r in rows if r.get("head") == head
+                        and _ours_kind(r.get("id"), tbl) in ("junk", "old")), None)
+        else:
+            row = next((r for r in rows if r.get("head") == head), None)
+    if row is None:
+        return None
+    kind = _ours_kind(row.get("id"), tbl)
+    if kind == "junk":
+        if head_live:
+            _repoint_jobs_of(box, receipt, row, head)
+        return "repointed" if head_live else None  # a junk id is never restored
+    if kind == "old" and head_live:
+        _repoint_jobs_of(box, receipt, row, head)
+        return "repointed"  # the live head answers; never restore the old agent
     _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
     flush_receipt(box, receipt)
-    return True
+    return "restored"
 
 
 def _fix_board_link(box, receipt, slug):
@@ -7780,9 +7878,12 @@ def _fix_board_link(box, receipt, slug):
         print("%s routing walk: %s" % (P, msg))
         if msg not in _OPERATOR_NOTES:
             _OPERATOR_NOTES.append(msg)
+    tbl = _table()
     for row in [r for r in receipt.get("retired") or [] if isinstance(r, dict) and r.get("head") == head
                 and isinstance(r.get("entry"), dict) and r.get("done")
                 and not isinstance(_entry(box.cfg(), r.get("id")), dict)]:
+        if _ours_kind(row.get("id"), tbl) == "junk":
+            continue  # U6: a retired junk id is never restored for a board row
         _restore_fold(box, row, row["id"], row.get("bindings_moved") or [], row.get("jobs_moved") or [])
         flush_receipt(box, receipt)
         changed = True
@@ -7816,8 +7917,11 @@ def _routing_walk_and_switch(box, receipt, phase="added"):
             print("%s routing walk: could not rewrite the CEO routing table: %s" % (P, exc))
     for spec in [g for g in gap if not g.startswith(("board:", "ceo-routing:"))]:
         try:
-            if _fix_routing_link(box, receipt, spec):
+            fixed = _fix_routing_link(box, receipt, spec)
+            if fixed == "restored":
                 print("%s routing walk: restored the old agent for %s" % (P, spec))
+            elif fixed == "repointed":
+                print("%s routing walk: %s re-pointed to its live head" % (P, spec))
         except Exception as exc:  # noqa: BLE001 - named, the re-walk decides
             print("%s routing walk: could not restore %s: %s" % (P, spec, exc))
     gap = _routing_unresolved(box) if gap else gap
@@ -8081,6 +8185,8 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
     if not jobs_ok:
         return False, "retire-pending", "scheduled jobs unread"
     gaps = _routing_unresolved(box)
+    if _repoint_junk_job_gaps(box, receipt, gaps):
+        gaps = _routing_unresolved(box)
     if gaps:
         return False, "retire-pending", "routing walk: %s" % (_ROUTING_WHY or ", ".join(gaps)[:200])
     blockers = _repair_blockers(box)
