@@ -590,6 +590,13 @@ def _client_owned_ids(state, live_by_id):
     declared, _rows = _explicit_custom(state)
     owned = {}
     declared_slugs = set(declared) | {_slugify(slug) for slug in declared}
+    # D3: named keeps recorded in build state (keptAgents) are the client's,
+    # whatever their name; a kept id is never folded again.
+    kept_rows = state.get("keptAgents") if isinstance(state, dict) else None
+    kept_reason = {}
+    for row in kept_rows or []:
+        if isinstance(row, dict) and row.get("id"):
+            kept_reason[str(row["id"]).lower()] = str(row.get("reason") or "named keep")
     for agent_id in live_by_id:
         real_id, entry = live_by_id[agent_id]
         made_by_client, _shipped = _entry_provenance(entry)
@@ -602,6 +609,9 @@ def _client_owned_ids(state, live_by_id):
         if real_id in declared_slugs or slug in declared_slugs \
                 or _slugify(slug) in declared_slugs:
             owned[real_id] = "explicit custom declaration"
+            continue
+        if str(real_id).lower() in kept_reason:
+            owned[real_id] = "recorded keep: %s" % kept_reason[str(real_id).lower()]
     return owned
 
 
