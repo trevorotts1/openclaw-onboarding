@@ -1,3 +1,7 @@
+## [Unreleased]  -  2026-12-22  -  Cron repoint keeps an isolated sessionTarget isolated
+
+`23-ai-workforce-blueprint/scripts/core-company-convert.py` (`_cron_repoint`, `_cron_session_target_for`): moving a job between agents now rewrites only the agent id inside its session key; a job whose `sessionTarget` is `isolated` (or `current`) is never passed `--session session:<key>`, so its target stays `isolated` instead of becoming `session:agent:<new>:<rest>`. The H1 fallback (`--session session:<moved key>`) still applies to empty/missing/`main` targets. Found on Aurelia Gardner's box: two disabled TEDCO jobs came out of the converter with `sessionTarget` changed from `isolated` to `session:agent:dept-ceo:main`. The after-move proof in `_move_jobs` is unchanged: `_cron_session_agents` names only agent-scoped keys and `session:` targets, so an isolated job whose key now names the head still proves. Tests: `tests/unit/dec21-cron-jobs-h1-h4.test.py` — the isolated shape now asserts `--session-key` moves and `--session` is absent (fails on the old converter), plus a build-without-`--session` check; the empty/`main` H1 shapes are unchanged. Risk: LOW.
+
 ## [v28.0.28]  -  2026-12-21  -  Board join (7z) no longer counts the identity-archive folder as a provisioned specialty
 
 prove-board-join read_provisioned skips identity-archive (moved into a container by migrate-departments-to-ten, old-path link left), so command_center_board_join no longer reports a false DRIFT (chosen=12 provisioned=13).

@@ -146,16 +146,63 @@ def repair_cfg(cfg, state, tbl=None):
         entry = rows.get(aid)
         if isinstance(entry, dict) and _fill_delegation(entry):
             changed.add(aid)
-    if _rebind_owner_channel(cfg, ceo, rows, tbl):
+    if _rebind_owner_channel(cfg, ceo, rows, tbl, state):
         changed.add(ceo)
     return sorted(changed)
 
 
-def _rebind_owner_channel(cfg, ceo, rows, tbl):
+def _state_dict(state):
+    """Build state as a dict; a callable (e.g. box.st) is called, anything else is {}."""
+    if callable(state):
+        try:
+            state = state()
+        except Exception:  # noqa: BLE001 - an unreadable state carries no keep evidence
+            return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _kept_ids(state):
+    """Lower-cased ids recorded as named keeps in build state keptAgents (D3),
+    both in their stored form and with/without the dept- prefix (the roster's
+    kept-id contract)."""
+    out = set()
+    for key in roster._kept_agent_ids(_state_dict(state)):
+        key = str(key).strip().lower()
+        if key:
+            out.add(key)
+            out.add(key[5:] if key.startswith("dept-") else "dept-" + key)
+    return out
+
+
+def _kept_owner_binding(cfg, rows, state):
+    """The owner-channel binding that reaches a kept client front door, or None.
+
+    A no-peer, wildcard-account binding (the _rebind_owner_channel account
+    filter; a route-type wildcard counts — the client's front door is one)
+    whose target is live and recorded in keptAgents."""
+    kept = _kept_ids(state)
+    if not kept:
+        return None
+    live = {str(k).lower() for k in rows}
+    for b in (cfg.get("bindings") or ()):
+        if not isinstance(b, dict) or not isinstance(b.get("match"), dict):
+            continue
+        match = b["match"]
+        if any(match.get(k) for k in ("peer", "guildId", "teamId")):
+            continue
+        if str(match.get("accountId") or "*").lower() not in ("*", "default"):
+            continue
+        aid = str(b.get("agentId") or "").lower()
+        if aid and aid in kept and aid in live:
+            return b
+    return None
+
+
+def _rebind_owner_channel(cfg, ceo, rows, tbl, state=None):
     """A bound specialty that folded had its binding moved to a head, so no
     channel reaches the CEO: point the first account-level binding (Telegram
     first) back at the CEO. Only a binding naming a shipped head or kept id is
-    touched; a client's own agent never is."""
+    touched; a client's own agent and a named keep in keptAgents never are."""
     if ceo not in rows:
         return False
     owner = [(0 if str((b.get("match") or {}).get("channel") or "").lower() == "telegram" else 1, i, b)
@@ -167,6 +214,8 @@ def _rebind_owner_channel(cfg, ceo, rows, tbl):
     if not owner or any(str(b.get("agentId")) == ceo for _r, _i, b in owner):
         return False
     first = min(owner, key=lambda r: (r[0], r[1]))[2]
+    if str(first.get("agentId") or "").lower() in _kept_ids(state):
+        return False  # a named keep is the client's front door: never re-point it
     if str(first.get("agentId")) not in (set(head_map(tbl)) | set(KEPT_IDS)):
         return False
     first["agentId"] = ceo
@@ -182,9 +231,11 @@ def duplicate_names(cfg):
     return sorted((n, sorted(ids)) for n, ids in seen.items() if len(ids) > 1)
 
 
-def completion_path(cfg, head_id):
+def completion_path(cfg, head_id, state=None):
     """(ok, why): can ``head_id`` hand a finished task to the CEO, and does the
-    CEO reach the owner? Owner channel -> CEO -> head and head -> CEO."""
+    CEO reach the owner? Owner channel -> CEO -> head and head -> CEO.
+    A kept client front door (keptAgents) on an owner-channel binding is the
+    owner reach, the same as a binding straight to the CEO."""
     rows = _rows(cfg)
     ceo = roster.resolve_ceo_id(cfg)
     if ceo not in rows:
@@ -213,12 +264,13 @@ def completion_path(cfg, head_id):
         return False, "%s may not report to the CEO" % head_id
     owner = [b for b in (cfg.get("bindings") or ())
              if isinstance(b, dict) and not (b.get("match") or {}).get("peer")]
-    if owner and not any(str(b.get("agentId")) == ceo for b in owner):
+    if owner and not any(str(b.get("agentId")) == ceo for b in owner) \
+            and _kept_owner_binding(cfg, rows, state) is None:
         return False, "no owner-channel binding reaches the CEO %s" % ceo
     return True, "ok"
 
 
-def completion_messages(cfg, head_id, card):
+def completion_messages(cfg, head_id, card, state=None):
     """The messages a head's finished card produces, from the box's own wiring.
 
     One into the CEO's session (``agent:<ceo>:main``, the shape Command Center's
@@ -227,18 +279,22 @@ def completion_messages(cfg, head_id, card):
     report produces nothing, never a second or a misrouted message. A model of
     the delivery graph, not a live send (that needs a gateway and Command Center).
     """
-    ok, _why = completion_path(cfg, head_id)
+    ok, _why = completion_path(cfg, head_id, state=state)
     if not ok:
         return []
     ceo = roster.resolve_ceo_id(cfg)
-    bind = next(b for b in (cfg.get("bindings") or ())
-                if isinstance(b, dict) and not (b.get("match") or {}).get("peer")
-                and str(b.get("agentId")) == ceo)
+    owner = [b for b in (cfg.get("bindings") or ())
+             if isinstance(b, dict) and not (b.get("match") or {}).get("peer")]
+    bind = next((b for b in owner if str(b.get("agentId")) == ceo), None)
+    via = ceo
+    if bind is None:
+        bind = _kept_owner_binding(cfg, _rows(cfg), state) or {}
+        via = str(bind.get("agentId") or ceo)
     match = bind.get("match") or {}
     return [
         {"to": "ceo-session", "session": "agent:%s:main" % ceo, "from": head_id, "card": card},
         {"to": "owner", "channel": match.get("channel"), "account": match.get("accountId"),
-         "via": ceo, "from": head_id, "card": card},
+         "via": via, "from": head_id, "card": card},
     ]
 
 
@@ -265,7 +321,7 @@ def problems(cfg, state, tbl=None):
             out.append("duplicate-name:%s:%s" % (name, ",".join(ids)))
     for aid in sorted(head_map(tbl)):
         if aid in rows and aid != ceo:
-            ok, why = completion_path(cfg, aid)
+            ok, why = completion_path(cfg, aid, state=state)
             if not ok:
                 out.append("completion-path:%s:%s" % (aid, why))
     for aid in sorted(set(KEPT_IDS) | {ceo}):
@@ -663,24 +719,40 @@ def _tenant_company(db_path, state):
 
 
 def _head_card_for(db, group, company, live, ws_cols, ag_cols=None):
-    """The group head card in one company: bound to the live head id, active first."""
+    """The group head card in one company: bound to the live head id, active first.
+
+    G2: an inactive head card is never a landing spot for an open task. When the
+    head has several cards, pick the active one that carries the live runtime id;
+    when the only matching card is inactive (a box whose card was deactivated by
+    an earlier pass, e.g. Star Bobatoon / Lyric Hawkins Mac), reactivate it the
+    way the Command Center's own roster reconciliation does (is_active = 1) and
+    return it: the runtime runs this live head, so its card is active."""
     head_id = _head_agent(group)
     if not head_id or head_id.lower() not in {x.lower() for x in live}:
         return ""
-    sql = ("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
-           "WHERE lower(a.openclaw_agent_id)=lower(?)")
+    ag = set(ag_cols) if ag_cols is not None else set(_cols(db, "agents"))
+    has_active = "is_active" in ag
+    active_expr = "COALESCE(a.is_active,1)" if has_active else "1"
+    sql = ("SELECT a.id, a.workspace_id, %s FROM agents a "
+           "JOIN workspaces w ON w.id=a.workspace_id "
+           "WHERE lower(a.openclaw_agent_id)=lower(?)" % active_expr)
     args = [head_id]
+    if "archived_at" in ws_cols:
+        sql += " AND w.archived_at IS NULL"  # a card in an archived workspace is never a live head
     if company is not None and "company_id" in ws_cols:
         sql += " AND w.company_id=?"
         args.append(company)
-    if "is_active" in (ag_cols if ag_cols is not None else _cols(db, "agents")):
-        sql += " ORDER BY COALESCE(a.is_active,1) DESC, (lower(w.slug)=lower(?) OR lower(w.id)=lower(?)) DESC, a.id"
-        args += [group, group]
-    else:
-        sql += " ORDER BY (lower(w.slug)=lower(?) OR lower(w.id)=lower(?)) DESC, a.id"
-        args += [group, group]
+    sql += " ORDER BY %s DESC, (lower(w.slug)=lower(?) OR lower(w.id)=lower(?)) DESC, a.id" % active_expr
+    args += [group, group]
     row = db.execute(sql + " LIMIT 1", args).fetchone()
-    return row[0] if row else ""
+    if not row:
+        return ""
+    card = row[0]
+    if has_active and int(row[2] or 0) == 0:
+        # the live head runs; reactivate its card the way the Command Center's
+        # own roster reconciliation does (is_active = 1), never a new row
+        db.execute("UPDATE agents SET is_active=1 WHERE id=? AND COALESCE(is_active,0)=0", (card,))
+    return card
 
 
 def _head_agent(group, tbl=None):
@@ -794,12 +866,19 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         held.add(agent)
             result["held"] = sorted(held)
             if has_oco:
-                sql = "SELECT a.id, a.openclaw_agent_id FROM agents a"
+                sql = "SELECT a.id, a.openclaw_agent_id, a.is_master FROM agents a" \
+                    if "is_master" in ag_cols else "SELECT a.id, a.openclaw_agent_id, 0 FROM agents a"
                 args = ()
                 if tenant and has_co:
                     sql += " JOIN workspaces w ON w.id=a.workspace_id AND w.company_id=?"
                     args = (tenant,)
-                for aid, bound in db.execute(sql, args).fetchall():
+                # U2: the CEO card of an older build was bound to the literal ``main``
+                # (or dept-ceo) when the box's CEO is another agent: re-point it to the
+                # live CEO (never leave it flagged as dead-bound). A card that is not
+                # the master card is unbound, the same as any other retired binding;
+                # the one-card-per-live-id dedupe below settles any duplicate.
+                legacy_ceo = ("main", "dept-ceo")
+                for aid, bound, is_master in db.execute(sql, args).fetchall():
                     if bound and bound.lower() in low_live:
                         continue
                     if not bound and aid in live:
@@ -807,6 +886,13 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         result["rebound"] += 1
                         continue
                     if not bound:
+                        continue
+                    if bound.lower() in legacy_ceo and ceo.lower() in low_live \
+                            and int(is_master or 0) == 1:
+                        was.setdefault(aid, bound)
+                        db.execute("UPDATE agents SET openclaw_agent_id=? WHERE id=? AND openclaw_agent_id=?",
+                                   (ceo, aid, bound))
+                        result["ceo_card"] += 1
                         continue
                     was.setdefault(aid, bound)
                     if "head_agent_id" in ws_cols:
@@ -820,29 +906,57 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         agent = str(dept.get("agent") or "dept-%s" % dept_id)
                         if agent not in live or agent == ceo or agent in held:
                             continue
+                        live_only = " AND archived_at IS NULL" if "archived_at" in ws_cols else ""
+                        # an existing live head binding outranks picking a new workspace: a live workspace that
+                        # names a card in itself bound to this head (e.g. head-agent-marketing in ws marketing)
+                        # wins, then one naming any live-bound card, then the group's own row, then the lowest id.
+                        live_ws = " AND wa.archived_at IS NULL" if "archived_at" in ws_cols else ""
+                        own_card = any_card = ""
+                        bound_args = (agent, agent)
+                        if "head_agent_id" in ws_cols:
+                            own_card = ("CASE WHEN COALESCE(w.head_agent_id,'')<>'' AND w.head_agent_id IN "
+                                        "(SELECT a.id FROM agents a WHERE a.workspace_id=w.id AND lower(a.openclaw_agent_id)=lower(?)) "
+                                        "THEN 0 ELSE 1 END, ")
+                            any_card = ("CASE WHEN COALESCE(w.head_agent_id,'')<>'' AND w.head_agent_id IN "
+                                        "(SELECT a.id FROM agents a JOIN workspaces wa ON wa.id=a.workspace_id "
+                                        "WHERE lower(a.openclaw_agent_id)=lower(?)" + live_ws + ") THEN 0 ELSE 1 END, ")
+                            bound_args = (agent, agent)
+                        else:
+                            bound_args = ()
                         # one head row per company that has cards in this department, not just the first company
                         if has_co:
                             wids = []
                             for (co,) in db.execute("SELECT DISTINCT company_id FROM workspaces WHERE department_group=? "
-                                                    "AND company_id IS NOT NULL" + (" AND archived_at IS NULL" if "archived_at" in ws_cols else "")
-                                                    + co_sql,
+                                                    "AND company_id IS NOT NULL" + live_only + co_sql,
                                                     (dept_id,) + co_args).fetchall():
-                                w = db.execute("SELECT id FROM workspaces WHERE company_id=? AND slug=?", (co, dept_id)).fetchone() \
-                                    or db.execute("SELECT id FROM workspaces WHERE company_id=? AND department_group=? ORDER BY id LIMIT 1",
-                                                  (co, dept_id)).fetchone()
+                                w = db.execute("SELECT w.id FROM workspaces w WHERE w.company_id=? AND w.department_group=?" +
+                                               (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else "") +
+                                               " ORDER BY " + own_card + any_card +
+                                               "(lower(w.slug)=lower(?)) DESC, (lower(w.id)=lower(?)) DESC, w.id LIMIT 1",
+                                               (co, dept_id) + bound_args + (dept_id, dept_id)).fetchone()
                                 if w:
                                     wids.append(w[0])
                         else:
-                            got = db.execute("SELECT id FROM workspaces WHERE slug=?", (dept_id,)).fetchone()
+                            got = db.execute("SELECT w.id FROM workspaces w WHERE (lower(w.department_group)=lower(?) "
+                                             "OR lower(w.slug)=lower(?))" +
+                                             (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else "") +
+                                             " ORDER BY " + own_card + any_card +
+                                             "(lower(w.slug)=lower(?)) DESC, (lower(w.id)=lower(?)) DESC, w.id LIMIT 1",
+                                             (dept_id, dept_id) + bound_args + (dept_id, dept_id)).fetchone()
                             wids = [got[0]] if got else []
                         for wid in wids:
                             # prefer the card this group row names, then a card any workspace names as head, so the
-                            # unnamed duplicate is the one cleared below
-                            row = db.execute("SELECT id FROM agents WHERE lower(openclaw_agent_id)=lower(?) AND workspace_id=? "
-                                             "ORDER BY (id=(SELECT head_agent_id FROM workspaces WHERE id=?)) DESC, "
-                                             "(id IN (SELECT head_agent_id FROM workspaces WHERE COALESCE(head_agent_id,'')<>'')) DESC, id",
+                            # unnamed duplicate is the one cleared below. Only cards in LIVE workspaces count.
+                            live_card = ("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                                         "WHERE lower(a.openclaw_agent_id)=lower(?) AND a.workspace_id=?" +
+                                         (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else ""))
+                            row = db.execute(live_card +
+                                             " ORDER BY (a.id=(SELECT head_agent_id FROM workspaces WHERE id=?)) DESC, "
+                                             "(a.id IN (SELECT head_agent_id FROM workspaces WHERE COALESCE(head_agent_id,'')<>'')) DESC, a.id",
                                              (agent, wid, wid)).fetchone() \
-                                or db.execute("SELECT id FROM agents WHERE id=? AND workspace_id=?",
+                                or db.execute("SELECT a.id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                                              "WHERE a.id=? AND a.workspace_id=?" +
+                                              (" AND w.archived_at IS NULL" if "archived_at" in ws_cols else ""),
                                               ("head-agent-%s" % wid, wid)).fetchone()
                             if row:
                                 hid = row[0]
@@ -881,10 +995,14 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                                 _dead = ("(head_agent_id IS NULL OR head_agent_id='' OR head_agent_id NOT IN "
                                          "(SELECT id FROM agents WHERE COALESCE(openclaw_agent_id,'')<>''))")
                                 db.execute("UPDATE workspaces SET head_agent_id=? WHERE id=? AND " + _dead, (hid, wid))
-                                # folded old cards of this company+department keep no head unless a live agent answers for it
+                                # folded old cards of this company+department keep no head unless a live agent answers for it.
+                                # Never clear a LIVE workspace that names a head card: the live workspaces of a group
+                                # legitimately share one head, and clearing them is what left board_unresolved=5.
+                                _keep = " AND archived_at IS NOT NULL" if "archived_at" in ws_cols else ""
                                 db.execute("UPDATE workspaces SET head_agent_id=NULL WHERE department_group=? AND id<>? "
                                            "AND (head_agent_id=? OR (head_agent_id IS NOT NULL AND head_agent_id<>'' AND head_agent_id NOT IN "
                                            "(SELECT id FROM agents WHERE COALESCE(openclaw_agent_id,'')<>'')))"
+                                           + _keep
                                            + (" AND company_id IS (SELECT company_id FROM workspaces WHERE id=?)" if has_co else ""),
                                            (dept_id, wid, hid) + ((wid,) if has_co else ()))
             # persona assignments keyed to a retired department follow it to the group
@@ -904,6 +1022,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                             result["personas"] = result.get("personas", 0) + 1
             if "is_master" in ag_cols:
                 want = desired_names(cfg, state, tbl).get(ceo) or str(rows[ceo].get("name") or "")
+                ceo_live = ceo.lower() in low_live
                 for aid, name, bound in db.execute(
                         "SELECT id, name, %s FROM agents WHERE is_master=1" % (
                             "openclaw_agent_id" if has_oco else "''")).fetchall():
@@ -917,12 +1036,45 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                 # card answers from nothing the board can prove. Make one in the CEO's own workspace.
                 ceo_ws = db.execute("SELECT id FROM workspaces WHERE lower(slug)='ceo'%s" % (
                     " AND archived_at IS NULL" if "archived_at" in ws_cols else "")).fetchone()
-                if ceo_ws and has_oco and not db.execute(
+                if ceo_ws and has_oco and ceo_live and not db.execute(
                         "SELECT 1 FROM agents WHERE lower(openclaw_agent_id)=lower(?)", (ceo,)).fetchone():
                     db.execute("INSERT OR IGNORE INTO agents (id, workspace_id, name, role, is_master, "
                                "openclaw_agent_id) VALUES (?,?,?,?,1,?)",
                                ("ceo-agent-%s" % ceo_ws[0], ceo_ws[0], want, "CEO", ceo))
                     result["ceo_card"] += 1
+            # U2: one card per live CEO id, per company (the head cards already do this in the
+            # loop above: the Command Center resolver holds a task when two live rows share one
+            # runtime id). The active/master/company-matching card keeps the id; every other
+            # card carrying it is unbound (``was`` records what it held) - never deleted.
+            if has_oco and ceo.lower() in low_live:
+                co_sel = "COALESCE(w.company_id,'')" if has_co else "''"
+                co_sql_card = " AND w.company_id=?" if tenant and has_co else ""
+                rows_ceo = db.execute(
+                    "SELECT a.id, a.openclaw_agent_id, COALESCE(%s,1), COALESCE(%s,0), a.workspace_id, "
+                    "COALESCE(w.slug,''), %s "
+                    "FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
+                    "WHERE lower(a.openclaw_agent_id)=lower(?)" % (
+                        "a.is_active" if has_active else "1",
+                        "a.is_master" if "is_master" in ag_cols else "0", co_sel) + co_sql_card,
+                    ([ceo] + ([tenant] if tenant and has_co else []))).fetchall()
+                groups = {}
+                for aid, bound, active, is_master, wsid, slug, company in rows_ceo:
+                    groups.setdefault(company, []).append(
+                        (str(aid), str(bound), int(active or 0), int(is_master or 0), str(wsid), str(slug)))
+                for _company, cards in groups.items():
+                    if len(cards) < 2:
+                        continue
+                    # the owner keeps the id: active first, then the master CEO card, then a
+                    # company-matching (non-default) workspace, then the workspace id.
+                    keeper = max(cards, key=lambda c: (
+                        c[2], c[3], 0 if c[5].lower() == "default" else 1, c[4]))
+                    for c in cards:
+                        if c[0] == keeper[0]:
+                            continue
+                        was.setdefault(c[0], c[1])
+                        db.execute("UPDATE agents SET openclaw_agent_id='' WHERE id=? AND openclaw_agent_id=?",
+                                   (c[0], c[1]))
+                        result["rebound"] += 1
             # G2: open tasks on inactive, unbound or dead-bound cards move to the same-company group head
             if "department_group" in ws_cols and has_oco:
                 _move_open_tasks(db, ws_cols, ag_cols, live, low_live, tenant, result)
