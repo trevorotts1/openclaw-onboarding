@@ -735,18 +735,96 @@ def _gateway_channels_only(before, after):
     return _additive_only(b, a)
 
 
-def _memory_only_ids(before, after):
-    """Ids whose before->after delta is only added memory.search.extraPaths.
+# U4 (Dec 22): fields the updater/gateway legitimately change on an agent
+# between the converter's before-copy and a later --apply: the updater's
+# embeddings guard sets memory.search.enabled=false (then the gateway
+# normalises the key away), and materialize-dept-agents refreshes the
+# memory-search default block. Only these keys are tolerated; any other
+# field change (model, subagents, tools, workspace, name, ...) still fails.
+_UPDATER_MEMORY_KEYS = ("enabled", "extraPaths", "multimodal", "fallback")
 
-    E4 refresh (H3) may have run in an earlier apply while this run's
-    refresh is a no-op; the once-per-conversion before-copy still lacks
-    those paths, so the settings proof must allow that exact delta (and
-    nothing else) for head ids. Any other field change still fails.
+
+def _kept_package_name(aid, be, ae):
+    """True when ``ae`` carries the kept three's package label (U4).
+
+    The package ships KEPT_LABELS for dept-podcast / dept-presentations /
+    dept-master-orchestrator (materialize-dept-agents + core_roster). Any other
+    name on a kept id (e.g. a client rename to "Boss Lady") is not the package.
+    A shipped default name with an owner given name ("... - Ana") moves to the
+    label with the suffix kept (roster._effective_name), which is still the
+    package's name; a client-chosen name never moves.
+    """
+    label = KEPT_LABELS.get(aid)
+    if not label or not isinstance(ae, dict):
+        return False
+    name = ae.get("name")
+    if name == label:
+        return True
+    if roster is None or not isinstance(be, dict):
+        return False
+    try:
+        return name == roster._effective_name(label, be.get("name"), aid)
+    except Exception:  # noqa: BLE001 - no roster judgement, no tolerance
+        return False
+
+
+def _rebase_updater_fields(row, lent, aid):
+    """U4: copy the updater-owned fields of one agent entry from live into the
+    frozen copy (called only by _rebase_unowned, before the settings proof).
+
+    Owned by the updater/gateway: memory.search.{enabled,extraPaths,multimodal,
+    fallback} (the embeddings guard + normaliser; a key absent live is dropped)
+    and the kept three's package label name. Every other field stays frozen so a
+    client/foreign edit is still judged by the proof.
+    """
+    lmem = lent.get("memory") if isinstance(lent.get("memory"), dict) else {}
+    lsrch = lmem.get("search") if isinstance(lmem.get("search"), dict) else {}
+    mem = row.get("memory") if isinstance(row.get("memory"), dict) else {}
+    srch = mem.get("search") if isinstance(mem.get("search"), dict) else {}
+    for k in _UPDATER_MEMORY_KEYS:
+        if k in lsrch:
+            srch[k] = json.loads(json.dumps(lsrch[k]))
+        else:
+            srch.pop(k, None)
+    if srch:
+        mem["search"] = srch
+        row["memory"] = mem
+    else:
+        mem.pop("search", None)
+        if mem:
+            row["memory"] = mem
+        else:
+            row.pop("memory", None)
+    if _kept_package_name(aid, row, lent):
+        row["name"] = lent.get("name")
+
+
+def _memory_only_ids(before, after):
+    """Ids whose before->after delta is ONLY updater-managed memory-or-kept-name fields.
+
+    1) memory.search deltas the updater/gateway own: added extraPaths (E4 head
+       refresh may have run in an earlier apply while this run's is a no-op),
+       plus ANY shape of the known updater-managed keys (enabled, extraPaths,
+       multimodal, fallback) - e.g. before has memory.search.enabled=false and
+       after lacks it, or the guard adds/changes enabled/multimodal/fallback.
+       A memory.search key NOT in that set (provider/model/remote) still fails.
+    2) the kept three's package rename (KEPT_LABELS: dept-podcast, dept-
+       presentations, dept-master-orchestrator): when before/after differ only
+       in the agent's name and the after name is the package's label
+       (KEPT_LABELS, optionally with an owner given name kept by
+       roster._effective_name) - e.g. before "Podcast", after
+       "Podcast Specialist (Creative & Media)". Any other rename (e.g.
+       "Boss Lady") still fails.
+
+    Any other field (model, subagents, tools, workspace, systemPrompt, ...) on
+    the same agent still fails - the original entry must match after stripping
+    these tolerated fields.
     """
     def _entries(cfg):
         a = (cfg or {}).get("agents") if isinstance(cfg, dict) else None
         e = a.get("entries") if isinstance(a, dict) else None
         return e if isinstance(e, dict) else {}
+
     b, a = _entries(before), _entries(after)
     out = set()
     for aid in set(b) | set(a):
@@ -755,29 +833,49 @@ def _memory_only_ids(before, after):
         be, ae = b[aid], a[aid]
         if be == ae or not isinstance(be, dict) or not isinstance(ae, dict):
             continue
+        if _kept_package_name(aid, be, ae) and be.get("name") != ae.get("name"):
+            be2, ae2 = dict(be), dict(ae)
+            be2.pop("name", None)
+            ae2.pop("name", None)
+        else:
+            be2, ae2 = be, ae
         def _strip(e):
             c = json.loads(json.dumps(e))
             mem = c.get("memory") if isinstance(c.get("memory"), dict) else {}
             srch = mem.get("search") if isinstance(mem.get("search"), dict) else {}
-            srch.pop("extraPaths", None)
-            # head_entry defaults added alongside extraPaths by the refresh
-            # are part of the same E4 delta, not a settings change.
-            if srch.get("multimodal") == {"enabled": False, "modalities": []}:
-                srch.pop("multimodal", None)
-            if srch.get("fallback") == "openai":
-                srch.pop("fallback", None)
+            for k in _UPDATER_MEMORY_KEYS:
+                srch.pop(k, None)
             if not srch:
                 mem.pop("search", None)
             if not mem:
                 c.pop("memory", None)
             return c
-        if _strip(be) != _strip(ae):
+        if _strip(be2) != _strip(ae2):
             continue
+        # memory.search.extraPaths may only grow (a removed path is a real change)
         bpaths = (((be.get("memory") or {}).get("search") or {}).get("extraPaths") or []) if isinstance(be.get("memory"), dict) else []
         apaths = (((ae.get("memory") or {}).get("search") or {}).get("extraPaths") or []) if isinstance(ae.get("memory"), dict) else []
-        if isinstance(bpaths, list) and isinstance(apaths, list) and all(p in apaths for p in bpaths):
-            out.add(aid)
+        if not (isinstance(bpaths, list) and isinstance(apaths, list) and all(p in apaths for p in bpaths)):
+            continue
+        out.add(aid)
     return out
+
+def _diff_paths(a, b, prefix="", limit=6):
+    """Dotted paths where two JSON values differ (for the settings proof message)."""
+    out = []
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b), key=str):
+            p = "%s.%s" % (prefix, k) if prefix else str(k)
+            if k not in a or k not in b:
+                out.append(p)
+            else:
+                out.extend(_diff_paths(a[k], b[k], p, limit))
+            if len(out) >= limit:
+                break
+    elif a != b:
+        out.append(prefix or "(value)")
+    return out[:limit]
+
 
 def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
     """Item 9's after-write proof, for the whole settings file.
@@ -837,7 +935,10 @@ def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
             if successors and _retargeted_equal(
                     b_entries.get(agent_id), a_entries.get(agent_id), successors):
                 continue
-            return False, "settings changed an agent outside the plan: %s" % agent_id
+            _why = (", ".join(_diff_paths(b_entries.get(agent_id), a_entries.get(agent_id)))
+                    if b_entries.get(agent_id) != a_entries.get(agent_id) else "")
+            return False, "settings changed an agent outside the plan: %s%s" % (
+                agent_id, " (%s)" % _why if _why else "")
         b_list = b_agents.get("list") if isinstance(b_agents.get("list"), list) else []
         a_list = a_agents.get("list") if isinstance(a_agents.get("list"), list) else []
         b_by = {r.get("id"): r for r in b_list if isinstance(r, dict)}
@@ -850,7 +951,9 @@ def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
             if successors and _retargeted_equal(
                     b_by.get(agent_id), a_by.get(agent_id), successors):
                 continue
-            return False, "settings changed an agent outside the plan: %s" % agent_id
+            return False, "settings changed an agent outside the plan: %s%s" % (
+                agent_id, (" (%s)" % ", ".join(_diff_paths(b_by.get(agent_id), a_by.get(agent_id)))
+                           if b_by.get(agent_id) != a_by.get(agent_id) else ""))
     if before.get("bindings") != after.get("bindings"):
         b_rows = before.get("bindings") if isinstance(before.get("bindings"), list) else []
         a_rows = after.get("bindings") if isinstance(after.get("bindings"), list) else []
@@ -6480,6 +6583,11 @@ def _rebase_unowned(box, before_copy, receipt):
                 row["model"] = live_entries[aid]["model"]
             else:
                 row.pop("model", None)
+            # U4: the updater/gateway owns memory.search.{enabled,extraPaths,
+            # multimodal,fallback} and the kept three's package label; take them
+            # from live so a change the updater made since the first run is not
+            # judged "changed an agent outside the plan".
+            _rebase_updater_fields(row, live_entries[aid], aid)
     live_rows = {r.get("id"): r for r in live_agents.get("list") or [] if isinstance(r, dict)}
     for row in m_agents.get("list") or ():
         if isinstance(row, dict) and row.get("id") in live_rows:
@@ -6496,6 +6604,8 @@ def _rebase_unowned(box, before_copy, receipt):
         return
     _write_bytes_if_changed(before_copy, (json.dumps(merged, indent=2) + "\n").encode("utf-8"))
     receipt["config_sha256_before"] = _sha(before_copy)
+    if isinstance(receipt, dict):
+        receipt["before_rebased_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def _before_copy(box, receipt):
