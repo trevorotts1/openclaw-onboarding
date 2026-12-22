@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Fable PR L: converter operating faults (L1 to L3).
+
+  L1  _cap_check refusal names the exact supported command
+      (scripts/oc-sqlite-store-cap.py) and that it does one gateway restart;
+      it exits refused and never runs the apply itself.
+  L2  the root refusal names running as the box user, including the
+      container form docker exec -i -u node -e HOME=/data <container> ...;
+      folds print one flushed progress line per agent.
+  L3  heads proof on freshly added heads and dept-general-task/TOOLS.md:
+      a head with NO workspace shared copy gets the reference written before
+      the proof (Sheila Reynolds 4 new heads); a reference that is older than
+      the updater-refreshed departmental canon is not used (Nicole Hill,
+      Brandy Adamson general-task TOOLS.md).
+
+Run: python3 -I tests/unit/dec21-fable-l-converter-faults.test.py
+"""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPTS = REPO / "23-ai-workforce-blueprint" / "scripts"
+CONVERTER = SCRIPTS / "core-company-convert.py"
+
+sys.path.insert(0, str(SCRIPTS))
+from test_canary_convert_finish import STUB  # noqa: E402
+from test_wfc_core09_convert import build_tree  # noqa: E402
+
+CANONICAL_JOBS = [
+    {"id": "rr1", "name": "rr-repair-desk-nightly", "agent": "dept-rescue-rangers"},
+    {"id": "rr2", "name": "rr-check-morning", "agent": "dept-rescue-rangers"},
+    {"id": "j1", "name": "client-daily-digest", "agent": "dept-video"},
+    {"id": "j2", "name": "client-weekly", "agent": "dept-marketing"},
+]
+SHARED = ("AGENTS.md", "TOOLS.md", "USER.md")
+
+def write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2), encoding="utf-8")
+
+def load_converter():
+    spec = importlib.util.spec_from_file_location("conv_fable_l", CONVERTER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+class _BoxFixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="fable-l-"))
+        cls.stub = cls.tmp / "bin"
+        cls.stub.mkdir()
+        cls.base = build_tree(cls.tmp / "base" / ".openclaw", cls.stub)
+        exe = cls.stub / "openclaw"
+        exe.write_text(STUB % {"python": sys.executable}, encoding="utf-8")
+        exe.chmod(0o755)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def fresh(self, name):
+        write_json(self.stub / "jobs.json", CANONICAL_JOBS)
+        dst = self.tmp / name / ".openclaw"
+        shutil.copytree(self.base, dst)
+        return dst
+
+    def run_conv(self, root):
+        env = dict(os.environ)
+        env["HOME"] = str(Path(root).parent)
+        env["PATH"] = str(self.stub) + os.pathsep + env.get("PATH", "")
+        env["STUB_BOX"] = str(root)
+        env["STUB_JOBS"] = str(self.stub / "jobs.json")
+        for key in ("STUB_DELETE_SLEEP", "STUB_MUTATE_MEMORY", "STUB_NO_DELETE",
+                    "OC_CONVERT_DELETE_TIMEOUT", "OC_CONVERT_DELETE_POLL_SECONDS",
+                    "OC_CONVERT_DELETE_POLL_INTERVAL"):
+            env.pop(key, None)
+        return subprocess.run(
+            [sys.executable, "-I", str(CONVERTER), "--root", str(root),
+             "--apply", "--phase", "convert"],
+            capture_output=True, text=True, timeout=600, env=env)
+
+    def receipt(self, root):
+        return json.loads((Path(root) / "workspace"
+                           / ".core-company-convert.receipt.json").read_text())
+
+class L1CapRefusal(_BoxFixture):
+    def cap_stub(self, root, code=10):
+        cap = Path(root) / "scripts" / "oc-sqlite-store-cap.py"
+        cap.parent.mkdir(parents=True, exist_ok=True)
+        log = Path(root) / "cap-argv.log"
+        cap.write_text(
+            "import sys\n"
+            "open(%r, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "raise SystemExit(%d)\n" % (str(log), code), encoding="utf-8")
+        return log
+
+    def test_refusal_names_command_and_restart_and_never_runs_apply(self):
+        root = self.fresh("cap10")
+        log = self.cap_stub(root, 10)
+        proc = self.run_conv(root)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 2, out)
+        self.assertIn("STATUS=refused", out)
+        self.assertIn("database limit (cap check code 10)", out)
+        self.assertIn("scripts/oc-sqlite-store-cap.py", out)
+        self.assertIn("gateway restart", out)
+        # the converter only ever asked for --check; it never ran the tool to apply
+        calls = log.read_text().splitlines()
+        self.assertTrue(calls, "cap tool was never invoked")
+        for line in calls:
+            self.assertIn("--check", line)
+            self.assertNotIn("--apply", line)
+            self.assertNotIn("--no-restart", line)
+
+    def test_not_bundled_refusal_still_names_the_command(self):
+        root = self.fresh("capmissing")
+        (Path(root) / "scripts" / "oc-sqlite-store-cap.py").unlink(missing_ok=True)
+        proc = self.run_conv(root)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 2, out)
+        self.assertIn("database limit (cap check not bundled)", out)
+        self.assertIn("scripts/oc-sqlite-store-cap.py", out)
+        self.assertIn("gateway restart", out)
+
+class L2RootAndProgress(_BoxFixture):
+    def test_root_refusal_names_box_user_and_container_exec(self):
+        m = load_converter()
+        root = self.fresh("root")
+        old = m.is_root
+        m.is_root = lambda: True
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = m.main(["--root", str(root), "--apply", "--phase", "convert"])
+        finally:
+            m.is_root = old
+        out = buf.getvalue()
+        self.assertEqual(rc, 2, out)
+        self.assertIn("STATUS=refused", out)
+        self.assertIn("run as the box user", out)
+        self.assertIn("docker exec -i -u node -e HOME=/data <container>", out)
+        self.assertIn("running as root", out)
+
+    def test_preconditions_carries_the_same_guidance(self):
+        m = load_converter()
+        box = m.Box(self.tmp)
+        old = m.is_root
+        m.is_root = lambda: True
+        try:
+            msg = m.preconditions(box, {})
+        finally:
+            m.is_root = old
+        self.assertIn("run as the box user", msg)
+        self.assertIn("docker exec -i -u node -e HOME=/data", msg)
+
+    def test_one_progress_line_per_folded_agent(self):
+        root = self.fresh("foldprogress")
+        proc = self.run_conv(root)
+        out = proc.stdout
+        self.assertEqual(proc.returncode, 0, out + proc.stderr)
+        self.assertIn("STATUS=consolidated", out)
+        retired = [r["id"] for r in self.receipt(root).get("retired") or []
+                   if r.get("done")]
+        self.assertTrue(retired)
+        for agent_id in retired:
+            self.assertRegex(out, r"fold %s -> dept-[a-z-]+: ok after \d+s" % agent_id)
+
+class L3HeadsProof(_BoxFixture):
+    def _ceo_only_agents(self, root, core):
+        home = Path(root).parent
+        ceo_ws = home / "clawd"
+        ceo_ws.mkdir(parents=True, exist_ok=True)
+        (ceo_ws / "AGENTS.md").write_text(core["AGENTS.md"], encoding="utf-8")
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        cfg["agents"]["entries"]["main"]["workspace"] = str(ceo_ws)
+        write_json(Path(root) / "openclaw.json", cfg)
+        # CEO agentDir holds no shared files: the CEO workspace is the only source
+        for name in SHARED:
+            (Path(root) / "agents" / "main" / name).unlink(missing_ok=True)
+        return cfg
+
+    def test_new_head_without_workspace_copy_gets_reference_and_consolidates(self):
+        """Sheila Reynolds: 4 new heads had NO workspace shared copy; the proof
+        fell back to the agentDir copy and failed."""
+        root = self.fresh("sheila")
+        core = {"AGENTS.md": "# CEO canonical AGENTS\n" + "rule line\n" * 600,
+                "TOOLS.md": "# canonical tools\n" + "tool line\n" * 200,
+                "USER.md": "# canonical user\n" + "user line\n" * 80}
+        cfg = self._ceo_only_agents(root, core)
+        # the template candidate (first agentDir holding all three) is a STALE stub
+        stale = {"AGENTS.md": "# STALE agentDir AGENTS\n" + "old agent\n" * 100,
+                 "TOOLS.md": "# STALE agentDir TOOLS\n" + "old tool\n" * 100,
+                 "USER.md": "# STALE agentDir USER\n" + "old user\n" * 50}
+        tpl = Path(root) / "agents" / "dept-creative-media"
+        tpl.mkdir(parents=True, exist_ok=True)
+        for name, text in stale.items():
+            (tpl / name).write_text(text, encoding="utf-8")
+        # no department workspace has a shared copy at all (fresh layout)
+        for folder in (Path(root) / "workspace" / "departments").rglob("*"):
+            if folder.is_dir():
+                for name in SHARED:
+                    (folder / name).unlink(missing_ok=True)
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        personal = Path(root) / "workspace" / "departments" / "personal-assistance"
+        cfg["agents"]["entries"]["dept-personal-assistance"] = {
+            "name": "Head Of Personal Assistance",
+            "workspace": str(personal),
+            "agentDir": str(Path(root) / "agents" / "dept-personal-assistance"),
+        }
+        write_json(Path(root) / "openclaw.json", cfg)
+        proc = self.run_conv(root)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertIn("STATUS=consolidated", out)
+        self.assertEqual((personal / "AGENTS.md").read_bytes(),
+                         core["AGENTS.md"].encode(),
+                         "new head workspace AGENTS.md was not written from the reference")
+        healed = {row.get("id"): row for row in (self.receipt(root).get("heads_healed") or [])
+                  if isinstance(row, dict)}
+        self.assertIn("dept-personal-assistance", healed, out)
+        self.assertIn("AGENTS.md", healed["dept-personal-assistance"].get("files") or {})
+
+    def test_reference_older_than_updater_refreshed_canon_is_not_used(self):
+        """Nicole Hill / Brandy Adamson: dept-general-task/TOOLS.md; the
+        reference copy (agentDir) was older than the updater-refreshed
+        department copies."""
+        root = self.fresh("gtools")
+        core = {"AGENTS.md": "# core agents\n" + "a line\n" * 600,
+                "TOOLS.md": "# core tools\n" + "t line\n" * 80,
+                "USER.md": "# core user\n" + "u line\n" * 80}
+        old_tools = "# tools\n" + "old tool line\n" * 200
+        new_tools = old_tools + "## updater section\n" + "new tool line\n" * 100
+        cfg = self._ceo_only_agents(root, core)
+        depts = Path(root) / "workspace" / "departments"
+        for folder in depts.iterdir():
+            if not folder.is_dir():
+                continue
+            (folder / "AGENTS.md").write_text(core["AGENTS.md"], encoding="utf-8")
+            (folder / "USER.md").write_text(core["USER.md"], encoding="utf-8")
+            (folder / "TOOLS.md").write_text(new_tools, encoding="utf-8")
+        gt_ws = depts / "operations-delivery" / "general-task"
+        gt_ws.mkdir(parents=True, exist_ok=True)
+        (gt_ws / "AGENTS.md").write_text(core["AGENTS.md"], encoding="utf-8")
+        (gt_ws / "USER.md").write_text(core["USER.md"], encoding="utf-8")
+        (gt_ws / "TOOLS.md").write_text(new_tools, encoding="utf-8")
+        # every agentDir holds the OLD tools copy (template + heads)
+        for ad in (Path(root) / "agents").iterdir():
+            if not ad.is_dir():
+                continue
+            (ad / "TOOLS.md").write_text(old_tools, encoding="utf-8")
+            if ad.name != "main":
+                (ad / "AGENTS.md").write_text(core["AGENTS.md"], encoding="utf-8")
+                (ad / "USER.md").write_text(core["USER.md"], encoding="utf-8")
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        cfg["agents"]["entries"]["dept-general-task"] = {
+            "name": "Head Of General",
+            "workspace": str(gt_ws),
+            "agentDir": str(Path(root) / "agents" / "dept-general-task"),
+        }
+        write_json(Path(root) / "openclaw.json", cfg)
+        proc = self.run_conv(root)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertIn("STATUS=consolidated", out)
+        # the updater-refreshed canon is kept, never replaced by the old reference
+        self.assertEqual((gt_ws / "TOOLS.md").read_bytes(), new_tools.encode())
+        self.assertEqual((depts / "creative-media" / "TOOLS.md").read_bytes(),
+                         new_tools.encode())
+
+    def test_divergent_department_copy_is_not_promoted_to_reference(self):
+        """Control: a newer divergent TOOLS copy (not the shipped canon) does
+        not become the reference; the proof still fails on it."""
+        root = self.fresh("divergent")
+        core = {"AGENTS.md": "# core agents\n" + "a line\n" * 600,
+                "TOOLS.md": "# core tools\n" + "t line\n" * 80,
+                "USER.md": "# core user\n" + "u line\n" * 80}
+        old_tools = "# tools\n" + "old tool line\n" * 200
+        divergent = "# client custom tools\n" + "only this box\n" * 50
+        cfg = self._ceo_only_agents(root, core)
+        depts = Path(root) / "workspace" / "departments"
+        for folder in depts.iterdir():
+            if not folder.is_dir():
+                continue
+            (folder / "AGENTS.md").write_text(core["AGENTS.md"], encoding="utf-8")
+            (folder / "USER.md").write_text(core["USER.md"], encoding="utf-8")
+            (folder / "TOOLS.md").write_text(old_tools, encoding="utf-8")
+        gt_ws = depts / "operations-delivery" / "general-task"
+        gt_ws.mkdir(parents=True, exist_ok=True)
+        (gt_ws / "AGENTS.md").write_text(core["AGENTS.md"], encoding="utf-8")
+        (gt_ws / "USER.md").write_text(core["USER.md"], encoding="utf-8")
+        (gt_ws / "TOOLS.md").write_text(old_tools, encoding="utf-8")
+        (depts / "creative-media" / "TOOLS.md").write_text(divergent, encoding="utf-8")
+        for ad in (Path(root) / "agents").iterdir():
+            if ad.is_dir():
+                (ad / "TOOLS.md").write_text(old_tools, encoding="utf-8")
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        cfg["agents"]["entries"]["dept-general-task"] = {
+            "name": "Head Of General",
+            "workspace": str(gt_ws),
+            "agentDir": str(Path(root) / "agents" / "dept-general-task"),
+        }
+        write_json(Path(root) / "openclaw.json", cfg)
+        proc = self.run_conv(root)
+        out = proc.stdout + proc.stderr
+        self.assertNotIn("STATUS=consolidated", out)
+        self.assertIn("STATUS=retire-pending", out)
+        self.assertEqual((depts / "creative-media" / "TOOLS.md").read_bytes(),
+                         divergent.encode(), "divergent custom content was overwritten")
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

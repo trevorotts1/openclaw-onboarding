@@ -20,7 +20,8 @@
     "scripts/ci/fast-guards.d/core-company-e2e.sh",
     "tests/unit/item52-converter-progress-streams.test.sh",
     "tests/unit/item73-retired-ids-done-first.test.sh",
-    "tests/unit/dec21-fable-b-digest-proof.test.py"
+    "tests/unit/dec21-fable-b-digest-proof.test.py",
+    "tests/unit/dec21-fable-l-converter-faults.test.py"
    ]
   },
   "pull_request": {
@@ -38,7 +39,8 @@
     "scripts/ci/fast-guards.d/core-company-e2e.sh",
     "tests/unit/item52-converter-progress-streams.test.sh",
     "tests/unit/item73-retired-ids-done-first.test.sh",
-    "tests/unit/dec21-fable-b-digest-proof.test.py"
+    "tests/unit/dec21-fable-b-digest-proof.test.py",
+    "tests/unit/dec21-fable-l-converter-faults.test.py"
    ]
   }
  }
