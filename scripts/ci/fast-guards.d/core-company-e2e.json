@@ -26,7 +26,8 @@
     "tests/unit/dec22-u4-settings-proof-resnapshot.test.py",
     "tests/unit/dec22-u6-routing-walk-repoint.test.py",
     "tests/unit/dec21-fable-g2-reconcile-before-gate.test.py",
-    "tests/unit/dec22-u19-prove-cond3-cond4.test.py"
+    "tests/unit/dec22-u19-prove-cond3-cond4.test.py",
+    "tests/unit/dec22-u24-converter-junk-jobs-card-headed.test.py"
    ]
   },
   "pull_request": {
@@ -50,7 +51,8 @@
     "tests/unit/dec22-u4-settings-proof-resnapshot.test.py",
     "tests/unit/dec22-u6-routing-walk-repoint.test.py",
     "tests/unit/dec21-fable-g2-reconcile-before-gate.test.py",
-    "tests/unit/dec22-u19-prove-cond3-cond4.test.py"
+    "tests/unit/dec22-u19-prove-cond3-cond4.test.py",
+    "tests/unit/dec22-u24-converter-junk-jobs-card-headed.test.py"
    ]
   }
  }
