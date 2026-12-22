@@ -228,6 +228,37 @@ def resolve_declared_packs(guard, workspace_root, build_state_file=None,
                 "and no --core-answers; absence is never permission)")
 
 
+def _declined_orphan_names(workspace_root, build_state_file=None):
+    """Bare names in .declined-orphans* folders for this box (D5), normalized."""
+    try:
+        import importlib.util as _ilu
+        spec = _ilu.spec_from_file_location("canonical_decline__ffd", str(SCRIPTS / "canonical_decline.py"))
+        cd = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(cd)
+    except Exception:  # noqa: BLE001 - unreadable helper: no evidence
+        return set()
+    state = _read_json_file(build_state_file) if build_state_file else None
+    if not isinstance(state, dict):
+        state = {}
+    state = dict(state)
+    roots = []
+    if state.get("companyRoot"):
+        roots.append(str(state["companyRoot"]))
+    if workspace_root:
+        roots.append(str(workspace_root))
+        base = Path(workspace_root) / "zero-human-company"
+        roots.append(str(base))
+        try:
+            roots += [str(p) for p in sorted(base.iterdir()) if p.is_dir()]
+        except OSError:
+            pass
+    state["_orphanRoots"] = roots
+    try:
+        return {cd.norm(s) for s in cd._declined_orphan_slugs(state) if cd.norm(s)}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def norm(name: str) -> str:
     n = name.strip()
     n = _NN_RE.sub('', n)
@@ -275,7 +306,7 @@ def roster_numbers(dept_slug: str):
     return out
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--gap-file", required=True)
     ap.add_argument("--workspace", default=None,
@@ -298,7 +329,7 @@ def main():
     ap.add_argument("--declared-packs", default=None,
                     help="comma-separated vertical pack ids to treat as DECLARED "
                          "(explicit operator override for the INDUSTRY GATE).")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.workspace:
         ws = Path(args.workspace)
@@ -348,6 +379,9 @@ def main():
     # ONLY slots detect-stale-artifacts.py already proved missing, so a non-zero
     # count here is a detected gap left unrepaired — the loud-failure trigger.
     unfilled = 0
+    # D5: a department archived in .declined-orphans is declined whatever the
+    # state lost; its folder is never created again.
+    declined_orphans = _declined_orphan_names(workspace_root, args.build_state_file)
 
     for dept, info in gaps.items():
         dept_slug = dept
@@ -358,6 +392,10 @@ def main():
         # `sales/` and every restored role landed in the wrong department.
         dept_dir = crw.resolve_dept_dir(ws, dept_slug)
         if dept_dir is None:
+            if norm(dept_slug) in declined_orphans:
+                print(f"[FLOOR-FILL] DECLINED ORPHAN: not creating absent department "
+                      f"'{dept}' — its folder is in .declined-orphans (D5)", file=sys.stderr)
+                continue
             # ── INDUSTRY GATE ────────────────────────────────────────────────
             # The department is genuinely absent. Creating it is correct for a
             # MISSING-class fill of a floor department — but the gap-map is
