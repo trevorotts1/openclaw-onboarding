@@ -1818,7 +1818,7 @@ def _retarget_successors(receipt):
         if not isinstance(row, dict):
             continue
         old = str(row.get("id") or "")
-        new = str(row.get("head") or "")
+        new = str(row.get("head") or row.get("rerouted_to") or "")
         if old and new and old != new:
             out[old] = new
     return out
@@ -3481,17 +3481,22 @@ def _head_id_for_retired(box, agent_id, receipt=None):
     """Head id that absorbed *agent_id*, from receipt then _head_for table."""
     if isinstance(receipt, dict):
         for row in receipt.get("retired") or ():
-            if isinstance(row, dict) and str(row.get("id") or "") == agent_id \
-                    and row.get("head"):
-                return str(row["head"])
+            if isinstance(row, dict) and str(row.get("id") or "") == agent_id:
+                if row.get("head"):
+                    return str(row["head"])
+                if row.get("junk"):
+                    return ""  # junk retirement has no head fold (orphan carry)
     # receipt errors (passed as dict-like) handled by caller shape
     try:
         rc = box.rc()
     except Exception:  # noqa: BLE001
         rc = {}
     for row in (rc.get("retired") or ()) if isinstance(rc, dict) else ():
-        if isinstance(row, dict) and str(row.get("id") or "") == agent_id and row.get("head"):
-            return str(row["head"])
+        if isinstance(row, dict) and str(row.get("id") or "") == agent_id:
+            if row.get("head"):
+                return str(row["head"])
+            if row.get("junk"):
+                return ""
     return _head_for(agent_id)
 
 
@@ -5380,6 +5385,50 @@ def _head_for(name, table=None):
     return None
 
 
+def _cron_cli_jobs(box=None):
+    """(jobs, ok): the CLI's own pages only, before the state-store merge (Z06 B1)."""
+    exe = _openclaw()
+    if not exe:
+        return [], False
+    env = _cron_env(box)
+    full = _cron_full_visibility_flag(exe, env)
+    flags = full.split() if full else []
+    jobs, seen, offset, page = [], set(), 0, 0
+    ok = True
+    while page < 200 and ok:
+        argv = [exe, "cron", "list", "--json"] + flags
+        if offset:
+            argv += ["--offset", str(offset)]
+        # page 0 has no --offset: the installed build's first page is the default.
+        code, out = _run(argv, timeout=30, env_extra=env)
+        if code != 0:
+            ok = False
+            break
+        try:
+            data = json.loads(out)
+        except ValueError:
+            ok = False
+            break
+        rows = data.get("jobs") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            ok = False
+            break
+        keys = [_job_key(j) for j in rows if isinstance(j, dict)]
+        if any(not k or k in seen for k in keys):
+            ok = False  # duplicate id: two pages disagree about the store
+            break
+        seen.update(keys)
+        jobs += [j for j in rows if isinstance(j, dict)]
+        more = isinstance(data, dict) and data.get("hasMore") is True
+        nxt = data.get("nextOffset") if isinstance(data, dict) else None
+        if not more:
+            break
+        if not isinstance(nxt, int) or nxt <= offset:
+            ok = False  # hasMore with a missing/repeated cursor
+            break
+        offset, page = nxt, page + 1
+    return jobs, ok
+
 def _cron_list(box=None):
     """(jobs, ok). ``ok`` False when the list cannot be read whole (item 6, Z06 B1).
 
@@ -5397,54 +5446,16 @@ def _cron_list(box=None):
     an INCOMPLETE inventory — ``ok`` False, never a short list that reads as
     zero jobs and licenses a delete.
     """
-    exe = _openclaw()
-    env = _cron_env(box)
-    if exe:
-        full = _cron_full_visibility_flag(exe, env)
-        flags = full.split() if full else []
-        jobs, seen, offset, page = [], set(), 0, 0
-        ok = True
-        while page < 200 and ok:
-            argv = [exe, "cron", "list", "--json"] + flags
-            if offset:
-                argv += ["--offset", str(offset)]
-            # page 0 has no --offset: the installed build's first page is the default.
-            code, out = _run(argv, timeout=30, env_extra=env)
-            if code != 0:
-                ok = False
-                break
-            try:
-                data = json.loads(out)
-            except ValueError:
-                ok = False
-                break
-            rows = data.get("jobs") if isinstance(data, dict) else data
-            if not isinstance(rows, list):
-                ok = False
-                break
-            keys = [_job_key(j) for j in rows if isinstance(j, dict)]
-            if any(not k or k in seen for k in keys):
-                ok = False  # duplicate id: two pages disagree about the store
-                break
-            seen.update(keys)
-            jobs += [j for j in rows if isinstance(j, dict)]
-            more = isinstance(data, dict) and data.get("hasMore") is True
-            nxt = data.get("nextOffset") if isinstance(data, dict) else None
-            if not more:
-                break
-            if not isinstance(nxt, int) or nxt <= offset:
-                ok = False  # hasMore with a missing/repeated cursor
-                break
-            offset, page = nxt, page + 1
-        if ok:
-            # A build whose CLI list is short (disabled or later-page jobs left out, no
-            # switch to ask for them) is completed from the store, the authority for
-            # which jobs exist: retire/retarget must see every job, never a partial read.
-            store_jobs, store_ok = _cron_list_from_db(box)
-            if store_ok:
-                have = {_job_key(j) for j in jobs}
-                jobs += [j for j in store_jobs if _job_key(j) not in have]
-            return jobs, True
+    jobs, ok = _cron_cli_jobs(box)
+    if ok:
+        # A build whose CLI list is short (disabled or later-page jobs left out, no
+        # switch to ask for them) is completed from the store, the authority for
+        # which jobs exist: retire/retarget must see every job, never a partial read.
+        store_jobs, store_ok = _cron_list_from_db(box)
+        if store_ok:
+            have = {_job_key(j) for j in jobs}
+            jobs += [j for j in store_jobs if _job_key(j) not in have]
+        return jobs, True
     return _cron_list_from_db(box)
 
 
@@ -5572,7 +5583,7 @@ def _cron_head_has_profile(head_id, profile_id, box=None):
     return None if ids is None else (profile_id in ids)
 
 
-def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
+def _cron_repoint_gateway(job_id, head_id, box=None, job=None, info=None):
     """Re-point one job through the gateway (``openclaw cron edit``), agent and session together.
 
     The flags are the ones ``openclaw cron edit --help`` literally lists. The
@@ -5675,6 +5686,137 @@ def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
     if _cron_model_core(_cron_payload_model(after)) != _cron_model_core(before_model):
         return False, "account retry changed the payload model: %s" % job_id
     return True, (out or "cron edit")[-200:]
+
+def _cron_store_only(box, job_id):
+    """True when the job is in the state cron store but absent from the CLI list."""
+    if box is None or getattr(box, "root", None) is None:
+        return False
+    try:
+        store_jobs, store_ok = _cron_list_from_db(box)
+    except (OSError, TypeError):
+        return False
+    jid = str(job_id)
+    if not store_ok or not any(_job_key(j) == jid for j in store_jobs):
+        return False
+    cli_jobs, cli_ok = _cron_cli_jobs(box)
+    if not cli_ok:
+        return True
+    return not any(_job_key(j) == jid for j in cli_jobs)
+
+def _cron_store_repoint(box, job_id, head_id, old_owner=""):
+    """Re-point one store-only job in the state cron store (job_json + agent_id).
+
+    Used only when the job sits in the state store and the CLI list never
+    returns it, so the gateway edit cannot reach it. Every other field --
+    enabled, schedule, payload/model, an isolated sessionTarget -- stays
+    byte-identical; only owner fields and an agent-scoped session key/target move.
+    """
+    root = getattr(box, "root", None)
+    jid = str(job_id)
+    if root is None or not jid:
+        return False, "no box root/state store for the job"
+    import sqlite3
+    saw_table = False
+    for cand in _state_db_candidates(root):
+        if not cand.is_file() or not cand.stat().st_size:
+            continue
+        try:
+            con = sqlite3.connect(str(cand), timeout=30)
+        except sqlite3.Error:
+            continue
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info(cron_jobs)")}
+            if "job_json" not in cols:
+                continue
+            saw_table = True
+            has_agent = "agent_id" in cols
+            rows = con.execute("SELECT rowid, job_json%s FROM cron_jobs" % (
+                ", agent_id" if has_agent else "")).fetchall()
+            matched, updated, stale = False, 0, False
+            for row in rows:
+                rid, blob = row[0], row[1]
+                try:
+                    job = json.loads(blob)
+                except ValueError:
+                    continue
+                if not isinstance(job, dict) or _job_key(job) != jid:
+                    continue
+                owner_now = _job_agent(job) or str(job.get("effectiveAgentId") or "").strip()
+                if old_owner and owner_now and owner_now.lower() != str(old_owner).lower():
+                    continue
+                matched = True
+                new = json.loads(blob)
+                for key in ("agent", "agentId"):
+                    if new.get(key):
+                        new[key] = str(head_id)
+                if not _job_agent(new):
+                    new["agentId"] = str(head_id)
+                payload = new.get("payload") if isinstance(new.get("payload"), dict) else None
+                if payload is not None:
+                    for key in ("agent", "agentId"):
+                        if payload.get(key):
+                            payload[key] = str(head_id)
+                if new.get("effectiveAgentId"):
+                    new["effectiveAgentId"] = str(head_id)
+                moved_key = _cron_session_key_for(job, head_id)
+                if moved_key:
+                    key_name = "sessionKey" if "sessionKey" in job else (
+                        "session_key" if "session_key" in job else "")
+                    if key_name:
+                        new[key_name] = moved_key
+                moved_target = _cron_session_target_for(job, head_id)
+                if moved_target:
+                    new["sessionTarget"] = moved_target
+                if new == job:
+                    continue
+                blob2 = json.dumps(new)
+                if has_agent:
+                    cur = con.execute(
+                        "UPDATE cron_jobs SET job_json=?, agent_id=? WHERE rowid=? AND job_json=?",
+                        (blob2, str(head_id), rid, blob))
+                else:
+                    cur = con.execute(
+                        "UPDATE cron_jobs SET job_json=? WHERE rowid=? AND job_json=?",
+                        (blob2, rid, blob))
+                if cur.rowcount:
+                    updated += cur.rowcount
+                else:
+                    stale = True
+            if matched:
+                if updated:
+                    con.commit()
+                    return True, "state-store re-point"
+                if stale:
+                    con.rollback()
+                    return False, "state cron store job changed under the re-point: %s" % jid
+                return True, "already re-pointed in the state cron store"
+            con.rollback()
+        except sqlite3.Error as exc:
+            try:
+                con.rollback()
+            except sqlite3.Error:
+                pass
+            return False, "state cron store write failed: %s" % exc
+        finally:
+            con.close()
+    if saw_table:
+        return False, "job %s not found in the state cron store" % jid
+    return False, "state cron store unreadable"
+
+def _cron_repoint(job_id, head_id, box=None, job=None, info=None):
+    """Re-point one job through the gateway (``openclaw cron edit``); a job the
+    CLI list never returns (store-only) is re-pointed in the state store instead."""
+    ok, detail = _cron_repoint_gateway(job_id, head_id, box=box, job=job, info=info)
+    if ok or box is None or not str(head_id or "").strip():
+        return ok, detail
+    if not _cron_store_only(box, job_id):
+        return ok, detail
+    row = job if isinstance(job, dict) else (_cron_store_job(box, job_id) or {})
+    owner = _job_agent(row) or str(row.get("effectiveAgentId") or "").strip()
+    done, why = _cron_store_repoint(box, job_id, head_id, old_owner=owner)
+    if done:
+        return True, why
+    return ok, detail or why
 
 
 def _job_key(job):
@@ -7628,15 +7770,20 @@ def _keep_command(box, agent_id, reason, unkeep=False):
 
 def _fold_one(box, receipt, agent_id, head_id):
     """One agent: record, move bindings, move jobs, remove, prove. Never blind."""
+    junk = not str(head_id or "").strip()  # U24: junk ids retire, never fold into a head
     # A4 step 3 / G2: record the open Command Center task owners moving off
     # this agent's cards (row tasks_moved) so --rollback --only puts them back.
-    _tasks_before = _board_tasks_for(box, agent_id, head_id)
+    _tasks_before = [] if junk else _board_tasks_for(box, agent_id, head_id)
     active, unreadable = _active_recently({agent_id})
     if unreadable:
         return "retire-pending", "sessions unreadable; activity unknown, kept: %s" % agent_id
     if agent_id in active:
         return "retire-pending", "agent active in the last 15 minutes: %s" % agent_id
     cfg = box.cfg()
+    conn_head = head_id
+    if junk:
+        live_now = {str(x).lower() for x in _live_ids(cfg)}
+        conn_head = GENERAL_ID if str(GENERAL_ID).lower() in live_now else ""
     entry = _entry(cfg, agent_id)
     if not isinstance(entry, dict):
         # Z11-D1R resume sweep: a prior run deleted this agent but died (or
@@ -7646,6 +7793,13 @@ def _fold_one(box, receipt, agent_id, head_id):
         # live allow lists naming a dead id forever. Idempotent: rows that
         # already recorded the retarget (or never had one to record) no-op.
         row = next((r for r in receipt.setdefault("retired", []) if r.get("id") == agent_id), None)
+        if junk:
+            if row is not None and row.get("done") is not True:
+                row["done"] = True
+                row.pop("restored", None)
+                _state_update(box, lambda st: _mark_retired(st, agent_id, ""))
+                flush_receipt(box, receipt)
+            return "ok", "already gone"
         head = str((row or {}).get("head") or head_id or "")
         if row is not None and head and row.get("done") is not True \
                 and not row.get("delegation_retargeted"):
@@ -7665,6 +7819,8 @@ def _fold_one(box, receipt, agent_id, head_id):
     row["entry"] = json.loads(json.dumps(entry))
     row["old_model"] = entry.get("model")
     row["head"] = head_id
+    if junk:
+        row["junk"] = True
     if _tasks_before:
         known = {str(m.get("task")) for m in (row.get("tasks_moved") or []) if isinstance(m, dict)}
         row["tasks_moved"] = list(row.get("tasks_moved") or []) + [
@@ -7675,7 +7831,15 @@ def _fold_one(box, receipt, agent_id, head_id):
         row["bindings_moved"] = planned
         flush_receipt(box, receipt)
 
-    ok, detail, moved_b = _move_bindings(box, agent_id, head_id, journal=_journal_bindings)
+    if conn_head:
+        ok, detail, moved_b = _move_bindings(box, agent_id, conn_head, journal=_journal_bindings)
+    else:
+        ok, detail, moved_b = True, "", []
+        if any(isinstance(b, dict) and str(b.get("agentId") or "") == agent_id
+               for b in (cfg.get("bindings") or [])):
+            row["done"] = False
+            flush_receipt(box, receipt)
+            return "retire-pending", "no live head for binding(s) of %s" % agent_id
     # Z06-D4: an empty plan on retry (kill after the settings write) must not
     # erase the pre-write journal; keep/merge the recorded rows instead.
     if moved_b or not row.get("bindings_moved"):
@@ -7689,7 +7853,7 @@ def _fold_one(box, receipt, agent_id, head_id):
         keep = [r for r in row["bindings_moved"] if isinstance(r, dict)
                 and isinstance(r.get("index"), int)
                 and 0 <= r["index"] < len(_cfg_bindings)
-                and str(_cfg_bindings[r["index"]].get("agentId") or "") == head_id
+                and str(_cfg_bindings[r["index"]].get("agentId") or "") == conn_head
                 and _binding_key(_cfg_bindings[r["index"]]) == str(r.get("key") or "")]
         if keep:
             row["bindings_moved"] = keep
@@ -7701,8 +7865,11 @@ def _fold_one(box, receipt, agent_id, head_id):
         return "failed", detail
     not_moved = []
     dup_disabled = []
-    ok, detail, moved_j = _move_jobs(box, agent_id, head_id, failed=not_moved,
-                                     disabled_duplicates=dup_disabled)
+    if conn_head:
+        ok, detail, moved_j = _move_jobs(box, agent_id, conn_head, failed=not_moved,
+                                         disabled_duplicates=dup_disabled)
+    else:
+        ok, detail, moved_j = True, "", []
     row["jobs_moved"] = moved_j
     row["jobs_not_moved"] = not_moved
     if dup_disabled:
@@ -7755,7 +7922,7 @@ def _fold_one(box, receipt, agent_id, head_id):
         # The gateway list confirmed the delete but the config roster still
         # names the agent: it is pending there, never a blind success.
         return "retire-pending", "%s still on the roster after delete" % agent_id
-    good, detail = _bindings_prove(box, head_id, moved_b)
+    good, detail = _bindings_prove(box, conn_head or head_id, moved_b)
     if not good:
         # Item 5: a binding lost after the delete is restored and reported
         # failed — the agent's entry comes back, its bindings come back.
@@ -7769,11 +7936,14 @@ def _fold_one(box, receipt, agent_id, head_id):
     # before lists whether or not the archive later lands; a rerun that
     # finds the entry gone still completes the remaining fold steps via
     # the already-gone sweep, and the catch-up archives the folder.
-    moved_ref = []
-    _config_write(box, lambda c: bool(moved_ref.extend(
-        _retarget_delegation(c, {agent_id: head_id}, record=True))) or True)
-    if moved_ref:
-        row["delegation_retargeted"] = moved_ref
+    if conn_head:
+        moved_ref = []
+        _config_write(box, lambda c: bool(moved_ref.extend(
+            _retarget_delegation(c, {agent_id: conn_head}, record=True))) or True)
+        if moved_ref:
+            row["delegation_retargeted"] = moved_ref
+            if junk:
+                row["rerouted_to"] = conn_head
     row["done"] = True
     row.pop("restored", None)  # a finished fold clears a stale restore flag
     # D2: the department stays retired -- nothing re-adds it on a later run.
@@ -8949,6 +9119,11 @@ def _do_convert(box):
                 and not _valid_workspace(_ph_entry.get("workspace")):
             folds_by_dept.setdefault("__placeholder__", []).append(agent_id)
             continue
+        if _ours_kind(agent_id, table) == "junk":
+            # U24: a junk id has no department meaning; it is retired to
+            # agents-retired with no head fold, never silently skipped.
+            folds_by_dept.setdefault("__junk__", []).append(agent_id)
+            continue
         head_id = _head_for(name, table)
         if not head_id or head_id in FORBIDDEN:
             continue  # no head to fold into: the agent stays, never folded blind
@@ -9068,7 +9243,7 @@ def _do_convert(box):
                     flush_receipt(box, receipt)
                     folded += 1
                 continue
-            if not isinstance(_entry(box.cfg(), head_id), dict):
+            if dept_id != "__junk__" and not isinstance(_entry(box.cfg(), head_id), dict):
                 break
             if fold_stop:
                 pending = pending or fold_stop[0]
@@ -9083,8 +9258,12 @@ def _do_convert(box):
                 word, why = _fold_step(box, receipt, agent_id, head_id)
             # Item 52 (L2): one flushed progress line per agent during folds,
             # same as the per-agent delete line, so a 70-minute run is not silent.
-            print("%s fold %s -> %s: %s after %ds" % (
-                P, agent_id, head_id, word, int(time.monotonic() - _f0)), flush=True)
+            if head_id:
+                print("%s fold %s -> %s: %s after %ds" % (
+                    P, agent_id, head_id, word, int(time.monotonic() - _f0)), flush=True)
+            else:
+                print("%s retire junk %s: %s after %ds" % (
+                    P, agent_id, word, int(time.monotonic() - _f0)), flush=True)
             if word == "ok":
                 folded += 1
             elif word == "retire-pending":
@@ -9109,7 +9288,7 @@ def _do_convert(box):
     # max(start, expected) + 1. A head-only department needs a free slot and has
     # no fold to free it, so all of them wait for pass 2.
     deferred_heads = [d for d in order if not folds_by_dept.get(d)]
-    for dept_id in [d for d in order if folds_by_dept.get(d)]:
+    for dept_id in [d for d in order if folds_by_dept.get(d) and d != "__junk__"]:
         head = heads_by_dept.get(dept_id)
         head_id = str(head.get("id")) if head else ""
         if head and head_id not in ADD_GUARD and not isinstance(_entry(box.cfg(), head_id), dict):
@@ -9138,6 +9317,10 @@ def _do_convert(box):
                 pending = pending or "count would rise past %d: %s" % (limit, dept_id)
             continue
         fold_dept(dept_id)
+    # Pass 3: junk ids (no department head) retire to agents-retired after the
+    # heads are registered, so their connections can follow the live general head.
+    if folds_by_dept.get("__junk__"):
+        fold_dept("__junk__")
 
     # F3 (Fable Dec 21): register the three kept-by-name agents when they are
     # absent and their department folder exists (creative-media/podcast,
@@ -9500,21 +9683,23 @@ def do_retire(box, only=None):
         if row is None:
             row = {"id": agent_id, "done": False}
             receipt["retired"].append(row)
+        junk = _ours_kind(agent_id) == "junk"
         entry = _entry(box.cfg(), agent_id)
         if not isinstance(entry, dict):
             # Z11-D1R: gone but not done (archive refused / killed between
             # delete and retarget): route through _fold_one so its
             # already-gone sweep completes the delegation retarget.
-            head_id = str(row.get("head") or _head_for(
+            head_id = "" if junk else str(row.get("head") or _head_for(
                 agent_id[5:] if agent_id.startswith("dept-") else agent_id) or "")
-            if head_id:
-                row["head"] = head_id
+            if junk or head_id:
+                if head_id:
+                    row["head"] = head_id
                 _fold_one(box, receipt, agent_id, head_id)
             continue
         row["entry"] = json.loads(json.dumps(entry))
         row["old_model"] = entry.get("model")
-        head_id = _head_for(agent_id[5:] if agent_id.startswith("dept-") else agent_id)
-        if not head_id:
+        head_id = "" if junk else _head_for(agent_id[5:] if agent_id.startswith("dept-") else agent_id)
+        if not head_id and not junk:
             receipt.setdefault("pending", {})[agent_id] = "fold target unresolved: %s" % agent_id
             flush_receipt(box, receipt)
             continue
