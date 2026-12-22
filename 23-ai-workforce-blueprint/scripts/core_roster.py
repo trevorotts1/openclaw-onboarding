@@ -73,6 +73,13 @@ KEPT_LABELS = {
     "dept-podcast": "Podcast Specialist (Creative & Media)",
     "dept-master-orchestrator": "Master Orchestrator Desk (Leadership & Planning)",
 }
+# F3 (Fable Dec 21): the department folder each kept id is registered from. A
+# kept id with no folder on the box is dropped from expected (printed why).
+KEPT_FOLDERS = {
+    "dept-podcast": ("creative-media", "podcast"),
+    "dept-presentations": ("creative-media", "presentations"),
+    "dept-master-orchestrator": ("leadership-planning", "master-orchestrator"),
+}
 
 # D15, operator rescue desk.
 DESK_AGENT = "dept-rescue-rangers"
@@ -207,8 +214,18 @@ def _department_has_client_files(folder, shipped):
 
 
 def _department_folder(departments_dir, slug):
-    """The build record's folder on the box, both layouts, or None."""
+    """The build record's folder on the box, both layouts, or None.
+
+    ``departments_dir`` may be one tree or a list of trees (every tree on the
+    box, first hit wins).
+    """
     if not departments_dir:
+        return None
+    if isinstance(departments_dir, (list, tuple)):
+        for tree in departments_dir:
+            hit = _department_folder(tree, slug)
+            if hit is not None:
+                return hit
         return None
     root = Path(departments_dir)
     if not root.is_dir():
@@ -363,9 +380,11 @@ def shipped_slugs(table=None):
 def shipped_agent_ids(table=None):
     """Every agent id the repository itself ships (plan 13.4 line 1).
 
-    ``dept-`` plus a name in any department's specialty/industry/library-only/
-    compatibility list, plus every department's own head and the two aliases.
-    An id outside this set is a client's and can never be retired.
+    F1 (Fable Dec 21): kept as a thin view for its callers -- the fold list
+    itself now reads ``resolve_ours``. ``dept-`` plus a name in any
+    department's specialty/industry/library-only/compatibility list, plus every
+    department's own head and the aliases. An id outside this set is a
+    client's and can never be retired.
     """
     table = table if table is not None else department_table()
     ids = set()
@@ -901,10 +920,12 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
         if name and is_operator_desk(None, name):
             kept.append({"id": name, "kind": "job", "reason": DESK_REASON})
 
-    # The fold list (item 3): every live shipped dept- agent that is not a head,
-    # not one of the kept agents and not a client's own; its settings, model and
-    # connections are recorded, never a reason to keep it.
-    fold_rows, unshipped, held = [], [], []
+    # The fold list (F1, Fable Dec 21): every live agent resolve_ours names
+    # ours-old or junk that is not a head, not one of the kept agents and not a
+    # client's own; its settings, model and connections are recorded, never a
+    # reason to keep it. A bare id (marketing), cc-/healer-/brainstorming-buddy-
+    # old, a -dept twin, or a junk id is no longer skipped for lacking dept-.
+    fold_rows, unshipped, held, unknown_agents, extras = [], [], [], [], []
     for agent_id in sorted(live_ids):
         real_id, entry = live_by_id[agent_id]
         # B1/B2/B3: positive client evidence keeps the agent where it is. A live
@@ -921,8 +942,6 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
             continue
         if is_operator_desk(real_id):
             continue
-        if not real_id.startswith("dept-"):
-            continue  # every non-dept- agent is the client's, never touched
         if real_id in custom_agent_ids:
             continue
         # G8: a live phantom entry (dept-no-custom-teams, workspace "None")
@@ -942,16 +961,36 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
                     "placeholder_phantom": True,
                 })
                 continue
-        if real_id not in shipped:
-            unshipped.append({"id": real_id, "reason": "not shipped by the repository"})
+        info = resolve_ours(real_id, table)
+        # F1: a -dept twin of a declared custom department is not a second
+        # custom department: it folds into the client's one custom head
+        # (Eddie Otts: dept-trading-operations-dept -> dept-trading-operations).
+        twin_head = ""
+        if info["kind"] is None and custom:
+            stripped = re.sub(r"^dept-|[-_]dept$", "", real_id.lower())
+            for slug in custom:
+                if stripped == slug.lower() and ("dept-%s" % slug) in head_ids:
+                    twin_head = "dept-%s" % slug
+                    break
+        if not twin_head and info["kind"] == "standard":
+            continue
+        if not twin_head and info["kind"] not in ("old", "junk"):
+            # None: not resolvable as ours. Recorded keeps and client-owned ids
+            # were already skipped at the top; anything else is an unknown
+            # agent -- reported, never folded (F1).
+            unknown_agents.append({"id": real_id,
+                                   "reason": "not ours and not a recorded keep"})
             continue
         if jobs is None:
-            unshipped.append({"id": real_id, "reason": "scheduled jobs unread"})
+            # item 6: an unreadable job list folds nobody. The agent is live,
+            # ours, and not folded -- an extra (F2), so consolidated_now stays
+            # False until the next readable read folds it.
+            extras.append({"id": real_id, "reason": "scheduled jobs unread"})
             continue
         owner_jobs = [job for job in (jobs or []) if job_agent(job) == real_id]
         fold_rows.append({
             "id": real_id,
-            "head": _head_for(table, custom, real_id, head_ids),
+            "head": twin_head or _head_for(table, custom, real_id, head_ids),
             "entry": entry,
             "old_model": (entry or {}).get("model") if isinstance(entry, dict) else None,
             "jobs": owner_jobs,
@@ -965,15 +1004,22 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
             row.update({"reason": "placeholder phantom, no head",
                         "destination": "", "disposition": "fold"})
             continue
+        info = resolve_ours(row["id"], table)
         head_id = row.get("head") or ""
         if not head_id:
             head_id = _head_for(table, custom, row["id"], head_ids) or ""
             row["head"] = head_id
         row.update({
-            "reason": "shipped id, no client evidence",
+            "reason": "junk id" if info["kind"] == "junk" else "shipped id, no client evidence",
             "destination": head_id,
             "disposition": "fold" if head_id else "hold",
         })
+    # F2: a fold row with no destination is held, not folded: the id stays
+    # live and is an extra (normally empty; non-empty only when a fold is held
+    # or the job list could not be read).
+    for row in fold_rows:
+        if row.get("disposition") == "hold" and row["id"].lower() not in {e["id"].lower() for e in extras}:
+            extras.append({"id": row["id"], "reason": "fold held: no head"})
 
     fold_ids = {row["id"] for row in fold_rows}
     move_bindings = []
@@ -998,22 +1044,55 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
             move_jobs.append({"agent": row["id"], "head": row["head"],
                               "name": job_name(job), "job": job})
 
-    # expected_agents is exactly what the box must END with: every live id that
-    # is not folded, every standard head, the CEO, and a kept agent only when it
-    # is live (a kept-by-name id that was never registered is not expected).
-    # A custom head joins only once it is live: it is the client's, "exactly as
-    # it is" (rule 4), so a build-record row whose department has no agent yet
-    # never inflates the count (operator Mac: 34, not 35).
+    # F2 (Fable Dec 21): expected_agents is what the box MUST END WITH, built
+    # from the roster -- never "every live id that is not folded" (that passed
+    # by construction). An ours-old/junk id a fold could not take is an extra
+    # (blocks completion); an id the roster cannot classify is an unknown_agent
+    # (reported, does not block).
+    #   expected = {ceo} | standard heads (not owner-removed)
+    #              | standard ids that are live
+    #              | kept agents that are live | declared custom heads that are live
+    #              | keptAgents ids that are live | client_owned ids
+    #              | unknown_agents (they stay live and do not block)
     expected = {ceo_id}
-    for agent_id in live_ids:
-        real_id = live_by_id[agent_id][0]
-        if real_id not in fold_ids:
-            expected.add(real_id)
     expected |= {h["id"] for h in heads}
-    # The three kept-by-name ids are part of the roster the box must end with
-    # (spec: "a normal client box ends at 15"), whether or not an older build
-    # still has them registered; CORE-06's floor test pins that count at 15.
-    expected |= {row["id"] for row in kept if row.get("kind") == "agent"}
+    for agent_id in sorted(live_ids):
+        real_id = live_by_id[agent_id][0]
+        if resolve_ours(real_id, table)["kind"] == "standard":
+            expected.add(real_id)
+    expected |= {row["id"] for row in kept
+                 if row.get("kind") == "agent"
+                 and row["id"].lower() in live_ids}
+    expected |= {h["id"] for h in custom_heads if h["id"].lower() in live_ids}
+    for agent_id in kept_ids:
+        if agent_id.lower() in live_ids:
+            expected.add(agent_id)
+    expected |= set(client_owned)
+    # F3: the three kept-by-name ids are part of the roster the box must end
+    # with (spec: "a normal client box ends at 15"), whether or not an older
+    # build still has them registered. When the box's departments tree is
+    # known (departments_dir), a kept id whose folder is missing is dropped
+    # from expected and named in kept_no_folder (printed by --check/--status),
+    # so a box that never had the folder reaches consolidated (13/13) instead
+    # of reading 13 live / 16 expected forever.
+    kept_no_folder = []
+    for agent_id in KEPT_THREE:
+        if agent_id == ceo_id:
+            continue
+        pair = KEPT_FOLDERS.get(agent_id)
+        have_folder = bool(pair and departments_dir
+                           and _department_folder(departments_dir, pair[1]) is not None)
+        if departments_dir and pair and not have_folder:
+            kept_no_folder.append({"id": agent_id,
+                                   "reason": "no folder: %s/%s" % pair})
+            continue
+        expected.add(agent_id)
+    # Unknown agents stay live and are listed; they are EXPECTED in the count
+    # (never folded, never blocking completion) and named in unknown_agents
+    # (F2). An extra (ours-old or junk not folded) is never expected.
+    for row in unknown_agents:
+        expected.add(row["id"])
+    extras = sorted(extras, key=lambda r: r["id"])
 
     _result = {
         "ceo": {"id": ceo_id,
@@ -1030,6 +1109,9 @@ def roster(state, live=None, config=None, table=None, jobs=None, bindings=None,
         "client_owned": sorted(client_owned),
         "kept_agents": kept,
         "expected_agents": sorted(expected),
+        "extras": extras,
+        "unknown_agents": sorted(unknown_agents, key=lambda r: r["id"]),
+        "kept_no_folder": kept_no_folder,
         "move_bindings": move_bindings,
         "move_jobs": move_jobs,
         "removed_departments": sorted(removed),
@@ -1161,6 +1243,10 @@ def _head_for(table, custom, agent_id, head_ids=None):
     for slug in custom:
         if agent_id == "dept-%s" % slug:
             return agent_id
+        # F1: a -dept twin of a declared custom department folds into the
+        # client's one custom head (dept-<slug>-dept -> dept-<slug>).
+        if re.sub(r"^dept-|[-_]dept$", "", str(agent_id).lower()) == str(slug).lower():
+            return "dept-%s" % slug
     return ""
 
 

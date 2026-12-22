@@ -18,8 +18,9 @@ Spec DEC8 WS1 items 1, 3, 4, 5 (plan), 12. Cases t1..t9, one per order:
       head; jobs=None folds nobody.
   t6  An agent with one binding and an agent with seventy are both on the fold
       list, with move_bindings rows naming the right head.
-  t7  expected_agents on the operator-shaped fixture equals the 34 ids listed
-      here, exactly.
+  t7  expected_agents on the operator-shaped fixture equals the 33 ids listed
+      here, exactly (F1 folds the -dept twin dept-daily-briefing-dept; F2
+      builds expected from the roster, not "every live id not folded").
   t8  Names differing only in capitals are the same department (and so are the
       two alias sides).
   t9  Head names: with and without a given name; a client-set name survives.
@@ -65,12 +66,13 @@ OPERATOR_HEADS = (
     "dept-quality-reliability", "dept-sales-partnerships",
     "dept-technology-automation",
 )
-# The spec's 34, verbatim (Part 3 WS1 acceptance proof).
-OPERATOR_EXPECTED_34 = sorted(
+# The spec's 34 minus dept-daily-briefing-dept: F1 (Fable Dec 21) folds the
+# -dept twin into its head, so it is no longer part of the end state. The
+# operator fixture read 34 before F; F2/F1 make it 33 expected + unknown agents.
+OPERATOR_EXPECTED_33 = sorted(
     ("main",) + OPERATOR_NON_DEPT + OPERATOR_HEADS +
     ("dept-general-task", "dept-presentations", "dept-podcast",
-     "dept-master-orchestrator", "dept-rescue-rangers", "dept-branding-dept",
-     "dept-daily-briefing-dept")
+     "dept-master-orchestrator", "dept-rescue-rangers", "dept-branding-dept")
 )
 
 BASE_STATE = {
@@ -224,18 +226,24 @@ class TestFoldList(unittest.TestCase):
                          "dept-creative-media")
 
     def test_unshipped_id_is_never_folded(self):
+        # F1: the fold list reads resolve_ours. An id the one resolver cannot
+        # place is an unknown agent (listed, never folded), not shipped.
         entries = {"main": {}, "dept-marketing-growth": {},
                    "dept-something-client-made": {"workspace": "/x/something"}}
         out = self._out(entries)
         self.assertNotIn("dept-something-client-made", out["retire_allow_list"])
-        # Mutation: claim it shipped and the guard is what flips it.
-        original = roster_mod.shipped_agent_ids
-        roster_mod.shipped_agent_ids = lambda table=None: (
-            set(original(table)) | {"dept-something-client-made"})
+        self.assertIn("dept-something-client-made",
+                      [r["id"] for r in out["unknown_agents"]])
+        # Mutation: claim it ours and the resolver is what flips it.
+        original = roster_mod.resolve_ours
+        roster_mod.resolve_ours = lambda agent_id, table=None, aliases=None: (
+            {"kind": "old", "group": "marketing-growth", "name": "something-client-made"}
+            if str(agent_id) == "dept-something-client-made"
+            else original(agent_id, table, aliases))
         try:
             mutated = self._out(entries)
         finally:
-            roster_mod.shipped_agent_ids = original
+            roster_mod.resolve_ours = original
         self.assertIn("dept-something-client-made", mutated["retire_allow_list"])
 
     def test_non_dept_agent_is_never_folded(self):
@@ -276,6 +284,8 @@ class TestMoves(unittest.TestCase):
         self.assertIn("dept-marketing", [r["id"] for r in out["fold"]])
 
     def test_t5_jobs_unreadable_folds_nobody(self):
+        # F2: an unreadable job list folds nobody; the live ours-id is an
+        # extra (not expected), so consolidated_now can never pass on it.
         entries = {"main": {}, "dept-marketing-growth": {},
                    "dept-marketing": {"workspace": "/x/marketing"},
                    "dept-video": {"workspace": "/x/video"}}
@@ -283,8 +293,10 @@ class TestMoves(unittest.TestCase):
                                 config=_config(entries), jobs=None)
         self.assertEqual(out["fold"], [])
         self.assertEqual(out["move_jobs"], [])
-        reasons = {r["id"]: r["reason"] for r in out["unshipped"]}
+        reasons = {r["id"]: r["reason"] for r in out["extras"]}
         self.assertEqual(reasons.get("dept-marketing"), "scheduled jobs unread")
+        self.assertNotIn("dept-marketing", out["expected_agents"])
+        self.assertNotIn("dept-video", out["expected_agents"])
 
     def test_t6_one_binding_and_seventy_bindings_both_move(self):
         entries = {"main": {}, "dept-marketing-growth": {},
@@ -322,15 +334,24 @@ class TestMoves(unittest.TestCase):
 class TestExpectedAgents(unittest.TestCase):
     """t7: the box's end state, exactly."""
 
-    def test_t7_operator_fixture_expected_is_the_34_ids(self):
+    def test_t7_operator_fixture_expected_is_the_33_ids(self):
         state, entries = _operator_fixture()
         out = roster_mod.roster(state, config=_config(entries, jobs=[]), jobs=[])
-        self.assertEqual(out["expected_agents"], OPERATOR_EXPECTED_34)
-        self.assertEqual(len(out["expected_agents"]), 34)
-        # 69 live in, 45 shipped specialties folded out, 10 heads added: 34 out.
-        self.assertEqual(len(out["fold"]), 45)
+        self.assertEqual(out["expected_agents"], OPERATOR_EXPECTED_33)
+        self.assertEqual(len(out["expected_agents"]), 33)
+        # 69 live in, 46 our ids folded out (45 shipped + the -dept twin),
+        # 10 heads added: 33 out.
+        self.assertEqual(len(out["fold"]), 46)
         self.assertEqual(len(out["fold"]) + len(out["expected_agents"]), 79,
-                         "live(69) - folded(45) + added heads(10) = 34")
+                         "live(69) - folded(46) + added heads(10) = 33")
+        # F1/F2: the twin folds; the 14 ids the resolver cannot place are
+        # unknown_agents -- listed, still live, never folded.
+        self.assertIn("dept-daily-briefing-dept", out["retire_allow_list"])
+        unknown_ids = {r["id"] for r in out["unknown_agents"]}
+        self.assertEqual(len(unknown_ids), 14)
+        self.assertIn("buzz-codebuddy", unknown_ids)
+        self.assertIn("dept-branding-dept", unknown_ids)
+        self.assertNotIn("dept-daily-briefing-dept", unknown_ids)
         # A non-live custom head never inflates the count.
         self.assertNotIn("dept-daily-briefings", out["expected_agents"])
 
@@ -352,7 +373,7 @@ class TestExpectedAgents(unittest.TestCase):
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             printed = [line for line in proc.stdout.splitlines() if line.strip()]
-            self.assertEqual(printed, OPERATOR_EXPECTED_34)
+            self.assertEqual(printed, OPERATOR_EXPECTED_33)
 
 
 class TestNames(unittest.TestCase):
