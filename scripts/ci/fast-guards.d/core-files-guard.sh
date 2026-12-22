@@ -49,6 +49,7 @@ set -euo pipefail
 export HOME="$(mktemp -d)"
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_ceo_routing.py
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_ceo_cc_reconcile.py
+python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_ceo_front_door_kept.py
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_wfc_f1_multi_tree.py
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_migrate_transformation_rows.py
 python3 -I -B 23-ai-workforce-blueprint/scripts/test_core_convert_three_defects.py
