@@ -28,8 +28,8 @@ Commands (`python3 zhc_welcome.py [--root <openclaw root>] ...`):
 
 | command | does |
 | --- | --- |
-| `gate` | says whether the convert is verified complete (exit 0 yes, 3 no) |
-| `start [--dry-run]` | sends welcome + first question once; `--dry-run` prints every message, sends and writes nothing |
+| `gate [--chat <id>]` | says whether the convert is verified complete and an owner chat resolves (exit 0 yes, 3 no) |
+| `start [--dry-run] [--chat <id>]` | sends welcome + first question once; `--dry-run` prints every message, sends and writes nothing |
 | `answer --text "..."` | applies one owner reply (IDENTITY.md line 1, `openclaw agents set-identity` plus the roster name, Command Center agent card PATCH with the registered Host) and prints what the CEO says next |
 | `next` | prints the question now waiting, or DONE |
 
@@ -38,13 +38,22 @@ The once-only marker is `workspace/.zhc-welcome.json` (`status` leaves
 delivered one never repeats).
 
 Delivery: the CEO is the agent core_roster.resolve_ceo_id picks (the owner-bound agent first) when
-the box has it, else the same walk done locally. When the box has an owner chat on Telegram
-(`channels.telegram.allowFrom`, same resolver rules as `shared-utils/resolve-owner-chat.sh`, operator chats
-never) the turn is `openclaw agent --agent <ceo> --deliver --reply-channel telegram --reply-to <chat>`
-with `--session-key agent:<ceo>:main`, plus `--reply-account <acct>` when the CEO's binding names one,
-and the message read from stdin; otherwise it runs
-in the CEO's main session (the app chat). A send counts only when it exits 0 and prints no delivery
-failure; a failed welcome retries next run, and a first question that failed to send is resent next run.
+the box has it, else the same walk done locally. The welcome only goes to a Telegram owner chat and
+never to the app chat: with no Telegram owner chat the delivery gate (`any_gate`, behind the
+`gate`/`start` commands) refuses with `owner chat unresolved (no Telegram owner chat)`, `start`
+exits 1 without running the agent turn or writing a marker, and
+`deliver()` itself refuses. Owner chat order: the explicit pin (`--chat <id>` on `gate` or `start`,
+or env `OPENCLAW_OWNER_CHAT_ID`) — an explicit pin may be an operator id (a team member who owns
+her own box), still a valid id and not the bot; then the CEO's Telegram direct session (`agent:<ceo>:
+telegram[:<account>]:direct:<id>` in `state/sessions.json`, `agents/<id>/sessions/sessions.json`
+or the `session_nodes` table of `agents/<id>/agent/openclaw-agent.sqlite`, default-account chats
+first, newest first; the `operator` account bot is never the owner's chat); then
+`channels.telegram.allowFrom` and `commands.ownerAllowFrom`, where operator ids
+(`shared-utils/resolve-owner-chat.sh`) are rejected. The turn is `openclaw agent --agent <ceo>
+--deliver --reply-channel telegram --reply-to <chat>` with `--session-key agent:<ceo>:main`, plus
+`--reply-account <acct>` when the CEO's binding names one, and the message read from stdin. A send
+counts only when it exits 0 and prints no delivery failure; a failed welcome retries next run, and
+a first question that failed to send is resent next run.
 A name write (IDENTITY.md, gateway name, Command Center card) that failed is retried on the next run
 (up to 5 tries), and the owner is not told "Got it" while IDENTITY.md or the gateway name is unwritten.
 
