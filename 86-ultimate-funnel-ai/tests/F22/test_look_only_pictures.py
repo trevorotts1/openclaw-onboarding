@@ -99,8 +99,9 @@ import write_review
 scores = json.loads(os.environ["TEST_SCORES"])  # the score of the line "type", one for each round
 if not scores:
     sys.exit(0)
-score = scores[min(int(sys.argv[1]), len(scores)) - 1]
-run_dir, look = Path.cwd(), "private/visual-check/look-only"
+stage = sys.argv[1] if not sys.argv[1].isdigit() else "look-only"
+score = scores[min(int(sys.argv[-1]), len(scores)) - 1]
+run_dir, look = Path.cwd(), f"private/visual-check/{stage}"
 packet = json.loads((run_dir / look / "packet.json").read_text(encoding="utf-8"))
 letters = json.loads(visual_check.LETTERS.read_text(encoding="utf-8"))
 with Image.open(run_dir / look / "sight-test.png") as im:
@@ -115,9 +116,10 @@ given = {line: {"score": score if line == "type" else 9,
          for line in packet["lines_to_score"]}
 passes = score >= 8
 with contextlib.redirect_stdout(io.StringIO()):
-    code = visual_check.main(["sight-test", str(run_dir), "--look-only", "--word", word])
+    sight = ["sight-test", str(run_dir)] + (["--look-only"] if stage == "look-only" else [])
+    code = visual_check.main(sight + ["--word", word])
     for number in (1, 2):
-        sys.argv = ["write_review.py", str(run_dir), "look-only", f"visual-check-{number}",
+        sys.argv = ["write_review.py", str(run_dir), stage, f"visual-check-{number}",
                     "--artifact", f"{look}/packet.json", "--author-session", packet["builder_session"],
                     "--scores", json.dumps(given), "--verdict", "pass" if passes else "fail",
                     "--specific-defects", json.dumps([] if passes else ["the type is too small"]),
@@ -153,7 +155,7 @@ class RealLookHost(rig.ScriptedSkill71Host):
             **environment, "PYTHONPATH": str(self.stand_ins), "PYTHONDONTWRITEBYTECODE": "1",
             "TMPDIR": str(self.stand_ins / "tmp"), "TEST_BROWSER": self.browser, "TEST_SCORES": json.dumps(self.scores),
             "TEST_SCRIPTS": str(SKILL71 / "scripts"),
-            "SKILL71_REVIEWER_CMD": f"{shlex.quote(sys.executable)} {shlex.quote(str(self.stand_ins / 'reviewer.py'))} {{round}}",
+            "SKILL71_REVIEWER_CMD": f"{shlex.quote(sys.executable)} {shlex.quote(str(self.stand_ins / 'reviewer.py'))} {{stage}} {{round}}",
         }, folder, input_text, timeout_seconds)
         self.said.append(f"{name}: exit {answer['exit_code']}: {answer['output']}{answer['error_output']}")
         return answer
@@ -310,8 +312,32 @@ class TestTheOtherLooksStayAsTheyWere(unittest.TestCase):
         for action in ("page.build", "page.build_version_b", "page.check"):
             self.assertEqual("done", r.adapter.handle(rig.fresh_command(action))["state"])
         script = str(r.skill_dir / "scripts" / "visual_repair.py")
-        self.assertEqual([[sys.executable, script, run_dir]] * 3, r.called("visual_repair.py"))
+        # F22FU3-A4: page.build names its builder session as the look-only look does; the other two looks are unchanged.
+        self.assertEqual([[sys.executable, script, run_dir, "--builder-session", "ufa-skill71-command-1"],
+                          [sys.executable, script, run_dir], [sys.executable, script, run_dir]],
+                         r.called("visual_repair.py"))
         self.assertEqual([], r.called("pictures.py"))
+
+
+@unittest.skipUnless(Image, "Pillow is not installed here; Skill 71's look cuts its pictures with it")
+class TestPageBuildReachesTheRealLook(unittest.TestCase):
+    """F22FU3-A4: page.build's look is the real responsive-html look, and it is handed a builder session."""
+
+    def test_a4_the_real_look_accepts_the_packet_of_a_page_page_build_built(self):
+        html = rig.FIXTURE_HTML.replace("</body>", '<div class="sl-popup-overlay" hidden><form></form></div></body>')
+        r = rig.Rig(self, host_class=RealLookHost, html=html)
+        run_dir = Path(r.host.run_folder(rig.CLIENT, rig.RUN))
+        r.host.keep_file(rig.CLIENT, rig.RUN, "conversion-plan.json",
+                         json.dumps({"schema": "TEST-ONLY plan"}).encode("utf-8"))
+        result = r.adapter.handle(rig.fresh_command("page.build"))
+        records.check("result", result)
+        said = result["message"] + "\n" + "\n".join(r.host.said)
+        packet_path = run_dir / "private/visual-check/responsive-html/packet.json"
+        self.assertTrue(packet_path.is_file(), said)
+        packet = json.loads(packet_path.read_text(encoding="utf-8"))
+        self.assertEqual("ufa-skill71-command-1", packet["builder_session"], said)
+        self.assertEqual("done", result["state"], said)
+        self.assertEqual("passed", result["details"]["look_receipt"]["status"], said)
 
 
 if __name__ == "__main__":
