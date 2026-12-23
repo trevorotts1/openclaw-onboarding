@@ -41,6 +41,23 @@ while it is open, and no test on that page is decided until it has recovered.
 | 4 | The follow-up is wrong | `follow_up.restore`, on the owner's yes, from its snapshot |
 | 5 | You cannot tell what is wrong, and work is still going out | `campaign.stop` |
 
+   The first rung is run from the skill folder `86-ultimate-funnel-ai/`, as `INSTALL.md` places it:
+
+   ```bash
+   python3 -m ufa.campaign.commands.run --client <id> --run <id> --action page.undo --inputs-file page-undo.json
+   ```
+
+   Inputs: `page_key`, `version`, `revision`, `undo_point`.
+
+   The target is the page `{"kind": "page", "id": "<run id>:<page_key>:<version>"}`. The command
+   prints the Result as one JSON line and exits `0` done or waiting, `3` refused, `4` failed. The
+   other rungs use the same line with their own action, inputs and yes:
+
+   - `page.put_back` — Inputs for `page.put_back`: `page_key`, `version`, `revision`, `page_id`.
+   - `page.restore` — Inputs for `page.restore`: `page_key`, `version`, `revision`, `release_id`. Add `--approval <id>` for the owner's publish yes.
+   - `follow_up.restore` — Inputs for `follow_up.restore`: `workflow_id`, `snapshot_file`. Add `--approval <id>` for the owner's `automation_write` yes.
+   - `campaign.stop` — Inputs for `campaign.stop`: none.
+
 4. After a live restore, read back the page's code, its form and its tracking. All three must match the named release.
 5. If the restore fails, the engine locks every switch on that page and tells the owner once. Leave the lock on. Call the owner of the part that failed.
 6. After `campaign.stop`, go through its list of work sent without an answer. Read each one at its provider.

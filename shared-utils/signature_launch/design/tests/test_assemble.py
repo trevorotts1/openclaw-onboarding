@@ -76,6 +76,17 @@ FONT_MAP = {
                         "https://fonts.googleapis.com/css2?family=%s&display=swap" % name.replace(" ", "+")}
                  for role, name in FONT_FAMILIES.items()},
 }
+# D13FU3: the same map in the shape the font map schema shows, each family with its fall-back stack.
+FALLBACK_STACKS = {
+    "display": ["Playfair Display", "Georgia", "Times New Roman", "serif"],
+    "body": ["Source Sans 3", "Verdana", "Geneva", "sans-serif"],
+    "accent": ["Jost", "Trebuchet MS", "sans-serif"],
+}
+STACKED_FONT_MAP = {
+    "fonts": dict(FONT_MAP["fonts"]),
+    "families": {role: dict(FONT_MAP["families"][role], fallback_stack=list(FALLBACK_STACKS[role]))
+                 for role in ("display", "body", "accent")},
+}
 SPEC = {}
 for _form in ("standard", "long-form"):
     SPEC[_form] = json.loads((SKILL / "references" / "copy-specs" / ("%s-v6.json" % _form))
@@ -751,6 +762,132 @@ class PageFontsFromTheRun(CleanBuild):
         message = str(caught.exception)
         self.assertIn("body", message)
         self.assertIn("css2_request", message)
+
+
+# ---- D13FU3: every page font carries its fall-back family from the run's font map ----------------
+class PageFontFallbacks(CleanBuild):
+    def stacked(self, **options):
+        fixture = self.make(**options)
+        fixture.write("font-action-plan/font-map.json", STACKED_FONT_MAP)
+        return fixture
+
+    def brand_missing_all(self):
+        brand = copy.deepcopy(BRAND)
+        brand["fonts"] = {role: "CLIENT_MUST_SUPPLY" for role in ("display", "body", "accent")}
+        brand["font_policy"] = {"when_brand_fonts_missing": "derive-document"}
+        return brand
+
+    def edit_map(self, fixture, change):
+        path = fixture.root / "font-action-plan" / "font-map.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        change(doc)
+        path.write_text(json.dumps(doc), encoding="utf-8")
+
+    def test_d13fu3_a1_page_css_writes_each_font_variable_with_its_roles_fallback_stack(self):
+        fixture = self.stacked()
+        reads, real = [], assemble._read_json
+
+        def counted(path, what):
+            reads.append(what)
+            return real(path, what)
+
+        with mock.patch.object(assemble, "_read_json", counted):
+            style = fixture.built()["parts"][0]["html"]
+        self.assertIn('--sl-font-display: "Fixture Serif", "Playfair Display", Georgia, "Times New Roman", serif;',
+                      style)
+        self.assertIn('--sl-font-body: "Fixture Sans", "Source Sans 3", Verdana, Geneva, sans-serif;', style)
+        self.assertIn('--sl-font-accent: "Fixture Script", Jost, "Trebuchet MS", sans-serif;', style)
+        self.assertEqual(1, sum("font map" in what for what in reads), reads)
+
+    def test_d13fu3_a2_no_font_family_rule_reads_a_variable_without_a_fallback_family(self):
+        for missing in (False, True):
+            with self.subTest(missing_brand_fonts=missing):
+                page = self.stacked(brand=self.brand_missing_all() if missing else None
+                                    ).built()["files"][assemble.PAGE_FILE]
+                self.assertEqual(0, len(re.findall(r"font-family:\s*var\(--sl-font-[a-z]+\)\s*;", page)))
+                rules = re.findall(r"font-family:\s*var\((?:--sl-font-[a-z]+)[^;]*\);", page)
+                self.assertEqual(21, len(rules))
+                first = FONT_FAMILIES["display"] if missing else BRAND["fonts"]["display"]
+                self.assertIn('font-family: var(--sl-font-display, "%s", ' % first, page)
+
+    def test_d13fu3_a4_a_font_map_without_a_fallback_stack_writes_the_family_alone(self):
+        style = self.make().built()["parts"][0]["html"]  # the fixture map carries no fallback_stack
+        for role, family in BRAND["fonts"].items():
+            self.assertIn('--sl-font-%s: "%s";' % (role, family), style)
+
+    def test_d13fu3_a4_the_family_is_written_once_when_the_stack_already_carries_it(self):
+        style = self.stacked(brand=self.brand_missing_all()).built()["parts"][0]["html"]
+        self.assertIn('--sl-font-display: "Playfair Display", Georgia, "Times New Roman", serif;', style)
+        self.assertIn('--sl-font-body: "Source Sans 3", Verdana, Geneva, sans-serif;', style)
+        self.assertIn('--sl-font-accent: "Jost", "Trebuchet MS", sans-serif;', style)
+        for role in ("display", "body", "accent"):
+            value = re.search(r"--sl-font-%s: ([^;]+);" % role, style).group(1)
+            self.assertEqual(1, value.count('"%s"' % FONT_FAMILIES[role]), value)
+
+    def test_d13fu3_a4_a_family_named_later_in_the_stack_is_not_repeated(self):
+        resolution = assemble.tokens.resolve_tokens(BRAND, foundation=True)
+        css = assemble.tokens.page_css(resolution, {
+            "display": ["Georgia", "Fixture Serif", "serif"],
+            "body": ["Verdana", "sans-serif"],
+            "accent": ["Trebuchet MS", "sans-serif"],
+        })
+        self.assertIn('--sl-font-display: "Fixture Serif", Georgia, serif;', css)
+        self.assertIn('--sl-font-body: "Fixture Sans", Verdana, sans-serif;', css)
+        self.assertIn('--sl-font-accent: "Fixture Script", "Trebuchet MS", sans-serif;', css)
+
+    def test_d13fu3_a4_a_font_map_value_cannot_break_out_of_the_style_part(self):
+        bad_stacks = [
+            'Georgia; } </style><script>alert(1)</script>',
+            'Evil"Font',
+            'Back\\slash',
+            "Two\nLines",
+            "Semi;colon",
+        ]
+        for bad in bad_stacks:
+            with self.subTest(bad=bad):
+                fixture = self.stacked()
+                self.edit_map(fixture, lambda doc, bad=bad:
+                              doc["families"]["display"].update(fallback_stack=[bad]))
+                with self.assertRaises(assemble.BuildError) as caught:
+                    fixture.built()
+                message = str(caught.exception)
+                self.assertIn("display", message)
+                self.assertIn("fallback_stack", message)
+
+    def test_d13fu3_a4_a_font_map_family_name_cannot_break_out_of_the_style_part(self):
+        fixture = self.stacked(brand=self.brand_missing_all())
+        self.edit_map(fixture, lambda doc: doc.update(
+            fonts={"display": "Bad</style>Face", "body": "Source Sans 3", "accent": "Jost"}))
+        with self.assertRaises(assemble.BuildError) as caught:
+            fixture.built()
+        message = str(caught.exception)
+        self.assertIn("display", message)
+        self.assertIn("style", message)
+
+    def test_d13fu3_a4_a_font_request_cannot_break_out_of_the_style_part(self):
+        for bad in ('https://fonts.googleapis.com/css2?family=X"); } </style><script>',
+                    "https://fonts.googleapis.com/css2?family=X'&display=swap",
+                    'https://fonts.googleapis.com/css2?family=X\\&display=swap'):
+            with self.subTest(bad=bad):
+                fixture = self.stacked()
+                self.edit_map(fixture, lambda doc, bad=bad: doc["families"]["body"].update(css2_request=bad))
+                with self.assertRaises(assemble.BuildError) as caught:
+                    fixture.built()
+                message = str(caught.exception)
+                self.assertIn("body", message)
+                self.assertIn("css2_request", message)
+
+    def test_d13fu3_a4_a_malformed_fallback_stack_stops_the_build_naming_the_role(self):
+        for bad in ("Georgia, serif", {"first": "Georgia"}, [1], ["Georgia", ""], 7):
+            with self.subTest(bad=bad):
+                fixture = self.stacked()
+                self.edit_map(fixture, lambda doc, bad=bad:
+                              doc["families"]["accent"].update(fallback_stack=bad))
+                with self.assertRaises(assemble.BuildError) as caught:
+                    fixture.built()
+                message = str(caught.exception)
+                self.assertIn("accent", message)
+                self.assertIn("fallback_stack", message)
 
 
 # ---- D13-A5 --------------------------------------------------------------------------------------

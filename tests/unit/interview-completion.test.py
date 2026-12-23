@@ -25,6 +25,12 @@ class Completion(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        # The machine's own completion receipt must never decide a test.
+        clean = {key: value for key, value in os.environ.items()
+                 if not key.startswith(('OPENCLAW_', 'OC_')) and key != 'WORKFORCE_BUILD_STATE_FILE'}
+        isolated = patch.dict(os.environ, dict(clean, HOME=str(self.root / 'empty-home')), clear=True)
+        isolated.start()
+        self.addCleanup(isolated.stop)
         self.db = self.root / 'canonical.db'
         with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute('''CREATE TABLE interview_prior_completion_declarations (

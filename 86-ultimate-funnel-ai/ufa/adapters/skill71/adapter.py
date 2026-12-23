@@ -183,13 +183,13 @@ class Skill71Adapter:
                 return doc
         return None
 
-    def _brand_path(self, folder, client_id, run_id):
-        brand = "assets/brand/blackceo-brand.json"
+    def _brand_path(self, client_id, run_id, run_dir):
+        """The client's own brand file, found where assemble_page.py finds it: in the run folder, never in Skill 71's."""
         intake = self._json_first(client_id, run_id, "intake.json")[2]
-        if isinstance(intake, dict) and intake.get("brand_file"):
-            brand = str(intake["brand_file"])
-        path = Path(brand)
-        return str(path if path.is_absolute() else Path(folder) / path)
+        if not isinstance(intake, dict) or not intake.get("brand_file"):
+            raise skill71.SkillRefused("the brand file", ["intake.json names no brand_file for this client"], 1,
+                                       code="missing_prerequisite")
+        return str(run_dir / str(intake["brand_file"]))
 
     def _validate_page_argv(self, folder, run_dir, html_path, brand_path):
         return [sys.executable, skill71.script(folder, "scripts", "validate_page.py"), html_path,
@@ -202,7 +202,7 @@ class Skill71Adapter:
         html_path = str(run_dir / "responsive-html" / "index.html")
         steps = (
             ("validate_page.py", self._validate_page_argv(folder, run_dir, html_path,
-                                                          self._brand_path(folder, client_id, run_id))),
+                                                          self._brand_path(client_id, run_id, run_dir))),
             ("validate_design.py", [sys.executable, skill71.script(folder, "scripts", "validate_design.py"), str(run_dir)]),
         ) + ((("conversion_check.py", [sys.executable, skill71.conversion_check(folder), str(run_dir)]),)
              if against_plan else ())
@@ -314,10 +314,27 @@ class Skill71Adapter:
             self.host.keep_file(client_id, run_id, brief_rel, records.canonical(brief).encode("utf-8"))
             brief_path = str(run_dir / brief_rel)
         kind71, form = skill71.skill71_kind(inputs["page_kind"])
+        # write_intake.py writes intake.json whole, so what the client already chose for this run is handed back to it.
+        kept = self._json_first(client_id, run_id, "intake.json")[2]
+        kept = kept if isinstance(kept, dict) else {}
+        owner = kept.get("brand_owner")  # Skill 71 uses the client's brand only while the intake names its owner
+        owner = owner if isinstance(owner, str) and owner.strip() else client_id
         intake = [sys.executable, skill71.script(folder, "scripts", "write_intake.py"), str(run_dir),
                   "--page-version", form, "--copy-version", form, "--page-kind", kind71,
-                  "--brand-owner", client_id, "--image-cap", str(inputs["picture_limit"]),
+                  "--brand-owner", owner, "--image-cap", str(inputs["picture_limit"]),
                   "--design-system", "2", "--traffic-temperature", inputs["visitor_temperature"]]
+        answers, style, brand = kept.get("answers_file"), kept.get("design_style"), kept.get("brand_file")
+        if isinstance(answers, str) and answers and (run_dir / answers).is_file():
+            intake += ["--answers-file", str(run_dir / answers)]
+        elif style in ("A", "B", "C") and isinstance(brand, str) and brand:
+            intake += ["--design-style", style, "--design-style-source", kept.get("design_style_source") or "client_choice",
+                       "--brand-file", brand]
+        else:
+            return self._refused(
+                command, "This run has no page design style and brand file yet: Skill 71's intake has to be answered by the client first.",
+                "missing_prerequisite",
+                "Run Skill 71's write_intake.py for this run with the client's answers file (design style A, B or C and the client's brand), "
+                "then ask again.")
         if brief_path:
             intake += ["--ad-match", brief_path]
         if inputs["form_id"]:
@@ -424,9 +441,11 @@ class Skill71Adapter:
         html_raw = self._fetch(client_id, run_id, "responsive-html/index.html")
         if html_raw is None:
             raise skill71.SkillRefused("the built page", ["Skill 71 wrote no responsive-html/index.html"], 1, code="check_failed")
-        _rel, paste_raw = self._fetch_first(client_id, run_id, "responsive-html/paste-ready.html", "paste-ready.html")
+        # page.txt first: both builders write it, and only Version B's writes paste-ready.html, which then stays in the run folder
+        _rel, paste_raw = self._fetch_first(client_id, run_id, "responsive-html/page.txt", "responsive-html/paste-ready.html",
+                                            "paste-ready.html")
         if paste_raw is None:
-            raise skill71.SkillRefused("the built page", ["Skill 71 wrote no paste-ready page (responsive-html/paste-ready.html)"],
+            raise skill71.SkillRefused("the built page", ["Skill 71 wrote no paste-ready page (responsive-html/page.txt)"],
                                        1, code="check_failed")
         _drel, design_raw, design_doc = self._json_first(client_id, run_id, "design-record.json", "responsive-html/design-record.json")
         if not isinstance(design_doc, dict):
@@ -740,6 +759,7 @@ class Skill71Adapter:
             new_paste, _ = question_block.insert_after_first_section(paste_raw.decode("utf-8", errors="replace"), block)
         candidate_bytes = candidate.encode("utf-8")
         run_dir = self._run_dir(client_id, run_id)
+        self._brand_path(client_id, run_id, run_dir)  # refuses here, before the page in the run folder is replaced
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", candidate_bytes)
         failures = self._check_children(folder, client_id, run_id, run_dir)
         if failures or new_paste is None:

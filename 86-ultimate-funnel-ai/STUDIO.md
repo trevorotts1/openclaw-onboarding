@@ -15,11 +15,10 @@ result = engine.dispatcher.submit(command)   # chat, the command line and a queu
 dispatcher_for(client_id)              # F09's pending-commands script takes this as `compose`
 ```
 
-- `compose(host)` builds the real `Engine` of F60's composition (`ufa.campaign.composition`) when it is
-  folded in, and attaches the studio modules to its dispatcher. Until F60 is folded, `StudioEngine` builds
-  the same real store, dispatcher, approvals, authority, access, Skill 71 adapter, media library, F39
-  history and F66 registry, and mirrors phase one's `campaign.start` command. Putting it together starts
-  nothing: no job, schedule, message, child process, browser or provider call.
+- `compose(host)` builds phase one's full `Engine` (F60, `ufa.campaign.composition`) and attaches the studio
+  modules to its dispatcher, so the app has every phase one command (building and installing a page
+  included) beside its own. The small `StudioEngine` is only built where F60's folder is missing. Putting it
+  together starts nothing: no job, schedule, message, child process, browser or provider call.
 - Registered handlers: `Blocks` (F67), `PageStyler` (F68), `PageHistory` (F69), `FunnelMap` (F70),
   `DashboardTiles` (F71), `QuizView` (F72) and `DesignImport` (106), plus F39 `History` (`page.change_text`,
   `page.undo`) and F09's own actions (`campaign.stop` and the rest).
@@ -44,8 +43,7 @@ dispatcher_for(client_id)              # F09's pending-commands script takes thi
   `origin`. When `campaign_run_id` is `null`, the agent starts the campaign with phase one's own commands
   (`campaign.start`) before the app's work, passing the same origin.
 - **The pack.** `pack/manifest.json` (F114) takes the whole `86-ultimate-funnel-ai/ufa` folder, so the
-  composition travels in the pack; the integrator adds `tests/F92` to the manifest at fold-in, as the swarm
-  document says for every new engine piece.
+  composition travels in the pack, with this file and the test folder of every engine piece.
 
 ## The app commands
 

@@ -21,6 +21,7 @@
         "86-ultimate-funnel-ai/SKILL.md",
         "86-ultimate-funnel-ai/INSTRUCTIONS.md",
         "86-ultimate-funnel-ai/EXAMPLES.md",
+        "86-ultimate-funnel-ai/STUDIO.md",
         "86-ultimate-funnel-ai/INSTALL.md",
         "86-ultimate-funnel-ai/PREREQS.json",
         "86-ultimate-funnel-ai/QC.md",
@@ -86,6 +87,7 @@
         "86-ultimate-funnel-ai/tests/F49",
         "86-ultimate-funnel-ai/tests/F50",
         "86-ultimate-funnel-ai/tests/F53",
+        "86-ultimate-funnel-ai/tests/F60",
         "86-ultimate-funnel-ai/tests/F61",
         "86-ultimate-funnel-ai/tests/F62",
         "86-ultimate-funnel-ai/tests/F63",
@@ -93,11 +95,17 @@
         "86-ultimate-funnel-ai/tests/F67",
         "86-ultimate-funnel-ai/tests/F68",
         "86-ultimate-funnel-ai/tests/F69",
+        "86-ultimate-funnel-ai/tests/F70",
         "86-ultimate-funnel-ai/tests/F71",
+        "86-ultimate-funnel-ai/tests/F72",
+        "86-ultimate-funnel-ai/tests/F92",
         "86-ultimate-funnel-ai/tests/F106",
+        "86-ultimate-funnel-ai/tests/F115",
         "86-ultimate-funnel-ai/tests/F116",
         "86-ultimate-funnel-ai/tests/K03",
-        "86-ultimate-funnel-ai/tests/K06"
+        "86-ultimate-funnel-ai/tests/K06",
+        "shared-utils/signature_launch/design/tests/test_assemble.py",
+        "shared-utils/signature_launch/design/version_b/tests/support.py"
       ]
     },
     {

@@ -3,6 +3,7 @@ import contextlib
 import io
 import sys
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from world import CHAT, OWNER, World, command, example, records, shape, stand_ins, tables, unittest  # noqa: E402
@@ -155,9 +156,13 @@ class TestPendingCommands(World):
         self.assertEqual(([], "failed"), (self.handled(), self.jobs()[0]["state"]))
 
     def test_the_script_says_when_nothing_is_wired_and_prints_no_words_of_the_client(self):
-        with contextlib.redirect_stderr(io.StringIO()) as said:
+        # None makes the import raise ModuleNotFoundError: a machine without F60's composition.
+        with mock.patch.dict(sys.modules, {"ufa.campaign.composition": None}), \
+                contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertEqual(3, main(["--client", "client-a"]))
         self.assertIn("not wired", said.getvalue())
+        self.assertNotIn("client-a", said.getvalue())
+        self.assertEqual("", printed.getvalue())
         self.queue(command("page.undo"))
         with contextlib.redirect_stdout(io.StringIO()) as said:
             self.assertEqual(0, main(["--client", "client-a", "--run", "run-a"], compose=lambda client_id: self.dispatcher))

@@ -91,12 +91,70 @@ approvals, so the owner can switch either way at any moment and lose nothing.
 - These phrases act on the campaign in hand and never start a new campaign.
 - When the app is not turned on for this client, say exactly: "The app is not turned on for you yet. I can do it here." Then carry on in chat one step at a time.
 
+## How to ask the engine
+
+Every action is asked for with one command, run from the skill folder `86-ultimate-funnel-ai/` (where
+`INSTALL.md` places it: `~/.openclaw/skills/86-ultimate-funnel-ai/` on a Mac and
+`/data/.openclaw/skills/86-ultimate-funnel-ai/` on a server box):
+
+```bash
+python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]
+```
+
+- `--client <id>` is the client id, `--run <id>` is the campaign run id, and `--action <name>` is the
+  action's name from `ufa/core/contracts/actions.json` or one of the commands the composition adds
+  (`ufa/campaign/composition/own_actions.py`).
+- `--inputs-file <json>` names a JSON file holding one object: the action's own inputs, keyed by the
+  input names its action gives in `ufa/core/contracts/actions.json`. It holds `{}` when the action
+  takes no inputs.
+- `--target-file <json>` is optional and holds the target object `{"kind": "<kind>", "id": "<id>"}`
+  when the target is not the campaign. Left out, the target is worked out from the action and the
+  inputs (`ufa.campaign.commands.dispatcher.target_of`).
+- `--approval <id>` is optional; name the owner's approval id when the action needs the owner's yes.
+- The script prints the Result as one JSON line: its `state` (`done`, `waiting_on_owner`, `refused`,
+  `failed`), `message` (one plain line to tell the owner), `details`, `recovery_action`,
+  `next_actions`, `failure_code` and `evidence`. Read the `state` and `message` first.
+- Exit codes: `0` done or waiting, `3` refused, `4` failed.
+- The script goes to the same dispatcher chat and Command Center use, with no model call and no
+  network of its own.
+
+Three other forms of the same command:
+
+```bash
+python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
+python3 -m ufa.campaign.commands.run prove --client <id>
+python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+```
+
+- `connect` stores the client's one Convert & Flow account as its binding. It is the first command
+  for a new client.
+- `prove` runs the capability proof over Skill 6 and stores what each operation allows. It is the
+  second command for a new client, before `campaign.start`.
+- `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the JSON
+  file holds the record, and the same record handed in twice is counted once.
+
 ## Long-run rule
 
 A whole campaign never runs in one agent turn. One board card per stage, and every
 step is a script that writes a receipt and can be run again, because one agent turn
 times out. The screen details, the six stage states and the fixed work-order text are
 in `INSTRUCTIONS.md`.
+
+## What stays switched off
+
+The engine is wired: one dispatcher carries every action of `ufa/core/contracts/actions.json` and
+the composition's own commands. Four things still stop at the edge, and the engine says so in the
+Result:
+
+- **PLAi export only.** With no proven PLAi connection on this machine, a draft comes back as a
+  review-only export and `ads.launch` stays switched off.
+- **No page reader.** The host interface has no page read yet, so Finish and Recovery get no page
+  reading handed in (`Engine(page_read=...)` is left out).
+- **No report channel.** With no approved sending channel, `report.send` reports that nothing was
+  sent.
+- **No live publish yet.** `page.publish` answers "owner proof run required": the first live
+  publish is an owner-gated proof run, so through the engine a page reaches Convert & Flow as a
+  draft.
 
 ## Nothing live on its own
 

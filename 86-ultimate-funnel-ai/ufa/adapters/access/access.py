@@ -138,6 +138,19 @@ class Access:
         """The report last made for exactly this client, location and binding, or None."""
         return copy.deepcopy(self._cache.get(cache_key(client_id, location_id, binding_id)))
 
+    def probe_answers(self, client_id, binding_id):
+        """What this Access's own probe reader answers for the binding's operations; {} when it cannot answer.
+        An operation the answer does not name is unknown, never a proof."""
+        _named(client_id)
+        record = self.binding(client_id, binding_id)
+        if record is None:
+            raise Refusal(f"there is no binding {binding_id!r} for this client")
+        try:
+            found = self._probe(client_id, record["location_id"], records.check("binding", record))
+        except Exception:  # noqa: BLE001 - an unanswered probe leaves every operation unknown
+            return {}
+        return copy.deepcopy(found) if isinstance(found, dict) else {}
+
     # ---- run view (Command Center's read route) -------------------------------------------------------
     def _read_view(self, client_id, run_id, after=None, location_id=None):
         try:
@@ -240,11 +253,7 @@ class Access:
         binding = records.check("binding", record)
         location_id, scope = binding["location_id"], scope_key(client_id, binding["location_id"])
         at = self.now()
-        try:
-            probe_answers = self._probe(client_id, location_id, binding) or {}
-        except Exception:  # noqa: BLE001 - an unanswered probe leaves every operation unknown
-            probe_answers = {}
-        operations = self._operations(binding, scope, probe_answers, at)
+        operations = self._operations(binding, scope, self.probe_answers(client_id, binding_id), at)
         domain = self._domain_section(client_id, location_id, binding)
         app, command_center, view_missing = self._app_section(client_id, location_id, run_id)
         try:

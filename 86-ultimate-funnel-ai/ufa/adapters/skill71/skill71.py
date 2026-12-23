@@ -9,8 +9,9 @@ The design system 2 build of one page, as Skill 71 writes it into the run folder
     intake.json                                   write_intake.py with --design-system 2,
                                                   --traffic-temperature and --ad-match (D16)
     responsive-html/index.html                    assemble_page.py (D13)
-    responsive-html/paste-ready.html              assemble_page.py (D13)
-    design-record.json                            assemble_page.py (D13)
+    responsive-html/page.txt                      assemble_page.py (D13), the paste-ready text; build_version_b.py
+                                                  (D15) writes it too, and once more as paste-ready.html
+    responsive-html/design-record.json            assemble_page.py (D13)
     conversion-plan.json                          conversion_plan.py (D08)
     private/run-events.jsonl                      Skill 71 run events (frozen v1.0 schema)
     private/visual-check/<stage>/round-1..3.json  one file per look round (D11 result, D16 loop)

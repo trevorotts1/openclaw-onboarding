@@ -28,7 +28,22 @@
 **Tests**
 
 5. Register one test with `test.register`: one page, two stored versions, one idea, one number to move, and how many people and days it needs. These limits cannot be lowered once it is registered.
+
+   Run every command in this procedure from the skill folder `86-ultimate-funnel-ai/`, as `INSTALL.md` places it:
+
+   ```bash
+   python3 -m ufa.campaign.commands.run --client <id> --run <id> --action test.register --inputs-file test-register.json --target-file experiment.json
+   ```
+
+   Inputs: `page_key`, `baseline_revision`, `challenger_revision`, `version_b`, `metric`, `min_gain_points`, `target_total`, `min_days`, `max_enrollment_days`, `outcome_window_days`, `baseline_rate`, `spend_limit`, `quality`.
+
+   The target file `experiment.json` holds `{"kind": "experiment", "id": "<experiment id>"}`. The
+   command prints the Result as one JSON line and exits `0` done or waiting, `3` refused, `4` failed.
+   Every later step names its own action and inputs; run it with the same line and that step's
+   `--action`, `--inputs-file` and, where named, `--target-file`.
 6. Read the numbers with `split.read_numbers`. When Convert & Flow cannot be read, use the owner's numbers with their date. Never fill a gap with nought.
+
+   Inputs for `split.read_numbers`: `experiment_id`. Use `--target-file experiment.json` with `{"kind": "experiment", "id": "<experiment id>"}`.
 7. Wait for the decision. It is one of `wait`, `repair`, `keep_a`, `inconclusive` or `recommend_b`. Do not call a winner early.
 
 **The weekly report**
@@ -36,6 +51,8 @@
 8. The report is composed on Monday at 09:00 in the client's time zone. Check that every number has its source and that each missing number says it is missing.
 9. Give one next recommendation, or say it is withheld and why.
 10. Ask the owner for a yes to send this one report, then send it with `report.send` to the one approved recipient. "Sent" does not mean read. The sending channel ships switched off. Until it is on, show the report in chat.
+
+    Inputs for `report.send`: `report_id`. Use `--target-file report.json` with `{"kind": "report", "id": "<report id>"}`, and add `--approval <id>` for the owner's `report_delivery` yes.
 11. If a send did not answer, find out what happened before sending again. A correction names the earlier report.
 
 ## Required record
