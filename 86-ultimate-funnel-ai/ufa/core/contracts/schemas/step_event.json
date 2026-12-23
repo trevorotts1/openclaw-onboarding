@@ -1,0 +1,58 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "step_event.json",
+ "title": "Step event",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "event_id", "occurred_at", "event_type", "step",
+  "state", "line"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "event_id": {
+   "description": "The same id is stored once, however often it is sent.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "occurred_at": {"$ref": "common.json#/$defs/time"},
+  "event_type": {"enum": ["step"]},
+  "step": {"$ref": "common.json#/$defs/step_name"},
+  "state": {"enum": ["waiting", "now", "done", "failed"]},
+  "line": {
+   "description": "One plain line, for example: working on the page, headline.",
+   "$ref": "common.json#/$defs/line"
+  },
+  "command_id": {"description": "Only when the step reports a queued command.", "$ref": "common.json#/$defs/id"},
+  "command_outcome": {"enum": ["done", "refused"]},
+  "stage": {"$ref": "common.json#/$defs/stage"},
+  "stage_state": {"$ref": "common.json#/$defs/stage_state"},
+  "approval_id": {"$ref": "common.json#/$defs/id"},
+  "result_ref": {"$ref": "common.json#/$defs/result_ref"},
+  "origin": {"$ref": "common.json#/$defs/origin"},
+  "links": {
+   "description": "A Skill 48 job or a Skill 6 card that belongs to this step (K04 tucks its cards in).",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [],
+   "properties": {
+    "ad_job_id": {"$ref": "common.json#/$defs/id"},
+    "build_card_id": {"$ref": "common.json#/$defs/id"}
+   }
+  }
+ },
+ "allOf": [
+  {
+   "if": {"required": ["command_id"]},
+   "then": {"required": ["command_outcome"]},
+   "else": {"not": {"required": ["command_outcome"]}}
+  }
+ ],
+ "description": "One step of a campaign. The five board fields (stage, stage_state, approval_id, result_ref, origin) are optional."
+}

@@ -1,0 +1,445 @@
+/*
+ * Section library, offer group: who, what you get, benefits, how-to steps
+ * (owner: S71, design system 2). Include it after tokens.page_css().
+ *
+ * The rules outside a media query are the phone: one column. Wider screens
+ * add to them (a media query cannot read a token, so its width is the one
+ * number written out). Every color, size and gap is a --sl- token of the
+ * client's brand, and every selector starts at .sl-offer, so nothing outside a section
+ * changes. --sl-offer-rule is the one variable set here: the line between
+ * entries, the brand's hairline on the light ground and the text color on the
+ * dark one, where the hairline would not show.
+ */
+
+.sl-offer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sl-space-7);
+  padding-block: var(--sl-section-rhythm);
+  font-family: var(--sl-font-body);
+  font-size: var(--sl-text-body);
+  line-height: var(--sl-leading-body);
+  text-align: start;
+  overflow-wrap: break-word;
+}
+
+.sl-offer[data-ground="ground_light"],
+.sl-offer .sl-offer-panel[data-ground="ground_light"] {
+  --sl-offer-rule: var(--sl-hairline);
+  background: var(--sl-color-ground-light);
+  color: var(--sl-color-on-ground-light);
+}
+
+.sl-offer[data-ground="ground_dark"],
+.sl-offer .sl-offer-panel[data-ground="ground_dark"] {
+  --sl-offer-rule: thin solid currentColor;
+  background: var(--sl-color-ground-dark);
+  color: var(--sl-color-on-ground-dark);
+}
+
+.sl-offer .sl-offer-inner,
+.sl-offer .sl-offer-words,
+.sl-offer .sl-offer-groups,
+.sl-offer .sl-offer-end,
+.sl-offer .sl-offer-action,
+.sl-offer .sl-offer-list,
+.sl-offer .sl-offer-item,
+.sl-offer .sl-offer-entry,
+.sl-offer .sl-offer-figure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sl-offer .sl-offer-inner {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc((var(--sl-measure-desktop) + var(--sl-space-9)) * 2);
+  margin-inline: auto;
+  padding-inline: var(--sl-space-5);
+  gap: var(--sl-space-7);
+}
+
+.sl-offer .sl-offer-panel {
+  padding: var(--sl-space-5);
+  border: var(--sl-offer-rule);
+  border-radius: var(--sl-radius-lg);
+}
+
+/* ---------- Words */
+
+.sl-offer .sl-offer-words {
+  gap: var(--sl-space-5);
+  align-content: start;
+}
+
+.sl-offer .sl-offer-headline {
+  margin: 0;
+  color: inherit;
+  font-family: var(--sl-font-display);
+  font-size: var(--sl-text-heading);
+  font-weight: 700;
+  line-height: var(--sl-leading-heading);
+}
+
+.sl-offer .sl-offer-lead,
+.sl-offer .sl-offer-text,
+.sl-offer .sl-offer-microcopy {
+  margin: 0;
+  max-width: var(--sl-measure-phone);
+}
+
+/* With no headline or name above them, the first words lead. */
+.sl-offer .sl-offer-lead,
+.sl-offer .sl-offer-words > .sl-offer-text:first-child,
+.sl-offer ul .sl-offer-text:first-child {
+  font-size: var(--sl-text-lead);
+  line-height: var(--sl-leading-lead);
+}
+
+.sl-offer .sl-offer-end {
+  gap: var(--sl-space-5);
+  align-content: start;
+}
+
+.sl-offer .sl-offer-action {
+  gap: var(--sl-space-3);
+}
+
+.sl-offer .sl-cta {
+  display: block;
+  padding: var(--sl-space-4) var(--sl-space-6);
+  border: 0;
+  border-radius: var(--sl-radius-button);
+  font-size: var(--sl-text-body);
+  font-weight: 700;
+  line-height: var(--sl-leading-body);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sl-offer .sl-offer-microcopy {
+  font-size: var(--sl-text-small);
+  line-height: var(--sl-leading-small);
+}
+
+/* ---------- Entries: who it is for, inclusions, steps */
+
+.sl-offer .sl-offer-list {
+  margin: 0;
+  padding: 0;
+  gap: var(--sl-space-6);
+  list-style: none;
+}
+
+.sl-offer .sl-offer-item {
+  margin: 0;
+  gap: var(--sl-space-4);
+}
+
+.sl-offer .sl-offer-entry {
+  gap: var(--sl-space-2);
+  align-content: start;
+}
+
+.sl-offer .sl-offer-title {
+  font-family: var(--sl-font-display);
+  font-size: var(--sl-text-lead);
+  font-weight: 700;
+  line-height: var(--sl-leading-subheading);
+}
+
+.sl-offer .sl-offer-number {
+  font-family: var(--sl-font-display);
+  font-size: var(--sl-text-heading);
+  font-weight: 700;
+  line-height: var(--sl-leading-numeral);
+}
+
+.sl-offer[data-block="who-pills"] .sl-offer-item,
+.sl-offer[data-block="who-editorial-rows"] .sl-offer-item,
+.sl-offer[data-block="what-rule-rows"] .sl-offer-item,
+.sl-offer[data-block="steps-numbered-rows"] .sl-offer-item {
+  padding-block-start: var(--sl-space-6);
+  border-block-start: var(--sl-offer-rule);
+}
+
+.sl-offer[data-block="who-editorial-rows"] .sl-offer-title {
+  font-size: var(--sl-text-subheading);
+}
+
+.sl-offer[data-block="what-icon-rows"] .sl-offer-item {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.sl-offer .sl-offer-icon {
+  box-sizing: border-box;
+  width: var(--sl-space-8);
+  height: var(--sl-space-8);
+  padding: var(--sl-space-2);
+  border-radius: var(--sl-radius-md);
+  background: var(--sl-color-accent);
+  color: var(--sl-color-on-accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sl-offer .sl-offer-groups {
+  gap: var(--sl-space-5);
+}
+
+.sl-offer[data-block="steps-rail"] .sl-offer-list {
+  padding-inline-start: var(--sl-space-5);
+  border-inline-start: var(--sl-space-2) solid var(--sl-color-accent);
+}
+
+.sl-offer[data-block="steps-numbered-rows"] .sl-offer-number {
+  font-size: var(--sl-text-numeral);
+}
+
+.sl-offer[data-block="steps-two-groups"] .sl-offer-number {
+  font-size: var(--sl-text-subheading);
+}
+
+/* ---------- Pictures: each one drawn with the treatment it is marked with.
+   Style A's corner tokens are all 0; Skill 71 forbids that style the shaped
+   treatments, so no arch or pill is asked of it. */
+
+.sl-offer .sl-offer-photo,
+.sl-offer .sl-offer-portrait {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.sl-offer .sl-offer-photo {
+  border-radius: var(--sl-radius-lg);
+}
+
+.sl-offer .sl-offer-portrait {
+  width: calc(var(--sl-space-10) * 1.5);
+  max-width: 100%;
+}
+
+.sl-offer .sl-offer-beside > .sl-offer-portrait {
+  width: calc(var(--sl-space-10) * 2.5);
+}
+
+.sl-offer .sl-offer-portrait[data-treatment="mask-circle"] {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.sl-offer .sl-offer-portrait[data-treatment="mask-pill"] {
+  border-radius: var(--sl-radius-pill);
+}
+
+.sl-offer .sl-offer-photo[data-treatment="mask-arch"] {
+  border-radius: var(--sl-radius-pill) var(--sl-radius-pill) 0 0;
+}
+
+.sl-offer .sl-offer-photo[data-treatment="mask-diagonal"] {
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 86%, 0 100%);
+}
+
+/* The light field fills the band behind the headline and the intro, up to the section's top edge. */
+.sl-offer .sl-offer-on-field {
+  position: relative;
+  padding-block-end: var(--sl-space-7);
+}
+
+.sl-offer .sl-offer-on-field > .sl-offer-words {
+  position: relative;
+}
+
+.sl-offer .sl-offer-field {
+  position: absolute;
+  inset-block-start: calc(var(--sl-section-rhythm) * -1);
+  inset-inline-start: 0;
+  width: 100%;
+  height: calc(100% + var(--sl-section-rhythm));
+  object-fit: cover;
+}
+
+/* The photo fills the figure; the first row keeps it in sight above the label, however long the label is. */
+.sl-offer .sl-offer-figure {
+  position: relative;
+  margin: 0;
+  grid-template-rows: calc(var(--sl-space-10) * 2) auto;
+}
+
+.sl-offer .sl-offer-figure > .sl-offer-photo {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sl-offer .sl-offer-figure > .sl-offer-panel {
+  position: relative;
+  grid-row: 2;
+  justify-self: start;
+  margin: var(--sl-space-4);
+  max-width: var(--sl-measure-phone);
+}
+
+.sl-offer .sl-offer-figure .sl-offer-headline {
+  font-size: var(--sl-text-subheading);
+  line-height: var(--sl-leading-subheading);
+}
+
+.sl-offer[data-block="benefit-overlap-card"] .sl-offer-inner {
+  gap: 0;
+}
+
+.sl-offer[data-block="benefit-overlap-card"] .sl-offer-panel {
+  position: relative;
+  margin: calc(var(--sl-space-8) * -1) var(--sl-space-3) 0;
+  box-shadow: var(--sl-shadow-3);
+}
+
+/* The photo hangs over the section's lower edge, by less than the next section's own top space. */
+.sl-offer[data-block="what-grouped-panels"] .sl-offer-photo {
+  position: relative;
+  z-index: 1;
+  margin-block-end: calc((var(--sl-section-rhythm) + var(--sl-space-6)) * -1);
+}
+
+/* ---------- Wider screens */
+
+@media (min-width: 48rem) {
+  .sl-offer .sl-offer-inner {
+    padding-inline: var(--sl-space-9);
+  }
+
+  .sl-offer .sl-offer-lead,
+  .sl-offer .sl-offer-text,
+  .sl-offer .sl-offer-microcopy {
+    max-width: var(--sl-measure-desktop);
+  }
+
+  .sl-offer .sl-offer-action {
+    justify-items: start;
+  }
+
+  .sl-offer .sl-offer-panel {
+    padding: var(--sl-space-7);
+  }
+
+  .sl-offer .sl-offer-inner:not(.sl-offer-beside) > .sl-offer-list[data-columns],
+  .sl-offer[data-block="what-icon-rows"] .sl-offer-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sl-space-8);
+  }
+
+  .sl-offer .sl-offer-beside,
+  .sl-offer[data-block="who-pills"] .sl-offer-inner:not(.sl-offer-beside) .sl-offer-item {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: var(--sl-space-8);
+    align-items: center;
+  }
+
+  .sl-offer .sl-offer-portrait[data-treatment="mask-pill"] {
+    width: calc(var(--sl-space-10) * 3);
+  }
+
+  .sl-offer .sl-offer-beside > .sl-offer-portrait[data-treatment] {
+    width: 100%;
+  }
+
+  .sl-offer[data-block="what-rule-rows"] .sl-offer-entry {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: var(--sl-space-8);
+  }
+
+  .sl-offer[data-block="what-rule-rows"] .sl-offer-text:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .sl-offer .sl-offer-groups,
+  .sl-offer .sl-offer-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sl-offer .sl-offer-pair {
+    gap: var(--sl-space-9);
+    align-items: center;
+  }
+
+  .sl-offer[data-block="what-grouped-panels"] .sl-offer-photo,
+  .sl-offer[data-block="benefit-angled-cut"] .sl-offer-photo {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .sl-offer[data-block="what-grouped-panels"] .sl-offer-photo {
+    align-self: end;
+  }
+
+  .sl-offer[data-block="benefit-angled-cut"] .sl-offer-words {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .sl-offer .sl-offer-photo[data-treatment="mask-diagonal"] {
+    clip-path: polygon(14% 0, 100% 0, 100% 100%, 0 100%);
+  }
+
+  .sl-offer .sl-offer-figure {
+    grid-template-rows: calc(var(--sl-space-10) * 5) auto;
+  }
+
+  .sl-offer .sl-offer-figure > .sl-offer-panel {
+    margin: var(--sl-space-7);
+  }
+
+  .sl-offer[data-block="benefit-overlap-card"] .sl-offer-inner {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    align-items: center;
+  }
+
+  .sl-offer[data-block="benefit-overlap-card"] .sl-offer-photo {
+    grid-area: 1 / 1 / 2 / 9;
+  }
+
+  .sl-offer[data-block="benefit-overlap-card"] .sl-offer-panel {
+    grid-area: 1 / 7 / 2 / 13;
+    margin: 0;
+  }
+
+  .sl-offer[data-block="steps-rail"] .sl-offer-list {
+    padding-inline-start: var(--sl-space-6);
+  }
+
+  .sl-offer[data-block="steps-rail"] .sl-offer-item {
+    grid-template-columns: var(--sl-space-10) minmax(0, 1fr);
+  }
+
+  .sl-offer[data-block="steps-numbered-rows"] .sl-offer-item {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+    gap: var(--sl-space-8);
+  }
+
+  .sl-offer[data-block="steps-two-groups"] .sl-offer-item {
+    grid-template-columns: var(--sl-space-9) minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 64rem) {
+  .sl-offer .sl-offer-inner:not(.sl-offer-beside) > .sl-offer-list[data-columns="3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .sl-offer[data-block="who-editorial-rows"] .sl-offer-item:nth-child(even) {
+    margin-inline-start: calc(var(--sl-space-10) * 3);
+  }
+
+  .sl-offer[data-block="steps-rail"] .sl-offer-list {
+    margin-inline-start: calc(var(--sl-space-10) * 2);
+  }
+}

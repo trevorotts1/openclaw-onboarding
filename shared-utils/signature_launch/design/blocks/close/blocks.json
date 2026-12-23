@@ -1,0 +1,103 @@
+{
+  "schema": "signature-launch-blocks/v1",
+  "group": "close",
+  "purpose": "What each section design of the close group takes: its copy blocks, its picture slots with the composition treatment each one is drawn with, and the grounds it may stand on (the first is its own). close.py refuses anything else by name. drawing is the one line that tells the wireframe and mockup prompts what the section looks like.",
+  "blocks": [
+    {
+      "id": "letter-bright-photo",
+      "drawing": "One full-width photo opens the letter: its first paragraph is large type ON the bright side of the photo, inside a light tint that fades out toward the subject (on a phone the words sit at the foot of the photo). Under the photo the rest of the letter runs as one reading column on the left, its closing lines larger, the signature in script.",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "message": {"kind": "paragraphs", "required": true},
+        "struggle": {"kind": "paragraphs", "required": true},
+        "decision": {"kind": "paragraphs", "required": true},
+        "reason": {"kind": "paragraphs", "required": true},
+        "invite": {"kind": "paragraphs", "required": true},
+        "close": {"kind": "paragraphs", "required": true},
+        "signature": {"kind": "paragraphs", "required": true}
+      },
+      "pictures": {"portrait": {"treatment": "overlay-light", "required": true}}
+    },
+    {
+      "id": "letter-dark-photo",
+      "drawing": "One full-width low-key photo opens the letter: its first paragraph is large light type ON the dark side of the photo, inside a dark tint that fades out toward the subject (on a phone the words sit at the foot of the photo). Under the photo the rest of the letter runs as one reading column on the right with a single accent rule down its left edge, its closing lines larger, the signature in script.",
+      "grounds": ["ground_dark", "ground_light"],
+      "copy": {
+        "message": {"kind": "paragraphs", "required": true},
+        "struggle": {"kind": "paragraphs", "required": true},
+        "decision": {"kind": "paragraphs", "required": true},
+        "reason": {"kind": "paragraphs", "required": true},
+        "invite": {"kind": "paragraphs", "required": true},
+        "close": {"kind": "paragraphs", "required": true},
+        "signature": {"kind": "paragraphs", "required": true}
+      },
+      "pictures": {"portrait": {"treatment": "overlay-dark-scrim", "required": true}}
+    },
+    {
+      "id": "letter-portrait-break",
+      "drawing": "The founder's portrait stands on the left and breaks out above the section's top edge into the band above it; beside it the whole letter runs as one reading column, its first paragraph and its closing lines larger, the signature in script (on a phone the portrait comes first and the letter follows under it).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "message": {"kind": "paragraphs", "required": true},
+        "struggle": {"kind": "paragraphs", "required": true},
+        "decision": {"kind": "paragraphs", "required": true},
+        "reason": {"kind": "paragraphs", "required": true},
+        "invite": {"kind": "paragraphs", "required": true},
+        "close": {"kind": "paragraphs", "required": true},
+        "signature": {"kind": "paragraphs", "required": true}
+      },
+      "pictures": {"portrait": {"treatment": "break-the-frame", "required": true}}
+    },
+    {
+      "id": "closing-checkout-panel",
+      "drawing": "One full-width checkout panel on the dark ground under an accent rule: a large headline on the left, one solid button on the right with its reassurance line under it. No price and no card fields.",
+      "grounds": ["ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": true}, "href": {"required": true}}}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "closing-registration-strip",
+      "drawing": "One slim full-width registration strip on the dark ground under an accent rule: a headline on the left, one solid button on the right with its reassurance line under it. No form fields and no price: the button opens the form.",
+      "grounds": ["ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": true}, "popup": {"required": true}}}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "closing-levels-panel",
+      "drawing": "One full-width levels panel on the dark ground under an accent rule: one light card for each level, side by side, each card a step taller than the one before it, holding the level's name, a one-line promise, one solid button and its reassurance line (on a phone the cards stack). No price and no card fields.",
+      "grounds": ["ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "levels": {"kind": "items", "required": true, "min": 2, "fields": {"name": {"required": true}, "promise": {"required": true}, "href": {"required": true}}},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": true}}}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "proof-strip",
+      "drawing": "One full-width strip that holds only the proof the client supplied: each quote beside an accent rule with the speaker's name under it, each number in large type over its label, two to a row (one to a row on a phone).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "proof": {"kind": "proof", "required": false}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "footer",
+      "drawing": "One quiet footer in small type: the business name on the left, the legal links in a row on the right, any small print on its own line under them.",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "name": {"kind": "text", "required": true},
+        "links": {"kind": "items", "required": false, "min": 1, "fields": {"label": {"required": true}, "href": {"required": true}}},
+        "small_print": {"kind": "paragraphs", "required": false}
+      },
+      "pictures": {}
+    }
+  ]
+}

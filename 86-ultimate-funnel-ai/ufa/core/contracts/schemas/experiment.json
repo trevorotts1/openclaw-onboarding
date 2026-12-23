@@ -1,0 +1,105 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "experiment.json",
+ "title": "Experiment",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "experiment_id", "revision", "state", "route",
+  "page_kind", "visitor_temperature", "owner", "hypothesis", "unit", "eligible", "baseline_rate", "spend_limit", "undo",
+  "baseline", "challenger", "version_b", "stopping_rule", "outcome", "quality", "decision", "frozen_evidence", "authority",
+  "old_route", "new_route", "recovery_status"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "experiment_id": {"$ref": "common.json#/$defs/id"},
+  "revision": {"type": "integer", "minimum": 1},
+  "state": {"$ref": "common.json#/$defs/experiment_state"},
+  "route": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["destination_id", "page_key"],
+   "properties": {
+    "destination_id": {"$ref": "common.json#/$defs/id"},
+    "page_key": {"$ref": "common.json#/$defs/id"}
+   },
+   "description": "The one page whose visitors the test splits."
+  },
+  "page_kind": {"$ref": "common.json#/$defs/page_kind"},
+  "visitor_temperature": {"$ref": "common.json#/$defs/visitor_temperature"},
+  "owner": {"$ref": "common.json#/$defs/id"},
+  "hypothesis": {"$ref": "common.json#/$defs/line"},
+  "unit": {"description": "Who is given a version, once.", "enum": ["visitor", "contact"]},
+  "eligible": {"description": "Who is counted, fixed before the first visitor.", "$ref": "common.json#/$defs/line"},
+  "baseline_rate": {
+   "description": "What A brings today, from 0 to 1; null when nobody knows.",
+   "anyOf": [{"type": "number"}, {"type": "null"}]
+  },
+  "spend_limit": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
+  "undo": {"description": "How it is put back.", "$ref": "common.json#/$defs/line"},
+  "baseline": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["version", "revision"],
+   "properties": {
+    "version": {"$ref": "common.json#/$defs/version"},
+    "revision": {"type": "integer", "minimum": 1}
+   }
+  },
+  "challenger": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["version", "revision"],
+   "properties": {
+    "version": {"$ref": "common.json#/$defs/version"},
+    "revision": {"type": "integer", "minimum": 1}
+   }
+  },
+  "version_b": {"description": "The one named idea under test.", "$ref": "shapes.json#/$defs/version_b_record"},
+  "stopping_rule": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["min_days", "max_enrollment_days", "target_total"],
+   "properties": {
+    "min_days": {"type": "integer", "minimum": 1},
+    "max_enrollment_days": {"type": "integer", "minimum": 1},
+    "target_total": {"type": "integer", "minimum": 1}
+   }
+  },
+  "outcome": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["metric", "window_days", "min_gain_points"],
+   "properties": {
+    "metric": {"$ref": "common.json#/$defs/id"},
+    "window_days": {"type": "integer", "minimum": 0},
+    "min_gain_points": {"type": "number"}
+   }
+  },
+  "quality": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["metric", "window_days", "max_loss_points", "min_mature_per_arm"],
+   "properties": {
+    "metric": {"$ref": "common.json#/$defs/id"},
+    "window_days": {"type": "integer", "minimum": 0},
+    "max_loss_points": {"type": "number"},
+    "min_mature_per_arm": {"type": "integer", "minimum": 0}
+   }
+  },
+  "decision": {"anyOf": [{"$ref": "decision.json"}, {"type": "null"}]},
+  "frozen_evidence": {"anyOf": [{"$ref": "common.json#/$defs/result_ref"}, {"type": "null"}]},
+  "authority": {"enum": ["ask_owner"]},
+  "old_route": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+  "new_route": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+  "recovery_status": {"enum": ["not_needed", "ready", "restoring", "restored", "unresolved"]}
+ },
+ "description": "One test between the two stored versions of one page, fixed before the first visitor."
+}

@@ -1,0 +1,91 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "card_event.json",
+ "title": "Card event",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "event_id", "occurred_at", "event_type", "card_kind",
+  "record", "title", "state", "pictures", "content", "next_actions"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "event_id": {
+   "description": "The same id is stored once, however often it is sent.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "occurred_at": {"$ref": "common.json#/$defs/time"},
+  "event_type": {"enum": ["card"]},
+  "card_kind": {"enum": ["ad", "audience_plan", "page", "quiz", "report", "question"]},
+  "record": {"description": "The record the engine already holds for it.", "$ref": "common.json#/$defs/object_ref"},
+  "title": {"$ref": "common.json#/$defs/line"},
+  "state": {"enum": ["draft", "waiting_on_owner", "blocked", "ready", "live", "done"]},
+  "html_file": {
+   "description": "A page: the stored HTML file of this revision.",
+   "$ref": "common.json#/$defs/workspace_path"
+  },
+  "pictures": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["view", "file"],
+    "properties": {
+     "view": {"enum": ["phone", "desktop", "creative", "form"]},
+     "file": {"$ref": "common.json#/$defs/workspace_path"}
+    }
+   }
+  },
+  "content": {
+   "description": "The stored words a screen needs to draw the card without reading the engine's store.",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [],
+   "properties": {
+    "text": {"type": "string", "minLength": 1},
+    "lines": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "audiences": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "reason"],
+      "properties": {
+       "name": {"$ref": "common.json#/$defs/line"},
+       "tag": {"$ref": "common.json#/$defs/tag"},
+       "reason": {"$ref": "common.json#/$defs/line"}
+      }
+     }
+    },
+    "choices": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}}
+   }
+  },
+  "next_actions": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["action", "label"],
+    "properties": {
+     "action": {"$ref": "common.json#/$defs/action_name"},
+     "label": {"$ref": "common.json#/$defs/line"}
+    }
+   }
+  },
+  "origin": {"$ref": "common.json#/$defs/origin"}
+ },
+ "allOf": [
+  {
+   "if": {"properties": {"card_kind": {"enum": ["page"]}}, "required": ["card_kind"]},
+   "then": {"required": ["html_file"], "properties": {"record": {"required": ["revision"]}}}
+  }
+ ],
+ "description": "Something made for the owner to look at. It carries only what the engine already holds."
+}

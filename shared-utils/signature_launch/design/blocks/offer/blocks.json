@@ -1,0 +1,177 @@
+{
+  "schema": "signature-launch-blocks/v1",
+  "group": "offer",
+  "purpose": "What each section design of the offer group takes: its copy blocks, its picture slots with the composition treatment each one is drawn with, and the grounds it may stand on (the first is its own). offer.py refuses anything else by name. drawing is the one line that tells the wireframe and mockup prompts what the section looks like.",
+  "blocks": [
+    {
+      "id": "who-circles",
+      "drawing": "Each person this is for stands under a round photo, the entries side by side in two or three columns, or beside one large round photo when the section has a single picture (on a phone every entry stacks at full width, its circle above its words).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "personas": {"kind": "items", "required": true, "min": 3, "max": 6, "fields": {"title": {"required": false}, "text": {"required": true}}}
+      },
+      "pictures": {"portrait": {"treatment": "mask-circle", "required": true, "per_entry": true}}
+    },
+    {
+      "id": "who-pills",
+      "drawing": "Each person this is for is one wide row: a pill-shaped photo on the left, the words on the right, rows parted by hairline rules, or one large pill-shaped photo beside the rows when the section has a single picture (on a phone the pill sits above the words, one column).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "personas": {"kind": "items", "required": true, "min": 3, "max": 6, "fields": {"title": {"required": false}, "text": {"required": true}}}
+      },
+      "pictures": {"portrait": {"treatment": "mask-pill", "required": true, "per_entry": true}}
+    },
+    {
+      "id": "who-editorial-rows",
+      "drawing": "Type only, like a magazine contents page: each person this is for is one large-type row under a hairline rule, every second row stepped in from the left, no photo (on a phone the rows share one left edge).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "personas": {"kind": "items", "required": true, "min": 3, "max": 6, "fields": {"title": {"required": false}, "text": {"required": true}}}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "what-rule-rows",
+      "drawing": "Type only: every inclusion is one full-width row between hairline rules, its name in display type on the left and its explanation on the right, with the button after the last row (on a phone the name sits above its explanation, one column).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "inclusions": {"kind": "items", "required": true, "min": 5, "max": 10, "fields": {"title": {"required": false}, "text": {"required": true}}},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "what-icon-rows",
+      "drawing": "Under a headline on a very light full-width line-art field, every inclusion is a row with one simple drawn line icon on a small solid accent tile and its full name and explanation beside it, in two columns (on a phone one), with the button after the last row.",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "inclusions": {"kind": "items", "required": true, "min": 5, "max": 10, "fields": {"title": {"required": false}, "text": {"required": true}}},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"field": {"treatment": "band-light-field", "required": false}}
+    },
+    {
+      "id": "what-grouped-panels",
+      "drawing": "The inclusions are gathered in two large panels side by side, one on the opposite ground and one outlined on the section's own, each holding half of them in full; the button follows on the left and a photo on the right hangs over the section's lower edge into the next one (on a phone one panel follows the other, then the button, then the photo).",
+      "grounds": ["ground_dark", "ground_light"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "inclusions": {"kind": "items", "required": true, "min": 5, "max": 10, "fields": {"title": {"required": false}, "text": {"required": true}}},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "section-intersect", "required": false}}
+    },
+    {
+      "id": "benefit-arch",
+      "drawing": "One photo under a rounded arch top on the left, the benefit's headline and full words in one reading column on the right (on a phone the arch comes first and the words follow under it).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "mask-arch", "required": true}}
+    },
+    {
+      "id": "benefit-caption",
+      "drawing": "One wide photo with the benefit's headline (or its opening sentence) as a caption on a small solid label in the photo's lower left corner, and the rest of the words in one reading column under the photo.",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "caption-over-photo", "required": true}}
+    },
+    {
+      "id": "benefit-overlap-card",
+      "drawing": "One large photo on the left and a solid card that holds the benefit's headline and full words, the card overlapping the photo's right side and running past its edge (on a phone the card overlaps the photo's lower edge).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "card-overlaps-photo", "required": true}}
+    },
+    {
+      "id": "benefit-angled-cut",
+      "drawing": "The benefit's headline and full words in one reading column on the left, one photo on the right whose left edge is cut at an angle (on a phone the photo comes first, its lower edge cut at an angle).",
+      "grounds": ["ground_dark", "ground_light"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "mask-diagonal", "required": true}}
+    },
+    {
+      "id": "steps-rail",
+      "drawing": "The intro stands on a very light full-width line-art field; under it one broad solid accent rail runs down the left of all the steps, each step's number in large display type with its full words beside it, no circles or badges round the numbers (on a phone the number sits above its words).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "steps": {"kind": "items", "required": true, "min": 5, "max": 10, "fields": {"number": {"required": true}, "title": {"required": false}, "text": {"required": true}}},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"field": {"treatment": "band-light-field", "required": false}}
+    },
+    {
+      "id": "steps-numbered-rows",
+      "drawing": "Type only: every step is one full-width row under a hairline rule, a very large plain number on the left and the step's full words on the right, no circles or badges round the numbers (on a phone the number sits above its words).",
+      "grounds": ["ground_dark", "ground_light"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "steps": {"kind": "items", "required": true, "min": 5, "max": 10, "fields": {"number": {"required": true}, "title": {"required": false}, "text": {"required": true}}},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "steps-two-groups",
+      "drawing": "The intro stands on a very light full-width line-art field; under it the steps are read in two panels side by side, the first few on the opposite ground and the rest outlined on the section's own, one numbering running through both, each number in plain display type with its full words (on a phone one panel follows the other).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "intro": {"kind": "paragraphs", "required": false},
+        "steps": {"kind": "items", "required": true, "min": 5, "max": 10, "fields": {"number": {"required": true}, "title": {"required": false}, "text": {"required": true}}},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"field": {"treatment": "band-light-field", "required": false}}
+    }
+  ],
+  "icons": [
+    {"id": "lens", "words": ["audit", "find", "review", "assessment", "analysis", "diagnostic", "research"], "path": "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20"},
+    {"id": "page", "words": ["worksheet", "worksheets", "template", "templates", "checklist", "checklists", "script", "scripts", "document", "documents"], "path": "M6 3h8l4 4v14H6zM9 11h6M9 15h6"},
+    {"id": "book", "words": ["workbook", "workbooks", "book", "books", "ebook", "guide", "guides", "playbook", "handbook", "chapter", "chapters"], "path": "M12 6C10 4.5 7 4 4 4v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"},
+    {"id": "calendar", "words": ["calendar", "schedule", "week", "weekly", "month", "monthly", "plan", "planning", "planner"], "path": "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"},
+    {"id": "speech", "words": ["question", "questions", "ask", "live", "call", "calls", "coaching", "feedback", "support"], "path": "M4 5h16v11h-8l-4 4v-4H4z"},
+    {"id": "screen", "words": ["video", "videos", "recording", "recordings", "replay", "replays", "lesson", "lessons", "training", "module", "modules"], "path": "M4 5h16v14H4zM10 9v6l5-3z"},
+    {"id": "people", "words": ["community", "group", "team", "members", "network", "peers"], "path": "M9 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM3 20c0-4 2.5-6 6-6s6 2 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 1 3 3 3 5.5"},
+    {"id": "envelope", "words": ["email", "emails", "emailed", "newsletter", "inbox"], "path": "M3 6h18v13H3zM3 7l9 7 9-7"},
+    {"id": "check", "words": [], "path": "M4.5 12.5 10 18 19.5 6.5"}
+  ]
+}

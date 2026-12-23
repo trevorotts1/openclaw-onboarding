@@ -1,0 +1,217 @@
+{
+  "note": "TEST ONLY fixture copy: the fictional teaching brief (Own Your Week, Marcus) of Skill 71's copy examples, in the shape blocks.json declares. The first copy of a role is the Standard form, the second the Long-Form.",
+  "who": [
+    {
+      "personas": [
+        {
+          "text": "Service owners exhausted by constant interruptions."
+        },
+        {
+          "text": "Team leaders ready for clearer handoffs."
+        },
+        {
+          "text": "Founders who want time to build, not merely keep the business moving."
+        }
+      ]
+    },
+    {
+      "intro": [
+        "Own Your Week is for service-business owners who want clearer ways to lead the work, not simply a higher tolerance for interruption. It is designed to serve:"
+      ],
+      "personas": [
+        {
+          "title": "The owner whose team waits for routine answers.",
+          "text": "You are tired of being needed in every small decision and want clearer boundaries around what comes back to you."
+        },
+        {
+          "title": "The founder who wants room to build.",
+          "text": "You want time to think about the next stage of the business before another urgent request fills the opening."
+        },
+        {
+          "title": "The team leader worn down by rework.",
+          "text": "You keep finishing tasks you believed you had handed off and want a shared picture of what a good result means."
+        },
+        {
+          "title": "The experienced operator ready to work more deliberately.",
+          "text": "The business is moving; you want the structure of your week to reflect where your judgment is genuinely needed."
+        }
+      ]
+    }
+  ],
+  "what": [
+    {
+      "intro": [
+        "Your business should not need your attention for every small decision. In the live two-hour Own Your Week owner lab, you receive:"
+      ],
+      "inclusions": [
+        {
+          "title": "Find the Bottleneck:",
+          "text": "A bottleneck audit to locate work that repeatedly comes back to you."
+        },
+        {
+          "title": "Clarify Who Decides:",
+          "text": "A decision-rule worksheet for clarifying which choices your team can make."
+        },
+        {
+          "title": "Share the Responsibility:",
+          "text": "A handoff template to define the result, owner, and next step."
+        },
+        {
+          "title": "Give Leadership Time:",
+          "text": "A guided weekly operating-plan exercise to protect leadership time."
+        },
+        {
+          "title": "Ask Your Questions:",
+          "text": "Live Q&A to connect the tools to your working reality."
+        },
+        {
+          "title": "Keep It Close:",
+          "text": "An emailed workbook that keeps the exercises together for use afterward."
+        }
+      ]
+    },
+    {
+      "headline": "Put Structure Behind the Freedom You Started This Business to Create.",
+      "intro": [
+        "A clearer working week begins with understanding what keeps creating the current one. Own Your Week is a live two-hour owner lab built around six practical inclusions:"
+      ],
+      "inclusions": [
+        {
+          "title": "Find What Keeps Pulling You Back - a bottleneck audit.",
+          "text": "Identify work or decisions that repeatedly return to you. You will have a specific pattern to examine instead of labeling the whole business chaotic and trying to repair everything at once."
+        },
+        {
+          "title": "Give Decisions a Clear Owner - a decision-rule worksheet.",
+          "text": "Clarify which choices someone else can make and which need your judgment. The worksheet turns a vague request for initiative into boundaries that can be discussed and refined."
+        },
+        {
+          "title": "Hand Over More Than a Task - a handoff template.",
+          "text": "Define the desired result, the person responsible, and the next step. Use it to make expectations visible before different assumptions become another urgent correction you handle yourself."
+        },
+        {
+          "title": "Give Your Vision Time - a guided weekly operating-plan exercise.",
+          "text": "Look at leadership priorities alongside current commitments. Begin identifying where a piece of strategic work can fit and what needs to support that time."
+        },
+        {
+          "title": "Bring Your Real Questions - live Q&A.",
+          "text": "Ask about the tools and the working situations they surface. Use this group discussion to connect the exercises to a working decision you need to make."
+        },
+        {
+          "title": "Keep the Work in Your Hands - an emailed workbook bonus.",
+          "text": "Keep the exercises together as a reference for continuing the work with your actual tasks, team conversations, and calendar after the session ends."
+        }
+      ],
+      "closing": [
+        "Bring the business you built for freedom. Leave with tools you have begun putting behind that freedom."
+      ],
+      "cta": {
+        "label": "Give My Business Room to Grow",
+        "microcopy": "Reserve your place in Own Your Week.",
+        "href": "https://checkout.example.test/own-your-week"
+      }
+    }
+  ],
+  "benefits": [
+    {
+      "body": [
+        "Hear the whole story at dinner. Let clearer team decisions protect more than your time: your place in the life happening right in front of you."
+      ]
+    },
+    {
+      "headline": "Give Your Team Real Ownership, and Yourself Room to Lead.",
+      "body": [
+        "Imagine handing over a task and staying out of the file. The result is clear. The next decision has an owner. Both of you know what responsibility means before the deadline makes it urgent.",
+        "That is the value underneath a good handoff. You stop being the place where every expectation has to live. Someone else has a clear part of the work to own, and you have room to direct the business instead of continually taking it back.",
+        "The handoff template helps you name the result, owner, and next step. Those details matter because trust needs something usable to stand on. You are building a clearer working agreement, not asking your team to read your mind."
+      ],
+      "closing": [
+        "Let shared responsibility become part of how your business grows."
+      ],
+      "cta": {
+        "label": "Make Room to Lead My Business",
+        "microcopy": "Reserve your place in the live owner lab.",
+        "popup": "sl-interest"
+      }
+    }
+  ],
+  "how-to": [
+    {
+      "intro": [
+        "Ready for a more intentional working week? Here is the path into the lab."
+      ],
+      "steps": [
+        {
+          "number": "1.",
+          "text": "Open the Own Your Week registration form, enter your details, and look for your confirmation on screen."
+        },
+        {
+          "number": "2.",
+          "text": "Use the optional community link in your confirmation to meet other owners working on clearer systems."
+        },
+        {
+          "number": "3.",
+          "text": "Check your email for the owner-lab workbook bonus, and save the exercises before the live session begins."
+        },
+        {
+          "number": "4.",
+          "text": "If you choose SMS updates, watch for Marcus's welcome text at the number you provided during registration."
+        },
+        {
+          "number": "5.",
+          "text": "Add the lab to your calendar and save your access link, so joining does not become another last-minute job."
+        },
+        {
+          "number": "6.",
+          "text": "Share the registration link with a fellow owner who is ready to stop being the answer to every question."
+        },
+        {
+          "number": "7.",
+          "text": "Bring the business you built for freedom. Come ready to give that freedom a place in the week you are about to lead."
+        }
+      ]
+    },
+    {
+      "intro": [
+        "Here is how to join Own Your Week and arrive ready to work on something specific, rather than adding another unfinished course to your list."
+      ],
+      "steps": [
+        {
+          "number": "1.",
+          "text": "Open the registration form. Enter your details and submit the form. Look for the on-screen confirmation before leaving the page so you know your registration was received."
+        },
+        {
+          "number": "2.",
+          "text": "Enter the optional owner community. The link arrives with your confirmation. Use the space to introduce yourself and the kind of business you lead, without posting confidential client information."
+        },
+        {
+          "number": "3.",
+          "text": "Save the emailed workbook bonus. Keep the audit, decision-rule, handoff, and planning exercises together so you can use them during the live owner lab."
+        },
+        {
+          "number": "4.",
+          "text": "Look for Marcus's welcome text only after choosing SMS updates. The message goes to the number you provide; your email holds the event information and access details."
+        },
+        {
+          "number": "5.",
+          "text": "Add the live lab to your calendar. Check the confirmed start time and time zone. Save the access link and bring a recurring bottleneck you can describe without exposing private information."
+        },
+        {
+          "number": "6.",
+          "text": "Share the registration link with a fellow owner. Let them decide whether the lab fits their needs and register separately rather than forwarding private access details."
+        },
+        {
+          "number": "7.",
+          "text": "Bring the business you built for freedom. Open the workbook beside your calendar, and come ready to give your leadership and your life a place in the week ahead."
+        }
+      ],
+      "closing": [
+        "You know how to join. Bring the reason you started this business into the work of leading it."
+      ],
+      "cta": {
+        "label": "Make Room to Lead and Live",
+        "microcopy": "Reserve your place in the live owner lab.",
+        "popup": "sl-interest"
+      }
+    }
+  ]
+}

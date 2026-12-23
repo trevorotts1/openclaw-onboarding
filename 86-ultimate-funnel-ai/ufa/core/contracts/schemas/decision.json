@@ -1,0 +1,91 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "decision.json",
+ "title": "Decision",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "decision_id", "experiment_id", "page_key", "idea",
+  "page_kind", "visitor_temperature", "metric", "verdict", "number_verdict", "reason", "cutoff", "decided_at", "evidence"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "decision_id": {"$ref": "common.json#/$defs/id"},
+  "experiment_id": {"$ref": "common.json#/$defs/id"},
+  "page_key": {"$ref": "common.json#/$defs/id"},
+  "idea": {"$ref": "common.json#/$defs/idea"},
+  "page_kind": {"$ref": "common.json#/$defs/page_kind"},
+  "visitor_temperature": {"$ref": "common.json#/$defs/visitor_temperature"},
+  "metric": {"$ref": "common.json#/$defs/id"},
+  "verdict": {"enum": ["wait", "repair", "keep_a", "inconclusive", "recommend_b"]},
+  "number_verdict": {
+   "description": "The calculated numbers. A finished decision always has them.",
+   "anyOf": [
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "a", "b", "difference_points", "z", "interval_points", "winner", "quality_ok"
+     ],
+     "properties": {
+      "a": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["visitors", "outcomes", "rate"],
+       "properties": {
+        "visitors": {"type": "integer", "minimum": 0},
+        "outcomes": {"type": "integer", "minimum": 0},
+        "rate": {"type": "number"}
+       }
+      },
+      "b": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["visitors", "outcomes", "rate"],
+       "properties": {
+        "visitors": {"type": "integer", "minimum": 0},
+        "outcomes": {"type": "integer", "minimum": 0},
+        "rate": {"type": "number"}
+       }
+      },
+      "difference_points": {"type": "number"},
+      "z": {"type": "number"},
+      "interval_points": {
+       "type": "array",
+       "items": {"type": "number"},
+       "minItems": 2,
+       "maxItems": 2
+      },
+      "winner": {
+       "anyOf": [
+        {"$ref": "common.json#/$defs/version"},
+        {"type": "null"}
+       ]
+      },
+      "quality_ok": {"anyOf": [{"type": "boolean"}, {"type": "null"}]}
+     }
+    },
+    {"type": "null"}
+   ]
+  },
+  "reason": {"$ref": "common.json#/$defs/line"},
+  "cutoff": {"$ref": "common.json#/$defs/time"},
+  "decided_at": {"$ref": "common.json#/$defs/time"},
+  "evidence": {"$ref": "common.json#/$defs/result_ref"}
+ },
+ "allOf": [
+  {
+   "if": {"properties": {"verdict": {"enum": ["keep_a", "inconclusive", "recommend_b"]}}, "required": ["verdict"]},
+   "then": {"properties": {"number_verdict": {"type": "object"}}},
+   "else": {"properties": {"number_verdict": {"properties": {"winner": {"type": "null"}}}}}
+  }
+ ],
+ "description": "What the calculation says about one test (F44 writes it, the learning ledger of D15 reads it). Words alone never decide."
+}

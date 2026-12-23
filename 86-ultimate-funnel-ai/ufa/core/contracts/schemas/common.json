@@ -1,0 +1,150 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "common.json",
+ "description": "The small shared parts of every contract, event and shape.",
+ "$defs": {
+  "id": {
+   "description": "An opaque id. Never a person's name, an e-mail address or any other personal detail.",
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$"
+  },
+  "time": {
+   "description": "UTC, one format everywhere: 2026-12-22T14:30:00Z.",
+   "type": "string",
+   "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+  },
+  "date": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"},
+  "line": {"description": "One plain line a person can read.", "type": "string", "pattern": "^[^\\r\\n]{1,300}$"},
+  "workspace_path": {
+   "description": "A file named by its path inside the workspace folder: never from the root, never upwards.",
+   "type": "string",
+   "pattern": "^(?![/~])(?!(.*/)?\\.\\.(/|$))[^\\\\:\\r\\n]{1,400}$"
+  },
+  "https_url": {"type": "string", "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]+)?([/?#][^\\s]*)?$"},
+  "result_ref": {
+   "description": "Where a result is: a path inside the workspace folder or an https address.",
+   "anyOf": [{"$ref": "#/$defs/workspace_path"}, {"$ref": "#/$defs/https_url"}]
+  },
+  "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+  "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+  "timezone": {"type": "string", "pattern": "^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$"},
+  "money": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["amount_minor", "currency"],
+   "properties": {"amount_minor": {"type": "integer", "minimum": 0}, "currency": {"$ref": "#/$defs/currency"}},
+   "description": "Whole cents (or the currency's smallest unit), never a fraction."
+  },
+  "period": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["start", "end"],
+   "properties": {"start": {"$ref": "#/$defs/time"}, "end": {"$ref": "#/$defs/time"}},
+   "description": "Start included, end not included."
+  },
+  "tag": {
+   "description": "An audience tag, such as solo or creators.",
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9-]{0,39}$"
+  },
+  "version": {"description": "Which of a page's two versions.", "enum": ["A", "B"]},
+  "action_name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"},
+  "observed_version": {
+   "description": "A version as the owner of the object states it; null when there was none or it is not known.",
+   "anyOf": [{"type": "integer"}, {"type": "string", "minLength": 1}, {"type": "null"}]
+  },
+  "working_mode": {"enum": ["do_it_for_me", "drive_it_myself"]},
+  "design_system": {"description": "Skill 71's design system. The engine always asks for 2.", "enum": [1, 2]},
+  "visitor_temperature": {"enum": ["cold", "warm", "hot"]},
+  "landing_kind": {
+   "description": "The landing pages Skill 71 is asked for.",
+   "enum": ["opt_in", "sales", "webinar", "booking", "challenge"]
+  },
+  "page_kind": {
+   "enum": [
+    "opt_in", "sales", "webinar", "booking", "challenge", "checkout", "upsell", "downsell", "thank_you", "quiz"
+   ]
+  },
+  "idea": {
+   "description": "The one named idea of a version B (D15's list).",
+   "enum": ["B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"]
+  },
+  "channel": {"enum": ["meta", "google_search", "youtube", "tiktok"]},
+  "source_precision": {
+   "description": "How surely the page was picked, from the most trusted signal to none.",
+   "enum": [
+    "own_answer", "known_contact_link", "ad_set", "ad", "keyword", "campaign", "visit", "default", "unknown"
+   ]
+  },
+  "door": {"enum": ["chat", "app", "claude-nine", "schedule"]},
+  "origin": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["door"],
+   "properties": {
+    "door": {"$ref": "#/$defs/door"},
+    "ref": {
+     "description": "Whatever the door itself understands; the engine never reads it.",
+     "type": "string",
+     "pattern": "^[^\\s]{1,200}$"
+    }
+   },
+   "description": "The door the work came through."
+  },
+  "object_kind": {
+   "enum": [
+    "campaign", "offer", "audience_plan", "destination", "page", "code_block", "form", "field", "tag", "workflow", "ad_set",
+    "creative", "picture", "quiz", "question", "report", "experiment", "decision", "approval", "release", "binding", "budget",
+    "funnel", "contact_record", "job"
+   ]
+  },
+  "object_ref": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["kind", "id"],
+   "properties": {
+    "kind": {"$ref": "#/$defs/object_kind"},
+    "id": {"$ref": "#/$defs/id"},
+    "revision": {"type": "integer", "minimum": 1}
+   }
+  },
+  "picture_ref": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["media_id", "file", "sha256", "address"],
+   "properties": {
+    "media_id": {"$ref": "#/$defs/id"},
+    "file": {"$ref": "#/$defs/workspace_path"},
+    "sha256": {"$ref": "#/$defs/sha256"},
+    "address": {"$ref": "#/$defs/https_url"}
+   },
+   "description": "A picture by its media-library reference (F14): the stored file, its digest and its Convert & Flow media address."
+  },
+  "step_name": {
+   "description": "The fixed list of steps. steps.json says each one in plain words.",
+   "enum": [
+    "campaign.start", "campaign.cancel", "access.check", "site.scan", "offer.confirm", "audiences.propose", "audiences.confirm",
+    "pages.plan", "ads.propose", "ads.choose", "ads.write", "ads.draft", "ads.launch", "pictures.order", "pictures.make",
+    "pictures.check", "pictures.store", "page.brief", "page.words", "page.design", "page.section", "page.assemble", "page.check",
+    "page.look", "page.repair", "page.version_b", "page.change", "page.approve", "page.install", "page.publish", "page.undo",
+    "form.fields", "form.build", "follow_up.write", "follow_up.draft", "follow_up.turn_on", "tracking.set_up", "journey.set_up",
+    "test.register", "test.start", "test.read", "test.decide", "test.finish", "numbers.import", "health.check",
+    "campaign.restore", "report.write", "report.send", "command.run"
+   ]
+  },
+  "stage": {"enum": ["plan", "ads", "pictures", "pages", "follow-up"]},
+  "stage_state": {"enum": ["working", "checking", "waiting_on_owner", "failed", "done", "cancelled"]},
+  "build_state": {"enum": ["draft", "waiting", "verified", "failed"]},
+  "provider_delivery_state": {
+   "enum": [
+    "absent", "draft", "submitted", "under_review", "live", "paused", "rejected", "unknown"
+   ]
+  },
+  "experiment_state": {
+   "enum": [
+    "none", "planned", "collecting", "holding", "closed_to_analysis", "awaiting_outcome_maturity", "awaiting_decision",
+    "switching", "verified", "restored", "unresolved"
+   ]
+  }
+ }
+}
