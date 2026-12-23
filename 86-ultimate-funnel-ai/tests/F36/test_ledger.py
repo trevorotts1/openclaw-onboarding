@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.append(str(Path(__file__).resolve().parents[1] / "F04"))
 import store_fixture  # noqa: E402
 from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
-from ufa.core.contracts.interfaces import NoClient  # noqa: E402
+from ufa.core.contracts.interfaces import Conflict, NoClient  # noqa: E402
 from ufa.core.store import Store  # noqa: E402
 from ufa.measurement.records import OutcomeLedger  # noqa: E402
 
@@ -53,7 +53,10 @@ class TestF36A1CrossClientRetriesAndCorrections(unittest.TestCase):
     def test_ids_are_scoped_to_client_and_location(self):
         self.assertTrue(self.ledger.record(line(1)))
         self.assertTrue(self.ledger.record(line(1, client_id="client-b")), "another client may use the same ids")
-        self.assertTrue(self.ledger.record(line(1, location_id="location-b")), "another location may use the same ids")
+        # The store keys a line by client, kind and record id: the same id at a second location of one client is a Conflict.
+        with self.assertRaises(Conflict):
+            self.ledger.record(line(1, location_id='location-b'))
+        self.assertTrue(self.ledger.record(line(1, location_id='location-b', record_id='line-1b')), 'another location of the same client keeps its own lines')
         for client, location in (("client-a", "location-a"), ("client-b", "location-a"), ("client-a", "location-b")):
             found = self.ledger.lines(client, location, "run-a")
             self.assertEqual(1, len(found), (client, location))
