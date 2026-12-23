@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -184,15 +185,58 @@ class Skill71Adapter:
                 failures += lines or [skill71.line_text(f"{name} refused the page (exit {answer.get('exit_code')}).")]
         return failures
 
-    def _look(self, folder, client_id, run_id, run_dir, *, look_only=False):
+    def _look(self, folder, client_id, run_id, run_dir, *, look_only=False, pictures=(), builder=None):
         """Run Skill 71's look (D16's repair loop, at most three rounds). Exit 1 is a look that did not pass."""
         argv = [sys.executable, skill71.script(folder, "scripts", "visual_repair.py"), str(run_dir)]
         if look_only:
-            argv.append("--look-only")
+            argv += ["--look-only", "--builder-session", builder]
+            for role in pictures:
+                argv += ["--picture", f"{role}={skill71.look_picture(role)}"]
         answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code") not in (0, 1):
             raise skill71.SkillRefused("visual_repair.py", skill71.output_lines(answer) or [], answer.get("exit_code"))
         return answer
+
+    def _look_only(self, command, folder, run_dir, html_file, html_raw, brief):
+        """Look at one stored revision of a page Skill 71 did not build, and return the look's reports.
+
+        The look gets a folder of its own, made new each time: Skill 71 keeps one look per folder and its repair
+        loop repairs the page it finds there, and the run folder holds the landing page. The pictures are made
+        here from the revision's HTML, never taken from its record: a text change or a question block keeps the
+        pictures of the revision before it."""
+        inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
+        own = f"{inputs['page_key']}/{inputs['version']}/r{inputs['revision']}-look-only"
+        look_dir, page = run_dir / own, "responsive-html/index.html"  # where page.check has put this revision
+        shutil.rmtree(look_dir, ignore_errors=True)
+        if look_dir.exists():
+            raise skill71.SkillRefused("the look", ["an earlier look at this page revision could not be removed"],
+                                       code="unavailable")
+        # visual_repair.py looks only where the intake says design system 2; this look takes a page of any.
+        intake = {"design_system": 2, **({"ad_match": brief} if brief else {})}
+        self.host.keep_file(client_id, run_id, f"{own}/intake.json", records.canonical(intake).encode("utf-8"))
+        answer = skill71.call(self.host, [sys.executable, Path(__file__).with_name("pictures.py"),
+                                          skill71.script(folder, "scripts"), look_dir, run_dir / page],
+                              folder=str(look_dir), timeout=self.timeout)
+        made = {role: self._fetch(client_id, run_id, f"{own}/{skill71.look_picture(role)}")
+                for role in ("full-390", "full-1440", "form-390", "form-1440")}
+        made = {role: skill71.sha256_hex(raw) for role, raw in made.items() if raw is not None}
+        if answer.get("exit_code") or not {"full-390", "full-1440"} <= set(made):
+            raise skill71.SkillRefused(
+                "the look", ["the phone and desktop pictures of this page revision could not be made on this machine, "
+                             "so nobody looked at it", *skill71.picture_problems(answer)], code="unavailable")
+        self._look(folder, client_id, run_id, look_dir, look_only=True, pictures=made,
+                   builder=f"ufa-skill71-{command['command_id']}")
+        reports = skill71.read_look_reports(self.host, client_id, run_id, "look-only", own=f"{own}/")
+        last = reports[-1]["doc"] if reports else None
+        if not isinstance(last, dict) or last.get("status") != "passed":
+            return reports
+        seen = {p.get("role"): p.get("sha256") for p in last.get("pictures") or []}
+        if (any(seen.get(role) != digest for role, digest in made.items())
+                or any(self._fetch(client_id, run_id, rel) != html_raw for rel in (page, html_file))):
+            raise skill71.SkillRefused("the look", ["the pictures that were looked at are not pictures of this page "
+                                                    "revision as it is now"], code="check_failed")
+        # Nothing here can be repaired, so a later round is the same pictures asked again: the first round counts.
+        return reports[:1]
 
     def _next_revision(self, client_id, record_id):
         number = 1
@@ -694,14 +738,16 @@ class Skill71Adapter:
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)
         failing = self._check_children(folder, client_id, run_id, run_dir)
         html_text = html_raw.decode("utf-8", errors="replace")
-        failing += promise.check(html_text, body, self._ad_match_from_run(client_id, run_id, page_key),
-                                 self._latest_body(client_id, run_id, "offer"),
+        brief = self._ad_match_from_run(client_id, run_id, page_key)
+        failing += promise.check(html_text, body, brief, self._latest_body(client_id, run_id, "offer"),
                                  self._destination(client_id, run_id, page_key), self._run_plan(client_id, run_id))
         receipt = None
         if with_look:
-            self._look(folder, client_id, run_id, run_dir, look_only=look_only)
-            stage = "look-only" if look_only else "responsive-html"
-            reports = skill71.read_look_reports(self.host, client_id, run_id, stage)
+            if look_only:
+                reports = self._look_only(command, folder, run_dir, body["html_file"], html_raw, brief)
+            else:
+                self._look(folder, client_id, run_id, run_dir)
+                reports = skill71.read_look_reports(self.host, client_id, run_id, "responsive-html")
             if reports:
                 item = reports[-1]
                 kept = self.host.keep_file(client_id, run_id, item["rel"], item["raw"])
