@@ -148,6 +148,37 @@ class TestChangeLater(unittest.TestCase):
             self.assertEqual(1, w.store.get("client-a", "skill06_current", "run-a:solo:A")["body"]["page_revision"])
 
 
+    def test_a_first_changed_block_failing_on_a_live_page_puts_the_earlier_blocks_back_by_name(self):
+        first = two_blocks()
+        second = STYLE2 + section("one", 120000) + section("two", 120100) + section("three", 70000)
+        prior_plan = blocks.plan_blocks(first, "solo", 2)
+        with World() as w:
+            w.seed_page_revision(first)
+            self.assertEqual("done", w.module.handle(w.install_ask())["state"])
+            w.seed_installed(first, page_id="page-1", published=True)
+            w.approve_publish()
+            w.seed_page_revision(second, revision=2)
+            w.fake.requests.clear()
+            w.fake.fail_blocks["solo-b01"] = ("NEEDS_BROWSER_RECOVERY", "the page builder refused the first block")
+            res = w.module.handle(w.install_ask(revision=2, page_id="page-1", funnel_name=None))
+            self.assertEqual(("failed", "provider_refused"), (res["state"], res["failure_code"]))
+            self.assertIn("Block solo-b01 failed", res["message"])
+            self.assertIn("the page builder refused the first block", res["message"])
+            self.assertIn("put back", res["message"])
+            self.assertEqual("solo-b01", res["details"]["failed_block"])
+            calls = w.recipe_calls("pages.install_code")
+            codes = [(c["inputs"]["code_id"], c["inputs"]["append"]) for c in calls]
+            self.assertEqual([("solo-b01", False), ("solo-b01", False), ("solo-b02", False)], codes,
+                             "the first changed block was tried, then the two earlier blocks were put back by name")
+            for call, prior in zip(calls[1:], prior_plan["blocks"]):
+                self.assertEqual(prior["sha256"], hashlib.sha256(file_of(call).read_bytes()).hexdigest())
+            self.assertEqual([b["marker"] for b in prior_plan["blocks"]], w.readbacks()[-1]["markers"],
+                             "the put-back is read back through Skill 6")
+            self.assertEqual("https://www.example.com/preview/page-1", w.readbacks()[-1]["preview_url"])
+            self.assertEqual([], [r for r in w.fake.requests if r["op"] == "publish_page"])
+            self.assertEqual(1, w.store.get("client-a", "skill06_current", "run-a:solo:A")["body"]["page_revision"])
+
+
 class TestPublishGate(unittest.TestCase):
     def test_publishing_is_refused_until_every_block_has_a_receipt_the_order_check_and_the_look(self):
         code = two_blocks()

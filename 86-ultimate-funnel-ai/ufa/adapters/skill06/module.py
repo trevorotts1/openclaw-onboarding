@@ -498,7 +498,7 @@ class Skill06:
         funnel_id, page_id, start_url, funnel_name = self._create_page(command, ctx, effective_inputs, evidence_base)
         live = self._is_live(ctx, page_key, version, page_id)
         seo = seo_payload(inputs["seo"], blocks.visible_text(whole))
-        out_blocks, sent_any, preview_address = [], False, None
+        out_blocks, preview_address = [], None
         try:
             for index, b in enumerate(plan["blocks"]):
                 prior = prior_blocks[index] if index < len(prior_blocks) else None
@@ -518,7 +518,6 @@ class Skill06:
                                           retry=exc.retry, recovery=exc.recovery,
                                           details={"failed_block": b["name"], "page_id": page_id, "funnel_id": funnel_id,
                                                    "installed": [x["name"] for x in out_blocks]}) from None
-                sent_any = True
                 if preview_address is None:
                     preview_address = preview
                 elif preview != preview_address:
@@ -542,7 +541,7 @@ class Skill06:
                 self._look(command, ctx, page_key, version, revision, look_only=False)
         except Skill6CallError as exc:
             note = ""
-            if live and sent_any and current and same_version:
+            if live and current and same_version:
                 restored, why = self._restore_blocks(command, ctx, current, start_url=start_url, seo=seo,
                                                      evidence_base=evidence_base, tag=f"r{revision}")
                 note = (" The draft's " + why + ".") if restored else (" " + why + ".")
