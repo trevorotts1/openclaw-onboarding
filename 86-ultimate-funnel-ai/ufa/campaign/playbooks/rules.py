@@ -85,7 +85,7 @@ def classify(offer):
 
     The offer is a stored_record whose body is the `offer` shape. `matched` holds the words the path
     was taken from; `candidates` every path whose words the offer uses. `unknown` is true when the
-    words do not settle one path: no playbook word, words of two playbooks, or one word only.
+    words do not settle one path: no playbook word, or the words of two playbooks at once.
     """
     records.check("stored_record", offer)
     body = offer["body"]
