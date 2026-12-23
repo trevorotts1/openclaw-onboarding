@@ -26,18 +26,41 @@ visitor sees lives in the client's own Convert & Flow account.
 **Build**
 
 1. Build the page with `page.build` and design system 2. A funnel of several steps goes through `page_set.build`.
+
+   Run every command in this procedure from the skill folder `86-ultimate-funnel-ai/`, as `INSTALL.md` places it:
+
+   ```bash
+   python3 -m ufa.campaign.commands.run --client <id> --run <id> --action page.build --inputs-file page-build.json
+   ```
+
+   Inputs: `page_key`, `page_kind`, `promise_id`, `offer_revision`, `design_system`, `visitor_temperature`, `ad_match_brief`, `form_id`, `picture_limit`, `picture_approval_id`.
+
+   The command prints the Result as one JSON line and exits `0` done or waiting, `3` refused, `4`
+   failed.
 2. Measure it with `page.check`. Fix what it lists.
 3. Hand the page to the reviewer (hand-off 03-A). When lines fail, repair only those lines and hand it back. The approved words do not change in a repair.
 
 **Install as a draft**
 
 4. Put the passed page into Convert & Flow with `page.install`. This makes a draft only. Skill 6 places the code in named blocks and reads each block back.
+
+   ```bash
+   python3 -m ufa.campaign.commands.run --client <id> --run <id> --action page.install --inputs-file page-install.json
+   ```
+
+   Inputs for `page.install`: `page_key`, `version`, `revision`, `funnel_id`, `funnel_name`, `page_id`, `page_name`, `path`, `seo`, `chooser_file`.
 5. Confirm the check of the installed page's pictures passed. A page that passed on our side and fails there is not ready.
 
 **Publish**
 
 6. Show the owner the draft and ask for a yes to publish this version.
 7. Publish with `page.publish`. The first live publish for a client is a proof run with the owner present.
+
+   ```bash
+   python3 -m ufa.campaign.commands.run --client <id> --run <id> --action page.publish --inputs-file page-publish.json --approval <id>
+   ```
+
+   Inputs for `page.publish`: `page_key`, `version`, `revision`, `page_id`. Put the id of the owner's `publish` yes after `--approval`.
 8. If the wrong draft went in, put the earlier code back into the draft with `page.put_back`.
 
 **Audience pages and the main address**
@@ -48,7 +71,19 @@ visitor sees lives in the client's own Convert & Flow account.
 **The split test**
 
 11. When UFA-05 has registered a test, ask the owner for a yes to split the traffic, then start it with `split.start`. It needs a connected domain and both versions stored, and it splits evenly.
+
+    ```bash
+    python3 -m ufa.campaign.commands.run --client <id> --run <id> --action split.start --inputs-file split-start.json --approval <id>
+    ```
+
+    Inputs for `split.start`: `experiment_id`. Put the id of the owner's `traffic_routing` yes after `--approval`.
 12. End it with `split.finish`, on the owner's yes, keeping the version the owner chose. Until Skill 6's recording of these screens is approved, the engine lists the clicks for a person to make. Report the split as "not yet proven live" while the engine says so.
+
+    ```bash
+    python3 -m ufa.campaign.commands.run --client <id> --run <id> --action split.finish --inputs-file split-finish.json --approval <id>
+    ```
+
+    Inputs for `split.finish`: `experiment_id`, `keep`. Put the id of the owner's `traffic_routing` yes after `--approval`.
 
 ## Required record
 
