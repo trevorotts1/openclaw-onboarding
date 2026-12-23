@@ -86,7 +86,18 @@ def read_text(path):
 
 
 def is_design_system_2(intake):
-    return str(intake.get("design_system")) == "2"
+    value = intake.get("design_system")
+    if value not in (None, 1, "1", 2, "2"):
+        raise PlanError(f"design_system is {value!r}; it is 1 or 2")
+    return str(value) == "2"
+
+
+def canonical_sections(kind, form):
+    """Trevor's order: the copy spec's own sequence for this page kind and copy form."""
+    try:
+        return page_kinds.sequence(kind, form)
+    except page_kinds.KindError as exc:
+        raise PlanError(str(exc))
 
 
 # ---- words ---------------------------------------------------------------------------------------
@@ -100,10 +111,11 @@ def sentences(text):
 
 
 def approved_text(run_dir):
-    """Every line of the approved copy, and every sentence of it, as approved."""
+    """Every whole sentence of the approved copy, and every run of sentences that stand together."""
     lines = validate_page.copy_candidates(read_text(Path(run_dir) / "copy" / "public-copy.md"))
-    lines = [norm(validate_copy_structure.strip_formatting(line)) for line in lines]
-    return {part for line in lines for part in (line, *sentences(line))}
+    lines = [sentences(validate_copy_structure.strip_formatting(line)) for line in lines]
+    return {" ".join(line[start:end]) for line in lines
+            for start in range(len(line)) for end in range(start + 1, len(line) + 1)}
 
 
 def refuse_unapproved(what, lines, approved):
@@ -175,6 +187,10 @@ def main_action(intake):
                        or record("checkout_attestation").get("url") or None)}
 
 
+def field_name(text):
+    return re.sub(r"\W+", "_", str(text).strip()).lower()
+
+
 def manuscript_buttons(units):
     buttons = []
     for unit in units:
@@ -214,10 +230,7 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
     if not is_design_system_2(intake):
         raise PlanError(NOT_APPLICABLE)
     kind, form = page_kinds.normalize(intake.get("page_kind")), intake.get("copy_version")
-    try:
-        sections = page_kinds.sequence(kind, form)
-    except page_kinds.KindError as exc:
-        raise PlanError(str(exc))
+    sections = canonical_sections(kind, form)
     spec = read_json(page_kinds.SPEC_DIR / f"{form}-v6.json")
     temperature = temperature_of(intake)
     approved = approved_text(run_dir)
@@ -260,6 +273,7 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
     popup = run_dir / "launch" / "popup-config.json"
     fields = list(form_fields) or (read_json(popup).get("fields") if popup.is_file() else None) \
         or RULES["form"]["fields"]
+    fields = [field_name(field) for field in fields]
     return {
         "schema": "skill71-conversion-plan/v1",
         "page_kind": kind,
@@ -309,6 +323,7 @@ def main(argv=None):
     parts = [name for name in RULES["part_blocks"] if plan[name]]
     print(f"wrote {PLAN_FILE}: {plan['page_kind']} page, {plan['temperature']} visitor, "
           f"added: {', '.join(parts) or 'nothing'}")
+    print(f"proof strip: {'planned' if plan['proof_strip'] else 'none'}, {plan['proof_strip_reason']}")
     for need in plan["needs"]:
         print(f"NEEDS: {need}")
     return 0

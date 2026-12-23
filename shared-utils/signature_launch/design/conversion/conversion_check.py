@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
 """Check a built design system 2 page against its conversion plan.
 
-  python3 conversion_check.py <run_dir> [--page FILE] [--phone FILE]
+  python3 conversion_check.py <run_dir> [--page FILE]
 
 Reads <run_dir>/conversion-plan.json (conversion_plan.py) and responsive-html/index.html, and fails
 the page by name when
 
-- the plan no longer matches the run (page kind, copy form, temperature, ad promise, approved copy);
+- the plan no longer matches the run (page kind, copy form, sections, temperature, ad promise,
+  approved copy);
 - a numbered section is missing, moved, merged or extra (`data-section`);
 - the first section does not hold the ad's promise word for word;
 - a menu, a second form, an outside link or any other button competes with the one main action;
   legal links in the footer or the form, and a plain text link to a place on the same page, do not;
 - a main button has no approved reassurance line straight under it, sits where the plan has none, or
-  is missing from a section the plan gives one (the stay-on-screen button repeats the main button
-  and needs no line of its own);
+  a section the plan gives one does not hold exactly one (the stay-on-screen button repeats the main
+  button and needs no line of its own);
 - a strip or the stay-on-screen button (`data-block`, rules.json) is there without being planned, is
-  missing or misplaced, or holds a word its approved lines do not;
+  missing or misplaced, has lost its button, or reads other than its approved lines;
 - the form asks for a field the offer does not need, or its button does not say what happens next;
 - the first phone screen (390 by 844) does not hold the headline and a button, or the main buttons do
   not share one treatment.
 
-The phone screen is measured in headless Chromium, or read from --phone, a file in the form
-read_phone() returns. A page that cannot be measured does not pass.
+The phone screen is measured in headless Chromium; a page that cannot be measured does not pass. A
+form inside an embed cannot be read from the page: that is printed as a NOTE, and the look judges it
+from the picture of the open form.
 
 Exit 0 pass or not applicable (design system 1), 1 fail, 2 something could not be read or measured.
 """
@@ -45,6 +47,7 @@ INLINE = set("a abbr b bdi bdo cite code del dfn em font i ins kbd label mark q 
 BUTTON_INPUTS = ("submit", "button", "image")
 
 PHONE_JS = r"""() => {
+  const ACTIONS = 'a,button,input,[role="button"],[onclick]';
   const seen = el => {
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
       const st = getComputedStyle(n);
@@ -64,9 +67,10 @@ PHONE_JS = r"""() => {
     return copy.textContent;
   };
   return Array.from(document.querySelectorAll(
-      'h1,h2,h3,h4,h5,h6,a,button,input,[role="button"],[data-block]')).filter(seen).map(el => {
+      'h1,h2,h3,h4,h5,h6,[data-block],' + ACTIONS)).filter(seen).map(el => {
     const r = el.getBoundingClientRect(), st = getComputedStyle(el);
-    return {tag: el.tagName.toLowerCase(), block: el.getAttribute('data-block'), text: text(el),
+    return {tag: el.tagName.toLowerCase(), action: el.matches(ACTIONS),
+            block: el.getAttribute('data-block'), text: text(el),
             top: r.top, bottom: r.bottom, left: r.left, right: r.right, stays: stays(el),
             look: [st.backgroundColor, st.color, st.borderTopLeftRadius].join(' ')};
   }).filter(i => i.bottom > i.top && i.right > i.left);
@@ -184,7 +188,7 @@ def is_action(node):
 # ---- the check -----------------------------------------------------------------------------------
 class PageCheck:
     def __init__(self, html, plan, approved):
-        self.plan, self.approved, self.failures = plan, approved, []
+        self.plan, self.approved, self.failures, self.notes = plan, approved, [], []
         self.root = read_page(html)
         self.nodes = list(self.root.down())
         self.by_id = {n.attrs["id"]: n for n in self.nodes if n.attrs.get("id")}
@@ -223,8 +227,9 @@ class PageCheck:
         target = self.plan["action"]["target"]
         opened = {n.attrs["data-sl-popup-open"] + "-overlay" for n in self.nodes
                   if "data-sl-popup-open" in n.attrs}
-        return (len(self.forms) == 1 or bool(target and form.names(target))
-                or any(n.attrs.get("id") in opened for n in form.up()))
+        return (bool(target and form.names(target))
+                or any(n.attrs.get("id") in opened for n in form.up())
+                or (len(self.forms) == 1 and not (target and form.tag == "iframe")))
 
     def does_main_action(self, node):
         target, href = self.plan["action"]["target"], node.attrs.get("href", "").strip()
@@ -235,8 +240,8 @@ class PageCheck:
             return same(href) == same(target)
         if re.match(r"[a-z][a-z0-9+.-]*:|//", href, re.I):
             return target in href
-        spot = self.by_id.get(href[1:] if href.startswith("#")
-                              else node.attrs.get("data-sl-popup-open", "") + "-overlay")
+        popup = node.attrs.get("data-sl-popup-open")
+        spot = self.by_id.get(popup + "-overlay" if popup else href[1:] if href[:1] == "#" else "")
         return any(target in value for value in node.attrs.values()) or (
             spot is not None and any(form in spot.down() for form in self.main_forms))
 
@@ -300,14 +305,14 @@ class PageCheck:
             elif len(under) > 1 and under[1] in lines:
                 self.fail(f"the main button {label(item)!r} in section {self.place[item]} has more "
                           "than one reassurance line")
-        wanted = [b["section"] for b in self.plan["buttons"]]
-        found = [self.place[n] for n in self.main_buttons if self.part_of(n) is None
-                 or self.place[n] == self.plan["sections"][-1]]
-        for section in wanted:
-            if section not in found:
-                self.fail(f"section {section} has lost its main button")
-        for section in sorted(set(map(str, found)) - set(wanted) - {self.plan["sections"][-1]}):
-            self.fail(f"section {section} carries a main button the plan does not have")
+        # the last section is left out: its closing band repeats the button, once per folded level
+        found = [self.place[n] for n in self.main_buttons if self.part_of(n) is None]
+        for section in self.plan["sections"][:-1]:
+            has, wants = found.count(section), [b["section"] for b in self.plan["buttons"]].count(section)
+            if has != wants:
+                self.fail(f"section {section} has {has} main buttons; the plan has {wants}")
+        if None in found:
+            self.fail("a main button stands before the first section")
 
     # -- sections, promise and added parts --
     def check_sections(self):
@@ -316,9 +321,9 @@ class PageCheck:
             self.fail(f"the page's sections are {found}; the plan's order is {self.plan['sections']}")
 
     def check_promise(self):
-        promise = self.plan["ad_promise"]
-        if promise and not (self.sections
-                            and cp.holds_promise(promise, flow(self.sections[0][1]))):
+        promise, later = self.plan["ad_promise"], [node for _, node in self.sections[1:]]
+        opening = flow(self.sections[0][1], later) if self.sections else []
+        if promise and not cp.holds_promise(promise, [i for i in opening if isinstance(i, str)]):
             self.fail(f"the first section does not hold the ad's promise word for word: {promise!r}")
 
     def check_parts(self):
@@ -336,20 +341,15 @@ class PageCheck:
                 after = planned.get("after_section")
                 if after and self.place[node] != after:
                     self.fail(f"the {name} comes after section {self.place[node]}, not {after}")
-                self.check_part_words(part, name, node, planned)
-
-    def check_part_words(self, part, name, node, planned):
-        if part == "offer_strip":
-            lines = set(planned["lines"])
-        elif part == "proof_strip":
-            lines = set(flow(read_page(cp.trust_block.render_trust_block(planned["proof"])["html"])))
-        else:
-            return
-        shown = {i for i in flow(node, self.main_buttons) if isinstance(i, str)}
-        for line in sorted(shown - lines):
-            self.fail(f"the {name} holds words the plan does not have: {line!r}")
-        for line in sorted(lines - shown):
-            self.fail(f"the {name} is missing its line: {line!r}")
+                if part in ("offer_strip", "proof_strip"):
+                    lines = planned.get("lines") or flow(read_page(
+                        cp.trust_block.render_trust_block(planned["proof"])["html"]))
+                    shown = " ".join(i for i in flow(node) if i)
+                    if shown != " ".join(lines):
+                        self.fail(f"the {name} reads {shown!r}, not its approved words "
+                                  f"{' '.join(lines)!r}")
+                elif not any(self.part_of(n) == part for n in self.main_buttons):
+                    self.fail(f"the {name} holds no main button")
 
     def check_approved(self):
         used = {b["reassurance"] for b in self.plan["buttons"] if b["reassurance"]}
@@ -363,6 +363,9 @@ class PageCheck:
     # -- the form --
     def check_form(self):
         for form in self.main_forms:
+            if form.tag == "iframe":
+                self.notes.append("the form is an embed: its fields and its button are judged from "
+                                  "the picture of the open form")
             for node in form.down():
                 kind = node.attrs.get("type", "").lower()
                 if node.tag == "button" and kind in ("", "submit") or (
@@ -372,8 +375,8 @@ class PageCheck:
                         self.fail(f"the form's button says {said!r}, not what happens next")
                 elif node.tag in ("select", "textarea") or (node.tag == "input" and kind not in (
                         "hidden", "checkbox", "button", "reset")):
-                    name = re.sub(r"\W+", "_", node.attrs.get("name") or node.attrs.get("id") or "?")
-                    if name.lower() not in self.plan["form"]["fields"]:
+                    name = cp.field_name(node.attrs.get("name") or node.attrs.get("id") or "?")
+                    if name not in self.plan["form"]["fields"]:
                         self.fail(f"the form asks for {name!r}, which the offer does not need")
 
     # -- the first phone screen --
@@ -392,8 +395,7 @@ class PageCheck:
         headline = next((key(label(n)) for tag in ("h1", "h2") for n in opening.down()
                          if n.tag == tag and flow(n)), None)
         names = {key(label(n)) for n in self.main_buttons}
-        buttons = [i for i in phone["items"] if i["tag"] in ("a", "button", "input")
-                   and key(i["text"]) in names]
+        buttons = [i for i in phone["items"] if i["action"] and key(i["text"]) in names]
         holds = {
             "headline": headline is not None and any(
                 re.fullmatch(r"h\d", i["tag"]) and key(i["text"]) == headline and on_screen(i)
@@ -423,13 +425,12 @@ class PageCheck:
         self.check_parts()
         self.check_form()
         self.check_phone(phone)
-        return self.failures
 
 
 def stale(plan, run_dir, intake):
     """What changed in the run since the plan was written."""
-    now = {"page_kind": cp.page_kinds.normalize(intake.get("page_kind")),
-           "copy_version": intake.get("copy_version"),
+    kind, form = cp.page_kinds.normalize(intake.get("page_kind")), intake.get("copy_version")
+    now = {"page_kind": kind, "copy_version": form, "sections": cp.canonical_sections(kind, form),
            "temperature": cp.temperature_of(intake),
            "ad_promise": cp.ad_promise(run_dir, intake)}
     return [f"the plan is out of date: its {name} is {plan.get(name)!r}, the run's is {value!r}"
@@ -442,13 +443,14 @@ def read_phone(page):
 
 
 def measure_phone(page_path):
-    from playwright.sync_api import sync_playwright
     profile = tempfile.mkdtemp(prefix="skill71-conversion-")
     try:
+        from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
-            # launch_persistent_context, headless: the skill's one way to open a page
+            # launch_persistent_context, headless: the skill's one way to open a page. Less motion,
+            # so that nothing is measured while it is still fading in.
             context = pw.chromium.launch_persistent_context(
-                profile, headless=True, viewport=dict(RULES["phone_screen"]))
+                profile, headless=True, viewport=dict(RULES["phone_screen"]), reduced_motion="reduce")
             try:
                 page = context.pages[0] if context.pages else context.new_page()
                 page.goto(Path(page_path).resolve().as_uri(), wait_until="load")
@@ -456,22 +458,25 @@ def measure_phone(page_path):
                 return read_phone(page)
             finally:
                 context.close()
+    except Exception as exc:  # no browser, or one that failed: an unmeasured page never passes
+        raise cp.PlanError(f"the first phone screen was not measured ({type(exc).__name__}: {exc})")
     finally:
         shutil.rmtree(profile, ignore_errors=True)
 
 
 def check_page(run_dir, html, phone):
-    """Every failure of the built page, by name; an empty list is a pass."""
+    """(every failure of the built page, by name; notes). No failure is a pass."""
     intake = cp.read_json(Path(run_dir) / "intake.json")
     plan = cp.read_json(Path(run_dir) / cp.PLAN_FILE)
-    return stale(plan, run_dir, intake) + PageCheck(html, plan, cp.approved_text(run_dir)).run(phone)
+    check = PageCheck(html, plan, cp.approved_text(run_dir))
+    check.run(phone)
+    return stale(plan, run_dir, intake) + check.failures, check.notes
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--page", type=Path)
-    parser.add_argument("--phone", type=Path, help="a measured phone screen (read_phone's form)")
     args = parser.parse_args(argv)
     page_path = args.page or args.run_dir / "responsive-html" / "index.html"
     try:
@@ -479,14 +484,12 @@ def main(argv=None):
             print(cp.NOT_APPLICABLE)
             return 0
         html = cp.read_text(page_path)
-        phone = cp.read_json(args.phone) if args.phone else measure_phone(page_path)
-        failures = check_page(args.run_dir, html, phone)
+        failures, notes = check_page(args.run_dir, html, measure_phone(page_path))
     except cp.PlanError as exc:
         print(f"CANNOT CHECK: {exc}")
         return 2
-    except Exception as exc:  # no browser, or one that failed: an unmeasured page never passes
-        print(f"CANNOT CHECK: the first phone screen was not measured ({type(exc).__name__}: {exc})")
-        return 2
+    for line in notes:
+        print(f"NOTE: {line}")
     for line in failures:
         print(f"FAIL: {line}")
     print(f"FAIL ({len(failures)} reasons)" if failures else "PASS: the page follows its conversion plan")
