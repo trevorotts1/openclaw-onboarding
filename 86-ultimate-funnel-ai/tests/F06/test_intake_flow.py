@@ -84,6 +84,8 @@ class TestQuestionsAndRevisions(IntakeCase, unittest.TestCase):
         logo = self.intake.confirm(c, r, "logo")
         logo = named(logo["body"]["facts"], "logo")[0]
         self.assertEqual(("confirmed", HOME), (logo["state"], logo["source"]))
+        settled = self.intake.offer(c, r)["revision"]
+        self.assertEqual(settled, self.intake.confirm(c, r, "logo")["revision"], "confirming again changes nothing")
         one = self.intake.confirm(c, r, "brand_colour", "#000000")
         colours = named(one["body"]["facts"], "brand_colour")
         self.assertEqual([("#000000", "confirmed", rules.OWNER_SOURCE)],
@@ -139,6 +141,13 @@ class TestActions(IntakeCase, unittest.TestCase):
         self.assertIn("offer", result["details"]["section_order"])
         self.assertEqual(1, self.intake.offer("client-a", "run-a")["revision"])
 
+    def test_scanning_the_same_page_twice_makes_no_new_revision(self):
+        asked = command("offer.scan_page", inputs={"address": CLASS, "own_site": True})
+        first = self.intake.handle(asked)
+        second = self.intake.handle(asked)
+        self.assertEqual(first["observed_version"], second["observed_version"])
+        self.assertEqual(1, self.intake.offer("client-a", "run-a")["revision"])
+
     def test_scanning_a_reference_page_stores_nothing(self):
         result = records.check("result", self.intake.handle(command("offer.scan_page", inputs={"address": REFERENCE, "own_site": False})))
         self.assertEqual("done", result["state"])
@@ -148,7 +157,7 @@ class TestActions(IntakeCase, unittest.TestCase):
         self.assertEqual([], result["object_refs"])
 
     def test_a_secret_in_a_profile_answer_stops_the_read_and_is_never_echoed(self):
-        token = "abcdef" + "0123456789"
+        token = "abcdef" + "".join(str(n % 10) for n in range(10))
         secret = "Bear" + "er " + token  # built here so no credential-shaped text sits in the test file
         self.host.keep_file("client-a", "run-a", intake_module.INTERVIEW_PATH,
                             ("**QID:** brand_logo\n**Q:** logo?\n**A:** " + secret + "\n---\n").encode("utf-8"))
