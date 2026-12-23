@@ -5,6 +5,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
@@ -13,6 +14,7 @@ from ufa.core.contracts import records, stand_ins  # noqa: E402
 REPO = Path(__file__).resolve().parents[3]
 SKILL71 = REPO / "71-blackceo-signature-page"
 SHARED_SUPPORT = REPO / "shared-utils" / "signature_launch" / "design" / "version_b" / "tests" / "support.py"
+WORDS_FILES = ("copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json", "image-map-upload/image-map.json")
 
 
 def page_check(r, **changes):
@@ -229,6 +231,141 @@ class TestTheRealVersionBBuilder(unittest.TestCase):
         page = (Path(r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
         for line in support.APPROVED_B0:
             self.assertIn(line, page)
+
+
+class RealPagesHost(RealBuilderHost):
+    """The real intake, assembler and Version B builder; the checks and the look stay scripted, and what the run's words
+    files held when each script was called is written down."""
+    real = ("write_intake.py", "assemble_page.py", "build_version_b.py")
+
+    def __init__(self, folder, **more):
+        super().__init__(folder, **more)
+        self.words_seen, self.dies_at = [], None
+
+    def _child(self, argv, environment, folder, input_text, timeout_seconds):
+        name = Path(argv[1]).name
+        if folder:
+            self.words_seen.append((name, {rel: (Path(folder) / rel).read_bytes() for rel in WORDS_FILES}))
+        if name == self.dies_at:
+            raise KeyboardInterrupt
+        if name in self.real and "--help" not in argv:
+            return stand_ins._real_child(argv, {**environment, "TMPDIR": self.folder.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"},
+                                         folder, input_text, timeout_seconds)
+        return super()._child(argv, environment, folder, input_text, timeout_seconds)
+
+
+class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
+    """One run holds one set of words files for every group's page, and Skill 71's Version B builder writes over them."""
+
+    def setUp(self):
+        self.r = rig.Rig(self, host_class=RealPagesHost, seed=False, store_seed=False)
+        self.run_dir = Path(self.r.host.run_folder(rig.CLIENT, rig.RUN))
+        spec = importlib.util.spec_from_file_location("f22_abfix_shared_support", str(SHARED_SUPPORT))
+        support = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(support)
+        fixture = support.Fixture(self.run_dir)
+        photo = self.run_dir / fixture.brand["founder_photos"]
+        photo.parent.mkdir(parents=True, exist_ok=True)
+        photo.write_bytes(rig.PNG_390)
+        self.own_words = self.words_now()
+        self.lines = {}
+        for page_key, group in (("solo", "solo founders"), ("creators", "creators")):
+            lines = self.lines[page_key] = [line.replace("week", f"week for {group}") for line in support.APPROVED_B0[:1]] + [
+                f"{line[:-1]} for {group}." for line in support.APPROVED_B0[1:]]
+            write_words(self.r, page_key=page_key, approved="\n\n".join(lines) + "\n", changes={
+                "copy": {"1": {"headline": lines[0], "support": [lines[1]]}, "5": {"headline": lines[2], "body": [lines[3]]}},
+                "form_headline": lines[4]})
+
+    def words_now(self):
+        return {rel: (self.run_dir / rel).read_bytes() for rel in WORDS_FILES}
+
+    def build(self, page_key, version):
+        if version == "B":
+            return version_b(self.r, page_key=page_key)
+        command = rig.fresh_command("page.build")
+        command["inputs"].update(page_key=page_key, page_kind="sales", picture_limit=0, picture_approval_id=None,
+                                 ad_match_brief=None, form_id=None)
+        return self.r.adapter.handle(command)
+
+    def built(self, page_key, version):
+        result = self.build(page_key, version)
+        self.assertEqual("done", result["state"], result["message"])
+        return (Path(self.r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
+
+    def holds(self, page_key, text):
+        return [line in text for line in self.lines[page_key]]
+
+    def test_each_groups_version_a_is_built_from_the_runs_own_words_and_each_version_b_from_its_own(self):
+        pages = {(key, version): self.built(key, version) for key in ("solo", "creators") for version in ("A", "B")}
+        for key, other in (("solo", "creators"), ("creators", "solo")):
+            self.assertEqual([False] * 5, self.holds("solo", pages[key, "A"]))
+            self.assertEqual([False] * 5, self.holds("creators", pages[key, "A"]))
+            self.assertEqual([True] * 5, self.holds(key, pages[key, "B"]))
+            self.assertEqual([False] * 5, self.holds(other, pages[key, "B"]))
+        self.assertEqual(pages["solo", "A"], pages["creators", "A"])
+        self.assertEqual(self.own_words, self.words_now())
+
+    def test_the_runs_own_words_are_back_after_a_failure_at_any_step_of_version_b(self):
+        self.built("solo", "A")
+        for name, failure in (("build_version_b.py", None), ("validate_page.py", (1, "FAIL: a check")),
+                              ("validate_design.py", (-1, "")), ("visual_repair.py", None), ("the finish", None)):
+            with self.subTest(step=name):
+                self.r.host.check_failures = {name: failure} if failure else {}
+                self.r.host.look_plan = [{"status": "nonsense"}] if name == "the finish" else [rig.look_doc("passed")]
+                if name in ("build_version_b.py", "visual_repair.py"):
+                    self.r.host.dies_at = name
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.build("solo", "B")
+                    self.r.host.dies_at = None
+                else:
+                    self.assertIn(self.build("solo", "B")["state"], ("failed", "unknown"))
+                self.assertEqual(self.own_words, self.words_now())
+                self.assertIsNone(self.r.store.get(rig.CLIENT, "page_revision", "run-a:solo:B"))
+
+    def test_after_a_crash_in_the_middle_of_version_b_the_next_command_finds_the_runs_own_words(self):
+        page = self.built("solo", "A")
+        self.r.host.dies_at = "visual_repair.py"
+        with mock.patch.object(rig.Skill71Adapter, "_put_words_back"), self.assertRaises(KeyboardInterrupt):
+            self.build("solo", "B")  # the process is gone before anything is put back
+        self.assertNotEqual(self.own_words, self.words_now())
+        self.r.host.dies_at = None
+        self.r.adapter = rig.Skill71Adapter(self.r.host, self.r.store, now=self.r.clock)
+        self.assertEqual(page, self.built("creators", "A"))
+        self.assertEqual(self.own_words, self.words_now())
+        self.assertEqual([True] * 5, self.holds("solo", self.built("solo", "B")))
+        self.assertEqual(self.own_words, self.words_now())
+
+    def seen_by(self, name):
+        return [words for script, words in self.r.host.words_seen if script == name][-1]
+
+    def test_a_later_check_reads_the_words_the_page_was_built_from(self):
+        for key in ("solo", "creators"):
+            for version in ("A", "B"):
+                self.built(key, version)
+        for key, version in (("solo", "B"), ("creators", "B"), ("solo", "A")):
+            with self.subTest(page=key, version=version):  # what page.install asks for once the page is in the account
+                self.assertTrue(page_check(self.r, page_key=key, version=version)["details"]["passed"])
+                for script in ("validate_page.py", "conversion_check.py", "visual_repair.py"):
+                    words = self.seen_by(script)
+                    if version == "A":
+                        self.assertEqual(self.own_words, words)
+                    else:
+                        self.assertEqual([True] * 5, self.holds(key, words["copy/public-copy.md"].decode("utf-8")))
+                self.assertEqual(self.own_words, self.words_now())
+
+    def test_a_promoted_version_b_is_checked_with_its_own_words_and_is_the_base_of_the_next_version_b(self):
+        self.built("solo", "A")
+        self.built("solo", "B")
+        winner = self.r.store.get(rig.CLIENT, "page_revision", "run-a:solo:B")
+        body = {**copy.deepcopy(winner["body"]), "version": "A", "version_b": None}  # as experiments/finish/finish.py promotes it
+        self.r.store.put("page_revision", {**copy.deepcopy(winner), "record_id": "run-a:solo:A", "revision": 2, "body": body})
+        self.assertTrue(page_check(self.r, revision=2)["details"]["passed"])
+        for script, ask in (("validate_page.py", None), ("build_version_b.py", {"idea": "B6", "from_revision": 2})):
+            if ask:
+                result = version_b(self.r, **ask)
+                self.assertEqual("done", result["state"], result["message"])
+            self.assertEqual([True] * 5, self.holds("solo", self.seen_by(script)["copy/public-copy.md"].decode("utf-8")))
+            self.assertEqual(self.own_words, self.words_now())
 
 
 class TestNoUncontrolledEditsOrLiveGeneration(unittest.TestCase):
