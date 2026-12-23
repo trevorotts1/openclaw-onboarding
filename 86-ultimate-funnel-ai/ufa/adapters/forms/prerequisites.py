@@ -15,11 +15,11 @@ location, through Skill 44's `caf` command line (looked up in which-skill.json, 
   reference and other hidden marks) carry a query key and travel in the address;
 * never builds or activates a follow-up or workflow.
 
-`plan_digest(command)` is the sha256 the owner's approval binds for this action. Each write gives
-Skill 44 CAF_APPROVAL_ID (the grant's approval id), CAF_WRITE_ACTION (`form.prerequisites`),
-CAF_OBJECT_KEY (the form target id) and CAF_PLAN_SHA256 (`plan_digest`), with
-CAF_ALLOWED_LOCATION_IDS taken from the host by name, so Skill 44's own safety gate checks the
-same yes, location and plan at the moment of the write.
+Each write gives Skill 44 the four values its gate compares, read from the approvals part
+(`read_for_write_gate`) just before the write child starts: the minted approval id Command Center
+made at the owner's yes, and that yes's action, object and plan hash. The engine keeps the request
+id in its own records. CAF_ALLOWED_LOCATION_IDS is taken from the host by name, so Skill 44's own
+safety gate checks the same yes, location and plan at the moment of the write.
 """
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ def _request_digest(command, planned_fields, planned_tags):
 
 
 def plan_digest(command):
-    """The sha256 the owner's approval for this form.prerequisites command binds (CAF_PLAN_SHA256)."""
+    """The sha256 this module binds into the saved plan as its `plan_sha256`."""
     fields, problem = _planned_fields(command["inputs"]["fields"])
     if problem:
         raise ValueError(problem)
@@ -206,6 +206,21 @@ class Forms:
                                              recovery_action="Check the host's settings and try again.")
         return _answer(command, at, answer)
 
+    def _gate_yes(self, command, grant):
+        """The yes as Skill 44's gate compares it, read again now, just before a write child starts.
+        The engine keeps Command Center's request id; the gate knows only the minted one."""
+        read = getattr(getattr(self.authority, "approvals", None), "read_for_write_gate", None)
+        at = records.time_text(self.now())
+        if read is None:
+            return None, _refused(command, at, "not_authorized",
+                                  "The owner's yes cannot be read as Skill 44's gate reads it; nothing was made for this form.",
+                                  "Ask the owner for a yes for this form, then send the request again.", retry="after_owner")
+        try:
+            return read(command["client_id"], command["run_id"], grant["approval_id"]), None
+        except Refusal as exc:
+            return None, _refused(command, at, "not_authorized", " ".join(str(exc).split()),
+                                  "Ask the owner for a yes for this form, then send the request again.", retry="after_owner")
+
     def _references(self, client_id, run_id):
         """Resolve event and calendar ids from the confirmed offer facts (F06). Never guessed."""
         out = {"source": "offer facts (F06)", "offer_available": False, "event_ids": [], "calendar_ids": []}
@@ -250,8 +265,8 @@ class Forms:
         object_ref = {"kind": "form", "id": command["target"]["id"]}
         try:
             grant = self.authority.check(command, action["approval"], object_ref)
-        except NotAuthorized:
-            return _refused(command, at, "not_authorized", "This needs the owner's yes for this form first.", "Ask the owner for a yes for this form.", retry="after_owner")
+        except NotAuthorized as exc:
+            return _refused(command, at, "not_authorized", f"This needs the owner's yes for this form first: {' '.join(str(exc).split())}", "Ask the owner for a yes for this form.", retry="after_owner")
         except Refusal as exc:
             return _refused(command, at, getattr(exc, "code", "not_authorized"), "The permission check refused this step.", "Check the owner's approval for this form.")
 
@@ -301,10 +316,13 @@ class Forms:
             else:
                 to_create.append(f)
 
-        env = {"CAF_APPROVAL_ID": grant["approval_id"], "CAF_WRITE_ACTION": command["action"],
-               "CAF_OBJECT_KEY": object_ref["id"], "CAF_PLAN_SHA256": digest}
         created_names = set()
         for f in to_create:
+            gate_yes, refused = self._gate_yes(command, grant)
+            if refused is not None:
+                return refused
+            env = {"CAF_APPROVAL_ID": gate_yes["approval_id"], "CAF_WRITE_ACTION": gate_yes["action"],
+                   "CAF_OBJECT_KEY": gate_yes["object_key"], "CAF_PLAN_SHA256": gate_yes["plan_sha256"]}
             argv = [caf, "--location-id", location_id, "--json", "custom-fields", "create",
                     "--name", f["field_key"], "--data-type", f["data_type"], "--object-key", "contact"]
             ok, data = self._run(command, at, argv, environment=env, settings=[LOCATION_SETTING])

@@ -15,8 +15,10 @@ TOOLS = REPOSITORY / "06-ghl-install-pages" / "tools"
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+from ufa.adapters.approvals.adapter import plan_sha256  # noqa: E402
 from ufa.adapters.forms import Forms, plan_digest  # noqa: E402
 from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
+from ufa.core.contracts.interfaces import NotAuthorized  # noqa: E402
 import ghl_form_survey_handoff as handoff  # noqa: E402
 
 _DEFAULT = object()
@@ -75,6 +77,20 @@ def approval_for(kind="automation_write", action="form.prerequisites", obj=None,
         "decided_at": "2026-12-22T14:30:00Z" if approved else None, "decided_in": "chat" if approved else None})
 
 
+def gate_values(approvals, client_id, run_id, approval_id):
+    """The planted yes as the approvals part gives it to Skill 44: under Command Center's minted id."""
+    approval = approvals.read(client_id, approval_id)
+    if approval is None or approval["run_id"] != run_id:
+        raise NotAuthorized("there is no such approval for this client and campaign")
+    if approval["status"] != "approved":
+        raise NotAuthorized(f"the approval is {approval['status']}; a write needs the owner's current yes")
+    request = approval["request"]
+    return {"approval_id": "minted-" + approval_id, "action": request["action"],
+            "object_key": request["object"]["id"],
+            "plan_sha256": plan_sha256(approval["client_id"], approval["location_id"], approval["run_id"], request),
+            "scope": None}
+
+
 def build(test, *, world="works", child=None, binding=_DEFAULT, settings=None, skills=True, approvals=None, intake=None):
     """A Forms module wired to stand-ins and a FakeCaf, in a scratch folder the test owns."""
     tmp = tempfile.TemporaryDirectory()
@@ -91,6 +107,8 @@ def build(test, *, world="works", child=None, binding=_DEFAULT, settings=None, s
     planted = stand_ins.ApprovalsStandIn(now=clock)
     for rec in (approvals if approvals is not None else [approval_for()]):
         planted.plant(rec)
+    planted.read_for_write_gate = lambda client_id, run_id, approval_id: gate_values(planted, client_id, run_id, approval_id)
+    test.approvals_standin = planted
     authority = stand_ins.AuthorityStandIn(planted, now=clock)
     test.host, test.clock, test.caf = host, clock, caf
     return Forms(host=host, authority=authority, access=access, intake=intake, now=clock)
@@ -239,10 +257,13 @@ class TestLocationWhitelistAndPermission(unittest.TestCase):
         index = next(i for i, call in enumerate(self.caf.calls) if "create" in call)
         env = self.caf.environments[index]
         digest = plan_digest(command)
-        self.assertEqual("approval-1", env["CAF_APPROVAL_ID"])
+        approval = self.approvals_standin.read("client-a", "approval-1")
+        bound_plan = plan_sha256(approval["client_id"], approval["location_id"], approval["run_id"], approval["request"])
+        self.assertEqual("minted-approval-1", env["CAF_APPROVAL_ID"])
         self.assertEqual("form.prerequisites", env["CAF_WRITE_ACTION"])
         self.assertEqual("run-a:solo", env["CAF_OBJECT_KEY"])
-        self.assertEqual(digest, env["CAF_PLAN_SHA256"])
+        self.assertEqual(bound_plan, env["CAF_PLAN_SHA256"])
+        self.assertNotEqual(digest, env["CAF_PLAN_SHA256"], "the gate gets the hash the approval binds, not this plan's digest")
         self.assertEqual("location-a", env["CAF_ALLOWED_LOCATION_IDS"])
         self.assertEqual(digest, plan_of(self, result)["plan_sha256"])
         self.assertEqual(plan_digest(command), digest, "the digest is deterministic")
