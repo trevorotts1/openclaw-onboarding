@@ -171,7 +171,7 @@ class TestAgentCannotImpersonate(unittest.TestCase):
 
     def test_the_adapter_has_no_way_to_decide_and_the_child_names_no_decision_route(self):
         public = sorted(name for name in dir(Approvals) if not name.startswith("_"))
-        self.assertEqual(["copy_for_publish_gate", "handle", "module", "read"], public)
+        self.assertEqual(["copy_for_publish_gate", "handle", "module", "read", "read_for_write_gate"], public)
         for word in ("decide", "approve", "mint", "create", "grant", "owner_decides"):
             for name in public:
                 self.assertNotIn(word, name.lower())
@@ -239,6 +239,54 @@ class TestAgentCannotImpersonate(unittest.TestCase):
             self.assertEqual({"kind": "owner", "id": "owner-" + hashlib.sha256(OWNER.encode()).hexdigest()[:24]},
                              approval["decided_by"])
             self.assertNotIn("worker-1", json.dumps(approval))
+
+
+class TestTheYesAsSkill44sGateReadsIt(unittest.TestCase):
+    """F26FU2: the write gate looks a yes up by the minted id; only this adapter turns one id into the other."""
+
+    def test_the_minted_id_comes_from_the_same_verified_yes_and_from_nothing_else(self):
+        request = make_request("automation_write", "records.write", {"kind": "field", "id": "run-a:audience"})
+        with World() as w:
+            approval_id, _ = ask_ok(w, request)
+
+            def refused(why, client_id="client-a", run_id="run-a"):
+                with self.assertRaisesRegex(NotAuthorized, why):
+                    w.adapter.read_for_write_gate(client_id, run_id, approval_id)
+
+            refused("pending")
+            w.cc.owner_decides(approval_id)
+            minted = w.cc.requests[approval_id]["approval_id"]
+            launch = w.cc.launch[minted]
+            self.assertNotEqual(approval_id, minted)
+            self.assertEqual({"approval_id": minted, "action": "records.write", "object_key": "run-a:audience",
+                              "plan_sha256": plan_sha256("client-a", "location-a", "run-a", request),
+                              "scope": launch["scope"]},
+                             w.adapter.read_for_write_gate("client-a", "run-a", approval_id))
+            self.assertEqual(approval_id, w.adapter.read("client-a", approval_id)["approval_id"])
+            with self.assertRaises(NotAuthorized):
+                w.adapter.read_for_write_gate("client-a", "run-a", minted)
+            refused("no such approval", client_id="client-b")
+            refused("no such approval", run_id="run-b")
+            w.cc.corrupt_launch(minted, object_key="run-a:other")
+            refused("no such approval")
+            w.cc.corrupt_launch(minted, object_key="run-a:audience")
+            w.cc.revoke(minted)
+            refused("revoked")
+
+    def test_a_yes_from_the_machines_own_bearer_is_not_the_owners(self):
+        with World() as w:
+            page = {"kind": "page", "id": "run-a:solo:A", "revision": 1}
+            approval_id, _ = ask_ok(w, make_request("publish", "page.publish", page))
+            w.cc.owner_decides(approval_id, approver="operator:api")
+            seen = records.check_shape("approval", w.adapter.read("client-a", approval_id))
+            self.assertEqual(("pending", None), (seen["status"], seen["decided_by"]))
+            with self.assertRaisesRegex(NotAuthorized, "the owner did not decide it"):
+                Authority(approvals=w.adapter, store=w.store, now=w.now).check(
+                    contract_tests.command("page.publish", approval_refs=[approval_id]), "publish", page)
+            for refused in (lambda: w.adapter.copy_for_publish_gate("client-a", "run-a", approval_id, ["page-1"]),
+                            lambda: w.adapter.read_for_write_gate("client-a", "run-a", approval_id)):
+                with self.assertRaises(NotAuthorized):
+                    refused()
 
 
 class TestNoSpendUnderARoutingPolicy(unittest.TestCase):

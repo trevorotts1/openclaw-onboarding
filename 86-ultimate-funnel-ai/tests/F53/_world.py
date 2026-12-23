@@ -23,6 +23,7 @@ from ufa.core.contracts import stand_ins  # noqa: E402
 BASE = "http://127.0.0.1:43117"
 TOKEN = "f53-test-token"
 OWNER = "owner@client.test"
+TENANT = "company-a"
 REQUEST_KINDS = (
     "plan_build", "paid_asset_budget", "publish", "automation_write", "design_board",
     "pin_rotation", "stub_render", "email_deploy", "qc_session",
@@ -158,7 +159,8 @@ class FakeCommandCenter:
         launch_id = row["approval_id"]
         self.mints += 1
         self.launch[launch_id] = {
-            "approval_id": launch_id, "kind": row["kind"], "location_id": row["location_id"],
+            "approval_id": launch_id, "tenant_id": TENANT, "client_identity_ref": approver,
+            "kind": row["kind"], "location_id": row["location_id"],
             "action": row["action"], "object_key": row["object_key"], "plan_sha256": row["plan_sha256"],
             "plan_hash": "sha256:" + row["plan_sha256"],
             "scope": json.dumps({"location_id": row["location_id"], "action": row["action"], "object_key": row["object_key"]}),

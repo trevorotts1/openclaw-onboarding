@@ -30,6 +30,7 @@ SETTINGS = {
     "GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN": "ufa-test-placeholder-refresh-value",
     "MISSION_CONTROL_URL": "http://127.0.0.1:9",
     "MC_API_TOKEN": "ufa-test-placeholder-control-value",
+    "COMPANY_SLUG": "company-a",
 }
 COMMAND_SCOPE = {"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN}
 
@@ -233,11 +234,18 @@ class PlantedAuthority:
     """F01's AuthorityStandIn behind an owner's decided yes that matches the action being checked."""
 
     def __init__(self, now, *, block=False):
-        self.now, self.block = now, block
+        self.now, self.block, self.approvals, self.last = now, block, self, None
+
+    def read_for_write_gate(self, client_id, run_id, approval_id):
+        """The planted yes as the approvals part gives it to Skill 44: under Command Center's minted id."""
+        return {"approval_id": "launch-approval-1", "action": self.last["action"],
+                "object_key": self.last["target"]["id"], "plan_sha256": "a" * 64,
+                "scope": ["publish:DRAFT", "reentry:ONCE", "reentry:ALLOW-MULTIPLE"]}
 
     def check(self, command, kind, object_ref, *, amount=None):
         if self.block:
             raise NotAuthorized("the owner has not given a yes for this action")
+        self.last = command
         request = {"kind": kind, "action": command["action"], "object": dict(object_ref),
                    "plan": "Wire the verified page's follow-up automation.", "audience": "Solo owners",
                    "amount": amount, "expires_at": "2027-01-01T00:00:00Z", "undo": "Run follow_up.restore."}
@@ -281,9 +289,27 @@ def _review_record(review, revision=1):
                        revision=revision, body=body)
 
 
+def seed_run(host, store, *, seed_draft=True, seed_review=True):
+    """One prepared run: Skill 71 hand-off, intake, approved email, published destination, campaign."""
+    store.put("campaign", contract_tests.example("campaign"))
+    store.put("destination", contract_tests.example("destination"))
+    host.keep_file(CLIENT, RUN, "handoff/automation-handoff.json", json.dumps(HANDOFF).encode("utf-8"))
+    host.keep_file(CLIENT, RUN, "intake.json", json.dumps(INTAKE).encode("utf-8"))
+    host.keep_file(CLIENT, RUN, "emails/1.html", EMAIL_BODY)
+    host.keep_file(CLIENT, RUN, "workflows/1.json", json.dumps(SNAPSHOT).encode("utf-8"))
+    host.keep_file(CLIENT, RUN, "routing/skill44-handoff.json", json.dumps(SKILL6_HANDOFF).encode("utf-8"))
+    export_ws = host.keep_file(CLIENT, RUN, "automation/solo/export.json",
+                               json.dumps(DRAFT_EXPORT).encode("utf-8"))
+    if seed_draft:
+        store.put("automation_wiring", _wiring_record(export_ws))
+    if seed_review:
+        store.put("automation_review", _review_record(REVIEW))
+    return export_ws
+
+
 def build_world(world="works", *, gate_answer=None, gate_callable=None, authority_block=False,
                 seed_draft=True, seed_review=True, test_case=None, skills=None):
-    """One prepared run: Skill 71 hand-off, intake, approved email, published destination, campaign."""
+    """`seed_run` with the scripted child, a planted owner's yes and the full-funnel gate's answer."""
     now = Clock()
     folder = Path(tempfile.mkdtemp(prefix="f26-"))
     if test_case is not None:
@@ -303,19 +329,7 @@ def build_world(world="works", *, gate_answer=None, gate_callable=None, authorit
     work_orders = WorkOrdersStandIn(store, now=now)
     adapter = Skill44Adapter(host=host, store=store, authority=authority, work_orders=work_orders,
                              full_funnel_gate=gate, now=now)
-    store.put("campaign", contract_tests.example("campaign"))
-    store.put("destination", contract_tests.example("destination"))
-    host.keep_file(CLIENT, RUN, "handoff/automation-handoff.json", json.dumps(HANDOFF).encode("utf-8"))
-    host.keep_file(CLIENT, RUN, "intake.json", json.dumps(INTAKE).encode("utf-8"))
-    host.keep_file(CLIENT, RUN, "emails/1.html", EMAIL_BODY)
-    host.keep_file(CLIENT, RUN, "workflows/1.json", json.dumps(SNAPSHOT).encode("utf-8"))
-    host.keep_file(CLIENT, RUN, "routing/skill44-handoff.json", json.dumps(SKILL6_HANDOFF).encode("utf-8"))
-    export_ws = host.keep_file(CLIENT, RUN, "automation/solo/export.json",
-                               json.dumps(DRAFT_EXPORT).encode("utf-8"))
-    if seed_draft:
-        store.put("automation_wiring", _wiring_record(export_ws))
-    if seed_review:
-        store.put("automation_review", _review_record(REVIEW))
+    export_ws = seed_run(host, store, seed_draft=seed_draft, seed_review=seed_review)
     w = World()
     w.adapter, w.host, w.store, w.child, w.now = adapter, host, store, child, now
     w.authority, w.gate, w.work_orders, w.folder, w.export_ws = authority, gate, work_orders, folder, export_ws

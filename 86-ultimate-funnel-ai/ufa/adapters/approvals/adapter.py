@@ -11,7 +11,9 @@ every bound field and names the owner who decided it.
 The engine's one approval id is Command Center's request id: it is the id `approval.ask` hands
 back, the id a blocked stage card stores and the Answer button opens, and the id F03's check is
 asked again with at the moment of action. The minted launch approval id lives inside that one
-record and is checked on every read and on every publish-gate copy.
+record and is checked on every read and on every publish-gate copy. Skill 44's write gate looks a yes
+up by that minted id, so `read_for_write_gate` says it, from the same verified read; the engine's own
+records keep the request id.
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ufa.core.contracts import records, tables, validate
-from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
+from ufa.core.contracts.interfaces import NoClient, NotAuthorized, NotAvailable, Refusal
 
 from . import publish_bridge
 
@@ -35,6 +37,8 @@ APPROVAL_SETTINGS = ("MISSION_CONTROL_URL", "MC_API_TOKEN")
 OPTIONAL_SETTINGS = ("CC_BOARD_TIMEOUT",)
 # Kinds that may carry money. A routing or delivery yes never carries a spend.
 SPEND_KINDS = ("paid_asset_budget", "paid_launch")
+# Command Center's own name for whoever holds the machine's bearer: an agent or an operator, never the owner.
+MACHINE_SUBJECT = "operator:api"
 _HELPER_STATES = ("ok", "refused", "not_found", "unreachable", "unavailable")
 
 
@@ -195,56 +199,62 @@ class Approvals:
 
     # ---- reading the decision -------------------------------------------------------------------------
     def read(self, client_id, approval_id):
+        return self._read(client_id, approval_id)[0]
+
+    def _read(self, client_id, approval_id):
+        """The approval as it stands, and the launch record Command Center minted for an owner's yes."""
         client_id = _named(client_id)
         if not _is_id(approval_id):
-            return None
+            return None, None
         stored = self.store.get(client_id, STORE_KIND, approval_id)
         if stored is None:
-            return None
+            return None, None
         request_id = stored["record_id"]
         if approval_id != request_id:
-            return None
+            return None, None
         answer = self._call("request", {"request_id": request_id})
         if answer["state"] != "ok" or not isinstance(answer["value"], dict):
-            return None
+            return None, None
         reply = answer["value"].get("body")
         if not isinstance(reply, dict):
-            return None
+            return None, None
         status = str(reply.get("status") or "").strip().lower()
         asked = stored["body"]["request"]
         stored_expires = asked["expires_at"]
         expires = _cc_time(reply.get("expires_at")) or stored_expires
         base = {"approval_id": request_id, "client_id": client_id, "location_id": stored["location_id"],
                 "run_id": stored["run_id"], "request": {**asked, "expires_at": expires}}
+        undecided = {**base, "status": "pending", "decided_by": None, "decided_at": None, "decided_in": None}
         if status == "pending":
-            return records.check_shape("approval", {**base, "status": "pending", "decided_by": None,
-                                                    "decided_at": None, "decided_in": None})
+            return records.check_shape("approval", undecided), None
         if status in ("changes_requested", "expired", "revoked", "superseded"):
             decided_at = _cc_time(reply.get("decided_at"))
             return records.check_shape("approval", {**base, "status": status, "decided_by": None,
-                                                    "decided_at": decided_at, "decided_in": None})
+                                                    "decided_at": decided_at, "decided_in": None}), None
         if status != "approved":
-            return None
+            return None, None
         minted = reply.get("approval_id")
         if not _is_id(minted):
-            return None
+            return None, None
         launch = self._call("approval", {"approval_id": minted})
         if launch["state"] != "ok" or not isinstance(launch["value"], dict):
-            return None
+            return None, None
         record = launch["value"].get("body")
         if not isinstance(record, dict):
-            return None
+            return None, None
         bound = {"kind": asked["kind"], "location_id": stored["location_id"], "action": asked["action"],
                  "object_key": asked["object"]["id"], "plan_sha256": stored["body"]["plan_sha256"]}
         if any(record.get(key) != value for key, value in bound.items()):
-            return None
+            return None, None
         approver = record.get("approver")
         if not isinstance(approver, str) or not approver.strip():
-            return None
+            return None, None
+        if approver.strip().lower() == MACHINE_SUBJECT:
+            return records.check_shape("approval", undecided), None  # the owner has still said nothing
         if record.get("verification_class") != "authenticated_platform_record":
-            return None
+            return None, None
         if record.get("request_id") not in (None, request_id):
-            return None
+            return None, None
         decided_at = (_cc_time(reply.get("decided_at")) or _cc_time(record.get("created_at"))
                       or records.time_text(self.now()))
         decided_in = "chat" if ":chat:" in str(record.get("source_message_ref") or "") else "command_center"
@@ -258,7 +268,18 @@ class Approvals:
             final = "approved"
         return records.check_shape("approval", {
             **base, "request": request, "status": final, "decided_by": {"kind": "owner", "id": _owner_id(approver)},
-            "decided_at": decided_at, "decided_in": decided_in})
+            "decided_at": decided_at, "decided_in": decided_in}), {**record, "approval_id": minted}
+
+    # ---- the yes as Skill 44's write gate compares it --------------------------------------------------
+    def read_for_write_gate(self, client_id, run_id, approval_id):
+        """What to hand Skill 44 for one current yes of the owner: the minted id its gate looks the yes up
+        by, and the action, object, plan hash and scope kept under that id. NotAuthorized for any other."""
+        approval, minted = self._read(client_id, approval_id)
+        if approval is None or approval["run_id"] != run_id:
+            raise NotAuthorized("there is no such approval for this client and campaign")
+        if approval["status"] != "approved":
+            raise NotAuthorized(f"the approval is {approval['status']}; a write needs the owner's current yes")
+        return {key: minted.get(key) for key in ("approval_id", "action", "object_key", "plan_sha256", "scope")}
 
     # ---- the publish gate copy -------------------------------------------------------------------------
     def copy_for_publish_gate(self, client_id, run_id, approval_id, page_ids):
