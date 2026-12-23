@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""D16FU4: scripts/swarm_runner.py hands claude a session ID that claude accepts.
+"""D16FU4 and D16FU5: scripts/swarm_runner.py hands claude a session ID that claude accepts, and its brief.
 
 Every test runs the copy stage (work, review, close) of a small fixture run through the real
 runner, gate and review writer. The only programs on its PATH are the stand-ins written below:
@@ -69,7 +69,7 @@ note(f"{name}.args", args)
 crash = run / "private" / "crash-once"
 if crash.is_file():
     crash.unlink()
-    sys.exit(1)
+    sys.exit("it's {note} \"$(cat {brief})\"  `{item}` \\ é")  # exit 1; the retry's brief quotes this line
 if kind == "work":
     (run / "copy").mkdir(exist_ok=True)
     for rel in ("internal-manuscript.md", "public-copy.md", "copy-manifest.json"):
@@ -116,6 +116,15 @@ class SwarmSessionIdTest(unittest.TestCase):
             env={"PATH": str(self.machine / "bin"), "HOME": str(self.machine),
                  "OPENCLAW_DATA_DIR": str(self.machine), "SWARM_TEST_MACHINE": str(self.machine), **env})
         return proc.returncode, proc.stdout + proc.stderr
+
+    def spawn(self, runtime, command, run, brief, note="note.md"):
+        """(argument list, result) of one start that times out at once: no program runs."""
+        runner = swarm_runner.Runner(run, self.contract, {}, {}, runtime, command, stages=["copy"])
+        with mock.patch.object(swarm_runner.governed_runner, "admit"), \
+                mock.patch.object(swarm_runner.subprocess, "run",
+                                  side_effect=subprocess.TimeoutExpired(command, 1)) as start:
+            result = runner.spawn_worker(runner.nodes["copy:work:stage"], brief, note, 1)
+        return start.call_args.args[0], result
 
     def noted(self, file_name):
         path = self.machine / file_name
@@ -171,13 +180,8 @@ class SwarmSessionIdTest(unittest.TestCase):
         for runtime in CLAUDE_RUNTIMES:
             with self.subTest(runtime=runtime):
                 run = self.new_run(runtime)
-                runner = swarm_runner.Runner(run, self.contract, {}, {}, runtime,
-                                             swarm_runner.RUNTIME_TEMPLATES[runtime], stages=["copy"])
-                with mock.patch.object(swarm_runner.governed_runner, "admit"), \
-                        mock.patch.object(swarm_runner.subprocess, "run",
-                                          side_effect=subprocess.TimeoutExpired("claude", 1)) as start:
-                    result = runner.spawn_worker(runner.nodes["copy:work:stage"], "brief.md", "note.md", 1)
-                argv = start.call_args.args[0]
+                (run / "brief.md").write_text("The brief.\n", encoding="utf-8")
+                argv, result = self.spawn(runtime, swarm_runner.RUNTIME_TEMPLATES[runtime], run, run / "brief.md")
                 self.assertTrue(result["timed_out"])
                 self.assertEqual(result["session"], argv[argv.index("--session-id") + 1])
 
@@ -186,8 +190,8 @@ class SwarmSessionIdTest(unittest.TestCase):
         code, out = self.swarm(run, "openclaw")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.noted("openclaw.args"), [
-            shlex.split(f"agent --local --session-id swarm-copy-stage --message-file "
-                        f"{run}/private/briefs/copy-stage-{kind}-attempt1.md") for kind in ("work", "review")])
+            ["agent", "--local", "--session-id", "swarm-copy-stage", "--message-file",
+             f"{run}/private/briefs/copy-stage-{kind}-attempt1.md"] for kind in ("work", "review")])
         self.assert_recorded(run, ["openclaw-work-session"], "openclaw-review-session")
 
     def test_d16fu4_a3_a_custom_command_is_unchanged(self):
@@ -200,9 +204,64 @@ class SwarmSessionIdTest(unittest.TestCase):
                 code, out = self.swarm(run, "claude-nine", *args, **env)
                 self.assertEqual(code, 0, out)
                 self.assertEqual(self.noted("custom-worker.args")[before:], [
-                    shlex.split(f"copy stage {kind} {run} {run}/private/briefs/copy-stage-{kind}-attempt1.md "
-                                f"{run}/private/notes/copy-stage-{kind}.md") for kind in ("work", "review")])
+                    ["copy", "stage", kind, str(run), f"{run}/private/briefs/copy-stage-{kind}-attempt1.md",
+                     f"{run}/private/notes/copy-stage-{kind}.md"] for kind in ("work", "review")])
                 self.assert_recorded(run, ["custom-worker-work-session"], "custom-worker-review-session")
+
+    def test_d16fu5_a1_claude_gets_the_whole_brief_as_one_argument(self):
+        for runtime in CLAUDE_RUNTIMES:
+            with self.subTest(runtime=runtime):
+                before = len(self.noted("claude.args"))
+                run = self.new_run(runtime, crash_once=True)
+                code, out = self.swarm(run, runtime)
+                self.assertEqual(code, 0, out)
+                briefs = [(run / "private" / "briefs" / f"copy-stage-{start}.md").read_bytes().decode("utf-8")
+                          for start in ("work-attempt1", "work-attempt2", "review-attempt1")]
+                self.assertIn('{note} "$(cat {brief})"', briefs[1])
+                started = self.noted("claude.args")[before:]
+                self.assertEqual([args[:2] + args[3:] for args in started],
+                                 [["--print", "--session-id", brief] for brief in briefs])
+
+    def test_d16fu5_a2_a_run_folder_with_a_space_works_for_every_worker_command(self):
+        custom = "custom-worker --run={run_dir} {note} '{stage} of {item}' {brief}"
+        for runtime, program, command in (("openclaw", "openclaw", []), ("claude-nine", "claude", []),
+                                          ("claude-code", "claude", []),
+                                          ("generic-shell", "custom-worker", ["--worker-cmd", custom])):
+            with self.subTest(runtime=runtime):
+                before = len(self.noted(f"{program}.args"))
+                run = self.new_run(f"{runtime} run  folder")
+                code, out = self.swarm(run, runtime, *command)
+                self.assertEqual(code, 0, out)
+                expected = []
+                for kind, session in zip(("work", "review"), self.noted(f"{program}.sessions")[before:]):
+                    brief = run / "private" / "briefs" / f"copy-stage-{kind}-attempt1.md"
+                    expected.append({
+                        "openclaw": ["agent", "--local", "--session-id", "swarm-copy-stage", "--message-file",
+                                     str(brief)],
+                        "claude": ["--print", "--session-id", session, brief.read_text(encoding="utf-8")],
+                        "custom-worker": [f"--run={run}", f"{run}/private/notes/copy-stage-{kind}.md",
+                                          "copy of stage", str(brief)]}[program])
+                self.assertEqual(self.noted(f"{program}.args")[before:], expected)
+
+    def test_d16fu5_a2_a_validator_gets_a_path_with_a_space_as_one_argument(self):
+        run = self.new_run("run folder")
+        (run / "copy").mkdir()
+        (run / "copy" / "public-copy.md").touch()
+        runner = swarm_runner.Runner(run, self.contract, {}, {}, "openclaw", "openclaw", stages=["copy"])
+        check = "import pathlib, sys; sys.exit([pathlib.Path(a).exists() for a in sys.argv[1:]] != [True, True])"
+        runner.contract["stages"]["copy"]["validators"] = [f"python3 -c '{check}' {{file}} {{sauce}} {{run_dir}}"]
+        self.assertEqual(runner.run_validators_for("copy", "copy/public-copy.md"), [])
+        self.assertEqual(len(runner.run_validators_for("copy", "copy/missing.md")), 1)
+
+    def test_d16fu5_a3_a_command_without_a_space_in_its_paths_is_unchanged(self):
+        custom = "worker -x '{stage} {item}' {kind}/{note} --at={run_dir} \"{brief}\" {other} \"\""
+        for command, expected in (
+                (swarm_runner.RUNTIME_TEMPLATES["openclaw"],
+                 ["openclaw", "agent", "--local", "--session-id", "swarm-copy-stage", "--message-file", "runs/a/b.md"]),
+                (custom, ["worker", "-x", "copy stage", "work/runs/a/n.md", "--at=runs/a", "runs/a/b.md",
+                          "{other}", ""])):
+            with self.subTest(command=command):
+                self.assertEqual(self.spawn("openclaw", command, "runs/a", "runs/a/b.md", "runs/a/n.md")[0], expected)
 
 
 if __name__ == "__main__":

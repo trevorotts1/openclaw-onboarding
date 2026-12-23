@@ -99,16 +99,16 @@ TRANSPORT_STAGES = {"image-generation-qc"}
 # contract"). A runtime with no entry here has no documented spawn contract
 # and the runner refuses it. Placeholders: {brief} {note} {item} {stage}
 # {kind} {run_dir}. The worker prints "SESSION: <id>" on stdout.
+# {brief_text} is the brief's whole text: no shell runs the command, so claude
+# cannot be told to read the file with $(...).
 # {session_uuid} is a new random UUID at every start, and is then the recorded
 # session: claude takes nothing else, and refuses a UUID it has used before.
 RUNTIME_TEMPLATES = {
     "generic-shell": None,  # requires --worker-cmd / SKILL71_WORKER_CMD
     "openclaw": "openclaw agent --local --session-id swarm-{stage}-{item} "
                 "--message-file {brief}",
-    "claude-nine": "claude --print --session-id {session_uuid} "
-                   "$(cat {brief})",
-    "claude-code": "claude --print --session-id {session_uuid} "
-                   "$(cat {brief})",
+    "claude-nine": "claude --print --session-id {session_uuid} {brief_text}",
+    "claude-code": "claude --print --session-id {session_uuid} {brief_text}",
     "sequential": None,  # same template machinery at concurrency 1
 }
 
@@ -150,6 +150,13 @@ WORK_BRIEFS = {
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def fill_command(template, values):
+    """Split the command, then fill in its {placeholders}: a path with a
+    space, or a whole brief, stays one argument and is never filled again."""
+    return [re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), arg)
+            for arg in shlex.split(template)]
 
 
 def item_number(item_id):
@@ -748,9 +755,9 @@ class Runner:
                   "item": str(node["item"]), "stage": node["stage"],
                   "kind": node["kind"], "run_dir": str(self.run_dir),
                   "session_uuid": assigned}
-        for key, val in values.items():
-            cmd = cmd.replace("{" + key + "}", val)
-        argv = shlex.split(cmd)
+        if "{brief_text}" in cmd:
+            values["brief_text"] = Path(brief_path).read_bytes().decode("utf-8")
+        argv = fill_command(cmd, values)
         started = self.clock.now()
         try:
             proc = subprocess.run(argv, text=True, capture_output=True,
@@ -797,11 +804,10 @@ class Runner:
         for raw in spec.get("validators", []):
             if raw.strip() == "gate:noop":
                 continue
-            cmd = raw.replace("{run_dir}", str(self.run_dir)) \
-                     .replace("{file}", str(self.run_dir / artifact_rel)) \
-                     .replace("{brand}", str(self.run_dir / "private" / "brand.json")) \
-                     .replace("{sauce}", "")
-            argv = shlex.split(cmd)
+            argv = fill_command(raw.replace("{sauce}", ""), {
+                "run_dir": str(self.run_dir),
+                "file": str(self.run_dir / artifact_rel),
+                "brand": str(self.run_dir / "private" / "brand.json")})
             argv = [sys.executable if a == "python3" else a for a in argv]
             proc = subprocess.run(argv, text=True, capture_output=True,
                                   cwd=str(SKILL_ROOT))

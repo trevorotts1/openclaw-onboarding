@@ -49,5 +49,6 @@ validate_design.py|test_validate_design.py
 assemble_page.py|test_assemble_page.py
 visual_repair.py|test_design_system_switch.py
 blind_compare.py|test_blind_compare.py
+swarm_runner.py|test_swarm_runner_session_id.py
 PAIRS
 )
