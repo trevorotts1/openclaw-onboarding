@@ -9,7 +9,8 @@
 Each command takes one of two switches:
   --look-only   score a page of any design system from pictures the caller names
                 (--picture full-390=PATH --picture full-1440=PATH, and the open form as
-                form-390 / form-1440); PATH sits inside <run_dir>, which may be any folder
+                form-390 / form-1440); PATH sits inside <run_dir>, which may be any folder, and
+                the picture is 390 or 1440 wide, or a whole multiple of it
   --live        score the two live pictures Skill 71 saves at ghl-install-test
 
 Without --look-only a run whose intake.json does not say design_system 2 prints
@@ -194,12 +195,11 @@ def word_hash(salt, word):
 
 
 def brief(run_dir, given, recorded):
-    """The JSON a flag names, else what the run recorded (the object itself or a path to it)."""
+    """The JSON a flag names, else what the run recorded (the object itself or a path in the run)."""
     value = given or recorded
     if not value or isinstance(value, dict):
         return value or None
-    path = Path(value)
-    return load_json(path if path.is_absolute() or path.exists() else run_dir / path)
+    return load_json(Path(given) if given and Path(given).exists() else run_dir / value)
 
 
 def cmd_packet(args, run_dir, stage):
@@ -214,6 +214,12 @@ def cmd_packet(args, run_dir, stage):
         given[role] = Path(path) if Path(path).exists() else run_dir / path
         if given[role].resolve().is_relative_to(folder):
             raise Refusal(f"picture {role} sits in {folder.name}/, which a new packet clears; move it")
+        width, wanted = picture(run_dir, role, given[role])["width"], int(role.rpartition("-")[2])
+        if width % wanted:
+            raise Refusal(f"picture {role} is {width} px wide; it must be {wanted} px or a whole multiple")
+    missing = [f"--picture full-{w}=PATH" for w in SCREENS if args.look_only and f"full-{w}" not in given]
+    if missing:
+        raise Refusal("--look-only needs " + " and ".join(missing))
     builder = (args.builder_session or write_review.reviewer_session_from_env()
                or write_review.receipt_author_session(run_dir, "responsive-html"))
     if unknown(builder):
@@ -226,9 +232,6 @@ def cmd_packet(args, run_dir, stage):
         full = {w: run_dir / rel for w, rel in LIVE_PICTURES.items()}
         form = "not pictured: the live look has the two live pictures only"
     elif args.look_only:
-        missing = [f"--picture full-{w}=PATH" for w in SCREENS if f"full-{w}" not in given]
-        if missing:
-            raise Refusal("--look-only needs " + " and ".join(missing))
         full = {w: given[f"full-{w}"] for w in SCREENS}
     else:
         page = run_dir / "responsive-html" / "index.html"
@@ -242,8 +245,8 @@ def cmd_packet(args, run_dir, stage):
     forms = [f"form-{w}" for w in SCREENS if f"form-{w}" in given]
     pictures += [picture(run_dir, role, given[role]) for role in forms]
     if not args.live and len(forms) < len(SCREENS):
-        kind = page_kinds.declared(run_dir, {})
-        if not args.look_only and kind and page_kinds.entry(kind)["action"] == "form":
+        kind = None if args.look_only else page_kinds.declared(run_dir, {})
+        if kind and page_kinds.entry(kind)["action"] == "form":
             raise Refusal("this page's buttons open a form and the open form is not pictured at both "
                           "widths; add --picture form-390=PATH --picture form-1440=PATH")
         form = "not pictured at both widths; if the page has a form, line 16 cannot score above 5"
@@ -361,7 +364,6 @@ def receipt_problems(receipt, packet, builders):
 
 
 def average(receipt):
-    # Rounded so 9.1 against 7.6 is a spread of 1.5, not 1.5000000000000009.
     return round(statistics.fmean(e["score"] for e in receipt["criteria"].values()), 4)
 
 
@@ -435,6 +437,7 @@ def look(run_dir, stage, folder):
     counted = [1, 2]
     # The twice-then-middle guard of shared-utils/page_qc.py. Not imported: the 999 repository
     # carries this skill without that file. test_visual_check.py holds the two to one rule.
+    # round(): 9.3 - 7.8 is 1.5000000000000009, and that is a spread of 1.5.
     if round(abs(averages[1] - averages[2]), 4) > rule["spread"]:
         looks[3], bad = read(3)
         if looks[3] is None:

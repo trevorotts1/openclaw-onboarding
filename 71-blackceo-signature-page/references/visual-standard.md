@@ -197,7 +197,8 @@ failing lines and their reasons.
 - `--live` looks at the two live pictures instead (stage `ghl-install-test`).
 - `--look-only` scores a page of any design system from pictures the caller names, for example one step
   of a multi-step set: `--picture full-390=<file> --picture full-1440=<file>`, and `form-390` and
-  `form-1440` for the open form. The files sit inside the folder given as `<run_dir>`.
+  `form-1440` for the open form. The files sit inside the folder given as `<run_dir>` and are 390 or
+  1440 pixels wide, or a whole multiple of it. Give each page its own folder.
 - The shared popup is opened and pictured by `packet` itself. A form of any other kind has to be
   pictured open by the builder and named with `--picture`; an opt-in page without it gets no packet.
 
