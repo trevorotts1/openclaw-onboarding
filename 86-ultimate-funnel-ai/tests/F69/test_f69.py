@@ -68,7 +68,8 @@ class TestHistoryListF69A2(unittest.TestCase):
         self.assertEqual(("2026-12-22T14:10:00Z", "owner_app"), (entries[1]["at"], entries[1]["by"]))
         self.assertEqual(entries[1]["at"], entries[0]["at"])
         self.assertEqual(entries[1]["by"], entries[0]["by"])
-        self.assertTrue(entries[0]["description"])
+        self.assertTrue(entries[0]["description"].startswith("time not recorded"), entries[0]["description"])
+        self.assertIn("maker unknown", entries[0]["description"])
 
     def test_history_list_without_any_stored_time_is_refused_and_writes_nothing(self):
         world = fx.World(self)
@@ -510,7 +511,7 @@ class TestF64ContractAndDispatcher(unittest.TestCase):
         self.assertNotIn("origin", versions_card)
         self.assertEqual(no_origin["details"], versions_card["content"])
 
-    def test_history_still_answers_when_the_frozen_card_event_contract_lacks_the_app_kinds(self):
+    def test_history_list_card_is_written_when_the_frozen_card_event_contract_has_the_app_kinds(self):
         world = fx.World(self)
         world.store = fx.stand_ins.StoreStandIn(host=world.host, now=world.clock)
         world.history = PageHistory(world.store, world.host, world.clock)
@@ -520,8 +521,32 @@ class TestF64ContractAndDispatcher(unittest.TestCase):
         self.assertEqual("done", answer["state"], answer["message"])
         fx.check_history_list(answer["details"])
         self.assertEqual([1], [entry["revision"] for entry in answer["details"]["entries"]])
-        self.assertEqual([], [e for e in world.store.events("client-a", "run-a")
-                              if e.get("card_kind") in fx.APP_CARD_KINDS])
+        cards = fx.app_cards(world, "history_list")
+        self.assertEqual(1, len(cards))
+        self.assertEqual(answer["details"], cards[0]["content"])
+        self.assertEqual({"kind": "page", "id": "run-a:solo:A"}, cards[0]["record"])
+
+    def test_a_card_the_contract_refuses_fails_the_command(self):
+        class RefusingStore(fx.stand_ins.StoreStandIn):
+            def __init__(self, **more):
+                super().__init__(**more)
+                self.emitted = []
+
+            def emit(self, event):
+                self.emitted.append(event.get("card_kind"))
+                if event.get("card_kind") in fx.APP_CARD_KINDS:
+                    raise records.ContractError("card_event", [])
+                return super().emit(event)
+
+        world = fx.World(self)
+        world.store = RefusingStore(host=world.host, now=world.clock)
+        world.history = PageHistory(world.store, world.host, world.clock)
+        fx.add_revision(world, fx.SAVED_PAGE, revision=1)
+        fx.emit_page_card(world, "run-a:solo:A", 1, lines=["Started."], at="2026-12-22T14:10:00Z")
+        with self.assertRaises(records.ContractError):
+            world.handle(fx.read_command("page.history"))
+        self.assertEqual(["page", "history_list"], world.store.emitted)
+        self.assertEqual([], fx.app_cards(world))
 
     def test_unknown_action_and_other_modules_action_are_refused_unsupported(self):
         world = fx.World(self)
