@@ -126,13 +126,16 @@ def render(destination):
 
 
 def write(host, client_id, run_id, destination, *, page_key=None, filename=None):
-    """Keep the chooser script in the run's folder and return the workspace path for `page.install`'s chooser_file."""
+    """Keep the main page's chooser script in the run's folder and return the workspace path for `chooser_file`."""
     if not isinstance(client_id, str) or not client_id.strip():
         raise NoClient("no client is named")
+    records.check("destination", destination)
+    main_key = destination["default_page_key"]
+    if page_key is not None and page_key != main_key:
+        raise ChooserError(f"The chooser is only for the main page {main_key!r}, not {page_key!r}.")
     script = render(destination)
     if filename is None:
-        key = page_key or destination["default_page_key"] or "main"
-        filename = f"chooser/{_safe_name(key)}-chooser.html"
+        filename = f"chooser/{_safe_name(main_key or 'main')}-chooser.html"
     return host.keep_file(client_id, run_id, filename, script.encode("utf-8"))
 
 

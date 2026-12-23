@@ -15,6 +15,7 @@ for entry in (str(ENGINE), str(HERE)):
 
 import support  # noqa: E402
 from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
+from ufa.core.contracts.interfaces import NoClient  # noqa: E402
 from ufa.experiments.assignment import chooser  # noqa: E402
 from ufa.experiments.assignment.chooser import Chooser, ChooserError  # noqa: E402
 
@@ -124,6 +125,10 @@ class TestChooserConfig(unittest.TestCase):
             self.assertEqual(Chooser().script(destination), host.fetch_file("client-a", "run-a", kept).decode("utf-8"))
             self.assertEqual([], host.children)
             self.assertEqual([], checked)
+            with self.assertRaises(ChooserError):
+                chooser.write(host, "client-a", "run-a", destination, page_key="solo")
+            with self.assertRaises(NoClient):
+                chooser.write(host, "", "run-a", destination)
 
 
 class TestNoHostingOrProvider(unittest.TestCase):
