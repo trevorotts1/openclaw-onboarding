@@ -8,15 +8,18 @@ through the real scripts/write_review.py, and the stage gate runs offline.
 """
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -25,9 +28,10 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 SKILL_ROOT = ROOT
-sys.path.insert(0, str(SCRIPTS))
+sys.path[:0] = [str(SCRIPTS), str(ROOT / "tests")]
 import render_page  # noqa: E402
 import stage_gate  # noqa: E402
+import test_version_lockstep  # noqa: E402
 import visual_check  # noqa: E402
 import visual_repair  # noqa: E402
 import write_review  # noqa: E402
@@ -37,7 +41,6 @@ SHARED = next((p / "shared-utils" for p in ROOT.parents
                if (p / "shared-utils" / "signature_launch" / "design").is_dir()), None)
 STAGE_CONTRACT = json.loads((ROOT / "references" / "stage-contract.json").read_text(encoding="utf-8"))
 RUN_SCHEMA_SHA = "4ecb1f8dde3ac43c0c9c8a3e484a6f5674243cb8f60bdd897eea0a1eeebf482e"
-VERSION = "1.3.42"
 # The five written rules this piece touches (SKILL.md is checked by its version line and
 # section instead, because the integrator bumps its version line after D16).
 ADD_ONLY_DOCS = {
@@ -48,6 +51,11 @@ ADD_ONLY_DOCS = {
     "adapters/openclaw/README.md": (3755, "54bf89009ad07162c6b482bcf6738b2346f4f40690202d5cdf0cd363468614a1"),
 }
 GOOD_REASON = "In section 1 the page is clean, readable and clearly made for this test."
+TYPE_TOO_SMALL = {"low": {"type": 7}, "reason": "In section 1 the type is too small and tightly set."}
+# How fx.repair() is called for a real two-round pass and for a reviewer that never answers.
+TWO_ROUNDS = {"plan": [TYPE_TOO_SMALL, {"default": 9}]}
+SILENT = {"reviewer": False, "extra_env": {"SKILL71_REVIEWER_CMD": f"{shlex.quote(EXEC)} -c pass"}}
+ENGINE_RIG = ROOT.parent / "86-ultimate-funnel-ai" / "tests" / "F22" / "rig.py"
 
 PAGE = """<!doctype html>
 <html lang="en">
@@ -133,10 +141,13 @@ scores = {}
 for line in packet["lines_to_score"]:
     scores[line] = {"score": low.get(line, entry.get("default", 9)), "note": reason}
 auto = entry.get("auto") or []
+averages = entry.get("averages") or {}  # {"1": 9.8, "2": 8}: one score for every line of that look
 verdict = entry.get("verdict") or ("fail" if (low or auto) else "pass")
 defects = entry.get("defects") or (["the planned defect shows on this look"] if verdict == "fail" else [])
 packet_rel = (folder / "packet.json").relative_to(run_dir).as_posix()
-for number in (1, 2):
+for number in map(int, (flag("--looks") or "1 2").split()):
+    if str(number) in averages:
+        scores = {line: {"score": averages[str(number)], "note": reason} for line in scores}
     argv = ["write_review.py", str(run_dir), stage, f"visual-check-{number}",
             "--artifact", packet_rel, "--author-session", packet.get("builder_session") or "builder-session-1",
             "--scores", json.dumps(scores), "--verdict", verdict,
@@ -149,6 +160,40 @@ for number in (1, 2):
     if code != 0:
         sys.exit(1)
 sys.exit(0)
+'''
+
+# One stand-in for the claude and openclaw programs. As claude it keeps the real program's two
+# rules for --session-id: a valid UUID, and never one that was used before on this machine.
+PROGRAM_SCRIPT = r'''"""TEST-ONLY claude and openclaw: starts the scripted reviewer in the named session."""
+import json
+import os
+import re
+import sys
+import uuid
+from pathlib import Path
+
+name, args = sys.argv[1], sys.argv[2:]
+session = args[args.index("--session-id") + 1]
+known = Path(os.environ["SKILL71_TEST_MACHINE"]) / f"{name}.sessions"
+used = known.read_text(encoding="utf-8").split() if known.is_file() else []
+if name == "claude":
+    brief = args[-1]
+    try:
+        uuid.UUID(session)
+    except ValueError:
+        sys.exit("Error: Invalid session ID. Must be a valid UUID.")
+    if session in used:
+        sys.exit(f"Error: Session ID {session} is already in use.")
+    os.environ["CLAUDE_CODE_SESSION_ID"] = session  # as the real program does for its own commands
+else:
+    brief = Path(args[args.index("--message-file") + 1]).read_text(encoding="utf-8")
+known.write_text(" ".join([*used, session]), encoding="utf-8")
+round_no, stage = re.match(r"# Skill 71 look, round (\d) of 3 \(([a-z-]+)\)", brief).groups()
+if json.loads(Path(os.environ["SKILL71_TEST_PLAN"]).read_text(encoding="utf-8"))[0].get("crash"):
+    sys.exit(1)
+looks = "3" if "The verify command asked for a third look" in brief else "1 2"
+os.execv(sys.executable, [sys.executable, os.environ["SKILL71_TEST_REVIEWER"],
+                          "--stage", stage, "--round", round_no, "--looks", looks])
 '''
 
 
@@ -250,6 +295,12 @@ class Fixture:
     def round_doc(self, number):
         return json.loads((self.folder() / f"round-{number}.json").read_text(encoding="utf-8"))
 
+    def records(self):
+        """{file: its status} of every JSON record of a look and of its repairs."""
+        private = self.run_dir / "private"
+        return {path.relative_to(private).as_posix(): json.loads(path.read_text(encoding="utf-8")).get("status")
+                for name in ("visual-check", "repairs") for path in sorted((private / name).rglob("*.json"))}
+
     def report(self):
         return json.loads((self.run_dir / "private" / "repairs" / "responsive-html" / "report.json").read_text(encoding="utf-8"))
 
@@ -276,12 +327,30 @@ class ContractAndDocsTest(unittest.TestCase):
     def test_d16_a2_run_events_schema_is_byte_identical(self):
         self.assertEqual(sha_file(ROOT / "references" / "run-events.schema.json"), RUN_SCHEMA_SHA)
 
-    def test_d16_a6_version_markers_are_unchanged_and_equal(self):
-        lines = (ROOT / "SKILL.md").read_text(encoding="utf-8").splitlines()
-        version_line = next(l for l in lines[1:] if l.startswith("version:"))
-        self.assertEqual(version_line.split(":", 1)[1].strip(), VERSION)
-        self.assertEqual((ROOT / "VERSION").read_text(encoding="utf-8").strip(), VERSION)
-        self.assertEqual((ROOT / "skill-version.txt").read_text(encoding="utf-8").strip(), VERSION)
+    def assert_version_markers_equal(self, root):
+        head = re.search(r"^## \[?(\d+(?:\.\d+)+)", (root / "CHANGELOG.md").read_text(encoding="utf-8"), re.M)
+        markers = {**test_version_lockstep.stamps(root), "CHANGELOG.md": head and head.group(1)}
+        self.assertEqual(len(set(markers.values())), 1, markers)
+
+    def test_d16_a6_the_four_version_markers_are_equal(self):
+        self.assert_version_markers_equal(ROOT)
+
+    def test_d16fu2_a7_a_version_marker_that_differs_is_seen(self):
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        names = ("VERSION", "skill-version.txt", "SKILL.md", "CHANGELOG.md")
+        for changed in names:
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory(prefix="d16-") as tmp:
+                for name in names:
+                    text = (ROOT / name).read_text(encoding="utf-8")
+                    (Path(tmp) / name).write_text(
+                        text.replace(version, "0.0.1", 1) if name == changed else text, encoding="utf-8")
+                with self.assertRaises(AssertionError):
+                    self.assert_version_markers_equal(Path(tmp))
+
+    def test_d16fu2_a5_the_999_route_section_says_the_installer_provides_caf(self):
+        text = " ".join((ROOT / "repo-integration" / "skill71-999-route-section.md").read_text(encoding="utf-8").split())
+        self.assertIn("The 999 installer provides it (N01): `installer-registration/caf/install_caf.py`", text)
+        self.assertNotIn("does not provision it", text)
 
     def test_d16_a1_the_five_written_rules_only_gained_lines(self):
         for rel, (size, digest) in ADD_ONLY_DOCS.items():
@@ -572,6 +641,225 @@ class RepairLoopTest(FixtureCase):
             path = fx.run_dir / "private" / "approvals" / f"bad-{index}.json"
             write_json(path, record)
             self.assertIsNone(visual_repair.recorded_paid_approval(fx.run_dir, "a1", "IMG-001"), record)
+
+
+class ReviewerSessionTest(FixtureCase):
+    """D16FU2: the reviewer really starts, in a session of its own that the records name."""
+
+    def setUp(self):
+        self.machine = Path(tempfile.mkdtemp(prefix="d16-machine-")).resolve()
+        self.addCleanup(shutil.rmtree, self.machine, True)
+        program = self.machine / "program.py"
+        program.write_text(PROGRAM_SCRIPT, encoding="utf-8")
+        (self.machine / "bin").mkdir()
+        for name in ("claude", "openclaw"):
+            path = self.machine / "bin" / name
+            path.write_text(f'#!/bin/sh\nexec {shlex.quote(EXEC)} {shlex.quote(str(program))} {name} "$@"\n',
+                            encoding="utf-8")
+            path.chmod(0o755)
+
+    def look(self, fx, *args, plan=({"default": 9},), **env):
+        """One visual_repair run by the built-in route; the only programs on its PATH are the stand-ins."""
+        return fx.repair(*args, plan=list(plan), reviewer=False, extra_env={
+            "PATH": str(self.machine / "bin"), "SKILL71_TEST_MACHINE": str(self.machine),
+            "SKILL71_TEST_REVIEWER": str(fx.reviewer_script), **env})
+
+    def started(self, name="claude"):
+        path = self.machine / f"{name}.sessions"
+        return path.read_text(encoding="utf-8").split() if path.is_file() else []
+
+    def reviewers(self, fx, stage="responsive-html"):
+        """{look number: reviewer_session} of the receipts on disk."""
+        found = {}
+        for path in sorted((fx.run_dir / "private" / "reviews" / stage).glob("visual-check-*.review.json")):
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            self.assertIs(receipt["independent_review"], True)
+            self.assertNotEqual(receipt["reviewer_session"], receipt["author_session"])
+            found[int(path.name[len("visual-check-")])] = receipt["reviewer_session"]
+        return found
+
+    def test_d16fu2_a1_claude_starts_because_the_session_id_is_a_uuid(self):
+        for runtime in ("claude-nine", "claude-code"):
+            with self.subTest(runtime=runtime):
+                code, out = self.look(self.make(), "--runtime", runtime)
+                self.assertEqual(code, 0, out)
+        # the default route: no runtime is named and the builder is a Claude Code session itself
+        fx, builder = self.make(), str(uuid.uuid4())
+        code, out = self.look(fx, OPENCLAW_SESSION_ID="", CLAUDE_CODE_SESSION_ID=builder)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.started()), 3)
+        self.assertEqual([str(uuid.UUID(x)) for x in self.started()], self.started())
+        self.assertNotIn(builder, self.started())
+        self.assertEqual(set(self.reviewers(fx).values()), {self.started()[-1]})
+
+    def test_d16fu2_a2_every_start_on_one_machine_has_its_own_id(self):
+        first, second = self.make(), self.make()
+        low = {"low": {"type": 7}, "reason": "In section 1 the type is too small and tightly set."}
+        code, out = self.look(first, "--runtime", "claude-nine", plan=[low, {"default": 9}])  # two rounds
+        self.assertEqual(code, 0, out)
+        code, out = self.look(second, "--runtime", "claude-nine", plan=[{"crash": True}])
+        self.assertEqual((code, second.round_doc(1)["status"]), (1, "no_sight"), out)
+        code, out = self.look(second, "--runtime", "claude-nine")  # the same round of the same page again
+        self.assertEqual(code, 0, out)
+        for fx in (first, second):  # the other stage
+            flat(fx.run_dir / "ghl-install-test" / "evidence" / "mobile.png", 390, 1000)
+            flat(fx.run_dir / "ghl-install-test" / "evidence" / "desktop.png", 1440, 1000)
+            code, out = self.look(fx, "--live", "--runtime", "claude-nine")
+            self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.started()), 6)
+        self.assertEqual(len(set(self.started())), 6)
+
+    def test_d16fu2_a2_a3_the_third_look_is_a_new_start_and_the_record_and_receipts_name_both(self):
+        fx = self.make()
+        code, out = self.look(fx, "--runtime", "claude-nine", plan=[{"averages": {"1": 9.8, "2": 8, "3": 8.6}}])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fx.round_doc(1)["counted"], [3])
+        self.assertEqual(len(set(self.started())), 2)
+        self.assertEqual(fx.round_doc(1)["reviewer_sessions"], self.started())
+        one, two = self.started()
+        self.assertEqual(self.reviewers(fx), {1: one, 2: one, 3: two})
+        self.assertIn("visual-check-1 and visual-check-2 are another session's: leave them as they are.",
+                      (fx.folder() / "reviewer-brief-round-1-third.md").read_text(encoding="utf-8"))
+
+    def test_d16fu2_a3_the_new_id_is_never_the_builders(self):
+        builder, other = str(uuid.uuid4()), str(uuid.uuid4())
+        template = visual_repair.reviewer_template(mock.Mock(reviewer_cmd=None, runtime="claude-nine"))
+        with mock.patch.object(visual_repair.uuid, "uuid4", side_effect=[builder, other]):
+            self.assertEqual(visual_repair.reviewer_session_id("responsive-html", 1, builder.upper(), template), other)
+
+    def test_d16fu2_a4_openclaw_keeps_the_readable_name_for_the_whole_round(self):
+        fx, name = self.make(), "skill71-look-responsive-html-r1"
+        code, out = self.look(fx, "--runtime", "openclaw", plan=[{"averages": {"1": 9.8, "2": 8, "3": 8.6}}])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.started("openclaw"), [name, name])
+        self.assertEqual(fx.round_doc(1)["reviewer_sessions"], [name, name])
+        self.assertEqual(self.reviewers(fx), {1: name, 2: name, 3: name})
+        self.assertNotIn("another session's",
+                         (fx.folder() / "reviewer-brief-round-1-third.md").read_text(encoding="utf-8"))
+
+    def test_d16fu2_a4_a_custom_command_keeps_the_readable_name(self):
+        name = "skill71-look-responsive-html-r1"
+        keep_name = shlex.quote('printf %s "$1" > "$0"; shift; exec "$@"')
+        for by_flag in (True, False):
+            with self.subTest(by_flag=by_flag):
+                fx = self.make()
+                seen = self.tmp / "session.txt"
+                command = f"/bin/sh -c {keep_name} {shlex.quote(str(seen))} {{session}} {fx.reviewer_cmd()}"
+                args, env = (["--reviewer-cmd", command], {}) if by_flag else ([], {"SKILL71_REVIEWER_CMD": command})
+                code, out = self.look(fx, *args, SKILL71_RUNTIME="claude-nine", **env)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(seen.read_text(encoding="utf-8"), name)
+                self.assertEqual(fx.round_doc(1)["reviewer_sessions"], [name])
+                self.assertEqual(self.reviewers(fx), {1: name, 2: name})
+
+
+class EarlierRunTest(FixtureCase):
+    """D16FU3: what an earlier run recorded in the same run folder never counts for this run."""
+
+    def passed_before(self):
+        fx = self.make()
+        code, out = fx.repair(**TWO_ROUNDS)
+        self.assertEqual((code, fx.round_doc(1)["status"], fx.round_doc(2)["status"]), (0, "failed", "passed"), out)
+        return fx
+
+    def test_d16fu3_a1_a_reviewer_that_never_answers_leaves_only_its_own_records(self):
+        fx = self.passed_before()
+        code, out = fx.repair(**SILENT)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(fx.records(), {
+            "visual-check/responsive-html/packet.json": None,
+            "visual-check/responsive-html/result.json": "no_sight",
+            "visual-check/responsive-html/round-1.json": "no_sight",
+            "repairs/responsive-html/report.json": "no_sight"})
+
+    def test_d16fu3_a2_a_run_that_stops_before_its_first_round_leaves_no_old_pass(self):
+        def gone(fx):
+            (fx.run_dir / "conversion-plan.json").unlink()
+
+        def switched_off(fx):
+            write_json(fx.run_dir / "intake.json", {"page_kind": "sales"})
+
+        for name, change, how, wanted in (
+                ("the packet is refused", gone, {}, 1),
+                ("the builder is unknown", None, {"extra_env": {"OPENCLAW_SESSION_ID": ""}}, 1),
+                ("no reviewer is configured", None, {"reviewer": False, "extra_env": {"SKILL71_RUNTIME": "other"}}, 1),
+                ("design system 2 is switched off", switched_off, {}, 0)):
+            with self.subTest(name):
+                fx = self.passed_before()
+                if change:
+                    change(fx)
+                code, out = fx.repair(**how)
+                self.assertEqual(code, wanted, out)
+                self.assertNotIn("passed", fx.records().values())
+
+    def test_d16fu3_a2_a_crash_before_the_first_round_leaves_no_old_pass(self):
+        fx = self.passed_before()
+        with mock.patch.object(visual_repair, "make_packet", side_effect=RuntimeError("TEST-ONLY crash")), \
+                self.assertRaises(RuntimeError):
+            fx.repair()
+        self.assertEqual(fx.records(), {})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(visual_check.main(["verify", str(fx.run_dir)]), 1)
+        self.assertIn("there is no packet for this look", out.getvalue())
+
+    def test_d16fu3_a2_old_records_that_cannot_be_removed_stop_the_run_as_an_error(self):
+        fx = self.passed_before()
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("TEST-ONLY")):
+            code, out = fx.repair()
+        self.assertEqual(code, 2, out)  # 0 and 1 would send a caller to the old records
+        self.assertIn("could not be removed", out)
+
+    def test_d16fu3_a4_the_new_runs_own_rounds_all_stay_in_order(self):
+        fx = self.passed_before()
+        code, out = fx.repair(plan=[TYPE_TOO_SMALL] * 3)
+        self.assertEqual(code, 1, out)
+        rounds = [fx.round_doc(number) for number in (1, 2, 3)]
+        self.assertEqual([(r["round"], r["status"]) for r in rounds], [(1, "failed"), (2, "failed"), (3, "blocked")])
+        self.assertEqual([len(r["reviewer_sessions"]) for r in rounds], [1, 1, 1])
+        self.assertTrue(any("type is 7" in line for line in fx.report()["failing_lines"]))
+
+
+@unittest.skipUnless(ENGINE_RIG.is_file(), "Skill 86 is not in this tree")
+class EngineReaderTest(FixtureCase):
+    """D16FU3-A3: Skill 86's own reader and its two callers, on the folder the real repair loop leaves."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("d16_f22_rig", ENGINE_RIG)
+        f22 = self.f22 = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", list(sys.path)):
+            spec.loader.exec_module(f22)
+        fx = self.make()
+
+        class Host(f22.ScriptedSkill71Host):
+            def _write_look(self, run_dir, look_only):  # the rig's scripted look: here the real loop runs
+                return self._answer(*fx.repair(**self.next_look))
+
+        self.rig = f22.Rig(self, host_class=Host)
+        fx.run_dir = Path(self.rig.host.run_folder(f22.CLIENT, f22.RUN))
+        write_json(fx.run_dir / "conversion-plan.json", {"schema": "TEST-ONLY plan", "temperature": "cold"})
+
+    def look(self, how):
+        """(page.build's look, page.check's look, the rounds the reader finds after each), as (says passed, status)."""
+        self.rig.host.next_look = how
+        build = self.f22.fresh_command("page.build")
+        build["inputs"]["page_kind"] = "sales"
+        read = sys.modules["ufa.adapters.skill71.skill71"].read_look_reports
+        found = []
+        for command in (build, self.f22.fresh_command("page.check")):
+            result = self.rig.adapter.handle(command)
+            details = result["details"] or {}
+            receipt = details.get("look_receipt") or {}
+            found.append((result["state"] == "done" and details.get("passed", True), receipt.get("status")))
+            found.append([item["doc"]["status"] for item in
+                          read(self.rig.host, self.f22.CLIENT, self.f22.RUN, "responsive-html")])
+        return found
+
+    def test_d16fu3_a3_a_real_pass_is_reported_and_an_old_one_is_not(self):
+        real = [(True, "passed"), ["failed", "passed"]] * 2
+        self.assertEqual(self.look(TWO_ROUNDS), real)
+        self.assertEqual(self.look(SILENT), [(False, "no_sight"), ["no_sight"]] * 2)
+        self.assertEqual(self.look(TWO_ROUNDS), real)
+        self.assertEqual(self.look({"extra_env": {"OPENCLAW_SESSION_ID": ""}}), [(False, None), []] * 2)  # no packet
 
 
 if __name__ == "__main__":
