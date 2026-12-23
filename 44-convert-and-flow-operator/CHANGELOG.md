@@ -1,3 +1,7 @@
+## [v2.1.56] - 2026-12-23 - version level with the 999 edition
+
+- Version stamp only: the 999 edition of this skill already carries v2.1.56, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number. No behavior changed.
+
 ## [v2.1.51] - 2026-11-12 - a notice to the owner's own contact needs no pre-approval
 
 - `tools/engine/cli_anything/gohighlevel/utils/safety_gate.py` `owner_notice_exempt`: one SMS or email to exactly the contact id in `CAF_OWNER_CONTACT_ID` (set at install) passes the write gate without an approval record. Fail closed: location still whitelisted, POST to `/conversations/messages` only, type SMS or Email, no conversation id / cc / bcc / extra recipients, and any other recipient still needs approval. `INSTALL.md` and `SKILL.md` document the variable. Tests in `tools/engine/tests/test_safety_gate_approval.py`.
