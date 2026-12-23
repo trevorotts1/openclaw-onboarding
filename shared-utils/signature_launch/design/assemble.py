@@ -170,7 +170,8 @@ def _is_ghl_media_url(url):
         return False
     if host == "leadconnectorhq.com" or host.endswith(".leadconnectorhq.com"):
         return True
-    return host == "storage.googleapis.com" and "/msgsndr/" in (parsed.path or "")
+    return (host == "storage.googleapis.com" and parsed.scheme == "https"
+            and (parsed.path or "").startswith("/msgsndr/"))
 
 
 def _design_system_2(intake):

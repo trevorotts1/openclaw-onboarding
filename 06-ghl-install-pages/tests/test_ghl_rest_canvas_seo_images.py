@@ -68,6 +68,17 @@ class TestIsGhlMediaUrl:
         # Public GCS but NOT the GHL /msgsndr/ namespace — reject.
         assert rc.is_ghl_media_url("https://storage.googleapis.com/other/x.png") is False
 
+    def test_gcs_msgsndr_not_at_path_start_is_not_media(self):
+        # /msgsndr/ anywhere below another bucket is not the GHL media namespace — reject.
+        assert rc.is_ghl_media_url(
+            "https://storage.googleapis.com/other-bucket/msgsndr/a.png"
+        ) is False
+
+    def test_http_gcs_msgsndr_is_not_media(self):
+        assert rc.is_ghl_media_url(
+            "http://storage.googleapis.com/msgsndr/loc123/media/hero.png"
+        ) is False
+
     @pytest.mark.parametrize("bad", [
         "https://cdn.unsplash.com/photo.jpg",   # external hot-link
         "http://example.com/img.png",           # external + non-https
