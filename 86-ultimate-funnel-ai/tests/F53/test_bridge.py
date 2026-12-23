@@ -132,10 +132,10 @@ class TestReadAndPermissionTranslation(unittest.TestCase):
 
             second, _ = ask_ok(w, {**request, "plan": "Send the report a second time."}, command_id="ask-2", request_key="key-2")
             self.assertNotEqual(first, second)
-            w.cc.owner_decides(second, via="chat", approver="invited-owner:0123456789abcdef")
+            w.cc.owner_decides(second, via="chat", approver="invited-owner:0123abcd")
             chat = w.adapter.read("client-a", second)
             self.assertEqual("chat", chat["decided_in"])
-            self.assertEqual("invited-owner:0123456789abcdef", chat["decided_by"]["id"], "an opaque owner id stays as it is")
+            self.assertEqual("invited-owner:0123abcd", chat["decided_by"]["id"], "an opaque owner id stays as it is")
             self.assertNotIn("@", chat["decided_by"]["id"])
 
     def test_the_plan_hash_binds_every_field_of_the_yes(self):
