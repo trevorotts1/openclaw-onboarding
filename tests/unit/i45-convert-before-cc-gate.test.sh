@@ -59,7 +59,8 @@ grep -q FAIL_INSTALL <<<"$OUT" && ok "board checks only, but no converter runs n
 
 # Updater half: the re-proof after the converter (extracted from update-skills.sh).
 US="$ROOT/update-skills.sh"
-awk '/^  # Item 45: the CC refresh above deferred/{f=1} f{print} /^  # WS20 step 6 record:/{exit}' "$US" | sed '$d' > "$T/reproof.sh"
+{ awk '/^_oc_prove_deferred_zhe\(\) \{$/{f=1} f{print} f && /^\}$/{exit}' "$US"
+  awk '/^  # Item 45: the CC refresh above deferred/{f=1} /^  # WS20 step 6 record:/{exit} f{print}' "$US"; } > "$T/reproof.sh"
 grep -q 'deferred-until-conversion' "$T/reproof.sh" || { bad "re-proof block not found in update-skills.sh"; exit 1; }
 # reproof_case <name> <prover-rc> <zheGateStatus> [failing checks] [converter's command-center line]
 #   -> sets OUT (FATAL=<latch> STATE=<json>)

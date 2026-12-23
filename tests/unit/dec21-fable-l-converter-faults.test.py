@@ -336,11 +336,28 @@ class U35ContentCurrentConvert(_BoxFixture):
     FUNCS = ("_oc_bound_pin", "_registry_parity_ocjson", "_oc_root_dir", "_oc_already_converted",
              "_oc_retired_sweep_due", "_oc_retired_catchup_due", "_oc_repair_due",
              "_oc_catchup_pending_with_retired_marker", "_oc_run_retired_catchup", "_oc_cc_field",
-             "oc_convert_core_company", "_c8_convert_before_gate_exit", "_oc_catchup_before_ghl_exit", "_content_current_exit")
+             "oc_convert_core_company", "_c8_convert_before_gate_exit", "_oc_catchup_before_ghl_exit", "_content_current_exit",
+             "_oc_convert_again_after_unify", "_oc_prove_deferred_zhe", "oc_resolve_workspace_announced",
+             "oc_file_size_bytes", "link_shared_core_files")
+    MAIN = (("  oc_convert_core_company convert", "  # WS20 step 7: own files"),
+            ("  if link_shared_core_files; then", "  # v17.0.21: make roll-time activation"),
+            ("  # ONB-UNIFYORDER: unification failed after the stamp", '  if [ "${_REASONING_GUARD_RC'))
 
     def content_current_exit(self, root):
+        return self.updater(root, ["_content_current_exit"])
+
+    def full_pass(self, root):
+        """The real main() lines: convert, unify the shared files, exit-2 verdicts."""
         src = (REPO / "update-skills.sh").read_text(encoding="utf-8").splitlines()
-        lib = ["oc_run_warn() { echo \"WARN $*\"; }", "wire_ghl_mcp() { return 0; }"] + [
+        src, body = src[src.index("main() {"):], ["_CC_CONVERT_FATAL=no", "_SHAREDCORE_STATUS=ok", "full_pass() {"]
+        for first, end in self.MAIN:
+            start = next(i for i, line in enumerate(src) if line.startswith(first))
+            body += src[start:next(i for i in range(start, len(src)) if src[i].startswith(end))]
+        return self.updater(root, body + ["return 0; }", "full_pass"])
+
+    def updater(self, root, body):
+        src = (REPO / "update-skills.sh").read_text(encoding="utf-8").splitlines()
+        lib = ["set -euo pipefail", "oc_core_files() { return 0; }", "oc_run_warn() { echo \"WARN $*\"; }", "wire_ghl_mcp() { return 0; }"] + [
             "%s() { return 0; }" % n for n in ("migrate_backups_out_of_departments", "_m5_marker_sweep",
                                                "oc_zhc_welcome_step", "frontdoor_final_verdict",
                                                "oc_dec8_record_cc_from_call")]
@@ -348,8 +365,9 @@ class U35ContentCurrentConvert(_BoxFixture):
             start = next(i for i, line in enumerate(src) if line.lstrip().startswith("%s() {" % name))
             indent = src[start][:len(src[start]) - len(src[start].lstrip())]
             lib += src[start:src.index(indent + "}", start) + 1]
+        (self.tmp / "roll.log").unlink(missing_ok=True)
         path = self.tmp / "content-current.sh"
-        path.write_text("\n".join(lib + ["_content_current_exit"]) + "\n", encoding="utf-8")
+        path.write_text("\n".join(lib + body) + "\n", encoding="utf-8")
         env = dict(os.environ, HOME=str(Path(root).parent), PATH=str(self.stub) + os.pathsep + os.environ["PATH"],
                    STUB_BOX=str(root), STUB_JOBS=str(self.stub / "jobs.json"), OPENCLAW_ROOT=str(root),
                    OC_ROOT=str(root), OC_CONFIG=str(root), SKILLS_DIR=str(REPO), EXTRACTED_DIR="", ONBOARDING_DIR="",
@@ -386,6 +404,71 @@ class U35ContentCurrentConvert(_BoxFixture):
         # nothing pending on the next clean rerun: no converter apply at all
         again = self.content_current_exit(root)
         self.assertNotIn("[core-company]", again.stdout + again.stderr)
+
+    def stale_copy(self, name):
+        """An unfinished converted box whose CEO got new rules in this run: one head still reads the old ones."""
+        root = self.fresh(name)
+        self.assertIn("STATUS=consolidated", self.run_conv(root).stdout)
+        workspace = Path(root) / "workspace"
+        for shared in SHARED:
+            (workspace / shared).write_text("canonical %s\nrule of this run\nend\n" % shared, encoding="utf-8")
+            (Path(root) / "agents" / "main" / shared).unlink()
+        # the CEO's USER.md is a link, so the converter's own drift repair finds no canonical folder to copy from
+        (workspace / "USER.md").rename(Path(root) / "owner.md")
+        (workspace / "USER.md").symlink_to(Path(root) / "owner.md")
+        copy = workspace / "departments" / "creative-media" / "AGENTS.md"
+        copy.write_text("canonical AGENTS.md\nrule of the last run\nend\n", encoding="utf-8")
+        receipt = self.receipt(root)
+        receipt["completed"] = False
+        write_json(workspace / ".core-company-convert.receipt.json", receipt)
+        return root, copy
+
+    def assert_finished(self, root, copy, out):
+        self.assertIn("heads proof: shared copy differs from the CEO's: dept-creative-media/AGENTS.md", out)
+        self.assertEqual(copy.read_bytes(), (Path(root) / "workspace" / "AGENTS.md").read_bytes(), out)
+        receipt = self.receipt(root)
+        self.assertEqual((receipt["completed"], receipt["pending"]), (True, {}), out)
+
+    def test_heads_proof_that_unification_settles_does_not_fail_the_run(self):
+        """The convert reads a copy the same run makes equal only later: the second pass finishes the box, and
+        with it the receipt row of an agent somebody put back after its retirement."""
+        from test_r1_retired_folders import make_agent_folder
+        root, copy = self.stale_copy("heads-timing")
+        aid, workspace = "client-helper", Path(root) / "workspace" / "client-helper"
+        workspace.mkdir()
+        for shared in SHARED:
+            shutil.copy(Path(root) / "workspace" / shared, workspace / shared)
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        entry = {"name": "Client Helper", "workspace": str(workspace), "agentDir": str(Path(root) / "agents" / aid / "agent")}
+        cfg["agents"]["entries"][aid] = entry
+        write_json(Path(root) / "openclaw.json", cfg)
+        make_agent_folder(root, aid)
+        archive = Path(root) / "agents-retired" / aid
+        archive.mkdir()
+        receipt = self.receipt(root)
+        receipt["retired"].append({"id": aid, "head": "dept-marketing-growth", "done": True, "archived_to": str(archive)})
+        write_json(Path(root) / "workspace" / ".core-company-convert.receipt.json", receipt)
+
+        proc = self.full_pass(root)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, out)
+        self.assert_finished(root, copy, out)
+        self.assertEqual((self.tmp / "roll.log").read_text().count("core-convert: STATUS="), 2, out)
+        row = next(r for r in self.receipt(root)["retired"] if r["id"] == aid)
+        self.assertEqual((row["done"], row["restored"]), (False, True), row)
+        self.assertEqual(json.loads((Path(root) / "openclaw.json").read_text())["agents"]["entries"][aid], entry)
+        self.assertTrue(archive.is_dir() and (Path(root) / "agents" / aid / "agent").is_dir())
+
+    def test_content_current_path_has_the_same_second_pass(self):
+        """No unify step runs on that path, and its fast repair may have just rewritten the CEO's AGENTS.md."""
+        root, copy = self.stale_copy("content-current-heads")
+        left = Path(root) / "agents" / self.receipt(root)["retired"][0]["id"] / "agent"
+        left.mkdir(parents=True)
+        (left / "keep.txt").write_text("left over\n", encoding="utf-8")
+        proc = self.content_current_exit(root)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, out)
+        self.assert_finished(root, copy, out)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

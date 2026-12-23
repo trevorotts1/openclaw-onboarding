@@ -7094,6 +7094,12 @@ _oc_catchup_before_ghl_exit() {
     if declare -F _c8_convert_before_gate_exit >/dev/null 2>&1 \
        && [ "$(OC_CONVERTER_PY="$_ce_py" _oc_retired_catchup_due)" != "yes" ]; then
       _c8_convert_before_gate_exit || true
+      # U35: the convergence fast path may have just restamped the CEO's AGENTS.md, and no unify step runs
+      # on this path: make the copies equal here, then give that convert its second pass.
+      if [ "${_OC_CC_HEADS_ONLY:-no}" = "yes" ] && link_shared_core_files; then
+        oc_core_files || true
+        _oc_convert_again_after_unify
+      fi
     fi
   fi
   return 0
@@ -8591,7 +8597,8 @@ PY
 # CORE-10 (2026-12-06), WS2 (2026-12-08): the roll runs the core-company
 # conversion ONCE, at the single call site in main() AFTER the Command Center
 # refresh (add and retire in one phase, so the live agent count never rises
-# between them -- defect 10).
+# between them -- defect 10). U35: a convert that stopped only on its heads
+# proof gets one second pass after unification (_oc_convert_again_after_unify).
 #
 # The contract is the tool's own last-line STATUS= word, never its exit code
 # (the tool returns 0 on a refusal). Words (DEC8 spec 3.0):
@@ -8611,7 +8618,7 @@ PY
 # would otherwise BE the status word and the record would claim a box is
 # consolidated while the converter said retire-pending. A line that does not
 # match the frozen shape yields nothing, and nothing is `failed` -- never a pass.
-_oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
+_oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected|reason
   local _line
   _line="$(printf '%s\n' "$1" | sed -n '/^core-convert: STATUS=/p' | tail -1)"
   [ -n "$_line" ] || return 0
@@ -8619,6 +8626,7 @@ _oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
     word)     printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=\([A-Za-z-]*\).*/\1/p' ;;
     live)     printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=\([0-9][0-9]*\).*/\1/p' ;;
     expected) printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=[0-9][0-9]* expected=\([0-9][0-9]*\).*/\1/p' ;;
+    reason)   printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=[0-9]* expected=[0-9]* added=[0-9]* retired=[0-9]* kept=[0-9]* reason=//p' ;;
   esac
 }
 # BC1: the proof before-state, taken BEFORE the converter applies.
@@ -8712,6 +8720,7 @@ _oc_proof_snapshot_before_convert() {
 }
 oc_convert_core_company() {
   local step="${1:-convert}" mode py cand out rc=0 word phase
+  _OC_CC_HEADS_ONLY="no"  # U35: about THIS call only, read by _oc_convert_again_after_unify
   mode="${OC_CORE_COMPANY:-full}"
   [ "$mode" = "off" ] && return 0
   py=""
@@ -8912,8 +8921,71 @@ oc_convert_core_company() {
       oc_run_warn core-company "failed" "apply STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] ${phase} reported STATUS=$word rc=$rc -- roll continues" >&2
       printf '%s\n' "$out" | sed 's/^/    /' >&2
+      case "$word $(_oc_cc_field "$out" reason)" in "retire-pending heads proof:"*) _OC_CC_HEADS_ONLY="yes" ;; esac
       _OC_CC_STATUS="failed" ;;
   esac
+  return 0
+}
+
+# U35: the convert runs while a department copy can still be last run's text: the shared files are made
+# equal only once the CEO's are final (ONB-UNIFYORDER). Called once per run, right after that unification
+# succeeded: when the run's last convert stopped ONLY on the heads proof, the same step runs once more and
+# its word replaces the first one, latch included. Any other failure is left exactly as it is.
+_oc_convert_again_after_unify() {
+  [ "${_OC_CC_HEADS_ONLY:-no}" = "yes" ] || return 0
+  local _w="${OC_CONFIG:-$HOME/.openclaw}/logs/.update-warnings-$$"
+  echo "  [core-company] the convert stopped only on the heads proof and the department copies are equal now -- second pass"
+  oc_convert_core_company convert || true
+  if [ "${_OC_CC_STATUS:-}" = "consolidated" ]; then
+    _CC_CONVERT_FATAL="no"; _CC_CONVERT_DETAIL=""
+    # The first pass stays in the run record under its own step name: as core-company it would read as an
+    # unsettled failure of a box that just proved consolidated (consolidation-proof.py S4).
+    if [ -f "$_w" ]; then
+      awk 'BEGIN{FS=OFS="\t"} $1=="core-company" && $2=="failed"{$1="core-company-first-pass"} 1' "$_w" > "$_w.2" \
+        && mv -f "$_w.2" "$_w" || rm -f "$_w.2"
+    fi
+    echo "  [core-company] second pass: consolidated; the first pass no longer counts against this run"
+  else
+    _CC_CONVERT_FATAL="yes"
+    _CC_CONVERT_DETAIL="core-company convert STATUS=${_OC_CC_STATUS:-failed} after its second pass (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?}); box NOT consolidated -- see the converter receipt (.core-company-convert.receipt.json) and the run record warnings"
+  fi
+  oc_dec8_record_cc_from_call || true
+  return 0
+}
+
+# Item 45: prove the phase-7z ZHE gate the Command Center refresh deferred until the conversion. Judged
+# once: it leaves its own word in zheGateStatus, and does nothing when the gate is not deferred.
+_oc_prove_deferred_zhe() {
+  _OC_ZHE_STATE="${OC_WORKSPACE_DEFAULT:-${OC_ROOT:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
+  if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("zheGateStatus") or "")' "$_OC_ZHE_STATE" 2>/dev/null || true)" = "deferred-until-conversion" ]; then
+    _OC_ZHE_RC=0
+    _OC_ZHE_OUT="$(python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" 2>&1)" || _OC_ZHE_RC=$?
+    printf '%s\n' "$_OC_ZHE_OUT" >>"$LOG_FILE"
+    # U26: the gate's board check cannot pass on a box with no Command Center. When it is the ONLY failing
+    # check and the converter's own proof says there is none on this box, it does not apply; any other
+    # failing check, and a Command Center that is there but unreadable, still fail the run.
+    _OC_ZHE_FAILS="$(printf '%s\n' "$_OC_ZHE_OUT" | sed -n 's/^ *\[FAIL\] \([^:]*\):.*/\1/p' | sort -u)"
+    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass
+    elif { [ "$_OC_ZHE_FAILS" = command_center_board ] || [ "$_OC_ZHE_FAILS" = command_center_board_join ]; } \
+       && { python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/core-company-convert.py" --root "${OC_ROOT:-$HOME/.openclaw}" --prove-consolidated 2>/dev/null || true; } \
+          | grep '^command-center: none on this box' >/dev/null; then
+      _OC_ZHE_WORD=not-applicable
+      echo "  [core-company] deferred ZHE gate: only its board check fails and this box has no Command Center -- not applicable"
+    else
+      _OC_ZHE_WORD=failed
+      _CC_CONVERT_FATAL="yes"
+      _CC_CONVERT_DETAIL="phase 7z ZHE gate (deferred until conversion) still FAILS after core-company convert STATUS=${_OC_CC_STATUS:-not-run} (prove-zhe rc=$_OC_ZHE_RC); see $LOG_FILE"
+      echo "  ⚠ [core-company] deferred ZHE gate FAILED after conversion (prove-zhe rc=$_OC_ZHE_RC) -- exit 2 at the final verdict" >&2
+    fi
+    python3 -I -c 'import json,sys
+p, w = sys.argv[1], sys.argv[2]
+d = json.load(open(p)); d["zheGateStatus"] = w
+if w == "failed":
+    d["commandCenterStatus"] = "done-degraded"
+    d["commandCenterDegradedPhases"] = ", ".join(x for x in [d.get("commandCenterDegradedPhases") or "", "zheGate(failed)"] if x)
+json.dump(d, open(p + ".i45", "w"), indent=2)' "$_OC_ZHE_STATE" "$_OC_ZHE_WORD" 2>/dev/null \
+      && mv -f "$_OC_ZHE_STATE.i45" "$_OC_ZHE_STATE" || rm -f "$_OC_ZHE_STATE.i45"
+  fi
   return 0
 }
 
@@ -17783,36 +17855,8 @@ except Exception:
   # Item 45: the CC refresh above deferred its phase-7z ZHE gate on an unconsolidated box until
   # this conversion ran. Prove it now; a FAIL (converter not-applicable, or heads still missing
   # after it) exits 2 at the final verdict, same as a failed convert.
-  _OC_ZHE_STATE="${OC_WORKSPACE_DEFAULT:-${OC_ROOT:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
-  if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("zheGateStatus") or "")' "$_OC_ZHE_STATE" 2>/dev/null || true)" = "deferred-until-conversion" ]; then
-    _OC_ZHE_RC=0
-    _OC_ZHE_OUT="$(python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" 2>&1)" || _OC_ZHE_RC=$?
-    printf '%s\n' "$_OC_ZHE_OUT" >>"$LOG_FILE"
-    # U26: the gate's board check cannot pass on a box with no Command Center. When it is the ONLY failing
-    # check and the converter's own proof says there is none on this box, it does not apply; any other
-    # failing check, and a Command Center that is there but unreadable, still fail the run.
-    _OC_ZHE_FAILS="$(printf '%s\n' "$_OC_ZHE_OUT" | sed -n 's/^ *\[FAIL\] \([^:]*\):.*/\1/p' | sort -u)"
-    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass
-    elif { [ "$_OC_ZHE_FAILS" = command_center_board ] || [ "$_OC_ZHE_FAILS" = command_center_board_join ]; } \
-       && { python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/core-company-convert.py" --root "${OC_ROOT:-$HOME/.openclaw}" --prove-consolidated 2>/dev/null || true; } \
-          | grep '^command-center: none on this box' >/dev/null; then
-      _OC_ZHE_WORD=not-applicable
-      echo "  [core-company] deferred ZHE gate: only its board check fails and this box has no Command Center -- not applicable"
-    else
-      _OC_ZHE_WORD=failed
-      _CC_CONVERT_FATAL="yes"
-      _CC_CONVERT_DETAIL="phase 7z ZHE gate (deferred until conversion) still FAILS after core-company convert STATUS=${_OC_CC_STATUS:-not-run} (prove-zhe rc=$_OC_ZHE_RC); see $LOG_FILE"
-      echo "  ⚠ [core-company] deferred ZHE gate FAILED after conversion (prove-zhe rc=$_OC_ZHE_RC) -- exit 2 at the final verdict" >&2
-    fi
-    python3 -I -c 'import json,sys
-p, w = sys.argv[1], sys.argv[2]
-d = json.load(open(p)); d["zheGateStatus"] = w
-if w == "failed":
-    d["commandCenterStatus"] = "done-degraded"
-    d["commandCenterDegradedPhases"] = ", ".join(x for x in [d.get("commandCenterDegradedPhases") or "", "zheGate(failed)"] if x)
-json.dump(d, open(p + ".i45", "w"), indent=2)' "$_OC_ZHE_STATE" "$_OC_ZHE_WORD" 2>/dev/null \
-      && mv -f "$_OC_ZHE_STATE.i45" "$_OC_ZHE_STATE" || rm -f "$_OC_ZHE_STATE.i45"
-  fi
+  # U35: a convert that stopped only on the heads proof is not finished: the gate waits for its second pass.
+  [ "${_OC_CC_HEADS_ONLY:-no}" = "yes" ] || _oc_prove_deferred_zhe
   # WS20 step 6 record: the one conversion call above set the status word.
   oc_dec8_record_cc_from_call
   # WS20 step 7: own files (core_files.py, WS19) -- guarded, one warning when
@@ -18766,6 +18810,7 @@ PY
     # after unification restores AGENTS/TOOLS/USER identity (no-op when
     # already unified). Guarded like every step: never stops the roll.
     oc_core_files || true
+    _oc_convert_again_after_unify
   else
     echo "  ⚠ link_shared_core_files reported warnings"
     _SHAREDCORE_STATUS="fail"  # D4[G]: renamed from the old _D5_ACTIVATION_STATUS name collision
@@ -18781,6 +18826,7 @@ PY
       rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" 2>/dev/null || true
     fi
   fi
+  _oc_prove_deferred_zhe  # U35: held back above for the second pass; judged now, whatever that pass said
 
   # ----------------------------------------------------------
   # v17.0.21: make roll-time activation SELF-HEALING. When this roll left work
