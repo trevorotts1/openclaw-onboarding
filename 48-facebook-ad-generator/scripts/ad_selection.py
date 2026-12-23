@@ -288,6 +288,9 @@ def selection_problems(run_dir: Path) -> list:
     if receipt.get("source") != SELECTION_SOURCE or not isinstance(receipt.get("human_reply"), str) \
             or not receipt["human_reply"].strip():
         found.append("the selection was not captured from the owner's human PICK-10 reply.")
+    reply = receipt.get("human_reply")
+    if isinstance(reply, str) and reply.strip() and picks and parse_reply(reply) != picks:
+        found.append("the owner's human PICK-10 reply does not match the recorded selection.")
     revision = receipt.get("revision")
     if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
         found.append("the selection carries no revision.")

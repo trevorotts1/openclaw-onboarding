@@ -177,6 +177,20 @@ class TestChoose(unittest.TestCase):
                              (result["state"], result["failure_code"]), principal)
             self.assertFalse(owner_choice_path(world).exists())
 
+    def test_a_human_reply_that_disagrees_with_the_recorded_selection_is_refused(self):
+        world = f11_kit.build_world(test_case=self)
+        receipt_path = world.run_dir / "working" / "s1-selection.json"
+        receipt = selection_of(world)
+        self.assertEqual(list(range(1, 11)), receipt["selection"])
+        for reply in ("PICK: 70,69,68,67,66,65,64,63,62,61",
+                      "PICK: 1,2,3,4,5,6,7,8,9,9"):
+            receipt_path.write_text(json.dumps({**receipt, "human_reply": reply}), encoding="utf-8")
+            result = world.adapter.handle(f11_kit.choose_command(["creative-1"]))
+            self.assertEqual(("refused", "not_authorized", "after_owner"),
+                             (result["state"], result["failure_code"], result["retry"]), reply)
+            self.assertTrue(result["recovery_action"])
+            self.assertFalse(owner_choice_path(world).exists(), reply)
+
     def test_duplicate_and_invented_ids_are_refused_and_nothing_is_kept(self):
         world = f11_kit.build_world(test_case=self)
         with self.assertRaises(records.ContractError):
@@ -223,6 +237,21 @@ class TestChoose(unittest.TestCase):
         result = world.adapter.handle(f11_kit.choose_command(["creative-1"]))
         self.assertEqual(("refused", "stale_revision"),
                          (result["state"], result["failure_code"]))
+
+    def test_a_tampered_offered_overlay_is_refused_and_nothing_is_kept(self):
+        for field, value in (("overlay", "TAMPERED WORDS"), ("overlay_index", 2)):
+            world = f11_kit.build_world(test_case=self)
+            ad_set_path = world.run_dir / "ads" / "ad-set.json"
+            ad_set = json.loads(ad_set_path.read_text(encoding="utf-8"))
+            for idea in ad_set["ideas"]:
+                if idea["creative_id"] == "creative-1":
+                    idea[field] = value
+            ad_set_path.write_text(json.dumps(ad_set), encoding="utf-8")
+            result = world.adapter.handle(f11_kit.choose_command(["creative-1"]))
+            self.assertEqual(("refused", "stale_revision", "after_fresh_diff"),
+                             (result["state"], result["failure_code"], result["retry"]), field)
+            self.assertTrue(result["recovery_action"])
+            self.assertFalse(owner_choice_path(world).exists(), field)
 
     def test_an_owner_approval_named_on_the_command_is_checked_again_through_f03(self):
         good = f11_kit.approval_for()

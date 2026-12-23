@@ -173,6 +173,29 @@ class TestGenerationGate(unittest.TestCase):
         self.assertEqual(1, len(answer["missing"]))
         self.assertIn("job-manifest", answer["missing"][0])
 
+    def test_a_reply_that_disagrees_with_the_recorded_selection_blocks_generation(self):
+        run_dir = f11_kit.fresh_run_dir(self)
+        f11_kit.write_job_manifest(run_dir)
+        ok, message, _ = ad_selection.capture(run_dir, PICKS)
+        self.assertTrue(ok, message)
+        self.assertTrue(ad_selection.generation_ready(run_dir)["allowed"])
+        path = run_dir / "working" / "s1-selection.json"
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        for reply in ("PICK: 70,69,68,67,66,65,64,63,62,61",
+                      "PICK: 1,3,5,7,9,11,13,15,17"):
+            path.write_text(json.dumps({**receipt, "human_reply": reply}), encoding="utf-8")
+            problems = ad_selection.selection_problems(run_dir)
+            self.assertTrue(any("human PICK-10 reply" in item for item in problems), problems)
+            self.assertFalse(ad_selection.generation_ready(run_dir)["allowed"], reply)
+            with self.assertRaises(ad_selection.GenerationBlocked):
+                ad_selection.assert_generation_ready(run_dir)
+
+        dup = f11_kit.fresh_run_dir(self)
+        ok, message, picks = ad_selection.capture(dup, "PICK: 1,1,3,5,7,9,11,13,15,17,19")
+        self.assertTrue(ok, message)
+        self.assertEqual([1, 3, 5, 7, 9, 11, 13, 15, 17, 19], picks)
+        self.assertEqual([], ad_selection.selection_problems(dup))
+
 
 class TestCli(unittest.TestCase):
     def test_the_command_line_recommends_captures_and_checks_generation(self):

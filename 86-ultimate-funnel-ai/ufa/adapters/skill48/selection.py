@@ -91,6 +91,19 @@ def overlay_texts(text: str) -> list:
     return out
 
 
+def parse_reply(reply: str) -> list:
+    """The overlay numbers in an owner's PICK-10 reply, de-duplicated in order; the same
+    rules as ad_selection.parse_reply."""
+    body = re.sub(r"(?i)^\s*pick\s*:?", "", reply).strip()
+    nums = [int(n) for n in re.findall(r"\d+", body)]
+    seen, out = set(), []
+    for n in nums:
+        if n not in seen:
+            seen.add(n)
+            out.append(n)
+    return out
+
+
 def _tokens(text) -> set:
     return {word for word in re.findall(r"[a-z0-9]+", str(text or "").lower())
             if len(word) >= 3 and word not in STOP_WORDS}
@@ -473,6 +486,11 @@ class Skill48Selection:
             return self._refused(command, "The PICK-10 receipt's selected ids are not bound to its picks.",
                                  failure_code="not_authorized", retry="after_owner",
                                  recovery_action="Have the owner reply PICK-10 again and capture it with ad_selection.py.")
+        if parse_reply(receipt["human_reply"]) != picks:
+            return self._refused(
+                command, "The owner's human PICK-10 reply does not match the recorded selection.",
+                failure_code="not_authorized", retry="after_owner",
+                recovery_action="Have the owner reply PICK-10 again and capture it with ad_selection.py.")
 
         s1, refused = self._s1(command)
         if refused:
@@ -529,11 +547,20 @@ class Skill48Selection:
                 command, "These creative ids are not among the owner's ten picks: " + ", ".join(not_picked[:5]) + ".",
                 failure_code="not_authorized", retry="after_owner",
                 recovery_action="Ask the owner to pick them in PICK-10, or choose only ids the owner picked.")
+        verified = {row["creative_id"]: row for row in expected_overlays}
+        tampered = [cid for cid in chosen
+                    if offered[cid]["overlay_index"] != verified[cid]["overlay_index"]
+                    or offered[cid]["overlay"] != verified[cid]["overlay"]]
+        if tampered:
+            return self._refused(
+                command, "The offered ad set no longer matches the current S1 overlay lines for: "
+                + ", ".join(tampered[:5]) + ".",
+                failure_code="stale_revision", retry="after_fresh_diff",
+                recovery_action="Offer the ideas again (ads.propose) so the ad set matches the current S1 overlays, then choose.")
 
         choice = {
             "ad_set_id": ad_set_id, "creative_ids": chosen,
-            "selected_overlays": [{"creative_id": cid, "overlay_index": offered[cid]["overlay_index"],
-                                   "overlay": offered[cid]["overlay"]} for cid in chosen],
+            "selected_overlays": [dict(verified[cid]) for cid in chosen],
             "selection_revision": revision, "ad_set_revision": ad_set["revision"],
             "overlays_sha256": s1["overlays_sha256"], "s1_receipt_sha256": s1["s1_receipt_sha256"],
             "human_reply_sha256": _sha256(receipt["human_reply"].encode("utf-8")),
