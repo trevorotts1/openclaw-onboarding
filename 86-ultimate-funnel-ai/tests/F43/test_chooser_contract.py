@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
 import sys
 import unittest
@@ -186,6 +187,23 @@ class TestNoHostingOrProvider(unittest.TestCase):
         self.assertIsNone(re.search(r"\b(review|reviewer|bot|crawler|preview|facebookexternalhit)\b", template))
         chooser_source = (ENGINE / "ufa" / "experiments" / "assignment" / "chooser.py").read_text(encoding="utf-8").lower()
         self.assertIsNone(re.search(r"\b(review|reviewer|bot|crawler|preview)\b", chooser_source))
+
+
+class TestNoIdLikeNumber(unittest.TestCase):
+    """F43FU1: GitHub's no-client-names-guard reads a run of 9 or 10 digits as a person's id, so no F43 file holds one."""
+
+    def test_no_line_of_this_feature_breaks_the_guards_own_digit_rule(self):
+        spec = importlib.util.spec_from_file_location(
+            "_f43_names_guard", ENGINE.parent / "scripts" / "ci" / "no_client_names_guard.py")
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        no_names = {"phrases": (), "tokens_ci": (), "tokens_title": (), "tokens_ident": ()}
+        self.assertEqual(["9-10 digit id"], guard.scan_line(f"divided by {2 ** 32}", no_names, ()), "the rule is on")
+        own_files = support.owned_source_files() + sorted(HERE.glob("*.py")) + sorted(HERE.glob("*.js"))
+        found = [f"{path.name}:{number}" for path in own_files
+                 for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                 if guard.scan_line(line, no_names, ())]
+        self.assertEqual([], found)
 
 
 if __name__ == "__main__":
