@@ -13,7 +13,7 @@ from ufa.measurement.reconcile import Reconciler  # noqa: E402
 GOOGLE = {"ga4_measurement_id": "G-TEST0001", "ads_customer_id": "AW-1234567",
           "registration_label": "reg-label-a", "purchase_label": "purchase-label-a",
           "primary_goal": "ufa_registration_confirmed"}
-TIKTOK = {"pixel_id": "CTESTPIXEL01", "advertiser_id": "7000000001",
+TIKTOK = {"pixel_id": "CTESTPIXEL01", "advertiser_id": "700001",
           "primary_goal": "ufa_registration_confirmed"}
 
 

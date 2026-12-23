@@ -12,12 +12,12 @@ from ufa.measurement import channels  # noqa: E402
 GOOGLE_A = {"ga4_measurement_id": "G-TEST0001", "ads_customer_id": "AW-1234567",
             "registration_label": "reg-label-a", "purchase_label": "purchase-label-a",
             "primary_goal": "ufa_registration_confirmed"}
-TIKTOK_A = {"pixel_id": "CTESTPIXEL01", "advertiser_id": "7000000001",
+TIKTOK_A = {"pixel_id": "CTESTPIXEL01", "advertiser_id": "700001",
             "primary_goal": "ufa_registration_confirmed"}
 GOOGLE_B = {"ga4_measurement_id": "G-TEST0002", "ads_customer_id": "AW-7654321",
             "registration_label": "reg-label-b", "purchase_label": "purchase-label-b",
             "primary_goal": "ufa_registration_confirmed"}
-TIKTOK_B = {"pixel_id": "CTESTPIXEL02", "advertiser_id": "7000000002",
+TIKTOK_B = {"pixel_id": "CTESTPIXEL02", "advertiser_id": "700002",
             "primary_goal": "ufa_registration_confirmed"}
 
 
@@ -65,7 +65,7 @@ class TestBindings(unittest.TestCase):
     def test_tiktok_binding_pairs_pixel_and_events_api_on_event_id(self):
         binding = tiktok()
         self.assertEqual([], channels.binding_problems(binding))
-        self.assertEqual(("tiktok", "CTESTPIXEL01", "7000000001"),
+        self.assertEqual(("tiktok", "CTESTPIXEL01", "700001"),
                          (binding["platform"], binding["pixel_id"], binding["advertiser_id"]))
         self.assertEqual({"browser": "pixel", "server": "events_api", "event_id_field": "event_id",
                           "dedupe_key": "event_id", "same_event_name": True,
@@ -213,17 +213,17 @@ class TestDestinationAndLabelIsolation(unittest.TestCase):
 
     def test_a_tiktok_binding_writes_only_its_own_pixel_and_advertiser(self):
         binding = tiktok()
-        for account in ("CTESTPIXEL01", "7000000001"):
+        for account in ("CTESTPIXEL01", "700001"):
             self.assertEqual({"allowed": True, "reason": "allowed_event"},
                              channels.destination_isolation(binding, {"account_id": account, "event": "ufa_purchase"}))
         self.assertEqual("another_account",
                          channels.destination_isolation(binding, {"account_id": "COTHERPIXL01", "event": "ufa_purchase"})["reason"])
         self.assertEqual("another_account",
-                         channels.destination_isolation(binding, {"account_id": "7000000099", "event": "ufa_purchase"})["reason"])
+                         channels.destination_isolation(binding, {"account_id": "700099", "event": "ufa_purchase"})["reason"])
         self.assertEqual("event_not_allowed",
                          channels.destination_isolation(binding, {"account_id": "CTESTPIXEL01", "event": "ufa_video_view"})["reason"])
         self.assertEqual("native_lead_uses_lead_record",
-                         channels.destination_isolation(binding, {"account_id": "7000000001", "event": "ufa_native_lead"})["reason"])
+                         channels.destination_isolation(binding, {"account_id": "700001", "event": "ufa_native_lead"})["reason"])
 
     def test_a_destination_needs_an_account_an_internal_event_and_a_valid_binding(self):
         binding = google()
@@ -245,7 +245,7 @@ class TestDestinationAndLabelIsolation(unittest.TestCase):
             (google(), google(client="client-b", registration_label="reg-label-a")),
             (google(), google(client="client-b", purchase_label="purchase-label-a")),
             (tiktok(), tiktok(client="client-b", pixel_id="CTESTPIXEL01")),
-            (tiktok(), tiktok(client="client-b", advertiser_id="7000000001")),
+            (tiktok(), tiktok(client="client-b", advertiser_id="700001")),
         ]
         for first, second in pairs:
             with self.assertRaises(interfaces.Conflict):
