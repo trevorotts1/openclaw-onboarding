@@ -280,6 +280,40 @@ class TheLookSeesWhatSkill71SeesTest(unittest.TestCase):
         self.assertNotIn("class-main", [page_key for page_key, _ in self.host.reviewer_calls])
         self.assertEqual([], list(self.case.run_dir.rglob("open-form.html")))
 
+    def test_fu2_a2_a_page_whose_own_stylesheet_is_missing_is_refused_by_name_before_any_picture(self):
+        self.give_the_page_files("assets/hero.png")
+        self.not_passed(self.build(), "the page's own stylesheet is missing: assets/page.css")
+        self.assertFalse((self.case.look_dir("class-main") / "render").exists())
+        self.assertEqual([], self.case.paper_revision("class-main")["body"]["pictures"])
+        self.assertNotIn("class-main", [page_key for page_key, _ in self.host.reviewer_calls])
+
+    def test_fu2_a2_only_a_stylesheet_of_its_own_that_is_not_there_is_called_missing(self):
+        self.give_the_page_files("assets/page.css", "assets/hero.png", "assets/my page.css")
+        links = "".join(f'<link rel="stylesheet" href="{href}">' for href in (
+            "https://fonts.example.com/css2?family=TEST-ONLY&amp;display=swap", "//fonts.example.com/test-only.css",
+            "assets/page.css?v=2", "assets/my%20page.css"))
+        self.host.html_overrides["landing"] = self.host.html_overrides["landing"].replace("</head>", links + "</head>")
+        # A page's own <base href> says where its relative stylesheets are: here, on an outside address.
+        self.host.html_overrides["thank_you"] = rig.page_html("thank_you").replace(
+            "</head>", '<base href="https://pages.example.com/"><link rel="stylesheet" href="page.css"></head>')
+        self.passes(self.build())
+
+    def test_fu2_a3_the_open_form_copy_is_not_left_behind_when_the_pictures_are_made_or_when_they_fail(self):
+        self.build()
+        copy = self.case.look_dir("class-main") / "open-form.html"
+        with self.subTest("the pictures are made"):
+            self.assertIn("form-1440", self.shown())
+            self.assertFalse(copy.exists())
+        with self.subTest("the open form cannot be pictured"):
+            self.host.browser = "cannot picture open-form.html at 1440"
+            self.not_passed(self.build(2), "could not picture open-form.html at 1440 px")
+            self.assertFalse(copy.exists())
+        with self.subTest("the picture step is stopped for taking too long, so it cannot tidy up itself"):
+            self.host.browser = "does not answer"
+            copy.write_text("TEST-ONLY", encoding="utf-8")
+            self.not_passed(self.build(3), "no answer in time")
+            self.assertFalse(copy.exists())
+
     # ---- F23FU1-A3 -----------------------------------------------------------------------------------
 
     def test_a3_a_page_without_a_form_passes_with_its_own_two_pictures_and_none_of_an_earlier_page(self):

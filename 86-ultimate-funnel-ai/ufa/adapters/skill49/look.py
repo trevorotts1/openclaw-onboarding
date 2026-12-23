@@ -159,6 +159,8 @@ def score_page(host, skill71_folder, client_id, run_id, run_dir, set_key, page_k
         return draft, raw, []
     answer = _call(host, [sys.executable, str(Path(__file__).with_name("pictures.py")), str(scripts), str(look_dir),
                           str(html_path)], str(look_dir), timeout)
+    # Its copy of the page with the form open. Removed here, not there: a child stopped for time cannot tidy up.
+    (look_dir / "open-form.html").unlink(missing_ok=True)
     made = {role: rel for role, rel in PICTURES.items() if (look_dir / rel).is_file()}
     pictures = [(view, (look_dir / made[role]).read_bytes())
                 for view, role in (("phone", "full-390"), ("desktop", "full-1440")) if role in made]
