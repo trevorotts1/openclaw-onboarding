@@ -878,7 +878,7 @@ def _write_all(root, files):
 
 def _stage_run(run_dir, stage, intake, map_rel, manifest, plan, map_data, public_text):
     run_dir, stage = Path(run_dir), Path(stage)
-    for name in ("copy", "launch"):
+    for name in ("copy", "launch", "font-action-plan"):
         source = run_dir / name
         if source.is_dir():
             shutil.copytree(source, stage / name)
