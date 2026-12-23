@@ -2,7 +2,9 @@
 
 A booked appointment is confirmed, never attended. Rescheduling cancels the old reminders, anchors
 new ones to the new start, keeps the same assigned owner and links the two records where the
-provider names both ids. Cancelling cancels the reminders and is never counted as a no-show.
+provider names both ids. The new start is the appointment's own: the event record, which other
+appointments and registrations share, never moves. Cancelling cancels the reminders and is never
+counted as a no-show.
 
 Attendance needs a source separate from booking: an attendance mark or reading whose source is the
 booking's own source (or its own record id) is refused, and a status update from the booking source
@@ -20,6 +22,9 @@ UPDATE_STATUSES = ("confirmed", "cancelled", "rescheduled", "attended", "missed"
 MARK_STATUSES = ("attended", "absent")
 BOOKING_WORDS = ("booking", "appointment", "calendar", "event")
 ATTENDANCE_REASON = "attendance requires a source separate from booking"
+CANCELLED_REASON = "a cancelled appointment is not counted absent"
+RECORDED_REASON = "attendance is already recorded"
+MOVED_REASON = "this appointment moved to another record; only that record is followed and counted"
 RE_ENTRY = ("once", "multiple")
 
 
@@ -38,6 +43,11 @@ def _separate(attendance_source, source_record_id, body):
     if source_record_id in (body["booking_record_id"], body["appointment_id"]):
         return False, ATTENDANCE_REASON
     return True, None
+
+
+def _moved(body):
+    """Whether a reschedule moved this appointment to another record, which alone is still live."""
+    return body["state"] == "rescheduled" and bool(body.get("rescheduled_to"))
 
 
 def _plan(store, client_id, scope, subject_id, body, event, at, confirm):
@@ -109,8 +119,8 @@ def book(store, booking, *, now):
                         "reminders": [], "reason": "re-entry after cancelling is not allowed by the once policy"}
             body = dict(existing["body"])
             body.update(calendar_id=calendar_id, booking_source=booking_source, booking_record_id=booking_record_id,
-                        state="confirmed", cancelled_at=None, reentered_at=at,
-                        re_entry_count=body.get("re_entry_count", 0) + 1)
+                        state="confirmed", starts_at=ev["starts_at"], zone=ev["zone"], cancelled_at=None,
+                        reentered_at=at, re_entry_count=body.get("re_entry_count", 0) + 1)
             if "consent" in booking:
                 body["consent"] = consent
             if "stopped" in booking:
@@ -179,19 +189,16 @@ def reschedule(store, client_id, appointment_id, *, new_starts_at, source, now, 
         body = rec["body"]
         if body["state"] in ("cancelled", "attended", "missed"):
             raise ledger.JourneyRefused(f"a {body['state']} appointment cannot be rescheduled")
+        if _moved(body):
+            raise ledger.JourneyRefused(MOVED_REASON)
         scope = ledger.scope_of(rec)
         event = ledger.event_of(store, client_id, body["event_id"])
         if event is None:
             raise ledger.JourneyRefused("the appointment's event is missing")
-        ev = event["body"]
-        old_start = ev["starts_at"]
-        zone_name = new_zone or ev["zone"]
-        new_ev = dict(ev, starts_at=new_starts_at, zone=zone_name)
-        if ev.get("ends_at"):
-            duration = zones.parse_time(ev["ends_at"]) - zones.parse_time(old_start)
-            new_ev["ends_at"] = zones.time_text(starts + duration)
-        updated_event = ledger.put_next(store, client_id, ledger.EVENT, event["record_id"],
-                                        ledger.scope_of(event), new_ev)
+        old_start = body["starts_at"]
+        zone_name = new_zone or body["zone"]
+        # Only a value to plan from: the stored event is shared and stays where it is.
+        moved_event = {**event, "body": {**event["body"], "starts_at": new_starts_at, "zone": zone_name}}
         cancelled = reminders.cancel_subject(store, client_id, "appointment", appointment_id,
                                              reason="rescheduled", at=at)
         prior_link = body.get("rescheduled_from")
@@ -203,6 +210,8 @@ def reschedule(store, client_id, appointment_id, *, new_starts_at, source, now, 
                 raise ledger.JourneyRefused("a prior appointment already attended or missed cannot be relinked")
             ledger.put_next(store, client_id, ledger.APPOINTMENT, prior_appointment_id, ledger.scope_of(prior),
                             {**prior["body"], "state": "rescheduled", "rescheduled_to": appointment_id})
+            cancelled += reminders.cancel_subject(store, client_id, "appointment", prior_appointment_id,
+                                                  reason="rescheduled", at=at)
             ledger.record_status(store, client_id, ledger.scope_of(prior), subject_kind="appointment",
                                  subject_id=prior_appointment_id, contact_id=prior["body"]["contact_id"],
                                  previous=prior["body"]["state"], status="rescheduled", source=source,
@@ -217,7 +226,7 @@ def reschedule(store, client_id, appointment_id, *, new_starts_at, source, now, 
                                  contact_id=body["contact_id"], previous=body["state"], status="rescheduled",
                                  source=source, source_record_id=source_record_id,
                                  occurred_at=occurred_at, reason=None, at=at)
-            planned = _plan(store, client_id, scope, appointment_id, updated, updated_event, at, False)
+            planned = _plan(store, client_id, scope, appointment_id, updated, moved_event, at, False)
             return {"state": "rescheduled", "appointment_id": appointment_id, "new_appointment_id": appointment_id,
                     "starts_at": new_starts_at, "zone": zone_name, "previous_starts_at": old_start,
                     "owner_id": body["owner_id"], "reminders_cancelled": cancelled, "reminders": planned}
@@ -241,7 +250,7 @@ def reschedule(store, client_id, appointment_id, *, new_starts_at, source, now, 
                              contact_id=body["contact_id"], previous=None, status="rescheduled", source=source,
                              source_record_id=source_record_id, occurred_at=occurred_at,
                              reason=f"rescheduled from {appointment_id}", at=at)
-        planned = _plan(store, client_id, scope, new_appointment_id, new_body, updated_event, at, False)
+        planned = _plan(store, client_id, scope, new_appointment_id, new_body, moved_event, at, False)
         return {"state": "rescheduled", "appointment_id": appointment_id, "new_appointment_id": new_appointment_id,
                 "starts_at": new_starts_at, "zone": zone_name, "previous_starts_at": old_start,
                 "owner_id": body["owner_id"], "reminders_cancelled": cancelled, "reminders": planned}
@@ -261,6 +270,8 @@ def cancel(store, client_id, appointment_id, *, reason, now, source="engine", so
             raise ledger.JourneyRefused(f"attendance is already recorded from a separate source; a {body['state']} appointment cannot be cancelled")
         if body["state"] == "cancelled":
             return {"state": "cancelled", "appointment_id": appointment_id, "reminders_cancelled": [], "already": True}
+        if _moved(body):
+            raise ledger.JourneyRefused(MOVED_REASON)
         scope = ledger.scope_of(rec)
         ledger.put_next(store, client_id, ledger.APPOINTMENT, appointment_id, scope,
                         {**body, "state": "cancelled", "cancelled_at": at})
@@ -300,10 +311,11 @@ def record_attendance(store, mark, *, now):
         ok, why = _separate(attendance_source, source_record_id, body)
         if not ok:
             raise ledger.JourneyRefused(why)
-        event = ledger.event_of(store, client_id, body["event_id"])
-        if event is None:
-            raise ledger.JourneyRefused("the appointment's event is missing")
-        starts_text = event["body"]["starts_at"]
+        if body["state"] == "cancelled":
+            raise ledger.JourneyRefused(CANCELLED_REASON)
+        if _moved(body):
+            raise ledger.JourneyRefused(MOVED_REASON)
+        starts_text = body["starts_at"]
         if at < starts_text:
             raise ledger.JourneyRefused("attendance cannot be recorded before the event starts")
         if occurred_at is not None and occurred_at < starts_text:
@@ -366,19 +378,18 @@ def settle_attendance(store, client_id, appointment_id, *, attendance_reading, n
             raise ledger.JourneyRefused("there is no such appointment")
         body = rec["body"]
         scope = ledger.scope_of(rec)
-        event = ledger.event_of(store, client_id, body["event_id"])
-        if event is None:
-            raise ledger.JourneyRefused("the appointment's event is missing")
-        starts_text = event["body"]["starts_at"]
-        if at < starts_text:
+        if at < body["starts_at"]:
             return {"state": body["state"], "appointment_id": appointment_id, "settled": False,
                     "reason": "the event has not started"}
         if body["state"] == "cancelled":
             return {"state": "cancelled", "appointment_id": appointment_id, "settled": False,
-                    "reason": "a cancelled appointment is not counted absent"}
+                    "reason": CANCELLED_REASON}
+        if _moved(body):
+            return {"state": "rescheduled", "appointment_id": appointment_id, "settled": False,
+                    "reason": MOVED_REASON}
         if body["state"] in ("attended", "missed"):
             return {"state": body["state"], "appointment_id": appointment_id, "settled": False,
-                    "reason": "attendance is already recorded"}
+                    "reason": RECORDED_REASON}
 
         def unknown(reason, source, source_record_id):
             ledger.put_next(store, client_id, ledger.APPOINTMENT, appointment_id, scope,
@@ -442,6 +453,15 @@ def apply_update(store, update, *, now):
         if calendar_id != body["calendar_id"]:
             raise ledger.JourneyRefused("the update is for another calendar; only the chosen calendar is followed")
         scope = ledger.scope_of(rec)
+        if _moved(body):
+            return {"accepted": False, "state": body["state"], "appointment_id": rec["record_id"],
+                    "reason": MOVED_REASON}
+        if status in ("confirmed", "unknown") and body["state"] in ("attended", "missed"):
+            return {"accepted": False, "state": body["state"], "appointment_id": rec["record_id"],
+                    "reason": RECORDED_REASON}
+        if status == "unknown" and body["state"] == "cancelled":
+            return {"accepted": False, "state": "cancelled", "appointment_id": rec["record_id"],
+                    "reason": "a cancelled appointment stays cancelled"}
         if status == "confirmed":
             if body["state"] == "cancelled":
                 return {"accepted": False, "state": "cancelled", "appointment_id": rec["record_id"],
@@ -501,7 +521,7 @@ def count_attendance(store, client_id, run_id):
         if body.get("environment") != "live":
             continue
         state = body["state"]
-        if state == "rescheduled" and body.get("rescheduled_to"):
+        if _moved(body):
             continue  # the appointment moved to another record, which is counted there
         if state in ("confirmed", "rescheduled"):
             counts["booked"] += 1

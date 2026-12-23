@@ -110,14 +110,17 @@ def cancel_subject(store, client_id, subject_kind, subject_id, *, reason, at):
 
 
 def _recheck(store, client_id, rec, at):
-    """At the moment of sending: ("send", None), ("cancel", reason) or ("defer", next_utc_text)."""
+    """At the moment of sending: ("send", starts_at), ("cancel", reason) or ("defer", next_utc_text).
+
+    An appointment is judged by its own start: it can move while others stay on the shared event.
+    """
     body = rec["body"]
     event = ledger.event_of(store, client_id, body["event_id"])
     subject = store.get(client_id, SUBJECTS[body["subject_kind"]], body["subject_id"])
     if event is None or subject is None:
         return "cancel", "missing_subject"
     ev, sub = event["body"], subject["body"]
-    starts_text = ev["starts_at"]
+    starts_text = sub["starts_at"] if body["subject_kind"] == "appointment" else ev["starts_at"]
     if at >= starts_text:
         return "cancel", "event_started"
     if sub.get("state") in BLOCKED[body["subject_kind"]]:
@@ -136,7 +139,7 @@ def _recheck(store, client_id, rec, at):
         if end < starts_text:
             return "defer", end
         return "cancel", "quiet_hours_after_event"
-    return "send", None
+    return "send", starts_text
 
 
 def dispatch(store, client_id, *, now, run_id=None, send=None):
@@ -164,13 +167,12 @@ def dispatch(store, client_id, *, now, run_id=None, send=None):
                 ledger.put_next(store, client_id, REMINDER, rec["record_id"], scope, {**body, "send_at": value})
                 deferred.append({"reminder_id": rec["record_id"], "send_at": value})
             else:
-                starts_text = ledger.event_of(store, client_id, body["event_id"])["body"]["starts_at"]
                 message = {
                     "reminder_id": rec["record_id"], "client_id": client_id,
                     "workspace_id": rec["workspace_id"], "location_id": rec["location_id"], "run_id": rec["run_id"],
                     "subject_kind": body["subject_kind"], "subject_id": body["subject_id"],
                     "event_id": body["event_id"], "contact_id": body["contact_id"], "owner_id": body["owner_id"],
-                    "kind": body["kind"], "due_at": body["send_at"], "starts_at": starts_text,
+                    "kind": body["kind"], "due_at": body["send_at"], "starts_at": value,
                     "recipient_zone": body["recipient_zone"],
                 }
                 if send is not None and send(message) is False:

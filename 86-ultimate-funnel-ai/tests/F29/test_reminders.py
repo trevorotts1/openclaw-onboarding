@@ -86,6 +86,19 @@ class TestPlanning(ReminderCase):
         self.assertEqual("2027-03-14T09:00:00-04:00", zones.local_text("2027-03-14T13:00:00Z", kit.NY))
 
 
+    def test_quiet_hours_ending_in_the_repeated_fall_back_hour_defer_forward_and_then_send(self):
+        self.clock.time = kit.clock_at("2026-11-01T06:15:00Z").time  # 01:15 EST, the second pass, still quiet
+        self.store = stand_ins.StoreStandIn(now=self.clock)
+        kit.make_event(self.store, self.clock, starts_at="2026-11-01T20:00:00Z", reminder_offsets=[])
+        outcome = registration.register(self.store, kit.reg_request(quiet_hours={"start": "21:00", "end": "01:30"}),
+                                        now=self.clock)
+        found = self.body_of(outcome)
+        self.assertEqual(("scheduled", "2026-11-01T06:30:00Z"),
+                         (found[("confirmation", 0)]["state"], found[("confirmation", 0)]["send_at"]))
+        self.clock.time = kit.clock_at("2026-11-01T06:30:00Z").time
+        self.assertEqual(1, len(reminders.dispatch(self.store, "client-a", now=self.clock)["sent"]))
+
+
 class TestEligibility(ReminderCase):
     def test_dispatch_sends_each_due_reminder_once(self):
         self.register()

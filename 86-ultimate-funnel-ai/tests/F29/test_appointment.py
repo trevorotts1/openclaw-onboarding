@@ -96,7 +96,8 @@ class TestRescheduleAndCancel(AppointmentCase):
                      if b["state"] == "cancelled" and b["reason"] == "rescheduled"]
         self.assertEqual(3, len(cancelled))
         event = self.store.get("client-a", ledger.EVENT, "slot-1")
-        self.assertEqual(("2026-12-26T23:00:00Z", 2), (event["body"]["starts_at"], event["revision"]))
+        self.assertEqual(("2026-12-24T23:00:00Z", 1), (event["body"]["starts_at"], event["revision"]),
+                         "the shared event record is not moved by one appointment's reschedule")
         body = self.body()
         self.assertEqual(("rescheduled", 1, "2026-12-24T23:00:00Z"),
                          (body["state"], body["reschedule_count"], body["previous_starts_at"]))
@@ -146,6 +147,62 @@ class TestRescheduleAndCancel(AppointmentCase):
         self.assertEqual(("rescheduled", second["appointment_id"]), (first["state"], first["rescheduled_to"]))
         self.assertEqual((self.appt, "rescheduled"), (moved["rescheduled_from"], moved["state"]))
         self.assertEqual(1, self.counts()["booked"])
+
+    def test_rescheduling_one_appointment_leaves_a_sibling_on_the_same_event_unchanged(self):
+        sibling = appointment.book(self.store, kit.booking_request(contact_id="contact-2",
+                                                                  booking_record_id="booking-2"), now=self.clock)
+        sib = sibling["appointment_id"]
+        self.clock.time = kit.clock_at("2026-12-23T10:00:00Z").time
+        appointment.reschedule(self.store, "client-a", self.appt, new_starts_at="2026-12-26T23:00:00Z",
+                               source="ghl_calendar", source_record_id="update-1", now=self.clock)
+        event = self.store.get("client-a", ledger.EVENT, "slot-1")
+        self.assertEqual(("2026-12-24T23:00:00Z", 1), (event["body"]["starts_at"], event["revision"]),
+                         "the shared event record is not moved")
+        self.assertEqual("2026-12-26T23:00:00Z", self.body()["starts_at"])
+        self.assertEqual(("confirmed", "2026-12-24T23:00:00Z"),
+                         (self.body(sib)["state"], self.body(sib)["starts_at"]))
+        found = kit.by_reminder(kit.appointment_reminders(self.store, sib))
+        self.assertEqual({("confirmation", 0): "scheduled", ("reminder", 1440): "scheduled",
+                          ("reminder", 60): "scheduled"},
+                         {key: item["state"] for key, item in found.items()})
+        self.assertEqual("2026-12-23T23:00:00Z", found[("reminder", 1440)]["send_at"])
+        self.assertEqual("2026-12-24T22:00:00Z", found[("reminder", 60)]["send_at"])
+        self.clock.time = kit.clock_at("2026-12-23T23:00:00Z").time
+        sent = reminders.dispatch(self.store, "client-a", now=self.clock)["sent"]
+        self.assertTrue(sent)
+        self.assertTrue(all(message["subject_id"] == sib for message in sent),
+                        "nothing is sent for the moved appointment yet")
+        self.assertEqual({"2026-12-24T23:00:00Z"}, {message["starts_at"] for message in sent})
+        self.clock.time = kit.clock_at(AFTER_START).time
+        waiting = appointment.settle_attendance(self.store, "client-a", self.appt, attendance_reading=None,
+                                                now=self.clock)
+        self.assertEqual(("rescheduled", False, "the event has not started"),
+                         (waiting["state"], waiting["settled"], waiting["reason"]))
+        settled = appointment.settle_attendance(
+            self.store, "client-a", sib, now=self.clock,
+            attendance_reading={"source": "coach_roster", "read_at": "2026-12-24T23:35:00Z",
+                                "source_record_id": "roster-sib", "attended": True})
+        self.assertEqual(("attended", True, True), (settled["state"], settled["settled"], settled["counted"]))
+        self.assertEqual({"booked": 1, "attended": 1, "missed": 0, "cancelled": 0, "unknown": 0}, self.counts())
+
+    def test_a_prior_appointment_link_cancels_the_prior_reminders_and_sends_nothing_for_it(self):
+        kit.make_event(self.store, self.clock, event_id="slot-2", title="Second call")
+        second = appointment.book(self.store, kit.booking_request(event_id="slot-2", booking_record_id="booking-2"),
+                                  now=self.clock)
+        prior_id = self.appt
+        self.assertEqual(3, len([b for b in kit.appointment_reminders(self.store, prior_id)
+                                 if b["state"] == "scheduled"]))
+        self.clock.time = kit.clock_at("2026-12-23T10:00:00Z").time
+        appointment.reschedule(self.store, "client-a", second["appointment_id"], new_starts_at="2026-12-26T23:00:00Z",
+                               prior_appointment_id=prior_id, source="ghl_calendar", source_record_id="update-2",
+                               now=self.clock)
+        prior = self.body(prior_id)
+        self.assertEqual(("rescheduled", second["appointment_id"]), (prior["state"], prior["rescheduled_to"]))
+        prior_reminders = kit.appointment_reminders(self.store, prior_id)
+        self.assertEqual(3, len(prior_reminders))
+        self.assertTrue(all(b["state"] == "cancelled" and b["reason"] == "rescheduled" for b in prior_reminders))
+        self.clock.time = kit.clock_at("2026-12-23T23:00:00Z").time
+        self.assertEqual([], reminders.dispatch(self.store, "client-a", now=self.clock)["sent"])
 
     def test_cancel_cancels_the_reminders_and_cancelling_is_never_a_no_show(self):
         self.clock.time = kit.clock_at("2026-12-23T10:00:00Z").time
@@ -197,6 +254,51 @@ class TestRescheduleAndCancel(AppointmentCase):
         self.assertEqual(("confirmed", "booking-2", None),
                          (self.body()["state"], self.body()["booking_record_id"], self.body()["cancelled_at"]))
         self.assertEqual(["confirmed", "cancelled", "re_entry"], kit.statuses(self.store, self.appt))
+
+    def test_re_entry_after_a_moved_appointment_was_cancelled_takes_the_events_start_again(self):
+        self.clock.time = kit.clock_at("2026-12-23T10:00:00Z").time
+        appointment.reschedule(self.store, "client-a", self.appt, new_starts_at="2026-12-26T23:00:00Z",
+                               source="ghl_calendar", source_record_id="update-1", now=self.clock)
+        appointment.cancel(self.store, "client-a", self.appt, reason="cancelled", now=self.clock)
+        answer = appointment.book(self.store, kit.booking_request(re_entry="multiple", booking_record_id="booking-2"),
+                                  now=self.clock)
+        self.assertEqual("re_entry", answer["state"])
+        self.assertEqual("2026-12-24T23:00:00Z", self.body()["starts_at"])
+        scheduled = [b["send_at"] for b in kit.appointment_reminders(self.store, self.appt) if b["state"] == "scheduled"]
+        self.assertEqual(["2026-12-23T23:00:00Z", "2026-12-24T22:00:00Z"], sorted(scheduled))
+        self.clock.time = kit.clock_at("2026-12-23T23:00:00Z").time
+        sent = reminders.dispatch(self.store, "client-a", now=self.clock)["sent"]
+        self.assertEqual(["2026-12-24T23:00:00Z"], [message["starts_at"] for message in sent])
+
+    def test_a_record_moved_to_a_new_appointment_is_closed_and_counted_once(self):
+        self.clock.time = kit.clock_at("2026-12-23T10:00:00Z").time
+        appointment.reschedule(self.store, "client-a", self.appt, new_starts_at="2026-12-26T23:00:00Z",
+                               new_appointment_id="appt-2", source="ghl_calendar", source_record_id="update-1",
+                               now=self.clock)
+        before, once = self.body(), {"booked": 1, "attended": 0, "missed": 0, "cancelled": 0, "unknown": 0}
+        for status in ("confirmed", "unknown", "cancelled", "rescheduled"):
+            with self.subTest(late=status):
+                answer = appointment.apply_update(self.store, self.update(
+                    status=status, source_record_id=f"late-{status}", new_starts_at="2026-12-28T23:00:00Z"),
+                    now=self.clock)
+                self.assertEqual((False, "rescheduled"), (answer["accepted"], answer["state"]))
+                self.assertEqual((before, once), (self.body(), self.counts()))
+        with self.assertRaises(ledger.JourneyRefused):
+            appointment.reschedule(self.store, "client-a", self.appt, new_starts_at="2026-12-28T23:00:00Z",
+                                   source="engine", now=self.clock)
+        with self.assertRaises(ledger.JourneyRefused):
+            appointment.cancel(self.store, "client-a", self.appt, reason="cancelled", now=self.clock)
+        self.clock.time = kit.clock_at(AFTER_START).time
+        settled = appointment.settle_attendance(self.store, "client-a", self.appt, attendance_reading=None,
+                                                now=self.clock)
+        self.assertEqual(("rescheduled", False), (settled["state"], settled["settled"]))
+        with self.assertRaises(ledger.JourneyRefused):
+            appointment.record_attendance(self.store, self.mark(), now=self.clock)
+        self.assertEqual((before, once), (self.body(), self.counts()))
+        self.assertEqual([], self.store.find("client-a", ledger.ATTENDANCE))
+        self.assertEqual([], [b for b in kit.appointment_reminders(self.store, self.appt) if b["state"] == "scheduled"])
+        self.assertEqual(2, len([b for b in kit.appointment_reminders(self.store, "appt-2")
+                                 if b["state"] == "scheduled"]))
 
     def test_a_reschedule_update_needs_the_new_start(self):
         with self.assertRaises(ledger.JourneyRefused):
@@ -322,6 +424,82 @@ class TestAttendance(AppointmentCase):
         self.assertEqual(("attended", True), (late["state"], late["counted"]))
         self.assertEqual(["confirmed", "missed", "attended"], kit.statuses(self.store, self.appt))
         self.assertEqual({"booked": 0, "attended": 1, "missed": 0, "cancelled": 0, "unknown": 0}, self.counts())
+
+    def test_a_late_confirmed_update_cannot_erase_a_separate_source_attendance_mark(self):
+        self.clock.time = kit.clock_at(AFTER_START).time
+        appointment.record_attendance(self.store, self.mark(), now=self.clock)
+        counts = self.counts()
+        answer = appointment.apply_update(self.store, self.update(status="confirmed",
+                                                                  source_record_id="late-confirm-1"), now=self.clock)
+        self.assertEqual((False, "attended"), (answer["accepted"], answer["state"]))
+        self.assertEqual("attended", self.body()["state"])
+        self.assertEqual(["confirmed", "attended"], kit.statuses(self.store, self.appt))
+        self.assertEqual(1, len(self.store.find("client-a", ledger.ATTENDANCE)))
+        self.assertEqual(counts, self.counts())
+        self.assertEqual({"booked": 0, "attended": 1, "missed": 0, "cancelled": 0, "unknown": 0}, counts)
+
+    def test_a_late_unknown_update_cannot_erase_a_separate_source_attendance_mark(self):
+        self.clock.time = kit.clock_at(AFTER_START).time
+        appointment.record_attendance(self.store, self.mark(), now=self.clock)
+        counts = self.counts()
+        answer = appointment.apply_update(self.store, self.update(status="unknown",
+                                                                  source_record_id="late-unknown-1"), now=self.clock)
+        self.assertEqual((False, "attended"), (answer["accepted"], answer["state"]))
+        self.assertEqual("attended", self.body()["state"])
+        self.assertEqual(["confirmed", "attended"], kit.statuses(self.store, self.appt))
+        self.assertEqual(1, len(self.store.find("client-a", ledger.ATTENDANCE)))
+        self.assertEqual(counts, self.counts())
+        self.assertEqual({"booked": 0, "attended": 1, "missed": 0, "cancelled": 0, "unknown": 0}, counts)
+
+    def test_late_confirmed_and_unknown_updates_cannot_erase_a_missed_mark(self):
+        kit.make_event(self.store, self.clock, event_id="slot-2", title="Second call")
+        second = appointment.book(self.store, kit.booking_request(event_id="slot-2", contact_id="contact-2",
+                                                                  booking_record_id="booking-2"), now=self.clock)
+        other = second["appointment_id"]
+        self.clock.time = kit.clock_at(AFTER_START).time
+        settled = appointment.settle_attendance(
+            self.store, "client-a", other, now=self.clock,
+            attendance_reading={"source": "coach_roster", "read_at": "2026-12-24T23:35:00Z",
+                                "source_record_id": "roster-2", "attended": False})
+        self.assertEqual(("missed", True), (settled["state"], settled["settled"]))
+        counts = self.counts()
+        for status in ("confirmed", "unknown"):
+            with self.subTest(status=status):
+                answer = appointment.apply_update(self.store, self.update(
+                    appointment_id=other, status=status, source_record_id=f"late-{status}"), now=self.clock)
+                self.assertEqual((False, "missed"), (answer["accepted"], answer["state"]))
+        self.assertEqual("missed", self.body(other)["state"])
+        self.assertEqual(["confirmed", "missed"], kit.statuses(self.store, other))
+        self.assertEqual(counts, self.counts())
+        self.assertEqual({"booked": 1, "attended": 0, "missed": 1, "cancelled": 0, "unknown": 0}, counts)
+
+    def test_a_cancelled_appointment_refuses_an_attendance_mark_and_stays_cancelled(self):
+        self.clock.time = kit.clock_at("2026-12-23T10:00:00Z").time
+        appointment.cancel(self.store, "client-a", self.appt, reason="cancelled", now=self.clock)
+        self.clock.time = kit.clock_at(AFTER_START).time
+        for mark in (self.mark(), self.mark(attendance_source="coach_roster", source_record_id="roster-1",
+                                            status="absent")):
+            with self.subTest(status=mark["status"]), self.assertRaises(ledger.JourneyRefused) as caught:
+                appointment.record_attendance(self.store, mark, now=self.clock)
+            self.assertEqual("a cancelled appointment is not counted absent", str(caught.exception))
+        with self.assertRaises(ledger.JourneyRefused):
+            appointment.apply_update(self.store, self.update(status="attended", source="door_scan",
+                                                             source_record_id="update-scan-1"), now=self.clock)
+        self.assertEqual("cancelled", self.body()["state"])
+        self.assertEqual([], self.store.find("client-a", ledger.ATTENDANCE))
+        self.assertEqual(["confirmed", "cancelled"], kit.statuses(self.store, self.appt))
+        self.assertEqual({"booked": 0, "attended": 0, "missed": 0, "cancelled": 1, "unknown": 0}, self.counts())
+
+    def test_a_late_unknown_update_cannot_reopen_a_cancelled_appointment_for_attendance(self):
+        self.clock.time = kit.clock_at("2026-12-23T10:00:00Z").time
+        appointment.cancel(self.store, "client-a", self.appt, reason="cancelled", now=self.clock)
+        self.clock.time = kit.clock_at(AFTER_START).time
+        answer = appointment.apply_update(self.store, self.update(status="unknown", source_record_id="late-unknown-1"),
+                                          now=self.clock)
+        self.assertEqual((False, "cancelled"), (answer["accepted"], answer["state"]))
+        with self.assertRaises(ledger.JourneyRefused):
+            appointment.record_attendance(self.store, self.mark(), now=self.clock)
+        self.assertEqual({"booked": 0, "attended": 0, "missed": 0, "cancelled": 1, "unknown": 0}, self.counts())
 
     def test_an_update_follows_confirmed_rescheduled_unknown_and_cancelled(self):
         self.clock.time = kit.clock_at("2026-12-23T10:00:00Z").time

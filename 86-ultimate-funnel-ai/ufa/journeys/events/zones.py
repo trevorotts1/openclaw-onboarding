@@ -131,10 +131,14 @@ def end_of_quiet(text, zone_name, quiet_hours):
     if not is_quiet(text, zone_name, quiet_hours):
         return time_text(parse_time(text))
     tz = zone(zone_name)
-    local = parse_time(text).astimezone(tz)
+    moment = parse_time(text)
+    local = moment.astimezone(tz)
     end_minutes = clock_minutes(window["end"])
     day = local.date()
     if end_minutes <= local.hour * 60 + local.minute:
         day = day + timedelta(days=1)
     naive = datetime(day.year, day.month, day.day, end_minutes // 60, end_minutes % 60)
-    return time_text(_real_local(naive, tz).astimezone(UTC))
+    end = _real_local(naive, tz)
+    if end.astimezone(UTC) <= moment:  # compared in UTC: two local times of one zone ignore the fold
+        end = end.replace(fold=1)      # the first pass of a repeated fall-back hour is already behind
+    return time_text(end)

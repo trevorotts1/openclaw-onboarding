@@ -57,6 +57,15 @@ class TestZones(unittest.TestCase):
         # 21:00 EST on 2026-12-23 is 02:00Z on the 24th; quiet ends 08:00 EST = 13:00Z that day.
         self.assertEqual("2026-12-24T13:00:00Z", zones.end_of_quiet("2026-12-24T02:00:00Z", "America/New_York", window))
 
+    def test_end_of_quiet_takes_the_later_occurrence_of_a_repeated_fall_back_hour(self):
+        window = {"start": "21:00", "end": "01:30"}
+        # 2026-11-01 01:15 EST (the second pass) is 06:15Z and still quiet; quiet ends at 01:30 EST = 06:30Z.
+        self.assertEqual("2026-11-01T06:30:00Z",
+                         zones.end_of_quiet("2026-11-01T06:15:00Z", "America/New_York", window))
+        # 01:00 EDT (the first pass) is 05:00Z; the first 01:30, 05:30Z, is still ahead of it.
+        self.assertEqual("2026-11-01T05:30:00Z",
+                         zones.end_of_quiet("2026-11-01T05:00:00Z", "America/New_York", window))
+
     def test_end_of_quiet_skips_a_spring_forward_gap(self):
         gap = {"start": "01:00", "end": "02:30"}
         # 01:00 EST on 2027-03-14 is 06:00Z; 02:30 never happens, so quiet ends at 03:30 EDT = 07:30Z.
