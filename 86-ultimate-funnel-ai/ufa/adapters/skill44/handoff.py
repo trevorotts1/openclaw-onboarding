@@ -308,10 +308,10 @@ def plan_mode_record(*, approval_id: str, plan_hash: str, re_entry: str, build_m
 
 
 def plan_mode_scope_missing(answers: Mapping[str, str], scope: Any) -> list:
-    """Which of the two answers this yes does not carry where PLAN MODE looks for them. Skill 44 reads a
-    scope as text or a list of texts, split at the commas (approval_record.normalize_scope)."""
-    entries = scope if isinstance(scope, list) else [scope]
-    has = {part.strip() for entry in entries if isinstance(entry, str) for part in entry.split(",")}
+    """Which of the two answers this yes does not carry. Only a list of answers counts. Skill 44 also splits
+    a text scope at its commas, but Command Center's text repeats words an agent relayed, so an answer the
+    owner never gave could stand there."""
+    has = scope if isinstance(scope, list) else []
     return [answer for answer in (f"publish:{answers['publish_intent']}", f"reentry:{answers['re_entry']}")
             if answer not in has]
 
