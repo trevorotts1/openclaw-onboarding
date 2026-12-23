@@ -66,6 +66,7 @@ class Side:
         case.addCleanup(shutil.rmtree, folder, True)
         self.host = OpenClawHostStandIn(folder)
         path = str(Path(folder) / "store.db")
+        self.path = path
         self.host.connect = lambda: StoreConnector().connect(path)
         self.store = Store(host=self.host, now=clock)
         self.move = Move(self.store, side=name, now=clock)
