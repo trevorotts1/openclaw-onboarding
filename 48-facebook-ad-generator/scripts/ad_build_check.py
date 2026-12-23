@@ -38,6 +38,7 @@ Each checker returns "" on PASS or a fatal "AF-FBAD-...: <reason>" string on FAI
 Zero third-party deps (stdlib json / re / pathlib / urllib only).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -1025,6 +1026,811 @@ def _chk_targeting_real(run_dir: Path) -> str:
 
 
 # ===========================================================================
+# F15 HANDOFF — one full creative record per selected ad, built from the
+# approved receipts and shared by the PLAI brief and the ad-text document.
+# ===========================================================================
+HANDOFF_RECORD_FIELDS = (
+    "client_id", "location_id", "ad_job_id", "creative_id", "revision", "promise_id",
+    "selected_overlay_id", "overlay", "headline", "primary_text", "goal",
+    "media_id", "media_digest", "media_address", "usage_rights_ref",
+    "objective", "provider_objective", "placements", "audience_ref", "destination_ref",
+    "allowed_combinations", "review_state",
+)
+# The Meta placements PLAI's builder accepts for this package. A missing or unknown
+# placement is refused; two feeds are never silently assumed.
+PLAI_PLACEMENTS_LOCKED = (
+    "facebook_feed", "instagram_feed", "facebook_stories", "instagram_stories",
+    "facebook_reels", "instagram_reels", "facebook_marketplace", "facebook_explore",
+    "instagram_explore", "messenger_inbox", "facebook_search_results",
+)
+GENERIC_TRAFFIC_OBJECTIVES = ("OUTCOME_TRAFFIC", "OUTCOME_LINK_CLICKS", "LINK_CLICKS", "TRAFFIC")
+REGISTRATION_OUTCOME_WORDS = (
+    "registration", "registrations", "signup", "signups", "sign-up", "sign up",
+    "lead", "leads", "booking", "bookings", "appointment", "appointments",
+    "sale", "sales", "purchase", "checkout", "enrol", "enroll", "enrollment", "enrolment",
+)
+APPROVAL_CONTENT_FIELD = "approved_content_sha256"
+_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
+_HTTPS_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]+)?([/?#][^\s]*)?$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_COPY_PLACEHOLDER_RE = re.compile(
+    r"^(?:body|headline|prompt|overlay|brief|creative|text|copy|group)\s*"
+    r"(?:no\.?|number|#)?\s*[-:#]?\s*\d+\.?$", re.IGNORECASE)
+_GHL_MEDIA_URL_RE = re.compile(r"^https://storage\.googleapis\.com/msgsndr/([^/]+)/.+$")
+
+
+def _is_id(value) -> bool:
+    return isinstance(value, str) and bool(_ID_RE.match(value))
+
+
+def _is_https(value) -> bool:
+    return isinstance(value, str) and bool(_HTTPS_RE.match(value))
+
+
+def _real_copy(value) -> bool:
+    """True only for actual words: not blank, a count, a fallback label or a placeholder."""
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text or not any(ch.isalpha() for ch in text):
+        return False
+    if _COPY_PLACEHOLDER_RE.match(text):
+        return False
+    low = text.lower()
+    if low.startswith("(derive in plai") or low in {
+            "placeholder", "tbd", "todo", "n/a", "none", "null", "traffic", "default traffic"}:
+        return False
+    return True
+
+
+def _plain_line(text) -> bool:
+    return (isinstance(text, str) and bool(text.strip()) and len(text.strip()) <= 300
+            and "\n" not in text and "\r" not in text)
+
+
+def _canonical_json(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def handoff_content_digest(records, groups, context) -> str:
+    """The digest of the approved handoff content a PUBLISH approval is bound to."""
+    payload = {"records": records, "groups": groups, "context": context}
+    return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def _row_keys(row, allow_idx):
+    if not isinstance(row, dict):
+        return set()
+    keys = {"creative_id", "selected_overlay_id", "overlay_index"}
+    if allow_idx:
+        keys.add("idx")
+    return {key for key in keys if row.get(key) is not None}
+
+
+def _place_handoff_rows(rows, slots, kind, problems, *, allow_idx=False):
+    """Rows in selection order. A row with an id is joined by that id, so the order of a
+    file never changes which ad a row belongs to; rows with no ids are paired by position."""
+    out = [None] * SELECTION_COUNT_LOCKED
+    if not isinstance(rows, list):
+        problems.append(f"{kind}: no list of {SELECTION_COUNT_LOCKED} rows was recorded.")
+        return out
+    if len(rows) != SELECTION_COUNT_LOCKED:
+        problems.append(f"{kind}: holds {len(rows)} row(s), not the locked {SELECTION_COUNT_LOCKED}.")
+    keys = [_row_keys(row, allow_idx) for row in rows]
+    if not any(keys):
+        for i, row in enumerate(rows[:SELECTION_COUNT_LOCKED]):
+            out[i] = row
+        return out
+    if any(not k for k in keys):
+        problems.append(f"{kind}: some rows name an ad id and some do not, so associations cannot be trusted.")
+        return out
+    for i, row in enumerate(rows):
+        matched = set()
+        for key in sorted(keys[i]):
+            value = row.get(key)
+            if key in ("creative_id", "selected_overlay_id"):
+                slot = next((j for j, s in enumerate(slots)
+                             if value in (s["creative_id"], s["selected_overlay_id"])), None)
+            elif key == "overlay_index":
+                slot = next((j for j, s in enumerate(slots) if value == s["overlay_index"]), None)
+            else:  # delivery idx
+                if not (isinstance(value, int) and not isinstance(value, bool)
+                        and 0 <= value < SELECTION_COUNT_LOCKED):
+                    problems.append(f"{kind}: row {i + 1} idx {value!r} is outside "
+                                    f"0..{SELECTION_COUNT_LOCKED - 1}.")
+                    slot = None
+                else:
+                    slot = value
+            if slot is None:
+                problems.append(f"{kind}: row {i + 1} {key}={value!r} does not belong to one of "
+                                "the ten selected ads.")
+            else:
+                matched.add(slot)
+        if len(matched) > 1:
+            problems.append(f"{kind}: row {i + 1} names more than one selected ad ({sorted(matched)}).")
+            continue
+        if not matched:
+            continue
+        slot = next(iter(matched))
+        if out[slot] is not None:
+            problems.append(f"{kind}: more than one row resolves to {slots[slot]['creative_id']}.")
+            continue
+        out[slot] = row
+    missing = [slots[j]["creative_id"] for j in range(SELECTION_COUNT_LOCKED) if out[j] is None]
+    if missing:
+        problems.append(f"{kind}: no row resolves to {len(missing)} selected ad(s) "
+                        f"({', '.join(missing[:2])}).")
+    return out
+
+
+def _selection_slots(run_dir: Path, job: dict, problems: list):
+    """The ten selected ads in PICK-10 order, each bound to its stable creative id."""
+    sel = _selection(run_dir)
+    if not isinstance(sel, dict) or "__parse_error__" in sel:
+        problems.append("working/s1-selection.json is missing or unreadable: the PICK-10 receipt is required.")
+        return None
+    picks = sel.get("selection")
+    if not isinstance(picks, list) or len(picks) != SELECTION_COUNT_LOCKED \
+            or not all(isinstance(p, int) and not isinstance(p, bool) for p in picks):
+        problems.append(f"the PICK-10 receipt must name exactly {SELECTION_COUNT_LOCKED} ordered overlay picks.")
+        return None
+    if len(set(picks)) != SELECTION_COUNT_LOCKED:
+        problems.append("the PICK-10 receipt repeats an overlay pick.")
+        return None
+    count = sel.get("overlay_count")
+    if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        s1 = _s1_receipt(run_dir)
+        count = s1.get("overlay_count") if isinstance(s1, dict) else None
+    if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        count = OVERLAY_COUNT_LOCKED
+    if any(p < 1 or p > count for p in picks):
+        problems.append(f"a PICK-10 pick falls outside the overlays 1..{count}.")
+        return None
+    words = {}
+    overlay_path = _working(run_dir) / "s1-overlays.md"
+    if overlay_path.exists():
+        for raw in overlay_path.read_text().splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or set(line) <= {"-", "*", "_", "="}:
+                continue
+            match = re.match(r"^(\d+)[.)]\s+(.*)$", line)
+            if not match:
+                continue
+            body = re.sub(r"^[-*]\s+", "", match.group(2)).strip()
+            words[int(match.group(1))] = body
+    base_ids = [f"creative-{p}" for p in picks]
+    if sel.get("selected_ids") is not None and sel.get("selected_ids") != base_ids:
+        problems.append("working/s1-selection.json selected_ids do not match its picks.")
+    selected_overlays = sel.get("selected_overlays")
+    if isinstance(selected_overlays, list):
+        by_idx = {row.get("overlay_index"): row for row in selected_overlays if isinstance(row, dict)}
+        for pick in picks:
+            row = by_idx.get(pick)
+            if not row or row.get("creative_id") != f"creative-{pick}":
+                problems.append(f"selected_overlays is not bound to pick {pick}.")
+            elif pick in words and row.get("overlay") != words[pick]:
+                problems.append(f"selected_overlays words for pick {pick} disagree with s1-overlays.md.")
+    chosen = {}
+    choice = _read_json(run_dir / "ads" / "s1-selection.json")
+    if isinstance(choice, dict) and "__parse_error__" in choice:
+        problems.append("ads/s1-selection.json is not valid JSON.")
+    if isinstance(choice, dict) and "__parse_error__" not in choice:
+        cids = choice.get("creative_ids")
+        rows = choice.get("selected_overlays")
+        if isinstance(cids, list) and isinstance(rows, list):
+            if len(set(cids)) != len(cids):
+                problems.append("ads/s1-selection.json repeats a creative id.")
+            row_by_cid = {r.get("creative_id"): r for r in rows if isinstance(r, dict)}
+            for cid in cids:
+                row = row_by_cid.get(cid)
+                if not _is_id(cid) or not row or not isinstance(row.get("overlay_index"), int):
+                    problems.append(f"ads/s1-selection.json does not bind {cid!r} to an overlay pick.")
+                    continue
+                chosen[row["overlay_index"]] = cid
+            if sorted(chosen) != sorted(picks):
+                problems.append("ads/s1-selection.json does not cover the owner's ten PICK-10 picks.")
+        elif isinstance(cids, list):
+            problems.append("ads/s1-selection.json carries creative_ids without their overlay binding.")
+    run_id = job.get("job_id") if isinstance(job, dict) else None
+    if not _is_id(run_id):
+        problems.append("working/job-manifest.json names no valid job_id.")
+        run_id = "run"
+    slots = []
+    for position, pick in enumerate(picks):
+        selected = chosen.get(pick, f"creative-{pick}")
+        overlay_words = words.get(pick)
+        if overlay_words is None or not _real_copy(overlay_words):
+            problems.append(f"overlay {pick} carries no real words in working/s1-overlays.md.")
+        slots.append({"position": position, "overlay_index": pick,
+                      "selected_overlay_id": selected,
+                      "creative_id": f"{run_id}:{selected}", "overlay": overlay_words})
+    return slots
+
+
+def _handoff_copy_rows(run_dir: Path, slots: list, problems: list):
+    """The ten approved S2 bodies and S3 headlines, in selection order; placeholders never stand in."""
+    bodies_r = _s2_receipt(run_dir)
+    if isinstance(bodies_r, dict) and bodies_r.get("body_count") is not None \
+            and bodies_r.get("body_count") != SELECTION_COUNT_LOCKED:
+        problems.append(f"s2-receipt.json body_count is {bodies_r.get('body_count')!r}, "
+                        f"not {SELECTION_COUNT_LOCKED}.")
+    body_rows = bodies_r.get("bodies") if isinstance(bodies_r, dict) and "__parse_error__" not in bodies_r else None
+    placed = _place_handoff_rows(body_rows, slots, "S2 bodies", problems)
+    texts = []
+    for i in range(SELECTION_COUNT_LOCKED):
+        row = placed[i]
+        if row is None:
+            texts.append(None)
+            continue
+        text = row.get("text")
+        if not _real_copy(text):
+            problems.append(f"S2 body {i + 1} carries no real words (a count, blank or fallback "
+                            "label never stands in for the approved copy).")
+            texts.append(None)
+        else:
+            texts.append(text)
+    hl_r = _s3_receipt(run_dir)
+    if isinstance(hl_r, dict) and hl_r.get("headline_count") is not None \
+            and hl_r.get("headline_count") != SELECTION_COUNT_LOCKED:
+        problems.append(f"s3-receipt.json headline_count is {hl_r.get('headline_count')!r}, "
+                        f"not {SELECTION_COUNT_LOCKED}.")
+    hl_rows = hl_r.get("headlines") if isinstance(hl_r, dict) and "__parse_error__" not in hl_r else None
+    placed_hl = _place_handoff_rows(hl_rows, slots, "S3 headlines", problems)
+    headlines = []
+    for i in range(SELECTION_COUNT_LOCKED):
+        row = placed_hl[i]
+        if row is None:
+            headlines.append(None)
+            continue
+        text = row.get("text")
+        if not _real_copy(text):
+            problems.append(f"S3 headline {i + 1} carries no real words (a count, blank or fallback "
+                            "label never stands in for the approved copy).")
+            headlines.append(None)
+        else:
+            headlines.append(text)
+    return texts, headlines
+
+
+def _handoff_targeting(run_dir: Path, problems: list):
+    """S6's three-tier groups; a missing brief never becomes a placeholder sentence."""
+    t = _s6_targeting(run_dir)
+    if not isinstance(t, dict) or "__parse_error__" in t:
+        problems.append("working/checkpoints/s6-targeting.json is missing or unreadable: "
+                        "targeting is never replaced by a placeholder sentence.")
+        return None
+    shape = _chk_targeting_shape(run_dir)
+    if shape:
+        problems.append(shape)
+    real = _chk_targeting_real(run_dir)
+    if real:
+        problems.append(real)
+    groups = t.get("groups")
+    if not isinstance(groups, list) or not groups:
+        problems.append("s6-targeting.json carries no groups; targeting is never replaced by a "
+                        "placeholder sentence.")
+        return None
+    names = []
+    for i, group in enumerate(groups, 1):
+        if not isinstance(group, dict):
+            continue
+        if not _real_copy(group.get("name")):
+            problems.append(f"S6 targeting group {i} carries no real name.")
+        else:
+            names.append(group["name"])
+        if not _real_copy(group.get("explanation")):
+            problems.append(f"S6 targeting group {i} has no plain-English explanation.")
+    if len(set(names)) != len(names):
+        problems.append("S6 targeting group names repeat.")
+    return groups
+
+
+def _handoff_images(run_dir: Path, slots: list, problems: list):
+    """The ten S5 image receipts, paired to the same ten ads."""
+    r = _s5_receipt(run_dir)
+    if isinstance(r, dict) and r.get("image_count") is not None and r.get("image_count") != SELECTION_COUNT_LOCKED:
+        problems.append(f"s5-image-receipt.json image_count is {r.get('image_count')!r}, "
+                        f"not {SELECTION_COUNT_LOCKED}.")
+    rows = r.get("images") if isinstance(r, dict) and "__parse_error__" not in r else None
+    placed = _place_handoff_rows(rows, slots, "S5 images", problems, allow_idx=True)
+    images = []
+    for i in range(SELECTION_COUNT_LOCKED):
+        row = placed[i]
+        if not isinstance(row, dict):
+            images.append(None)
+            continue
+        tid = str(row.get("kie_task_id", "") or "").strip()
+        if not tid or tid.lower() in FABRICATED_TASK_ID_TOKENS:
+            problems.append(f"S5 image {i + 1} carries no real kie_task_id.")
+        if row.get("width") != IMAGE_EDGE_PX or row.get("height") != IMAGE_EDGE_PX:
+            problems.append(f"S5 image {i + 1} is not {IMAGE_EDGE_PX}x{IMAGE_EDGE_PX}.")
+        model = str(row.get("model", "") or "").strip().lower()
+        if not model.startswith(GPT_IMAGE_MODEL_PREFIX):
+            problems.append(f"S5 image {i + 1} does not use a gpt-image model.")
+        if row.get("would_cross") is True:
+            problems.append(f"S5 image {i + 1} recorded would_cross:true.")
+        images.append(row)
+    return images
+
+
+def _handoff_delivery(run_dir: Path, slots: list, location_id, usage_rights_ref, images: list, problems: list):
+    """The external delivery proof: each hosted image must belong to the same creative, the
+    same location and carry a real media id, digest and usage-rights reference. A local
+    file or a success flag is never proof of hosting."""
+    r = _s7_receipt(run_dir)
+    ghl_reason = _chk_ghl_url(run_dir)
+    if ghl_reason:
+        problems.append(ghl_reason)
+    rows = r.get("delivered") if isinstance(r, dict) and "__parse_error__" not in r else None
+    placed = _place_handoff_rows(rows, slots, "S7 delivered images", problems, allow_idx=True)
+    deliveries = []
+    for i in range(SELECTION_COUNT_LOCKED):
+        row = placed[i]
+        differences = []
+        entry = {"creative_id": slots[i]["creative_id"], "image_url": None, "http_status": None,
+                 "media_id": None, "media_digest": None, "location_id": None,
+                 "usage_rights_ref": None, "differences": differences}
+        if not isinstance(row, dict):
+            differences.append("no delivered entry")
+            deliveries.append(entry)
+            continue
+        url = str(row.get("image_url", "") or "").strip()
+        host_loc = None
+        if not url:
+            differences.append("no external image address")
+        else:
+            if not _is_https(url):
+                differences.append("the image address is not https")
+            if any(tok in url.lower() for tok in FABRICATED_URL_TOKENS):
+                differences.append("the image address is a placeholder")
+            match = _GHL_MEDIA_URL_RE.match(url)
+            if not match:
+                differences.append("the image address is not a GoHighLevel hosted media address")
+            else:
+                host_loc = match.group(1)
+                if host_loc != location_id:
+                    differences.append(f"the image is hosted in location {host_loc!r}, not this "
+                                       f"client's location {location_id!r}")
+        entry_loc = row.get("location_id")
+        if entry_loc is not None and entry_loc != location_id:
+            differences.append(f"the delivered entry names location {entry_loc!r}, not {location_id!r}")
+        status = row.get("http_status")
+        if status != 200:
+            differences.append(f"the image address was not verified with HTTP 200 (got {status!r})")
+        media_id = row.get("media_id") or row.get("file_id")
+        if not _is_id(media_id):
+            differences.append("the delivered entry names no valid media id")
+        s5 = images[i] if i < len(images) and isinstance(images[i], dict) else {}
+        digest = row.get("media_digest") or row.get("sha256")
+        s5_digest = s5.get("media_digest") or s5.get("sha256")
+        if digest is not None and not (isinstance(digest, str) and _SHA256_RE.match(digest)):
+            differences.append("the recorded media digest is not a sha256")
+        if digest is not None and s5_digest is not None and digest != s5_digest:
+            differences.append("the delivered media digest does not match the image receipt")
+        if digest is None:
+            digest = s5_digest
+        if digest is None:
+            differences.append("no media digest is recorded")
+        rights = row.get("usage_rights_ref") or usage_rights_ref
+        if not _plain_line(rights):
+            differences.append("no usage rights reference is recorded")
+        if row.get("kie_task_id") is not None and s5.get("kie_task_id") != row.get("kie_task_id"):
+            differences.append("the delivered image's task id does not match the image receipt")
+        for diff in differences:
+            problems.append(f"S7 delivered image {i + 1} ({slots[i]['creative_id']}): {diff}.")
+        entry.update({"image_url": url or None, "http_status": status,
+                      "media_id": media_id if _is_id(media_id) else None,
+                      "media_digest": digest, "location_id": host_loc or entry_loc,
+                      "usage_rights_ref": rights})
+        deliveries.append(entry)
+    return deliveries
+
+
+def _is_generic_traffic(objective) -> bool:
+    return isinstance(objective, str) and objective.strip().upper() in {
+        item.upper() for item in GENERIC_TRAFFIC_OBJECTIVES}
+
+
+def _is_registration_outcome(goal) -> bool:
+    if not isinstance(goal, str):
+        return False
+    low = goal.lower()
+    return any(word in low for word in REGISTRATION_OUTCOME_WORDS)
+
+
+def compose_handoff(run_dir, *, campaign_name=None, destination_url=None, objective=None, placements=None):
+    """The one shared handoff record: ten full creative records built from the approved
+    receipts, the S6 targeting groups, the approved handoff inputs and the external
+    delivery proof. Never invents a default: a missing objective, placement, location or
+    rights reference is a problem, never a silent value."""
+    run_dir = Path(run_dir)
+    problems = []
+    job = _load_job_manifest(run_dir)
+    if not isinstance(job, dict) or "__parse_error__" in job:
+        problems.append("working/job-manifest.json is missing or unreadable.")
+        job = {}
+    receipt = _s7_receipt(run_dir)
+    if not isinstance(receipt, dict) or "__parse_error__" in receipt:
+        problems.append("working/checkpoints/s7-deliver-receipt.json is missing or unreadable.")
+        receipt = {}
+    ad_set = _read_json(run_dir / "ads" / "ad-set.json")
+    if isinstance(ad_set, dict) and "__parse_error__" in ad_set:
+        problems.append("ads/ad-set.json is not valid JSON.")
+        ad_set = {}
+    elif not isinstance(ad_set, dict):
+        ad_set = {}
+    job_id = job.get("job_id")
+    if not _is_id(job_id):
+        problems.append("working/job-manifest.json names no valid job_id.")
+    client_id = job.get("client_id") or receipt.get("client_id") or ad_set.get("client_id")
+    if not _is_id(client_id):
+        problems.append("no valid client_id is recorded for this handoff.")
+    location_id = job.get("location_id") or receipt.get("location_id")
+    if not _is_id(location_id):
+        problems.append("no valid location_id is recorded for this handoff.")
+    promise_candidates = []
+    if ad_set.get("promise_ids") is not None:
+        pids = ad_set.get("promise_ids")
+        if isinstance(pids, list) and pids:
+            distinct = list(dict.fromkeys(p for p in pids if isinstance(p, str)))
+            if len(distinct) != 1:
+                problems.append(f"ads/ad-set.json names {len(distinct)} promises; a creative "
+                                "record holds one promise_id.")
+            else:
+                promise_candidates.append(distinct[0])
+        else:
+            problems.append("ads/ad-set.json carries no valid promise_ids.")
+    for value in (job.get("promise_id"), receipt.get("promise_id")):
+        if value is not None:
+            promise_candidates.append(value)
+    promise_id = promise_candidates[0] if promise_candidates else None
+    if promise_id is not None and any(p != promise_id for p in promise_candidates):
+        problems.append("the promise_id differs between the offered ad set, the job manifest "
+                        "and the deliver receipt.")
+    if not _is_id(promise_id):
+        problems.append("no valid promise_id is recorded for this handoff.")
+    approved_objective = receipt.get("objective")
+    if not _real_copy(approved_objective):
+        problems.append("no approved objective is recorded; traffic is never assumed as a default.")
+        approved_objective = None
+    if objective is not None and approved_objective is not None \
+            and str(objective).strip() != str(approved_objective).strip():
+        problems.append("the objective asked for differs from the approved handoff record.")
+    effective_objective = str(approved_objective).strip() if approved_objective else None
+    goal = receipt.get("goal") or job.get("goal") or ad_set.get("goal")
+    if effective_objective and _is_generic_traffic(effective_objective) and _is_registration_outcome(goal):
+        problems.append(f"a generic traffic objective ({effective_objective}) cannot be handed off "
+                        f"for a registration offer (goal: {goal}).")
+    provider_objective = receipt.get("provider_objective")
+    if provider_objective is not None and not _real_copy(provider_objective):
+        problems.append("the recorded provider_objective is not a real value.")
+    approved_placements = receipt.get("placements")
+    if not isinstance(approved_placements, list) or not approved_placements:
+        problems.append("no approved placements are recorded; feeds are never assumed as a default.")
+        approved_placements = None
+    if placements is not None and approved_placements is not None \
+            and list(placements) != list(approved_placements):
+        problems.append("the placements asked for differ from the approved handoff record.")
+    effective_placements = list(approved_placements) if approved_placements is not None else None
+    if effective_placements is not None:
+        if len(set(effective_placements)) != len(effective_placements):
+            problems.append("placements repeat a placement.")
+        bad_places = [p for p in effective_placements if p not in PLAI_PLACEMENTS_LOCKED]
+        if bad_places:
+            problems.append(f"placement(s) {bad_places!r} are not a known Meta placement.")
+    approved_destination = receipt.get("destination_url")
+    if not _is_https(approved_destination) or any(
+            tok in str(approved_destination).lower() for tok in FABRICATED_URL_TOKENS):
+        problems.append("no approved https destination_url is recorded for this handoff.")
+        approved_destination = None
+    if destination_url is not None and approved_destination is not None \
+            and str(destination_url).strip() != str(approved_destination).strip():
+        problems.append("the destination asked for differs from the approved handoff record.")
+    effective_destination = str(approved_destination).strip() if approved_destination else None
+    usage_rights_ref = receipt.get("usage_rights_ref") or job.get("usage_rights_ref")
+    if not _plain_line(usage_rights_ref):
+        problems.append("no usage rights reference is recorded.")
+    destination_ref = receipt.get("destination_ref") or job.get("destination_ref") or effective_destination
+    if not _plain_line(destination_ref):
+        problems.append("no destination reference is recorded.")
+    audience_ref = receipt.get("audience_ref") or job.get("audience_ref") or ad_set.get("audience_ref")
+    if audience_ref is not None and not _plain_line(audience_ref):
+        problems.append("the recorded audience_ref is not a plain line.")
+    name = campaign_name if campaign_name is not None else (
+        receipt.get("campaign_name") or job.get("campaign_name") or job.get("show_name"))
+    if not _plain_line(name) or not _real_copy(name):
+        problems.append("no real campaign_name is recorded.")
+    slots = _selection_slots(run_dir, job, problems)
+    groups = _handoff_targeting(run_dir, problems)
+    context = {
+        "client_id": client_id, "location_id": location_id, "promise_id": promise_id,
+        "ad_job_id": job_id, "campaign_name": name, "goal": goal,
+        "objective": effective_objective, "provider_objective": provider_objective,
+        "placements": effective_placements, "destination_url": effective_destination,
+        "destination_ref": destination_ref, "audience_ref": audience_ref,
+        "usage_rights_ref": usage_rights_ref,
+    }
+    if slots is None:
+        return {"ok": False, "problems": problems, "records": [], "groups": groups or [],
+                "context": context, "slots": [], "deliveries": []}
+    texts, headlines = _handoff_copy_rows(run_dir, slots, problems)
+    images = _handoff_images(run_dir, slots, problems)
+    deliveries = _handoff_delivery(
+        run_dir, slots, location_id if _is_id(location_id) else "",
+        usage_rights_ref if _plain_line(usage_rights_ref) else None, images, problems)
+    records = []
+    for i, slot in enumerate(slots):
+        body, headline, delivery = texts[i], headlines[i], deliveries[i]
+        if body is None or headline is None or not isinstance(delivery, dict) \
+                or delivery.get("image_url") is None:
+            continue
+        records.append({
+            "client_id": client_id, "location_id": location_id, "ad_job_id": job_id,
+            "creative_id": slot["creative_id"], "revision": 1, "promise_id": promise_id,
+            "selected_overlay_id": slot["selected_overlay_id"], "overlay": slot["overlay"],
+            "headline": headline, "primary_text": body, "goal": goal,
+            "media_id": delivery.get("media_id"), "media_digest": delivery.get("media_digest"),
+            "media_address": delivery.get("image_url"),
+            "usage_rights_ref": delivery.get("usage_rights_ref"),
+            "objective": effective_objective, "provider_objective": provider_objective,
+            "placements": list(effective_placements) if effective_placements else [],
+            "audience_ref": audience_ref, "destination_ref": destination_ref,
+            "allowed_combinations": [f"{slot['selected_overlay_id']}-r1"],
+            "review_state": "draft",
+        })
+    if len(records) != SELECTION_COUNT_LOCKED and not problems:
+        problems.append(f"only {len(records)} complete creative record(s) were built; "
+                        f"{SELECTION_COUNT_LOCKED} are required.")
+    return {"ok": not problems, "problems": problems, "records": records,
+            "groups": groups or [], "context": context, "slots": slots,
+            "deliveries": deliveries}
+
+
+def compose_brief(run_dir, *, campaign_name=None, destination_url=None, objective=None, placements=None):
+    """The PLAI brief, built only from compose_handoff's shared creative records."""
+    handoff = compose_handoff(run_dir, campaign_name=campaign_name, destination_url=destination_url,
+                              objective=objective, placements=placements)
+    if not handoff["ok"]:
+        return None, handoff["problems"]
+    records, groups, ctx = handoff["records"], handoff["groups"], handoff["context"]
+    brief = {
+        "campaign_name": ctx["campaign_name"],
+        "objective": ctx["objective"],
+        "image_links": [r["media_address"] for r in records],
+        "primary_texts": [r["primary_text"] for r in records],
+        "headlines": [r["headline"] for r in records],
+        "targeting_groups": [g["name"] for g in groups],
+        "placements": list(ctx["placements"]),
+        "destination_url": ctx["destination_url"],
+        "targeting_table": groups,
+        "creative_records": records,
+        "paste_guide": ("In PLAI's builder: (1) create the campaign with the objective "
+                        "above; (2) for each of the 10 ads paste the matching Headline + "
+                        "Main Body from the ad-text doc and attach the matching image "
+                        "link; (3) build each Group's audience from the Layer 1/2/3 "
+                        "targeting table; (4) set placements + destination URL."),
+        "ad_path": "PLAI (the only ad path — no direct Meta API)",
+    }
+    missing = [f for f in REQUIRED_PLAI_FIELDS if brief.get(f) in (None, "", [], {})]
+    if missing:
+        return None, ["required PLAI field(s) are empty: " + ", ".join(missing)]
+    return brief, []
+
+
+def render_ad_text_doc(records) -> str:
+    """The copy-paste ad-text document, rendered from the same full creative records."""
+    out = ["# Copy-paste ad text\n",
+           "_Each ad is two separate blocks: copy the Headline, then copy the Main Body._\n"]
+    for i, record in enumerate(records, 1):
+        out.append(f"\n---\n\n## Ad {i} — {record['creative_id']}\n")
+        out.append("**Headline (copy this block):**\n")
+        out.append("```\n" + record["headline"] + "\n```\n")
+        out.append("**Main Body (copy this block):**\n")
+        out.append("```\n" + record["primary_text"] + "\n```\n")
+    return "\n".join(out)
+
+
+def _doc_block(chunk: str, label: str):
+    marker = f"**{label}:**"
+    at = chunk.find(marker)
+    if at < 0:
+        return None
+    rest = chunk[at + len(marker):]
+    start = rest.find("```\n")
+    if start < 0:
+        return None
+    rest = rest[start + 4:]
+    end = rest.find("\n```")
+    if end < 0:
+        return None
+    return rest[:end]
+
+
+def parse_ad_text_doc(text, records):
+    """Read the document back and compare every pair with the canonical record.
+    Returns (pairs, problems)."""
+    problems = []
+    pairs = []
+    if not isinstance(text, str) or not text.strip():
+        return pairs, ["the ad-text document is empty."]
+    chunks = re.split(r"(?m)^(?=## Ad )", text)
+    body_chunks = [c for c in chunks if c.startswith("## Ad ")]
+    if len(body_chunks) != SELECTION_COUNT_LOCKED:
+        problems.append(f"the document holds {len(body_chunks)} Ad block(s), not {SELECTION_COUNT_LOCKED}.")
+    for i, chunk in enumerate(body_chunks):
+        m = re.match(r"^## Ad (\d+)(?: — ([^\n]+))?[ \t]*\n", chunk)
+        if not m:
+            problems.append(f"Ad block {i + 1} has no readable heading.")
+            pairs.append(None)
+            continue
+        ordinal = int(m.group(1))
+        cid = m.group(2).strip() if m.group(2) else None
+        headline = _doc_block(chunk, "Headline (copy this block)")
+        body = _doc_block(chunk, "Main Body (copy this block)")
+        pairs.append({"ordinal": ordinal, "creative_id": cid, "headline": headline, "body": body})
+        if ordinal != i + 1:
+            problems.append(f"Ad block {i + 1} is numbered {ordinal}.")
+        if i >= len(records):
+            continue
+        expected = records[i]
+        if cid is not None and cid != expected["creative_id"]:
+            problems.append(f"Ad {i + 1} names creative id {cid!r}, not {expected['creative_id']!r}.")
+        if headline is None or not _real_copy(headline):
+            problems.append(f"Ad {i + 1} carries no real Headline block.")
+        elif headline != expected["headline"]:
+            problems.append(f"Ad {i + 1} Headline does not match the approved headline for "
+                            f"{expected['creative_id']}.")
+        if body is None or not _real_copy(body):
+            problems.append(f"Ad {i + 1} carries no real Main Body block.")
+        elif body != expected["primary_text"]:
+            problems.append(f"Ad {i + 1} Main Body does not match the approved body for "
+                            f"{expected['creative_id']}.")
+    return pairs, problems
+
+
+def compose_document(run_dir):
+    """The ad-text document and its pairs, built from the same shared records as the brief."""
+    handoff = compose_handoff(run_dir)
+    if not handoff["ok"]:
+        return None, None, handoff["problems"]
+    records = handoff["records"]
+    text = render_ad_text_doc(records)
+    pairs = [{"creative_id": r["creative_id"], "headline": r["headline"],
+              "body": r["primary_text"]} for r in records]
+    return text, pairs, []
+
+
+def _list_get(values, index):
+    return values[index] if isinstance(values, list) and index < len(values) else None
+
+
+def inspect_plai_handoff(run_dir):
+    """Compare the PLAI brief, the ad-text document and the external delivery proof with
+    the canonical creative records, and report whether signed PUBLISH binds them."""
+    run_dir = Path(run_dir)
+    handoff = compose_handoff(run_dir)
+    problems = list(handoff["problems"])
+    records, groups, ctx, deliveries = handoff["records"], handoff["groups"], handoff["context"], handoff["deliveries"]
+    brief = _plai_brief(run_dir)
+    if not isinstance(brief, dict) or "__parse_error__" in brief:
+        problems.append("working/s7-plai-brief.json is missing or unreadable.")
+        brief = None
+    receipt = _s7_receipt(run_dir)
+    receipt = receipt if isinstance(receipt, dict) and "__parse_error__" not in receipt else {}
+    doc_path = receipt.get("adtext_doc_path")
+    doc_text, doc_problems = None, []
+    if not isinstance(doc_path, str) or not doc_path or Path(doc_path).is_absolute() \
+            or ".." in Path(doc_path).parts:
+        doc_problems.append("the receipt names no relative ad-text document path.")
+    else:
+        path = run_dir / doc_path
+        if path.is_file():
+            try:
+                doc_text = path.read_text(encoding="utf-8")
+            except OSError as exc:
+                doc_problems.append(f"the ad-text document cannot be read ({exc}).")
+        else:
+            doc_problems.append(f"the ad-text document {doc_path!r} is missing.")
+    doc_pairs = []
+    if doc_text is not None and records:
+        doc_pairs, parsed_problems = parse_ad_text_doc(doc_text, records)
+        doc_problems.extend(parsed_problems)
+    elif doc_text is not None and not records:
+        doc_problems.append("the ad-text document cannot be compared without the canonical records.")
+    brief_headlines = brief.get("headlines") if isinstance(brief, dict) else None
+    brief_texts = brief.get("primary_texts") if isinstance(brief, dict) else None
+    brief_links = brief.get("image_links") if isinstance(brief, dict) else None
+    brief_records = brief.get("creative_records") if isinstance(brief, dict) else None
+    comparisons = []
+    all_match = len(records) == SELECTION_COUNT_LOCKED
+    for i, record in enumerate(records):
+        diffs = []
+        bh, bt, bl = _list_get(brief_headlines, i), _list_get(brief_texts, i), _list_get(brief_links, i)
+        if bh != record["headline"]:
+            diffs.append("brief headline")
+        if bt != record["primary_text"]:
+            diffs.append("brief primary_text")
+        if bl != record["media_address"]:
+            diffs.append("brief image_link")
+        pair = doc_pairs[i] if i < len(doc_pairs) and isinstance(doc_pairs[i], dict) else None
+        doc_headline = pair.get("headline") if pair else None
+        doc_body = pair.get("body") if pair else None
+        if doc_headline != record["headline"]:
+            diffs.append("document headline")
+        if doc_body != record["primary_text"]:
+            diffs.append("document body")
+        delivery = deliveries[i] if i < len(deliveries) and isinstance(deliveries[i], dict) else {}
+        delivery_diffs = list(delivery.get("differences") or [])
+        diffs.extend(f"delivery: {d}" for d in delivery_diffs)
+        brief_rec = _list_get(brief_records, i) if isinstance(brief_records, list) else None
+        if brief_rec is not None and brief_rec != record:
+            diffs.append("brief creative record")
+        match = not diffs
+        all_match = all_match and match
+        comparisons.append({
+            "creative_id": record["creative_id"],
+            "selected_overlay_id": record["selected_overlay_id"],
+            "canonical": {key: record.get(key) for key in HANDOFF_RECORD_FIELDS},
+            "brief": {"headline": bh, "primary_text": bt, "image_link": bl},
+            "document": {"headline": doc_headline, "body": doc_body},
+            "delivery": delivery,
+            "differences": diffs,
+            "match": match,
+        })
+    if brief_records != records:
+        problems.append("the brief's creative_records do not match the canonical full creative records.")
+    problems.extend(doc_problems)
+    for i, record in enumerate(records):
+        diffs = comparisons[i]["differences"]
+        if diffs:
+            problems.append(f"creative {record['creative_id']} differs: "
+                            + ", ".join(sorted(set(diffs))[:4]))
+    external_proved = bool(deliveries) and len(deliveries) == SELECTION_COUNT_LOCKED and all(
+        isinstance(d, dict) and not d.get("differences") for d in deliveries)
+    external = {
+        "proved": external_proved,
+        "images": [{"creative_id": d.get("creative_id"), "image_url": d.get("image_url"),
+                    "http_status": d.get("http_status"), "media_id": d.get("media_id"),
+                    "media_digest": d.get("media_digest"), "location_id": d.get("location_id"),
+                    "match": not d.get("differences"), "differences": list(d.get("differences") or [])}
+                   for d in deliveries if isinstance(d, dict)],
+    }
+    digest = handoff_content_digest(records, groups, ctx)
+    approval_receipt = _read_json(_checkpoints(run_dir) / "approval-receipt.json")
+    approval_problem = _chk_approve(run_dir)
+    bound = approval_receipt.get(APPROVAL_CONTENT_FIELD) if isinstance(approval_receipt, dict) else None
+    bound_ok = not approval_problem and bound == digest
+    publish = {"signed": not approval_problem, "problem": approval_problem or None,
+               "bound_to_content": bound_ok, "approved_content_sha256": bound}
+    if approval_problem:
+        problems.append(approval_problem)
+    elif not bound_ok:
+        problems.append("the signed PUBLISH approval does not bind this approved content "
+                        "(approved_content_sha256 missing or changed).")
+    can_submit = ((not problems) and all_match and external_proved and bound_ok
+                  and len(records) == SELECTION_COUNT_LOCKED)
+    return {"can_submit": can_submit, "problems": problems, "content_sha256": digest,
+            "records": records, "groups": groups, "context": ctx, "comparisons": comparisons,
+            "external_delivery": external, "publish": publish, "brief": brief,
+            "document": {"path": doc_path, "pairs": doc_pairs, "problems": doc_problems}}
+
+
+def handoff_ready(run_dir):
+    """Signed PUBLISH and a clean comparison are both required before handoff."""
+    problems = []
+    for checker in (_chk_plai_fields, _chk_adtext_doc, _chk_approve):
+        reason = checker(Path(run_dir))
+        if reason:
+            problems.append(reason)
+    inspection = inspect_plai_handoff(run_dir)
+    if not inspection["can_submit"]:
+        for problem in inspection["problems"]:
+            if problem not in problems:
+                problems.append(problem)
+    return {"ok": not problems, "problems": problems, "inspection": inspection}
+
+
+# ===========================================================================
 # S7-DELIVER — fanout / ghl-url / adtext-doc / plai-fields / board / QC
 # ===========================================================================
 def _s7_receipt(run_dir: Path):
@@ -1087,8 +1893,8 @@ def _chk_ghl_url(run_dir: Path) -> str:
 
 
 def _chk_adtext_doc(run_dir: Path) -> str:
-    """AF-FBAD-ADTEXT-DOC. The copy-paste ad-text doc has SELECTION_COUNT_LOCKED
-    Headline+Body block pairs matching the approved copy."""
+    """AF-FBAD-ADTEXT-DOC. Counts and flags are never enough: the stored document is
+    read back and every Headline+Body pair is compared with the shared creative records."""
     r = _s7_receipt(run_dir)
     if r is None or (isinstance(r, dict) and "__parse_error__" in r):
         return ("AF-FBAD-ADTEXT-DOC: s7-deliver-receipt.json absent/invalid.")
@@ -1101,11 +1907,37 @@ def _chk_adtext_doc(run_dir: Path) -> str:
         return ("AF-FBAD-ADTEXT-DOC: s7-deliver-receipt.json does not record "
                 "adtext_matches_copy:true — the doc must carry the approved copy "
                 "verbatim, not a paraphrase.")
+    handoff = compose_handoff(run_dir)
+    if not handoff["ok"]:
+        return ("AF-FBAD-ADTEXT-DOC: the ad-text doc cannot be compared with the approved "
+                "record: " + "; ".join(handoff["problems"][:3]))
+    records = handoff["records"]
+    expected_ids = [record["creative_id"] for record in records]
+    if r.get("adtext_creative_ids") != expected_ids:
+        return ("AF-FBAD-ADTEXT-DOC: the deliver receipt does not bind the document to the "
+                "ten creative ids in selection order.")
+    rel = r.get("adtext_doc_path")
+    if not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+        return ("AF-FBAD-ADTEXT-DOC: the deliver receipt names no relative path to the stored "
+                "ad-text document inside the run folder.")
+    doc_path = Path(run_dir) / rel
+    if not doc_path.is_file():
+        return ("AF-FBAD-ADTEXT-DOC: the stored ad-text document is missing; counts and flags "
+                "alone never prove the copy was carried.")
+    try:
+        text = doc_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"AF-FBAD-ADTEXT-DOC: the stored ad-text document cannot be read ({exc})."
+    parsed, problems = parse_ad_text_doc(text, records)
+    if problems:
+        return ("AF-FBAD-ADTEXT-DOC: the stored ad-text document does not match the approved "
+                "copy: " + "; ".join(problems[:3]))
     return ""
 
 
 def _chk_plai_fields(run_dir: Path) -> str:
-    """AF-FBAD-PLAI-FIELDS. Required fields and verbatim ordered S2 copy."""
+    """AF-FBAD-PLAI-FIELDS. Required fields, exact copy, ID pairing, targeting, placements,
+    verified location and objective, compared with the one shared full creative record."""
     pb = _plai_brief(run_dir)
     if pb is None:
         return ("AF-FBAD-PLAI-FIELDS: working/s7-plai-brief.json is absent — PLAI's "
@@ -1115,15 +1947,33 @@ def _chk_plai_fields(run_dir: Path) -> str:
                 f"({pb['__parse_error__']}).")
     if not isinstance(pb, dict):
         return "AF-FBAD-PLAI-FIELDS: s7-plai-brief.json must contain an object."
-    expected = approved_primary_texts(run_dir)
-    if expected is None:
-        return ("AF-FBAD-PLAI-FIELDS: restore all "
-                f"{SELECTION_COUNT_LOCKED} reviewed primary texts in ordered "
-                "working/checkpoints/s2-receipt.json bodies[].text, then rebuild the "
-                "brief. Counts or placeholders are not ad copy.")
-    if pb.get("primary_texts") != expected:
-        return ("AF-FBAD-PLAI-FIELDS: primary_texts must match all reviewed "
-                "S2 bodies[].text exactly and in order. Rebuild the PLAI brief.")
+    handoff = compose_handoff(run_dir)
+    if not handoff["ok"]:
+        return ("AF-FBAD-PLAI-FIELDS: the handoff records are not valid: "
+                + "; ".join(handoff["problems"][:3]))
+    records, groups, ctx = handoff["records"], handoff["groups"], handoff["context"]
+    expected = {
+        "primary_texts": [r["primary_text"] for r in records],
+        "headlines": [r["headline"] for r in records],
+        "image_links": [r["media_address"] for r in records],
+        "targeting_groups": [g["name"] for g in groups],
+        "targeting_table": groups,
+        "placements": list(ctx["placements"]),
+        "objective": ctx["objective"],
+        "destination_url": ctx["destination_url"],
+    }
+    for field, want in expected.items():
+        if pb.get(field) != want:
+            return (f"AF-FBAD-PLAI-FIELDS: {field} does not match the approved record for this "
+                    "run (exact values and selection order are required). Rebuild the PLAI brief "
+                    "from the shared creative records; a fallback label or reordering is refused.")
+    if pb.get("creative_records") != records:
+        return ("AF-FBAD-PLAI-FIELDS: creative_records do not match the canonical full creative "
+                "records for this run. Rebuild the PLAI brief from the shared records.")
+    if not _real_copy(pb.get("campaign_name")):
+        return "AF-FBAD-PLAI-FIELDS: campaign_name is missing or a placeholder."
+    if pb.get("client_id") not in (None, ctx.get("client_id")):
+        return "AF-FBAD-PLAI-FIELDS: the handoff does not name one valid client id."
     missing = [f for f in REQUIRED_PLAI_FIELDS if pb.get(f) in (None, "", [], {})]
     if missing:
         return ("AF-FBAD-PLAI-FIELDS: PLAI brief is missing required field(s): "
