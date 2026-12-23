@@ -1,13 +1,16 @@
 """F60-W1, F60-W2, F60-W3 and F60-J3: the store and the clock the composition hands to F20, F37 and F44."""
 from __future__ import annotations
 
+import json
 import sys
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from world import CLIENT, LOCATION, RUN, SCOPE, SENTENCE, VERSION_B, World, neighbour, rig  # noqa: E402
+from world import BINDING, CLIENT, LOCATION, RUN, SCOPE, SENTENCE, VERSION_B, World, neighbour, rig  # noqa: E402
 
+from ufa.adapters.access import access as access_module, providers  # noqa: E402
 from ufa.adapters.skill06 import blocks  # noqa: E402
 from ufa.adapters.skill06.guards import seo_payload  # noqa: E402
 from ufa.campaign.composition.joins import Sources  # noqa: E402
@@ -126,8 +129,9 @@ class TestTheWirings(World):
         early = self.engine.decisions.decide(collecting, a, b, trusted(WEEK))
         self.assertEqual("wait", early["verdict"])
         self.assertIn("The clock is not ready", early["reason"])
-        self.assertIn(run["body"]["started_at"], run["body"]["started_at"])
-        self.assertIn("enrollment is still open until", early["reason"])
+        ended = (datetime.strptime(run["body"]["started_at"], "%Y-%m-%dT%H:%M:%SZ")
+                 + timedelta(days=collecting["stopping_rule"]["max_enrollment_days"])).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertIn(f"enrollment is still open until {ended}", early["reason"])
         # after the planned days the same counts give the decision
         self.now.forward(48 * DAY)
         ready = self.engine.decisions.decide(collecting, a, b, trusted(WEEK))
@@ -135,6 +139,63 @@ class TestTheWirings(World):
         self.assertEqual("B", ready["number_verdict"]["winner"])
         self.assertIn("B is ahead by", ready["reason"])
         self.assertEqual([], self.store.find(CLIENT, "decision", run_id=RUN))  # nothing decided by the walk yet
+
+    def test_j1_the_real_domain_read_lets_a_split_start_or_refuses_with_the_set_up_step(self):
+        """F60-J1: F02's real Access domain reader (Skill 6's funnel list) and F42's real native split, host stand-in."""
+        cases = (
+            ("a connected domain", [{"locationId": LOCATION, "domainId": "domain-1"}], "yes", 0),
+            ("no domain", [{"locationId": LOCATION, "domainId": ""}], "no", 0),
+            ("no funnel yet", [], "unknown", 0),
+            ("the field is absent", [{"locationId": LOCATION}], "unknown", 0),
+            ("the funnel record cannot be read", None, "unknown", 1),
+            ("only a deleted funnel carries a domain",
+             [{"locationId": LOCATION, "domainId": "domain-1", "deleted": True},
+              {"locationId": LOCATION, "domainId": "", "deleted": False}], "no", 0),
+        )
+        for label, rows, connected, exit_code in cases:
+            with self.subTest(label):
+                self.new_box()
+                self.ask("campaign.start", {"goal": SENTENCE})
+                experiment, approval_id = self.seed_split()
+                original = self.host.skill6.child
+
+                def skill6(argv, environment, folder, input_text, timeout_seconds, rows=rows, exit_code=exit_code,
+                           original=original):
+                    payload = json.loads(input_text)
+                    if payload.get("op") == "list_funnels":
+                        if exit_code:
+                            return {"exit_code": exit_code, "output": "", "error_output": "", "timed_out": False}
+                        return {"exit_code": 0, "output": json.dumps({"ok": True, "value": rows}),
+                                "error_output": "", "timed_out": False}
+                    return original(argv, environment, folder, input_text, timeout_seconds)
+
+                self.host.skill6.child = skill6
+                access = self.engine.access
+                access._probe = providers.operations_around(self.host)
+                access._domain_reader = providers.domain_around(self.host)
+                access._view_reader = providers.view_around(self.host)
+                access._prereq_reader = lambda *asked: []  # the default reader looks for this machine's own keys
+                asked = {"experiment_id": "experiment-1"}
+                target = {"kind": "experiment", "id": "experiment-1"}
+                if connected == "yes":
+                    self.ask("split.start", asked, target=target, approval_refs=[approval_id])
+                    self.assertEqual("collecting", self.store.get(CLIENT, "experiment", "experiment-1")["state"])
+                    run = self.store.get(CLIENT, "split_run", f"{RUN}:experiment-1")
+                    self.assertEqual({"A": "page-1", "B": "page-2"}, run["body"]["page_ids"])
+                    self.assertTrue(any(r["op"] == "run_recipe" for r in self.host.skill6.requests))
+                    step = None
+                else:
+                    result = self.ask("split.start", asked, target=target, approval_refs=[approval_id], state="refused")
+                    self.assertEqual("missing_prerequisite", result["failure_code"])
+                    step = access_module.CONNECT_DOMAIN_STEP
+                    self.assertEqual((step, [step]), (result["recovery_action"], result["details"]["setup_steps"]))
+                    self.assertIn("connect a domain", result["recovery_action"].lower())
+                    self.assertEqual(experiment, self.store.get(CLIENT, "experiment", "experiment-1"))
+                    for kind in ("split_draft", "split_run"):
+                        self.assertIsNone(self.store.get(CLIENT, kind, f"{RUN}:experiment-1"))
+                    self.assertEqual([], [r for r in self.host.skill6.requests if r["op"] == "run_recipe"])
+                domain = access.cached_report(CLIENT, LOCATION, BINDING)["domain"]
+                self.assertEqual((connected, step), (domain["connected"], domain["next_step"]), domain["how_read"])
 
 
 if __name__ == "__main__":
