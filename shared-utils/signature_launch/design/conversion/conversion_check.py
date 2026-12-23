@@ -25,6 +25,9 @@ The phone screen is measured in headless Chromium; a page that cannot be measure
 form inside an embed cannot be read from the page: that is printed as a NOTE, and the look judges it
 from the picture of the open form.
 
+shortcut: words are read from the page's source, so words hidden only by a stylesheet still count;
+read them in the browser too if a page is ever built that way.
+
 Exit 0 pass or not applicable (design system 1), 1 fail, 2 something could not be read or measured.
 """
 import argparse
