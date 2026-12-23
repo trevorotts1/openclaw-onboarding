@@ -77,6 +77,15 @@ class TestTheWords(Box):
         self.assertIn(CONNECT_COMMAND, said["message"])
         code, said = self.connect(host)
         self.assertEqual((0, "done", "connect"), (code, said["state"], said["word"]))
+        printed = io.StringIO()
+
+        def breaks():
+            raise RuntimeError("the store did not open")
+        with contextlib.redirect_stdout(printed):
+            code = connect.main(["prove", "--client", CLIENT], compose=breaks)
+        lines = printed.getvalue().splitlines()
+        self.assertEqual((1, 4), (len(lines), code))
+        self.assertEqual(("failed", "prove"), (json.loads(lines[0])["state"], json.loads(lines[0])["word"]))
 
 
 class TestConnect(Box):
@@ -234,6 +243,19 @@ class TestProve(Box):
         rows = {row["operation"]: row for row in report["operations"]}
         self.assertEqual(("blocked", providers.NO_BROWSER_STEP), (rows["page.install"]["state"], rows["page.install"]["next_step"]))
         self.assertEqual(("unknown", None), (rows["page.build"]["state"], rows["page.build"]["last_proof_at"]))
+        self.assertEqual([], engine.store.find(CLIENT, "operation_proof"))
+
+    def test_a5_a_probe_that_cannot_answer_leaves_every_operation_unknown_and_stores_nothing(self):
+        host = self.host()
+        code, made = self.connect(host)
+        self.assertEqual((0, "done"), (code, made["state"]))
+        os.unlink(str(self.home / "skills" / "06-ghl-install-pages"))
+        code, said = self.word(host, "prove", "--client", CLIENT)
+        self.assertEqual((0, "done", [], [], len(tables.actions())),
+                         (code, said["state"], said["proved"], said["blocked"], said["unknown"]))
+        engine, binding = self.binding(host)
+        report = engine.access.report(CLIENT, binding["binding_id"])
+        self.assertEqual({"unknown"}, {row["state"] for row in report["operations"]})
         self.assertEqual([], engine.store.find(CLIENT, "operation_proof"))
 
     def test_a5_a_stand_in_probe_answer_that_is_proven_is_stored_and_nothing_else(self):
