@@ -179,6 +179,16 @@ class LookOnlyTest(unittest.TestCase):
         self.assertEqual("refused", receipt["status"])
         self.assertTrue(any("render_page.py" in line for line in receipt["failing_lines"]), receipt["failing_lines"])
 
+    def test_the_look_is_given_the_open_popup_form_of_a_page_that_has_one_and_only_of_that_page(self):
+        html = rig.page_html("landing").replace("</main>", '</main><div class="sl-popup-overlay" hidden></div>')
+        case = rig.Rig(self, steps=["main", "thank_you"], host_kw={"html_overrides": {"landing": html}})
+        result = case.handle()
+        self.assertEqual("done", result["state"], result["message"])
+        given = {page_key: [argv[i + 1] for i, a in enumerate(argv) if a == "--picture"] for page_key, argv in case.host.look_calls}
+        page = ["full-390=render/full-390/390.png", "full-1440=render/full-1440/1440.png"]
+        form = ["form-390=render/form-390/390.png", "form-1440=render/form-1440/1440.png"]
+        self.assertEqual({"class-main": page + form, "class-thanks": page}, given)
+
     def test_no_reviewer_session_means_no_pass(self):
         case = rig.Rig(self, steps=["main", "thank_you"], host_kw={"reviewer_unavailable": True})
         result = case.handle()

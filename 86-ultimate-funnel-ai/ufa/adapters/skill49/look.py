@@ -1,16 +1,17 @@
 """F23's look: every step page of a set is scored by Skill 71's look in its look-only mode (D11).
 
 One run folder per step page (`page-set/<set_key>/looks/<page_key>/`), because visual_check.py
-keeps one look per folder. The step page's HTML is pictured at phone width 390 and desktop width
-1440 by Skill 71's render_page.py; `visual_check.py packet --look-only` makes the packet and the
-sight test; a Skill 71 reviewer session, never the builder's, scores the page; `visual_check.py
-verify --look-only` applies the pass rule. Nothing here invents a score: the status, average and
-failing lines are the result file's own. A look that could not be taken is a `refused` draft,
-never a pass.
+keeps one look per folder. pictures.py pictures the step page's HTML as Skill 71's look pictures a
+page it built: phone and desktop, and the open popup form when the page has one; `visual_check.py
+packet --look-only` makes the packet and the sight test; a Skill 71 reviewer session, never the
+builder's, scores the page; `visual_check.py verify --look-only` applies the pass rule. Nothing
+here invents a score: the status, average and failing lines are the result file's own. A look that
+could not be taken is a `refused` draft, never a pass.
 """
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,7 +20,8 @@ from ufa.core.contracts.interfaces import NotAvailable
 
 from .steps import line_text
 
-SCREENS = (390, 1440)
+PICTURES = {role: f"render/{role}/{role.partition('-')[2]}.png"
+            for role in ("full-390", "full-1440", "form-390", "form-1440")}  # where pictures.py leaves each one
 STAGE = "look-only"
 
 
@@ -52,7 +54,7 @@ def _output_lines(answer):
     lines = []
     for raw in (answer.get("output") or "").splitlines():
         text = raw.strip()
-        if not text or text.startswith(("PREVIEW", "NOTE", "NEXT", "MODE=", "PASS")):
+        if not text or text.startswith(("PREVIEW", "NOTE", "NEXT", "MODE=", "PASS", "RENDER OK")):
             continue
         lines.append(line_text(text))
     if not lines and (answer.get("error_output") or "").strip():
@@ -146,30 +148,28 @@ def score_page(host, skill71_folder, client_id, run_id, run_dir, set_key, page_k
     """
     scripts = Path(skill71_folder) / "scripts"
     visual_check = scripts / "visual_check.py"
-    render_page = scripts / "render_page.py"
     look_dir = Path(run_dir) / "page-set" / set_key / "looks" / page_key
     look_dir.mkdir(parents=True, exist_ok=True)
-    if not visual_check.is_file() or not render_page.is_file():
+    if not visual_check.is_file() or not (scripts / "render_page.py").is_file():
         draft, raw = _refused("Skill 71's visual_check.py or render_page.py is missing: the look cannot be taken")
         return draft, raw, []
-    pictures = []
-    for width in SCREENS:
-        out_dir = look_dir / "render" / f"full-{width}"
-        argv = [sys.executable, str(render_page), str(html_path), "--out", str(out_dir), "--widths", str(width)]
-        answer = _call(host, argv, str(look_dir), timeout)
-        png = out_dir / f"{width}.png"
-        if answer.get("timed_out"):
-            draft, raw = _refused(f"render_page.py did not answer in time at {width} px")
-            return draft, raw, pictures
-        if answer.get("exit_code") != 0 or not png.is_file():
-            draft, raw = _refused(f"render_page.py could not picture the page at {width} px: "
-                                  + "; ".join(_output_lines(answer)))
-            return draft, raw, pictures
-        pictures.append(("phone" if width == 390 else "desktop", png.read_bytes()))
+    shutil.rmtree(look_dir / "render", ignore_errors=True)
+    if (look_dir / "render").exists():
+        draft, raw = _refused("the pictures of an earlier build of this page could not be removed, so nobody looked at it")
+        return draft, raw, []
+    answer = _call(host, [sys.executable, str(Path(__file__).with_name("pictures.py")), str(scripts), str(look_dir),
+                          str(html_path)], str(look_dir), timeout)
+    made = {role: rel for role, rel in PICTURES.items() if (look_dir / rel).is_file()}
+    pictures = [(view, (look_dir / made[role]).read_bytes())
+                for view, role in (("phone", "full-390"), ("desktop", "full-1440")) if role in made]
+    if answer.get("timed_out") or answer.get("exit_code") != 0:
+        why = "no answer in time" if answer.get("timed_out") else "; ".join(_output_lines(answer))
+        draft, raw = _refused("the page could not be pictured, so nobody looked at it: " + why)
+        return draft, raw, pictures
     packet_argv = [sys.executable, str(visual_check), "packet", str(look_dir), "--look-only",
-                   "--builder-session", builder_session,
-                   "--picture", "full-390=render/full-390/390.png",
-                   "--picture", "full-1440=render/full-1440/1440.png"]
+                   "--builder-session", builder_session]
+    for role, rel in made.items():
+        packet_argv += ["--picture", f"{role}={rel}"]
     answer = _call(host, packet_argv, str(look_dir), timeout)
     packet_path = look_dir / "private" / "visual-check" / STAGE / "packet.json"
     if answer.get("timed_out"):
