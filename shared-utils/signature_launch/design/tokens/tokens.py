@@ -354,6 +354,56 @@ _CSS_FONT_VARS = (
     ("--sl-font-accent", "accent"),
 )
 
+# Font-family CSS (D13FU3): a fall-back stack is data from the run's font map, so only plain names get through.
+_CSS_GENERIC_FAMILIES = frozenset(("serif", "sans-serif", "monospace", "cursive", "fantasy"))
+_CSS_WIDE_KEYWORDS = frozenset(("inherit", "initial", "unset", "revert", "revert-layer", "default"))
+_FONT_UNSAFE_CHARS = frozenset('"\\<>{};')
+_PLAIN_FAMILY = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+
+
+def _checked_font_name(name, role, where):
+    """A family name from the font map with no character that could close the CSS string or style element."""
+    if not isinstance(name, str):
+        raise ValueError("font %s: %s is not a text family name" % (role, where))
+    name = name.strip()
+    if not name:
+        raise ValueError("font %s: %s is empty" % (role, where))
+    bad = sorted({char for char in name
+                  if char in _FONT_UNSAFE_CHARS or ord(char) < 32 or ord(char) == 127})
+    if bad:
+        raise ValueError("font %s: %s %r carries %r, which could break out of the page style"
+                         % (role, where, name[:60], "".join(bad)))
+    return name
+
+
+def font_stack_css(family, fallback_stack, role="font"):
+    """One role's CSS font-family list: the family, then that role's fall-back stack.
+
+    The family is always quoted and written once: a stack entry equal to the family is
+    skipped. A stack of None or [] writes the family alone. Multi-word names stay quoted,
+    generic families stay bare, and an entry that could break out of the style part raises
+    ValueError naming the role.
+    """
+    family = _checked_font_name(family, role, "family")
+    if fallback_stack is None or fallback_stack == []:
+        return '"%s"' % family
+    if not isinstance(fallback_stack, list):
+        raise ValueError("font %s: fallback_stack is not a list of family names" % role)
+    parts, seen = ['"%s"' % family], {_font_key(family)}
+    for raw in fallback_stack:
+        name = _checked_font_name(raw, role, "fallback_stack entry")
+        key = _font_key(name)
+        if key in seen:
+            continue
+        seen.add(key)
+        if name.lower() in _CSS_GENERIC_FAMILIES:
+            parts.append(name.lower())
+        elif name.lower() in _CSS_WIDE_KEYWORDS or not _PLAIN_FAMILY.fullmatch(name):
+            parts.append('"%s"' % name)
+        else:
+            parts.append(name)
+    return ", ".join(parts)
+
 
 def _foundation_css(foundation):
     lines = []
@@ -399,12 +449,15 @@ def _old_page_on_accent(colors):
     return _readable_on("accent", _safe_pairs(dict(judged, palette={}), spec["contrast"]), spec)[0]
 
 
-def tokens_to_css(resolution):
+def tokens_to_css(resolution, font_fallbacks=None):
     """Render resolved tokens as a CSS :root custom-property block.
 
     Only resolved (non-None) values are emitted. A missing brand value
     produces NO variable, so a component falls back to inherited page
     styling instead of a silently invented brand value.
+
+    font_fallbacks (optional) is {role: fallback_stack} from the run's font
+    map: each font variable is written as the family then that role's stack.
     """
     lines = [":root {"]
     colors = resolution.get("colors") or {}
@@ -413,10 +466,15 @@ def tokens_to_css(resolution):
         if value is not None:
             lines.append("  %s: %s;" % (var, value))
     typography = resolution.get("typography") or {}
+    stacks = font_fallbacks if isinstance(font_fallbacks, dict) else {}
     for var, key in _CSS_FONT_VARS:
         value = typography.get(key)
         if value is not None:
-            lines.append('  %s: "%s";' % (var, value))
+            stack = stacks.get(key)
+            if stack is None or stack == []:
+                lines.append('  %s: "%s";' % (var, value))
+            else:
+                lines.append("  %s: %s;" % (var, font_stack_css(value, stack, key)))
     spacing = (resolution.get("spacing") or {}).get("scale") or {}
     for key in ("xs", "sm", "md", "lg", "xl", "section"):
         if key in spacing:
@@ -435,13 +493,14 @@ def tokens_to_css(resolution):
     return "\n".join(lines) + "\n"
 
 
-def page_css(resolution):
+def page_css(resolution, font_fallbacks=None):
     """tokens_to_css() plus the base rules that make a page USE the tokens.
 
     Every page renderer (Skill 71 and Skills 78 to 82) emits this one block:
     the :root variables and rules that read only var(--sl-*), so the page's
     colors and fonts are the client's own. A token that did not resolve
-    produces no rule, never a default font or color.
+    produces no rule, never a default font or color. font_fallbacks is
+    passed to tokens_to_css() (D13FU3).
     """
     colors = resolution.get("colors") or {}
     typography = resolution.get("typography") or {}
@@ -475,7 +534,7 @@ def page_css(resolution):
         # design.css's own label rule reads the same variable; this one gives the same color on a page
         # that carries this block with an earlier design.css.
         lines.append(".sl-popup .sl-popup-submit { color: var(--sl-color-on-accent); }")
-    return tokens_to_css(resolution) + "".join(line + "\n" for line in lines)
+    return tokens_to_css(resolution, font_fallbacks) + "".join(line + "\n" for line in lines)
 
 
 def resolution_to_json(resolution):
