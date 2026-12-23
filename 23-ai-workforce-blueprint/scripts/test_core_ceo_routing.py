@@ -105,6 +105,11 @@ class CeoRouting(unittest.TestCase):
         write_json(self.stub / "jobs.json", CANONICAL_JOBS)
         dst = self.tmp / name / ".openclaw"
         shutil.copytree(self.base, dst)
+        make_cc_db(dst)  # the board a real box carries (prove 5/9)
+        for aid in json.loads((dst / "openclaw.json").read_text())["agents"]["entries"]:
+            if aid not in ("main", "dept-rescue-rangers", "dept-presentations",
+                           "dept-podcast", "dept-master-orchestrator"):
+                make_agent_folder(dst, aid)  # shaped folders every real agent has (prove 3)
         return dst
 
     def run_conv(self, root, *extra):
