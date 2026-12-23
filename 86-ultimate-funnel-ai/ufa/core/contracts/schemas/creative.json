@@ -1,0 +1,43 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "creative.json",
+ "title": "Creative",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "creative_id", "revision", "job_id", "promise_id",
+  "approved_text", "headline", "overlay", "image", "usage_scope", "goal", "audience", "destination_ids", "compatible_with"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "creative_id": {"$ref": "common.json#/$defs/id"},
+  "revision": {"type": "integer", "minimum": 1},
+  "job_id": {"description": "The Skill 48 job.", "$ref": "common.json#/$defs/id"},
+  "promise_id": {"$ref": "common.json#/$defs/id"},
+  "approved_text": {"type": "string", "minLength": 1},
+  "headline": {"type": "string", "minLength": 1},
+  "overlay": {"description": "The exact words on the picture.", "type": "string", "minLength": 1},
+  "image": {
+   "description": "null until the picture is made and stored.",
+   "anyOf": [{"$ref": "common.json#/$defs/picture_ref"}, {"type": "null"}]
+  },
+  "usage_scope": {"$ref": "common.json#/$defs/line"},
+  "goal": {"$ref": "common.json#/$defs/line"},
+  "audience": {"$ref": "common.json#/$defs/line"},
+  "destination_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}, "uniqueItems": true},
+  "compatible_with": {
+   "description": "The creatives this one may be mixed with; all carry the same promise.",
+   "type": "array",
+   "items": {"$ref": "common.json#/$defs/id"},
+   "uniqueItems": true
+  }
+ },
+ "description": "One ad in its real words. A count or a placeholder never stands in for them."
+}

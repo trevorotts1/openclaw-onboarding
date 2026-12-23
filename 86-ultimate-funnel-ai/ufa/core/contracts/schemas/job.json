@@ -1,0 +1,35 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "job.json",
+ "title": "Job",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "job_id", "request_key", "step", "action", "inputs",
+  "doer", "department", "state", "created_at", "runner", "claimed_until", "result_ref"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "job_id": {"$ref": "common.json#/$defs/id"},
+  "request_key": {"$ref": "common.json#/$defs/id"},
+  "step": {"$ref": "common.json#/$defs/step_name"},
+  "action": {"$ref": "common.json#/$defs/action_name"},
+  "inputs": {"type": "object"},
+  "doer": {"enum": ["no_model", "agent"]},
+  "department": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "state": {"enum": ["queued", "running", "waiting", "done", "failed", "stopped"]},
+  "created_at": {"$ref": "common.json#/$defs/time"},
+  "runner": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "claimed_until": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]},
+  "result_ref": {"anyOf": [{"$ref": "common.json#/$defs/result_ref"}, {"type": "null"}]},
+  "origin": {"$ref": "common.json#/$defs/origin"}
+ },
+ "description": "One due step in the store's queue. Any runner may claim it; it is done once."
+}

@@ -1,0 +1,190 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "destination.json",
+ "title": "Destination",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "destination_id", "revision", "promise_id", "target",
+  "link_version", "source_precision", "approved_default", "approved_tags", "default_page_key", "pages"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "destination_id": {"$ref": "common.json#/$defs/id"},
+  "revision": {"type": "integer", "minimum": 1},
+  "promise_id": {"$ref": "common.json#/$defs/id"},
+  "target": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["kind", "ref"],
+   "properties": {
+    "kind": {"enum": ["page", "form", "chat", "booking"]},
+    "ref": {"type": "string", "minLength": 1}
+   }
+  },
+  "link_version": {"type": "integer", "minimum": 1},
+  "source_precision": {"$ref": "common.json#/$defs/source_precision"},
+  "approved_default": {
+   "description": "Where an unknown click goes. approval_id is null until the owner has said yes.",
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["target", "approval_id"],
+   "properties": {
+    "target": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["kind", "ref"],
+     "properties": {
+      "kind": {
+       "enum": ["page", "form", "chat", "booking"]
+      },
+      "ref": {"type": "string", "minLength": 1}
+     }
+    },
+    "approval_id": {
+     "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+    }
+   }
+  },
+  "approved_tags": {
+   "description": "The audience tags the owner approved for this campaign. Any other is treated as no tag.",
+   "type": "array",
+   "items": {"$ref": "common.json#/$defs/tag"},
+   "uniqueItems": true
+  },
+  "default_page_key": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "pages": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "address", "rules", "state", "versions"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "address": {
+      "description": "The page's own Convert & Flow address; null until it has one.",
+      "anyOf": [
+       {"$ref": "common.json#/$defs/https_url"},
+       {"type": "null"}
+      ]
+     },
+     "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+       "keyword": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1
+        },
+        "minItems": 1
+       },
+       "campaign": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1
+        },
+        "minItems": 1
+       },
+       "ad_group": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1
+        },
+        "minItems": 1
+       },
+       "ad": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1},
+        "minItems": 1
+       },
+       "device": {
+        "type": "array",
+        "items": {
+         "enum": [
+          "phone", "tablet", "desktop"
+         ]
+        },
+        "minItems": 1
+       },
+       "dates": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to"],
+        "properties": {
+         "from": {
+          "$ref": "common.json#/$defs/date"
+         },
+         "to": {
+          "$ref": "common.json#/$defs/date"
+         }
+        }
+       },
+       "days": {
+        "type": "array",
+        "items": {
+         "enum": [
+          "mon", "tue", "wed", "thu", "fri", "sat", "sun"
+         ]
+        },
+        "minItems": 1
+       },
+       "hours": {
+        "type": "array",
+        "items": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 23
+        },
+        "minItems": 1
+       },
+       "audience_tag": {"$ref": "common.json#/$defs/tag"}
+      },
+      "description": "The rule sections a page has set. A section left out fits everyone. Place is not a section: a page cannot know it."
+     },
+     "state": {"enum": ["draft", "published", "retired"]},
+     "versions": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["version", "revision", "page_id"],
+       "properties": {
+        "version": {
+         "$ref": "common.json#/$defs/version"
+        },
+        "revision": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "page_id": {
+         "anyOf": [
+          {
+           "$ref": "common.json#/$defs/id"
+          },
+          {"type": "null"}
+         ]
+        }
+       }
+      },
+      "minItems": 1,
+      "maxItems": 2
+     }
+    }
+   },
+   "description": "A set of audience pages; empty when the promise has one plain target."
+  }
+ },
+ "description": "Where one ad promise leads, and for a set of audience pages which page fits which click."
+}
