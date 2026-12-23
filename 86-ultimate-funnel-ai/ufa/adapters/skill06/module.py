@@ -1,0 +1,670 @@
+"""Skill 6 page installation (F25): the one owner of the code block rule.
+
+Every page this product installs goes through this adapter. It calls Skill 6's own entry points
+through the host's child runner, asks Skill 6's own classifier before anything is sent, installs
+one code block per `pages.install_code` call, reads the served page back, scores the live pictures
+with the look, and puts an earlier revision's blocks back by name when one block fails.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from ufa.core.contracts import records, tables
+from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
+from . import blocks, steps as step_actions
+from .bridge import Skill6Bridge, Skill6CallError, clip
+from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, SUCCESS, Ctx,
+                     check_direct, https_ok, id_ok, recipe_error, require_id, safe_name, seo_payload,
+                     steps_of, time_ok, utcnow)
+
+
+class Skill06:
+    """The `skill06` module: page installation, publishing gate, put-back and the other Skill 6 calls."""
+    module = "skill06"
+
+    def __init__(self, host, store, approvals, authority, skill71=None, *, probes=None, now=None, bridge=None):
+        self.host, self.store, self.approvals, self.authority = host, store, approvals, authority
+        self.skill71, self.now = skill71, now or utcnow
+        self.bridge = bridge or Skill6Bridge(host)
+        if probes is not None:
+            self.bridge._probes = probes
+
+    # ---- one door for every action --------------------------------------------------------------------
+    def handle(self, command):
+        records.check("command", command)
+        action = command["action"]
+        spec = tables.actions().get(action)
+        at = records.time_text(self.now())
+        if not spec or spec["module"] != self.module:
+            return records.result_for(command, "refused", "This is not something this part can do.", at,
+                                      failure_code="unsupported", recovery_action="Ask for it in another way.")
+        try:
+            if spec["approval"] and not command["approval_refs"]:
+                return records.result_for(command, "refused", "This needs the owner's yes first.", at,
+                                          failure_code="not_authorized", retry="after_owner",
+                                          recovery_action="Ask the owner.")
+            handlers = {"page.install": self._install, "page.publish": self._publish, "page.put_back": self._put_back,
+                        "convert_flow.form_step": lambda c, t: step_actions.form_step(self, c, t),
+                        "convert_flow.split_step": lambda c, t: step_actions.split_step(self, c, t),
+                        "convert_flow.split_read": lambda c, t: step_actions.split_read(self, c, t)}
+            return handlers[action](command, at)
+        except Skill6CallError as exc:
+            more = {"details": exc.details} if exc.details is not None else {}
+            return records.result_for(command, exc.state, clip(exc.message), at, failure_code=exc.failure_code,
+                                      retry=exc.retry, recovery_action=clip(exc.recovery), **more)
+        except NotAuthorized as exc:
+            return records.result_for(command, "refused", clip(str(exc)), at, failure_code="not_authorized",
+                                      retry="after_owner",
+                                      recovery_action="Ask the owner for a yes that covers this exact action.")
+        except NotAvailable as exc:
+            return records.result_for(command, "failed", clip(str(exc)), at, failure_code="unavailable",
+                                      recovery_action="Set up what this machine is missing and try again.")
+        except Refusal as exc:
+            return records.result_for(command, "refused", clip(str(exc)), at,
+                                      failure_code=getattr(exc, "code", "invalid_input"),
+                                      recovery_action="Correct the request and send it again.")
+
+    # ---- shared helpers ---------------------------------------------------------------------------------
+    def _run_folder(self, ctx):
+        return Path(self.host.run_folder(ctx.client_id, ctx.run_id))
+
+    def _context(self, command):
+        client_id, run_id = command["client_id"], command["run_id"]
+        binding = self.store.get(client_id, "binding", command["binding_id"])
+        if not binding:
+            raise Skill6CallError("refused", "The client binding for this request is not stored.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Confirm the client's accounts first, then send the request again.")
+        if binding["location_id"] != command["location_id"]:
+            raise Skill6CallError("refused", "The client binding names another location.",
+                                  failure_code="invalid_input", retry="never",
+                                  recovery="Use the location named by the client's own binding.")
+        return Ctx(client_id, run_id, self.host.run_folder(client_id, run_id), binding["location_name"])
+
+    def _page_revision(self, ctx, command):
+        inputs = command["inputs"]
+        record_id = f"{ctx.run_id}:{inputs['page_key']}:{inputs['version']}"
+        rec = self.store.get(ctx.client_id, "page_revision", record_id, revision=inputs["revision"])
+        if rec is None:
+            raise Skill6CallError("refused", f"No stored page revision {inputs['revision']} for {inputs['page_key']} {inputs['version']}.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Build and store the page revision before installing it.")
+        return rec
+
+    def _require_passing_look(self, body):
+        if body.get("design_system") != 2:
+            return
+        look = body.get("look_receipt")
+        lines = []
+        if isinstance(look, dict):
+            lines = [str(x) for x in (look.get("failing_lines") or []) + (look.get("automatic_fails") or [])]
+        if not isinstance(look, dict) or look.get("status") != "passed" or lines:
+            tail = (" Still failing: " + "; ".join(lines[:4]) + ".") if lines else ""
+            raise Skill6CallError("refused", clip("A design system 2 revision is not installed until its look has passed." + tail),
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Have Skill 71 finish the look and pass it, then install the revision again.")
+
+    def _guard(self, operation, inputs):
+        if operation == "pages." + "install" + "_embed":
+            raise Skill6CallError("refused", "This adapter never shows a page from an outside host inside a frame.",
+                                  failure_code="invalid_input", retry="never",
+                                  recovery="Put the page's code into code blocks inside Convert & Flow.")
+        if operation.startswith(("funnels.", "pages.", "forms.")) and inputs.get("plain_names") is not True:
+            raise Skill6CallError("refused", f"{operation} must carry plain_names true.", failure_code="invalid_input",
+                                  retry="never", recovery="Send the call with plain_names true so each name stays as given.")
+        if "auth_activation" in inputs:
+            raise Skill6CallError("refused", "Fresh account activation needs its own grant; this adapter never passes auth_activation.",
+                                  failure_code="not_authorized", retry="after_owner",
+                                  recovery="Ask the owner for a separate activation grant before using Skill 6's auth_activation.")
+        if inputs.get("publish") not in (None, False):
+            raise Skill6CallError("refused", "This adapter only saves drafts; publishing needs its own command and the owner's yes.",
+                                  failure_code="invalid_input", retry="never",
+                                  recovery="Install as a draft, then ask the owner to publish.")
+
+    def _recipe_result(self, command, ctx, operation, inputs, evidence_rel, timeout=900):
+        self._guard(operation, inputs)
+        run_folder = self._run_folder(ctx)
+        result = self.bridge.run_recipe(ctx.client_id, ctx.run_id, operation, inputs,
+                                        evidence_root=run_folder / evidence_rel, input_dir=run_folder.parents[2], timeout=timeout)
+        if not isinstance(result, dict):
+            raise Skill6CallError("failed", "Skill 6 gave no structured answer.", failure_code="provider_refused",
+                                  retry="after_reconcile", recovery="Read what Skill 6 recorded before trying again.")
+        status = result.get("status")
+        if status not in SUCCESS:
+            raise recipe_error(operation, result)
+        inner = result.get("result", {}).get("status") if isinstance(result.get("result"), dict) else None
+        if inner is not None and inner not in SUCCESS:
+            raise recipe_error(operation, {"status": inner, "reason": result["result"].get("reason")})
+        return result
+
+    def _write_receipt(self, ctx, rel, payload):
+        return self.host.keep_file(ctx.client_id, ctx.run_id, rel,
+                                   (json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"))
+
+    def _record(self, ctx, command, kind, record_id, revision, body):
+        record = records.new("stored_record", client_id=ctx.client_id, workspace_id=command["workspace_id"],
+                             location_id=command["location_id"], run_id=ctx.run_id, kind=kind,
+                             record_id=record_id, revision=revision, body=body)
+        return self.store.put(kind, record)
+
+    def _save_state(self, ctx, command, kind, record_id, body):
+        existing = self.store.get(ctx.client_id, kind, record_id)
+        if existing and existing["body"] == body:
+            return existing
+        revision = existing["revision"] + 1 if existing else 1
+        return self._record(ctx, command, kind, record_id, revision, body)
+
+    def _save_current(self, ctx, command, page_key, version, body):
+        return self._save_state(ctx, command, CURRENT_KIND, f"{ctx.run_id}:{page_key}:{version}", body)
+
+    def _save_history(self, ctx, command, page_key, version, revision, body):
+        return self._save_state(ctx, command, INSTALL_KIND, f"{ctx.run_id}:{page_key}:{version}:r{revision}", body)
+
+    def _current_body(self, ctx, page_key, version, *, fallback=False):
+        rec = self.store.get(ctx.client_id, CURRENT_KIND, f"{ctx.run_id}:{page_key}:{version}")
+        if rec:
+            return rec["body"], True
+        if fallback and version == "B":
+            rec = self.store.get(ctx.client_id, CURRENT_KIND, f"{ctx.run_id}:{page_key}:A")
+            if rec:
+                return rec["body"], False
+        return None, False
+
+    def _is_live(self, ctx, page_key, version, page_id):
+        for rec in self.store.find(ctx.client_id, PUBLISH_KIND, run_id=ctx.run_id):
+            body = rec["body"]
+            if (body.get("page_key"), body.get("version"), body.get("page_id"), body.get("published")) == (page_key, version, page_id, True):
+                return True
+        return False
+
+    def _funnels_url(self, location_id):
+        return f"{APP_ORIGIN}/v2/location/{location_id}/funnels-websites/funnels"
+
+    def _builder_url(self, location_id, page_id):
+        return f"{APP_ORIGIN}/v2/location/{location_id}/page-builder/{page_id}"
+
+    def _funnel_name_for(self, ctx, funnel_id):
+        for rec in self.store.find(ctx.client_id, INSTALL_KIND, run_id=ctx.run_id):
+            if rec["body"].get("funnel_id") == funnel_id and rec["body"].get("funnel_name"):
+                return rec["body"]["funnel_name"]
+        return None
+
+    # ---- pages.install helpers --------------------------------------------------------------------------
+    def _create_page(self, command, ctx, inputs, evidence_base):
+        location_id, location_name = command["location_id"], ctx.location_name
+        funnel_id, page_id = inputs["funnel_id"], inputs["page_id"]
+        funnel_name, editor_url = inputs.get("funnel_name"), None
+        if funnel_id is not None and not funnel_name:
+            funnel_name = self._funnel_name_for(ctx, funnel_id)
+        if page_id is not None:
+            return funnel_id, page_id, self._builder_url(location_id, page_id), funnel_name
+        if funnel_id is None:
+            if not funnel_name:
+                raise Skill6CallError("refused", "A new funnel needs its name.", failure_code="missing_prerequisite",
+                                      retry="never", recovery="Send funnel_name for a new funnel, or funnel_id for one that exists.")
+            result = self._recipe_result(command, ctx, "funnels.create", {
+                "location_id": location_id, "location_name": location_name, "start_url": self._funnels_url(location_id),
+                "container_name": funnel_name, "page_name": inputs["page_name"], "path": inputs["path"], "plain_names": True},
+                f"{evidence_base}/create-funnel")
+        else:
+            if not funnel_name:
+                raise Skill6CallError("refused", "The funnel's name is not stored for this funnel id.",
+                                      failure_code="missing_prerequisite", retry="never",
+                                      recovery="Install one page through this installer under this funnel id first, so its name is kept.")
+            result = self._recipe_result(command, ctx, "funnels.add_page", {
+                "location_id": location_id, "location_name": location_name, "start_url": self._funnels_url(location_id),
+                "container_name": funnel_name, "page_name": inputs["page_name"], "path": inputs["path"], "plain_names": True},
+                f"{evidence_base}/add-page")
+        for step in steps_of(result):
+            inner = step.get("result") if isinstance(step.get("result"), dict) else {}
+            if step.get("action") == "container" and isinstance(inner.get("container_url"), str):
+                match = re.search(r"/funnels-websites/(?:funnels|websites)/([A-Za-z0-9_-]+)", inner["container_url"])
+                if match:
+                    funnel_id = funnel_id or match.group(1)
+            if step.get("action") == "page" and isinstance(inner.get("editor_url"), str):
+                editor_url = inner["editor_url"]
+        match = re.search(r"/page-builder/([A-Za-z0-9_-]+)", editor_url or "")
+        page_id = require_id(match.group(1) if match else None, "a page id")
+        funnel_id = require_id(funnel_id, "a funnel id")
+        try:
+            self.bridge.record_ids(ctx.client_id, ctx.run_id, self._run_folder(ctx) / "skill06" / "id-handoff",
+                                   funnel_id=funnel_id, page_id=page_id, page_name=inputs["page_name"],
+                                   run_name=ctx.run_id, location_ref=location_id)
+        except Skill6CallError:
+            raise
+        except Refusal as exc:
+            raise Skill6CallError("failed", clip("The created IDs could not be recorded: " + str(exc)),
+                                  failure_code="check_failed", retry="after_reconcile",
+                                  recovery="Record the created IDs through Skill 6's handoff before installing code.") from None
+        start_url = self._builder_url(location_id, page_id)
+        if editor_url and "/page-builder/" in editor_url:
+            start_url = f"{urlsplit(editor_url).scheme}://{urlsplit(editor_url).netloc}{urlsplit(editor_url).path}"
+        return funnel_id, page_id, start_url, funnel_name
+
+    def _html_step(self, result, block):
+        step = next((s for s in steps_of(result) if s.get("action") == "html" and isinstance(s.get("result"), dict)), None)
+        if step is None:
+            raise Skill6CallError("failed", f"Skill 6's receipt for block {block['name']} has no code step.",
+                                  failure_code="check_failed", retry="after_reconcile",
+                                  recovery="Read the page through Skill 6 and reconcile the block before trying again.")
+        inner, faults = step["result"], []
+        if inner.get("status") != "RENDERED":
+            faults.append(f"status is {inner.get('status')!r}, not 'RENDERED'")
+        if inner.get("html_sha256") != block["sha256"]:
+            faults.append("the receipt's hash is not this block's hash")
+        if inner.get("rendered_marker") != block["marker"]:
+            faults.append("the receipt's marker is not this block's marker")
+        if step.get("id") != block["name"]:
+            faults.append("the receipt names another block")
+        if not https_ok(inner.get("preview_url")):
+            faults.append("there is no preview address")
+        if faults:
+            raise Skill6CallError("failed", clip(f"Skill 6's receipt for block {block['name']} is incomplete: " + "; ".join(faults) + "."),
+                                  failure_code="check_failed", retry="after_reconcile",
+                                  recovery="Read the page through Skill 6 and reconcile the block before trying again.")
+        return inner
+
+    def _install_one(self, command, ctx, block, *, start_url, append, file_rel, seo, evidence_rel, receipt_rel):
+        inputs = {"location_id": command["location_id"], "location_name": ctx.location_name, "start_url": start_url,
+                  "file": file_rel, "marker": block["marker"], "code_id": block["name"], "append": bool(append),
+                  "seo": seo, "plain_names": True}
+        result = self._recipe_result(command, ctx, "pages.install_code", inputs, evidence_rel, timeout=900)
+        inner = self._html_step(result, block)
+        receipt = {"block": block["name"], "place": block.get("place"), "bytes": block.get("bytes"),
+                   "sha256": block["sha256"], "marker": block["marker"], "html_sha256": inner.get("html_sha256"),
+                   "status": inner.get("status"), "preview_url": inner["preview_url"],
+                   "element_id": inner.get("element_id"), "section_id": inner.get("section_id")}
+        return self._write_receipt(ctx, receipt_rel, receipt), inner["preview_url"]
+
+    def _read_back(self, command, ctx, preview_url, markers, evidence_rel, receipt_step):
+        value = self.bridge.readback(ctx.client_id, ctx.run_id, preview_url, markers,
+                                     self._run_folder(ctx) / evidence_rel, receipt_step)
+        problems = []
+        if not isinstance(value, dict):
+            problems.append("Skill 6 gave no read-back answer")
+            value = {}
+        else:
+            if value.get("ok") is not True:
+                errors = [str(x) for x in (value.get("render_errors") or []) if str(x).strip()]
+                problems.append("Skill 6's render check did not pass (" + ("; ".join(errors[:3]) or "no reason given") + ")")
+            if value.get("missing_markers"):
+                problems.append("markers not found: " + ", ".join(str(m) for m in value["missing_markers"]))
+            if value.get("duplicate_ids"):
+                problems.append("ids doubled in the page as served: " + ", ".join(str(x) for x in value["duplicate_ids"]))
+            positions = value.get("positions") or []
+            if (len(positions) != len(markers) or any(not isinstance(p, int) for p in positions)
+                    or any(positions[i] >= positions[i + 1] for i in range(len(positions) - 1))):
+                problems.append("each block's marker was not found in plan order")
+        if problems:
+            raise Skill6CallError("failed", clip("The page read-back failed: " + "; ".join(problems) + "."),
+                                  failure_code="check_failed", retry="after_reconcile",
+                                  recovery="Read the page through Skill 6, fix what it reports and install the revision again.")
+        return value
+
+    def _store_live_pictures(self, command, ctx, rb, page_key, version, revision):
+        shots = rb.get("screenshots") if isinstance(rb, dict) else None
+        shots = shots if isinstance(shots, dict) else {}
+        out = []
+        for view, width in (("phone", "390"), ("desktop", "1440")):
+            given = shots.get(view)
+            if not isinstance(given, str) or not given:
+                raise Skill6CallError("failed", f"The read-back did not store the {view} picture for the look.",
+                                      failure_code="check_failed", retry="after_reconcile",
+                                      recovery="Run the read-back again with Skill 6's browser lane available.")
+            try:
+                rel = Path(given).relative_to(self._run_folder(ctx)).as_posix()
+            except ValueError:
+                raise Skill6CallError("failed", f"The read-back's {view} picture is outside the run folder.",
+                                      failure_code="check_failed", retry="after_reconcile",
+                                      recovery="Run the read-back again inside the run folder.") from None
+            try:
+                data = self.host.fetch_file(ctx.client_id, ctx.run_id, rel)
+            except Refusal:
+                raise Skill6CallError("failed", f"The read-back's {view} picture was not stored.",
+                                      failure_code="check_failed", retry="after_reconcile",
+                                      recovery="Run the read-back again and keep both live pictures.") from None
+            kept = self.host.keep_file(ctx.client_id, ctx.run_id,
+                                       f"{page_key}/live-{version}-r{revision}-{width}.png", data)
+            out.append({"view": view, "file": kept})
+        return out
+
+    def _look(self, command, ctx, page_key, version, revision, look_only):
+        if self.skill71 is None:
+            raise Skill6CallError("refused", "Skill 71's adapter is not attached, so the live pictures cannot be scored by the look.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Attach Skill 71's page adapter (F22) and install the revision again.")
+        suffix = ":look"
+        look_command = records.check("command", {
+            "schema_version": records.SCHEMA_VERSION,
+            **{key: command[key] for key in ("client_id", "workspace_id", "location_id", "run_id", "source_channel",
+                                             "principal", "binding_id")},
+            "command_id": command["command_id"][:128 - len(suffix)] + suffix,
+            "request_key": command["request_key"][:128 - len(suffix)] + suffix,
+            "action": "page.check", "target": {"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}"},
+            "expected_revision": revision,
+            "inputs": {"page_key": page_key, "version": version, "revision": revision, "with_look": True, "look_only": look_only},
+            "approval_refs": []})
+        result = self.skill71.handle(look_command)
+        if not isinstance(result, dict) or result.get("state") != "done":
+            message = result.get("message") if isinstance(result, dict) else "no answer"
+            raise Skill6CallError("failed", clip("The look of the live pictures did not finish: " + str(message)),
+                                  failure_code="check_failed", retry="after_reconcile",
+                                  recovery="Run Skill 71's look on the live pictures again.")
+        details = result.get("details") if isinstance(result.get("details"), dict) else {}
+        look = details.get("look_receipt") if isinstance(details.get("look_receipt"), dict) else {}
+        lines = [str(x) for x in (details.get("failing_lines") or []) + (look.get("failing_lines") or [])
+                 + (look.get("automatic_fails") or [])]
+        if details.get("passed") is not True or look.get("status") != "passed" or lines:
+            shown = "; ".join(dict.fromkeys(lines)) or "the look did not pass"
+            raise Skill6CallError("failed", clip("The look of the live pictures failed: " + shown + "."),
+                                  failure_code="check_failed", retry="after_owner",
+                                  recovery="Fix the lines the look named and run the look again; the page stays an unpublished draft.")
+
+    def _send_web_copies(self, command, ctx, page_key, *, required=False):
+        rel = "image-map-upload/image-map.json"
+        try:
+            raw = self.host.fetch_file(ctx.client_id, ctx.run_id, rel)
+        except Refusal:
+            if required:
+                raise Skill6CallError("refused", "The image map for this run is not stored, so the small web copies cannot be sent to Convert & Flow media.",
+                                      failure_code="missing_prerequisite", retry="never",
+                                      recovery="Run Skill 10's web picture step (D10) before installing a design system 2 page.") from None
+            return 0
+        try:
+            image_map = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise Skill6CallError("failed", "The image map for this run is not readable.", failure_code="check_failed",
+                                  retry="never", recovery="Run Skill 10's web picture step again before installing.") from None
+        images = image_map.get("images") if isinstance(image_map, dict) else None
+        if not isinstance(images, list):
+            raise Skill6CallError("failed", "The image map has no images list.", failure_code="check_failed",
+                                  retry="never", recovery="Run Skill 10's web picture step again before installing.")
+        uploaded, changed = 0, False
+        for entry in images:
+            if not isinstance(entry, dict):
+                continue
+            derivatives = entry.get("derivatives") or []
+            if not isinstance(derivatives, list):
+                raise Skill6CallError("failed", "An image map entry has a malformed derivatives list.", failure_code="check_failed",
+                                      retry="never", recovery="Run Skill 10's web picture step again before installing.")
+            for d in derivatives:
+                if not isinstance(d, dict) or not isinstance(d.get("file"), str) or not isinstance(d.get("sha256"), str):
+                    raise Skill6CallError("failed", "An image map derivative row is malformed.", failure_code="check_failed",
+                                          retry="never", recovery="Run Skill 10's web picture step again before installing.")
+                if d.get("ghl_media_url"):
+                    continue
+                path = d["file"]
+                if path.startswith(("/", "~")) or ".." in Path(path).parts:
+                    raise Skill6CallError("refused", f"The web copy {path!r} is outside the run folder.", failure_code="invalid_input",
+                                          retry="never", recovery="Run Skill 10's web picture step again so every copy sits in the run folder.")
+                try:
+                    data = self.host.fetch_file(ctx.client_id, ctx.run_id, path)
+                except Refusal:
+                    raise Skill6CallError("failed", f"The web copy {path} is missing.", failure_code="missing_prerequisite",
+                                          retry="never", recovery="Run Skill 10's web picture step again before installing.") from None
+                if hashlib.sha256(data).hexdigest() != d["sha256"]:
+                    raise Skill6CallError("failed", f"The web copy {path} does not match its hash.", failure_code="check_failed",
+                                          retry="never", recovery="Run Skill 10's web picture step again before installing.")
+                name = path.rsplit("/", 1)[-1]
+                answer = self.bridge.upload_media(ctx.client_id, ctx.run_id, path, command["location_id"], name)
+                url = answer.get("url") if isinstance(answer, dict) else None
+                if not https_ok(url):
+                    raise Skill6CallError("failed", f"Convert & Flow gave no usable media address for {path}.", failure_code="provider_refused",
+                                          retry="after_reconcile", recovery="Check the client's Convert & Flow media connection and send the pictures again.")
+                d["ghl_media_url"] = url
+                uploaded, changed = uploaded + 1, True
+        if changed:
+            self.host.keep_file(ctx.client_id, ctx.run_id, rel,
+                                (json.dumps(image_map, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        return uploaded
+
+    def _restore_blocks(self, command, ctx, prior_body, *, start_url, seo, evidence_base, tag):
+        notes = []
+        try:
+            for b in prior_body["blocks"]:
+                try:
+                    raw = self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"])
+                except Refusal:
+                    return False, f"block {b['name']}'s stored code is missing"
+                if hashlib.sha256(raw).hexdigest() != b["sha256"]:
+                    return False, f"block {b['name']}'s stored code does not match its hash"
+                self._install_one(command, ctx, b, start_url=start_url, append=False, file_rel=b["file"], seo=seo,
+                                  evidence_rel=f"{evidence_base}/putback-{tag}/{b['name']}",
+                                  receipt_rel=f"skill06/receipts/{safe_name(tag)}-putback-{b['name']}.json")
+            self._read_back(command, ctx, prior_body["preview_address"], [b["marker"] for b in prior_body["blocks"]],
+                            f"{evidence_base}/putback-{tag}/readback", safe_name(tag))
+            return True, f"the earlier revision's {len(prior_body['blocks'])} blocks were put back in the draft by name"
+        except Skill6CallError as exc:
+            notes.append(exc.message)
+        except Refusal as exc:
+            notes.append(str(exc))
+        return False, "the earlier blocks could not all be put back: " + "; ".join(notes)
+
+    def _install(self, command, at):
+        inputs = command["inputs"]
+        page_key, version, revision = inputs["page_key"], inputs["version"], inputs["revision"]
+        ctx = self._context(command)
+        rec = self._page_revision(ctx, command)
+        body = rec["body"]
+        self._require_passing_look(body)
+        try:
+            code = self.host.fetch_file(ctx.client_id, ctx.run_id, body["paste_ready_file"]).decode("utf-8")
+        except (Refusal, UnicodeDecodeError):
+            raise Skill6CallError("refused", "The stored paste-ready code of this revision cannot be read.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Store the revision's paste-ready code again before installing it.") from None
+        prefix = ""
+        if inputs.get("chooser_file") is not None:
+            try:
+                prefix = self.host.fetch_file(ctx.client_id, ctx.run_id, inputs["chooser_file"]).decode("utf-8")
+            except (Refusal, UnicodeDecodeError):
+                raise Skill6CallError("refused", "The chooser script for the main page cannot be read.",
+                                      failure_code="missing_prerequisite", retry="never",
+                                      recovery="Store the chooser script in the run folder before installing the main page.") from None
+            if not prefix.strip():
+                raise Skill6CallError("refused", "The chooser script for the main page is empty.", failure_code="invalid_input",
+                                      retry="never", recovery="Write the chooser script (F43) first, then install the main page.")
+
+        current, same_version = self._current_body(ctx, page_key, version, fallback=inputs["page_id"] is not None)
+        if inputs["page_id"] is not None and current is None:
+            raise Skill6CallError("refused", "The page already holds code blocks, but its block plan is not stored.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Install the first revision of this page through this installer before changing it.")
+        on_existing_page = inputs["page_id"] is not None and current is not None
+        existing_blocks = len(current["blocks"]) if on_existing_page else 0
+        # A copied version B page goes in block by block by name; only a change of this same version may skip unchanged blocks.
+        prior_blocks = current["blocks"] if (on_existing_page and same_version) else []
+
+        whole = prefix + code
+        try:
+            plan = blocks.plan_blocks(whole, page_key, existing_blocks)
+        except blocks.BlockPlanError as exc:
+            raise Skill6CallError("refused", clip(str(exc)), failure_code="invalid_input", retry="never",
+                                  recovery="Fix the page code so it can be cut into code blocks, then send it again.") from None
+        check_direct(self.host, whole, "The page is not installed: ", LIFTED_BYTES)
+        for b in plan["blocks"]:
+            check_direct(self.host, b["code"], f"Block {b['name']} is not installed: ", blocks.MAX_BLOCK_BYTES)
+
+        self._send_web_copies(command, ctx, page_key, required=body.get("design_system") == 2)
+        evidence_base = f"skill06/evidence/{safe_name(command['command_id'])}"
+        effective_inputs = dict(inputs)
+        if inputs["page_id"] is not None and current and not effective_inputs.get("funnel_id"):
+            effective_inputs["funnel_id"] = current.get("funnel_id")
+            effective_inputs["funnel_name"] = effective_inputs.get("funnel_name") or current.get("funnel_name")
+        funnel_id, page_id, start_url, funnel_name = self._create_page(command, ctx, effective_inputs, evidence_base)
+        live = self._is_live(ctx, page_key, version, page_id)
+        seo = seo_payload(inputs["seo"], blocks.visible_text(whole))
+        out_blocks, preview_address = [], None
+        try:
+            for index, b in enumerate(plan["blocks"]):
+                prior = prior_blocks[index] if index < len(prior_blocks) else None
+                if prior is not None and prior.get("sha256") == b["sha256"] and prior.get("receipt") and prior.get("file"):
+                    out_blocks.append({"name": b["name"], "place": b["place"], "bytes": b["bytes"], "sha256": b["sha256"],
+                                       "marker": b["marker"], "receipt": prior["receipt"], "file": prior["file"]})
+                    continue
+                block_rel = f"skill06/blocks/{safe_name(page_key)}-{version}-r{revision}/{b['name']}.html"
+                block_ws = self.host.keep_file(ctx.client_id, ctx.run_id, block_rel, b["code"].encode("utf-8"))
+                try:
+                    receipt_ws, preview = self._install_one(
+                        command, ctx, b, start_url=start_url, append=(index >= existing_blocks and index > 0), file_rel=block_ws, seo=seo,
+                        evidence_rel=f"{evidence_base}/block-{b['name']}",
+                        receipt_rel=f"skill06/receipts/{safe_name(page_key)}-{version}-r{revision}/{b['name']}.json")
+                except Skill6CallError as exc:
+                    raise Skill6CallError(exc.state, clip(f"Block {b['name']} failed: {exc.message}"), failure_code=exc.failure_code,
+                                          retry=exc.retry, recovery=exc.recovery,
+                                          details={"failed_block": b["name"], "page_id": page_id, "funnel_id": funnel_id,
+                                                   "installed": [x["name"] for x in out_blocks]}) from None
+                if preview_address is None:
+                    preview_address = preview
+                elif preview != preview_address:
+                    raise Skill6CallError("failed", "Skill 6 gave different preview addresses for the blocks of one page.",
+                                          failure_code="check_failed", retry="after_reconcile",
+                                          recovery="Read the page back through Skill 6 and reconcile the blocks before trying again.")
+                out_blocks.append({"name": b["name"], "place": b["place"], "bytes": b["bytes"], "sha256": b["sha256"],
+                                   "marker": b["marker"], "receipt": receipt_ws, "file": block_ws})
+
+            if preview_address is None and current:
+                preview_address = current.get("preview_address")
+            if not https_ok(preview_address):
+                raise Skill6CallError("failed", "Skill 6 gave no preview address to read the page back from.",
+                                      failure_code="check_failed", retry="after_reconcile",
+                                      recovery="Read the page through Skill 6 before trying again.")
+            readback_rel = f"{evidence_base}/readback"
+            rb = self._read_back(command, ctx, preview_address, [b["marker"] for b in out_blocks],
+                                 readback_rel, f"{safe_name(page_key)}-{version}-r{revision}")
+            pictures = self._store_live_pictures(command, ctx, rb, page_key, version, revision)
+            if body.get("design_system") == 2:
+                self._look(command, ctx, page_key, version, revision, look_only=False)
+        except Skill6CallError as exc:
+            note = ""
+            if live and current and same_version:
+                restored, why = self._restore_blocks(command, ctx, current, start_url=start_url, seo=seo,
+                                                     evidence_base=evidence_base, tag=f"r{revision}")
+                note = (" The draft's " + why + ".") if restored else (" " + why + ".")
+            details = dict(exc.details) if isinstance(exc.details, dict) else {}
+            details.update({"page_id": page_id, "funnel_id": funnel_id, "installed": [x["name"] for x in out_blocks]})
+            raise Skill6CallError(exc.state, clip(exc.message + note), failure_code=exc.failure_code,
+                                  retry=exc.retry, recovery=exc.recovery, details=details) from None
+
+        state_body = {"page_key": page_key, "version": version, "page_revision": revision, "funnel_id": funnel_id,
+                      "funnel_name": funnel_name or self._funnel_name_for(ctx, funnel_id), "page_id": page_id,
+                      "preview_address": preview_address, "blocks": out_blocks, "pictures": pictures,
+                      "order_ok": True, "look_passed": True, "readback_evidence_dir": readback_rel, "seo": seo,
+                      "design_system": body.get("design_system")}
+        self._save_history(ctx, command, page_key, version, revision, state_body)
+        self._save_current(ctx, command, page_key, version, state_body)
+
+        out_public = [{key: b[key] for key in ("name", "place", "bytes", "sha256", "receipt")} for b in out_blocks]
+        details = {"page_key": page_key, "version": version, "revision": revision, "funnel_id": funnel_id,
+                   "page_id": page_id, "preview_address": preview_address, "blocks": out_public,
+                   "pictures": pictures, "published": False}
+        message = clip(f"Installed {len(out_public)} code block(s) in Convert & Flow as a draft; the read-back passed"
+                       + (" and the live look passed." if body.get("design_system") == 2 else "."))
+        return records.result_for(command, "done", message, at, details=details,
+                                  object_refs=[{"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}])
+
+    # ---- page.publish ------------------------------------------------------------------------------------
+    def _publish(self, command, at):
+        inputs = command["inputs"]
+        page_key, version, revision, page_id = inputs["page_key"], inputs["version"], inputs["revision"], inputs["page_id"]
+        ctx = self._context(command)
+        rec = self.store.get(ctx.client_id, CURRENT_KIND, f"{ctx.run_id}:{page_key}:{version}")
+        body = rec["body"] if rec else None
+        if not body or body.get("page_revision") != revision or body.get("page_id") != page_id or body.get("page_key") != page_key:
+            raise Skill6CallError("refused", "Publishing is refused: this page revision has no completed install plan.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Install this revision, pass the read-back and the look, then ask to publish.")
+        plan_blocks = body.get("blocks") or []
+        if not plan_blocks or any(not b.get("receipt") for b in plan_blocks) or body.get("order_ok") is not True:
+            raise Skill6CallError("refused", "Publishing is refused: not every code block has its own receipt, or the order check has not passed.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Install the revision again and pass the read-back before asking to publish.")
+        if body.get("look_passed") is not True:
+            raise Skill6CallError("refused", "Publishing is refused: the look of the live pictures has not passed.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Pass the look on the live pictures before asking to publish.")
+        object_ref = {"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}
+        grant = self.authority.check(command, "publish", object_ref)
+        approval_ref = grant["approval_id"]
+        gate = self.approvals.copy_for_publish_gate(ctx.client_id, ctx.run_id, approval_ref, [page_id])
+        evidence_root = self._run_folder(ctx) / str(body.get("readback_evidence_dir") or "skill06/evidence/publish")
+        try:
+            self.bridge.require_publish(ctx.client_id, ctx.run_id, gate["approval_ref"], command["location_id"], page_id,
+                                        evidence_root, gate["store_folder"])
+        except Skill6CallError as exc:
+            if exc.state == "unknown":
+                raise
+            raise Skill6CallError("refused", clip("Skill 6's publish gate refused: " + exc.message), failure_code="not_authorized",
+                                  retry="after_owner",
+                                  recovery="Have the owner decide a publish approval that names this page and location, then ask again.") from None
+        value = self.bridge.publish_page(ctx.client_id, ctx.run_id, page_id, command["location_id"], body.get("preview_address"))
+        if isinstance(value, dict) and value.get("owner_proof_run_required"):
+            raise Skill6CallError("refused", clip(value.get("line") or "The first live publish is an owner-gated proof run on the owner's test list; it is not run by this build."),
+                                  failure_code="unavailable", retry="after_owner",
+                                  recovery="Run the first live publish as the owner-gated proof run on the owner's test list.")
+        address = value.get("address") if isinstance(value, dict) else None
+        read_back_at = value.get("read_back_at") if isinstance(value, dict) else None
+        if not https_ok(address) or not time_ok(read_back_at):
+            raise Skill6CallError("failed", "Skill 6 returned no live address and time for the published page.",
+                                  failure_code="check_failed", retry="after_reconcile",
+                                  recovery="Read the page back through Skill 6 before claiming it is live.")
+        publish_body = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id,
+                        "address": address, "read_back_at": read_back_at, "published": True, "approval_id": approval_ref}
+        self._save_state(ctx, command, PUBLISH_KIND, f"{ctx.run_id}:{page_key}:{version}:r{revision}", publish_body)
+        details = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id,
+                   "address": address, "read_back_at": read_back_at}
+        return records.result_for(command, "done", "Published the page after the owner's decided yes and read it back.", at,
+                                  details=details, object_refs=[object_ref])
+
+    # ---- page.put_back -----------------------------------------------------------------------------------
+    def _put_back(self, command, at):
+        inputs = command["inputs"]
+        page_key, version, revision, page_id = inputs["page_key"], inputs["version"], inputs["revision"], inputs["page_id"]
+        ctx = self._context(command)
+        rec = self._page_revision(ctx, command)
+        self._require_passing_look(rec["body"])
+        history = self.store.get(ctx.client_id, INSTALL_KIND, f"{ctx.run_id}:{page_key}:{version}:r{revision}")
+        if not history or not history["body"].get("blocks") or not history["body"].get("seo"):
+            raise Skill6CallError("refused", "There is no stored block plan for that revision.", failure_code="missing_prerequisite",
+                                  retry="never", recovery="Put back a revision that was installed through this installer before.")
+        target = history["body"]
+        target_blocks = target["blocks"]
+        codes = []
+        for b in target_blocks:
+            try:
+                raw = self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"])
+            except Refusal:
+                raise Skill6CallError("refused", f"The stored code of block {b['name']} is missing.", failure_code="missing_prerequisite",
+                                      retry="never", recovery="Install this revision again so its block files are stored.") from None
+            if hashlib.sha256(raw).hexdigest() != b["sha256"]:
+                raise Skill6CallError("failed", f"The stored code of block {b['name']} does not match its hash.", failure_code="check_failed",
+                                      retry="after_reconcile", recovery="Read what was stored for this revision and install it again.")
+            codes.append(raw.decode("utf-8"))
+        check_direct(self.host, "".join(codes), "The page is not put back: ", LIFTED_BYTES)
+        for b, code in zip(target_blocks, codes):
+            check_direct(self.host, code, f"Block {b['name']} is not put back: ", blocks.MAX_BLOCK_BYTES)
+        start_url = self._builder_url(command["location_id"], page_id)
+        evidence_base = f"skill06/evidence/{safe_name(command['command_id'])}"
+        out_blocks = []
+        for b in target_blocks:
+            receipt_ws, preview = self._install_one(
+                command, ctx, b, start_url=start_url, append=False, file_rel=b["file"], seo=target["seo"],
+                evidence_rel=f"{evidence_base}/putback-{b['name']}",
+                receipt_rel=f"skill06/receipts/{safe_name(page_key)}-{version}-r{revision}/putback-{b['name']}.json")
+            out_blocks.append({"name": b["name"], "place": b["place"], "bytes": b["bytes"], "sha256": b["sha256"],
+                               "marker": b["marker"], "receipt": receipt_ws, "file": b["file"]})
+        readback_rel = f"{evidence_base}/readback"
+        self._read_back(command, ctx, preview, [b["marker"] for b in out_blocks], readback_rel,
+                        f"{safe_name(page_key)}-{version}-r{revision}-putback")
+        updated = dict(target, blocks=out_blocks, readback_evidence_dir=readback_rel, order_ok=True,
+                       page_revision=revision, page_id=page_id)
+        self._save_current(ctx, command, page_key, version, updated)
+        public = [{key: b[key] for key in ("name", "place", "bytes", "sha256", "receipt")} for b in out_blocks]
+        details = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id, "blocks": public}
+        return records.result_for(command, "done", clip(f"Put the earlier revision's {len(public)} code block(s) back into the draft by name."),
+                                  at, details=details,
+                                  object_refs=[{"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}])
