@@ -414,7 +414,8 @@ class TestTheInstall(World):
 
     def test_the_pipeline_is_made_and_bound_and_the_rest_is_exact_steps(self):
         planned = self.plan()
-        result = self.install(planned)
+        refs = self.yes(planned["approval_request"])
+        result = self.install(planned, approval_refs=refs)
         details, write = result["details"], self.here.writes[0]
         self.assertEqual((NAME, STAGES), (write["name"], write["stages"]))
         self.assertEqual({PIPELINE: self.here.lists["pipelines"][0]["id"]}, details["bound"])
