@@ -291,7 +291,7 @@ class TheLookSeesWhatSkill71SeesTest(unittest.TestCase):
         self.give_the_page_files("assets/page.css", "assets/hero.png", "assets/my page.css")
         links = "".join(f'<link rel="stylesheet" href="{href}">' for href in (
             "https://fonts.example.com/css2?family=TEST-ONLY&amp;display=swap", "//fonts.example.com/test-only.css",
-            "assets/page.css?v=2", "assets/my%20page.css"))
+            "data:text/css,h1%7Bcolor:red%7D", "assets/page.css?v=2", "assets/my%20page.css"))
         self.host.html_overrides["landing"] = self.host.html_overrides["landing"].replace("</head>", links + "</head>")
         # A page's own <base href> says where its relative stylesheets are: here, on an outside address.
         self.host.html_overrides["thank_you"] = rig.page_html("thank_you").replace(
