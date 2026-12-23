@@ -63,19 +63,6 @@ def _utcnow():
     return datetime.now(timezone.utc)
 
 
-class _HistorySeat:
-    """F39's real History behind the dispatcher's table module seat.
-
-    History's own ACTIONS tuple is F39's command list; F66's studio registry would read it as a second set
-    of studio commands and refuse the duplicate names. The seat keeps the module name and the real handler.
-    """
-
-    module = "history"
-
-    def __init__(self, history):
-        self.handle = history.handle
-
-
 def _fit_app_contract(dispatcher):
     """The two small contract seams the app's commands need from phase one's own actions handler."""
     # F64 marks campaign.stop needs_model false; F09's own actions handler registers it without the flag.
@@ -136,7 +123,7 @@ class StudioEngine:
         self.outcomes = OutcomeLedger(self.store)
         self.reconciliation = reconciliation
         self.dispatcher = Dispatcher(self.store, self.now, host=host, access=self.access, authority=self.authority,
-                                     work_orders=self.work_orders, modules=(self.approvals, _HistorySeat(self.history)))
+                                     work_orders=self.work_orders, modules=(self.approvals, self.history))
         self.dispatcher.register("campaign.start", START_INPUTS, self._start_campaign)
         attach_studio(self, skill71=self.skill71, media=self.media, figma=figma, reconciliation=reconciliation)
 

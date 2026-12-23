@@ -275,6 +275,9 @@ class World:
 
     # ---- seeds ---------------------------------------------------------------------------------------
     def seed_base(self):
+        # Skill 71 checks a page against the brand file this run's intake names, never a stand-in brand
+        self.host.keep_file(CLIENT, RUN, "brand.json", (HERE / "fixtures" / "brand.json").read_bytes())
+        self.host.keep_file(CLIENT, RUN, "intake.json", b'{"brand_file": "brand.json"}')
         self.store.put("campaign", new_record("campaign"))
         self.store.put("binding", new_record("binding"))
         self.store.put("destination", new_record("destination"))

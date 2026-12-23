@@ -63,7 +63,10 @@ def register(dispatcher, module) -> None:
     if callable(hook):
         hook(dispatcher)
         return
+    answered = getattr(dispatcher, "_handlers", {})
     for command in declared_commands(module):
+        if answered.get(command.name) == command.handler:
+            continue  # the action table already gave this module (F39, F40, F42) its own action
         dispatcher.register(command.name, command.inputs, command.handler, no_model=command.no_model)
 
 

@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import f66_fixtures as fx  # noqa: E402
 from ufa.campaign.commands import Dispatcher  # noqa: E402
 from ufa.core.contracts import records, stand_ins, tables  # noqa: E402
+from ufa.core.contracts.interfaces import Conflict  # noqa: E402
 from ufa.studio.blocks import Blocks  # noqa: E402
 from ufa.studio.blocks.document import block_map  # noqa: E402
 from ufa.studio.history import PageHistory  # noqa: E402
@@ -50,6 +51,24 @@ class TestA1RegistryRunsFromEveryDoor(fx.World):
         self.assertEqual(block_map(fx.HTML, PAGE, 1), results[0]["details"])
         self.assertEqual(1, len(self.events("card")))
         self.assertEqual(([], [], {}), (self.host.children, self.host.workers, self.host.messages), "no model call")
+
+
+class TestA1TableModules(fx.World):
+    def test_a_table_module_keeps_its_own_action_and_another_module_may_not_take_it(self):
+        class History:
+            module, ACTIONS = "history", ("page.change_text", "page.undo")
+
+            def handle(self, command):
+                raise AssertionError("not run here")
+
+        class Taker(History):
+            module = "taker"
+
+        history = History()
+        dispatcher = Dispatcher(self.store, self.now, modules=[history])
+        self.assertEqual(history.handle, dispatcher._handlers["page.change_text"])
+        with self.assertRaises(Conflict):
+            Dispatcher(self.store, self.now, modules=[history, Taker()])
 
 
 class TestA1Unregistered(fx.World):
