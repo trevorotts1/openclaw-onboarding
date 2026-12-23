@@ -99,13 +99,15 @@ TRANSPORT_STAGES = {"image-generation-qc"}
 # contract"). A runtime with no entry here has no documented spawn contract
 # and the runner refuses it. Placeholders: {brief} {note} {item} {stage}
 # {kind} {run_dir}. The worker prints "SESSION: <id>" on stdout.
+# {session_uuid} is a new random UUID at every start, and is then the recorded
+# session: claude takes nothing else, and refuses a UUID it has used before.
 RUNTIME_TEMPLATES = {
     "generic-shell": None,  # requires --worker-cmd / SKILL71_WORKER_CMD
     "openclaw": "openclaw agent --local --session-id swarm-{stage}-{item} "
                 "--message-file {brief}",
-    "claude-nine": "claude --print --session-id swarm-{stage}-{item} "
+    "claude-nine": "claude --print --session-id {session_uuid} "
                    "$(cat {brief})",
-    "claude-code": "claude --print --session-id swarm-{stage}-{item} "
+    "claude-code": "claude --print --session-id {session_uuid} "
                    "$(cat {brief})",
     "sequential": None,  # same template machinery at concurrency 1
 }
@@ -741,9 +743,11 @@ class Runner:
                               owner="swarm_worker", stage=node["stage"],
                               item=None if node["item"] == "stage" else node["item"])
         cmd = self.worker_cmd
+        assigned = str(uuid.uuid4()) if "{session_uuid}" in cmd else ""
         values = {"brief": str(brief_path), "note": str(note_file),
                   "item": str(node["item"]), "stage": node["stage"],
-                  "kind": node["kind"], "run_dir": str(self.run_dir)}
+                  "kind": node["kind"], "run_dir": str(self.run_dir),
+                  "session_uuid": assigned}
         for key, val in values.items():
             cmd = cmd.replace("{" + key + "}", val)
         argv = shlex.split(cmd)
@@ -756,6 +760,7 @@ class Runner:
             for line in out.splitlines():
                 if line.startswith("SESSION:"):
                     session = line.split(":", 1)[1].strip()
+            session = assigned or session
             if not session:
                 session = f"shell-{proc.pid}-{uuid.uuid4().hex[:8]}"
             return {"exit": proc.returncode, "session": session,
@@ -763,7 +768,7 @@ class Runner:
                     "timed_out": False, "started": started,
                     "finished": self.clock.now()}
         except subprocess.TimeoutExpired as exc:
-            return {"exit": None, "session": f"shell-timeout-{uuid.uuid4().hex[:8]}",
+            return {"exit": None, "session": assigned or f"shell-timeout-{uuid.uuid4().hex[:8]}",
                     "stdout": (exc.stdout or "") if isinstance(exc.stdout, str) else "",
                     "stderr": "", "timed_out": True, "started": started,
                     "finished": self.clock.now()}

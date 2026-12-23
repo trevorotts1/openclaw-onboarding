@@ -173,6 +173,8 @@ class ScriptedSkill71Host(stand_ins.OpenClawHostStandIn):
         folder = run_dir / "private" / "visual-check" / stage
         folder.mkdir(parents=True, exist_ok=True)
         plan = self.look_plan or [look_doc("passed")]
+        if look_only:  # as visual_check.py does, the result names each picture that was looked at by its hash
+            plan = [{**doc, "pictures": self.pictures} for doc in plan]
         for number, doc in enumerate(plan, 1):
             (folder / f"round-{number}.json").write_text(json.dumps(doc), encoding="utf-8")
         (folder / "result.json").write_text(json.dumps(plan[-1]), encoding="utf-8")
@@ -232,7 +234,16 @@ class ScriptedSkill71Host(stand_ins.OpenClawHostStandIn):
                 code, output = self.check_failures[name]
                 return self._answer(code, output)
             return self._answer(0, "PASS")
+        if name == "pictures.py":
+            for role, raw in (("full-390", PNG_390), ("full-1440", PNG_1440)):
+                target = Path(args[1]) / "render" / role / f"{role[5:]}.png"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(raw)
+            return self._answer(0, "RENDER OK")
         if name == "visual_repair.py":
+            given = [a.partition("=") for flag, a in zip(args, args[1:]) if flag == "--picture"]
+            self.pictures = [{"role": role, "sha256": hashlib.sha256((run_dir / path).read_bytes()).hexdigest()}
+                             for role, _, path in given]
             return self._write_look(run_dir, "--look-only" in args)
         raise AssertionError(f"the scripted Skill 71 was asked for an unknown script: {argv!r}")
 

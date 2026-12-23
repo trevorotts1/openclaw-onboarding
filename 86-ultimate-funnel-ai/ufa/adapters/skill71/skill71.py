@@ -18,7 +18,9 @@ The design system 2 build of one page, as Skill 71 writes it into the run folder
     private/visual-check/<stage>/render/full-390/390.png, full-1440/1440.png   phone, desktop
     version-b.json                                build_version_b.py (D15), version B only
 
-<stage> is `responsive-html` for a page Skill 71 built, or `look-only` for a page it did not build.
+<stage> is `responsive-html` for a page Skill 71 built. A page it did not build is looked at in a folder of its own,
+`<page_key>/<version>/r<revision>-look-only/`, which holds an intake.json, the pictures pictures.py makes of that
+revision (`render/full-390/390.png`, ...) and the look's private/visual-check/look-only/.
 """
 from __future__ import annotations
 
@@ -203,14 +205,25 @@ def read_run_events(host, client_id, run_id):
     return found
 
 
-def read_look_reports(host, client_id, run_id, stage):
-    """Skill 71's look reports for one stage, oldest round first.
+def look_picture(role):
+    """Where pictures.py leaves the picture `full-390` (and so on), inside the look's own folder."""
+    return f"render/{role}/{role.rpartition('-')[2]}.png"
+
+
+def picture_problems(answer):
+    """Why pictures.py made no picture, in its own words and render_page.py's."""
+    told = ((answer.get("output") or "") + "\n" + (answer.get("error_output") or "")).strip().splitlines()
+    return [line for line in told if line.startswith(("FAIL", "IMG NEVER LOADED", "ERROR"))] or told[-1:]
+
+
+def read_look_reports(host, client_id, run_id, stage, *, own=""):
+    """Skill 71's look reports for one stage, oldest round first; `own` is the look's own folder, when it has one.
 
     Each item is {"round": n, "rel": run-folder path, "raw": bytes, "doc": parsed dict}. Round
     files `round-1.json` .. `round-3.json` are read when any exists; otherwise `result.json` is the
     one report. A report that is not readable JSON stops the build: nothing is invented.
     """
-    folder = f"private/visual-check/{stage}"
+    folder = f"{own}private/visual-check/{stage}"
     reports = []
     for number in (1, 2, 3):
         rel = f"{folder}/round-{number}.json"
