@@ -39,12 +39,13 @@ letters = json.loads((skill / "assets" / "visual-standards" / "sight-test" / "le
 from PIL import Image
 im = Image.open(run_dir / packet["sight_test"]["path"]).convert("L")
 cell = 18
+glyph = next(iter(letters.values()))
 word = ""
 for i in range(6):
     grid = []
-    for y in range(9):
+    for y in range(len(glyph)):
         row = ""
-        for x in range(6):
+        for x in range(len(glyph[0])):
             px = im.getpixel(((2 + 6 * i + x) * cell + cell // 2, (2 + y) * cell + cell // 2))
             row += "1" if px < 128 else "0"
         grid.append(row)
@@ -116,6 +117,7 @@ def real_rig(case, score=9):
     receipts.mkdir(parents=True, exist_ok=True)
     (receipts / "responsive-html.json").write_text(json.dumps({"author_session": "builder-seed-1"}),
                                                     encoding="utf-8")
+    (run_dir / "intake.json").write_text(json.dumps({"design_system": 2}), encoding="utf-8")
     return r
 
 
@@ -148,6 +150,43 @@ class TestRealLookOnly(unittest.TestCase):
         self.assertFalse(result["details"]["passed"])
         self.assertNotEqual("passed", (result["details"]["look_receipt"] or {}).get("status"))
         self.assertTrue(result["details"]["failing_lines"])
+
+
+class TestLookOnlyPictures(unittest.TestCase):
+    """A3, on the scripted rig: the pictures are made fresh from the checked revision, or not at all."""
+
+    def test_no_way_to_make_pictures_is_plain_and_never_a_pass(self):
+        r = rig.Rig(self, check_failures={"render_page.py": (2, "ERROR: Playwright unavailable")})
+        result = page_check(r, look_only=True)
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertFalse(result["details"]["passed"])
+        self.assertIsNone(result["details"]["look_receipt"])
+        self.assertTrue(any("could not picture the page at 390 px" in line and "no look was taken" in line
+                            for line in result["details"]["failing_lines"]), result["details"]["failing_lines"])
+        self.assertEqual([], r.called("visual_repair.py"))
+
+    def test_a_render_that_writes_no_picture_is_plain_and_never_a_pass(self):
+        r = rig.Rig(self, check_failures={"render_page.py": (0, "RENDER OK")})
+        result = page_check(r, look_only=True)
+        self.assertFalse(result["details"]["passed"])
+        self.assertTrue(any("made no 390 px picture" in line for line in result["details"]["failing_lines"]),
+                        result["details"]["failing_lines"])
+        self.assertEqual([], r.called("visual_repair.py"))
+
+    def test_pictures_are_made_fresh_from_the_checked_revision(self):
+        r = rig.Rig(self)
+        changed = rig.FIXTURE_HTML.replace("Start today", "Begin today")
+        rig.seed_page(self, r.host, r.store, html=changed, revision=2)
+        picture = Path(r.workspace) / "runs/client-a/run-a/look-only-render/full-390/390.png"
+        self.assertTrue(page_check(r, look_only=True)["details"]["passed"])
+        first = picture.read_bytes()
+        self.assertTrue(page_check(r, look_only=True, revision=2)["details"]["passed"])
+        self.assertNotEqual(first, picture.read_bytes())
+        for argv in r.called("render_page.py"):
+            self.assertTrue(argv[2].endswith("responsive-html/index.html"), argv)
+        argv = r.called("visual_repair.py")[-1]
+        self.assertIn("full-390=look-only-render/full-390/390.png", argv)
+        self.assertIn("full-1440=look-only-render/full-1440/1440.png", argv)
 
 
 if __name__ == "__main__":

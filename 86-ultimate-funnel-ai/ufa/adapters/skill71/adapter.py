@@ -184,11 +184,39 @@ class Skill71Adapter:
                 failures += lines or [skill71.line_text(f"{name} refused the page (exit {answer.get('exit_code')}).")]
         return failures
 
-    def _look(self, folder, client_id, run_id, run_dir, *, look_only=False):
-        """Run Skill 71's look (D16's repair loop, at most three rounds). Exit 1 is a look that did not pass."""
+    def _look_pictures(self, folder, client_id, run_id, run_dir):
+        """Fresh phone and desktop pictures of responsive-html/index.html, the way Skill 71's own
+        look makes them (render_page.py, one width at a time). Returns ([(role, rel), ...], None), or
+        ([], one plain line) when this machine cannot picture the page; the caller never passes then."""
+        made = []
+        for width in (390, 1440):
+            rel = f"look-only-render/full-{width}/{width}.png"
+            argv = [sys.executable, skill71.script(folder, "scripts", "render_page.py"),
+                    str(run_dir / "responsive-html" / "index.html"), "--out",
+                    str(run_dir / "look-only-render" / f"full-{width}"), "--widths", str(width)]
+            answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+            if answer.get("exit_code"):
+                lines = skill71.output_lines(answer)
+                why = "; ".join(lines) or f"render_page.py exited {answer.get('exit_code')}"
+                return [], skill71.line_text(
+                    f"Skill 71 could not picture the page at {width} px on this machine ({why}); no look was taken.")
+            raw = skill71.read_bytes(self.host, client_id, run_id, rel)
+            if raw is None or not raw.startswith(b"\x89PNG"):
+                return [], skill71.line_text(
+                    f"Skill 71 made no {width} px picture of the page on this machine; no look was taken.")
+            made.append((f"full-{width}", rel))
+        return made, None
+
+    def _look(self, folder, client_id, run_id, run_dir, *, look_only=False, pictures=()):
+        """Run Skill 71's look (D16's repair loop, at most three rounds). Exit 1 is a look that did not pass.
+
+        A look-only look refuses a packet with no pictures (visual_check.py packet --look-only), so
+        the caller hands the pictures it made of the checked page with it."""
         argv = [sys.executable, skill71.script(folder, "scripts", "visual_repair.py"), str(run_dir)]
         if look_only:
             argv.append("--look-only")
+            for role, rel in pictures:
+                argv += ["--picture", f"{role}={rel}"]
         answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code") not in (0, 1):
             raise skill71.SkillRefused("visual_repair.py", skill71.output_lines(answer) or [], answer.get("exit_code"))
@@ -699,9 +727,18 @@ class Skill71Adapter:
                                  self._destination(client_id, run_id, page_key), self._run_plan(client_id, run_id))
         receipt = None
         if with_look:
-            self._look(folder, client_id, run_id, run_dir, look_only=look_only)
-            stage = "look-only" if look_only else "responsive-html"
-            reports = skill71.read_look_reports(self.host, client_id, run_id, stage)
+            pictures, problem = ([], None)
+            if look_only:
+                # Fresh pictures of exactly this revision's HTML (put at Skill 71's page path above):
+                # a stored picture of another page or an older revision is never handed to the look.
+                pictures, problem = self._look_pictures(folder, client_id, run_id, run_dir)
+            if problem:
+                failing.append(problem)
+                reports = []
+            else:
+                self._look(folder, client_id, run_id, run_dir, look_only=look_only, pictures=pictures)
+                stage = "look-only" if look_only else "responsive-html"
+                reports = skill71.read_look_reports(self.host, client_id, run_id, stage)
             if reports:
                 item = reports[-1]
                 kept = self.host.keep_file(client_id, run_id, item["rel"], item["raw"])
@@ -712,7 +749,7 @@ class Skill71Adapter:
                 if receipt is not None and receipt["status"] != "passed":
                     failing += receipt["failing_lines"] or [
                         skill71.line_text(f"the look is {receipt['status']} at round {receipt['round']} of 3.")]
-            else:
+            elif not problem:
                 failing.append("the look reported no result for the page")
         failing = [skill71.line_text(line) for line in failing if str(line).strip()]
         passed = not failing and (not with_look or (receipt is not None and receipt["status"] == "passed"))

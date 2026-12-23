@@ -232,6 +232,17 @@ class ScriptedSkill71Host(stand_ins.OpenClawHostStandIn):
                 code, output = self.check_failures[name]
                 return self._answer(code, output)
             return self._answer(0, "PASS")
+        if name == "render_page.py":
+            if "render_page.py" in self.check_failures:
+                code, output = self.check_failures["render_page.py"]
+                return self._answer(code, output)
+            out = Path(args[args.index("--out") + 1])
+            tag = hashlib.sha256(Path(args[0]).read_bytes()).hexdigest()[:12].encode("ascii")
+            for width in args[args.index("--widths") + 1].split(","):
+                width = width.strip()
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{width}.png").write_bytes(b"\x89PNG\r\n\x1a\nrender-" + width.encode("ascii") + b"-" + tag)
+            return self._answer(0, "RENDER OK")
         if name == "visual_repair.py":
             return self._write_look(run_dir, "--look-only" in args)
         raise AssertionError(f"the scripted Skill 71 was asked for an unknown script: {argv!r}")
