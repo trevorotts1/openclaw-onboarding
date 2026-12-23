@@ -3,7 +3,8 @@
 `tick(client_id)` does what is due for one client, once, with no model:
 
 * health check   every 15 minutes: F46's checks for each campaign; each alert that changed is sent as an event
-* daily import   each morning: F37's reconciliation of the day before, kept as a `daily_reconciliation` record
+* daily import   each morning: F37's reconciliation of the day before, kept as a `daily_reconciliation` record,
+                 and the six stored days before it re-reconciled so a late correction reaches the owner
 * weekly report  Monday morning: F48 composes it, the owner is asked for a yes for that one report, and
                  F49 sends it on the first tick after the yes
 
@@ -32,6 +33,7 @@ HEALTH, IMPORT, REPORT = JOBS = ("health_check", "daily_import", "weekly_report"
 KIND = "schedule"
 LEASE = "ufa-scheduler"
 MOST_DAYS = 31  # shortcut: a machine off for longer leaves older days unreconciled; raise it if one ever is
+REREAD_DAYS = 6  # plus the day imported makes seven days re-read per run
 NO_VIEW = "Command Center view unavailable. The checks go on, and what they find is kept until it can be shown."
 
 ID, TIME = {"$ref": "#/$defs/id"}, {"$ref": "#/$defs/time"}
@@ -62,6 +64,14 @@ def _id(text):
 
 def _line(text):
     return " ".join(text.split())[:300]
+
+
+def _same_day(old, found):
+    """Same counters and findings; a later read_at or this run's corrections list alone is no change."""
+    def bare(body):
+        rows = [{key: value for key, value in row.items() if key != "read_at"} for row in body["sources"]]
+        return {**{key: value for key, value in body.items() if key != "corrections"}, "sources": rows}
+    return bare(old) == bare(found)
 
 
 class Scheduler:
@@ -272,6 +282,47 @@ class Scheduler:
                                     record_id=_id(f"{day}:{campaign['run_id']}"), revision=1, body=found))
         run.ran.append(_line(f"{IMPORT} {campaign['run_id']} {day}: {'trusted' if found['trusted'] else 'not trusted yet'}, "
                              f"{len(found['gaps'])} gaps, {len(found['unmatched'])} unmatched."))
+        self._reread_earlier(run, campaign, day)
+
+    def _reread_earlier(self, run, campaign, day):
+        """Re-reconcile the stored days of the six days before `day`; anything else is skipped in plain words."""
+        for earlier in (day - timedelta(days=back) for back in range(REREAD_DAYS, 0, -1)):
+            record_id = _id(f"{earlier}:{campaign['run_id']}")
+            try:
+                record = self._pending_day(run, record_id) or self.store.get(run.client_id, "daily_reconciliation", record_id)
+            except Exception as exc:
+                run.ran.append(_line(f"{IMPORT} {campaign['run_id']} {earlier}: skipped, the stored day could not be read ({type(exc).__name__})."))
+                continue
+            if record is None:
+                run.ran.append(_line(f"{IMPORT} {campaign['run_id']} {earlier}: skipped, no stored day."))
+                continue
+            try:
+                if record.get("run_id") != campaign["run_id"]:
+                    raise records.ContractError("stored_record", ["the stored day belongs to another run"])
+                old = records.check_shape("reconciliation", record["body"])
+            except Exception as exc:
+                run.ran.append(_line(f"{IMPORT} {campaign['run_id']} {earlier}: skipped, the stored day could not be read ({type(exc).__name__})."))
+                continue
+            try:
+                found = records.check_shape("reconciliation", self.reconciliation.reconcile(run.client_id, campaign["run_id"], old["period"]))
+            except LostLease:
+                raise
+            except Exception as exc:
+                run.ran.append(_line(f"{IMPORT} {campaign['run_id']} {earlier}: skipped, it could not be re-reconciled ({type(exc).__name__})."))
+                continue
+            if _same_day(old, found):
+                continue
+            run.days.append(records.new("stored_record", **{key: campaign[key] for key in records.SCOPE}, kind="daily_reconciliation",
+                                        record_id=record_id, revision=1, body=found))
+            if found["corrections"]:
+                for correction in found["corrections"]:
+                    run.ran.append(_line(f"{IMPORT} {campaign['run_id']} {earlier}: correction: {correction}"))
+            else:
+                run.ran.append(_line(f"{IMPORT} {campaign['run_id']} {earlier}: re-reconciled, the stored day changed."))
+
+    @staticmethod
+    def _pending_day(run, record_id):
+        return next((record for record in reversed(run.days) if record["record_id"] == record_id), None)
 
     def _weekly_report(self, run, body, slots):
         week, month = times.report_periods(slots[-1], self._zone(run.client_id, body))
