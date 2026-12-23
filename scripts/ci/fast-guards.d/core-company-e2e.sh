@@ -114,3 +114,13 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 python3 -I tests/unit/dec22-u25-retire-slow-gateway-delete.test.py
 )
+( # step: Dec 22 U28 retire-agent.py waits out a slow gateway delete and finishes it later
+echo "--- step: "'Dec 22 U28 retire-agent.py waits out a slow gateway delete and finishes it later'
+set -e
+fg_step='Dec 22 U28 retire-agent.py waits out a slow gateway delete and finishes it later'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+python3 -I scripts/test_retire_agent.py
+python3 -I tests/unit/dec22-u28-retire-agent-slow-gateway-delete.test.py
+)
