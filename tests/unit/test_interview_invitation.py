@@ -623,8 +623,10 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
 
     def prepare_shell_resume_fixture(self,ttl=86400,valid_until=None,redeemable=None,completion_grace=None):
         runtime=self.root/"client's runtime"
-        workspace=self.root/"client's workspace & records"
-        runtime.mkdir();workspace.mkdir()
+        # Inside the selected root: K3 pin containment refuses a configured
+        # workspace outside a root whose home is not $HOME.
+        workspace=runtime/"client's workspace & records"
+        workspace.mkdir(parents=True)
         service=runtime/'service.env'
         service.write_text('MC_API_TOKEN=fixture-secret\nMC_COMPANY_ID=client-a\nMC_TENANT_ID=tenant-a\nMC_INSTALLATION_ID=install-a\n')
         (runtime/'openclaw.json').write_text(json.dumps({'agents':{'defaults':{'workspace':str(workspace)}}}))
@@ -707,6 +709,7 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
         receipt_path.write_text(json.dumps(previous))
         rejected=self.invoke_sender(env,'--renew')
         self.assertEqual(rejected.returncode,8,rejected.stderr)
+        self.assertIn('delivery receipt identity mismatch',rejected.stderr)
         self.assertFalse(mints.exists());self.assertFalse(self.capture.exists())
         self.assertEqual(json.loads(receipt_path.read_text()),previous)
 
@@ -732,6 +735,7 @@ print(json.dumps({'channel':'telegram','payload':{'ok':True,'messageId':'fixture
         env.update(OPENCLAW_WORKSPACE_ROOT=str(state.parent),OPENCLAW_WORKSPACE_PATH=str(foreign.parent))
         result=self.invoke_sender(env,'--renew')
         self.assertEqual(result.returncode,8,result.stderr)
+        self.assertIn('OPENCLAW_WORKSPACE_PATH and OPENCLAW_WORKSPACE_ROOT conflict',result.stderr)
         self.assertFalse(mints.exists());self.assertFalse(self.capture.exists())
 
     def test_completed_interview_refuses_renew_without_changing_answers(self):
