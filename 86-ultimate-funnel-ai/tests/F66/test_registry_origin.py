@@ -9,6 +9,7 @@ from ufa.core.contracts import records, stand_ins, tables  # noqa: E402
 from ufa.studio.blocks import Blocks  # noqa: E402
 from ufa.studio.blocks.document import block_map  # noqa: E402
 from ufa.studio.history import PageHistory  # noqa: E402
+from ufa.studio.registry import Command, declared_commands  # noqa: E402
 
 PAGE = fx.PAGE
 
@@ -84,6 +85,59 @@ class TestRegistryModuleDeclarations(fx.World):
         self.assertEqual(answer["details"], cards[0]["content"])
         self.assertEqual({"page", "entries"}, set(cards[0]["content"]))
         self.assertTrue(all(e.get("origin") == fx.APP for e in events if e["event_type"] in ("step", "card")))
+
+
+class MappingCommands:
+    """A studio module declaring its commands in the advertised COMMANDS mapping form."""
+
+    module = "mapping"
+    SCHEMA = {"type": "object", "additionalProperties": False, "required": [], "properties": {}}
+
+    def __init__(self, now):
+        self.now = now
+        self.handled = []
+        self.COMMANDS = {
+            "page.tuple_note": (self.SCHEMA, self.handle, True),
+            "page.command_note": Command("ignored", self.SCHEMA, self.handle, True),
+            "page.dict_note": {"inputs": self.SCHEMA, "handler": self.handle, "no_model": True},
+        }
+
+    def handle(self, command):
+        records.check("command", command)
+        self.handled.append(command["action"])
+        return records.result_for(command, "done", f"Noted {command['action']}.", records.time_text(self.now()),
+                                  details={"action": command["action"]})
+
+
+class TestRegistryMappingDeclaration(fx.World):
+    def setUp(self):
+        super().setUp()
+        self.module = MappingCommands(self.now)
+        self.dispatcher = self.start(studio=[self.module])
+
+    def test_a_commands_mapping_keeps_each_key_for_tuple_command_and_dict_values(self):
+        declared = declared_commands(self.module)
+        self.assertEqual(["page.tuple_note", "page.command_note", "page.dict_note"], [c.name for c in declared])
+        self.assertEqual({self.module.SCHEMA["type"]}, {c.inputs["type"] for c in declared})
+        self.assertTrue(all(c.no_model for c in declared))
+        self.assertTrue({"page.tuple_note", "page.command_note", "page.dict_note"}.issubset(
+            self.dispatcher.no_model_commands()))
+
+    def test_a_command_declared_as_a_mapping_runs_from_chat_and_through_the_queued_script(self):
+        asked = fx.make_command("page.tuple_note", {}, target={"kind": "campaign", "id": "run-a"}, number=1,
+                                expected_revision=1, source_channel="chat")
+        from_chat = self.dispatcher.submit(asked)
+        self.assertEqual("done", from_chat["state"], from_chat["message"])
+        self.assertEqual({"action": "page.tuple_note"}, from_chat["details"])
+
+        self.pending = [fx.make_command("page.tuple_note", {}, target={"kind": "campaign", "id": "run-a"}, number=2,
+                                        expected_revision=1, source_channel="command_center")]
+        from_queue = fx.run_pending(self.dispatcher, "client-a")
+        self.assertEqual(["page.tuple_note"], [r["action"] for r in from_queue])
+        self.assertEqual("done", from_queue[0]["state"], from_queue[0]["message"])
+        self.assertEqual({"action": "page.tuple_note"}, from_queue[0]["details"])
+        self.assertEqual(["page.tuple_note", "page.tuple_note"], self.module.handled, "each door ran the handler once")
+        self.assertEqual(([], [], {}), (self.host.children, self.host.workers, self.host.messages), "no model call")
 
 
 class TestA2PendingCommands(fx.World):

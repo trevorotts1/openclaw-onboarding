@@ -32,20 +32,22 @@ class Command(NamedTuple):
 OPEN_INPUTS = {"type": "object"}
 
 
-def _command(item) -> Command:
+def _command(item, name=None) -> Command:
     if isinstance(item, Command):
-        return item
+        return item._replace(name=name) if name is not None else item
     if isinstance(item, dict):
-        return Command(item["name"], item.get("inputs", OPEN_INPUTS), item["handler"], item.get("no_model", True))
-    return Command(*item)
+        return Command(name if name is not None else item["name"], item.get("inputs", OPEN_INPUTS),
+                       item["handler"], item.get("no_model", True))
+    return Command(name, *item) if name is not None else Command(*item)
 
 
 def declared_commands(module) -> Tuple[Command, ...]:
     """Every command a studio module declares without a register method."""
     listed = getattr(module, "COMMANDS", None)
     if listed is not None:
-        items = listed.values() if isinstance(listed, dict) else listed
-        return tuple(_command(item) for item in items)
+        if isinstance(listed, dict):
+            return tuple(_command(value, name) for name, value in listed.items())
+        return tuple(_command(item) for item in listed)
     actions = getattr(module, "ACTIONS", None)
     handle = getattr(module, "handle", None)
     if actions and callable(handle):
