@@ -1403,14 +1403,12 @@ def _handoff_delivery(run_dir: Path, slots: list, location_id, usage_rights_ref,
         s5 = images[i] if i < len(images) and isinstance(images[i], dict) else {}
         digest = row.get("media_digest") or row.get("sha256")
         s5_digest = s5.get("media_digest") or s5.get("sha256")
-        if digest is not None and not (isinstance(digest, str) and _SHA256_RE.match(digest)):
+        if digest is None:
+            differences.append("no media digest is recorded for the delivered image")
+        elif not (isinstance(digest, str) and _SHA256_RE.match(digest)):
             differences.append("the recorded media digest is not a sha256")
-        if digest is not None and s5_digest is not None and digest != s5_digest:
+        elif s5_digest is not None and digest != s5_digest:
             differences.append("the delivered media digest does not match the image receipt")
-        if digest is None:
-            digest = s5_digest
-        if digest is None:
-            differences.append("no media digest is recorded")
         rights = row.get("usage_rights_ref") or usage_rights_ref
         if not _plain_line(rights):
             differences.append("no usage rights reference is recorded")

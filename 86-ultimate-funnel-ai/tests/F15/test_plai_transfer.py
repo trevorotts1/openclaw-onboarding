@@ -356,6 +356,16 @@ class TestF15A2InspectionAndDeliveryProof(unittest.TestCase):
         self.assertFalse(inspection["external_delivery"]["proved"])
         self.assertTrue(any("digest" in d for d in inspection["external_delivery"]["images"][1]["differences"]))
 
+        # A delivered entry with no digest never borrows the local image receipt's digest.
+        run = H.make_ready(self)
+        s7 = run.load(S7)
+        _delivered(s7, 1).pop("sha256")
+        run.write(S7, s7)
+        inspection = abc.inspect_plai_handoff(run.rd)
+        self.assertFalse(inspection["external_delivery"]["proved"])
+        self.assertTrue(any("no media digest" in d
+                            for d in inspection["external_delivery"]["images"][1]["differences"]))
+
         # No delivered proof at all: the local files cannot stand in for it.
         run = H.make_run(self)
         s7 = run.load(S7)
