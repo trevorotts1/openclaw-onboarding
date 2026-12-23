@@ -14,7 +14,13 @@ from ufa.core.contracts import records, stand_ins  # noqa: E402
 REPO = Path(__file__).resolve().parents[3]
 SKILL71 = REPO / "71-blackceo-signature-page"
 SHARED_SUPPORT = REPO / "shared-utils" / "signature_launch" / "design" / "version_b" / "tests" / "support.py"
-WORDS_FILES = ("copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json", "image-map-upload/image-map.json")
+WORDS_FILES = ("copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json", "image-map-upload/image-map.json",
+               "image-map.json")
+
+
+def words_in(folder):
+    """What each words file of a run folder holds; None for one that is not there."""
+    return {rel: (Path(folder) / rel).read_bytes() if (Path(folder) / rel).is_file() else None for rel in WORDS_FILES}
 
 
 def page_check(r, **changes):
@@ -245,7 +251,7 @@ class RealPagesHost(RealBuilderHost):
     def _child(self, argv, environment, folder, input_text, timeout_seconds):
         name = Path(argv[1]).name
         if folder:
-            self.words_seen.append((name, {rel: (Path(folder) / rel).read_bytes() for rel in WORDS_FILES}))
+            self.words_seen.append((name, words_in(folder)))
         if name == self.dies_at:
             raise KeyboardInterrupt
         if name in self.real and "--help" not in argv:
@@ -277,7 +283,7 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
                 "form_headline": lines[4]})
 
     def words_now(self):
-        return {rel: (self.run_dir / rel).read_bytes() for rel in WORDS_FILES}
+        return words_in(self.run_dir)
 
     def build(self, page_key, version):
         if version == "B":
@@ -351,6 +357,33 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
             self.assertEqual(own_record, record.read_bytes())
         self.assertEqual(layouts[0], layouts[1])
         self.assertNotEqual(json.loads(own_record)["layout"], layouts[0])
+
+    def test_a_words_file_the_run_does_not_have_is_gone_again_after_a_check_and_after_a_crash(self):
+        for version in ("A", "B"):
+            self.built("solo", version)
+        stored = self.run_dir / "image-map-upload/image-map.json"  # Skill 71 reads this place before image-map.json
+        beside = stored.with_name("notes.txt")
+        beside.write_text("not a words file", encoding="utf-8")
+        (self.run_dir / "image-map.json").write_text(
+            stored.read_text(encoding="utf-8").replace("Picture for", "New picture for"), encoding="utf-8")
+        stored.unlink()
+        own_words, page = self.words_now(), self.built("creators", "A")
+        self.assertIn("New picture for", page)
+        for crash in (False, True):
+            with self.subTest(crash=crash):
+                if crash:
+                    self.r.host.dies_at = "validate_page.py"
+                    with mock.patch.object(rig.Skill71Adapter, "_put_words_back"), self.assertRaises(KeyboardInterrupt):
+                        page_check(self.r, version="B")  # the process is gone before anything is put back
+                    self.r.host.dies_at = None
+                    self.assertTrue(stored.is_file())
+                    self.r.adapter = rig.Skill71Adapter(self.r.host, self.r.store, now=self.r.clock)
+                else:
+                    self.assertTrue(page_check(self.r, version="B")["details"]["passed"])
+                self.assertIsNotNone(self.seen_by("validate_page.py")["image-map-upload/image-map.json"])
+                self.assertEqual(page, self.built("creators", "A"))
+                self.assertEqual(own_words, self.words_now())
+                self.assertEqual("not a words file", beside.read_text(encoding="utf-8"))
 
     def seen_by(self, name):
         return [words for script, words in self.r.host.words_seen if script == name][-1]

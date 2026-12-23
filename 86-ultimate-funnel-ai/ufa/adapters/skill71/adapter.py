@@ -118,10 +118,16 @@ class Skill71Adapter:
 
     @staticmethod
     def _put_words_back(run_dir):
-        """Put the run's own words files back, also after a crash. Renamed before it is removed: a half set is never put back."""
+        """Put the run's own words files back, also after a crash, and remove those it did not have. Renamed before it is
+        removed: a half set is never put back."""
         kept, done = run_dir / KEPT_WORDS, run_dir / f"{KEPT_WORDS}-done"
         if kept.is_dir():
-            shutil.copytree(kept, run_dir, dirs_exist_ok=True)
+            for rel in WORDS_FILES:
+                if (kept / rel).is_file():
+                    (run_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(kept / rel, run_dir / rel)
+                elif (kept / f"{rel}.absent").is_file():
+                    (run_dir / rel).unlink(missing_ok=True)
             shutil.rmtree(done, ignore_errors=True)
             kept.rename(done)
             shutil.rmtree(done, ignore_errors=True)
@@ -136,9 +142,11 @@ class Skill71Adapter:
         shutil.rmtree(fresh, ignore_errors=True)
         fresh.mkdir(parents=True)
         for rel in WORDS_FILES:
+            (fresh / rel).parent.mkdir(parents=True, exist_ok=True)
             if (run_dir / rel).is_file():
-                (fresh / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(run_dir / rel, fresh / rel)
+            else:
+                (fresh / f"{rel}.absent").touch()
         fresh.rename(run_dir / KEPT_WORDS)
         try:
             built = (body.get("design_record") or {}).get("file") or ""
