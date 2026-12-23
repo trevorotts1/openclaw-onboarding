@@ -91,7 +91,7 @@ class World(unittest.TestCase):
     def setUp(self):
         self.new_box()
 
-    def new_box(self, machine=None, **given):
+    def new_box(self, machine=None, binding=None, **given):
         folder = tempfile.TemporaryDirectory(prefix="ufa-f60-")
         self.addCleanup(folder.cleanup)
         self.now, self.numbers = stand_ins.Clock(), itertools.count(1)
@@ -99,8 +99,8 @@ class World(unittest.TestCase):
         self.host = (machine or self.machine)(folder.name, self.now)
         self.host.connect = lambda: StoreConnector().connect(self.path)
         self.restart()
-        self.engine.access.add_binding(contract_tests.example("binding", domain="www.example.com",
-                                                              permitted_operations=sorted(tables.actions())))
+        self.engine.access.add_binding(records.check("binding", {**contract_tests.example(
+            "binding", domain="www.example.com", permitted_operations=sorted(tables.actions())), **(binding or {})}))
         self.host.keep_file(CLIENT, RUN, "profile/workforce-interview-answers.md", PROFILE.encode("utf-8"))
         self.host.keep_file(CLIENT, RUN, "image-map-upload/image-map.json", b'{"images": []}\n')
 
