@@ -9,9 +9,12 @@ ad platform's claims alone are never treated as verified conversions.
 
 A run for one period never borrows a reading from another period. Reading the same period again on a
 later day compares with the earlier reading of that same period and shows any restatement as a
-correction. Anything unresolved (a missing, uncounted or stale source, a failed read, an unmatched
-claim id, or two currencies across sources) leaves `trusted` false, which freezes downstream
-decisions until the measurements are verified.
+correction. A new process remembers no earlier reading; given the `store`, it reads the day the
+scheduler (F50) stored for that same client, run and period.
+
+Anything unresolved (a missing, uncounted or stale source, a failed read, an unmatched claim id, or
+two currencies across sources) leaves `trusted` false, which freezes downstream decisions until the
+measurements are verified.
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, Optional
 
 from ufa.core.contracts import records, validate
-from ufa.core.contracts.interfaces import Conflict, NoClient, Refusal
+from ufa.core.contracts.interfaces import Conflict, NoClient, Records, Refusal
 
 ID_SCHEMA, ID_FILE = validate.resolve("#/$defs/id", "common.json")
 PERIOD_SCHEMA, PERIOD_FILE = validate.resolve("#/$defs/period", "common.json")
@@ -61,11 +64,12 @@ class Reconciler:
     """The real module behind the frozen `Reconciliation` interface."""
 
     def __init__(self, *, now: Optional[Callable[[], datetime]] = None,
-                 stale_after: timedelta = DEFAULT_STALE_AFTER):
+                 stale_after: timedelta = DEFAULT_STALE_AFTER, store: Optional[Records] = None):
         if not isinstance(stale_after, timedelta) or stale_after <= timedelta(0):
             raise Refusal("stale_after must be a positive time span")
         self.now = now
         self.stale_after = stale_after
+        self.store = store
         self._sources: Dict[str, Dict[str, object]] = {}
         self._last: Dict[tuple, object] = {}
 
@@ -143,8 +147,9 @@ class Reconciler:
             gaps.append("currencies differ across sources: " + ", ".join(currencies))
 
         key = (client_id, run_id, asked["start"], asked["end"])
+        stored = self._stored(client_id, run_id, asked)
         for name in self._sources:
-            previous = self._last.get((*key, name), _MISSING)
+            previous = self._last.get((*key, name), stored.get(name, _MISSING))
             current = readings[name]
             lines, currency_gap = self._compare(name, previous, current)
             corrections.extend(lines)
@@ -200,6 +205,16 @@ class Reconciler:
             (repeated if item in seen else seen).add(item)
         return repeated
 
+    def _stored(self, client_id, run_id, period):
+        """Each source's row in the `daily_reconciliation` record of this same period; None for a source
+        that was missing then."""
+        kept = [] if self.store is None else self.store.find(client_id, "daily_reconciliation", run_id=run_id)
+        same = [record["body"] for record in kept if record["body"].get("period") == period]
+        if not same:
+            return {}
+        rows = records.check_shape("reconciliation", same[-1])["sources"]
+        return {row["name"]: None if row["state"] == "missing" else row for row in rows}
+
     def _compare(self, name, previous, current):
         """Corrections when the same period is read again, and a gap for a changed currency."""
         if previous is _MISSING or (previous is None and current is None):
@@ -221,6 +236,8 @@ class Reconciler:
         if previous["given_by_owner"] != current["given_by_owner"]:
             owner = "given by the owner" if current["given_by_owner"] else "no longer given by the owner"
             lines.append(f"{name}: spend is now {owner}")
+        if "ids" not in previous:  # a stored day keeps no ids, so they are unknown and not "none"
+            return lines, currency_gap
         before_ids, after_ids = set(previous["ids"]), set(current["ids"])
         added, gone = sorted(after_ids - before_ids), sorted(before_ids - after_ids)
         if added:
