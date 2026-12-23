@@ -1205,16 +1205,21 @@ def style_id_for(run_dir: Path, request: dict):
 
 def resolve_design_style(run_dir: Path, request: dict) -> None:
     """Carry the client's design style (A, B or C) into the request and refuse slot
-    shapes the style does not allow."""
+    shapes the style does not allow. For design system 2 it also carries the chosen
+    layout's drawing per section, so every picture prompt built from this request names it."""
     style_id = style_id_for(run_dir, request)
-    if not style_id:
-        return
-    request["design_style"] = style_id
-    slots = [slot for sec in request.get("sections") or [] if isinstance(sec, dict)
-             for slot in sec.get("slots") or [] if isinstance(slot, dict)]
-    failures = design_style.slot_failures(style_id, slots)
-    if failures:
-        raise ExecutorError("design style slot shapes refused: " + "; ".join(failures))
+    if style_id:
+        request["design_style"] = style_id
+        slots = [slot for sec in request.get("sections") or [] if isinstance(sec, dict)
+                 for slot in sec.get("slots") or [] if isinstance(slot, dict)]
+        failures = design_style.slot_failures(style_id, slots)
+        if failures:
+            raise ExecutorError("design style slot shapes refused: " + "; ".join(failures))
+    try:
+        if wireframe_spec.design_system(run_dir) == 2:
+            request["_layout_lines"] = wireframe_spec.layout_lines(run_dir, request)
+    except wireframe_spec.SpecError as exc:
+        raise ExecutorError(str(exc))
 
 
 def load_request(run_dir: Path, name: str, paid: bool = False) -> dict:
@@ -1431,10 +1436,14 @@ def stage_prompt(stage: str, section: dict, index: int, width: int,
                  if request.get("design_style") else "")
     comp_block = composition.block(stage, resolved, typed_refs)
     role_block = role_structure_block(stage, section, request, width)
+    try:  # D14: design system 2's one LAYOUT line; "" for design system 1
+        layout_block = wireframe_spec.layout_line(stage, section, request)
+    except wireframe_spec.SpecError as exc:
+        raise ExecutorError(str(exc))
     named = (("COPY", copy_block), ("BRAND COLORS", color_block), ("PAGE COLOR SYSTEM", page_color),
              ("IMAGE GRADE", image_grade), ("REFERENCE ROLES", ref_block), ("FRAME CONTRACT", frame_block),
-             ("COMPOSITION", comp_block), ("PAGE TYPE STRUCTURE", role_block), ("NEGATIVE", neg_block),
-             ("DESIGN STYLE", style_blk))
+             ("COMPOSITION", comp_block), ("LAYOUT", layout_block), ("PAGE TYPE STRUCTURE", role_block),
+             ("NEGATIVE", neg_block), ("DESIGN STYLE", style_blk))
     blocks = [b for _, b in named if b]
     budget = prompt_budget(request.get("model"))
     sizes = {
@@ -1442,7 +1451,7 @@ def stage_prompt(stage: str, section: dict, index: int, width: int,
         "copy_chars": len(copy_block),
         "contract_chars": (len(frame_block) + len(neg_block) + len(ref_block)
                            + len(color_block) + len(page_color) + len(image_grade)
-                           + len(style_blk) + len(comp_block) + len(role_block)),
+                           + len(style_blk) + len(comp_block) + len(role_block) + len(layout_block)),
         "blocks": [n for n, b in named if b] + (["BODY"] if body else []),
         "hypersaturation_chars": len(page_color) + len(image_grade),
         "composition_chars": len(comp_block),

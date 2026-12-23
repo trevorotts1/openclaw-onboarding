@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "kind": "form_dependency_plan",
+  "page_key": "solo",
+  "custom_fields": [
+    {"key": "visit_ref", "field_key": "zhc_visit_ref", "custom_field_name": "zhc_visit_ref", "label": "Visit reference", "type": "hidden", "data_type": "TEXT", "action": "create", "field_id": "field-visit", "verified": true, "placement": "hidden", "query_key": "visit_ref", "scope": "tracking"},
+    {"key": "aud", "field_key": "zhc_aud", "custom_field_name": "zhc_aud", "label": "Audience", "type": "hidden", "data_type": "TEXT", "action": "create", "field_id": "field-aud", "verified": true, "placement": "hidden", "query_key": "aud", "scope": "tracking"},
+    {"key": "email", "field_key": "zhc_email", "custom_field_name": "zhc_email", "label": "Email", "type": "email", "data_type": "EMAIL", "action": "reuse", "field_id": "field-email", "verified": true, "placement": "form", "query_key": null, "scope": "contact"}
+  ],
+  "tags": [
+    {"tag": "ufa-solo-a", "name": "ufa-solo-a", "state": "planned", "action": "create", "tag_id": null, "owner_proof": true},
+    {"tag": "ufa-solo-b", "name": "ufa-solo-b", "state": "planned", "action": "create", "tag_id": null, "owner_proof": true}
+  ],
+  "tag_attachment": {"method": "hidden_field", "tags": ["ufa-solo-a", "ufa-solo-b"]},
+  "visit_reference": {"key": "visit_ref", "custom_field_name": "zhc_visit_ref", "field_id": "field-visit", "placement": "hidden", "query_key": "visit_ref", "opaque": true}
+}
