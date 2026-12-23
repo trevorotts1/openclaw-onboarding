@@ -51,9 +51,7 @@ def png_problem(data: bytes):
 
 
 def digest_problem(declared: str, actual: str):
-    """The declared digest must match the bytes, except for the frozen example's zeros."""
-    if declared == PLACEHOLDER_SHA256:
-        return None
+    """The declared digest must match the bytes."""
     if declared != actual:
         return f"the file hashes to {actual[:12]}..., not the digest given"
     return None
