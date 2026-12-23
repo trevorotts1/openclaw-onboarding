@@ -451,8 +451,8 @@ def write_up(record, key, votes, looks):
     for number, page in sorted(key["pages"].items(), key=lambda item: (item[1]["brief"], item[1]["version"])):
         missed = sum(map(len, key["measured"][page["brief"]][page["version"]].values()))
         lines.append(f"- {page['brief']}, {page['version']} page (look/page-{number}): average "
-                     f"{average(looks[number]):.2f}, measured checks "
-                     + (f"failed on {missed} lines" if missed else "passed"))
+                     f"{average(looks[number]):.2f}, look {looks[number]['status']}, measured checks "
+                     + (f"failed ({missed})" if missed else "passed"))
     lines += ["", f"Key fingerprint, recorded {record['key_recorded_at']}: {record['key_sha256']}", "", LIMIT]
     return "\n".join(lines) + "\n", proof and not failed
 

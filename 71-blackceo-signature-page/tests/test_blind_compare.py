@@ -543,8 +543,8 @@ class VerdictTest(BlindCase):
         self.assertEqual(code, 0)
         self.assertIn(CLAIM, out)
         self.assertNotIn(NOT_PROVEN, out)
-        self.assertIn("old page (look/page-", out)
-        self.assertIn("average 7.00, measured checks failed on 1 lines", out)
+        self.assertIn("average 8.50, look passed, measured checks passed", out)
+        self.assertIn("average 7.00, look failed, measured checks failed (1)", out)
 
     def test_a4_condition_1_trevors_picks(self):
         self.prepare("--proof-run")
