@@ -103,13 +103,14 @@ class Recovery:
     def __init__(self, store: Any, host: Any, *, authority: Any = None, skill06: Any = None, history: Any = None,
                  access: Any = None, stage_reporter: Any = None, now: Optional[Callable[[], datetime]] = None,
                  settings: Any = None, http_get: Optional[Callable[[str], Dict[str, Any]]] = None,
-                 tracking_reader: Optional[Callable[[str, str, datetime], Dict[str, Any]]] = None) -> None:
+                 tracking_reader: Optional[Callable[[str, str, datetime], Dict[str, Any]]] = None,
+                 fetch: Optional[Callable[[str], Dict[str, Any]]] = None) -> None:
         self.store, self.host = store, host
         self.authority, self.skill06, self.history, self.access = authority, skill06, history, access
         self.stage_reporter = stage_reporter if stage_reporter is not None else getattr(store, "stage_reporter", None)
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.settings = _load_settings(settings)
-        self.http_get = http_get or _http_get
+        self.http_get = fetch or http_get or _http_get  # fetch: the host's, from the composition root (F60)
         self.tracking_reader = tracking_reader
 
     # ---- Module interface ---------------------------------------------------------------------------
