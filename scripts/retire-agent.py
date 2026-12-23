@@ -17,9 +17,10 @@ cleanup_completed) -- makes the gateway refuse to start):
 
 1. refuse (rc3, nothing changed) when the agent has a channel binding or an
    enabled cron job, unless --force; refuse (rc3, even with --force) when a
-   channel account serving this agent also serves a live agent, or when a
-   removable account is its channel's defaultAccount (removal would leave a
-   dangling default);
+   channel account serving this agent also serves a live agent (one named in
+   agents.entries or in a legacy agents.list, U31), or when a removable
+   account is its channel's defaultAccount (removal would leave a dangling
+   default);
 2. with --force (or when clean): export its cron jobs (plus the
    enabled flag as found) into the archive, remove them from the cron store,
    remove channel accounts serving only this agent (every channels.*
@@ -53,7 +54,8 @@ gateway refused keeps 60s. Still listed after that is PENDING, never
 "unreachable": no scrub, no folder move, no undo, no second delete in that
 run, exit 2. ``--force`` does not override a pending delete. Run the same
 command again: once the agent is off the gateway list it finishes the retire
-without a new delete; if the agent is still listed it sends at most one.
+without a new delete; if the agent is still listed it sends at most one. A
+channel account a live agent uses by then stays.
 By then the gateway has taken the entry, the bindings, the allow-list
 mentions and maybe the cron jobs out of its own stores, so everything the
 retire and --undo need is saved BEFORE the delete is sent, in
@@ -257,9 +259,17 @@ def entry_of(cfg, agent_id):
         if key.lower() == agent_id.lower() and isinstance(row, dict):
             return key, row
     for row in (cfg.get("agents") or {}).get("list") or []:
-        if isinstance(row, dict) and str(row.get("id", "")).lower() == agent_id.lower():
-            return str(row.get("id")), row
+        if isinstance(row, dict) and row.get("id") and str(row["id"]).lower() == agent_id.lower():
+            return str(row["id"]), row
     return None, None
+
+
+def live_in(cfg, agent_id):
+    """The one rule for "is this agent live": the config names it in
+    agents.entries or in agents.list, in any letter case. An agents.entries
+    key counts even when its row is no object."""
+    return any(key.lower() == agent_id.lower() for key in entries_of(cfg)) \
+        or entry_of(cfg, agent_id)[1] is not None
 
 
 def drop_entry(cfg, agent_id):
@@ -270,7 +280,7 @@ def drop_entry(cfg, agent_id):
             return True
     lst = (cfg.get("agents") or {}).get("list")
     for i, row in enumerate(lst or []):
-        if isinstance(row, dict) and str(row.get("id", "")).lower() == agent_id.lower():
+        if isinstance(row, dict) and row.get("id") and str(row["id"]).lower() == agent_id.lower():
             del lst[i]
             return True
     return False
@@ -279,7 +289,7 @@ def drop_entry(cfg, agent_id):
 def is_live(root, agent_id):
     """Does openclaw.json name the agent? Raises when that cannot be read:
     nothing in agents-retired/ is judged stale on a guess."""
-    return entry_of(load_json(Path(root) / "openclaw.json"), agent_id)[1] is not None
+    return live_in(load_json(Path(root) / "openclaw.json"), agent_id)
 
 
 def put_entry(cfg, agent_id, entry, was_list, index=None):
@@ -376,14 +386,11 @@ def account_disposition(cfg, agent_id):
     """Classify accounts touching agent_id: (candidates, shared).
 
     Candidate: serves agent_id and no other live agent. Shared: serves
-    agent_id plus at least one other live agent (an agent is live when it
-    has an agents.entries row or a non-bindings reference already counted;
-    agents with no entry are ignored as owners). An account-key equal to
-    agent_id (telegram claudecode-gr, buzz buzz-codebuddy live shapes) is
-    a strong signal but never overrides explicit live co-owners via '*'
-    or named bindings.
+    agent_id plus at least one other live agent (live_in; owners that are
+    not live are ignored). An account-key equal to agent_id (telegram
+    claudecode-gr, buzz buzz-codebuddy live shapes) is a strong signal but
+    never overrides explicit live co-owners via '*' or named bindings.
     """
-    live = {k.lower() for k in entries_of(cfg)}
     candidates, shared = [], []
     for channel, key, row, is_list, index in channel_accounts(cfg):
         owners = _account_agents(cfg, channel, key, row)
@@ -395,7 +402,7 @@ def account_disposition(cfg, agent_id):
         if agent_id.lower() not in owner_low and not key_match and not row_agent:
             continue
         others = sorted({o for o in owners
-                         if o.lower() != agent_id.lower() and o.lower() in live})
+                         if o.lower() != agent_id.lower() and live_in(cfg, o)})
         item = {"channel": channel, "accountId": key, "isList": is_list,
                 "index": index, "row": row, "otherAgents": others}
         (shared if others else candidates).append(item)
@@ -737,7 +744,7 @@ def put_refs(cfg, refs):
                     changed = True
             continue
         if held is None:
-            if any(v == "*" or entry_of(cfg, v)[1] for v in group[0].get("others") or ()):
+            if any(v == "*" or live_in(cfg, v) for v in group[0].get("others") or ()):
                 continue  # it named agents still live: an operator dropped it, not the gateway
             held = []
             _put_key(node, group[0].get("followedBy"), path[-1], held)
@@ -1044,7 +1051,7 @@ def agent_facts(cfg, agent_id):
     ids = [k.lower() for k in entries_of(cfg)]
     was_list = entry is not None and low not in ids
     if was_list:
-        ids = [str(r.get("id", "")).lower() if isinstance(r, dict) else "" for r in cfg["agents"]["list"]]
+        ids = [str(r["id"]).lower() if isinstance(r, dict) and r.get("id") else "" for r in cfg["agents"]["list"]]
     rows = cfg.get("bindings") if isinstance(cfg.get("bindings"), list) else []
     mine = [{"index": i, "binding": b} for i, b in enumerate(rows)
             if isinstance(b, dict) and str(b.get("agentId") or "").lower() == low]
@@ -1146,23 +1153,19 @@ def merge_pending(snap, saved):
     snap["cfg_jobs"] += [j for j in saved["cfg_jobs"]
                          if job_key(j) not in snap["store_job_ids"]]
     cfg = snap["cfg"]
-    live = {k.lower() for k in entries_of(cfg)}
     known = snap["account_candidates"] + snap["account_shared"]
 
     def named(is_list, row):  # a list row without an id is keyed by position only
         return not is_list or bool(row.get("accountId") or row.get("id"))
-    now = {(ch, key.lower()): row for ch, key, row, is_list, _ in channel_accounts(cfg)
-           if named(is_list, row)}
     for item in saved["account_candidates"]:
         ch, key, row = item["channel"], item["accountId"], item["row"]
         if any((k["channel"], k["accountId"].lower()) == (ch, key.lower())
                or (k["row"] == row and not named(item["isList"], row)) for k in known):
             continue
-        if named(item["isList"], row) and (ch, key.lower()) in now:
-            row = now[(ch, key.lower())]
-            if any(o.lower() in live for o in _account_agents(cfg, ch, key, row)):
-                continue  # given to a live agent since: no longer this agent's
-        snap["account_candidates"].append(dict(item, row=row))
+        held = [a["row"] for a in accounts_in(cfg, [item])]  # what would be removed now
+        if any(live_in(cfg, o) for r in held for o in _account_agents(cfg, ch, key, r)):
+            continue  # given to a live agent since: no longer this agent's
+        snap["account_candidates"].append(dict(item, row=held[0] if held else row))
     # Undo reinserts by index, lowest first.
     snap["account_candidates"].sort(key=lambda c: (c["channel"], c["index"]))
 
@@ -1334,7 +1337,7 @@ def dedupe_sweep(root, only_agent=None):
         if not src.is_dir():
             print("dedupe: %s: no duplicate (agents/%s absent)" % (agent_id, agent_id))
             continue
-        if entry_of(cfg, agent_id)[1] is not None:
+        if live_in(cfg, agent_id):
             print("dedupe: %s: skipped, live in openclaw.json; nothing changed" % agent_id)
             if only_agent:
                 return 2
