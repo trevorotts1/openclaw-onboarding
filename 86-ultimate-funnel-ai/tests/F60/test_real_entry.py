@@ -5,7 +5,8 @@ page.install, and one payment counted twice. The test holds no engine, so only t
 the campaign from one command to the next, and it reads both only after a command has ended.
 
 Real: the run script, the composition, the OpenClaw host, the store, Skill 71's write_intake.py and assemble_page.py, and
-Skill 6's page classifier, lane chooser and id record. Played by small files in the box's own skill folders, because they
+Skill 6's page classifier, lane chooser and id record. F60FU3 adds the way from a new campaign to a planned page, where the
+agent answers for nobody: each decision waits for the owner's yes in Command Center's inbox. Played by small files in the box's own skill folders, because they
 are the client's account, a browser or a second model: Skill 6's browser steps, and Skill 71's three measured checks and its look.
 """
 from __future__ import annotations
@@ -17,7 +18,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -93,6 +97,9 @@ def browser_cmd(*argv):
 '''
 
 
+B_WORDS = {"form_headline": "Save your place for the steady week."}
+
+
 class TestARealClientsWalk(unittest.TestCase):
     maxDiff = None
 
@@ -145,11 +152,48 @@ class TestARealClientsWalk(unittest.TestCase):
         path.write_text(json.dumps(content), encoding="utf-8")
         return str(path)
 
-    def ask(self, action, inputs):
+    def ask(self, action, inputs, *more, state="done"):
         said = records.check("result", self.typed("--client", CLIENT, "--run", RUN, "--action", action, "--inputs-file",
-                                                  self.file(f"{action}.json", inputs)))
-        self.assertEqual((action, RUN, "done"), (said["action"], said["run_id"], said["state"]), said["message"])
+                                                  self.file(f"{action}.json", inputs), *more))
+        self.assertEqual((action, RUN, state), (said["action"], said["run_id"], said["state"]), said["message"])
         return said["details"]
+
+    def owners_inbox(self):
+        """Command Center's approvals inbox, played by F53's stand-in behind a real address on this machine."""
+        spec = importlib.util.spec_from_file_location("f60fu3_inbox", TESTS / "F53/_world.py")
+        played = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(played)
+        inbox = played.FakeCommandCenter(clock=lambda: datetime.now(timezone.utc))
+
+        class Door(BaseHTTPRequestHandler):
+            def answer(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
+                status, said = inbox.request(self.command, self.path, self.headers, body, None)
+                said = json.dumps(said).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(said)))
+                self.end_headers()
+                self.wfile.write(said)
+            do_GET = do_POST = answer
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Door)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env.update(MISSION_CONTROL_URL=f"http://127.0.0.1:{server.server_port}", MC_API_TOKEN=played.TOKEN)
+        return inbox
+
+    def decided(self, inbox, action, inputs, words, *kinds):
+        """Asked by the agent, said yes to by the owner in chat, asked again with that yes. Nothing is kept before the yes."""
+        before = [self.kept(kind) for kind in kinds]
+        asked = self.ask(action, inputs, state="waiting_on_owner")
+        self.assertEqual(words, asked["plan"])
+        self.assertEqual(before, [self.kept(kind) for kind in kinds], "nothing is saved before the owner's yes")
+        inbox.owner_decides(asked["approval_id"], via="chat")
+        return self.ask(action, inputs, "--approval", asked["approval_id"])
 
     # ---- what is on the disk ------------------------------------------------------------------------------
     def kept(self, kind):
@@ -225,6 +269,45 @@ class TestARealClientsWalk(unittest.TestCase):
         said = self.typed(*count)
         self.assertEqual(("done", 0, 1), (said["state"], said["counted"], said["repeated"]))
         self.assertEqual(lines, self.kept("assignment_outcome"), "the same record again adds nothing")
+
+    def test_a_new_campaign_reaches_a_planned_page_with_the_owners_yes_and_the_run_script_alone(self):
+        fixture, inbox = self.answered_intake(), self.owners_inbox()
+        words = self.run_dir / "page/solo"  # the approved words Version B's first idea changes
+        words.mkdir(parents=True)
+        (words / "version-b-changes.json").write_text(json.dumps(B_WORDS), encoding="utf-8")
+        (words / "version-b-approved-copy.md").write_text(B_WORDS["form_headline"] + "\n", encoding="utf-8")
+        self.typed("connect", "--client", CLIENT, "--location", LOCATION, "--domain", "www.example.com",
+                   "--timezone", "America/New_York", "--currency", "USD")
+        self.ask("campaign.start", {"goal": "Fill the steady week."})
+        self.ask("offer.read_profile", {})
+
+        # the offer: one question, one answer in the owner's words, one yes
+        answers = {"offer_name": "The steady week", "primary_action": "Register", "quality_outcome": "Attended", "terms": "No card needed today.",
+                   "start_date": "2027-02-04"}
+        after = self.decided(inbox, "offer.answer", {"name": "audience_profile", "value": "Solo"}, 'The offer\'s audience_profile is "Solo"', "offer")
+        while after["next_question"]:
+            name = after["next_question"]["name"]
+            value = answers.pop(name)
+            after = self.decided(inbox, "offer.answer", {"name": name, "value": value}, f'The offer\'s {name} is "{value}"', "offer")
+        self.assertEqual(({}, True), (answers, after["confirmed"]))
+
+        # the audiences: proposed by the engine, kept by the owner
+        self.assertEqual(["solo"], [one["tag"] for one in self.ask("audiences.propose", {"request": "One page for solo owners."})["audiences"]])
+        self.assertEqual("confirmed", self.decided(inbox, "audiences.decide", {"decisions": [{"tag": "solo", "decision": "keep"}]},
+                                                   "Audiences: keep solo", "audience_set")["status"])
+        [groups] = self.kept("audience_set")
+        self.assertEqual({one["body"]["given_by"]["id"] for one in self.kept("owner_word")}, {groups["body"]["confirmed_by"]["id"]})
+        self.assertEqual(7, len(self.kept("owner_word")), "one yes for each decision")
+
+        # the ad and the planned page
+        ad = {"promise": fixture.copy_map["1"]["headline"], "offer": "The steady week"}  # the page must open with the ad's own promise
+        brief = self.ask("ads.match_page", {"supplied_ad": ad, "intent": "one product"})["ad_match_brief"]
+        self.ask("pages.plan", {"promise_id": "promise-1", "page_kind": "sales", "ad_match_brief": brief})
+        [plan] = self.kept("page_plan")
+        self.assertEqual([("solo", "solo")], [(one["tag"], one["page_key"]) for one in plan["body"]["audiences"]])
+        self.assertEqual({"run-a:main:A", PAGE, "run-a:solo:B"}, {one["record_id"] for one in self.kept("page_revision")})
+        self.assertIn(fixture.layout["id"], [one["body"]["design_record"]["layout"] for one in self.kept("page_revision")])
+        self.assertEqual([], self.kept("skill06_publish"), "it is planned: nothing is live")
 
 
 if __name__ == "__main__":

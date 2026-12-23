@@ -10,6 +10,7 @@ from datetime import timedelta
 from ufa.campaign.admatch import build_brief
 from ufa.campaign.commands import events
 from ufa.campaign.commands.connect import CONNECT_COMMAND
+from ufa.campaign.commands.own_actions import quoted
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import Refusal
 
@@ -119,9 +120,21 @@ class OwnActions:
 
     def _offer_answer(self, command):
         """The owner's answer to one question about the offer; with no value, yes to what was found."""
+        return self.engine.dispatcher.on_the_owners_word(command, lambda: self._offer_words(command), lambda owner: self._offer_answered(command))
+
+    def _offer_words(self, command):
+        """The offer as it stands, and what the owner would be saying about it."""
+        offer, asked = self.engine.intake.offer(command["client_id"], command["run_id"]), command["inputs"]
+        thing = {"kind": "offer", "id": command["run_id"], **({"revision": offer["revision"]} if offer else {})}
+        if "value" in asked:
+            return thing, f"The offer's {asked['name']} is {quoted(asked['value'])}"
+        found = [f for f in (offer["body"]["facts"] if offer else ()) if f["name"] == asked["name"] and f["state"] != "not_found"]
+        if not found:
+            raise Refusal(f"nothing was found for {asked['name']}, so there is nothing to say yes to; ask the owner for its value")
+        return thing, f"The offer's {asked['name']} is " + " and ".join(f"{quoted(f['value'])} (from {quoted(f['source'])})" for f in found)
+
+    def _offer_answered(self, command):
         intake, client_id, run_id, asked = self.engine.intake, command["client_id"], command["run_id"], command["inputs"]
-        if command["principal"]["kind"] != "owner":
-            raise Refusal("only the owner says what is true about the offer")
         if "value" in asked:
             intake.answer(client_id, run_id, asked["name"], asked["value"], command=command)
         else:
@@ -137,8 +150,23 @@ class OwnActions:
         return self._audiences(command, kept, "audiences.propose", "These are the groups I would speak to. Keep, change or drop each one.")
 
     def _audiences_decide(self, command):
-        kept = self.engine.personas.decide(command["client_id"], command["run_id"], command["inputs"]["decisions"], principal=command["principal"])
-        return self._audiences(command, kept, "audiences.confirm", "Your groups are confirmed.")
+        def act(owner):
+            kept = self.engine.personas.decide(command["client_id"], command["run_id"], command["inputs"]["decisions"], principal=owner)
+            return self._audiences(command, kept, "audiences.confirm", "Your groups are confirmed.")
+        return self.engine.dispatcher.on_the_owners_word(command, lambda: self._audience_words(command), act)
+
+    def _audience_words(self, command):
+        """The proposed groups as they stand, and what the owner would be deciding about each one."""
+        kept, said = self.engine.personas.audience_set(command["client_id"], command["run_id"]), []
+        if not kept or kept["body"]["status"] != "proposed":
+            raise Refusal("there are no proposed audiences waiting for the owner; propose audiences first")
+        decisions = sorted(command["inputs"]["decisions"], key=lambda one: one["tag"])
+        if [one["tag"] for one in decisions] != sorted(a["tag"] for a in kept["body"]["audiences"]):
+            raise Refusal("give one keep, change or drop decision for each proposed audience, and for no other")
+        for one in decisions:
+            new = [f"{name.replace('_', ' ')} {quoted(one[name])}" for name in ("new_tag", "name", "angle", "button") if name in one]
+            said.append(f"{one['decision']} {one['tag']}" + (f" ({', '.join(new)})" if new else ""))
+        return {"kind": "audience_plan", "id": kept["record_id"], "revision": kept["revision"]}, "Audiences: " + "; ".join(said)
 
     def _audiences(self, command, kept, step, message):
         self._step(command, step, message)
