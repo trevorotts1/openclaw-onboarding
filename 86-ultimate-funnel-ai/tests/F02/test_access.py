@@ -1,15 +1,18 @@
 """F02-A1 to F02-A5: client binding and the capability report."""
 import copy
+import importlib.util
 import json
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
-from ufa.core.contracts.interfaces import NoClient  # noqa: E402
+from ufa.core.contracts.interfaces import NoClient, NotAvailable  # noqa: E402
+from ufa.core.store import Store, StoreConnector  # noqa: E402
 from ufa.adapters.access import access as access_module  # noqa: E402
 from ufa.adapters.access import host as host_module  # noqa: E402
 from ufa.adapters.access import providers  # noqa: E402
@@ -17,6 +20,7 @@ from ufa.adapters.access import providers  # noqa: E402
 FRESH = "2026-12-22T14:30:00Z"
 OLD = "2026-12-01T00:00:00Z"
 RUN_VIEW = tables.examples()["shapes"]["run_view"]
+CAPABILITY_PROBE = Path(__file__).resolve().parents[3] / "06-ghl-install-pages" / "tools" / "capability_probe.py"
 
 
 def binding_record(**changes):
@@ -58,6 +62,22 @@ def make_access(store=None, **overrides):
                     prereq_reader=lambda client, location, binding: [])
     settings.update(overrides)
     return access_module.Access(**settings)
+
+
+def probe_report(home, *, browser):
+    """What Skill 6's own run_probe() answers, with every program it asks for played: agent-browser or nothing."""
+    spec = importlib.util.spec_from_file_location("f02_capability_probe", CAPABILITY_PROBE)
+    skill6 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(skill6)
+
+    def runner(argv, **more):
+        here = browser and "agent-browser" in argv
+        return types.SimpleNamespace(returncode=0 if here else 1, stdout="/bin/agent-browser 0.27.0" if here else "", stderr="")
+    return skill6.run_probe(runner=runner, env={"HOME": str(home)}, now=FRESH, sys_root=str(home))
+
+
+def child_answer(value=None, **changes):
+    return {"exit_code": 0, "output": json.dumps({"ok": True, "value": value}), "error_output": "", "timed_out": False, **changes}
 
 
 def op(report, name):
@@ -239,6 +259,116 @@ class TestReportRows(unittest.TestCase):
                 self.assertIn("connect a domain", report["domain"]["next_step"])
                 self.assertIn("Convert & Flow's settings", report["domain"]["next_step"])
                 self.assertTrue(report["domain"]["how_read"])
+
+
+class TestTheDefaultReaders(unittest.TestCase):
+    """The readers used when a caller names none, over canned child answers; no real probe or caf call is made here."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+
+    def access(self, child, *, skills=None, store=None):
+        self.host = stand_ins.OpenClawHostStandIn(self.folder, child=child, skills={6: "skills/06"} if skills is None else skills)
+        binding = binding_record(permitted_operations=["page.install", "page.publish", "records.read"])
+        return access_module.Access(store or store_of(binding), host=self.host, now=stand_ins.Clock())
+
+    def states(self, access):
+        report = records.check_shape("access_report", access.report("client-a", "binding-a"))
+        return report, {name: op(report, name)["state"] for name in ("page.install", "page.publish", "records.read", "page.put_back")}
+
+    def test_the_default_operation_reader_asks_skill6s_own_probe(self):
+        asked = []
+
+        def child(argv, environment, folder, input_text, timeout_seconds):
+            asked.append(json.loads(input_text))
+            return child_answer(probe_report(self.folder, browser=True))
+        access = self.access(child)
+        report, states = self.states(access)
+        self.assertEqual({"skill_folder": "skills/06", "op": "probe", "args": {}}, asked[0])
+        self.assertEqual({"page.install": "unknown", "page.publish": "unknown", "records.read": "unknown", "page.put_back": "blocked"},
+                         states, "a route on this machine is never a proof")
+        self.assertIn("No proof yet", op(report, "page.install")["next_step"])
+        access.remember_proof("client-a", "binding-a", "page.install", FRESH)
+        access.remember_proof("client-a", "binding-a", "records.read", FRESH)
+        report, states = self.states(access)
+        self.assertEqual({"page.install": "available", "page.publish": "unknown", "records.read": "unknown", "page.put_back": "blocked"},
+                         states, "Skill 6's probe says nothing about records.read, so that one stays unknown")
+        self.assertEqual(FRESH, op(report, "page.install")["last_proof_at"])
+
+    def test_a_machine_with_no_browser_for_skill6_blocks_its_operations_and_says_why(self):
+        access = self.access(lambda *a: child_answer(probe_report(self.folder, browser=False)))
+        access.remember_proof("client-a", "binding-a", "page.install", FRESH)
+        report, states = self.states(access)
+        self.assertEqual({"page.install": "blocked", "page.publish": "blocked", "records.read": "unknown", "page.put_back": "blocked"}, states)
+        self.assertEqual(providers.NO_BROWSER_STEP, op(report, "page.install")["next_step"])
+
+    def test_a_probe_that_cannot_answer_leaves_every_operation_and_the_domain_unknown_without_an_error(self):
+        def raising(*a):
+            raise RuntimeError("the child runner broke")
+
+        def missing(*a):
+            raise NotAvailable("a setting is missing")
+        good = child_answer(probe_report(self.folder, browser=True))
+        cases = {"raises": raising, "not available": missing, "timed out": lambda *a: dict(good, timed_out=True),
+                 "failed": lambda *a: dict(good, exit_code=1), "no json": lambda *a: dict(good, output="Traceback"),
+                 "refused": lambda *a: dict(good, output=json.dumps({"ok": False, "message": "no"})),
+                 "another shape": lambda *a: child_answer({"operationCapabilities": {"transports": []}}),
+                 "routes not a list": lambda *a: child_answer({"operationCapabilities": {"transports": {"browser": {"routes": "agent_browser"}}}})}
+        for label, child in cases.items():
+            with self.subTest(label):
+                report, states = self.states(self.access(child))
+                self.assertEqual({"page.install": "unknown", "page.publish": "unknown", "records.read": "unknown", "page.put_back": "blocked"}, states)
+                self.assertEqual("unknown", report["domain"]["connected"])
+                self.assertEqual({}, providers.operations_around(self.host)("client-a", "location-a", {}))
+        self.states(self.access(raising, skills={}))
+        self.assertEqual([], self.host.children, "with no Skill 6 on the machine nothing is started")
+        self.assertEqual({}, providers.operations_around(None)("client-a", "location-a", {}))
+
+
+class TestStoredProofs(unittest.TestCase):
+    def open_access(self):
+        """An Access of a new process: its own store object and its own connection to the one database file."""
+        host = types.SimpleNamespace(store_connection=lambda: StoreConnector().connect(str(self.database)))
+        store = Store(host=host, now=stand_ins.Clock())
+        self.addCleanup(store._conn.close)
+        return make_access(store, probe=lambda *a: {"page.install": {"allowed": True}})
+
+    def setUp(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.database = folder / "store.db"
+
+    def proof(self, access, client_id="client-a", binding_id="binding-a"):
+        found = op(access.report(client_id, binding_id), "page.install")
+        return found["state"], found["last_proof_at"]
+
+    def test_a_proof_survives_a_new_process(self):
+        first = self.open_access()
+        first.add_binding(two_bindings()[0])
+        self.assertEqual(("unknown", None), self.proof(first))
+        first.remember_proof("client-a", "binding-a", "page.install", OLD)
+        first.remember_proof("client-a", "binding-a", "page.install", FRESH)
+        second = self.open_access()
+        self.assertEqual(("available", FRESH), self.proof(second))
+        self.assertEqual(self.proof(first), self.proof(second))
+        newer = "2026-12-22T14:30:01Z"
+        second.remember_proof("client-a", "binding-a", "page.install", newer)
+        self.assertEqual(newer, self.proof(self.open_access())[1])
+
+    def test_a_stored_proof_stays_with_its_client_its_binding_and_its_location(self):
+        first = self.open_access()
+        a, b = two_bindings()
+        for record in (a, b, {**a, "binding_id": "binding-a2"}):
+            first.add_binding(record)
+        first.remember_proof("client-a", "binding-a", "page.install", FRESH)
+        for access in (first, self.open_access()):
+            self.assertEqual(("available", FRESH), self.proof(access))
+            self.assertEqual(("unknown", None), self.proof(access, "client-b", "binding-b"))
+            self.assertEqual(("unknown", None), self.proof(access, "client-a", "binding-a2"))
+        first.add_binding({**a, "revision": 2, "location_id": "location-z"})
+        for access in (first, self.open_access()):
+            self.assertEqual(("unknown", None), self.proof(access), "a proof made at another location is no proof here")
 
 
 class TestReads(unittest.TestCase):

@@ -14,16 +14,31 @@ import urllib.parse
 from functools import lru_cache
 from pathlib import Path
 
+from ufa.adapters.skill06.bridge import Skill6Bridge
+from ufa.core.contracts import tables
+
+NO_BROWSER_STEP = ("Skill 6 found no browser it can drive on this machine. Run its capability probe here and "
+                   "set up the browser it asks for.")
+
 
 class RouteMissing(LookupError):
     """Command Center answered "not found": an older Command Center, without the funnel-runs routes."""
 
 
 def operations_around(host):
-    """Per-operation capability of a location. Until a read that owns the account is wired, an
-    operation is unknown; the report says so and names the next step."""
+    """What Skill 6's own capability probe, run through the host, says of the actions Skill 6 carries out.
+    The probe measures its browser routes only: a route is never a proof, and every other action is left out
+    (unknown). No Skill 6 on the machine, or a probe that fails or runs out of time, is {}."""
     def read(client_id, location_id, binding):
-        return {}
+        try:
+            report = Skill6Bridge(host)._call(client_id, None, "probe", {}, timeout=180)
+            routes = report["operationCapabilities"]["transports"]["browser"]["routes"]
+        except Exception:  # noqa: BLE001 - an unanswered probe leaves every operation unknown
+            return {}
+        if not isinstance(routes, list):
+            return {}
+        answer = {"allowed": True, "next_step": None} if routes else {"allowed": False, "next_step": NO_BROWSER_STEP}
+        return {name: dict(answer) for name, action in tables.actions().items() if action["module"] == "skill06"}
     return read
 
 

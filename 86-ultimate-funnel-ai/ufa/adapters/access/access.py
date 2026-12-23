@@ -9,8 +9,8 @@ The reads the report stands on are supplied by the caller (stand-ins in tests):
   domain_reader(client_id, location_id, binding) -> {connected: yes|no|unknown, how_read}
   view_reader(client_id, run_id, *, after=None, location_id=None) -> run_view dict, None, or RouteMissing
   prereq_reader(client_id, location_id, binding) -> [plain lines]
-With none supplied, `providers.py` answers: an operation is unknown until a read that owns the
-account is wired, a domain is unknown until a funnel record is read, and Command Center is asked
+With none supplied, `providers.py` answers: Skill 6's own probe says which of its operations this
+machine has a route for, a domain is unknown until a funnel record is read, and Command Center is asked
 directly for the run view. Every line the report carries is redacted of secret values.
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ from .providers import RouteMissing
 
 _COMMON = "common.json"
 DEFAULT_PROOF_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+PROOF_KIND = "operation_proof"  # a stored_record "<binding_id>:<operation>", body {"operation", "proof_at"}
 CONNECT_DOMAIN_STEP = ("Set-up step: connect a domain in Convert & Flow's settings. "
                        "No program here can connect one; add the domain and its DNS record yourself.")
 
@@ -76,7 +77,7 @@ class Access:
         self._view_reader = view_reader if view_reader is not None else providers.view_around(host)
         self._prereq_reader = prereq_reader if prereq_reader is not None else providers.prerequisites_around(host)
         self._max_age = max_proof_age_seconds
-        self._proofs = {}
+        self._proofs = {}  # a cache of what remember_proof stored
         self._cache = {}
 
     # ---- text safety ------------------------------------------------------------------------------
@@ -113,7 +114,7 @@ class Access:
         return copy.deepcopy(stored)
 
     def remember_proof(self, client_id, binding_id, operation, proof_at):
-        """Write when one operation was last proven, in the binding's own scope."""
+        """Store when one operation was last proven, in the binding's own scope."""
         _named(client_id)
         record = self.binding(client_id, binding_id)
         if record is None:
@@ -122,8 +123,14 @@ class Access:
             raise Refusal(f"{operation!r} is not an action of this product")
         if _parse_time(proof_at) is None:
             raise Refusal(f"{proof_at!r} is not a UTC time in the records' one format")
-        scope = scope_key(client_id, record["location_id"])
-        self._proofs[(scope, operation)] = proof_at
+        scope, proof_id = scope_key(client_id, record["location_id"]), f"{binding_id}:{operation}"
+        with self.store.transaction(client_id):
+            kept = self.store.get(client_id, PROOF_KIND, proof_id)
+            self.store.put(PROOF_KIND, records.new(
+                "stored_record", client_id=client_id, workspace_id=record["workspace_id"],
+                location_id=record["location_id"], run_id=None, kind=PROOF_KIND, record_id=proof_id,
+                revision=kept["revision"] + 1 if kept else 1, body={"operation": operation, "proof_at": proof_at}))
+        self._proofs[(scope, proof_id)] = proof_at
         self._cache = {key: value for key, value in self._cache.items() if not key.startswith(scope + "|")}
         return proof_at
 
@@ -155,19 +162,26 @@ class Access:
             return None
 
     # ---- the capability report --------------------------------------------------------------------------
+    def _proof(self, binding, scope, operation):
+        """When this binding last proved the operation at its present location, or None."""
+        proof_id = f"{binding['binding_id']}:{operation}"
+        if (scope, proof_id) in self._proofs:
+            return self._proofs[(scope, proof_id)]
+        kept = self.store.get(binding["client_id"], PROOF_KIND, proof_id)
+        return kept["body"].get("proof_at") if kept and kept["location_id"] == binding["location_id"] else None
+
     def _operations(self, binding, scope, probe_answers, at):
         permitted = set(binding["permitted_operations"])
         found = []
         for operation in sorted(tables.actions()):
             info = probe_answers.get(operation) if isinstance(probe_answers, dict) else None
             info = info if isinstance(info, dict) else {}
-            proof = self._proofs.get((scope, operation))
             if operation not in permitted:
                 found.append({"operation": operation, "state": "blocked", "last_proof_at": None,
                               "next_step": f"{operation} is not permitted for this client. Ask the owner to add it to the binding."})
                 continue
             allowed = info.get("allowed")
-            last_at = proof or info.get("last_proof_at")
+            last_at = self._proof(binding, scope, operation) or info.get("last_proof_at")
             last_time = _parse_time(last_at)
             last_text = last_at if last_time is not None else None
             if allowed is False:
