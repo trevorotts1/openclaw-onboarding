@@ -1,13 +1,20 @@
 """F60-A1, A2, A3 and A7: the composition root itself: every handler wired, nothing started, nothing outside the host."""
 from __future__ import annotations
 
+import inspect
 import sys
 import unittest
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from world import CLIENT, ENGINE, RUN, SENTENCE, World  # noqa: E402
 
+from ufa.adapters.access.access import Access  # noqa: E402
+from ufa.adapters.approvals import Approvals  # noqa: E402
+from ufa.campaign.commands import Dispatcher  # noqa: E402
+from ufa.campaign.composition import Engine  # noqa: E402
 from ufa.campaign.composition.own_actions import INPUTS  # noqa: E402
 from ufa.core.contracts import tables  # noqa: E402
 from ufa.measurement.records import OutcomeLedger  # noqa: E402
@@ -18,7 +25,54 @@ NAMES_OUTSIDE_THE_HOST = ("~/.openclaw", ".openclaw", "settings.json", "openclaw
                           'environ["HOME"]', 'environ.get("HOME"', "Library/Application Support")
 
 
+def held_by(thing, seen):
+    """Every object of the engine's own modules that `thing` holds, however deep."""
+    if id(thing) in seen:
+        return
+    seen[id(thing)] = thing
+    if isinstance(thing, partial):
+        inside = [*thing.args, *thing.keywords.values()]
+    elif isinstance(thing, dict):
+        inside = list(thing.values())
+    elif isinstance(thing, (list, tuple, set)):
+        inside = list(thing)
+    elif isinstance(thing, SimpleNamespace) or type(thing).__module__.startswith(("ufa.", __name__)):
+        inside = list(getattr(thing, "__dict__", {}).values())
+    else:
+        inside = [thing.__self__] if hasattr(thing, "__self__") else []
+    for part in inside:
+        held_by(part, seen)
+
+
+class OwnApprovals(Approvals):
+    """The yes of a machine that works alone."""
+
+
+class OwnAccess(Access):
+    """The account reader of a machine that works alone."""
+
+
+class OwnDispatcher(Dispatcher):
+    """The dispatcher of a machine that works alone."""
+
+
 class TestTheCompositionRoot(World):
+    def test_the_yes_the_dispatcher_and_the_account_reader_can_be_handed_in(self):
+        """INT1FU4-A1: left out they are today's three; a given one is the only one of its kind in the whole engine."""
+        def kinds(engine):
+            seen = {}
+            held_by(engine, seen)
+            return [[thing for thing in seen.values() if isinstance(thing, kind)] for kind in (Approvals, Access, Dispatcher)]
+
+        asked = inspect.signature(Engine.__init__).parameters
+        self.assertEqual([None] * 3, [asked[name].default for name in ("approvals", "dispatcher_class", "access")])
+        self.assertEqual([[Approvals], [Access], [Dispatcher]], [[type(thing) for thing in found] for found in kinds(self.engine)])
+        yes, reader = OwnApprovals(self.host, self.store, now=self.now), OwnAccess(self.store, host=self.host, now=self.now)
+        alone = Engine(self.host, now=self.now, store=self.store, approvals=yes, dispatcher_class=OwnDispatcher, access=reader)
+        self.assertEqual([[yes], [reader], [alone.dispatcher]], kinds(alone))
+        self.assertIs(OwnDispatcher, type(alone.dispatcher))
+        self.assertEqual(set(self.engine.dispatcher._handlers), set(alone.dispatcher._handlers))
+
     def test_a2_every_action_has_one_live_handler_and_the_composition_is_only_glue(self):
         actions = tables.actions()
         handlers = self.engine.dispatcher._handlers

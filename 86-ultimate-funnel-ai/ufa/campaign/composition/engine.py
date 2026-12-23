@@ -89,16 +89,21 @@ class Engine:
     What only a machine or an account can give is handed in, and left out it stays switched off:
     `plai` and `plai_browser` (a PLAi connection the owner has proven, F16), `page_fetch` (reads one web
     page for F06), `page_read` (one address read back live for F45 and F46), `report_channel` (F49),
-    `tracking_reader` (F46), `conversation_rules` (F28)."""
+    `tracking_reader` (F46), `conversation_rules` (F28).
+
+    A machine that works alone brings its own yes, dispatcher and account reader: `approvals` and `access`
+    (objects, made on the `store` that is handed in with them) and `dispatcher_class`. The one given is the
+    one every part here uses."""
 
     def __init__(self, host, *, now=_now, store=None, plai=None, plai_browser=None, page_fetch=None, page_read=None,
-                 report_channel=None, tracking_reader=None, conversation_rules=None, local_only=False):
+                 report_channel=None, tracking_reader=None, conversation_rules=None, local_only=False,
+                 approvals=None, dispatcher_class=None, access=None):
         self.host, self.now = host, now
         self.stage_reporter = StageReporter()
         self.store = store = store or Store(host=host, now=now, stage_reporter=self.stage_reporter)
-        self.approvals = Approvals(host, store, now=now)
+        self.approvals = approvals or Approvals(host, store, now=now)
         self.authority = Authority(self.approvals, store, now)
-        self.access = Access(store, host=host, now=now)
+        self.access = access or Access(store, host=host, now=now)
         self.models = ModelRoutes(host, local_only=local_only)
 
         # the campaign
@@ -172,12 +177,13 @@ class Engine:
         self.snapshot_bindings = SnapshotBindings(host=host, store=store, authority=self.authority, access=self.access, now=now)
 
         # the one way in, and the clock
-        self.dispatcher = Dispatcher(store, now, host=host, access=self.access, authority=self.authority,
-                                     work_orders=self.work_orders, next_step=self._next_step, modules=(
-                                         self.approvals, self.intake, self.full_funnel, self.routes, self.skill71, self.skill06,
-                                         self.skill44, self.skill48_selection, self.skill48_creative, self.skill49, self.skill38,
-                                         self.graphics, self.media, self.forms, self.form_builder, self.ads, self.history,
-                                         self.experiments, self.split, self.recovery, self.report_delivery))
+        self.dispatcher = (dispatcher_class or Dispatcher)(
+            store, now, host=host, access=self.access, authority=self.authority,
+            work_orders=self.work_orders, next_step=self._next_step, modules=(
+                self.approvals, self.intake, self.full_funnel, self.routes, self.skill71, self.skill06,
+                self.skill44, self.skill48_selection, self.skill48_creative, self.skill49, self.skill38,
+                self.graphics, self.media, self.forms, self.form_builder, self.ads, self.history,
+                self.experiments, self.split, self.recovery, self.report_delivery))
         self.finish.register_with(self.dispatcher)
         self.snapshot_bindings.register(self.dispatcher)
         self.own_actions = OwnActions(self)
