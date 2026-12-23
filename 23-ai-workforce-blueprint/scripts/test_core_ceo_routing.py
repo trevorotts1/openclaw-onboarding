@@ -65,6 +65,7 @@ def make_cc_db(root):
     decoy = Path(root).parent / "command-center"   # a 0-byte file the old finder returned
     decoy.mkdir(parents=True, exist_ok=True)
     (decoy / "mission-control.db").touch()
+    (cc / "mission-control.db").unlink(missing_ok=True)  # fresh() already lays one down; a test resets it to the old rows
     db = sqlite3.connect(str(cc / "mission-control.db"))
     db.executescript("""
         CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT UNIQUE, company_id TEXT,
