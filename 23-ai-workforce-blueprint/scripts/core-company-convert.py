@@ -8429,7 +8429,7 @@ def _reconcile_before_gate(box, receipt):
         db = repair.find_cc_db(box.root, box.st())
         if db:
             print("%s command center board: %s" % (P, _board_line(repair.board_choice(box.root) or {"path": db})))
-            res = repair.reconcile_cc(db, box.cfg(), box.st())
+            res = repair.reconcile_cc(db, box.cfg(), box.st(), receipt=receipt)
             for k, v in (res.get("was") or {}).items():
                 receipt.setdefault("cc_rebound", {}).setdefault(k, v)
             _record_cc_tasks(receipt, res)
@@ -8511,7 +8511,7 @@ def _routing_unresolved(box):
             if db:
                 out += ["board:%s" % s for s in repair.board_unresolved(db, cfg, state=box.st())]
                 if hasattr(repair, "cc_stale_refs"):
-                    stale = repair.cc_stale_refs(db, cfg, state=box.st())
+                    stale = repair.cc_stale_refs(db, cfg, state=box.st(), receipt=box.rc())
                     out += ["card:%s" % row[1] for row in stale.get("dead_bound") or ()]
                     out += ["task:%s" % row[1] for row in stale.get("tasks_on_dead_cards") or ()]
                     out += ["card:%s" % row[1] for row in (stale.get("live_id_on_two_cards") or ()) if isinstance(row, (list, tuple)) and len(row) > 1]
@@ -8642,7 +8642,7 @@ def _fix_board_link(box, receipt, slug):
     if str(slug).lower() == "ceo" or group.lower() == "ceo":
         # U2: the CEO row is answered by the live CEO card the reconcile binds (the
         # channel-bound agent, never the literal CEO_ID/main). Reconcile is the fix.
-        res = repair.reconcile_cc(db, box.cfg(), box.st())
+        res = repair.reconcile_cc(db, box.cfg(), box.st(), receipt=receipt)
         for k, v in (res.pop("was", None) or {}).items():
             receipt.setdefault("cc_rebound", {}).setdefault(k, v)
         _record_cc_tasks(receipt, res)
@@ -8665,7 +8665,7 @@ def _fix_board_link(box, receipt, slug):
         if not repair.group_row_archived(db, group):
             # Rule 6: the head is live, so bind the board's rows to it (the repair step that
             # normally does this may not have been reached).
-            res = repair.reconcile_cc(db, box.cfg(), box.st())
+            res = repair.reconcile_cc(db, box.cfg(), box.st(), receipt=receipt)
             for k, v in (res.pop("was", None) or {}).items():
                 receipt.setdefault("cc_rebound", {}).setdefault(k, v)
             _record_cc_tasks(receipt, res)
@@ -8978,7 +8978,7 @@ def _finish_repair(box, receipt):
         try:
             db = repair.find_cc_db(box.root, box.st())
             if db:
-                cc_result = repair.reconcile_cc(db, box.cfg(), box.st())
+                cc_result = repair.reconcile_cc(db, box.cfg(), box.st(), receipt=receipt)
                 done = ("grouped", "head_rows", "rebound", "ceo_card", "headed", "rehomed", "cards_made",
                         "cards_retired", "tasks_assigned")
                 cc_changed = bool(cc_result.get("tasks_moved") or any(cc_result.get(k) for k in done))
@@ -10298,12 +10298,12 @@ def _prove_board(box):
     cfg = box.maybe_cfg() or {}
     try:
         if hasattr(repair, "cc_stale_refs"):
-            stale = repair.cc_stale_refs(db, cfg, state=box.st()) or {}
+            stale = repair.cc_stale_refs(db, cfg, state=box.st(), receipt=box.rc()) or {}
             out["dead_bound"] = list(stale.get("dead_bound") or [])
             out["tasks_on_dead_cards"] = list(stale.get("tasks_on_dead_cards") or [])
             out["live_id_on_two_cards"] = list(stale.get("live_id_on_two_cards") or [])
         out["board_unresolved"] = list(repair.board_unresolved(db, cfg, state=box.st()) or [])
-        out["gaps"] = repair.cc_head_gaps(db, cfg)
+        out["gaps"] = repair.cc_head_gaps(db, cfg, receipt=box.rc())
         out["checked"] = True
     except Exception as exc:  # noqa: BLE001 - an unreadable board cannot be proven
         out["case"], out["why"] = "unproven", "board unread: %s [%s]" % (exc, out["board"])
@@ -10440,8 +10440,9 @@ def _prove_checks(box):
       8 unknown_agents listed (does not fail);
       9 Command Center matches the roster, EVERY company counted: each live
         workspace is headed by an active card bound to a live agent, each live
-        agent has exactly one active card, and no active card the app itself
+        agent has exactly one active card, and no active card of ours the app itself
         would retire is left. The board's path and the rule that chose it are printed.
+        A card nothing proves ours (U35) fails neither 5 nor 9: it is printed as a warning.
 
     On a box PROVEN to have no Command Center (cc_presence "none") 5 and 9 do not apply: they
     carry ok None, are counted as not applicable and never as passed, and are left out of the
@@ -10552,7 +10553,8 @@ def prove_consolidated(box, as_json=False):
     condition 9 already fails on the inactive head or the duplicate -- so a roll
     can flag the limit per box even while the count is the only signal.
     Always prints which case applied too: no Command Center on this box, the board
-    and the rule that chose it, or present but unproven and why."""
+    and the rule that chose it, or present but unproven and why.
+    With a board it also prints the cards of unknown origin (U35): a warning, never a verdict."""
     passed, applicable, result, board = _prove_checks(box)
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
@@ -10563,6 +10565,9 @@ def prove_consolidated(box, as_json=False):
         print("command-center: %s" % _case_line(board))
         tw = result.get("two_workspace_cards") or []
         if board["checked"]:
+            unknown = board["gaps"]["unknown_cards"]
+            print("unknown-cards: %d%s" % (len(unknown), " WARNING: no live agent answers these and nothing proves "
+                  "they are ours, so they were left as they are: %s" % ", ".join(unknown) if unknown else ""))
             print("two-workspace-cards: %d%s" % (len(tw), (" " + "; ".join(
                 "%s: %s" % (agent, ", ".join("%s [%s] card=%s active=%d" % tuple(e) for e in entries))
                 for agent, entries in tw)) if tw else ""))
