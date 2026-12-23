@@ -16,7 +16,8 @@ What it reads, all under the run folder:
                                       brand_file (or --brand), answers_file (optional),
                                       traffic_temperature, ad_match, funnel_handoff / checkout_url,
                                       last_layout (the client's last layout id; the picture
-                                      prompts read it here too, so a flag may not disagree)
+                                      prompts read it here too, so a flag on its own, or one
+                                      that disagrees, is refused)
     brand file                        the client's brand file (brand_file in intake.json)
     copy/public-copy.md               the approved words (copy parity is checked against it)
     copy/copy-manifest.json           the copy stage's manifest, plus the keys D13 reads:
@@ -40,8 +41,8 @@ What it reads, all under the run folder:
                                       intake.json for art_direction.choose() (D02 README)
 
 The art direction (D02) and the layout (D07) are chosen here unless `layout` is given. The design
-record holds the layout id, so a later run can pass it as `last_layout`. Version B (D15) may pass
-a layout entry with one row's block changed.
+record holds the layout id; a later run writes it into its intake.json as `last_layout`. Version B
+(D15) may pass a layout entry with one row's block changed.
 
 Shared style parts come first in the paste-ready text (one <style> part), then the parts and
 sections in page order, then the scripts (the interest popup script and the motion kit script
@@ -862,6 +863,9 @@ def assemble(run_dir, *, last_layout=None, layout=None, answers=None):
     inputs["direction"] = direction
     if layout is None:
         recorded = merged.get("last_layout")
+        if last_layout and not recorded:
+            raise BuildError('last layout: write last_layout into intake.json before the picture stages; '
+                             'the picture prompts read it there')
         if last_layout and recorded and last_layout != recorded:
             raise BuildError("last layout: the flag says %s, intake.json says %s" % (last_layout, recorded))
         try:
