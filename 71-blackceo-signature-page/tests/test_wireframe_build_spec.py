@@ -52,6 +52,66 @@ PALETTE = {"brand_id": "fixture-client",
            "palette": {"gold": "#C8091A", "navy": "#0A0A0A", "cream": "#F8F8F8"},
            "logo_only_colors": {"black": "#000000", "white": "#FFFFFF"}}
 
+# D14: the shared design folder (D07 layouts, D02 art direction, the section library's drawings)
+SHARED = next((p / "shared-utils" for p in ROOT.parents
+               if (p / "shared-utils" / "signature_launch").is_dir()), ROOT.parent / "shared-utils")
+DESIGN = SHARED / "signature_launch" / "design"
+
+
+def _design_module(name, *parts):
+    load_spec = importlib.util.spec_from_file_location(name, DESIGN.joinpath(*parts))
+    module = importlib.util.module_from_spec(load_spec)
+    load_spec.loader.exec_module(module)
+    return module
+
+
+d14_recipes = _design_module("d14_recipes", "recipes", "recipes.py")
+d14_art = _design_module("d14_art_direction", "art_direction", "art_direction.py")
+
+d14_drawings = {}
+for _path in sorted((DESIGN / "blocks").glob("*/blocks.json")):
+    for _block in json.loads(_path.read_text(encoding="utf-8"))["blocks"]:
+        d14_drawings[_block["id"]] = _block["drawing"]
+
+D14_BRAND = {
+    "brand_id": "TEST-ONLY-Northstar",
+    "palette": {"gold": "#AA8800", "navy": "#101828", "cream": "#FAF6ED"},
+    "palette_roles": {"primary": "#AA8800", "text": "#101828", "background": ["#FAF6ED"]},
+    "fonts": {"display": "Test Serif Display", "body": "Test Sans Body", "accent": "Test Script Accent"},
+    "banned_fonts": [], "page_design_rules": [],
+    "font_policy": {"when_brand_fonts_missing": "derive-document"},
+    "logo_only_colors": {"black": "#000000", "white": "#FFFFFF"},
+}
+D14_STAGES = (("desktop-wireframe", 1440, "16:9"), ("mobile-tablet", 390, "9:16"),
+              ("visual-mockup", 1440, "3:4"), ("final-mockups", 1440, "3:4"))
+D14_PALETTE = {"hero": "#0B5FFF", "dark": "#0A0A12", "light": "#FFFFFF", "accent": "#FFB400",
+               "palette": ["#0B5FFF", "#0A0A12", "#FFFFFF", "#FFB400"]}
+D14_COLOUR = re.compile(
+    r"#[0-9A-Fa-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\("
+    r"|\b(?:black|white|grey|gray|red|blue|green|gold|yellow|orange|purple|pink|brown|teal|navy|"
+    r"cream|ivory|beige|tan|crimson|scarlet|violet|magenta|lime|silver|maroon|olive|cyan|amber|"
+    r"rust|coral|peach|blush|pastel|burgundy|charcoal|emerald|mustard|taupe)\b", re.I)
+# SHA-256 (and length) of the prompts this fixture gave on the base commit 0b32d2c7f, before D14.
+D14_DS1_DIGESTS = {
+    ("desktop-wireframe", "long-form", 1, 1440, "16:9"): ("c50b56227f72130ddceea4f229b8d7b8626b6919e3ed205888f6c6e46a8f75a7", 6852),
+    ("desktop-wireframe", "long-form", 2, 1440, "16:9"): ("6a3b70154cafa3d9ac4b69740b8f4e7d76104fd79b04f25592a594120fde238f", 5392),
+    ("mobile-tablet", "long-form", 1, 390, "9:16"): ("d11dd69dcead8c32b5aeb8250d9b645f066aceede47698c2ed98007595e4d3bf", 6827),
+    ("mobile-tablet", "long-form", 2, 390, "9:16"): ("e6c470da9a16d20e3dd348349234dbdf8c1719a68f38fcd0ede2d6352ceee95d", 5347),
+    ("visual-mockup", "long-form", 1, 1440, "3:4"): ("69113157ba481406abcacabd9ce96c2269f20c261586154cd7bc20228ffdc2ae", 4329),
+    ("visual-mockup", "long-form", 2, 1440, "3:4"): ("dbe90b987c91d4ad49f812868dc865160ee40fb42ecc631d1dae8459c59ac072", 3567),
+    ("final-mockups", "long-form", 1, 1440, "3:4"): ("e31ceba461acb29f8c4c3c8658643356058fe956fcaca5a1bba2412093e67927", 4329),
+    ("final-mockups", "long-form", 2, 1440, "3:4"): ("719e069514e45597187a83b99bc9535a0c6310f81d1261349135698d26384659", 3567),
+    ("desktop-wireframe", "standard", 1, 1440, "16:9"): ("461611ada4d8bce608d57f92c978ed7230efb835144219d97c1ed668c8e1dd9e", 6763),
+    ("mobile-tablet", "standard", 1, 390, "9:16"): ("20cac9cc7261a13c4530925ce9fe943ad9905bc014ae21f0570b942c6b54b9a1", 7160),
+}
+
+
+def d14_layout(form="long-form", style="A", answers=None):
+    """The layout D07/D02 choose for this fixture, read here from their own modules."""
+    merged = dict(answers or {}, **{"page_kind": "sales", "copy_version": form, "design_style": style})
+    direction, _why = d14_art.choose(D14_BRAND, merged)
+    return d14_recipes.choose(D14_BRAND, merged, direction)
+
 
 def request(form="long-form", sections=None):
     return {"model": "STUB-NO-MODEL", "copy_version": form,
@@ -465,6 +525,187 @@ class GateTraitTests(unittest.TestCase):
             traits = record["stages"]["desktop-wireframe"]["traits"]
             self.assertEqual(traits["W8"]["verdict"], "fail")
             self.assertEqual(traits["W1"]["verdict"], "fail")
+
+
+class LayoutLineTests(unittest.TestCase):
+    """D14: design system 2 picture prompts name the chosen layout (D07); design system 1 is untouched."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.runs = 0
+
+    def write_run(self, form="long-form", style="A", design_system=2, answers=None,
+                  model="STUB-NO-MODEL", sections=None, template=None):
+        self.runs += 1
+        run = Path(self.tmp.name) / f"run-{self.runs:02d}"
+        (run / "brand").mkdir(parents=True)
+        (run / "brand" / "client-brand.json").write_text(json.dumps(D14_BRAND), encoding="utf-8")
+        intake = {"brand_owner": "TEST-ONLY-Northstar", "brand_file": "brand/client-brand.json",
+                  "copy_version": form, "page_kind": "sales", "design_style": style}
+        if design_system is not None:
+            intake["design_system"] = design_system
+        if answers is not None:
+            (run / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
+            intake["answers_file"] = "answers.json"
+        (run / "intake.json").write_text(json.dumps(intake), encoding="utf-8")
+        body = {"model": model, "copy_version": form,
+                "sections": sections if sections is not None else canonical(request(form))["sections"]}
+        if template is not None:
+            body["stage_prompts"] = {stage: template for stage, _width, _ratio in D14_STAGES}
+        (run / "production-request.json").write_text(json.dumps(body), encoding="utf-8")
+        req = exe.load_request(run, "production-request.json")
+        req["_brand_block"] = exe.require_brand_colors(run)
+        return run, req
+
+    def test_d14_a1_design_system_1_prompts_stay_byte_identical(self):
+        self.assertEqual(hashlib.sha256(w.prompt_block(
+            "desktop-wireframe", request()["sections"][0], 1, 5, 1440, request()).encode("utf-8")).hexdigest(),
+            "9f161f7d6d04372108e4a2a912a3fe95e02a3e157bca2a4631346b7252b907e1")
+        for (stage, form, index, width, ratio), (digest, length) in D14_DS1_DIGESTS.items():
+            req = canonical(request(form))
+            if stage in ("visual-mockup", "final-mockups"):
+                req["_hypersat"] = D14_PALETTE
+            prompt = exe.stage_prompt(stage, req["sections"][index - 1], index, width, req, ratio)
+            self.assertEqual((hashlib.sha256(prompt.encode("utf-8")).hexdigest(), len(prompt)),
+                             (digest, length), (stage, form, index))
+        _run0, req0 = self.write_run(form="long-form", style="A", design_system=None)
+        _run1, req1 = self.write_run(form="long-form", style="A", design_system=1)
+        self.assertNotIn("_layout_lines", req1)
+        self.assertEqual(w.layout_line("desktop-wireframe", request()["sections"][0], {}), "")
+        for stage, width, ratio in D14_STAGES:
+            p0 = exe.stage_prompt(stage, req0["sections"][0], 1, width, req0, ratio)
+            p1 = exe.stage_prompt(stage, req1["sections"][0], 1, width, req1, ratio)
+            self.assertEqual(p0, p1, stage)
+            self.assertNotIn("LAYOUT —", p0)
+
+    def test_d14_a2_every_section_prompt_names_the_chosen_layout_once(self):
+        for style in "ABC":
+            for form in ("standard", "long-form"):
+                _run, req = self.write_run(form=form, style=style)
+                layout, _reason = d14_layout(form, style)
+                rows = layout["forms"][form]
+                self.assertEqual([exe.canon_section_id(s["section_id"]) for s in req["sections"]],
+                                 [row["section"] for row in rows])
+                for stage, width, ratio in D14_STAGES:
+                    for index, section in enumerate(req["sections"], 1):
+                        prompt = exe.stage_prompt(stage, section, index, width, req, ratio)
+                        lines = [line for line in prompt.splitlines() if line.startswith("LAYOUT")]
+                        self.assertEqual(len(lines), 1, (style, form, stage, index, lines))
+                        self.assertEqual(lines[0], "LAYOUT — " + d14_drawings[rows[index - 1]["block"]],
+                                         (style, form, stage, index))
+                        self.assertEqual(prompt.count("LAYOUT — "), 1)
+
+    def test_d14_a2_every_layout_and_every_section_names_its_own_drawing(self):
+        for layout in d14_recipes.load()["layouts"]:
+            for form in ("standard", "long-form"):
+                rows = layout["forms"][form]
+                for row in rows:
+                    self.assertIn(row["block"], d14_drawings, (layout["id"], form, row["section"]))
+                lines = {w.canon(row["section"]): d14_drawings[row["block"]] for row in rows}
+                for row in rows:
+                    got = w.layout_line("desktop-wireframe", {"section_id": row["section"]},
+                                        {"_layout_lines": lines})
+                    self.assertEqual(got, "LAYOUT — " + d14_drawings[row["block"]],
+                                     (layout["id"], form, row["section"]))
+
+    def test_d14_a2_long_form_5a_5b_5c_take_the_why_three_beats_drawing(self):
+        sequence = ["1", "2", "2A", "3", "3A", "4", "4A", "5A", "5B", "5C", "6", "7", "8", "9",
+                    "10", "11", "12"]
+        sections = [{"section_id": tag, "section_name": f"Section {tag}",
+                     "copy": "Copy of the section.", "slots": []} for tag in sequence]
+        sections[0] = request()["sections"][0]
+        _run, req = self.write_run(form="long-form", style="A", sections=sections)
+        layout, _reason = d14_layout("long-form", "A")
+        why = d14_drawings["why-three-beats"]
+        self.assertEqual(req["_layout_lines"]["5A"], why)
+        for index, section in enumerate(req["sections"], 1):
+            prompt = exe.stage_prompt("desktop-wireframe", section, index, 1440, req, "16:9")
+            line = [l for l in prompt.splitlines() if l.startswith("LAYOUT")][0]
+            if section["section_id"] in ("5A", "5B", "5C"):
+                self.assertEqual(line, "LAYOUT — " + why)
+            else:
+                tag = exe.canon_section_id(section["section_id"])
+                block = next(r["block"] for r in layout["forms"]["long-form"] if r["section"] == tag)
+                self.assertEqual(line, "LAYOUT — " + d14_drawings[block])
+
+    def test_d14_a2_the_layout_line_is_counted_in_the_prompt_band(self):
+        model = "gpt-image-2-6/sunburst-text-to-image"
+        for stage, width, ratio in (("desktop-wireframe", 1440, "16:9"), ("visual-mockup", 1440, "3:4")):
+            _r0, probe = self.write_run(form="long-form", style="A", model=model,
+                                        template="Detailed rule. " * 10)
+            base = len(exe.stage_prompt(stage, probe["sections"][0], 1, width, probe, ratio))
+            n = 10 + max(0, (19300 - base) // 15)
+            template = "Detailed rule. " * n
+            _rd, ds2 = self.write_run(form="long-form", style="A", model=model, template=template)
+            prompt, sizes = exe.stage_prompt(stage, ds2["sections"][0], 1, width, ds2, ratio,
+                                             with_sizes=True, strict_floor=True)
+            self.assertIn("LAYOUT", sizes["blocks"], stage)
+            self.assertGreaterEqual(len(prompt), sizes["target_chars"], stage)
+            self.assertLessEqual(len(prompt), sizes["max_chars"], stage)
+            line = [l for l in prompt.splitlines() if l.startswith("LAYOUT")][0]
+            _rd1, ds1 = self.write_run(form="long-form", style="A", design_system=None, model=model,
+                                       template=template)
+            prompt1, sizes1 = exe.stage_prompt(stage, ds1["sections"][0], 1, width, ds1, ratio,
+                                               with_sizes=True, strict_floor=True)
+            self.assertNotIn("LAYOUT", sizes1["blocks"], stage)
+            self.assertEqual(len(prompt) - len(prompt1), len(line) + 2, stage)
+            self.assertEqual(sizes["contract_chars"] - sizes1["contract_chars"], len(line), stage)
+        _rd2, tight = self.write_run(form="long-form", style="A", model=model,
+                                     template="Detailed rule. " * 1000)
+        with self.assertRaises(exe.ExecutorError) as ctx:
+            exe.stage_prompt("visual-mockup", tight["sections"][0], 1, 1440, tight, "3:4")
+        self.assertIn("section budget", str(ctx.exception))
+        self.assertIn("20000", str(ctx.exception))
+
+    def test_d14_a2_the_layout_is_chosen_with_the_answers_file_merged_under_intake(self):
+        answers = {"schema": "client-intake-answers/v1", "design_style": "A", "answers": {
+            "creative_direction": {"value": "clean magazine editorials for wellness readers",
+                                   "status": "provided", "source": "client"}}}
+        _run, req = self.write_run(form="long-form", style="B", answers=answers)
+        merged = dict(answers, **{"page_kind": "sales", "copy_version": "long-form", "design_style": "B"})
+        direction, _why = d14_art.choose(D14_BRAND, merged)
+        chosen, _reason = d14_recipes.choose(D14_BRAND, merged, direction)
+        plain, _reason = d14_layout("long-form", "B")
+        self.assertNotEqual(chosen["id"], plain["id"])
+        rows = chosen["forms"]["long-form"]
+        self.assertEqual(req["_layout_lines"]["1"], d14_drawings[rows[0]["block"]])
+        for index, section in enumerate(req["sections"], 1):
+            prompt = exe.stage_prompt("desktop-wireframe", section, index, 1440, req, "16:9")
+            self.assertEqual([l for l in prompt.splitlines() if l.startswith("LAYOUT")],
+                             ["LAYOUT — " + d14_drawings[rows[index - 1]["block"]]])
+
+    def test_d14_a2_a_design_system_2_prompt_without_a_chosen_layout_is_refused(self):
+        with self.assertRaises(exe.ExecutorError) as ctx:
+            exe.stage_prompt("desktop-wireframe", request()["sections"][0], 1, 1440,
+                             {"model": "stub", "design_system": 2}, "16:9")
+        self.assertIn("design system 2", str(ctx.exception))
+        with self.assertRaises(exe.ExecutorError) as ctx:
+            self.write_run(design_system=3)
+        self.assertIn("it is 1 or 2", str(ctx.exception))
+
+    def test_d14_a3_the_line_carries_no_colour_value_brand_name_or_person_name(self):
+        brand_names = ("TEST-ONLY-Northstar", "Northstar")
+        person_names = ("Dana Example", "Sam Founder")
+        for block_id, drawing in d14_drawings.items():
+            line = "LAYOUT — " + drawing
+            self.assertNotIn("\n", line, block_id)
+            self.assertIsNone(D14_COLOUR.search(line), block_id)
+            for name in brand_names + person_names:
+                self.assertNotIn(name, line, block_id)
+        sections = canonical(request())["sections"]
+        sections[0] = dict(sections[0], section_name="Dana Example for Northstar",
+                           copy="Dana Example teaches for Northstar.")
+        _run, req = self.write_run(form="long-form", style="A", sections=sections)
+        layout, _reason = d14_layout("long-form", "A")
+        expected = "LAYOUT — " + d14_drawings[layout["forms"]["long-form"][0]["block"]]
+        prompt = exe.stage_prompt("desktop-wireframe", req["sections"][0], 1, 1440, req, "16:9")
+        lines = [line for line in prompt.splitlines() if line.startswith("LAYOUT")]
+        self.assertEqual(lines, [expected])
+        for name in ("Northstar", "Dana Example"):
+            self.assertNotIn(name, lines[0])
+        self.assertIsNone(D14_COLOUR.search(lines[0]))
+        self.assertIn("Dana Example teaches for Northstar.", prompt)
 
 
 if __name__ == "__main__":
