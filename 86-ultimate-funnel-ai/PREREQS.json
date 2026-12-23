@@ -1,0 +1,92 @@
+{
+  "skill": "86-ultimate-funnel-ai",
+  "prerequisites": [
+    {
+      "id": "python3",
+      "type": "binary",
+      "label": "python3 on PATH (the engine and its tests are standard-library Python 3.9 or newer; the tests run on Python 3.11)",
+      "check": {
+        "binary": "python3",
+        "minVersion": "3.9"
+      },
+      "severity": "required",
+      "satisfy": "Install Python 3.9 or newer. Mac: brew install python@3.12 or xcode-select --install. Server box: ships in the container image. Verify with python3 --version."
+    },
+    {
+      "id": "jsonschema",
+      "type": "python_module",
+      "label": "Python package jsonschema>=4.0 importable by python3 (the contracts folder's schema reader and the JSON contract checks; Skills 6, 38, 44, 49, 71, 78 to 83 and 86 reach it)",
+      "check": {
+        "module": "jsonschema",
+        "minVersion": "4.0"
+      },
+      "pythonModule": "jsonschema",
+      "requirement": "jsonschema>=4.0",
+      "severity": "required",
+      "satisfy": "Installed into the private pydeps folder (<root>/pydeps/py<X.Y>/, or the folder OC_PYDEPS_DIR names, used as-is) with pip --target by the onboarding installer and updater (oc_ensure_jsonschema in lib-onboarding-state.sh) or by 999's setup script (ensure_jsonschema). Never --break-system-packages, never a venv. Verify with python3 -c 'import jsonschema; print(jsonschema.__version__)'."
+    },
+    {
+      "id": "skill-06-ghl-install-pages",
+      "type": "skill",
+      "label": "Skill 6 - GHL Install Pages, at least v27.1.121 (puts every page, code block, form and split test into Convert & Flow; the browser and publish gate)",
+      "check": {
+        "skill": "06-ghl-install-pages",
+        "minVersion": "27.1.121"
+      },
+      "severity": "required",
+      "satisfy": "Install Skill 6 (06-ghl-install-pages) from the same onboarding package. Check its skill-version.txt is at least 27.1.121. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-44-convert-and-flow-operator",
+      "type": "skill",
+      "label": "Skill 44 - Convert & Flow Operator (caf), at least v2.1.55 (fields, tags, workflows, contacts and record reads and writes)",
+      "check": {
+        "skill": "44-convert-and-flow-operator",
+        "minVersion": "2.1.55"
+      },
+      "severity": "required",
+      "satisfy": "Install Skill 44 (44-convert-and-flow-operator) from the same onboarding package. Check its skill-version.txt is at least 2.1.55. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-71-blackceo-signature-page",
+      "type": "skill",
+      "label": "Skill 71 - BlackCEO Signature Page, at least 1.3.41 (one landing page with design system 2, the look and Version B)",
+      "check": {
+        "skill": "71-blackceo-signature-page",
+        "minVersion": "1.3.41"
+      },
+      "severity": "required",
+      "satisfy": "Install Skill 71 (71-blackceo-signature-page) from the same onboarding package. Check its skill-version.txt is at least 1.3.41. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "cred-ghl-location-id",
+      "type": "credential",
+      "label": "Convert & Flow location id (GOHIGHLEVEL_LOCATION_ID)",
+      "check": {
+        "envVar": "GOHIGHLEVEL_LOCATION_ID"
+      },
+      "severity": "required",
+      "satisfy": "Add GOHIGHLEVEL_LOCATION_ID=<the client's location id> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Aliases GHL_LOCATION_ID, HIGHLEVEL_LOCATION_ID and LOCATION_ID resolve to the same value."
+    },
+    {
+      "id": "cred-ghl-allowed-location-ids",
+      "type": "credential",
+      "label": "Convert & Flow allowed location ids (GOHIGHLEVEL_ALLOWED_LOCATION_IDS)",
+      "check": {
+        "envVar": "GOHIGHLEVEL_ALLOWED_LOCATION_IDS"
+      },
+      "severity": "required",
+      "satisfy": "Add GOHIGHLEVEL_ALLOWED_LOCATION_IDS=<the client's location id, or a comma-separated list> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Writes are refused unless the location is on this whitelist."
+    },
+    {
+      "id": "cred-ghl-firebase-refresh-token",
+      "type": "credential",
+      "label": "Convert & Flow Firebase refresh token (GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN)",
+      "check": {
+        "envVar": "GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN"
+      },
+      "severity": "required",
+      "satisfy": "Add GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN=<token> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Aliases GHL_FIREBASE_REFRESH_TOKEN and FIREBASE_REFRESH_TOKEN resolve to the same value. Skill 44 needs it for workflow writes."
+    }
+  ]
+}
