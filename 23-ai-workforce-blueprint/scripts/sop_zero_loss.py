@@ -50,11 +50,21 @@ generator (``SKILLS_YOU_OPERATE_V1``, ``DEPT_SKILLS_V1``,
 ``CRAFT_INTENT_TRIGGERS_V1``) may sit at the end of a bespoke-skeleton role,
 inside the last ``### SOP`` section's body, so a restamp changes that body hash
 with no SOP text touched. A BEFORE section that does not match by exact body
-hash is also accepted when its body, with those generated blocks removed on
-BOTH sides, is byte-identical. The BEFORE text is read back from the
-consolidation start pin and trusted only when its SHA-256 equals the baseline
-record's (the proof ``sop_no_lost_lines.py`` makes); if the pin or blob is
-unavailable the section still counts as lost (fail closed).
+hash is therefore tried against two more proofs, in this order:
+
+  1. Added rows, no git needed. From the AFTER body of the same heading, one
+     and then two whole table rows are taken out of its generated block, and
+     the rest is hashed. If that equals the frozen ``body_sha256``, the prose
+     and every old row are byte for byte the same and only generated rows were
+     added. SHA-256 equality is the proof, so nothing else is trusted. Never
+     more than two rows.
+  2. Reworded rows, from git history. The body with those generated blocks
+     removed on BOTH sides is byte-identical. The BEFORE text is read back from
+     the consolidation start pin and trusted only when its SHA-256 equals the
+     baseline record's (the proof ``sop_no_lost_lines.py`` makes).
+
+If neither proof holds, or the pin or blob is unavailable (an unpacked archive
+has no ``.git``), the section still counts as lost (fail closed).
 
 Only the repository matched by
 ``--repo-root`` is compared, so one gate run verifies one checkout.
@@ -68,6 +78,7 @@ import csv
 import gzip
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -106,6 +117,8 @@ _GENERATED_BLOCK_RE = re.compile(
     rb"<!-- (" + rb"|".join(GENERATED_BLOCKS) + rb") -->.*?<!-- END \1 -->[ \t]*\r?\n?",
     re.DOTALL,
 )
+_TABLE_ROW_RE = re.compile(rb"^\| .*\n", re.MULTILINE)
+MAX_ADDED_ROWS = 2
 
 
 def open_baseline(path):
@@ -185,6 +198,22 @@ def _generated_block_free_sha(body):
     return hashlib.sha256(_GENERATED_BLOCK_RE.sub(b"", body)).hexdigest()
 
 
+def _only_rows_added(body, digest):
+    """True when body minus 1..MAX_ADDED_ROWS generated table rows has this SHA-256."""
+    rows = [row.span() for block in _GENERATED_BLOCK_RE.finditer(body)
+            for row in _TABLE_ROW_RE.finditer(body, *block.span())]
+    for count in range(1, MAX_ADDED_ROWS + 1):
+        for dropped in itertools.combinations(rows, count):
+            rest, pos = hashlib.sha256(), 0
+            for start, end in dropped:
+                rest.update(body[pos:start])
+                pos = end
+            rest.update(body[pos:])
+            if rest.hexdigest() == digest:
+                return True
+    return False
+
+
 def _before_bytes(root, rec):
     """BEFORE file text read back from the start pin, authenticated by its sha."""
     path = rec["path"]
@@ -203,7 +232,7 @@ def _before_bytes(root, rec):
 
 
 def _after_section_state(root, path_after, nxt, mod):
-    """[[heading, raw sha, generated-block-free sha, used]] for one AFTER file."""
+    """[[heading, raw sha, generated-block-free sha, used, body]] for one AFTER file."""
     try:
         with open(os.path.join(root, path_after), "rb") as fh:
             data = fh.read()
@@ -211,10 +240,10 @@ def _after_section_state(root, path_after, nxt, mod):
         data = None
     if data is not None and hashlib.sha256(data).hexdigest() == nxt["sha256"]:
         return [[h, hashlib.sha256(body).hexdigest(),
-                 _generated_block_free_sha(body), False]
+                 _generated_block_free_sha(body), False, body]
                 for h, body in _section_bodies(data, mod)]
-    # Unreadable AFTER bytes: exact matches only; normalized matching fails closed.
-    return [[s.get("heading"), s.get("body_sha256"), None, False]
+    # Unreadable AFTER bytes: exact matches only; both other proofs fail closed.
+    return [[s.get("heading"), s.get("body_sha256"), None, False, b""]
             for s in nxt["sections"]]
 
 
@@ -230,6 +259,14 @@ def _before_section_state(root, rec, mod):
 def _take_section(state, heading, digest, index):
     for row in state:
         if not row[3] and row[0] == heading and row[index] == digest:
+            row[3] = True
+            return True
+    return False
+
+
+def _take_section_with_added_rows(state, heading, digest):
+    for row in state:
+        if not row[3] and row[0] == heading and _only_rows_added(row[4], digest):
             row[3] = True
             return True
     return False
@@ -523,6 +560,9 @@ def main(argv):
             raw = sec.get("body_sha256")
             checked_sections += 1
             if _take_section(after_state, heading, raw, 1):
+                continue
+            if _take_section_with_added_rows(after_state, heading, raw):
+                generated_block_sections += 1
                 continue
             if before_state is False:
                 before_state = _before_section_state(args.repo_root, rec, mod)
