@@ -16,7 +16,7 @@
       dept-master-orchestrator) are registered when absent and their department
       folder exists: --apply adds 3 and ends 16/16; with no folder the box ends
       13/13 and prints three "no folder" lines.
-  F4  --prove-consolidated: eight conditions, one failing fixture each, and
+  F4  --prove-consolidated: nine conditions, one failing fixture each, and
       --prove-consolidated --selftest (bare marketing added; one head removed
       must both fail, else PROOF INSTRUMENT BROKEN and exit 4).
   F5  --check prints "unknown <id> <reason>" and "extra <id> <reason>" lines
@@ -76,7 +76,7 @@ def _std_entries():
 
 
 def _make_cc_db(path, live_ids, company="co"):
-    """A clean Command Center board: one card per live head, group rows answering."""
+    """A clean Command Center board: one active card per live agent, every row headed by one."""
     db = sqlite3.connect(str(path))
     db.executescript("""
         CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT, company_id TEXT,
@@ -89,14 +89,14 @@ def _make_cc_db(path, live_ids, company="co"):
             updated_at TEXT);
     """)
     db.execute("INSERT INTO workspaces VALUES ('default','Default','default',?,'','',NULL)", (company,))
-    for i, aid in enumerate(sorted(live_ids)):
-        if not aid.startswith("dept-"):
-            continue
-        ws = "ws-" + aid[5:]
-        db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,NULL)",
-                   (ws, aid, aid[5:], company, aid, aid[5:]))
+    for aid in sorted(live_ids):
+        ws = "ws-" + aid[5:] if aid.startswith("dept-") else "default"
+        if ws != "default":
+            db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,NULL)",
+                       (ws, aid, aid[5:], company, "card-" + aid, aid[5:]))
         db.execute("INSERT INTO agents (id, workspace_id, name, role, is_master, openclaw_agent_id, is_active) "
                    "VALUES (?,?,?,?,0,?,1)", ("card-" + aid, ws, aid, "Head", aid))
+    db.execute("UPDATE workspaces SET head_agent_id='card-main' WHERE id='default'")
     db.commit()
     db.close()
     return path
@@ -135,6 +135,18 @@ class _BoxCase(unittest.TestCase):
             [sys.executable, "-I", str(CONVERTER), "--root", str(root), *args],
             capture_output=True, text=True, timeout=600, env=env)
 
+    def _boarded(self, root):
+        """A real converted box carries a board matching its roster: add the
+        clean board for the current live set and re-run --apply to the
+        consolidated word (the first run, boardless, proves 5/9 unproven)."""
+        live = sorted(json.loads((root / "openclaw.json").read_text())["agents"]["entries"])
+        (root / "data").mkdir(parents=True, exist_ok=True)
+        _make_cc_db(root / "data" / "mission-control.db", live)
+        proc = self.run_conv(root, "--apply", "--phase", "convert")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=consolidated", proc.stdout, proc.stdout + proc.stderr)
+        return proc
+
     def clean_box(self, name, drop_kept=False, with_kept_folders=False):
         """A client-shaped box: only the standard set (12: main + 11 heads) and
         the desk; the kept three dropped unless asked for."""
@@ -156,6 +168,14 @@ class _BoxCase(unittest.TestCase):
         cfg["bindings"] = [b for b in (cfg.get("bindings") or [])
                            if b.get("agentId") in entries]
         write_json(root / "openclaw.json", cfg)
+        # Every real agent has a folder; a folderless fold can never archive
+        # one (prove condition 3). The kept three are excepted: their folder
+        # is the department workspace below, which with_kept_folders governs.
+        from test_r1_retired_folders import make_agent_folder
+        for aid in entries:
+            if aid.startswith("dept-") and aid not in roster_mod.KEPT_THREE \
+                    and aid != "dept-rescue-rangers":
+                make_agent_folder(root, aid)
         if with_kept_folders:
             mo = root / "workspace" / "departments" / "leadership-planning" / "master-orchestrator"
             mo.mkdir(parents=True, exist_ok=True)
@@ -258,7 +278,7 @@ class F2ExpectedAgents(_BoxCase):
         root = self.clean_box("f2-market", drop_kept=True, with_kept_folders=True)
         # (no kept three: the base is 13 live, main + 11 heads + desk)
         proc = self.run_conv(root, "--apply", "--phase", "convert")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)  # boardless: 5/9 unproven, conversion done
         cfg = json.loads((root / "openclaw.json").read_text())
         cfg["agents"]["entries"]["marketing"] = {"name": "marketing"}
         write_json(root / "openclaw.json", cfg)
@@ -284,11 +304,11 @@ class F2ExpectedAgents(_BoxCase):
 
     def test_f2_live_unknown_agent_is_consolidated_and_prints_unknown(self):
         root = self.clean_box("f2-andrea", drop_kept=True, with_kept_folders=True)
-        proc = self.run_conv(root, "--apply", "--phase", "convert")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.run_conv(root, "--apply", "--phase", "convert")
         cfg = json.loads((root / "openclaw.json").read_text())
         cfg["agents"]["entries"]["andrea"] = {"name": "Andrea"}
         write_json(root / "openclaw.json", cfg)
+        self._boarded(root)
         proc = self.run_conv(root, "--status")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("STATUS=consolidated", self.status_line(proc.stdout))
@@ -297,11 +317,11 @@ class F2ExpectedAgents(_BoxCase):
 
     def test_f2_kept_agent_andrea_moves_to_client_owned_expected(self):
         root = self.clean_box("f2-kept", drop_kept=True, with_kept_folders=True)
-        proc = self.run_conv(root, "--apply", "--phase", "convert")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.run_conv(root, "--apply", "--phase", "convert")
         cfg = json.loads((root / "openclaw.json").read_text())
         cfg["agents"]["entries"]["andrea"] = {"name": "Andrea"}
         write_json(root / "openclaw.json", cfg)
+        self._boarded(root)
         proc = self.run_conv(root, "--keep", "andrea", "--reason", "person line")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         proc = self.run_conv(root, "--status")
@@ -315,8 +335,8 @@ class F3KeptThree(_BoxCase):
 
     def test_f3_apply_adds_three_with_folders_16_16(self):
         root = self.clean_box("f3-with", drop_kept=True, with_kept_folders=True)
-        proc = self.run_conv(root, "--apply", "--phase", "convert")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.run_conv(root, "--apply", "--phase", "convert")
+        proc = self._boarded(root)
         line = self.status_line(proc.stdout)
         self.assertIn("STATUS=consolidated", line)
         self.assertIn("live=16 expected=16", line)
@@ -330,11 +350,13 @@ class F3KeptThree(_BoxCase):
     def test_f3_without_folders_drops_them_and_says_why(self):
         root = self.clean_box("f3-nofold", drop_kept=True, with_kept_folders=False)
         proc = self.run_conv(root, "--apply", "--phase", "convert")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # boardless first run says why (and retire-pending); the boarded re-run
+        # is the consolidated word this test asserts below.
+        no_folder = [l for l in proc.stdout.splitlines() if "no folder" in l]
+        proc = self._boarded(root)
         line = self.status_line(proc.stdout)
         self.assertIn("STATUS=consolidated", line)
         self.assertIn("live=13 expected=13", line)
-        no_folder = [l for l in proc.stdout.splitlines() if "no folder" in l]
         self.assertEqual(len(no_folder), 3, no_folder)
         for kept in roster_mod.KEPT_THREE:
             self.assertTrue(any(kept in l for l in no_folder), kept)
@@ -367,10 +389,11 @@ class F4ProveConsolidated(_BoxCase):
                     and aid != "dept-rescue-rangers":
                 make_agent_folder(root, aid)
         proc = self.run_conv(root, "--apply", "--phase", "convert")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)  # no board yet: 5/9 unproven
+        self._boarded(root)
         return root
 
-    def test_f4_all_eight_pass_on_a_consolidated_box(self):
+    def test_f4_all_nine_pass_on_a_consolidated_box(self):
         root = self._converted("f4-good")
         live = sorted(json.loads((root / "openclaw.json").read_text())["agents"]["entries"])
         db = _make_cc_db(Path(root).parent / "mission-control.db", live)
@@ -384,9 +407,9 @@ class F4ProveConsolidated(_BoxCase):
             else:
                 os.environ["DATABASE_PATH"] = saved
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        for n in range(1, 9):
+        for n in range(1, 10):
             self.assertRegex(proc.stdout, r"(?m)^%d\. PASS " % n)
-        self.assertIn("PROVE-CONSOLIDATED: PASS (8/8)", proc.stdout)
+        self.assertIn("PROVE-CONSOLIDATED: PASS (9/9)", proc.stdout)
 
     def test_f4_condition_1_fails_when_live_ne_expected(self):
         root = self._converted("f4-c1")
@@ -399,11 +422,15 @@ class F4ProveConsolidated(_BoxCase):
 
     def test_f4_condition_2_fails_when_extras_nonempty(self):
         root = self._converted("f4-c2")
-        proc = self.run_conv(root, "--prove-consolidated", "--json")
+        cfg = json.loads((root / "openclaw.json").read_text())
+        cfg["agents"]["entries"]["marketing"] = {"name": "marketing"}  # a held fold: an extra
+        write_json(root / "openclaw.json", cfg)
+        proc = self.run_conv(root, "--prove-consolidated", "--json", jobs=False)  # unreadable jobs hold the fold
         data = json.loads(proc.stdout)
-        # conditions list present, numbers 1..8 in order
-        self.assertEqual([c["n"] for c in data["checks"]], list(range(1, 9)))
+        # conditions list present, numbers 1..9 in order
+        self.assertEqual([c["n"] for c in data["checks"]], list(range(1, 10)))
         self.assertFalse(data["ok"])
+        self.assertFalse(data["checks"][1]["ok"], data["checks"][1])
 
     def test_f4_condition_3_fails_when_a_retired_row_has_no_folder(self):
         root = self._converted("f4-c3")
@@ -497,7 +524,7 @@ class F4ProveConsolidated(_BoxCase):
         root = self._converted("f4-json")
         proc = self.run_conv(root, "--prove-consolidated", "--json")
         data = json.loads(proc.stdout)
-        self.assertEqual([c["n"] for c in data["checks"]], list(range(1, 9)))
+        self.assertEqual([c["n"] for c in data["checks"]], list(range(1, 10)))
         self.assertEqual(data["mode"], "prove-consolidated")
 
 
@@ -507,11 +534,13 @@ class F5CheckOutput(_BoxCase):
     def test_f5_check_prints_unknown_and_extra_lines_and_json(self):
         root = self.clean_box("f5", drop_kept=True, with_kept_folders=True)
         proc = self.run_conv(root, "--apply", "--phase", "convert")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)  # boardless: 5/9 unproven
         cfg = json.loads((root / "openclaw.json").read_text())
         cfg["agents"]["entries"]["andrea"] = {"name": "Andrea"}
         cfg["agents"]["entries"]["marketing"] = {"name": "marketing"}
         write_json(root / "openclaw.json", cfg)
+        (root / "data").mkdir(parents=True, exist_ok=True)
+        _make_cc_db(root / "data" / "mission-control.db", sorted(cfg["agents"]["entries"]))
         proc = self.run_conv(root, "--check", jobs=False)
         self.assertIn("unknown andrea", proc.stdout)
         self.assertIn("extra marketing", proc.stdout)

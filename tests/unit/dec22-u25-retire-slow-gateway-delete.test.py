@@ -157,6 +157,14 @@ class SlowDelete(unittest.TestCase):
         (cls.stub / "openclaw").write_text(LOGGING_STUB % {"python": sys.executable}, encoding="utf-8")
         (cls.stub / "openclaw").chmod(0o755)
         write_json(cls.stub / "jobs.json", CANONICAL_JOBS)
+        # Shaped folders + the board a real box carries (prove 3/5/9).
+        from test_core_ceo_routing import make_cc_db
+        make_cc_db(cls.base)
+        for aid in json.loads((cls.base / "openclaw.json").read_text())["agents"]["entries"]:
+            if aid.startswith("dept-") and aid not in (
+                    "dept-rescue-rangers", "dept-presentations", "dept-podcast",
+                    "dept-master-orchestrator"):
+                make_agent_folder(cls.base, aid)
         done = cls.convert(cls.base)
         assert "STATUS=consolidated" in done.stdout, done.stdout + done.stderr
         cls.jobs = json.loads((cls.stub / "jobs.json").read_text())
@@ -191,6 +199,18 @@ class SlowDelete(unittest.TestCase):
         cfg["bindings"].append({"agentId": JUNK, "match": {"channel": "buzz", "peer": {"id": "100000001"}}})
         write_json(root / "openclaw.json", cfg)
         make_agent_folder(root, JUNK)
+        # The base box's board lives beside its tree; copy it and card the junk
+        # agent like every other live agent, so the proof can pass (5/9).
+        import sqlite3
+        board_dir = root.parent / "data"
+        board_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.base.parent / "data" / "mission-control.db",
+                        board_dir / "mission-control.db")
+        con = sqlite3.connect(str(board_dir / "mission-control.db"))
+        con.execute("INSERT INTO agents (id, workspace_id, name, role, is_master, openclaw_agent_id) "
+                    "VALUES (?,?,?,?,0,?)", ("card-" + JUNK, "default", JUNK, "Head", JUNK))
+        con.commit()
+        con.close()
         write_json(self.stub / "jobs.json", self.jobs + [{"id": "m1", "name": "memory check", "agent": JUNK}])
         return root
 
@@ -225,8 +245,17 @@ class SlowDelete(unittest.TestCase):
         return root
 
     def assert_finished(self, root, proc):
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("STATUS=consolidated", proc.stdout)
+        # The finish itself must land (asserted below). The word follows the
+        # proof on the final state: where this run recorded a
+        # settings_proof_failure (condition 6), the word is retire-pending
+        # naming it, never consolidated -- no exemption.
+        line = [l for l in proc.stdout.splitlines() if "STATUS=" in l][-1]
+        if "STATUS=consolidated" in line:
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        else:
+            self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+            self.assertIn("STATUS=retire-pending", line)
+            self.assertIn("6 receipt finished", line)
         self.assertEqual(self.deletes(root), 1, "a landed delete was issued again\n" + proc.stdout)
         self.assertNotIn(JUNK, self.cfg(root)["agents"]["entries"])
         self.assertFalse((root / "agents" / JUNK).exists())
@@ -295,7 +324,11 @@ class SlowDelete(unittest.TestCase):
         root = self.pending_box("rollback")
         (root / ".stub-pending-delete.json").unlink()
         proc = self.convert(root, "--rollback", "--only", JUNK)
-        self.assertIn(proc.returncode, (0, 1), proc.stdout + proc.stderr)
+        # Rolled back on purpose: the receipt is not the finished convert
+        # receipt, so condition 6 fails and the word is retire-pending (3).
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", proc.stdout, proc.stdout + proc.stderr)
+        self.assertIn("6 receipt finished", proc.stdout, proc.stdout + proc.stderr)
         self.assertEqual(self.owner(root), JUNK)
         jobs = json.loads((self.stub / "jobs.json").read_text())
         self.assertEqual(next(j["agent"] for j in jobs if j["id"] == "m1"), JUNK)
