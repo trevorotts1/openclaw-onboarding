@@ -83,7 +83,9 @@ class TestMissedRunsAndClocks(RowCase):
         world = self.world(IMPORT)
         world.tick(2026, 12, 25, 13)
         world.tick()
-        self.assertEqual(["2026-12-22T05:00:00Z", "2026-12-23T05:00:00Z", "2026-12-24T05:00:00Z"], [call[2]["start"] for call in world.reconciliation.calls])
+        starts = [call[2]["start"] for call in world.reconciliation.calls]
+        self.assertEqual(["2026-12-22T05:00:00Z", "2026-12-23T05:00:00Z", "2026-12-24T05:00:00Z"], sorted(set(starts)))
+        self.assertEqual(6, len(starts), "three days imported once each, and earlier days re-reconciled")
         kept = world.store.find(CLIENT, "daily_reconciliation", run_id=RUN)
         self.assertEqual(["2026-12-22:run-a", "2026-12-23:run-a", "2026-12-24:run-a"], [record["record_id"] for record in kept])
         self.assertEqual(world.reconciliation.calls[0][2], records.check_shape("reconciliation", kept[0]["body"])["period"])
@@ -92,8 +94,11 @@ class TestMissedRunsAndClocks(RowCase):
         world = self.world()
         world.tick()
         world.tick(2027, 3, 1, 15)
-        self.assertEqual((1, 31), (len(world.recovery.calls), len(world.reconciliation.calls)))
-        self.assertEqual("2027-02-28T05:00:00Z", world.reconciliation.calls[-1][2]["start"], "the latest days, not the oldest")
+        starts = [call[2]["start"] for call in world.reconciliation.calls]
+        kept = world.store.find(CLIENT, "daily_reconciliation", run_id=RUN)
+        self.assertEqual((1, 31, 31), (len(world.recovery.calls), len(kept), len({call[2]["start"] for call in world.reconciliation.calls})))
+        self.assertEqual(196, len(starts), "31 days imported once each and the six prior days re-read")
+        self.assertEqual("2027-02-28T05:00:00Z", max(starts), "the latest days, not the oldest")
         self.assertEqual(["report-2027-02-22"], [entry["report_id"] for entry in world.body["awaiting_yes"]])
 
     def test_a_clock_set_back_a_little_repeats_nothing(self):
@@ -117,8 +122,10 @@ class TestMissedRunsAndClocks(RowCase):
             for _ in range(5 * 96):
                 world.clock.forward(900)
                 world.tick()
-            starts = [call[2]["start"] for call in world.reconciliation.calls]
+            kept = world.store.find(CLIENT, "daily_reconciliation", run_id=RUN)
+            starts = [record["body"]["period"]["start"] for record in kept]
             self.assertEqual((5, 5), (len(starts), len(set(starts))))
+            self.assertEqual(15, len(world.reconciliation.calls), "five days imported once each and earlier days re-read")
 
 
 class TestOptOuts(RowCase):
@@ -349,7 +356,9 @@ class TestNoModelAndNoView(RowCase):
             world.tick()
             world.decide()
         self.assertEqual([], world.host.asked_for)
-        self.assertEqual((674, 7, [WEEK]), (len(world.recovery.calls), len(world.reconciliation.calls), world.delivery.sent))
+        kept = world.store.find(CLIENT, "daily_reconciliation", run_id=RUN)
+        self.assertEqual((674, 7, [WEEK]), (len(world.recovery.calls), len(kept), world.delivery.sent))
+        self.assertEqual(28, len(world.reconciliation.calls), "seven days imported once each and earlier days re-read")
         self.assertEqual({}, world.host.messages)
 
     def test_a_missing_or_older_command_center_is_told_of_once_and_loses_nothing(self):
