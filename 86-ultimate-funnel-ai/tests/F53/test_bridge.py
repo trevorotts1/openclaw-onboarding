@@ -289,6 +289,86 @@ class TestTheYesAsSkill44sGateReadsIt(unittest.TestCase):
                     refused()
 
 
+class TestPlanAnswers(unittest.TestCase):
+    """F26FU4-A1, A2, A3: a plan_build request may carry the owner's two answers; nothing else may."""
+
+    FLOW = {"kind": "workflow", "id": "run-a:solo"}
+
+    def plan_request(self, reentry="ONCE"):
+        return {**make_request("plan_build", "follow_up.draft", self.FLOW),
+                "plan_answers": {"publish": "DRAFT", "reentry": reentry}}
+
+    def test_the_answers_are_sent_covered_by_the_plan_hash_and_read_back(self):
+        for reentry, words in (("ONCE", "once only"), ("ALLOW-MULTIPLE", "more than once")):
+            with self.subTest(reentry), World() as w:
+                request = self.plan_request(reentry)
+                approval_id, _ = ask_ok(w, request)
+                post = w.asked()
+                self.assertEqual({"publish": "DRAFT", "reentry": reentry}, post["body"]["plan_answers"])
+                self.assertEqual(plan_sha256("client-a", "location-a", "run-a", request),
+                                 post["body"]["plan_sha256"])
+                self.assertIn("only drafted, not switched on", post["body"]["summary"])
+                self.assertIn(words, post["body"]["summary"])
+                self.assertEqual(request, w.adapter.read("client-a", approval_id)["request"])
+                w.cc.owner_decides(approval_id, via="page")
+                approved = w.adapter.read("client-a", approval_id)
+                self.assertEqual(("approved", "2026-12-29T14:30:00Z",
+                                  {**request, "expires_at": "2026-12-29T14:30:00Z"}),
+                                 (approved["status"], approved["request"]["expires_at"], approved["request"]))
+                launch = w.cc.launch[w.cc.requests[approval_id]["approval_id"]]
+                self.assertEqual(["publish:DRAFT", f"reentry:{reentry}"], launch["scope"])
+                grant = Authority(approvals=w.adapter, store=w.store, now=w.now).check(
+                    contract_tests.command("follow_up.draft", approval_refs=[approval_id]),
+                    "plan_build", self.FLOW)
+                self.assertEqual(approval_id, grant["approval_id"])
+
+    def test_the_answers_change_the_plan_hash_so_a_different_answer_is_a_new_request(self):
+        with World() as w:
+            first, _ = ask_ok(w, self.plan_request("ONCE"))
+            second, _ = ask_ok(w, self.plan_request("ALLOW-MULTIPLE"), command_id="ask-2", request_key="key-2")
+            self.assertNotEqual(first, second)
+            self.assertEqual(2, len(w.cc.requests))
+
+    def test_the_answers_are_refused_on_any_other_kind_in_plain_words(self):
+        answers = {"publish": "DRAFT", "reentry": "ONCE"}
+        with World() as w:
+            for number, (kind, action, obj) in enumerate((
+                    ("publish", "page.publish", {"kind": "page", "id": "run-a:solo:A"}),
+                    ("automation_write", "follow_up.draft", self.FLOW),
+                    ("paid_launch", "ads.launch", {"kind": "ad_set", "id": "ads-1"}),
+                    ("report_delivery", "report.send", {"kind": "report", "id": "report-1"})), 1):
+                request = {**make_request(kind, action, obj), "plan_answers": answers}
+                result = w.adapter.handle(ask_command(request, command_id=f"bad-{number}",
+                                                      request_key=f"bad-key-{number}"))
+                self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]), kind)
+                self.assertIn("plan_build", result["message"])
+                self.assertTrue(result["recovery_action"])
+            self.assertEqual([], w.cc.http_calls, "nothing reached Command Center")
+
+    def test_malformed_answers_never_leave_the_engine(self):
+        bad = ({"publish": "LIVE", "reentry": "ONCE"}, {"publish": "DRAFT"},
+               {"publish": "DRAFT", "reentry": "ONCE", "extra": 1}, {"publish": "draft", "reentry": "once"},
+               None, "publish:DRAFT, reentry:ONCE")
+        with World() as w:
+            for number, answers in enumerate(bad, 1):
+                request = {**self.plan_request(), "plan_answers": answers}
+                with self.assertRaises(records.ContractError, msg=repr(answers)):
+                    w.adapter.handle(ask_command(request, command_id=f"malformed-{number}",
+                                                 request_key=f"malformed-key-{number}"))
+            self.assertEqual([], w.cc.http_calls)
+
+    def test_a_request_without_the_field_sends_exactly_the_base_body(self):
+        with World() as w:
+            request = make_request("plan_build", "page_set.build", {"kind": "funnel", "id": "run-a:class"})
+            approval_id, _ = ask_ok(w, request)
+            post = w.asked()
+            self.assertEqual({"kind", "location_id", "action", "object_key", "plan_sha256", "title",
+                              "summary", "preview", "requested_by", "expires_at"}, set(post["body"]))
+            self.assertNotIn("plan_answers", post["body"])
+            self.assertNotIn("Follow-up:", post["body"]["summary"])
+            self.assertEqual(request, w.adapter.read("client-a", approval_id)["request"])
+
+
 class TestNoSpendUnderARoutingPolicy(unittest.TestCase):
     """F53-A3: a routing policy carries no money, and spend stays inside its own kind and amount."""
 

@@ -218,6 +218,34 @@ class TestWorkingMode(RecordCase):
         self.refused("named_event", example("named_event", event_type="alert", body={"alert": {}}))
 
 
+class TestPlanAnswersField(RecordCase):
+    """F26FU4-A1, A2: one optional field on approval_request; records without it read exactly as before."""
+
+    WITHOUT = ('{"action":"page.publish","amount":null,"audience":"Solo owners who clicked the ad",'
+               '"expires_at":"2027-01-01T00:00:00Z","kind":"publish",'
+               '"object":{"id":"run-a:solo:A","kind":"page","revision":1},'
+               '"plan":"Publish the page for solo owners.","undo":"The page goes back to a draft."}')
+
+    def test_absent_or_both_answers_read(self):
+        base = shape("approval_request")
+        self.assertNotIn("plan_answers", base)
+        self.assertEqual(self.WITHOUT, records.canonical(base), "the frozen example is byte for byte as before")
+        self.assertEqual(base, records.check_shape("approval_request", dict(base)))
+        for reentry in ("ONCE", "ALLOW-MULTIPLE"):
+            carried = {**base, "plan_answers": {"publish": "DRAFT", "reentry": reentry}}
+            self.assertEqual(carried, records.check_shape("approval_request", carried))
+            nested = {**shape("approval"), "request": carried}
+            self.assertEqual(nested, records.check_shape("approval", nested))
+
+    def test_any_other_form_is_refused(self):
+        base = shape("approval_request")
+        for answers in ({"publish": "LIVE", "reentry": "ONCE"}, {"publish": "DRAFT"},
+                        {"reentry": "ONCE"}, {"publish": "DRAFT", "reentry": "ONCE", "extra": 1},
+                        {"publish": "draft", "reentry": "once"}, None, [], "publish:DRAFT"):
+            with self.assertRaises(records.ContractError, msg=repr(answers)):
+                records.check_shape("approval_request", {**base, "plan_answers": answers})
+
+
 class TestBoardFields(RecordCase):
     """F01-A7"""
     FIVE = {"stage": "pages", "stage_state": "working", "approval_id": "approval-1", "result_ref": "runs/run-a/solo/r1.html", "origin": {"door": "chat"}}

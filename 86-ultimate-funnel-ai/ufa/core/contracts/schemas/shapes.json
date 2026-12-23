@@ -516,7 +516,17 @@
     "audience": {"$ref": "common.json#/$defs/line"},
     "amount": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
     "expires_at": {"$ref": "common.json#/$defs/time"},
-    "undo": {"$ref": "common.json#/$defs/line"}
+    "undo": {"$ref": "common.json#/$defs/line"},
+    "plan_answers": {
+     "description": "The owner's two PLAN MODE answers on a plan_build request for follow_up.draft: draft only, and whether one person can go through it once or more than once.",
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["publish", "reentry"],
+     "properties": {
+      "publish": {"enum": ["DRAFT"]},
+      "reentry": {"enum": ["ONCE", "ALLOW-MULTIPLE"]}
+     }
+    }
    }
   },
   "approval_kind": {
