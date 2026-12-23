@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "fields": [
+    {"key": "visit_ref", "field_id": "field-visit", "label": "Visit reference", "field_type": "text", "current_placeholder": "Visit reference", "current_query_key": "zhc_ufa_visit_ref"},
+    {"key": "aud", "field_id": "field-aud", "label": "Audience", "field_type": "text", "current_placeholder": "Audience", "current_query_key": "zhc_ufa_aud"},
+    {"key": "email", "field_id": "field-email", "label": "Email", "field_type": "email"}
+  ],
+  "tags_field": {"field_type": "text", "current_placeholder": "Tags", "current_query_key": "tags"},
+  "tags": [
+    {"name": "ufa-solo-a", "state": "planned"},
+    {"name": "ufa-solo-b", "state": "planned"}
+  ]
+}
