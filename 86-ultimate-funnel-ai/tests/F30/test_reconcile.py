@@ -31,6 +31,7 @@ class TestAmountAndCurrency(unittest.TestCase):
 
     def test_money_must_be_whole_positive_minor_units_in_a_real_currency(self):
         bad_amounts = [0, -1, 5000.5, "5000", True, None, {"amount_minor": 5000},
+                       {"amount_minor": 0, "currency": "USD"}, {"amount_minor": -1, "currency": "USD"},
                        {"amount_minor": 5000, "currency": "usd"}, {"amount_minor": 5000, "currency": "US"},
                        {"amount_minor": 5000, "currency": "USD", "note": "extra"}]
         for bad in bad_amounts:
@@ -212,6 +213,17 @@ class TestDuplicatePayment(unittest.TestCase):
         self.assertEqual(1, ledger.totals(world.store, "client-a", "run-a")["USD"]["transactions"])
         self.assertEqual({"USD": {"transactions": 1, "paid_minor": 5000, "refunded_minor": 0, "net_minor": 5000}},
                          ledger.totals(world.store, "client-a", "run-a"))
+        self.assertEqual(1, len(world.sender.calls))
+
+    def test_a_second_transaction_with_the_same_provider_payment_is_held_as_a_duplicate_payment(self):
+        world = World()
+        world.accept(payment())
+        other = world.accept(payment(event_id="evt-2", transaction_id="txn-2", order_id="order-2",
+                                     provider_payment_id="pay-1"))
+        self.assertEqual(("duplicate_held", "txn-1", False),
+                         (other["state"], other["transaction_ref"], other["counted"]))
+        self.assertIsNone(world.store.get("client-a", ledger.KIND_TRANSACTION, txn_record(transaction="txn-2")))
+        self.assertEqual(1, ledger.totals(world.store, "client-a", "run-a")["USD"]["transactions"])
         self.assertEqual(1, len(world.sender.calls))
 
 

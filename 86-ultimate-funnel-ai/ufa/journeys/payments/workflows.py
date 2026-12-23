@@ -137,10 +137,10 @@ def load_all():
 
 
 def plan_entry(definition, *, webhook_url=None):
-    """One workflow in the Skill 44 `--from-plan` shape, with each webhook placeholder bound here.
+    """One build plan for a workflow, with each webhook placeholder bound here.
 
     The address is bound at plan time and never stored in the definition; W07 needs no webhook and
-    carries the tag it starts on instead.
+    carries the tag it starts on, as Skill 44's `--from-plan` shape gives it.
     """
     problems = check(definition)
     if problems:

@@ -1,20 +1,25 @@
 """F30 outbound return path: one minimal verified event for each verified change, delivered once.
 
-An event goes only to the authorized integration or n8n address the caller names, and only when the
-owner's `automation_write` approval is checked again at the moment of the send. One integration per
-source: a second, different channel or address is refused. A failed send is kept as a failed receipt
-and retried at most MAX_ATTEMPTS times; a send with no answer is `unknown` and is never sent again
-without reconciliation. A blocked contact (opted out, excluded or unknown consent) gets no delivery,
-and a synthetic or test record gets no customer message at all.
+An event goes only to the authorized integration or n8n address the caller names, through the `sender`
+the caller binds: this feature ships no network client of its own, and with no sender or transport
+delivery stays switched off and says so. The owner's `automation_write` approval is checked again at
+the moment of the send. One integration per source: a second, different channel or address is
+refused. A failed send is kept as a failed receipt and retried at most MAX_ATTEMPTS times; a send
+with no answer is `unknown` and is never sent again without reconciliation. A blocked contact (opted
+out, excluded or unknown consent) gets no delivery, and a synthetic or test record gets no customer
+message at all.
 """
 from __future__ import annotations
 
 import copy
+import re
 from datetime import timedelta
 
-from ufa.core.contracts import interfaces, records, validate
+from ufa.core.contracts import records, validate
 
 from . import common, suppression
+
+_BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+\S+")
 
 KIND_DELIVERY = "payment_delivery_receipt"
 TRANSPORT_CHANNELS = ("authorized_integration", "n8n")
@@ -63,6 +68,21 @@ def minimal_event(*, transaction, change, event_id, loop_key, source):
     }
 
 
+def _safe_text(value, limit=300):
+    """A short plain error line, with anything shaped like a secret hidden."""
+    if not isinstance(value, str):
+        return None
+    text = _BEARER.sub("[hidden]", value)
+    cleaned = " ".join("[hidden]" if records.SECRET_VALUE.search(word) else word for word in text.split())
+    return cleaned.strip()[:limit] or None
+
+
+def _safe_receipt(value):
+    if not isinstance(value, str) or len(value) > 128 or records.SECRET_VALUE.search(value):
+        return None
+    return value
+
+
 def _send(sender, event):
     try:
         answer = sender(copy.deepcopy(event))
@@ -70,7 +90,8 @@ def _send(sender, event):
         return {"state": "unknown", "error": f"the integration did not answer ({type(exc).__name__})", "receipt": None}
     if not isinstance(answer, dict) or answer.get("state") not in ("sent", "failed", "unknown"):
         return {"state": "unknown", "error": "the integration answered in a form the engine cannot read", "receipt": None}
-    return {"state": answer["state"], "error": answer.get("error"), "receipt": answer.get("receipt")}
+    return {"state": answer["state"], "error": _safe_text(answer.get("error")),
+            "receipt": _safe_receipt(answer.get("receipt"))}
 
 
 def _receipt_body(*, transaction, change, event_payload, decision, state, outcome, attempts, next_attempt_at,

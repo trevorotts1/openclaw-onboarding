@@ -81,6 +81,14 @@ class TestAuthorizedTransportAndBoundedReceipts(unittest.TestCase):
         odd = World(transport={"channel": "other", "address": "https://hooks.example.com/x"})
         self.assertEqual("switched_off", odd.accept(payment())["delivery"]["state"])
 
+    def test_the_authorized_integration_channel_delivers_the_same_minimal_event(self):
+        world = World(transport=dict(INTEGRATION))
+        paid = world.accept(payment())
+        self.assertEqual(("delivered", "authorized_integration", INTEGRATION["address"]),
+                         (paid["delivery"]["state"], paid["delivery"]["channel"], paid["delivery"]["address"]))
+        self.assertEqual(1, len(world.sender.calls))
+        self.assertEqual("sale", world.sender.calls[0]["event_type"])
+
     def test_an_owner_approval_is_asked_again_at_the_moment_of_the_send(self):
         world = World(approved=False)
         paid = world.accept(payment())
@@ -174,6 +182,14 @@ class TestAuthorizedTransportAndBoundedReceipts(unittest.TestCase):
                                                 approval_refs=world.approval_refs)
                 self.assertEqual(("unknown", False), (again["state"], again["resent"]))
                 self.assertEqual(1, len(world.sender.calls), "an unanswered send is never repeated blindly")
+
+    def test_an_error_that_looks_like_a_secret_is_hidden_before_it_is_persisted(self):
+        world = World(sender_answers=[{"state": "failed", "error": "Bearer supersecretvalue123"}])
+        paid = world.accept(payment())
+        receipt = world.store.get("client-a", delivery.KIND_DELIVERY, paid["delivery"]["receipt_ref"])["body"]
+        self.assertEqual("[hidden]", receipt["last_error"])
+        self.assertNotIn("supersecretvalue123", str(receipt))
+        self.assertEqual("[hidden]", paid["delivery"]["reason"])
 
     def test_a_second_different_integration_for_the_source_is_refused(self):
         world = World()

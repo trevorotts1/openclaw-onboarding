@@ -141,6 +141,12 @@ def _payment(store, event, amount_minor, currency, at_text):
                     and other_body.get("transaction_id") != event["transaction_id"]):
                 return _duplicate(store, event, other, at_text,
                                   "this order already has a payment; the duplicate payment is held and counted once")
+    provider_payment_id = event.get("provider_payment_id")
+    if provider_payment_id:
+        for other in store.find(client, KIND_TRANSACTION):
+            if other["location_id"] == location and other["body"].get("provider_payment_id") == provider_payment_id:
+                return _duplicate(store, event, other, at_text,
+                                  "this provider payment is already recorded; the duplicate payment is held and counted once")
     body = {
         "transaction_id": event["transaction_id"], "order_id": order_id,
         "provider_payment_id": event.get("provider_payment_id"), "contact_ref": event["contact_id"],
@@ -369,7 +375,7 @@ def reconcile_failed(store, client_id, *, now, suppression=None, skill44=None, a
         with store.transaction(client_id):
             outcome = _apply(store, event, now=now, expected_amount=body.get("expected_amount"),
                              expected_currency=body.get("expected_currency"))
-            if outcome["state"] in APPLIED_STATES:
+            if outcome["state"] in APPLIED_STATES or outcome.get("synthetic"):
                 applied = True
                 body.update(state="resolved", attempts=attempts, last_attempt_at=at_text, resolved_at=at_text,
                             next_attempt_at=None, outcome=copy.deepcopy(outcome))
