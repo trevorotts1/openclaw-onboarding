@@ -71,17 +71,6 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _outcome_ledger(store):
-    """F36's ledger on the engine's store.
-
-    shortcut: the ledger at this base takes no store and forgets when the process ends; the except goes
-    once F36FU1 (`OutcomeLedger(store)`) is folded in."""
-    try:
-        return OutcomeLedger(store)
-    except TypeError:
-        return OutcomeLedger()
-
-
 def _ready(*modules, store, **given):
     """The public functions of these modules with the engine's own store, clock and neighbours filled in."""
     found = {}
@@ -140,7 +129,7 @@ class Engine:
         self.video_ads = placement
 
         # numbers
-        self.outcomes = _outcome_ledger(store)
+        self.outcomes = OutcomeLedger(store)
         self.meta = MetaCapi(store=store, outcomes=self.outcomes, authority=self.authority, now=now)
         self.reconciliation = Sources(store, self.outcomes, self.meta, now)
         self.metrics = AudienceMetrics(self.outcomes, self.reconciliation, store=store, now=now)

@@ -10,6 +10,7 @@ from world import CLIENT, ENGINE, RUN, SENTENCE, World  # noqa: E402
 
 from ufa.campaign.composition.own_actions import INPUTS  # noqa: E402
 from ufa.core.contracts import tables  # noqa: E402
+from ufa.measurement.records import OutcomeLedger  # noqa: E402
 
 COMPOSITION = ENGINE / "ufa" / "campaign" / "composition"
 HOST_IMPLEMENTATION = ENGINE / "ufa" / "adapters" / "access" / "host.py"
@@ -29,6 +30,8 @@ class TestTheCompositionRoot(World):
         own = set(handlers) - set(actions)
         self.assertTrue(set(INPUTS) <= own)  # every one of the composition's own commands is live
         self.assertEqual([], [action for action, handler in handlers.items() if handler is None])
+        self.assertIsInstance(self.engine.outcomes, OutcomeLedger)
+        self.assertIs(self.engine.outcomes.store, self.store)  # F36's ledger on the engine's own store
         # no placeholder and no hidden grant in the composition's own code
         sources = {path.name: path.read_text(encoding="utf-8") for path in COMPOSITION.glob("*.py")}
         self.assertIn("engine.py", sources)
