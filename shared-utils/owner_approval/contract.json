@@ -27,6 +27,9 @@
     "pin_rotation",
     "stub_render",
     "email_deploy",
-    "qc_session"
+    "qc_session",
+    "traffic_routing",
+    "paid_launch",
+    "report_delivery"
   ]
 }

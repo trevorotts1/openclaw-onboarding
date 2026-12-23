@@ -73,7 +73,8 @@ EXIT_REFUSED = 7
 #: Every approval kind Command Center mints. Each one travels the same request / deliver /
 #: chat-decision / wait path; none implies another.
 KINDS = ("plan_build", "paid_asset_budget", "publish", "automation_write", "design_board",
-         "pin_rotation", "stub_render", "email_deploy", "qc_session")
+         "pin_rotation", "stub_render", "email_deploy", "qc_session",
+         "traffic_routing", "paid_launch", "report_delivery")
 #: Channels the helper itself can DELIVER a request into (it has a send command or posts in place).
 CHANNELS = ("telegram", "webchat")
 #: Any channel the owner may answer in (Telegram, the OpenClaw Mac or web chat, SMS, WhatsApp, ...).
