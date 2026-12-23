@@ -805,7 +805,7 @@ class Skill71Adapter:
         message = "The page passed the checks." if passed else skill71.line_text(f"The page did not pass: {len(failing)} line(s) failed.")
         if not_landing:
             message = skill71.line_text(
-                f"{message} It was not compared with the landing page's plan, offer or ad, "
+                f"{message} It was not compared with the landing page's plan, and the promise check left out the offer and the ad, "
                 f"because it is not the landing page: it is {not_landing}.")
         return records.result_for(command, "done", message, self._at(), details=details,
                                   object_refs=[{"kind": "page", "id": record_id, "revision": revision}], observed_version=revision)

@@ -137,7 +137,8 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
     def not_compared(self, result, because):
         self.assertEqual([], result["details"]["failing_lines"])
         self.assertTrue(result["details"]["passed"])
-        self.assertIn(f"{NOT_COMPARED}, offer or ad, because it is not the landing page: it is {because}.", result["message"])
+        self.assertIn(f"{NOT_COMPARED}, and the promise check left out the offer and the ad, "
+                      f"because it is not the landing page: it is {because}.", result["message"])
         self.assertEqual([], self.r.called("conversion_check.py"))
         self.assertEqual(len(self.r.called("validate_page.py")), len(self.r.called("validate_design.py")))
         self.assertTrue(self.r.called("validate_page.py"))
