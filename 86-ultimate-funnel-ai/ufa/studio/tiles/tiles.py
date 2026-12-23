@@ -11,7 +11,8 @@ returns a checked `tile-data` payload; it calls no model and writes nothing exce
 refuses it with what is available; nothing is stored for a refused request.
 
 Numbers are never computed a second way: each measure is the F38 figure of the same meaning (visitors
-from F36's own `counts`). A grouped number is F38's `compute` over the lines of that one group. A value
+from F38's registrations denominator; F36's `counts` None is only the no-assignment gate). A grouped
+number is F38's `compute` over the lines of that one group. A value
 phase one marks unknown comes back as the literal "not counted", never zero. `source` names the phase one
 records read, `last_reconciled_at` is the latest reconciliation read time, and a period the ledger does
 not cover (its first record, last record or reconciliation read lies outside the period) is partial.
@@ -304,16 +305,14 @@ def _group_of(line, grouping, arm_map):
     raise Refusal(f"there is no grouping {grouping!r}")
 
 
-def _visitors(client_id, location_id, run_id, lines, period):
-    """F36's own visitor count: null (not counted) when no assignment was recorded, never zero."""
+def _assignment_recorded(client_id, location_id, run_id, lines, period):
+    """F36's counts is None (not counted) when no assignment line was recorded in the period."""
     ledger = OutcomeLedger()
     for line in lines:
         if line["record_type"] == "assignment" and _in_period(line, period):
             ledger.record(line)
     counted = ledger.counts(client_id, location_id, run_id)
-    if not counted or counted["assigned"] is None:
-        return NOT_COUNTED
-    return counted["assigned"]
+    return bool(counted and counted["assigned"] is not None)
 
 
 def _number_or_not_counted(value):
@@ -585,7 +584,9 @@ class DashboardTiles:
 
     def _value(self, measure, figures, grouping, lines, client_id, run_id, location, period, cost_allowed):
         if measure == "visitors":
-            return _visitors(client_id, location, run_id, lines, period)
+            if not _assignment_recorded(client_id, location, run_id, lines, period):
+                return NOT_COUNTED
+            return _number_or_not_counted(figures.get("registrations", {}).get("denominator"))
         if measure == "cost_per_result" and not cost_allowed:
             return NOT_COUNTED
         if measure == "sign_ups":

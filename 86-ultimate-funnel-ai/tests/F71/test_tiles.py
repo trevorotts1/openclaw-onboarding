@@ -293,6 +293,25 @@ class TestF71A1CatalogueAndSameNumbersAsF38(unittest.TestCase):
         rate = world.data("sign_up_rate", "funnel")["details"]
         self.assertEqual(0.0, rate["rows"][0]["comparison"], "no sign-up in the period before, one visitor")
 
+    def test_visitors_is_the_f38_denominator_when_one_visitor_is_assigned_in_two_experiments(self):
+        world = World()
+        world.record(
+            assignment(1, unit_id="visit-1", experiment_id="experiment-1", arm="A",
+                       assigned_at="2026-12-15T10:00:00Z"),
+            assignment(2, unit_id="visit-1", experiment_id="experiment-2", arm="A",
+                       assigned_at="2026-12-16T10:00:00Z"),
+            outcome(3, unit_id="visit-1", experiment_id="experiment-1", outcome_key="reg-1",
+                    event_at="2026-12-17T12:00:00Z", arrived_at="2026-12-17T12:00:00Z"),
+        )
+        f38 = BusinessMetrics(world.ledger, world.recon, location_id="location-a", now=world.clock)
+        figures = {item["name"]: item for item in f38.figures("client-a", "run-a", P_UTC)}
+        self.assertEqual((1, 2), (figures["registrations"]["value"], figures["registrations"]["denominator"]))
+        visitors = rows_by_key(world.data("visitors", "funnel")["details"])
+        self.assertEqual(figures["registrations"]["denominator"], visitors["funnel_run-a"]["value"],
+                         "tile visitors counts F38's first assignments per experiment and unit, not distinct units")
+        rate = rows_by_key(world.data("sign_up_rate", "funnel")["details"])
+        self.assertEqual(0.5, rate["funnel_run-a"]["value"], "sign-up rate divides by the same denominator")
+
     def test_grouping_by_funnel_lists_each_campaign_with_its_offer_name(self):
         world = World()
         for record in ({**example("campaign"), "offer_name": "Solo offer"},
