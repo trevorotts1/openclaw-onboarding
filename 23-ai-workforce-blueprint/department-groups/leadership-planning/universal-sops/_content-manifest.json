@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-23T14:59:44Z",
+  "generated_at": "2026-12-23T16:42:10Z",
   "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -237,8 +237,8 @@
       "bytes": 4147
     },
     "funnel-optimization/UFA-03-PAGES-IN-CONVERT-AND-FLOW.md": {
-      "sha256": "18415646f5a710c284d626dad287fa6a4dbf541dcbf6ea49cbf0da08e3f278f0",
-      "bytes": 5397
+      "sha256": "2d8f476864a4e20cfedd2198dff2889ecd752119a92995cce17311282845a8aa",
+      "bytes": 5533
     },
     "funnel-optimization/UFA-04-FORMS-FIELDS-TAGS-WORKFLOWS.md": {
       "sha256": "56e9dc5a2108896380f01360dcb74a030a9a54da7c48f189032649cd6403faa1",
