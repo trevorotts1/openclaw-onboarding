@@ -21,6 +21,24 @@ FRESH = "2026-12-22T14:30:00Z"
 OLD = "2026-12-01T00:00:00Z"
 RUN_VIEW = tables.examples()["shapes"]["run_view"]
 CAPABILITY_PROBE = Path(__file__).resolve().parents[3] / "06-ghl-install-pages" / "tools" / "capability_probe.py"
+# Stands beside Skill 6's own ghl_funnels_read.py and plays its access and the network: one page of one funnel, for the
+# location asked about, with the access it was given in a field nobody needs.
+PLAYED_GHL_MEDIA = '''
+import io, json, os, urllib.parse, urllib.request
+GHL_SERVICES_ORIGIN = "https://services.example.test"
+def resolve_location_pit():
+    return os.environ["GOHIGHLEVEL_API_KEY"]
+class Answer(io.BytesIO):
+    def getcode(self):
+        return 200
+def urlopen(request, timeout=None):
+    if request.get_method() != "GET" or request.data is not None:
+        raise RuntimeError("only a read is allowed")
+    asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(request.full_url).query))
+    row = {"_id": "funnel-1", "locationId": asked["locationId"], "domainId": "domain-1", "note": "played-" + request.get_header("Authorization")}
+    return Answer(json.dumps({"funnels": [row], "count": 1, "traceId": "trace-1"}).encode())
+urllib.request.urlopen = urlopen
+'''
 
 
 def binding_record(**changes):
@@ -74,6 +92,10 @@ def probe_report(home, *, browser):
         here = browser and "agent-browser" in argv
         return types.SimpleNamespace(returncode=0 if here else 1, stdout="/bin/agent-browser 0.27.0" if here else "", stderr="")
     return skill6.run_probe(runner=runner, env={"HOME": str(home)}, now=FRESH, sys_root=str(home))
+
+
+def funnel(number, **fields):
+    return {"id": f"funnel-{number}", "locationId": "location-a", "name": "Example Funnel", **fields}
 
 
 def child_answer(value=None, **changes):
@@ -262,7 +284,7 @@ class TestReportRows(unittest.TestCase):
 
 
 class TestTheDefaultReaders(unittest.TestCase):
-    """The readers used when a caller names none, over canned child answers; no real probe or caf call is made here."""
+    """The readers used when a caller names none, over canned child answers; no real probe or funnel read is made here."""
 
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -276,6 +298,89 @@ class TestTheDefaultReaders(unittest.TestCase):
     def states(self, access):
         report = records.check_shape("access_report", access.report("client-a", "binding-a"))
         return report, {name: op(report, name)["state"] for name in ("page.install", "page.publish", "records.read", "page.put_back")}
+
+    def skill6(self, funnels):
+        """A child that plays both of Skill 6's reads: its probe, and `funnels` for its funnel list."""
+        self.asked = []
+
+        def child(argv, environment, folder, input_text, timeout_seconds):
+            self.asked.append(json.loads(input_text))
+            return child_answer(funnels if self.asked[-1]["op"] == "list_funnels" else probe_report(self.folder, browser=True))
+        return child
+
+    def test_the_default_readers_ask_skill6_and_caf(self):
+        """The name is the order's. caf has no funnel list, so the funnel record too is read through Skill 6."""
+        access = self.access(self.skill6([funnel(1, domainId=""), funnel(2, domainId="domain-1")]))
+        access.remember_proof("client-a", "binding-a", "page.install", FRESH)
+        report, states = self.states(access)
+        self.assertEqual("available", states["page.install"])
+        self.assertEqual({"connected": "yes", "how_read": "Read from the funnel record through Skill 6.", "next_step": None}, report["domain"])
+        self.assertEqual({"skill_folder": "skills/06", "op": "list_funnels", "args": {"location_id": "location-a"}}, self.asked[-1])
+
+        def raising(*a):
+            raise RuntimeError("the child runner broke")
+        self.host.child = raising
+        report, states = self.states(access)
+        self.assertEqual(("unknown", access_module.CONNECT_DOMAIN_STEP), (report["domain"]["connected"], report["domain"]["next_step"]))
+        self.assertEqual("unknown", states["page.install"])
+
+    def test_the_funnel_list_says_no_only_when_every_funnel_shows_an_empty_domain(self):
+        cases = {
+            "all empty": ([funnel(1, domainId=""), funnel(2, domainId=None)], "no", "no funnel of this location has a domain"),
+            "field absent": ([funnel(1), funnel(2)], "unknown", "does not say"),
+            "one empty, one without the field": ([funnel(1, domainId=""), funnel(2)], "unknown", "does not say"),
+            "not a domain id": ([funnel(1, domainId=0), funnel(2, domainId={"id": "domain-1"})], "unknown", "does not say"),
+            "blank text": ([funnel(1, domainId="  ")], "unknown", "does not say"),
+            "one without the field, one with a domain": ([funnel(1), funnel(2, domainId="domain-1")], "yes", "Read from the funnel record"),
+            "no funnel": ([], "unknown", "no funnel yet"),
+            "another location": ([funnel(1, domainId="domain-1", locationId="location-z")], "unknown", "another location"),
+            "not a list": ({"funnels": [funnel(1, domainId="domain-1")]}, "unknown", "not readable"),
+            "not a funnel": (["domain-1"], "unknown", "not readable"),
+        }
+        for label, (funnels, connected, how) in cases.items():
+            with self.subTest(label):
+                report, _ = self.states(self.access(self.skill6(funnels)))
+                self.assertEqual(connected, report["domain"]["connected"])
+                self.assertIn(how, report["domain"]["how_read"])
+                self.assertEqual(None if connected == "yes" else access_module.CONNECT_DOMAIN_STEP, report["domain"]["next_step"])
+
+    def test_a_funnel_list_that_does_not_come_is_unknown_with_the_reason_and_no_secret(self):
+        token = "pit-00000000-0000-0000-0000-000000000000"
+        good = child_answer([funnel(1, domainId="domain-1")], error_output=f"used {token}")
+        refused = json.dumps({"ok": False, "message": f"HTTP 401 for {token}", "value": [funnel(1, domainId="domain-1")]})
+        cases = {"timed out": (dict(good, timed_out=True, exit_code=-1), "in time"), "failed": (dict(good, exit_code=1), "could not read"),
+                 "refused": (dict(good, output=refused), "could not read"), "nothing": (dict(good, output=""), "not readable"),
+                 "no json": (dict(good, output=f"Traceback {token}"), "not readable"), "not an object": (dict(good, output="[]"), "not readable")}
+        for label, (answer, how) in cases.items():
+            with self.subTest(label):
+                host = types.SimpleNamespace(skill_folder=lambda skill: "skills/06", run_child=lambda argv, **more: answer)
+                domain = providers.domain_around(host)("client-a", "location-a", {})
+                self.assertEqual("unknown", domain["connected"])
+                self.assertIn(how, domain["how_read"])
+                self.assertNotIn("pit-", json.dumps(domain))
+        for host in (None, stand_ins.OpenClawHostStandIn(self.folder, child=self.skill6([funnel(1, domainId="domain-1")]))):
+            domain = providers.domain_around(host)("client-a", "location-a", {})
+            self.assertEqual("unknown", domain["connected"])
+            self.assertIn("Skill 6 is not on this machine", domain["how_read"])
+        self.assertEqual([], self.asked, "with no Skill 6 on the machine nothing is started")
+
+    def test_skill6s_own_funnel_list_is_run_for_the_bindings_location_and_hands_back_only_what_is_needed(self):
+        """Skill 6's real list_funnels in a real child of the real host; its access and the network are played."""
+        home, token = self.folder / "home", "pit-00000000-0000-0000-0000-000000000000"
+        tools = home / "skills" / "06-ghl-install-pages" / "tools"
+        tools.mkdir(parents=True)
+        shutil.copy(CAPABILITY_PROBE.with_name("ghl_funnels_read.py"), tools)
+        (tools / "ghl_media.py").write_text(PLAYED_GHL_MEDIA)
+        host = host_module.OpenClawHost(self.folder / "ws", home=home, settings={
+            "GOHIGHLEVEL_API_KEY": token, "GOHIGHLEVEL_LOCATION_ID": "location-a", "GHL_LOCATION_ID": "location-a"})
+        run_child, answers = host.run_child, []
+        host.run_child = lambda argv, **more: answers.append(run_child(argv, **more)) or answers[-1]
+        for location in ("location-a", "location-z"):
+            self.assertEqual({"connected": "yes", "how_read": "Read from the funnel record through Skill 6."},
+                             providers.domain_around(host)("client-a", location, {}), location)
+            self.assertEqual({"ok": True, "value": [{"locationId": location, "domainId": "domain-1"}]}, json.loads(answers[-1]["output"]))
+        bare = host_module.OpenClawHost(self.folder / "ws", home=home, settings={})
+        self.assertEqual("unknown", providers.domain_around(bare)("client-a", "location-a", {})["connected"], "no access, no answer")
 
     def test_the_default_operation_reader_asks_skill6s_own_probe(self):
         asked = []

@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sys
 import urllib.parse
 from functools import lru_cache
 from pathlib import Path
@@ -19,6 +20,21 @@ from ufa.core.contracts import tables
 
 NO_BROWSER_STEP = ("Skill 6 found no browser it can drive on this machine. Run its capability probe here and "
                    "set up the browser it asks for.")
+# The location's own private integration token, by name. The location-id settings are left out on purpose: the host
+# blanks every value it hands a child, and this answer has to show which location each funnel belongs to.
+FUNNEL_READ_SETTINGS = ("GOHIGHLEVEL_API_KEY", "GHL_API_KEY", "GOHIGHLEVEL_LOCATION_PIT", "GHL_LOCATION_PIT")
+_FUNNEL_CHILD = r'''
+import json, os, sys
+request = json.load(sys.stdin)
+sys.path.insert(0, os.path.join(request["skill_folder"], "tools"))
+try:
+    import ghl_funnels_read
+    funnels = ghl_funnels_read.list_funnels(request["args"]["location_id"])
+    answer = {"ok": True, "value": [{key: row[key] for key in ("locationId", "domainId") if key in row} for row in funnels]}
+except Exception as exc:
+    answer = {"ok": False, "error_type": type(exc).__name__}
+print(json.dumps(answer))
+'''
 
 
 class RouteMissing(LookupError):
@@ -43,11 +59,51 @@ def operations_around(host):
 
 
 def domain_around(host):
-    """Whether a domain is connected, and how that was read. A caller that reads the funnel
-    record (Skill 29's reference, caf, or Skill 6's split refusal) supplies its own reader."""
+    """Whether a funnel of this location has a domain, from Skill 6's own read-only funnel list, started through the
+    host the way bridge.py starts Skill 6. `domainId` comes from HighLevel's public example and is not yet proven
+    live, so a list that does not carry it, or does not come, is unknown with the reason and never a guess."""
     def read(client_id, location_id, binding):
-        return {"connected": "unknown", "how_read": "No funnel record read is available for this location."}
+        connected, how_read = _funnel_domain(host, location_id)
+        return {"connected": connected, "how_read": how_read}
     return read
+
+
+def _funnel_domain(host, location_id):
+    try:
+        folder = host.skill_folder(6) if host is not None else None
+        if not folder:
+            return "unknown", "Skill 6 is not on this machine, so the funnel record could not be read."
+        request = json.dumps({"skill_folder": str(folder), "op": "list_funnels", "args": {"location_id": location_id}})
+        child = host.run_child([sys.executable, "-c", _FUNNEL_CHILD, "ufa-skill6"], input_text=request,
+                               optional_settings=FUNNEL_READ_SETTINGS, timeout_seconds=180)
+    except Exception:  # noqa: BLE001 - a read that could not start is unknown, never an error
+        return "unknown", "Skill 6's funnel read could not be started on this machine."
+    if child["timed_out"]:
+        return "unknown", "Skill 6 did not read this location's funnels in time."
+    if child["exit_code"] != 0:
+        return "unknown", "Skill 6 could not read this location's funnels."
+    unreadable = "unknown", "Skill 6's answer about this location's funnels was not readable."
+    try:
+        answer = json.loads(child["output"].splitlines()[-1])
+    except (IndexError, ValueError):
+        return unreadable
+    if not isinstance(answer, dict):
+        return unreadable
+    if answer.get("ok") is not True:
+        return "unknown", "Skill 6 could not read this location's funnels."
+    funnels = answer.get("value")
+    if not isinstance(funnels, list) or not all(isinstance(row, dict) for row in funnels):
+        return unreadable
+    if not funnels:
+        return "unknown", "This location has no funnel yet, so there is no funnel record that could show a domain."
+    if any(row.get("locationId", location_id) != location_id for row in funnels):
+        return "unknown", "Skill 6's answer holds a funnel of another location, so it was not used."
+    domains = [row.get("domainId", False) for row in funnels]  # False: the record does not carry the field
+    if any(isinstance(domain, str) and domain.strip() for domain in domains):
+        return "yes", "Read from the funnel record through Skill 6."
+    if all(domain is None or domain == "" for domain in domains):
+        return "no", "Read from the funnel record through Skill 6: no funnel of this location has a domain."
+    return "unknown", "The funnel record read through Skill 6 does not say whether a domain is connected."
 
 
 def view_around(host):

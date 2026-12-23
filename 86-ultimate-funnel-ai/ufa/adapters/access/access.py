@@ -10,8 +10,8 @@ The reads the report stands on are supplied by the caller (stand-ins in tests):
   view_reader(client_id, run_id, *, after=None, location_id=None) -> run_view dict, None, or RouteMissing
   prereq_reader(client_id, location_id, binding) -> [plain lines]
 With none supplied, `providers.py` answers: Skill 6's own probe says which of its operations this
-machine has a route for, a domain is unknown until a funnel record is read, and Command Center is asked
-directly for the run view. Every line the report carries is redacted of secret values.
+machine has a route for, Skill 6's read-only funnel list says whether a domain is connected, and Command
+Center is asked directly for the run view. Every line the report carries is redacted of secret values.
 """
 from __future__ import annotations
 
