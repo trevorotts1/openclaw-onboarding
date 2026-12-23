@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-23T16:42:10Z",
+  "generated_at": "2026-12-23T17:03:55Z",
   "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -229,28 +229,28 @@
       "bytes": 4974
     },
     "funnel-optimization/UFA-01-CAMPAIGN-SETUP.md": {
-      "sha256": "f4020106029ffdadb673502f18a730c6d28d4c57936f7280cb254d4f9c90ad29",
-      "bytes": 3944
+      "sha256": "5d211208b1acf0a49be9e0d4dfd8c7e36dbb1a1342d695b0309f208b86b80303",
+      "bytes": 4702
     },
     "funnel-optimization/UFA-02-ADS-AND-LAUNCH-GATE.md": {
-      "sha256": "ba5eb1e8f43e3c8c375e2e0bd834681996f2aa068bee4b40af7c80de0ad9ca7d",
-      "bytes": 4147
+      "sha256": "a3d0e324a48debcdf5c9ae9b79b7a4928a4ef19a17c1ad40a43259a3832b9292",
+      "bytes": 5255
     },
     "funnel-optimization/UFA-03-PAGES-IN-CONVERT-AND-FLOW.md": {
       "sha256": "2d8f476864a4e20cfedd2198dff2889ecd752119a92995cce17311282845a8aa",
       "bytes": 5533
     },
     "funnel-optimization/UFA-04-FORMS-FIELDS-TAGS-WORKFLOWS.md": {
-      "sha256": "56e9dc5a2108896380f01360dcb74a030a9a54da7c48f189032649cd6403faa1",
-      "bytes": 4023
+      "sha256": "d6a1331692eee190a4e4d0871a53e22c201d1ac757468027309aefde9923275e",
+      "bytes": 5204
     },
     "funnel-optimization/UFA-05-TRACKING-TESTS-WEEKLY-REPORT.md": {
-      "sha256": "6651cbe812107bdd9e8aa3210426a454bad336bc2bec2f3078c5445ed6e3e7a1",
-      "bytes": 4639
+      "sha256": "44991f3d7f216fdf8df196f26f18d89c3dd3b0eaf940b910595167674cffac7a",
+      "bytes": 5848
     },
     "funnel-optimization/UFA-06-ALERTS-UNDO-RECOVERY.md": {
-      "sha256": "b5fc3cd4d6c5f112b16f630773747f731d46f2ff379cd628d75daf8633c23a73",
-      "bytes": 4366
+      "sha256": "807c84c13371e2f949882d0667adf101f4ab05f53ac65ee633a41b8af4190d4e",
+      "bytes": 5393
     },
     "interdepartmental-communication-guidelines.md": {
       "sha256": "5b6f7ec3d6b00cc4c476729b49223ee49230d9f5f034cf889e0290e1204d6e94",
@@ -413,8 +413,8 @@
       "bytes": 3834
     },
     "signature-page-craft/UFA-07-3-VERSION-B-AND-LEARNING.md": {
-      "sha256": "c6b4e446f57271f79ca47b7373d457f910c6e7bc16893ba61d8ba1b2b57ba11e",
-      "bytes": 4132
+      "sha256": "5f3469de753d1a3e77d3565e2d56796e1496bad92b8c8963cef6a5c179c1d4c6",
+      "bytes": 4766
     },
     "social-media-craft/MASTER-SOCIAL-QC-AUTOFAIL-RULESET.md": {
       "sha256": "a75217bafc536232eb846326159b0ef25954bc2a555f1b91582c15d79a600efa",
