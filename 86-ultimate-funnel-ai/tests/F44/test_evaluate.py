@@ -111,17 +111,42 @@ class TestQualityGate(unittest.TestCase):
             ok, why = calc.quality_gate(example("experiment"), a, b)
             self.assertIsNone(ok, why)
 
+    def test_a_zero_mature_base_is_not_ready_even_with_no_minimum(self):
+        experiment = example("experiment", quality={**example("experiment")["quality"], "min_mature_per_arm": 0})
+        full = {"registration": 112, "attendance": 91}
+        for mature in ({"attendance": 56}, {"registration": 0, "attendance": 56}):
+            a = self.counts(700, 70, mature)
+            b = self.counts(700, 112, full)
+            self.assertFalse(calc.maturity(experiment, a, b)[0])
+            ok, why = calc.quality_gate(experiment, a, b)
+            self.assertIsNone(ok, why)
+        a = self.counts(700, 70, {"registration": 70, "attendance": 56})
+        b = self.counts(700, 112, {"attendance": 91})
+        self.assertFalse(calc.maturity(experiment, a, b)[0])
+        self.assertIsNone(calc.quality_gate(experiment, a, b)[0])
+
 
 class TestTimeBoundary(unittest.TestCase):
     def test_enrollment_then_both_windows_then_one_decision(self):
-        experiment, start = example("experiment"), "2026-12-01T00:00:00Z"
-        early = calc.time_boundary(experiment, started_at=start, as_of="2026-12-10T00:00:00Z", assigned=1400)
+        experiment, start, cut = example("experiment"), "2026-12-01T00:00:00Z", "2026-12-15T00:00:00Z"
+        early = calc.time_boundary(experiment, started_at=start, enrollment_ended_at=cut,
+                                   as_of="2026-12-10T00:00:00Z", assigned=1400)
         self.assertEqual(("enrolling", "2026-12-15T00:00:00Z", "2026-12-22T00:00:00Z"),
                          (early.state, early.enrollment_ends_at, early.decides_at))
-        window = calc.time_boundary(experiment, started_at=start, as_of="2026-12-20T00:00:00Z", assigned=1400)
+        window = calc.time_boundary(experiment, started_at=start, enrollment_ended_at=cut,
+                                    as_of="2026-12-20T00:00:00Z", assigned=1400)
         self.assertEqual("waiting", window.state)
-        ready = calc.time_boundary(experiment, started_at=start, as_of="2026-12-22T00:00:00Z", assigned=1400)
+        ready = calc.time_boundary(experiment, started_at=start, enrollment_ended_at=cut,
+                                   as_of="2026-12-22T00:00:00Z", assigned=1400)
         self.assertEqual("ready", ready.state)
+
+    def test_without_an_enrollment_end_a_reached_sample_waits_to_the_latest_legal_end(self):
+        experiment, start = example("experiment"), "2026-12-01T00:00:00Z"
+        boundary = calc.time_boundary(experiment, started_at=start, as_of="2026-12-20T00:00:00Z", assigned=1400)
+        self.assertEqual(("enrolling", "2027-01-12T00:00:00Z", "2027-01-19T00:00:00Z"),
+                         (boundary.state, boundary.enrollment_ends_at, boundary.decides_at))
+        self.assertEqual("waiting", calc.time_boundary(experiment, started_at=start, as_of="2027-01-15T00:00:00Z", assigned=1400).state)
+        self.assertEqual("ready", calc.time_boundary(experiment, started_at=start, as_of="2027-01-19T00:00:00Z", assigned=1400).state)
 
     def test_a_low_volume_plan_waits_to_the_42_day_stop_then_still_waiting_for_the_sample(self):
         experiment, start = example("experiment"), "2026-12-01T00:00:00Z"

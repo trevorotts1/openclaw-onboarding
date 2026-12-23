@@ -143,18 +143,42 @@ class TestGatesAndVerdicts(DecisionCase):
     def test_the_time_boundary_waits_then_decides_once(self):
         a = counts(700, 70, mature=QUALITY_OK_A)
         b = counts(700, 112, mature=QUALITY_OK_B)
-        start = "2026-12-01T00:00:00Z"
+        start, cut = "2026-12-01T00:00:00Z", "2026-12-15T00:00:00Z"
         for moment in (datetime(2026, 12, 10, tzinfo=timezone.utc), datetime(2026, 12, 20, tzinfo=timezone.utc)):
             self.clock.time = moment
-            found = self.decide(a, b, started_at=start)
+            found = self.decide(a, b, started_at=start, enrollment_ended_at=cut)
             self.assertEqual("wait", found["verdict"])
             self.assertIsNone(found["number_verdict"])
             self.assertEqual("2026-12-15T00:00:00Z", found["cutoff"])
         self.clock.time = datetime(2026, 12, 22, tzinfo=timezone.utc)
-        ready = self.decide(a, b, started_at=start)
+        ready = self.decide(a, b, started_at=start, enrollment_ended_at=cut)
         self.assertEqual("recommend_b", ready["verdict"])
         self.assertEqual("2026-12-15T00:00:00Z", ready["cutoff"])
         self.assertEqual("2026-12-22T00:00:00Z", ready["decided_at"])
+
+    def test_without_an_enrollment_end_the_time_boundary_never_decides_early(self):
+        a = counts(700, 70, mature=QUALITY_OK_A)
+        b = counts(700, 112, mature=QUALITY_OK_B)
+        start = "2026-12-01T00:00:00Z"
+        self.clock.time = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        found = self.decide(a, b, started_at=start)
+        self.assertEqual(("wait", "2027-01-12T00:00:00Z"), (found["verdict"], found["cutoff"]))
+        self.assertIsNone(found["number_verdict"])
+        self.clock.time = datetime(2027, 1, 19, tzinfo=timezone.utc)
+        ready = self.decide(a, b, started_at=start)
+        self.assertEqual("recommend_b", ready["verdict"])
+        self.assertEqual("2027-01-12T00:00:00Z", ready["cutoff"])
+
+    def test_a_zero_mature_base_with_no_minimum_returns_a_checked_decision(self):
+        experiment = example("experiment", quality={**example("experiment")["quality"], "min_mature_per_arm": 0})
+        for mature_a, mature_b in (({"registration": 0, "attendance": 56}, {"registration": 0, "attendance": 91}),
+                                   ({"attendance": 56}, {"registration": 112, "attendance": 91}),
+                                   ({"registration": 70, "attendance": 56}, {"attendance": 91})):
+            found = records.check("decision", self.decide(
+                counts(700, 70, mature=mature_a), counts(700, 112, mature=mature_b), experiment=experiment))
+            self.assertEqual("wait", found["verdict"])
+            self.assertIsNone(found["number_verdict"]["winner"])
+            self.assertIsNone(found["number_verdict"]["quality_ok"])
 
     def test_a_low_volume_test_stays_open_and_then_waits_for_its_sample(self):
         a, b, start = counts(300, 75), counts(300, 120), "2026-12-01T00:00:00Z"

@@ -89,7 +89,8 @@ def time_boundary(experiment, *, started_at, as_of, enrollment_ended_at=None, as
 
     Enrollment runs to the first daily cutoff with the planned total and min_days behind it, and
     never past max_enrollment_days. The longer of the outcome and quality windows then runs before
-    the one decision (REA rule 4).
+    the one decision (REA rule 4). Without an explicit enrollment end the latest legal day is used:
+    running totals alone never show the first cutoff at which the sample target was reached.
     """
     rule = experiment["stopping_rule"]
     min_days, max_days = rule["min_days"], rule["max_enrollment_days"]
@@ -106,9 +107,6 @@ def time_boundary(experiment, *, started_at, as_of, enrollment_ended_at=None, as
             raise Refusal("enrollment cannot end before the test starts")
         if ended > latest:
             raise Refusal("enrollment cannot run past max_enrollment_days")
-    elif assigned is not None and assigned >= rule["target_total"]:
-        # shortcut: the exact first daily cutoff is not known from totals alone; the earliest legal day stands in.
-        ended = earliest
     else:
         ended = latest
     window = max(experiment["outcome"]["window_days"], experiment["quality"]["window_days"])
@@ -180,6 +178,8 @@ def maturity(experiment, a, b):
         return False, "the outcome counts hold no mature records yet"
     metric, base = rule["metric"], experiment["outcome"]["metric"]
     base_a, base_b = m_a.get(base, 0), m_b.get(base, 0)
+    if base_a == 0 or base_b == 0:
+        return False, f"no mature {base} records are counted in an arm yet ({base_a} and {base_b})"
     if base_a < rule["min_mature_per_arm"] or base_b < rule["min_mature_per_arm"]:
         return False, (f"fewer than {rule['min_mature_per_arm']} mature {base} records in an arm "
                        f"({base_a} and {base_b})")
