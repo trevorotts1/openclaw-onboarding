@@ -49,6 +49,43 @@ properties. Only resolved values are emitted: a missing brand value
 produces **no** variable, so components fall back to inherited page
 styling rather than an invented brand value.
 
+## Design system 2 foundation
+
+`resolve_tokens(brand, foundation=True, design_style="A"|"B"|"C")` adds
+one key, `foundation`, built from `../foundation.json` and the brand's
+own colors. Without `foundation=True` the document and the CSS are
+exactly what they were before.
+
+| Part | CSS variables |
+|---|---|
+| Eight fluid type sizes with a line height each | `--sl-text-<step>`, `--sl-leading-<step>` |
+| Line lengths | `--sl-measure-phone`, `--sl-measure-desktop` |
+| Ten spacing steps and the section rhythm | `--sl-space-1` to `--sl-space-10`, `--sl-section-rhythm` |
+| Corners of the client's style (A square, B round, C soft) | `--sl-radius-sm/md/lg/pill/button` |
+| Four shadows and a hairline, from the brand's dark color | `--sl-shadow-1` to `--sl-shadow-4`, `--sl-hairline` |
+| Three durations and two easings | `--sl-duration-*`, `--sl-ease-*` |
+| The text color that is safe on a ground | `--sl-color-on-accent`, `--sl-color-on-ground-dark`, `--sl-color-on-ground-light` |
+| See-through mixes, off by default | `--sl-mix-*` |
+
+`page_css(resolution)` adds the rules that use those variables. With the
+foundation it also gives the popup button (`.sl-popup-submit`) the label
+color that is safe on the brand's accent, so a design system 2 page
+includes `page_css()`, not `tokens_to_css()` alone. The rule is not in
+`../design.css`: Skill 71 refuses a `design.css` whose SHA-256 is not the
+recorded one, and a page without the foundation keeps today's style.
+
+`foundation.safe_pairs` lists every text color on every ground with its
+contrast and one of `body` (4.5 to 1 or more), `large type only` (3 to
+4.5) or `never` (under 3). An extra palette color is listed as
+`palette.<key>`.
+
+Two optional brand keys are read. `type_sizes` (`small`, `body` or
+`opening`, in px on a phone) replaces a size; a value under its floor
+(16, 18, 40) is refused by name. `allow_own_color_mixes: true` switches
+the mixes on. A palette value that is not `#RRGGBB` is refused by name.
+When no brand color is safe on a ground, that `--sl-color-on-*` variable
+is not written and `missing` names it with the state `no_safe_pair`.
+
 ## Failure behavior
 
 Missing brand data is never invented: no fallback palette, no default
@@ -63,3 +100,7 @@ reports the missing state.
 brand; a second, different brand resolves to its own values (nothing is
 hardcoded to one client); sentinel values resolve to `None` and are
 named in `missing`; CSS output omits unresolved variables.
+`tests/test_foundation.py`: the design system 2 foundation, and the
+default output byte for byte against `tests/golden/`.
+`tests/test_design_guard.py`: the GitHub guard pair that runs every
+test folder under the design folder.
