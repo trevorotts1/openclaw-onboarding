@@ -3,12 +3,14 @@
 Source: ufa/studio/design_import/figma.py. Reads the paste link (one frame, or a whole
 file to list its top frames) and speaks to Figma's REST API with the client's own
 read-only token (`file_content:read`), kept in the host's secret store under
-TOKEN_SETTING. The token is sent in the X-Figma-Token header to api.figma.com only;
-it is never put in a URL, a picture download, a record, a log or an error message.
+TOKEN_SETTING. The token is sent in the X-Figma-Token header to api.figma.com only:
+API calls refuse redirects so it is never carried to another address, and it is never
+put in a URL, a picture download, a record, a log or an error message.
 The calls are the three of F106: the frame's layer tree (strict group), one rendered
-PNG of the frame (strict group) and the download links for the pictures used inside
-the frame (next group). A 429 refusal is reported with the time to try again and is
-never retried by this client.
+PNG of the frame and its inside picture nodes (strict group) and the download links
+for the pictures used inside the frame (next group). A 429 refusal is reported with
+the time to try again and is never retried by this client. Picture bodies are read
+up to 40 MB.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ TOKEN_SETTING = "FIGMA_ACCESS_TOKEN"
 API_BASE = "https://api.figma.com/v1"
 TIMEOUT_SECONDS = 30
 RATE_LIMIT_DEFAULT_SECONDS = 60
+MAX_BODY_BYTES = 40 * 1024 * 1024
 FILE_KEY_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
 NODE_COLON_RE = re.compile(r"^[0-9]+:[0-9]+$")
 NODE_DASH_RE = re.compile(r"^[0-9]+-[0-9]+$")
@@ -147,8 +150,9 @@ class FigmaClient:
     def list_top_frames(self, file_key):
         return self._api(f"/files/{urllib.parse.quote(file_key, safe='')}", {"depth": "2"})
 
-    def get_frame_image(self, file_key, node_id):
-        return self._api(f"/images/{urllib.parse.quote(file_key, safe='')}", {"ids": node_id, "format": "png"})
+    def get_frame_image(self, file_key, node_ids):
+        ids = node_ids if isinstance(node_ids, str) else ",".join(str(item) for item in node_ids)
+        return self._api(f"/images/{urllib.parse.quote(file_key, safe='')}", {"ids": ids, "format": "png"})
 
     def get_image_fills(self, file_key):
         return self._api(f"/files/{urllib.parse.quote(file_key, safe='')}/images")
@@ -205,11 +209,25 @@ class FigmaClient:
         raise FigmaError("provider_refused", f"{what} answered with status {code}.")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """An API call never follows a redirect, so the token never leaves api.figma.com."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _urllib_http(method, url, headers, timeout_seconds):
     request = urllib.request.Request(url, headers=dict(headers), method=method)
+    opener = _OPENER.open if "X-Figma-Token" in headers else urllib.request.urlopen
     try:
-        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
-            return response.getcode(), dict(response.headers.items()), response.read() or b""
+        with opener(request, timeout=timeout_seconds) as response:
+            body = response.read(MAX_BODY_BYTES + 1) or b""
+            if len(body) > MAX_BODY_BYTES:
+                raise FigmaError("check_failed", "Figma returned a picture that is too large to keep.")
+            return response.getcode(), dict(response.headers.items()), body
     except urllib.error.HTTPError as exc:
         body = exc.read() if exc.fp is not None else b""
         return exc.code, dict(exc.headers.items()) if exc.headers is not None else {}, body or b""

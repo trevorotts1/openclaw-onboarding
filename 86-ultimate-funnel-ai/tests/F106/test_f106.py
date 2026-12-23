@@ -19,6 +19,7 @@ from ufa.studio.design_import import (  # noqa: E402
     FigmaClient, FigmaError, LinkError, NOT_BROUGHT, parse_figma_link,
 )
 from ufa.studio.design_import.design_import import _Budget  # noqa: E402
+import ufa.studio.design_import.figma as figma_module  # noqa: E402
 
 EXPECTED_PAYLOAD = {
     "campaign_run_id": "run-a",
@@ -38,7 +39,7 @@ EXPECTED_PAYLOAD = {
     "file_version": "1234567890",
     "not_brought": list(fx.EXPECTED_NOT_BROUGHT),
 }
-FRAME_CALLS = [("get_file_tree", "demoFileKey", "1:2"), ("get_frame_image", "demoFileKey", "1:2"),
+FRAME_CALLS = [("get_file_tree", "demoFileKey", "1:2"), ("get_frame_image", "demoFileKey", "1:2,1:4,1:8"),
                ("get_image_fills", "demoFileKey")]
 FRAME_FILES = ["runs/client-a/run-a/design-import/demoFileKey/1-2/frame.png",
                "runs/client-a/run-a/design-import/demoFileKey/1-2/picture-1.png",
@@ -49,6 +50,26 @@ NOT_BROUGHT_PHRASES = ("working layout", "font files", "components", "prototype 
 def planted_token():
     """A fake token composed here: the full value never appears in any file or stored output."""
     return "-".join(("figd", "test", "planted", "0" * 8))
+
+
+class _Reply:
+    """A stand-in HTTP response for the urllib transport tests: no socket is opened."""
+
+    def __init__(self, status, headers, body):
+        self.status, self.headers, self.body, self.read_sizes = status, dict(headers), body, []
+
+    def getcode(self):
+        return self.status
+
+    def read(self, size=-1):
+        self.read_sizes.append(size)
+        return self.body if size is None or size < 0 else self.body[:size]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
 
 class TestLinksF106A1(unittest.TestCase):
@@ -134,8 +155,8 @@ class TestFrameImportF106A1(unittest.TestCase):
         # saved responses only: three Figma API calls on the named frame, plus the signed downloads
         self.assertEqual(FRAME_CALLS, world.figma.calls)
         self.assertEqual(3, world.figma.api_calls)
-        self.assertEqual([fx.FRAME_URL, fx.PIC1_URL, fx.PIC2_URL], world.figma.downloads)
-        self.assertEqual(3, len(world.figma.downloads))
+        self.assertEqual([fx.FRAME_URL, fx.PIC1_URL, fx.PIC2_URL, fx.PIC2_RENDER_URL], world.figma.downloads)
+        self.assertEqual(4, len(world.figma.downloads))
 
         # only the named frame: hidden layers, the other frame and unused/hidden pictures are absent
         dumped = json.dumps([answer, world.store.events("client-a", "run-a"), world.media.calls,
@@ -372,21 +393,22 @@ class TestCallsAndRateLimitF106A3(unittest.TestCase):
         downloads = [call for call in http.calls if not call["api_host"]]
         self.assertEqual(3, client.api_calls, "three API calls for one frame import")
         self.assertEqual(3, len(api))
-        self.assertEqual([fx.FRAME_URL, fx.PIC1_URL, fx.PIC2_URL], [call["url"] for call in downloads])
-        self.assertEqual(3, client.downloads)
-        self.assertEqual(6, len(http.calls))
+        self.assertEqual([fx.FRAME_URL, fx.PIC1_URL, fx.PIC2_URL, fx.PIC2_RENDER_URL],
+                         [call["url"] for call in downloads])
+        self.assertEqual(4, client.downloads)
+        self.assertEqual(7, len(http.calls))
         self.assertTrue(all("X-Figma-Token" in call["header_names"] for call in api))
         self.assertTrue(all("X-Figma-Token" not in call["header_names"] for call in downloads))
         self.assertEqual(["https://api.figma.com/v1/files/demoFileKey/nodes?ids=1%3A2",
-                          "https://api.figma.com/v1/images/demoFileKey?ids=1%3A2&format=png",
+                          "https://api.figma.com/v1/images/demoFileKey?ids=1%3A2%2C1%3A4%2C1%3A8&format=png",
                           "https://api.figma.com/v1/files/demoFileKey/images"], [call["url"] for call in api])
         with mock.patch("urllib.request.urlopen", side_effect=AssertionError("a network call was made")) as opened:
             files = world.handle(fx.import_command(fx.FILE_LINK, command_id="c2", request_key="r2"))
         self.assertEqual("done", files["state"], files["message"])
         self.assertEqual(3, len(files["details"]["frames"]))
         self.assertEqual(4, client.api_calls, "one call for the whole-file list")
-        self.assertEqual(3, client.downloads)
-        self.assertEqual(7, len(http.calls))
+        self.assertEqual(4, client.downloads)
+        self.assertEqual(8, len(http.calls))
         self.assertEqual(0, opened.call_count)
         # no model, child, worker or message call was made
         self.assertEqual(([], [], {}), (world.host.children, world.host.workers, world.host.messages))
@@ -468,6 +490,51 @@ class TestCallsAndRateLimitF106A3(unittest.TestCase):
         self.assertEqual(("failed", "check_failed"), (answer["state"], answer["failure_code"]))
         self.assertEqual([], fx.design_records(world))
 
+    def test_api_calls_do_not_follow_redirects_and_a_302_is_provider_refused(self):
+        self.assertIsNone(figma_module._NoRedirect().redirect_request(
+            None, None, 302, "Found", {}, "https://evil.example.com/steal"))
+        token = planted_token()
+        clock = fx.Clock()
+        routes = fx.api_routes()
+        nodes_url = next(url for url in routes if "/nodes?" in url)
+        routes[nodes_url] = (302, {"Location": "https://evil.example.com/steal"}, b"")
+        world = fx.World(self, token=token)
+        http = fx.FakeHttp(routes, token=token)
+        world.imports.figma = FigmaClient(lambda: token, http=http, now=clock)
+        answer = world.handle(fx.import_command())
+        self.assertEqual(("refused", "provider_refused"), (answer["state"], answer["failure_code"]))
+        self.assertIn("status 302", answer["message"])
+        self.assertEqual(1, len(http.calls), "no second request after a redirect")
+        self.assertEqual([], fx.design_records(world))
+
+        # the real transport uses the no-redirect opener for token headers, and urlopen for pictures
+        reply = _Reply(302, {"Location": "https://evil.example.com/steal"}, b"")
+        with mock.patch.object(figma_module._OPENER, "open", return_value=reply) as opened, \
+                mock.patch("urllib.request.urlopen", side_effect=AssertionError("urlopen used for an API call")):
+            status, headers, body = figma_module._urllib_http(
+                "GET", "https://api.figma.com/v1/files/demoFileKey", {"X-Figma-Token": token}, 30)
+        self.assertEqual((302, {"Location": "https://evil.example.com/steal"}, b""), (status, headers, body))
+        self.assertEqual(1, opened.call_count)
+        picture = _Reply(200, {"Content-Type": "image/png"}, fx.PIC1_PNG)
+        with mock.patch("urllib.request.urlopen", return_value=picture) as opened, \
+                mock.patch.object(figma_module._OPENER, "open", side_effect=AssertionError("opener used for a picture")):
+            self.assertEqual(fx.PIC1_PNG, FigmaClient(lambda: token).download(fx.PIC1_URL))
+        self.assertEqual(1, opened.call_count)
+
+    def test_a_picture_answer_over_40_mb_is_refused_as_too_large(self):
+        limit = 40 * 1024 * 1024
+        reply = _Reply(200, {"Content-Type": "image/png"}, fx.PNG + b"x" * (limit - len(fx.PNG) + 1))
+        client = FigmaClient(lambda: planted_token())
+        with mock.patch("urllib.request.urlopen", return_value=reply) as opened:
+            with self.assertRaises(FigmaError) as caught:
+                client.download(fx.PIC2_URL)
+        self.assertEqual("check_failed", caught.exception.code)
+        self.assertIn("too large", caught.exception.message)
+        self.assertEqual([limit + 1], reply.read_sizes)
+        self.assertEqual(1, opened.call_count)
+        self.assertEqual(0, client.api_calls)
+        self.assertEqual(1, client.downloads)
+
     def test_a_transport_failure_is_unavailable_and_not_retried(self):
         token = planted_token()
         world = fx.World(self, token=token)
@@ -482,6 +549,40 @@ class TestCallsAndRateLimitF106A3(unittest.TestCase):
 
 
 class TestMediaAndWallF106A4(unittest.TestCase):
+    def test_a_jpeg_picture_inside_the_frame_is_stored_as_its_png_render(self):
+        world = fx.World(self)
+        answer = world.handle(fx.import_command())
+        self.assertEqual("done", answer["state"], answer["message"])
+        self.assertEqual(3, world.figma.api_calls)
+        self.assertEqual(2, len(answer["details"]["picture_refs"]))
+        stored = world.host.fetch_file("client-a", "run-a", FRAME_FILES[2])
+        self.assertTrue(stored.startswith(fx.PNG), "picture 2 is stored as PNG bytes")
+        self.assertEqual(fx.PIC2_PNG, stored)
+        self.assertFalse(world.figma.pictures[fx.PIC2_URL].startswith(fx.PNG))
+        self.assertEqual([fx.FRAME_URL, fx.PIC1_URL, fx.PIC2_URL, fx.PIC2_RENDER_URL], world.figma.downloads)
+
+        # the stand-in media library refuses JPEG bytes the same way F14 does
+        jpeg_file = world.host.keep_file("client-a", "run-a", "runs/client-a/run-a/jpeg-check.jpg", fx.PIC2_JPEG)
+        jpeg_command = copy.deepcopy(world.media.calls[0])
+        jpeg_command["inputs"].update(file=jpeg_file, sha256=hashlib.sha256(fx.PIC2_JPEG).hexdigest())
+        refused = fx.FakeMedia(world.host, world.clock).handle(jpeg_command)
+        self.assertEqual(("refused", "invalid_input"), (refused["state"], refused["failure_code"]))
+        self.assertIn("is not a PNG picture", refused["message"])
+
+    def test_a_jpeg_picture_with_no_png_render_fails_before_anything_is_stored(self):
+        saved = fx.load_saved()
+        del saved["frame_image"]["images"]["1:8"]
+        world = fx.World(self, figma=fx.SavedFigma(saved=saved))
+        answer = world.handle(fx.import_command(origin=fx.ORIGIN))
+        self.assertEqual(("failed", "check_failed"), (answer["state"], answer["failure_code"]))
+        self.assertIn("Figma gave no PNG picture for one picture inside the frame.", answer["message"])
+        self.assertEqual(3, world.figma.api_calls)
+        self.assertEqual([fx.FRAME_URL, fx.PIC1_URL, fx.PIC2_URL], world.figma.downloads)
+        self.assertEqual([], world.media.calls, "the media library was not called at all")
+        self.assertEqual([], fx.design_records(world))
+        self.assertEqual([], fx.all_cards(world))
+        self.assertEqual([], list(Path(world.folder).iterdir()))
+
     def test_every_picture_must_go_into_f14s_media_library_or_nothing_is_stored(self):
         missing = fx.World(self, media=False)
         answer = missing.handle(fx.import_command())
@@ -510,7 +611,7 @@ class TestMediaAndWallF106A4(unittest.TestCase):
         self.assertEqual(FRAME_CALLS, world.figma.calls)
         self.assertEqual(["demoFileKey"], [call[1] for call in world.figma.calls if call[0] == "get_file_tree"])
         self.assertEqual(["1:2"], [call[2] for call in world.figma.calls if call[0] == "get_file_tree"])
-        self.assertEqual([fx.FRAME_URL, fx.PIC1_URL, fx.PIC2_URL], world.figma.downloads)
+        self.assertEqual([fx.FRAME_URL, fx.PIC1_URL, fx.PIC2_URL, fx.PIC2_RENDER_URL], world.figma.downloads)
         self.assertEqual(FRAME_FILES, [call["inputs"]["file"] for call in world.media.calls])
         self.assertNotIn("https://s3.example.com/other-frame.png", world.figma.downloads)
         self.assertNotIn("https://s3.example.com/unused.png", world.figma.downloads)
@@ -603,15 +704,20 @@ class TestNotBroughtAndCardF106A5(unittest.TestCase):
         self.assertEqual(2, len(fx.all_cards(world)))
         self.assertEqual({"door": "chat"}, fx.all_cards(world)[-1]["origin"])
 
-    def test_design_still_imports_when_the_frozen_card_event_contract_lacks_the_design_kind(self):
+    def test_a_store_that_refuses_the_card_contract_makes_the_import_raise_not_answer_done(self):
+        class RefusingStore(fx.DesignStore):
+            def emit(self, event):
+                if event.get("card_kind") == "design":
+                    raise records.ContractError("card_event", [])
+                return super().emit(event)
+
         world = fx.World(self)
-        world.store = fx.StoreStandIn(host=world.host, now=world.clock)
+        world.store = RefusingStore(host=world.host, now=world.clock)
         world.imports = fx.DesignImport(world.store, world.host, world.clock, media=world.media, figma=world.figma)
-        answer = world.handle(fx.import_command(origin=fx.ORIGIN))
-        self.assertEqual("done", answer["state"], answer["message"])
-        self.assertEqual(EXPECTED_PAYLOAD, answer["details"])
-        self.assertEqual(1, len(fx.design_records(world)))
-        self.assertEqual([], fx.design_cards(world))
+        with self.assertRaises(records.ContractError):
+            world.handle(fx.import_command(origin=fx.ORIGIN))
+        self.assertEqual([], fx.design_records(world))
+        self.assertEqual([], fx.all_cards(world))
 
 
 class TestF64ContractAndDispatcher(unittest.TestCase):
