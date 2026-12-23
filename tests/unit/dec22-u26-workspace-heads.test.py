@@ -1351,11 +1351,14 @@ class UpdaterSkip(Consolidated):
         self.assertIn("STATUS=consolidated", out, out)
 
 
-class CronStoreEmpty(unittest.TestCase):
-    """An empty cron_jobs table is not a readable store (Linux e2e shape B
-    second pass: every CLI job read as 'only in the CLI list')."""
+class CronStoreStrict(unittest.TestCase):
+    """Main's rule through _cron_inventory: an empty cron_jobs table is a
+    readable store holding zero jobs. CLI jobs against it refuse by name;
+    zero jobs on both sides read as zero with or without a
+    full-visibility switch. The CLI list and the switch are faked; the
+    store read is the real one over a real empty table."""
 
-    def test_empty_cron_table_reads_as_no_store(self):
+    def _inventory(self, cli_jobs, flagged):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             db = root / "state" / "openclaw.sqlite"
@@ -1363,13 +1366,24 @@ class CronStoreEmpty(unittest.TestCase):
             con = sqlite3.connect(str(db))
             con.execute("CREATE TABLE cron_jobs (job_json TEXT, sort_order INTEGER)")
             con.commit(); con.close()
-            self.assertEqual(conv._cron_jobs_from_db(root), ([], False))
-            con = sqlite3.connect(str(db))
-            con.execute("INSERT INTO cron_jobs VALUES (?, 0)", ('{"id": "j1"}',))
-            con.commit(); con.close()
-            jobs, ok = conv._cron_jobs_from_db(root)
-            self.assertTrue(ok)
-            self.assertEqual([j["id"] for j in jobs], ["j1"])
+            with mock.patch.object(conv, "_cron_list",
+                                   return_value=(list(cli_jobs), True)), \
+                    mock.patch.object(conv, "_openclaw", return_value="stub"), \
+                    mock.patch.object(conv, "_cron_full_visibility_flag",
+                                      return_value="--all" if flagged else ""):
+                return conv._cron_inventory(conv.Box(str(root)))
+
+    def test_cli_jobs_against_empty_store_refuse_naming_the_job(self):
+        _jobs, ok, why = self._inventory([{"id": "j1"}], flagged=True)
+        self.assertFalse(ok, why)
+        self.assertIn("j1", why)
+        self.assertIn("only in the CLI list (store missing it)", why)
+
+    def test_zero_jobs_on_both_sides_read_as_zero_with_switch(self):
+        self.assertEqual(self._inventory([], flagged=True), ([], True, ""))
+
+    def test_zero_jobs_on_both_sides_read_as_zero_without_switch(self):
+        self.assertEqual(self._inventory([], flagged=False), ([], True, ""))
 
 
 del Consolidated  # a base class, not a test case

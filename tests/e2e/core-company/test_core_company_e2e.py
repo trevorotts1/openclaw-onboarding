@@ -625,9 +625,10 @@ def scenario_1(base, report):
                     for key, value in entries_of(read_json(config)).items()}
     mat = subprocess.run(["bash", str(MATERIALIZE)], capture_output=True, text=True,
                          env={"HOME": str(home),
-                              "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                              "PATH": "%s:%s" % (bin_dir, os.environ.get("PATH", "/usr/bin:/bin")),
                               "TMPDIR": os.environ.get("TMPDIR", tempfile.gettempdir()),
-                              "OPENCLAW_ROOT": str(root), "OC_ROOT": str(root)})
+                              "OPENCLAW_ROOT": str(root), "OC_ROOT": str(root),
+                              "FAKE_OPENCLAW_BOX": str(root)})
     ids_after_materialize = sorted(entries_of(read_json(config)))
     names_after = {key: (value or {}).get("name")
                    for key, value in entries_of(read_json(config)).items()}

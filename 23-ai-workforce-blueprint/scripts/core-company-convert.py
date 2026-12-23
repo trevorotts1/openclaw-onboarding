@@ -2106,9 +2106,7 @@ def _cron_jobs_from_db(root):
                 jobs.append(job)
             else:
                 skipped += 1
-        if not rows:
-            continue  # an empty table vouches for nothing: keep looking
-        if not jobs:
+        if rows and not jobs:
             return [], False  # every selected row failed: unreadable, never zero
         return jobs, True
     return [], False
