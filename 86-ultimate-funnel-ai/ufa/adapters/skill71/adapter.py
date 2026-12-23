@@ -16,6 +16,9 @@ and reports Skill 71's stage and section reports and its look reports as events 
 one emitter. The adapter adds no stage and no stage state itself: K03's stage reporter does, inside
 the emitter. Every event about a page points at files kept under the workspace folder through
 `host.keep_file`, the one area Command Center's file preview may read.
+
+There is no click path and no global edit: `handle(command)` is the only door, a Command is checked
+before anything runs, and no action edits a stored revision in place - every change is a new revision.
 """
 from __future__ import annotations
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
+from ufa.adapters.skill71 import skill71  # noqa: E402
 from ufa.core.contracts import records, stand_ins  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
 
@@ -130,6 +131,32 @@ class TestEveryPageIsAskedForDesignSystemTwo(unittest.TestCase):
         self.assertEqual("done", ok["state"], ok["message"])
         argv = r.called("write_intake.py")[0]
         self.assertEqual("2", argv[argv.index("--image-cap") + 1])
+
+
+class TestLandingKinds(unittest.TestCase):
+    def test_each_landing_kind_asks_skill_71_for_a_kind_it_knows(self):
+        self.assertEqual(("sales", "standard"), skill71.skill71_kind("sales"))
+        for kind in ("opt_in", "webinar", "booking", "challenge"):
+            self.assertEqual(("opt_in", "long-form"), skill71.skill71_kind(kind))
+
+    def test_a_webinar_page_is_requested_as_the_opt_in_kind(self):
+        r = rig.Rig(self)
+        base = rig.fresh_command("page.build")
+        result = r.adapter.handle({**base, "inputs": {**base["inputs"], "page_kind": "webinar"}})
+        self.assertEqual("done", result["state"], result["message"])
+        argv = r.called("write_intake.py")[0]
+        self.assertEqual("opt_in", argv[argv.index("--page-kind") + 1])
+        self.assertEqual("long-form", argv[argv.index("--page-version") + 1])
+
+    def test_a_refused_page_check_stops_the_build_before_any_revision_is_stored(self):
+        r = rig.Rig(self, check_failures={"conversion_check.py": (1, "FAIL: the first phone screen holds no button")})
+        result = build(r)
+        self.assertEqual(("failed", "check_failed"), (result["state"], result["failure_code"]))
+        self.assertIn("conversion_check.py", result["message"])
+        self.assertIsNone(r.store.get("client-a", "page_revision", "run-a:solo:A", revision=2))
+        self.assertEqual([], r.card_events())
+        self.assertEqual(2, len([e for e in r.step_events() if e["step"] == "page.section"]),
+                         "the sections Skill 71 reported are still passed on")
 
 
 class TestStageAndSectionEvents(unittest.TestCase):
