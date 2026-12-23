@@ -551,7 +551,7 @@ class AuthorityStandIn:
             reasons.append("the owner did not decide it")
         if (approval["location_id"], approval["run_id"]) != (command["location_id"], command["run_id"]):
             reasons.append("it is for another location or campaign")
-        if (request["kind"], request["action"]) != (kind, command["action"]):
+        if request["kind"] != kind or request["action"] not in tables.approved_as(command["action"]):
             reasons.append("it is for another action")
         if request["object"] != object_ref:
             reasons.append("it is for another version or another thing")

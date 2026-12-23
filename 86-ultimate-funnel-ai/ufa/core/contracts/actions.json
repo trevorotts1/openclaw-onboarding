@@ -1,11 +1,12 @@
 {
- "description": "Every action a Command may name today: the module that carries it out, the approval it needs at the moment it acts, and its input and output schemas. A later feature adds an action by registering it with the dispatcher (F09), never by editing this file.",
+ "description": "Every action a Command may name today: the module that carries it out, the approval it needs at the moment it acts, and its input and output schemas. covered_by names the larger actions whose yes also covers this one, because this is a step of them. A later feature adds an action by registering it with the dispatcher (F09), never by editing this file.",
  "actions": {
   "campaign.set_mode": {
    "module": "dispatcher",
    "owner": "F09",
    "words": "Switch between 'do it for me' and 'let me drive'",
    "approval": null,
+   "covered_by": [],
    "no_model": true,
    "jobs": [],
    "inputs": {
@@ -31,6 +32,7 @@
    "owner": "F39",
    "words": "Change words on a page to exactly these words",
    "approval": null,
+   "covered_by": [],
    "no_model": true,
    "jobs": [],
    "inputs": {
@@ -95,6 +97,7 @@
    "owner": "F39",
    "words": "Go back to an earlier version of a page",
    "approval": null,
+   "covered_by": [],
    "no_model": true,
    "jobs": [],
    "inputs": {
@@ -131,6 +134,7 @@
    "owner": "F53",
    "words": "Ask the owner for a yes",
    "approval": null,
+   "covered_by": [],
    "no_model": true,
    "jobs": [],
    "inputs": {
@@ -167,6 +171,7 @@
    "owner": "F09",
    "words": "Carry out what the owner already said yes to",
    "approval": null,
+   "covered_by": [],
    "no_model": true,
    "jobs": [],
    "inputs": {
@@ -196,6 +201,7 @@
    "owner": "F09",
    "words": "Open my campaign, or let me drive",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {"type": "object", "additionalProperties": false, "required": [], "properties": {}},
@@ -224,6 +230,7 @@
    "owner": "F06",
    "words": "Read what is already known about the offer",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["offer_facts"],
    "inputs": {"type": "object", "additionalProperties": false, "required": [], "properties": {}},
@@ -244,6 +251,7 @@
    "owner": "F06",
    "words": "Read one page of a website and keep what it says, with its address",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -283,6 +291,7 @@
    "owner": "F22",
    "words": "Build one landing page",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["landing_page"],
    "inputs": {
@@ -399,6 +408,7 @@
    "owner": "F22",
    "words": "Build version B of a page as one named idea",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["landing_page"],
    "inputs": {
@@ -495,6 +505,7 @@
    "owner": "F22",
    "words": "Change a page by asking in words",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["landing_page"],
    "inputs": {
@@ -544,6 +555,7 @@
    "owner": "F22",
    "words": "Put the one question on the default page",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["landing_page"],
    "inputs": {
@@ -603,6 +615,7 @@
    "owner": "F22",
    "words": "Check a stored page, and look at it when asked",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["landing_page"],
    "inputs": {
@@ -656,6 +669,7 @@
    "owner": "F25",
    "words": "Put a page into Convert & Flow as a draft",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
@@ -780,6 +794,7 @@
    "owner": "F25",
    "words": "Make a page live",
    "approval": "publish",
+   "covered_by": ["page.restore"],
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
@@ -824,6 +839,7 @@
    "owner": "F25",
    "words": "Put an earlier version's code back into the draft, block by block",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
@@ -889,6 +905,7 @@
    "owner": "F25",
    "words": "One step on a native form, survey or quiz",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
@@ -938,6 +955,7 @@
    "owner": "F25",
    "words": "Start or finish Convert & Flow's own split",
    "approval": "traffic_routing",
+   "covered_by": ["split.start", "split.finish"],
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
@@ -979,6 +997,7 @@
    "owner": "F25",
    "words": "Read what Convert & Flow counted for each version",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
@@ -1026,6 +1045,7 @@
    "owner": "F26",
    "words": "Read records from Convert & Flow",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["records"],
    "inputs": {
@@ -1058,6 +1078,7 @@
    "owner": "F26",
    "words": "Write one record in Convert & Flow",
    "approval": "automation_write",
+   "covered_by": ["form.prerequisites"],
    "no_model": false,
    "jobs": ["records"],
    "inputs": {
@@ -1094,6 +1115,7 @@
    "owner": "F26",
    "words": "Write the follow-up emails",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["follow_up_emails"],
    "inputs": {
@@ -1137,6 +1159,7 @@
    "owner": "F26",
    "words": "Build the follow-up as a draft that is switched off",
    "approval": "automation_write",
+   "covered_by": [],
    "no_model": false,
    "jobs": ["records"],
    "inputs": {
@@ -1189,6 +1212,7 @@
    "owner": "F26",
    "words": "Switch the follow-up on",
    "approval": "publish",
+   "covered_by": [],
    "no_model": false,
    "jobs": ["records"],
    "inputs": {
@@ -1214,6 +1238,7 @@
    "owner": "F26",
    "words": "Put an earlier follow-up back",
    "approval": "automation_write",
+   "covered_by": [],
    "no_model": false,
    "jobs": ["records"],
    "inputs": {
@@ -1239,6 +1264,7 @@
    "owner": "F24",
    "words": "Settle the fields and tags a form needs",
    "approval": "automation_write",
+   "covered_by": [],
    "no_model": false,
    "jobs": ["records"],
    "inputs": {
@@ -1313,6 +1339,7 @@
    "owner": "F21",
    "words": "Set where one ad promise leads, and which page fits which click",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -1430,6 +1457,7 @@
    "owner": "F27",
    "words": "Build one version's own copy of the form",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -1464,6 +1492,7 @@
    "owner": "F11",
    "words": "Offer ten ad ideas",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["social_ads"],
    "inputs": {
@@ -1511,6 +1540,7 @@
    "owner": "F11",
    "words": "Keep the ads the owner picked",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["social_ads"],
    "inputs": {
@@ -1543,6 +1573,7 @@
    "owner": "F12",
    "words": "Write the chosen ads in full; each is stored as a Creative",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["social_ads"],
    "inputs": {
@@ -1571,6 +1602,7 @@
    "owner": "F13",
    "words": "Order one picture; the cost is held once",
    "approval": "paid_asset_budget",
+   "covered_by": [],
    "no_model": false,
    "jobs": ["picture_direction", "picture_model", "picture_job"],
    "inputs": {
@@ -1607,6 +1639,7 @@
    "owner": "F13",
    "words": "Fetch an ordered picture; it is never ordered again",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["picture_job"],
    "inputs": {"type": "object", "additionalProperties": false, "required": ["task_id"], "properties": {"task_id": {"$ref": "common.json#/$defs/id"}}},
@@ -1639,6 +1672,7 @@
    "owner": "F14",
    "words": "Check a picture and store it in the media library",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -1682,6 +1716,7 @@
    "owner": "F16",
    "words": "Prepare the ad drafts",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["social_ads"],
    "inputs": {
@@ -1725,6 +1760,7 @@
    "owner": "F16",
    "words": "Launch the approved ads",
    "approval": "paid_launch",
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -1753,6 +1789,7 @@
    "owner": "F16",
    "words": "Read what the ad platform reports",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -1784,6 +1821,7 @@
    "owner": "F23",
    "words": "Build a funnel of several steps",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["funnel_of_steps", "direct_response_stack"],
    "inputs": {
@@ -1867,6 +1905,7 @@
    "owner": "F28",
    "words": "Give one conversation one responder",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["conversations"],
    "inputs": {
@@ -1900,6 +1939,7 @@
    "owner": "F08",
    "words": "Start a whole funnel as one order of work",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": ["whole_funnel"],
    "inputs": {
@@ -1928,6 +1968,7 @@
    "owner": "F40",
    "words": "Register one test on one page",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -2001,6 +2042,7 @@
    "owner": "F42",
    "words": "Start the split between a page's two versions",
    "approval": "traffic_routing",
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -2040,6 +2082,7 @@
    "owner": "F42",
    "words": "Read each version's visits and sign-ups",
    "approval": null,
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -2081,6 +2124,7 @@
    "owner": "F42",
    "words": "Stop the split and keep one version",
    "approval": "traffic_routing",
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -2115,6 +2159,7 @@
    "owner": "F46",
    "words": "Put the last good page back live, and prove it",
    "approval": "publish",
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {
@@ -2159,6 +2204,7 @@
    "owner": "F49",
    "words": "Send a report to the approved recipient",
    "approval": "report_delivery",
+   "covered_by": [],
    "no_model": false,
    "jobs": [],
    "inputs": {

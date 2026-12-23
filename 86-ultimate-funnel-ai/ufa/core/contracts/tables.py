@@ -23,8 +23,13 @@ def steps():
 
 
 def actions():
-    """{action name: its module, owner, words, approval, no_model, jobs, inputs, outputs, example}."""
+    """{action name: its module, owner, words, approval, covered_by, no_model, jobs, inputs, outputs, example}."""
     return _read("actions.json")["actions"]
+
+
+def approved_as(action):
+    """The actions an owner's yes may name for this one to go ahead: itself, and any it is a step of."""
+    return (action, *actions().get(action, {"covered_by": ()})["covered_by"])
 
 
 def no_model_actions():

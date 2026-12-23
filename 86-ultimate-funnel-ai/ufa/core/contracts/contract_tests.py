@@ -688,6 +688,16 @@ class AuthorityContract(Contract):
         for amount in ({"amount_minor": 5001, "currency": "USD"}, {"amount_minor": 5000, "currency": "EUR"}, None):
             self.refused(authority, asked, "paid_launch", ads, amount=amount)
 
+    def test_a_yes_covers_the_steps_it_is_made_of_and_no_other(self):
+        test = {"kind": "experiment", "id": "experiment-1", "revision": 1}
+        authority = self.plant({"kind": "traffic_routing", "action": "split.start", "object": test})
+        step = command("convert_flow.split_step", approval_refs=["approval-1"])
+        self.assertEqual("convert_flow.split_step", authority.check(step, "traffic_routing", test)["action"])
+        self.refused(authority, command("split.finish", approval_refs=["approval-1"]), "traffic_routing", test)
+        self.refused(authority, step, "traffic_routing", dict(test, id="experiment-2"))
+        authority = self.plant({"kind": "traffic_routing", "action": "convert_flow.split_step", "object": test})
+        self.refused(authority, command("split.start", approval_refs=["approval-1"]), "traffic_routing", test)
+
     def test_an_interruption_stops_the_unsent_and_sets_the_unanswered_aside(self):
         authority = self.plant()
         self.store.add_job(example("job"))

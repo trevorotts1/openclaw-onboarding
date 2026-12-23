@@ -18,7 +18,7 @@ from ufa.core.contracts import stand_ins, contract_tests      # tests only
 | `__init__.py` | Makes this folder a package. |
 | `records.py` | The one door for a record: `check`, `encode` (before a write), `decode` (after a read), `new`, `result_for`, `check_shape`, `default_account_flags`, `payload_digest`, `time_text`. |
 | `validate.py` | Reads the schema files. Standard library only. |
-| `tables.py` | Reads the tables: `steps`, `actions`, `no_model_actions`, `skill_for`, `examples`. |
+| `tables.py` | Reads the tables: `steps`, `actions`, `approved_as`, `no_model_actions`, `skill_for`, `examples`. |
 | `interfaces.py` | Every calling interface, the refusals a module may raise, and the eight questions the host answers. |
 | `stand_ins.py` | A stand-in for every interface. |
 | `contract_tests.py` | The tests the stand-in and the real module both pass. |
@@ -226,8 +226,10 @@ approvals = stand_ins.ApprovalsStandIn(); approvals.owner_decides("client-a", "a
 
 ## Every action a Command may name
 
-A yes in the third column is asked for again at the moment of action (`authority.check`). A later feature adds an
-action with `dispatcher.register`, never by editing `actions.json`.
+A yes in the third column is asked for again at the moment of action (`authority.check`). Three small steps go ahead on
+the yes of the larger action they belong to (`covered_by`): `page.publish` in `page.restore`, `convert_flow.split_step`
+in `split.start` and `split.finish`, and `records.write` in `form.prerequisites`. A later feature adds an action with
+`dispatcher.register`, never by editing `actions.json`.
 
 | Action | Module | The yes it needs | Runs with no model | Built by |
 | --- | --- | --- | --- | --- |

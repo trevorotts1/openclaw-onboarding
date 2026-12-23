@@ -78,6 +78,15 @@ class TestActionsAndSteps(unittest.TestCase):
                           "convert_flow.split_step": "traffic_routing", "report.send": "report_delivery", "records.write": "automation_write",
                           "form.prerequisites": "automation_write", "follow_up.draft": "automation_write", "follow_up.restore": "automation_write"}, need)
 
+    def test_a_yes_covers_a_smaller_step_of_the_same_kind_only(self):
+        covered = {name: tuple(action["covered_by"]) for name, action in tables.actions().items() if action["covered_by"]}
+        self.assertEqual({"page.publish": ("page.restore",), "convert_flow.split_step": ("split.start", "split.finish"),
+                          "records.write": ("form.prerequisites",)}, covered)
+        for name, larger in covered.items():
+            self.assertEqual((name, *larger), tables.approved_as(name))
+            self.assertEqual({tables.actions()[name]["approval"]}, {tables.actions()[other]["approval"] for other in larger})
+        self.assertEqual(("later.added",), tables.approved_as("later.added"))
+
     def test_the_five_commands_that_need_no_model(self):
         self.assertEqual({"campaign.set_mode", "page.change_text", "page.undo", "approval.ask", "approval.act"}, set(tables.no_model_actions()))
 

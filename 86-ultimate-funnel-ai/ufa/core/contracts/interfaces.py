@@ -242,7 +242,9 @@ class Authority(Protocol):
     def check(self, command: Record, kind: str, object_ref: Record, *, amount: Optional[Record] = None) -> Record:
         """The `grant` that lets this command do this to this object now. Raises NotAuthorized when no
         approval it names is an owner's decided, unexpired yes for the same client, location, kind,
-        action, object, revision and amount."""
+        action, object, revision and amount. The yes for a larger action also covers the steps it is made
+        of: the action's `covered_by` in actions.json names the only ones. A module that hands such a step
+        on gives it the same approval and the same object."""
 
     def interrupt(self, client_id: str, run_id: str) -> Record:
         """Stop what has not started and set aside what was sent without an answer: an `interruption` shape."""
