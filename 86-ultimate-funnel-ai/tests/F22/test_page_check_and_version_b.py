@@ -203,13 +203,26 @@ class RealBuilderHost(rig.ScriptedSkill71Host):
 
 
 class TestTheRealVersionBBuilder(unittest.TestCase):
-    def test_fu6_the_real_builder_builds_idea_b0_from_the_pages_words_files(self):
+    def run_with_b0_words(self):
         spec = importlib.util.spec_from_file_location("f22_fu6_shared_support", str(SHARED_SUPPORT))
         support = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(support)
         r = rig.Rig(self, host_class=RealBuilderHost)
         run_dir = support.Fixture(r.host.run_folder(rig.CLIENT, rig.RUN)).root
         write_words(r, changes=support.B0_CHANGES, approved="\n\n".join(support.APPROVED_B0) + "\n")
+        return r, run_dir, support
+
+    def test_fu6_words_left_from_b0_do_not_stop_an_idea_that_takes_no_words(self):
+        for idea in ("B1", "B6", "B7"):
+            with self.subTest(idea=idea):
+                r, run_dir, _support = self.run_with_b0_words()
+                result = version_b(r, idea=idea)
+                self.assertEqual("done", result["state"], result["message"])
+                self.assertNotIn("--changes", r.called("build_version_b.py")[0])
+                self.assertEqual(idea, json.loads((run_dir / "version-b.json").read_text(encoding="utf-8"))["idea"])
+
+    def test_fu6_the_real_builder_builds_idea_b0_from_the_pages_words_files(self):
+        r, run_dir, support = self.run_with_b0_words()
         result = version_b(r)
         self.assertEqual("done", result["state"], result["message"])
         self.assertEqual("B0", json.loads((run_dir / "version-b.json").read_text(encoding="utf-8"))["idea"])
