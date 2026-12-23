@@ -1,0 +1,56 @@
+{
+  "schema": "skill71-conversion-rules/v1",
+  "purpose": "The conversion rule table of design system 2, by page kind and visitor temperature. conversion_plan.py turns it into one conversion-plan.json per run and conversion_check.py checks the built page against that plan. The section order, the button positions and the page kinds are never copied here: they are read from Skill 71 (references/copy-specs/<form>-v6.json, references/page-kinds.json).",
+  "default_temperature": "cold",
+  "temperatures": {
+    "cold": "new to you",
+    "warm": "knows you",
+    "hot": "ready"
+  },
+  "additions": {
+    "sales": {
+      "cold": {},
+      "warm": {
+        "offer_strip": {"after_section": "1"},
+        "sticky_button": {"appears": "after_first_screen"}
+      },
+      "hot": {
+        "offer_strip": {"after_section": "1", "on_first_screen": true},
+        "sticky_button": {"appears": "from_start"}
+      }
+    },
+    "opt_in": {
+      "cold": {},
+      "warm": {
+        "registration_strip": {"after_section": "1"}
+      },
+      "hot": {
+        "sticky_button": {"appears": "after_first_screen"}
+      }
+    }
+  },
+  "proof_strip": {"after_section": "10"},
+  "phone_screen": {"width": 390, "height": 844},
+  "form": {
+    "fields": ["first_name", "last_name", "email", "phone"],
+    "vague_buttons": ["submit", "send", "go", "ok", "next", "continue", "click here", "enter"]
+  },
+  "legal_words": ["privacy", "terms", "disclaimer", "cookie", "cookies", "refund policy", "accessibility"],
+  "part_blocks": {
+    "offer_strip": "offer-strip",
+    "registration_strip": "closing-registration-strip",
+    "sticky_button": "sticky-phone-button",
+    "proof_strip": "proof-strip"
+  },
+  "unnumbered_blocks": [
+    "logo-bar",
+    "offer-strip",
+    "reassurance-line",
+    "sticky-phone-button",
+    "proof-strip",
+    "closing-checkout-panel",
+    "closing-registration-strip",
+    "closing-levels-panel",
+    "footer"
+  ]
+}
