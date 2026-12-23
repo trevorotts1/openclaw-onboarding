@@ -130,8 +130,35 @@ Work order for the next stage of this campaign.
 Department: <the department that does the work>
 Campaign: <the campaign run id>
 Stage: <the stage name>
-Exact command: <the exact command and its inputs>
+Exact command: python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json>
+Inputs: <the action's inputs as one JSON object>
 What finished means: <what must be true when this stage's work is finished>
 Register the result file as this card's deliverable.
 This work order is tucked under its stage card and covers this stage once, never once per step.
 <!-- END WORK-ORDER-TEXT -->
+
+## 7. How to ask the engine
+
+Every action named in this file is asked for with one command, run from the skill folder
+`86-ultimate-funnel-ai/` as `INSTALL.md` places it:
+
+```bash
+python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]
+```
+
+`--inputs-file <json>` names a JSON file holding the action's inputs; `--target-file <json>` names
+the target when it is not the campaign; `--approval <id>` names the owner's yes when the action
+needs one. The command prints the Result as one JSON line: its `state`, `message` (the plain line
+to tell the owner), `details`, `recovery_action` and `next_actions`. Exit codes: `0` done or
+waiting, `3` refused, `4` failed.
+
+For a new client the first two commands are `connect` and then `prove`, before `campaign.start`:
+
+```bash
+python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
+python3 -m ufa.campaign.commands.run prove --client <id>
+python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+```
+
+`count` hands one real sign-up, payment, booking or attendance to the engine's counts; the same
+record handed in twice is counted once.

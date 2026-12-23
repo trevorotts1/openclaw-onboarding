@@ -46,14 +46,17 @@ STAGE_FINISHED = {
     "pages": "The pages are built, checked, looked at, installed and published, and their result file is saved under the run folder.",
     "follow-up": "The forms, fields, tags, tracking and follow-up are set up, and their result file is saved under the run folder.",
 }
-# The fixed work-order text of F07's INSTRUCTIONS.md, with the stored values filled in.
+# The fixed work-order text of F07's INSTRUCTIONS.md, with the stored values filled in. The Exact command
+# line is the run script's own line (INT1FU2-A4), filled with this order's client, run and action; the
+# Inputs line holds the action's inputs for the inputs file it names. A credential never goes in either.
 WORK_ORDER_TEXT = (
     "Work order for the next stage of this campaign.\n\n"
     "Department: {department}\n"
     "Campaign: {run_id}\n"
     "Stage: {stage}\n"
     "Job: {job_id}\n"
-    "Exact command: {action} with inputs {inputs}\n"
+    "Exact command: python3 -m ufa.campaign.commands.run --client {client_id} --run {run_id} --action {action} --inputs-file inputs.json\n"
+    "Inputs: {inputs}\n"
     "What finished means: {finished}\n"
     "Register the result file as this card's deliverable.\n"
     "This work order is tucked under its stage card and covers this stage once, never once per step."
@@ -156,8 +159,9 @@ class WorkOrders:
 
     def _message(self, campaign, stage, job):
         description = WORK_ORDER_TEXT.format(
-            department=job["department"], run_id=campaign["run_id"], stage=stage, job_id=job["job_id"],
-            action=job["action"], inputs=records.canonical(job["inputs"]), finished=STAGE_FINISHED[stage])
+            department=job["department"], client_id=campaign["client_id"], run_id=campaign["run_id"], stage=stage,
+            job_id=job["job_id"], action=job["action"], inputs=records.canonical(job["inputs"]),
+            finished=STAGE_FINISHED[stage])
         return {
             "client_id": campaign["client_id"],
             "run_id": campaign["run_id"],

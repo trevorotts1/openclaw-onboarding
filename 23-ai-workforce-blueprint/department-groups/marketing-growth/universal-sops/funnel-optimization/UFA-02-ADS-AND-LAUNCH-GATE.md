@@ -17,15 +17,43 @@ adds: each ad is tied to one promise, and no money moves without the owner's yes
 ## Steps
 
 1. Offer ten ad ideas with `ads.propose`, each tied to one promise in the page plan.
+
+   Run every command in this procedure from the skill folder `86-ultimate-funnel-ai/`, as `INSTALL.md` places it:
+
+   ```bash
+   python3 -m ufa.campaign.commands.run --client <id> --run <id> --action ads.propose --inputs-file ads-propose.json
+   ```
+
+   Inputs: `promise_ids`, `goal`.
+
+   The command prints the Result as one JSON line and exits `0` done or waiting, `3` refused, `4`
+   failed. Every later step names its own action and inputs; run it with the same line and that
+   step's `--action` and `--inputs-file`.
 2. The owner picks. `ads.choose` keeps only what the owner's own reply named. No worker picks for the owner. If the ten ideas change after the pick, ask again.
+
+   Inputs for `ads.choose`: `ad_set_id`, `creative_ids`.
 3. Have the chosen ads written in full with `ads.write` (hand-off 02-B). Each becomes a `creative`.
+
+   Inputs for `ads.write`: `ad_set_id`.
 4. Ask the owner for a picture budget. Order each picture once with `picture.make`. The cost is held once and the order is never sent again.
+
+   Inputs for `picture.make`: `creative_id`, `width`, `height`, `cost_limit`. Add `--approval <id>` for the picture budget yes.
 5. Fetch it with `picture.collect`. If the answer is unknown, fetch again. Do not order again.
+
+   Inputs for `picture.collect`: `task_id`.
 6. Have the picture reviewed by someone who did not make it (hand-off 02-C). Then store it with `picture.store`, with its usage rights, its placement and the exact words on it.
+
+   Inputs for `picture.store`: `file`, `sha256`, `usage_rights`, `placement`.
 7. Prepare the drafts with `ads.draft`. If the ad connection is unproven on this machine, the result is an export for a person to review and the launch stays switched off. Tell the owner that.
+
+   Inputs for `ads.draft`: `channel`, `ad_set_id`, `creative_ids`, `links`.
 8. Show the owner the exact ads, the account, the dates and the budget. Ask for a paid launch yes for that set and that amount.
 9. Launch with `ads.launch`. It is refused unless the draft still matches the yes, the account and workspace are the client's own, and every link is on the approved list.
+
+   Inputs for `ads.launch`: `draft_ref`, `budget`. Add `--approval <id>` for the paid launch yes.
 10. Read delivery with `ads.read_delivery`. "In review" is not running. Say "running" only when the platform reports delivery.
+
+   Inputs for `ads.read_delivery`: `channel`, `period`.
 
 ## Required record
 
