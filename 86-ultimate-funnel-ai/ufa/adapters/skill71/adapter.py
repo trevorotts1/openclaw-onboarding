@@ -327,6 +327,14 @@ class Skill71Adapter:
         answer = skill71.call(self.host, intake, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code"):
             raise skill71.SkillRefused("write_intake.py", skill71.output_lines(answer), answer.get("exit_code"))
+        fonts = "font-action-plan/font-map.json"
+        if self._fetch(client_id, run_id, fonts) is None:
+            # Skill 71 has no script for this stage: a worker session (a model) writes the map and checks the fonts online.
+            self._pass_on_reports(command)
+            return self._refused(
+                command, f"The run has no {fonts}: Skill 71's font-action-plan stage has to run before the page is assembled.",
+                "missing_prerequisite",
+                "Have Skill 71 run its font-action-plan stage for this run, which writes that file, then ask again.")
         assemble = [sys.executable, skill71.script(folder, "scripts", "assemble_page.py"), str(run_dir)]
         answer = skill71.call(self.host, assemble, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code"):
@@ -364,6 +372,17 @@ class Skill71Adapter:
         argv = [sys.executable, skill71.script(folder, "scripts", "build_version_b.py"), str(run_dir),
                 "--page-key", page_key, "--from-revision", str(inputs["from_revision"]), "--idea", idea,
                 "--reason", inputs["reason"], "--number-to-move", inputs["number_to_move"], "--design-system", "2"]
+        words = f"page/{page_key}/version-b-changes.json"
+        approved = f"page/{page_key}/version-b-approved-copy.md"
+        if idea in ("B0", "B3", "B4"):  # the builder refuses every other idea when it is handed a words file
+            if self._fetch(client_id, run_id, words) is None:
+                return self._refused(
+                    command, f"Idea {idea} changes words, and the approved words for this page are not written yet ({words}).",
+                    "missing_prerequisite",
+                    "Have the words written and reviewed under the page copy rules, save them as that file, then ask again.")
+            argv += ["--changes", str(run_dir / words)]
+        if self._fetch(client_id, run_id, approved) is not None:
+            argv += ["--approved-copy", str(run_dir / approved)]
         if idea == "B2" and approval:  # only idea B2 (one paid picture) may spend, and only with its approval
             argv += ["--allow-paid", "--picture-approval-id", approval]
         answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)

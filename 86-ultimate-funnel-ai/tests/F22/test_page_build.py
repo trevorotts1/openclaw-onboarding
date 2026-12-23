@@ -159,6 +159,34 @@ class TestLandingKinds(unittest.TestCase):
                          "the sections Skill 71 reported are still passed on")
 
 
+class TestTheFontStageComesBeforeTheAssembler(unittest.TestCase):
+    MAP = "font-action-plan/font-map.json"
+
+    def test_fu6_a_run_without_its_font_map_is_refused_before_the_assembler_is_called(self):
+        blocked = stage_event(1, "font-action-plan", "stage_blocked")
+        blocked["failures"] = ["the brand fonts are not documented"]
+        r = rig.Rig(self, font_map=False, run_events=[blocked])
+        result = build(r)
+        records.check("result", result)
+        self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]), result["message"])
+        self.assertIn(self.MAP, result["message"])
+        self.assertIn("font-action-plan stage", result["message"])
+        self.assertEqual((1, 0), (len(r.called("write_intake.py")), len(r.called("assemble_page.py"))))
+        self.assertFalse((Path(r.host.run_folder(rig.CLIENT, rig.RUN)) / self.MAP).exists(), "no font map is made up")
+        self.assertIsNone(r.store.get("client-a", "page_revision", "run-a:solo:A", revision=2))
+        self.assertEqual([], r.card_events())
+        steps = r.step_events()
+        self.assertEqual([("page.design", "failed")], [(e["step"], e["state"]) for e in steps])
+        self.assertIn("the brand fonts are not documented", steps[0]["line"])
+
+    def test_fu6_a_run_that_has_its_font_map_keeps_it_byte_for_byte(self):
+        r = rig.Rig(self)
+        result = build(r)
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual(1, len(r.called("assemble_page.py")))
+        self.assertEqual(rig.FONT_MAP, (Path(r.host.run_folder(rig.CLIENT, rig.RUN)) / self.MAP).read_bytes())
+
+
 class TestStageAndSectionEvents(unittest.TestCase):
     def test_each_reported_stage_and_section_becomes_one_step_event(self):
         events = [stage_event(1, "intake"), stage_event(2, "copy"), stage_event(3, "responsive-html")]
