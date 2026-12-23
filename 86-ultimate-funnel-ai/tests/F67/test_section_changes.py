@@ -231,6 +231,36 @@ class TestHideShow(ChangeCase):
 
 
 class TestDeleteAndRefusals(ChangeCase):
+    def test_a_plain_link_is_not_a_way_forward(self):
+        html = ("""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Plain links</title></head>
+<body><main>
+<section data-section="hero" id="hero">
+  <h1>Start today</h1>
+  <a class="btn" href="https://pay.example.com/x">Buy</a>
+</section>
+<section data-section="footer" id="footer">
+  <p>Footer words.</p>
+  <a href="/privacy">Privacy</a>
+</section>
+</main></body></html>
+""")
+        world = self.seed(html)
+        before = self.before(world)
+        refused = world.handle(fx.change_command("page.delete_section", "block_section_1"))
+        self.assertEqual(("refused", "invalid_input"), (refused["state"], refused["failure_code"]))
+        self.assertIn("only way forward", refused["message"])
+        self.assertEqual(before[2], self.counters(world))
+        self.assertEqual(1, fx.revision(world)["revision"])
+
+        before = self.before(world)
+        done = world.handle(fx.change_command("page.delete_section", "block_section_2", command_id="command-2",
+                                              request_key="request-2"))
+        self.assert_applied(world, done, before, line="Deleted section footer.")
+        new_html = world.host.fetch_file("client-a", "run-a", done["details"]["html_file"]).decode("utf-8")
+        self.assertNotIn("Privacy", new_html)
+        self.assertIn("pay.example.com/x", new_html)
+
     def test_delete_removes_a_plain_section_and_writes_one_revision_one_card(self):
         world = self.seed()
         html = fx.SECTION_PAGE
@@ -346,6 +376,31 @@ class TestStale(ChangeCase):
         self.assertEqual(old_file, world.host.fetch_file("client-a", "run-a", fx.revision(world, revision=1)["body"]["html_file"]))
         self.assertEqual(new_file, world.host.fetch_file("client-a", "run-a", fx.revision(world, revision=2)["body"]["html_file"]))
         self.assertIsNone(fx.revision(world, revision=3))
+
+
+class TestHistoryNotes(ChangeCase):
+    def test_each_section_change_stores_the_maker_and_one_line_note(self):
+        world = self.seed()
+        html = fx.SECTION_PAGE
+        story = sections(html)[1]
+        moved = world.handle(fx.change_command("page.move_section_up", story["block_id"],
+                                               principal={"kind": "agent", "id": "agent-1"}))
+        self.assertEqual("done", moved["state"], moved["message"])
+        note = world.store.get("client-a", "page_history", "run-a:solo:A:r2")
+        self.assertIsNotNone(note)
+        self.assertEqual(("agent", "Moved section story up.", "change", 2, "solo", "A"),
+                         (note["body"]["by"], note["body"]["description"], note["body"]["change_kind"],
+                          note["body"]["revision"], note["body"]["page_key"], note["body"]["version"]))
+        moved_html = world.host.fetch_file("client-a", "run-a", moved["details"]["html_file"]).decode("utf-8")
+        story_now = sections(moved_html, 2)[0]
+        down = world.handle(fx.change_command("page.move_section_down", story_now["block_id"], revision=2,
+                                              origin={"door": "app", "ref": "studio:chat-1"},
+                                              command_id="command-2", request_key="request-2"))
+        self.assertEqual("done", down["state"], down["message"])
+        note2 = world.store.get("client-a", "page_history", "run-a:solo:A:r3")
+        self.assertIsNotNone(note2)
+        self.assertEqual(("owner_app", "Moved section story down."),
+                         (note2["body"]["by"], note2["body"]["description"]))
 
 
 class TestDesignSystem2(ChangeCase):

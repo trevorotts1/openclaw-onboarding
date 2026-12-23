@@ -8,7 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import history_fixtures as fx  # noqa: E402
 from ufa.core.contracts import records  # noqa: E402
 from ufa.core.contracts.interfaces import Conflict  # noqa: E402
+from ufa.studio.blocks.blocks import Blocks  # noqa: E402
 from ufa.studio.history import PageHistory  # noqa: E402
+from ufa.studio.style.style import PageStyler  # noqa: E402
 
 
 class TestHistoryListF69A2(unittest.TestCase):
@@ -68,7 +70,39 @@ class TestHistoryListF69A2(unittest.TestCase):
         self.assertEqual(("2026-12-22T14:10:00Z", "owner_app"), (entries[1]["at"], entries[1]["by"]))
         self.assertEqual(entries[1]["at"], entries[0]["at"])
         self.assertEqual(entries[1]["by"], entries[0]["by"])
-        self.assertTrue(entries[0]["description"])
+        self.assertTrue(entries[0]["description"].startswith("time not recorded"), entries[0]["description"])
+
+    def test_history_list_shows_agent_and_owner_app_after_a_section_move_and_a_style_change(self):
+        two_sections = ("""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Two sections</title></head>
+<body><main>
+<section data-section="hero" id="hero"><h1>Start today</h1><p>Bring your notes.</p></section>
+<section data-section="story" id="story"><h2>What happens</h2><p>Two quiet hours.</p></section>
+</main></body></html>
+""")
+        world = fx.World(self)
+        fx.add_revision(world, two_sections, revision=1)
+        blocks = Blocks(world.store, world.host, world.clock, skill71=world.skill)
+        styler = PageStyler(world.store, world.host, world.clock, skill71=world.skill)
+        moved = blocks.handle(fx.make_command(
+            "page.move_section_up", {"page": "run-a:solo:A", "revision": 1, "block_id": "block_section_2"},
+            expected_revision=1, principal={"kind": "agent", "id": "agent-1"}, command_id="m1", request_key="rm1"))
+        self.assertEqual("done", moved["state"], moved["message"])
+        styled = styler.handle(fx.make_command(
+            "page.set_style", {"page": "run-a:solo:A", "revision": 2, "block_id": "block_heading_1",
+                               "property": "bold", "value": True},
+            expected_revision=2, origin={"door": "app", "ref": "studio:chat-1"},
+            command_id="s1", request_key="rs1"))
+        self.assertEqual("done", styled["state"], styled["message"])
+        answer = world.handle(fx.read_command("page.history", command_id="h1", request_key="rh1"))
+        self.assertEqual("done", answer["state"], answer["message"])
+        entries = {entry["revision"]: entry for entry in answer["details"]["entries"]}
+        self.assertEqual([3, 2, 1], [entry["revision"] for entry in answer["details"]["entries"]])
+        self.assertEqual("agent", entries[2]["by"])
+        self.assertIn("Moved section story up.", entries[2]["description"])
+        self.assertEqual("owner_app", entries[3]["by"])
+        self.assertIn("Set bold on block_heading_1 to True", entries[3]["description"])
+        self.assertTrue(entries[1]["description"].startswith("time not recorded"))
 
     def test_history_list_without_any_stored_time_is_refused_and_writes_nothing(self):
         world = fx.World(self)
@@ -510,18 +544,20 @@ class TestF64ContractAndDispatcher(unittest.TestCase):
         self.assertNotIn("origin", versions_card)
         self.assertEqual(no_origin["details"], versions_card["content"])
 
-    def test_history_still_answers_when_the_frozen_card_event_contract_lacks_the_app_kinds(self):
+    def test_a_store_whose_emit_refuses_the_card_makes_page_history_raise(self):
+        class RejectingStore(fx.stand_ins.StoreStandIn):
+            def emit(self, event):
+                if event.get("card_kind") in fx.APP_CARD_KINDS:
+                    raise records.ContractError("card_event", [])
+                return super().emit(event)
+
         world = fx.World(self)
-        world.store = fx.stand_ins.StoreStandIn(host=world.host, now=world.clock)
+        world.store = RejectingStore(host=world.host, now=world.clock)
         world.history = PageHistory(world.store, world.host, world.clock)
         fx.add_revision(world, fx.SAVED_PAGE, revision=1)
         fx.emit_page_card(world, "run-a:solo:A", 1, lines=["Started."], at="2026-12-22T14:10:00Z")
-        answer = world.handle(fx.read_command("page.history"))
-        self.assertEqual("done", answer["state"], answer["message"])
-        fx.check_history_list(answer["details"])
-        self.assertEqual([1], [entry["revision"] for entry in answer["details"]["entries"]])
-        self.assertEqual([], [e for e in world.store.events("client-a", "run-a")
-                              if e.get("card_kind") in fx.APP_CARD_KINDS])
+        with self.assertRaises(records.ContractError):
+            world.handle(fx.read_command("page.history"))
 
     def test_unknown_action_and_other_modules_action_are_refused_unsupported(self):
         world = fx.World(self)
