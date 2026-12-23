@@ -22,6 +22,12 @@ def body(page):
     return page.split("<body>", 1)[-1] if "<body>" in page else page
 
 
+def font_imports(page):
+    """The @import url(...) lines at the start of the page's shared style block, in order."""
+    style = page.split("<style>", 1)[1].split("</style>", 1)[0]
+    return [line.strip() for line in style.splitlines() if line.strip().startswith("@import url(")]
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = self.scratch_root()
@@ -64,6 +70,19 @@ class OneIdeaOnly(Base):
 
     def test_a1_the_builder_has_its_alias(self):
         self.assertIs(vb.build, vb.build_version_b)
+
+
+# ---- D13FU2: the Version B page loads the same fonts as Version A ---------------------------------
+class FontImportsCarriedToVersionB(Base):
+    def test_d13fu2_a6_the_version_b_page_carries_the_same_import_lines_as_version_a(self):
+        fixture = self.fixture()
+        fixture.build_and_write()
+        a_page = (fixture.root / "responsive-html" / "index.html").read_text(encoding="utf-8")
+        a_imports = font_imports(a_page)
+        self.assertEqual(3, len(a_imports))
+        vb.build_version_b(fixture.root, idea_request("B1", fixture))
+        b_page = (fixture.root / "responsive-html" / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(a_imports, font_imports(b_page))
 
 
 # ---- D15-A3 ---------------------------------------------------------------------------------------

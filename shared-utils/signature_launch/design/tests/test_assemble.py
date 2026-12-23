@@ -69,6 +69,13 @@ BRAND = {
     },
 }
 WARM_BRAND = dict(BRAND, page_design_rules=["A warm community feeling for a small circle."])
+FONT_FAMILIES = {"display": "Playfair Display", "body": "Source Sans 3", "accent": "Jost"}
+FONT_MAP = {
+    "fonts": dict(FONT_FAMILIES),
+    "families": {role: {"family": name, "css2_request":
+                        "https://fonts.googleapis.com/css2?family=%s&display=swap" % name.replace(" ", "+")}
+                 for role, name in FONT_FAMILIES.items()},
+}
 SPEC = {}
 for _form in ("standard", "long-form"):
     SPEC[_form] = json.loads((SKILL / "references" / "copy-specs" / ("%s-v6.json" % _form))
@@ -238,6 +245,7 @@ class Fixture:
                 manuscript += ["**[CTA BUTTON: %s]**" % button["label"],
                                "[CTA MICROCOPY: %s]" % button["reassurance"]]
         self.write("copy/internal-manuscript.md", "\n\n".join(manuscript) + "\n")
+        self.write("font-action-plan/font-map.json", FONT_MAP)
         self.write("image-map-upload/image-map.json",
                    {"images": self.map_entries,
                     "brand_assets": [self.logo_entry()]})
@@ -660,6 +668,89 @@ class MissingThingsStopTheBuild(CleanBuild):
         self.assertIn("portrait", message)
         self.assertIn("who-circles", message)
         self.assertIn("section 6", message)
+
+
+# ---- D13FU2: the assembled page loads its fonts from the run's font map ---------------------------
+class PageFontsFromTheRun(CleanBuild):
+    def brand_with_missing_fonts(self, policy="derive-document", missing=("display", "body", "accent")):
+        brand = copy.deepcopy(BRAND)
+        brand["fonts"] = {role: ("CLIENT_MUST_SUPPLY" if role in missing else BRAND["fonts"][role])
+                          for role in ("display", "body", "accent")}
+        brand["font_policy"] = {"when_brand_fonts_missing": policy}
+        return brand
+
+    def font_map_lines(self):
+        return ['@import url("%s");' % FONT_MAP["families"][role]["css2_request"]
+                for role in ("display", "body", "accent")]
+
+    def edit_font_map(self, fixture, change):
+        path = fixture.root / "font-action-plan" / "font-map.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        change(doc)
+        path.write_text(json.dumps(doc), encoding="utf-8")
+
+    def test_d13fu2_a6_the_style_part_starts_with_the_font_map_import_lines(self):
+        fixture = self.make()
+        built = fixture.built()
+        style = built["parts"][0]
+        lines = self.font_map_lines()
+        self.assertEqual("style", style["kind"])
+        self.assertTrue(style["html"].startswith("<style>\n" + "\n".join(lines) + "\n"))
+        page = built["files"][assemble.PASTE_FILE]
+        style_body = page.split("<style>\n", 1)[1]
+        self.assertEqual(style_body.splitlines()[:len(lines)], lines)
+        self.assertLess(page.index("@import url("), page.index(":root"))
+
+    def test_d13fu2_a6_a_brand_with_no_fonts_under_derive_document_carries_the_font_map_families(self):
+        fixture = self.make(brand=self.brand_with_missing_fonts())
+        style = fixture.built()["parts"][0]["html"]
+        for role in ("display", "body", "accent"):
+            self.assertIn('--sl-font-%s: "%s";' % (role, FONT_FAMILIES[role]), style)
+        self.assertNotIn("CLIENT_MUST_SUPPLY", style)
+
+    def test_d13fu2_a3_only_the_missing_role_is_taken_from_the_font_map(self):
+        fixture = self.make(brand=self.brand_with_missing_fonts(missing=("accent",)))
+        style = fixture.built()["parts"][0]["html"]
+        self.assertIn('--sl-font-display: "%s";' % BRAND["fonts"]["display"], style)
+        self.assertIn('--sl-font-body: "%s";' % BRAND["fonts"]["body"], style)
+        self.assertIn('--sl-font-accent: "%s";' % FONT_FAMILIES["accent"], style)
+
+    def test_d13fu2_a3_without_derive_document_a_missing_font_is_not_taken_and_the_role_is_named(self):
+        fixture = self.make(brand=self.brand_with_missing_fonts(policy="require-client"))
+        with self.assertRaises(assemble.BuildError) as caught:
+            fixture.built()
+        message = str(caught.exception)
+        self.assertIn("display", message)
+        self.assertIn("font", message)
+
+    def test_d13fu2_a6_a_missing_font_map_stops_the_build_naming_the_file(self):
+        fixture = self.make()
+        (fixture.root / "font-action-plan" / "font-map.json").unlink()
+        before = sorted(str(p.relative_to(fixture.root)) for p in fixture.root.rglob("*"))
+        with self.assertRaises(assemble.BuildError) as caught:
+            fixture.built()
+        message = str(caught.exception)
+        self.assertIn("font map", message)
+        self.assertIn("font-action-plan", message)
+        self.assertIn("font-map.json", message)
+        self.assertEqual(sorted(str(p.relative_to(fixture.root)) for p in fixture.root.rglob("*")), before)
+
+    def test_d13fu2_a6_a_role_with_no_font_stops_the_build_naming_the_role(self):
+        fixture = self.make(brand=self.brand_with_missing_fonts())
+        self.edit_font_map(fixture, lambda doc: doc["fonts"].pop("accent"))
+        with self.assertRaises(assemble.BuildError) as caught:
+            fixture.built()
+        self.assertIn("accent", str(caught.exception))
+
+    def test_d13fu2_a2_a_font_request_outside_google_fonts_css2_stops_the_build_naming_the_role(self):
+        fixture = self.make()
+        self.edit_font_map(fixture, lambda doc: doc["families"]["body"].update(
+            css2_request="https://example.test/font.css"))
+        with self.assertRaises(assemble.BuildError) as caught:
+            fixture.built()
+        message = str(caught.exception)
+        self.assertIn("body", message)
+        self.assertIn("css2_request", message)
 
 
 # ---- D13-A5 --------------------------------------------------------------------------------------

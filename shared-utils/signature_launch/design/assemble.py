@@ -31,6 +31,9 @@ What it reads, all under the run folder:
                                       `derivatives` list, each row with its own ghl_media_url)
     conversion-plan.json              D08's plan; the page kind, buttons, extra parts and
                                       sticky button come from it
+    font-action-plan/font-map.json    the run's font map: each role's css2_request is loaded with
+                                      an @import, and its fonts fill the ones the brand file left
+                                      missing (only under font_policy derive-document)
     answers file                      when intake.json names answers_file, merged under
                                       intake.json for art_direction.choose() (D02 README)
 
@@ -226,19 +229,51 @@ def _load_inputs(run_dir, answers=None):
     except image_slots.ImageSlotError as exc:
         raise BuildError("image map: %s" % exc)
     raw_entries = {str(e["id"]).strip(): e for e in entries if isinstance(e, dict) and e.get("id")}
-    return {"run_dir": run_dir, "intake": intake, "merged": merged, "style": style, "brand": brand,
-            "plan": plan, "public_copy": public_copy, "manifest": manifest, "map_data": map_data,
-            "slots": slots, "raw_entries": raw_entries}
+    font_map = _read_json(run_dir / "font-action-plan" / "font-map.json",
+                          "font map (run the font-action-plan stage first)")
+    return {"font_map": font_map, "run_dir": run_dir, "intake": intake, "merged": merged, "style": style,
+            "brand": brand, "plan": plan, "public_copy": public_copy, "manifest": manifest,
+            "map_data": map_data, "slots": slots, "raw_entries": raw_entries}
 
 
 # ---- the style part ------------------------------------------------------------------------------
-def _style_text(resolution):
+def _font_imports(font_map):
+    """One @import line for each role's web font request, first in the style part (an @import must come first)."""
+    families = font_map.get("families") if isinstance(font_map, dict) else None
+    families = families if isinstance(families, dict) else {}
+    lines = []
+    for role in ("display", "body", "accent"):
+        entry = families.get(role)
+        request = entry.get("css2_request") if isinstance(entry, dict) else None
+        if not isinstance(request, str) or not request.startswith("https://fonts.googleapis.com/css2?"):
+            raise BuildError("font map: font-action-plan/font-map.json families.%s has no Google Fonts "
+                             "css2_request starting https://fonts.googleapis.com/css2?" % role)
+        line = '@import url("%s");' % request
+        if line not in lines:
+            lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def _brand_with_fonts(brand, font_map):
+    """The brand with each missing font taken from the run's font map, only under derive-document."""
+    if (brand.get("font_policy") or {}).get("when_brand_fonts_missing") != "derive-document":
+        return brand
+    fonts = dict(brand.get("fonts") or {})
+    mapped = font_map.get("fonts") if isinstance(font_map, dict) else None
+    mapped = mapped if isinstance(mapped, dict) else {}
+    for role in ("display", "body", "accent"):
+        if tokens.is_missing(fonts.get(role)):
+            fonts[role] = mapped.get(role)
+    return dict(brand, fonts=fonts)
+
+
+def _style_text(resolution, font_map):
     design_css = (HERE / "design.css").read_text(encoding="utf-8")
     for old, new in _DESIGN_CSS_FALLBACKS:
         if old not in design_css:
             raise BuildError("design.css no longer carries the fallback %r the page rewrites" % old)
         design_css = design_css.replace(old, new)
-    pieces = [tokens.page_css(resolution), _ROOT_OVERRIDES, design_css]
+    pieces = [_font_imports(font_map), tokens.page_css(resolution), _ROOT_OVERRIDES, design_css]
     for group in ("opening", "story", "offer", "close"):
         pieces.append((HERE / "blocks" / group / (group + ".css")).read_text(encoding="utf-8"))
     pieces.append((HERE / "motion" / "motion.css").read_text(encoding="utf-8"))
@@ -681,10 +716,15 @@ def _section_parts(inputs, layout, plan, target, approved, style):
     form = plan["copy_version"]
     rows = layout["forms"][form]
     try:
-        resolution = tokens.resolve_tokens(brand, foundation=True, design_style=style)
+        resolution = tokens.resolve_tokens(_brand_with_fonts(brand, inputs["font_map"]),
+                                           foundation=True, design_style=style)
     except (TypeError, ValueError) as exc:
         raise BuildError("design tokens: %s" % exc)
-    style_text = _style_text(resolution)
+    for role in ("display", "body", "accent"):
+        if resolution["typography"][role] is None:
+            raise BuildError("fonts: the page has no %s font (the brand file supplies none and "
+                             "font-action-plan/font-map.json names none)" % role)
+    style_text = _style_text(resolution, inputs["font_map"])
     parts = [_part_html("style", "shared style", "<style>\n%s</style>" % style_text.rstrip("\n"))]
 
     brand_assets = [e for e in (inputs["map_data"].get("brand_assets") if
