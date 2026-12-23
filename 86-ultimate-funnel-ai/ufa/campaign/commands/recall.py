@@ -49,12 +49,18 @@ def remember(store, command, saved):
     _put(store, "recipe_step", command, f"step:{digest(command['request_key'])}", saved)
 
 
+def proven(store, command):
+    """The saved step of the request the command names, once it was done that way twice; otherwise None."""
+    done = store.get(command["client_id"], "recipe_step", f"step:{digest(command['inputs']['request_key'])}")
+    return done if done and len(successes(store, command["client_id"], recipe_id(done["body"]))) >= 2 else None
+
+
 def keep(store, command):
     """The recipe id, once the owner has asked for it by naming a request that was done that way."""
-    done = store.get(command["client_id"], "recipe_step", f"step:{digest(command['inputs']['request_key'])}")
-    wanted = done and recipe_id(done["body"])
-    if not done or len(successes(store, command["client_id"], wanted)) < 2:
+    done = proven(store, command)
+    if not done:
         return None
+    wanted = recipe_id(done["body"])
     if not store.get(command["client_id"], "recipe", wanted):
         _put(store, "recipe", command, wanted, done["body"])
     return wanted
