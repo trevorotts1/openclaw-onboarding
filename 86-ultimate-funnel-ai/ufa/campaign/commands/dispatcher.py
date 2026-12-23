@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import Conflict, LostLease, NotAvailable, Refusal
+from ufa.studio import registry as studio_registry
 
 from . import events, recall
 from .own_actions import OwnActions
@@ -64,7 +65,10 @@ class Dispatcher(OwnActions):
                  next_step: Optional[Callable[[Dict, Dict, Dict], Optional[Dict]]] = None):
         self.store, self.now, self.host, self.access = store, now, host, access
         self.authority, self.work_orders, self.next_step = authority, work_orders, next_step
-        self.modules = {module.module: module for module in modules}
+        modules = list(modules)
+        # A studio module that declares its own commands answers those, not the table's actions; F39's history
+        # keeps the name "history" even when F69's PageHistory is passed beside it.
+        self.modules = {module.module: module for module in modules if not callable(getattr(module, "register", None))}
         self._handlers: Dict[str, Callable] = {}
         self._inputs: Dict[str, Dict] = {}
         self._no_model: List[str] = []
@@ -75,6 +79,7 @@ class Dispatcher(OwnActions):
                 self.register(name, action["inputs"], handler or self._not_here, no_model=action["no_model"])
         for name, (schema, handler) in own.items():
             self.register(name, schema, handler)
+        studio_registry.register_all(self, modules)
 
     # ---- the registry ----------------------------------------------------------------------------------
     def register(self, action, input_schema, handler, *, no_model=False):
