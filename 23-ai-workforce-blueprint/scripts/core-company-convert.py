@@ -7672,6 +7672,44 @@ def _repoint_dead_jobs(box, receipt):
     return len(moved_all)
 
 
+def _repoint_dead_bindings(box, receipt):
+    """U35: move every binding whose owner is not live to the live agent on record for it.
+
+    A fold moves only the bindings of the agent it folds, so a binding left on an id
+    that is already gone kept condition 4 red on every run. The target is the head this
+    receipt folded the id into, else ``_job_target_for`` (legacy CEO id, alias map); an
+    id with neither, or one the client owns, is left for the proof to name. The move is
+    undone with its retired row, or by a full rollback when the id has none
+    (``receipt['bindings_repointed']``). Never deletes a binding. Returns moved count."""
+    cfg = box.maybe_cfg() or {}
+    live = _live_ids_lower(cfg)
+    moved = 0
+    for owner in sorted({_binding_owner(b) for b in cfg.get("bindings") or []}):
+        low = owner.lower()
+        if not low or low in live or (
+                roster is not None and roster._client_owned_ids(box.st(), {low: (owner, None)})):
+            continue
+        row = next((r for r in receipt.get("retired") or [] if isinstance(r, dict) and r.get("done")
+                    and not r.get("restored") and str(r.get("id") or "").lower() == low), None)
+        head = str((row or {}).get("head") or "")
+        target = head if head.lower() in live else _job_target_for(owner, live, _ceo_id(cfg))
+        if not target:
+            continue
+        store, key = (receipt, "bindings_repointed") if row is None else (row, "bindings_moved")
+        kept = list(store.get(key) or [])
+
+        def journal(planned):  # on disk before the settings write (Z06-D4); a retried move is one record
+            again = {(r["key"], r["index"]) for r in planned}
+            store[key] = [r for r in kept if (r.get("key"), r.get("index")) not in again] + planned
+            flush_receipt(box, receipt)
+
+        ok, why, rows = _move_bindings(box, owner, target, journal=journal)
+        if not ok:
+            raise Failed(why)
+        moved += len(rows)
+    return moved
+
+
 def _board_path(box):
     """The Command Center board, or None when there is none or two boards cannot be told apart
     (the routing walk and the proof name them; nothing is written to either)."""
@@ -8370,11 +8408,21 @@ def _reconcile_before_gate(box, receipt):
         cards and settles the head rows (receipt cc_tasks_moved / cc_rebound);
       * scheduled jobs: every job owned by a non-live id is re-pointed to its
         live successor (alias map / live CEO) through _move_jobs' own proof
-        (receipt jobs_moved).
-    Never deletes a card, task or job. Reconcile failures are named and left to
+        (receipt jobs_moved);
+      * bindings: every binding naming a non-live id follows its owner the same way
+        (_repoint_dead_bindings).
+    Never deletes a card, task, job or binding. Reconcile failures are named and left to
     the walk to report; they never raise out of the gate. Returns a summary
     dict (moved counts + errors)."""
-    out = {"cc_tasks_moved": 0, "jobs_moved": 0, "error": ""}
+    out = {"cc_tasks_moved": 0, "jobs_moved": 0, "bindings_moved": 0, "error": ""}
+    try:
+        out["bindings_moved"] = _repoint_dead_bindings(box, receipt)
+        if out["bindings_moved"]:
+            print("%s reconcile: re-pointed %d binding(s) off non-live ids"
+                  % (P, out["bindings_moved"]))
+    except Exception as exc:  # noqa: BLE001 - a binding write never raises out of the gate
+        out["error"] = "binding repoint: %s" % exc
+        print("%s warn: %s" % (P, out["error"]))
     if repair is None:
         return out
     try:
@@ -8394,8 +8442,8 @@ def _reconcile_before_gate(box, receipt):
                       % (P, int(res.get("tasks_left") or 0)))
             flush_receipt(box, receipt)
     except Exception as exc:  # noqa: BLE001 - a board write never raises out of the gate
-        out["error"] = "cc reconcile: %s" % exc
-        print("%s warn: %s" % (P, out["error"]))
+        out["error"] = (out["error"] + "; " if out["error"] else "") + "cc reconcile: %s" % exc
+        print("%s warn: cc reconcile: %s" % (P, exc))
     try:
         out["jobs_moved"] = _repoint_dead_jobs(box, receipt)
         if out["jobs_moved"]:
@@ -10079,6 +10127,12 @@ def do_rollback(box, remove_heads=False, only=None):
             if jkey and old_owner and _openclaw() is not None:
                 _cron_repoint(jkey, old_owner, box)
         receipt.pop("jobs_repointed", None)
+        try:  # U35: the same for bindings
+            for moved_b in receipt.get("bindings_repointed") or []:
+                _bindings_undo(box, moved_b["from"], [moved_b])
+            receipt.pop("bindings_repointed", None)
+        except (Failed, ValueError) as exc:  # the record stays for a retry
+            print("%s warn: binding restore failed: %s" % (P, exc))
     flush_receipt(box, receipt)
     print("%s rolled-back restored=%d removed=%d" % (P, restored, removed))
     ok_gw, why = _prove_rollback(box, receipt, only)
