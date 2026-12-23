@@ -7,7 +7,6 @@ from functools import partial
 from types import SimpleNamespace
 
 from ufa.adapters.access.access import Access
-from ufa.adapters.access.host import OpenClawHost
 from ufa.adapters.approvals import Approvals
 from ufa.adapters.forms import Forms
 from ufa.adapters.graphics import Graphics
@@ -214,7 +213,10 @@ class Engine:
 
 def compose(host=None, **given):
     """The wired engine for this machine. With no host named it is the OpenClaw box."""
-    return Engine(host or OpenClawHost(), **given)
+    if host is None:  # imported here: a pack of another machine leaves its host file out
+        from ufa.adapters.access.host import OpenClawHost
+        host = OpenClawHost()
+    return Engine(host, **given)
 
 
 def dispatcher_for(client_id):
