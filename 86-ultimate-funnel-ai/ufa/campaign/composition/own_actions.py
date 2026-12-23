@@ -230,4 +230,3 @@ class OwnActions:
             {"experiment_id": experiment["experiment_id"], "a": a, "b": b, "reconciliation": reconciliation, "split_read": read["details"]}).encode("utf-8"))
         kept = self.store.put("decision", {**decision, "evidence": evidence})
         return self._done(command, kept["reason"], {"verdict": kept["verdict"], "decision_id": kept["decision_id"]}, evidence=evidence)
-
