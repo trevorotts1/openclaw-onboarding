@@ -9651,6 +9651,9 @@ def _do_convert(box):
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan2)
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
+        # U35: live == expected here, so a done row that is live again was put back by somebody and stays:
+        # the rule _finish_verified already applies, or proof check 3 refuses this pass and only the next ends.
+        _reconcile_receipt_rows_with_live(box, receipt)
         _migrate_convert_retired(box, receipt)  # D2 one-time
         receipt["completed"] = True
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
