@@ -66,12 +66,15 @@ UFA-07 sits with the page craft because it is about how a page looks and how a p
 | 03-c | web-development/landing-page-specialist | crm/automation-workflow-specialist |
 | 03-d | web-development/landing-page-specialist | marketing/marketing-analytics-specialist |
 | 03-e | web-development/landing-page-specialist | funnels/funnel-qa-conversion-verification-specialist |
+| 03-f | web-development/landing-page-specialist | paid-advertisement/facebook-instagram-ad-run-producer |
 | 04-a | crm/automation-workflow-specialist | web-development/landing-page-specialist |
 | 04-b | crm/automation-workflow-specialist | marketing/marketing-analytics-specialist |
 | 04-c | crm/automation-workflow-specialist | funnels/funnel-qa-conversion-verification-specialist |
 | 05-a | marketing/marketing-analytics-specialist | web-development/conversion-rate-optimization-cro-specialist |
 | 05-b | marketing/marketing-analytics-specialist | funnels/funnel-qa-conversion-verification-specialist |
 | 05-c | marketing/marketing-analytics-specialist | marketing/funnel-strategist |
+| 05-d | marketing/marketing-analytics-specialist | paid-advertisement/facebook-instagram-ad-run-producer |
+| 05-e | marketing/marketing-analytics-specialist | web-development/landing-page-specialist |
 | 06-a | funnels/funnel-qa-conversion-verification-specialist | web-development/landing-page-specialist |
 | 06-b | funnels/funnel-qa-conversion-verification-specialist | crm/automation-workflow-specialist |
 | 06-c | funnels/funnel-qa-conversion-verification-specialist | marketing/marketing-analytics-specialist |

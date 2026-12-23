@@ -10,6 +10,7 @@
 
 ## Before you start
 
+- Take the page plan from handoff 01-b and the chosen ads from 02-b.
 - Every page lives inside the client's own Convert & Flow account, installed through Skill 6.
   There is no outside host and no other way in.
 - The landing-page specialist builds and repairs. The conversion-rate-optimization
@@ -41,10 +42,11 @@
 9. **Set the main address.** The small chooser goes in the first block of the main page. It
    sends a visitor only to approved addresses on the same domain, and leaves the visitor
    where they are when the tag is unknown.
-10. **Start a split only through Convert & Flow.** `split.start` needs a `traffic_routing`
-    yes, a connected domain, two stored versions that both passed, and an even split. Until
-    a live proof exists it says "not yet proven live" and gives the steps to do by hand.
-    Two loose pages sharing one ad are not a split test.
+10. **Start a split only through Convert & Flow.** Take the registered test from handoff
+    05-e. `split.start` needs a `traffic_routing` yes, a connected domain, two stored
+    versions that both passed, and an even split. Until a live proof exists it says "not yet
+    proven live" and gives the steps to do by hand. Two loose pages sharing one ad are not a
+    split test.
 11. **Change words safely.** `page.change_text` changes exact words and stores a new
     revision. A change to the look goes back to step 3.
 
@@ -64,6 +66,7 @@ whether it is proven live or done by hand.
 | 03-c | crm/automation-workflow-specialist | The page key, each version and the fields the page asks for | The page key or the version is missing |
 | 03-d | marketing/marketing-analytics-specialist | The live address, the release id and the read-back | The live page does not match the approved revision |
 | 03-e | funnels/funnel-qa-conversion-verification-specialist | The release id and the last good revision to go back to | There is no last good revision |
+| 03-f | paid-advertisement/facebook-instagram-ad-run-producer | The live address each ad leads to, with one test sign-up that reached the client's records | The page is still a draft, or the test sign-up did not arrive |
 
 ## Stopping rule
 

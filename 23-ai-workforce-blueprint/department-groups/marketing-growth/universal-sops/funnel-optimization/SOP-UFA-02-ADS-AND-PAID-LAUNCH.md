@@ -38,8 +38,8 @@
    field. The list of differences must be empty. Without a proven PLAi connection the
    result is a review file for a person, and the card says so.
 8. **Pass the launch gate.** Answer these five lines on the card before asking:
-   - every ad's page is live and its form was tested,
-   - tracking was tested (`SOP-UFA-05-TRACKING-TESTS-AND-WEEKLY-REPORT.md`),
+   - every ad's page is live and its form was tested (handoff 03-f),
+   - tracking was tested on every one of those pages (handoff 05-d),
    - the drafts match the approved ads with no difference,
    - the daily budget, the total and the end date are written down,
    - the connection is proven for this client.

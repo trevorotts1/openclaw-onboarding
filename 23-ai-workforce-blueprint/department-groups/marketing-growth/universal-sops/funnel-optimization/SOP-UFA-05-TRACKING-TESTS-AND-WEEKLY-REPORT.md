@@ -30,13 +30,14 @@
    dropped. When the two cannot be explained, the day is marked as not trusted and no test is
    decided on it.
 5. **Register the test before it runs.** `test.register` names one page, one idea, one number to
-   move and the two revisions. A test that starts first and is explained later is not a test.
+   move and the two revisions. Then hand it over to be started (05-e). A test that starts first and
+   is explained later is not a test.
 6. **Read, do not peek and stop.** `split.read_numbers` reads each version's visits and sign-ups.
    A missing count is "not counted". The rules in the registered plan say when the test is old
    enough and large enough to be read.
 7. **Record the decision.** The evaluation gives one of five answers: wait, repair, keep A,
-   inconclusive, or recommend B. Take the answer as it is. `split.finish` needs a
-   `traffic_routing` yes to keep one version.
+   inconclusive, or recommend B. Take the answer as it is. To keep one version, `split.finish`
+   needs a `traffic_routing` yes.
 8. **Write the weekly report.** It covers the last full Monday to Sunday; the first Monday of a
    month adds the month before. Every figure has its count, what it is a share of, and where it
    came from. It ends with one recommendation, never two.
@@ -59,6 +60,8 @@ report, the approved recipient and what the channel answered.
 | 05-a | web-development/conversion-rate-optimization-cro-specialist | The Decision record with its counts, for the lesson and the next idea | The numbers are marked as not trusted |
 | 05-b | funnels/funnel-qa-conversion-verification-specialist | The failed check with its page, time and last good reading | The failed check names no page |
 | 05-c | marketing/funnel-strategist | The weekly report with its one recommendation | A figure has no count or no source |
+| 05-d | paid-advertisement/facebook-instagram-ad-run-producer | The tracking test of each page an ad leads to, with its time | One event did not arrive, or arrived twice |
+| 05-e | web-development/landing-page-specialist | The registered test with its id, the two revisions and the end rule | Version A or Version B has no passing look, or another test runs on that page |
 
 ## Stopping rule
 
