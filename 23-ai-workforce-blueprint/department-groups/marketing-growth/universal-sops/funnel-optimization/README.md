@@ -22,7 +22,7 @@ already live and are linked, never edited here:
 <!-- CRAFT_INTENT_TRIGGERS_V1 -->
 ## Intent triggers
 
-This craft cluster (`universal-sops/funnel-optimization/`) is the execution playbook for the skill(s) below. A specialist reaches for it when the client's plain-language request matches any of these intents — the client never has to name the skill or type its skill command. Source of truth: `23-ai-workforce-blueprint/skill-department-map.json` (Layer D).
+This craft cluster (`universal-sops/funnel-optimization/`) is the execution playbook for the skill(s) below. A specialist reaches for it when the client's plain-language request matches any of these intents — the client never has to name the skill or type its slash command. Source of truth: `23-ai-workforce-blueprint/skill-department-map.json` (Layer D).
 
 | Skill | Reach for this craft when the client says… |
 |---|---|
