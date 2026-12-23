@@ -719,6 +719,19 @@ class TestNotBroughtAndCardF106A5(unittest.TestCase):
         self.assertEqual([], fx.design_records(world))
         self.assertEqual([], fx.all_cards(world))
 
+    def test_design_card_is_stored_through_the_frozen_card_event_contract(self):
+        world = fx.World(self)
+        world.store = fx.StoreStandIn(host=world.host, now=world.clock)
+        world.imports = fx.DesignImport(world.store, world.host, world.clock, media=world.media, figma=world.figma)
+        answer = world.handle(fx.import_command(origin=fx.ORIGIN))
+        self.assertEqual("done", answer["state"], answer["message"])
+        self.assertEqual(EXPECTED_PAYLOAD, answer["details"])
+        self.assertEqual(1, len(fx.design_records(world)))
+        cards = fx.design_cards(world)
+        self.assertEqual(1, len(cards))
+        self.assertEqual("design", cards[0]["card_kind"])
+        self.assertEqual(EXPECTED_PAYLOAD, cards[0]["content"])
+
 
 class TestF64ContractAndDispatcher(unittest.TestCase):
     def test_both_commands_register_with_f66s_dispatcher_as_no_model_and_run_through_it(self):
