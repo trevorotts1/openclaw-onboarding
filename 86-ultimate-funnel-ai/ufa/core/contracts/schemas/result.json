@@ -1,0 +1,88 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "result.json",
+ "title": "Result (also called Receipt)",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "command_id", "request_key", "action", "state",
+  "object_refs", "prior_version", "observed_version", "evidence", "observed_at", "failure_code", "retry", "recovery_action",
+  "message", "details"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "command_id": {"$ref": "common.json#/$defs/id"},
+  "request_key": {"$ref": "common.json#/$defs/id"},
+  "action": {"$ref": "common.json#/$defs/action_name"},
+  "state": {
+   "description": "unknown: something was sent and the answer never came back. Read the provider before anything is sent again.",
+   "enum": ["done", "running", "waiting_on_owner", "refused", "failed", "cancelled", "unknown"]
+  },
+  "object_refs": {
+   "description": "The real things this made, changed or read.",
+   "type": "array",
+   "items": {"$ref": "common.json#/$defs/object_ref"}
+  },
+  "prior_version": {"$ref": "common.json#/$defs/observed_version"},
+  "observed_version": {"$ref": "common.json#/$defs/observed_version"},
+  "evidence": {
+   "description": "Where the proof is.",
+   "anyOf": [{"$ref": "common.json#/$defs/result_ref"}, {"type": "null"}]
+  },
+  "observed_at": {"$ref": "common.json#/$defs/time"},
+  "failure_code": {
+   "anyOf": [
+    {
+     "enum": [
+      "invalid_input", "unsupported", "unsupported_version", "implicit_default_account", "not_authorized", "stale_revision",
+      "conflict", "missing_prerequisite", "unavailable", "provider_refused", "unknown_outcome", "check_failed"
+     ]
+    },
+    {"type": "null"}
+   ]
+  },
+  "retry": {
+   "description": "same_request: safe to send again. after_fresh_diff: read the new revision first. after_reconcile: read the provider first.",
+   "enum": ["never", "same_request", "after_fresh_diff", "after_reconcile", "after_owner"]
+  },
+  "recovery_action": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]},
+  "message": {"description": "What happened, in plain words for the owner.", "$ref": "common.json#/$defs/line"},
+  "details": {
+   "description": "Checked against the action's own output schema in actions.json when the state is done.",
+   "type": "object"
+  },
+  "pictures": {"type": "array", "items": {"$ref": "common.json#/$defs/picture_ref"}},
+  "next_actions": {
+   "description": "What the owner can do next.",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["action", "label"],
+    "properties": {
+     "action": {"$ref": "common.json#/$defs/action_name"},
+     "label": {"$ref": "common.json#/$defs/line"}
+    }
+   }
+  }
+ },
+ "allOf": [
+  {
+   "if": {"properties": {"state": {"enum": ["refused", "failed", "unknown"]}}, "required": ["state"]},
+   "then": {"properties": {"failure_code": {"type": "string"}, "recovery_action": {"type": "string"}}},
+   "else": {"properties": {"failure_code": {"type": "null"}}}
+  },
+  {
+   "if": {"properties": {"state": {"enum": ["unknown"]}}, "required": ["state"]},
+   "then": {"properties": {"retry": {"enum": ["after_reconcile"]}, "failure_code": {"enum": ["unknown_outcome"]}}}
+  }
+ ],
+ "description": "What came of one Command. Receipt and Result are the same object."
+}

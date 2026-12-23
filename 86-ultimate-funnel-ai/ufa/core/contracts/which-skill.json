@@ -1,0 +1,141 @@
+{
+ "description": "Which skill does which job. A job names one skill and one entry point (a path in that skill's folder, with the function after the colon). An action of actions.json names the jobs it asks for. A job that is not here is refused, never guessed.",
+ "rows": [
+  {
+   "job": "pages_and_forms",
+   "what": "Put anything a visitor sees into Convert & Flow: funnels, pages, page code, page title and description, forms, surveys, quizzes, the split test, tracking code on a page, publishing",
+   "skill": 6,
+   "folder": "06-ghl-install-pages",
+   "entry_point": "tools/playwright_recipes/host.py:run_recipe",
+   "features": ["F25", "F27", "F42", "F43", "F63"]
+  },
+  {
+   "job": "records",
+   "what": "Fields, tags, workflows, contacts, form submissions and every other read or write of records",
+   "skill": 44,
+   "folder": "44-convert-and-flow-operator",
+   "entry_point": "tools/engine/caf",
+   "features": ["F02", "F24", "F26", "F36", "F37"]
+  },
+  {
+   "job": "funnel_and_page_lists",
+   "what": "A read that caf does not have: lists of funnels and pages, redirects, page counts",
+   "skill": 29,
+   "folder": "29-ghl-convert-and-flow",
+   "entry_point": "references/modules.md",
+   "features": ["F02"]
+  },
+  {
+   "job": "access_doors",
+   "what": "Access: which door to try first. A prerequisite that is reported on, never called to do work",
+   "skill": 36,
+   "folder": "36-ghl-mcp-setup",
+   "entry_point": "GHL-LOOKUP-SOP.md",
+   "features": ["F02"]
+  },
+  {
+   "job": "access_connection",
+   "what": "Access: the API key and connection each door needs. A prerequisite that is reported on, never called to do work",
+   "skill": 5,
+   "folder": "05-ghl-setup",
+   "entry_point": "INSTALL.md",
+   "features": ["F02"]
+  },
+  {
+   "job": "landing_page",
+   "what": "One landing page, opt-in or sales: words, pictures and HTML, with design system 2, the look and Version B",
+   "skill": 71,
+   "folder": "71-blackceo-signature-page",
+   "entry_point": "scripts/shared_page_service.py:main",
+   "features": ["F22", "F61", "F62", "D01 to D16"]
+  },
+  {
+   "job": "funnel_of_steps",
+   "what": "A funnel of several steps: main page, checkout, upsell, downsell, thank-you. It brings in its own step skills",
+   "skill": 49,
+   "folder": "49-signature-funnel",
+   "entry_point": "signature-funnel-entry.sh",
+   "features": ["F23"]
+  },
+  {
+   "job": "direct_response_stack",
+   "what": "A direct-response sales-page stack, when the owner picks that style",
+   "skill": 56,
+   "folder": "56-sales-page-assets",
+   "entry_point": "sales-page-assets-entry.sh",
+   "features": ["F23"]
+  },
+  {
+   "job": "seasonal_sale",
+   "what": "A seasonal launch sale. The request stays with that skill",
+   "skill": 83,
+   "folder": "83-black-friday-launcher",
+   "entry_point": "launcher_core/cli.py:main",
+   "features": ["F07"]
+  },
+  {
+   "job": "offer_facts",
+   "what": "The offer's facts, read before anything is asked",
+   "skill": 55,
+   "folder": "55-product-bio",
+   "entry_point": "product-bio-entry.sh",
+   "features": ["F06"]
+  },
+  {
+   "job": "social_ads",
+   "what": "Facebook and Instagram ads: the batch of ten, the texts, the brief",
+   "skill": 48,
+   "folder": "48-facebook-ad-generator",
+   "entry_point": "scripts/ad_director.py:main",
+   "features": ["F11 to F16"]
+  },
+  {
+   "job": "picture_direction",
+   "what": "Ad pictures: how the picture should look",
+   "skill": 45,
+   "folder": "45-design-intelligence-library",
+   "entry_point": "INSTRUCTIONS.md",
+   "features": ["F13"]
+  },
+  {
+   "job": "picture_model",
+   "what": "Ad pictures: which picture model fits",
+   "skill": 66,
+   "folder": "66-kie-image",
+   "entry_point": "scripts/select_image_model.py:main",
+   "features": ["F13"]
+  },
+  {
+   "job": "picture_job",
+   "what": "Ad pictures: the one paid job, and fetching what it made",
+   "skill": 74,
+   "folder": "74-kie-live-adapter",
+   "entry_point": "scripts/kie_live_adapter.py:main",
+   "features": ["F13"]
+  },
+  {
+   "job": "follow_up_emails",
+   "what": "Follow-up emails: the words, handed on as a draft",
+   "skill": 50,
+   "folder": "50-email-engine",
+   "entry_point": "email-engine-entry.sh",
+   "features": ["F26"]
+  },
+  {
+   "job": "conversations",
+   "what": "Conversation journeys",
+   "skill": 38,
+   "folder": "38-conversational-ai-system",
+   "entry_point": "tools/playbook_engine.py:main",
+   "features": ["F28"]
+  },
+  {
+   "job": "whole_funnel",
+   "what": "A whole funnel as one order of work",
+   "skill": 23,
+   "folder": "23-ai-workforce-blueprint",
+   "entry_point": "master-orchestrator-dept/SOP-07-Full-Funnel-Build-Orchestration.md",
+   "features": ["F08"]
+  }
+ ]
+}
