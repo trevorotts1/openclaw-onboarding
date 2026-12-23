@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-23T11:32:20Z",
+  "generated_at": "2026-12-23T14:59:44Z",
   "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -405,16 +405,16 @@
       "bytes": 13423
     },
     "signature-page-craft/UFA-07-1-CHOOSE-THE-LOOK.md": {
-      "sha256": "ff0dc5ae997f8e5121e195af3234acafa7b51e602f1e01e65c53bbc5fb99e0b9",
-      "bytes": 3108
+      "sha256": "b43839e403001c864ae3f0b9a447ef4e3678174863ec2df5cf7394d7f0ff98e3",
+      "bytes": 3266
     },
     "signature-page-craft/UFA-07-2-THE-LOOK-AND-REPAIR.md": {
       "sha256": "acde6e32d1915d0e04a1a274d043e27b49acaae1efae438053939a684a4a57ee",
       "bytes": 3834
     },
     "signature-page-craft/UFA-07-3-VERSION-B-AND-LEARNING.md": {
-      "sha256": "a77cd7577cfc720ba6bf84eaf334b60a642104c29aee3f7988c7702b492c3abe",
-      "bytes": 3901
+      "sha256": "c6b4e446f57271f79ca47b7373d457f910c6e7bc16893ba61d8ba1b2b57ba11e",
+      "bytes": 4132
     },
     "social-media-craft/MASTER-SOCIAL-QC-AUTOFAIL-RULESET.md": {
       "sha256": "a75217bafc536232eb846326159b0ef25954bc2a555f1b91582c15d79a600efa",
