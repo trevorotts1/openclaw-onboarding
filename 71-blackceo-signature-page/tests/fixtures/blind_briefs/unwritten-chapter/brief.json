@@ -1,0 +1,103 @@
+{
+  "schema": "skill71-blind-brief/v1",
+  "note": "TEST-ONLY. A fictional teaching case of the copy guides: no client, no real offer, no real address.",
+  "id": "unwritten-chapter",
+  "case": "C: author hosting a virtual retreat",
+  "offer": "The Unwritten Chapter",
+  "founder": "Elena Brooks",
+  "page": "an event page for a hot visitor",
+  "intake": {
+    "brand_owner": "TEST-ONLY-unwritten-chapter",
+    "brand_file": "private/brand.json",
+    "page_kind": "opt_in",
+    "copy_version": "long-form",
+    "design_style": "A",
+    "traffic_temperature": "hot",
+    "funnel_handoff": {
+      "behavior": "form_pop",
+      "step_order": [
+        "signature_page",
+        "product_selection_page",
+        "order_form_page"
+      ],
+      "form": {
+        "name": "The Unwritten Chapter registration",
+        "form_id": "TEST-ONLY-form-chapter"
+      }
+    }
+  },
+  "pictures": [
+    {
+      "id": "IMG-001",
+      "section": "1",
+      "aspect_ratio": "16:9",
+      "shows": "A writer at a wooden desk by a tall window, mid-sentence, the page half full."
+    },
+    {
+      "id": "IMG-002",
+      "section": "2",
+      "aspect_ratio": "1:1",
+      "shows": "Hands stopped above a keyboard, one unfinished line on the screen."
+    },
+    {
+      "id": "IMG-003",
+      "section": "2A",
+      "aspect_ratio": "3:4",
+      "shows": "An old photograph propped against a cup, a fresh paragraph beside it."
+    },
+    {
+      "id": "IMG-004",
+      "section": "3",
+      "aspect_ratio": "1:1",
+      "shows": "A printed page with one plain, living detail struck out in red."
+    },
+    {
+      "id": "IMG-005",
+      "section": "3A",
+      "aspect_ratio": "3:4",
+      "shows": "The same page with that detail written back in by hand."
+    },
+    {
+      "id": "IMG-006",
+      "section": "4",
+      "aspect_ratio": "1:1",
+      "shows": "A folder of unfinished drafts on a shelf, one corner pulled out."
+    },
+    {
+      "id": "IMG-007",
+      "section": "4A",
+      "aspect_ratio": "3:4",
+      "shows": "A note on a closed laptop with the next scene written on it."
+    },
+    {
+      "id": "IMG-008",
+      "section": "5",
+      "aspect_ratio": "3:4",
+      "shows": "The author in her study, a marked-up manuscript in her arms, looking straight at the camera."
+    },
+    {
+      "id": "IMG-009",
+      "section": "8",
+      "aspect_ratio": "16:9",
+      "shows": "A writer reading a finished paragraph aloud and recognising it."
+    },
+    {
+      "id": "IMG-010",
+      "section": "9",
+      "aspect_ratio": "16:9",
+      "shows": "A grandmother and granddaughter bent over the same handwritten page."
+    },
+    {
+      "id": "IMG-011",
+      "section": "10",
+      "aspect_ratio": "16:9",
+      "shows": "An ordinary weekday morning, the document open and the first line already moving."
+    },
+    {
+      "id": "IMG-012",
+      "section": "12",
+      "aspect_ratio": "3:4",
+      "shows": "The author at her window in the last light, pen in hand, a page on her knee."
+    }
+  ]
+}

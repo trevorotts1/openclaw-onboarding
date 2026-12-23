@@ -1,0 +1,103 @@
+{
+  "schema": "skill71-blind-brief/v1",
+  "note": "TEST-ONLY. A fictional teaching case of the copy guides: no client, no real offer, no real address.",
+  "id": "return-to-yourself",
+  "case": "A: life coach",
+  "offer": "Return to Yourself",
+  "founder": "Maya Vale",
+  "page": "an opt-in page for a cold visitor",
+  "intake": {
+    "brand_owner": "TEST-ONLY-return-to-yourself",
+    "brand_file": "private/brand.json",
+    "page_kind": "opt_in",
+    "copy_version": "long-form",
+    "design_style": "A",
+    "traffic_temperature": "cold",
+    "funnel_handoff": {
+      "behavior": "form_pop",
+      "step_order": [
+        "signature_page",
+        "product_selection_page",
+        "order_form_page"
+      ],
+      "form": {
+        "name": "Return to Yourself registration",
+        "form_id": "TEST-ONLY-form-return"
+      }
+    }
+  },
+  "pictures": [
+    {
+      "id": "IMG-001",
+      "section": "1",
+      "aspect_ratio": "16:9",
+      "shows": "A woman at her kitchen table in morning light, her own calendar open in front of her, looking up and at ease."
+    },
+    {
+      "id": "IMG-002",
+      "section": "2",
+      "aspect_ratio": "1:1",
+      "shows": "The same kitchen in the evening: a phone lit up beside a closed notebook, her hand still on the counter."
+    },
+    {
+      "id": "IMG-003",
+      "section": "2A",
+      "aspect_ratio": "3:4",
+      "shows": "A calendar page with one hour marked by hand, a pen resting across it."
+    },
+    {
+      "id": "IMG-004",
+      "section": "3",
+      "aspect_ratio": "1:1",
+      "shows": "A woman holding her phone mid-reply, pausing before she sends the message."
+    },
+    {
+      "id": "IMG-005",
+      "section": "3A",
+      "aspect_ratio": "3:4",
+      "shows": "Two women talking at a doorway, one of them saying no kindly and both still smiling."
+    },
+    {
+      "id": "IMG-006",
+      "section": "4",
+      "aspect_ratio": "1:1",
+      "shows": "A half-finished weekly plan under a pile of other people's papers."
+    },
+    {
+      "id": "IMG-007",
+      "section": "4A",
+      "aspect_ratio": "3:4",
+      "shows": "Seven small handwritten notes in a row on a wall, the first one ticked."
+    },
+    {
+      "id": "IMG-008",
+      "section": "5",
+      "aspect_ratio": "3:4",
+      "shows": "The founder standing by a window with a notebook against her chest, looking straight at the camera."
+    },
+    {
+      "id": "IMG-009",
+      "section": "8",
+      "aspect_ratio": "16:9",
+      "shows": "A woman on a walk alone in an early park, unhurried, phone nowhere in sight."
+    },
+    {
+      "id": "IMG-010",
+      "section": "9",
+      "aspect_ratio": "16:9",
+      "shows": "A woman reading her own message back with a small, sure smile."
+    },
+    {
+      "id": "IMG-011",
+      "section": "10",
+      "aspect_ratio": "16:9",
+      "shows": "A Monday desk with one line circled on the week's plan and a cup of tea beside it."
+    },
+    {
+      "id": "IMG-012",
+      "section": "12",
+      "aspect_ratio": "3:4",
+      "shows": "The founder at her kitchen table, notebook open and a page already written."
+    }
+  ]
+}
