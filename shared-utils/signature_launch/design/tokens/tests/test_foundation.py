@@ -213,9 +213,18 @@ class MissingValues(unittest.TestCase):
 
 
 class ReadableLabel(unittest.TestCase):
+    POPUP_RULE = ".sl-popup .sl-popup-submit { color: var(--sl-color-on-accent); }"
+
     def test_a7_the_popup_label_reads_the_safe_pairs_choice(self):
-        rule = re.search(r"\.sl-popup-submit \{([^}]*)\}", _read("design.css")).group(1)
-        self.assertRegex(rule, r"[^-]color: var\(--sl-color-on-accent, var\(--sl-color-logo-white, inherit\)\);")
+        popup = _load("sl_popup_foundation", "interest_popup", "interest_popup.py")
+        markup = popup.render_interest_popup({})
+        self.assertLess(markup.index('class="sl-popup"'), markup.index('class="sl-popup-submit"'))
+        # design.css sets the label with one class, so this rule wins before or after it.
+        self.assertRegex(_read("design.css"), r"(?m)^\.sl-popup-submit \{[^}]*[^-]color: ")
+        for name in BEFORE:
+            on, off = (tokens.page_css(tokens.resolve_tokens(_brand(name), foundation=f)) for f in (True, False))
+            self.assertIn(self.POPUP_RULE, on.splitlines())
+            self.assertNotIn("sl-popup", off)
 
     def test_a7_white_fails_on_alpha_so_the_label_is_the_brand_dark(self):
         alpha = tokens.resolve_tokens(_brand("test_alpha"), foundation=True)
@@ -236,7 +245,7 @@ class ReadableLabel(unittest.TestCase):
         brand["palette"] = dict(brand["palette"], gold="#808080", navy="#6E6E6E", cream="#8A8A8A")
         res = tokens.resolve_tokens(brand, foundation=True)
         self.assertIsNone(res["foundation"]["readable_text"]["accent"])
-        self.assertNotIn("--sl-color-on-accent:", tokens.tokens_to_css(res))
+        self.assertNotIn("--sl-color-on-accent", tokens.page_css(res))
         self.assertIn({"field": "readable_text.accent", "state": "no_safe_pair"}, res["missing"])
         self.assertFalse(res["complete"])
 

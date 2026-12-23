@@ -437,6 +437,10 @@ def page_css(resolution):
         cta.append("font-family: var(--sl-font-accent);")
     if cta:
         lines.append(".sl-cta, button.sl-cta { %s }" % " ".join(cta))
+    if readable.get("accent") is not None:
+        # Written here because launch_context.py refuses a design.css whose bytes are not the recorded
+        # ones. Two classes outrank design.css's own label rule in either order of the two styles.
+        lines.append(".sl-popup .sl-popup-submit { color: var(--sl-color-on-accent); }")
     return tokens_to_css(resolution) + "".join(line + "\n" for line in lines)
 
 

@@ -4,15 +4,16 @@ The guard script runs here on a small stand-in tree, so what is proven is which 
 it runs and that a failing test in any of them fails it."""
 
 import importlib.util
+import json
 import os
 import subprocess
 import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), *[".."] * 5))
-CI = os.path.join(ROOT, "scripts", "ci")
 NAME = "skill71-design-system-tests"
-SCRIPT = os.path.join(CI, "fast-guards.d", NAME + ".sh")
+PAIR = os.path.join(ROOT, "scripts", "ci", "fast-guards.d", NAME)
+SCRIPT = PAIR + ".sh"
 DESIGN = "shared-utils/signature_launch/design/"
 SKILL = "71-blackceo-signature-page/"
 PASSING = "def test_it():\n    assert True\n"
@@ -20,23 +21,17 @@ FAILING = "def test_it():\n    assert False\n"
 HAS_PACKAGES = all(importlib.util.find_spec(m) for m in ("pytest", "PIL", "jsonschema"))
 
 
-@unittest.skipUnless(os.path.isfile(os.path.join(CI, "fast_guards.py")),
-                     "this tree has no guard runner (the 999 copy)")
+@unittest.skipUnless(os.path.isfile(SCRIPT), "this tree has no guard pair (the 999 copy)")
 class GuardPair(unittest.TestCase):
-    def entry(self):
-        spec = importlib.util.spec_from_file_location("fast_guards_d01", os.path.join(CI, "fast_guards.py"))
-        self.runner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.runner)
-        return next(g for g in self.runner.load() if g["name"] == NAME)
-
     def test_it_is_in_the_existing_suite_and_fires_on_the_design_files(self):
-        entry = self.entry()
-        self.assertEqual(entry["suite"], "node-skills")
-        for changed in (DESIGN + "blocks/opening/hero.html", DESIGN + "foundation.json",
-                        SKILL + "scripts/web_images.py", SKILL + "tests/test_visual_check.py"):
-            for event in ("pull_request", "push"):
-                self.assertTrue(self.runner.selected(entry, event, "main", [changed]), (event, changed))
-        self.assertFalse(self.runner.selected(entry, "pull_request", "main", ["README.md"]))
+        with open(PAIR + ".json", "r", encoding="utf-8") as handle:
+            entry = json.load(handle)
+        self.assertEqual((entry["name"], entry["script"], entry["suite"], entry["python311"]),
+                         (NAME, "scripts/ci/fast-guards.d/%s.sh" % NAME, "node-skills", True))
+        self.assertEqual(set(entry["events"]), {"pull_request", "push"})
+        for event in entry["events"].values():
+            self.assertIsNone(event["branches"])
+            self.assertLessEqual({DESIGN + "**", SKILL + "**"}, set(event["paths"]))
 
     def run_guard(self, files):
         with tempfile.TemporaryDirectory() as tree:

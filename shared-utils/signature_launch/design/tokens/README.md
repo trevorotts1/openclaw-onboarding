@@ -67,6 +67,13 @@ exactly what they were before.
 | The text color that is safe on a ground | `--sl-color-on-accent`, `--sl-color-on-ground-dark`, `--sl-color-on-ground-light` |
 | See-through mixes, off by default | `--sl-mix-*` |
 
+`page_css(resolution)` adds the rules that use those variables. With the
+foundation it also gives the popup button (`.sl-popup-submit`) the label
+color that is safe on the brand's accent, so a design system 2 page
+includes `page_css()`, not `tokens_to_css()` alone. The rule is not in
+`../design.css`: Skill 71 refuses a `design.css` whose SHA-256 is not the
+recorded one, and a page without the foundation keeps today's style.
+
 `foundation.safe_pairs` lists every text color on every ground with its
 contrast and one of `body` (4.5 to 1 or more), `large type only` (3 to
 4.5) or `never` (under 3). An extra palette color is listed as
