@@ -1,0 +1,66 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "command.json",
+ "title": "Command",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "command_id", "request_key", "source_channel",
+  "principal", "binding_id", "action", "target", "expected_revision", "inputs", "approval_refs"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "command_id": {"$ref": "common.json#/$defs/id"},
+  "request_key": {
+   "description": "The same key and the same request get the one earlier Result.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "source_channel": {
+   "description": "Recorded, and never changes what happens.",
+   "enum": ["chat", "command_line", "command_center", "schedule"]
+  },
+  "principal": {
+   "description": "Who asks.",
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["kind", "id"],
+   "properties": {
+    "kind": {"enum": ["owner", "agent", "engine"]},
+    "id": {"$ref": "common.json#/$defs/id"}
+   }
+  },
+  "binding_id": {"$ref": "common.json#/$defs/id"},
+  "action": {"description": "A name from actions.json.", "$ref": "common.json#/$defs/action_name"},
+  "target": {
+   "description": "The record the command changes.",
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["kind", "id"],
+   "properties": {
+    "kind": {"$ref": "common.json#/$defs/object_kind"},
+    "id": {"$ref": "common.json#/$defs/id"}
+   }
+  },
+  "expected_revision": {
+   "description": "The revision of the target the sender saw; 0 when it does not exist yet.",
+   "type": "integer",
+   "minimum": 0
+  },
+  "inputs": {"description": "Checked against the action's own input schema in actions.json.", "type": "object"},
+  "approval_refs": {
+   "description": "The owner approvals this command relies on; empty when none is needed.",
+   "type": "array",
+   "items": {"$ref": "common.json#/$defs/id"},
+   "uniqueItems": true
+  },
+  "origin": {"$ref": "common.json#/$defs/origin"}
+ },
+ "description": "One request, the same whichever door it came through."
+}

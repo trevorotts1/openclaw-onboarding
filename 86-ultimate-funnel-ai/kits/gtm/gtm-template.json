@@ -1,0 +1,204 @@
+{
+  "schema_version": "1.0",
+  "format": "ufa.gtm.container_template",
+  "description": "Sanitized, parameterized Google Tag Manager container template for Ultimate Funnel AI. It holds placeholders only: no client ID, account ID, container ID, raw personal detail or token. Every destination tag ships paused, consent defaults ship first, and nothing here publishes a container version.",
+  "exportFormatVersion": 2,
+  "exportTime": "2026-01-01T00:00:00Z",
+  "containerVersion": {
+    "accountId": "{{UFA_GTM_ACCOUNT_ID}}",
+    "containerId": "{{UFA_GTM_CONTAINER_ID}}",
+    "container": {
+      "name": "Ultimate Funnel AI sanitized template",
+      "publicId": "{{UFA_GTM_CONTAINER_ID}}",
+      "environment": "{{UFA_ENVIRONMENT}}",
+      "usageContext": ["WEB"],
+      "domainName": null,
+      "notes": "Review-only import template. Bind approved per-client values only in a new workspace; publish separately by the owner."
+    },
+    "variable": [
+      {"name": "DLV - event", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "event"}]},
+      {"name": "DLV - promise", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "promise"}]},
+      {"name": "DLV - release", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "release"}]},
+      {"name": "DLV - experiment", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "experiment"}]},
+      {"name": "DLV - arm", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "arm"}]},
+      {"name": "DLV - event_id", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "event_id"}]},
+      {"name": "DLV - environment", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "environment"}]},
+      {"name": "DLV - value", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "value"}]},
+      {"name": "DLV - currency", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "currency"}]},
+      {"name": "DLV - transaction_id", "type": "d", "parameter": [{"type": "template", "key": "dataLayerVersion", "value": "2"}, {"type": "template", "key": "name", "value": "transaction_id"}]},
+      {"name": "Const - GA4 Measurement ID", "type": "c", "parameter": [{"type": "template", "key": "value", "value": "{{UFA_GA4_MEASUREMENT_ID}}"}]},
+      {"name": "Const - Google Ads ID", "type": "c", "parameter": [{"type": "template", "key": "value", "value": "{{UFA_GOOGLE_ADS_ID}}"}]},
+      {"name": "Const - Google Ads Registration Label", "type": "c", "parameter": [{"type": "template", "key": "value", "value": "{{UFA_GOOGLE_ADS_REGISTRATION_LABEL}}"}]},
+      {"name": "Const - Google Ads Purchase Label", "type": "c", "parameter": [{"type": "template", "key": "value", "value": "{{UFA_GOOGLE_ADS_PURCHASE_LABEL}}"}]}
+    ],
+    "trigger": [
+      {"name": "Consent Initialization - All Pages", "type": "consentInit", "parameter": []},
+      {"name": "Initialization - All Pages", "type": "init", "parameter": []},
+      {
+        "name": "CE - ufa_page_view",
+        "type": "customEvent",
+        "customEventFilter": [{"type": "equals", "parameter": [{"type": "template", "key": "arg0", "value": "{{_event}}"}, {"type": "template", "key": "arg1", "value": "ufa_page_view"}]}]
+      },
+      {
+        "name": "CE - ufa_form_open",
+        "type": "customEvent",
+        "customEventFilter": [{"type": "equals", "parameter": [{"type": "template", "key": "arg0", "value": "{{_event}}"}, {"type": "template", "key": "arg1", "value": "ufa_form_open"}]}]
+      },
+      {
+        "name": "CE - ufa_cta_click",
+        "type": "customEvent",
+        "customEventFilter": [{"type": "equals", "parameter": [{"type": "template", "key": "arg0", "value": "{{_event}}"}, {"type": "template", "key": "arg1", "value": "ufa_cta_click"}]}]
+      },
+      {
+        "name": "CE - ufa_registration_confirmed",
+        "type": "customEvent",
+        "customEventFilter": [{"type": "equals", "parameter": [{"type": "template", "key": "arg0", "value": "{{_event}}"}, {"type": "template", "key": "arg1", "value": "ufa_registration_confirmed"}]}]
+      },
+      {
+        "name": "CE - ufa_purchase",
+        "type": "customEvent",
+        "customEventFilter": [{"type": "equals", "parameter": [{"type": "template", "key": "arg0", "value": "{{_event}}"}, {"type": "template", "key": "arg1", "value": "ufa_purchase"}]}]
+      }
+    ],
+    "tag": [
+      {
+        "name": "Consent Default - Denied",
+        "type": "consent_default",
+        "paused": false,
+        "priority": 100,
+        "firingOption": "once",
+        "firingTriggerId": ["Consent Initialization - All Pages"],
+        "consentStatus": "not_needed",
+        "parameter": [
+          {"type": "template", "key": "ad_storage", "value": "denied"},
+          {"type": "template", "key": "ad_user_data", "value": "denied"},
+          {"type": "template", "key": "ad_personalization", "value": "denied"},
+          {"type": "template", "key": "analytics_storage", "value": "denied"}
+        ]
+      },
+      {
+        "name": "GA4 - Config",
+        "type": "gaawc",
+        "paused": true,
+        "priority": 10,
+        "firingOption": "once",
+        "firingTriggerId": ["Initialization - All Pages"],
+        "consentStatus": "needed",
+        "consent": [{"key": "analytics_storage", "value": "granted"}],
+        "parameter": [
+          {"type": "template", "key": "measurementId", "value": "{{Const - GA4 Measurement ID}}"},
+          {"type": "template", "key": "sendPageView", "value": "false"}
+        ]
+      },
+      {
+        "name": "GA4 - Event page_view",
+        "type": "gaawe",
+        "paused": true,
+        "priority": 10,
+        "firingOption": "once",
+        "firingTriggerId": ["CE - ufa_page_view"],
+        "consentStatus": "needed",
+        "consent": [{"key": "analytics_storage", "value": "granted"}],
+        "parameter": [
+          {"type": "template", "key": "measurementId", "value": "{{Const - GA4 Measurement ID}}"},
+          {"type": "template", "key": "eventName", "value": "page_view"}
+        ]
+      },
+      {
+        "name": "GA4 - Event form_open",
+        "type": "gaawe",
+        "paused": true,
+        "priority": 10,
+        "firingOption": "once",
+        "firingTriggerId": ["CE - ufa_form_open"],
+        "consentStatus": "needed",
+        "consent": [{"key": "analytics_storage", "value": "granted"}],
+        "parameter": [
+          {"type": "template", "key": "measurementId", "value": "{{Const - GA4 Measurement ID}}"},
+          {"type": "template", "key": "eventName", "value": "ufa_form_open"}
+        ]
+      },
+      {
+        "name": "GA4 - Event cta_click",
+        "type": "gaawe",
+        "paused": true,
+        "priority": 10,
+        "firingOption": "once",
+        "firingTriggerId": ["CE - ufa_cta_click"],
+        "consentStatus": "needed",
+        "consent": [{"key": "analytics_storage", "value": "granted"}],
+        "parameter": [
+          {"type": "template", "key": "measurementId", "value": "{{Const - GA4 Measurement ID}}"},
+          {"type": "template", "key": "eventName", "value": "ufa_cta_click"}
+        ]
+      },
+      {
+        "name": "GA4 - Event registration_confirmed",
+        "type": "gaawe",
+        "paused": true,
+        "priority": 10,
+        "firingOption": "once",
+        "firingTriggerId": ["CE - ufa_registration_confirmed"],
+        "consentStatus": "needed",
+        "consent": [{"key": "analytics_storage", "value": "granted"}],
+        "parameter": [
+          {"type": "template", "key": "measurementId", "value": "{{Const - GA4 Measurement ID}}"},
+          {"type": "template", "key": "eventName", "value": "ufa_registration_confirmed"}
+        ]
+      },
+      {
+        "name": "GA4 - Event purchase",
+        "type": "gaawe",
+        "paused": true,
+        "priority": 10,
+        "firingOption": "once",
+        "firingTriggerId": ["CE - ufa_purchase"],
+        "consentStatus": "needed",
+        "consent": [{"key": "analytics_storage", "value": "granted"}],
+        "parameter": [
+          {"type": "template", "key": "measurementId", "value": "{{Const - GA4 Measurement ID}}"},
+          {"type": "template", "key": "eventName", "value": "purchase"},
+          {"type": "template", "key": "value", "value": "{{DLV - value}}"},
+          {"type": "template", "key": "currency", "value": "{{DLV - currency}}"},
+          {"type": "template", "key": "transaction_id", "value": "{{DLV - transaction_id}}"}
+        ]
+      },
+      {
+        "name": "Ads - Conversion registration_confirmed",
+        "type": "awct",
+        "paused": true,
+        "priority": 10,
+        "firingOption": "once",
+        "firingTriggerId": ["CE - ufa_registration_confirmed"],
+        "consentStatus": "needed",
+        "consent": [
+          {"key": "ad_storage", "value": "granted"},
+          {"key": "ad_user_data", "value": "granted"},
+          {"key": "ad_personalization", "value": "granted"}
+        ],
+        "parameter": [
+          {"type": "template", "key": "conversionId", "value": "{{Const - Google Ads ID}}"},
+          {"type": "template", "key": "conversionLabel", "value": "{{Const - Google Ads Registration Label}}"}
+        ]
+      },
+      {
+        "name": "Ads - Conversion purchase",
+        "type": "awct",
+        "paused": true,
+        "priority": 10,
+        "firingOption": "once",
+        "firingTriggerId": ["CE - ufa_purchase"],
+        "consentStatus": "needed",
+        "consent": [
+          {"key": "ad_storage", "value": "granted"},
+          {"key": "ad_user_data", "value": "granted"},
+          {"key": "ad_personalization", "value": "granted"}
+        ],
+        "parameter": [
+          {"type": "template", "key": "conversionId", "value": "{{Const - Google Ads ID}}"},
+          {"type": "template", "key": "conversionLabel", "value": "{{Const - Google Ads Purchase Label}}"}
+        ]
+      }
+    ]
+  }
+}

@@ -64,6 +64,17 @@
       }
     },
     "color_tolerance": {"type": "integer", "minimum": 0, "maximum": 255},
+    "allow_own_color_mixes": {"type": "boolean", "description": "Optional, off when absent. True switches on the see-through mixes of the client's own colors in design system 2 (shared-utils/signature_launch/design/tokens/tokens.py)."},
+    "type_sizes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional. The client's own text sizes in px on a phone, for design system 2. Each minimum is that step's floor in shared-utils/signature_launch/design/foundation.json; tokens.py refuses a size under it by name.",
+      "properties": {
+        "small": {"type": "number", "minimum": 16},
+        "body": {"type": "number", "minimum": 18},
+        "opening": {"type": "number", "minimum": 40}
+      }
+    },
     "fonts": {
       "type": "object",
       "additionalProperties": false,

@@ -1,0 +1,268 @@
+"""F22-A2, page.check and page.build_version_b."""
+import copy
+import importlib.util
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rig  # noqa: E402
+from ufa.core.contracts import records, stand_ins  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[3]
+SKILL71 = REPO / "71-blackceo-signature-page"
+SHARED_SUPPORT = REPO / "shared-utils" / "signature_launch" / "design" / "version_b" / "tests" / "support.py"
+
+
+def page_check(r, **changes):
+    command = rig.fresh_command("page.check")
+    command["inputs"].update(changes)
+    return r.adapter.handle(command)
+
+
+def version_b(r, **changes):
+    command = rig.fresh_command("page.build_version_b")
+    command["inputs"].update(changes)
+    return r.adapter.handle(command)
+
+
+def write_words(r, *, page_key="solo", changes=None, approved=None):
+    if changes is not None:
+        r.host.keep_file(rig.CLIENT, rig.RUN, f"page/{page_key}/version-b-changes.json",
+                         json.dumps(changes).encode("utf-8"))
+    if approved is not None:
+        r.host.keep_file(rig.CLIENT, rig.RUN, f"page/{page_key}/version-b-approved-copy.md",
+                         approved.encode("utf-8"))
+
+
+class TestPageCheck(unittest.TestCase):
+    def test_a_stored_revision_passes_and_its_look_is_reported(self):
+        r = rig.Rig(self)
+        result = page_check(r)
+        self.assertEqual("done", result["state"], result["message"])
+        details = result["details"]
+        self.assertTrue(details["passed"])
+        self.assertEqual([], details["failing_lines"])
+        self.assertEqual("passed", details["look_receipt"]["status"])
+        self.assertEqual((1, "A"), (details["revision"], details["version"]))
+        records.check("result", result)
+
+    def test_without_a_look_no_receipt_is_reported(self):
+        r = rig.Rig(self)
+        result = page_check(r, with_look=False)
+        self.assertEqual("done", result["state"])
+        self.assertTrue(result["details"]["passed"])
+        self.assertIsNone(result["details"]["look_receipt"])
+        self.assertEqual([], r.called("visual_repair.py"))
+
+    def test_a_failing_check_is_named_in_failing_lines(self):
+        r = rig.Rig(self, check_failures={"validate_design.py": (1, "FAIL: section 2 body text contrast is 2.0 to 1")})
+        result = page_check(r, with_look=False)
+        self.assertEqual("done", result["state"])
+        self.assertFalse(result["details"]["passed"])
+        self.assertIn("validate_design.py: FAIL: section 2 body text contrast is 2.0 to 1", result["details"]["failing_lines"])
+
+    def test_a_promise_mismatch_fails_the_check(self):
+        html = rig.FIXTURE_HTML.replace('href="#signup">Register</a>', 'href="#signup">Buy now</a>')
+        r = rig.Rig(self, html=html)
+        result = page_check(r, with_look=False)
+        self.assertEqual("done", result["state"])
+        self.assertFalse(result["details"]["passed"])
+        self.assertTrue(any(line.startswith("CTA:") for line in result["details"]["failing_lines"]))
+
+    def test_a_blocked_look_fails_the_check(self):
+        plan = [rig.look_doc("failed", failing_lines=[("type", "headline is too small")])] * 3
+        r = rig.Rig(self, look_plan=plan)
+        result = page_check(r)
+        self.assertEqual("done", result["state"])
+        self.assertFalse(result["details"]["passed"])
+        self.assertEqual("blocked", result["details"]["look_receipt"]["status"])
+        self.assertIn("type is 7: headline is too small", result["details"]["failing_lines"])
+
+    def test_look_only_uses_the_look_only_flag_and_stage(self):
+        r = rig.Rig(self)
+        result = page_check(r, look_only=True)
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertTrue(result["details"]["passed"])
+        argv = r.called("visual_repair.py")[0]
+        self.assertIn("--look-only", argv)
+        self.assertIn("look-only", result["details"]["look_receipt"]["file"])
+        records.check_shape("look_receipt", result["details"]["look_receipt"])
+
+    def test_the_check_puts_the_stored_revision_at_skill_71s_page_path(self):
+        r = rig.Rig(self)
+        changed = rig.FIXTURE_HTML.replace("Start today", "Begin today")
+        rig.seed_page(self, r.host, r.store, html=changed, revision=2)
+        self.assertEqual("done", page_check(r, revision=2, with_look=False)["state"])
+        current = (Path(r.workspace) / "runs/client-a/run-a/responsive-html/index.html").read_text(encoding="utf-8")
+        self.assertEqual(changed, current)
+
+    def test_a_missing_revision_is_refused(self):
+        r = rig.Rig(self)
+        result = page_check(r, revision=4)
+        self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
+
+
+class TestVersionB(unittest.TestCase):
+    def test_version_b_is_built_as_one_named_idea_with_its_record(self):
+        r = rig.Rig(self)
+        write_words(r, changes={"form_headline": "Save your place."})
+        result = version_b(r)
+        self.assertEqual("done", result["state"], result["message"])
+        details = result["details"]
+        self.assertEqual(("solo", "B", 1), (details["page_key"], details["version"], details["revision"]))
+        self.assertEqual("B0", details["version_b"]["idea"])
+        self.assertEqual("registration", details["version_b"]["number_to_move"])
+        self.assertEqual(["the look", "the form", "every picture"], details["version_b"]["unchanged"])
+        records.check("result", result)
+        stored = r.store.get("client-a", "page_revision", "run-a:solo:B", revision=1)
+        self.assertEqual(details["version_b"], stored["body"]["version_b"])
+        self.assertEqual(stored["body"]["version_b"], details["version_b"])
+        baseline = r.store.get("client-a", "page_revision", "run-a:solo:A", revision=1)
+        self.assertEqual(baseline["body"]["page_kind"], stored["body"]["page_kind"])
+        self.assertEqual(baseline["body"]["promise_id"], stored["body"]["promise_id"])
+        self.assertEqual(baseline["body"]["copy_revision"], stored["body"]["copy_revision"])
+        self.assertEqual(1, len([a for a in r.called("build_version_b.py")]))
+        cards = r.card_events()
+        self.assertEqual(1, len(cards))
+        self.assertEqual("run-a:solo:B", cards[0]["record"]["id"])
+        self.assertEqual(details["version_b"]["file"], stored["body"]["version_b"]["file"])
+        self.assertTrue((Path(r.workspace) / details["version_b"]["file"]).is_file())
+        argv = r.called("build_version_b.py")[0]
+        self.assertEqual("B0", argv[argv.index("--idea") + 1])
+        self.assertEqual("2", argv[argv.index("--design-system") + 1])
+        self.assertNotIn("--allow-paid", argv)
+
+    def test_idea_b2_needs_its_own_paid_picture_approval(self):
+        r = rig.Rig(self)
+        refused = version_b(r, idea="B2")
+        self.assertEqual(("refused", "not_authorized", "after_owner"),
+                         (refused["state"], refused["failure_code"], refused["retry"]))
+        self.assertEqual([], r.host.children)
+        allowed = version_b(r, idea="B2", picture_approval_id="approval-9")
+        self.assertEqual("done", allowed["state"], allowed["message"])
+        argv = r.called("build_version_b.py")[0]
+        self.assertIn("--allow-paid", argv)
+        self.assertEqual("approval-9", argv[argv.index("--picture-approval-id") + 1])
+
+    def test_no_other_idea_ever_passes_allow_paid_even_with_an_approval(self):
+        r = rig.Rig(self)
+        result = version_b(r, idea="B1", picture_approval_id="approval-9")
+        self.assertEqual("done", result["state"], result["message"])
+        argv = r.called("build_version_b.py")[0]
+        self.assertNotIn("--allow-paid", argv)
+
+    def test_version_b_needs_a_stored_version_a_revision(self):
+        r = rig.Rig(self)
+        result = version_b(r, from_revision=4)
+        self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
+        self.assertEqual([], r.called("build_version_b.py"))
+
+    def test_fu6_the_approved_words_files_are_named_in_the_builders_flags(self):
+        r = rig.Rig(self)
+        write_words(r, changes={"form_headline": "Save your place."}, approved="Save your place.\n")
+        result = version_b(r)
+        self.assertEqual("done", result["state"], result["message"])
+        run_dir = Path(r.host.run_folder(rig.CLIENT, rig.RUN))
+        argv = r.called("build_version_b.py")[0]
+        self.assertEqual(str(run_dir / "page/solo/version-b-changes.json"), argv[argv.index("--changes") + 1])
+        self.assertEqual(str(run_dir / "page/solo/version-b-approved-copy.md"), argv[argv.index("--approved-copy") + 1])
+
+    def test_fu6_ideas_b0_b3_and_b4_without_approved_words_are_refused_before_the_builder(self):
+        for idea in ("B0", "B3", "B4"):
+            with self.subTest(idea=idea):
+                r = rig.Rig(self)
+                result = version_b(r, idea=idea)
+                self.assertEqual(("refused", "missing_prerequisite"),
+                                 (result["state"], result["failure_code"]), result["message"])
+                self.assertIn("page/solo/version-b-changes.json", result["message"])
+                self.assertEqual([], r.called("build_version_b.py"))
+
+    def test_fu6_idea_b6_without_approved_words_is_still_called(self):
+        r = rig.Rig(self)
+        result = version_b(r, idea="B6")
+        self.assertEqual("done", result["state"], result["message"])
+        called = r.called("build_version_b.py")
+        self.assertEqual(1, len(called))
+        self.assertNotIn("--changes", called[0])
+        self.assertNotIn("--approved-copy", called[0])
+
+
+class RealBuilderHost(rig.ScriptedSkill71Host):
+    """The rig's host, with the real build_version_b.py; every other Skill 71 script stays scripted."""
+
+    def __init__(self, folder, **more):
+        super().__init__(folder, skills={71: str(SKILL71)}, **more)
+
+    def _child(self, argv, environment, folder, input_text, timeout_seconds):
+        if Path(argv[1]).name != "build_version_b.py":
+            return super()._child(argv, environment, folder, input_text, timeout_seconds)
+        return stand_ins._real_child(argv, {**environment, "TMPDIR": self.folder.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"},
+                                     folder, input_text, timeout_seconds)
+
+
+class TestTheRealVersionBBuilder(unittest.TestCase):
+    def run_with_b0_words(self):
+        spec = importlib.util.spec_from_file_location("f22_fu6_shared_support", str(SHARED_SUPPORT))
+        support = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(support)
+        r = rig.Rig(self, host_class=RealBuilderHost)
+        run_dir = support.Fixture(r.host.run_folder(rig.CLIENT, rig.RUN)).root
+        write_words(r, changes=support.B0_CHANGES, approved="\n\n".join(support.APPROVED_B0) + "\n")
+        return r, run_dir, support
+
+    def test_fu6_words_left_from_b0_do_not_stop_an_idea_that_takes_no_words(self):
+        for idea in ("B1", "B6", "B7"):
+            with self.subTest(idea=idea):
+                r, run_dir, _support = self.run_with_b0_words()
+                result = version_b(r, idea=idea)
+                self.assertEqual("done", result["state"], result["message"])
+                self.assertNotIn("--changes", r.called("build_version_b.py")[0])
+                self.assertEqual(idea, json.loads((run_dir / "version-b.json").read_text(encoding="utf-8"))["idea"])
+
+    def test_fu6_the_real_builder_builds_idea_b0_from_the_pages_words_files(self):
+        r, run_dir, support = self.run_with_b0_words()
+        result = version_b(r)
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual("B0", json.loads((run_dir / "version-b.json").read_text(encoding="utf-8"))["idea"])
+        page = (Path(r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
+        for line in support.APPROVED_B0:
+            self.assertIn(line, page)
+
+
+class TestNoUncontrolledEditsOrLiveGeneration(unittest.TestCase):
+    def test_no_paid_generation_on_a_build_or_a_question_or_a_change(self):
+        r = rig.Rig(self)
+        self.assertEqual("done", r.adapter.handle(rig.fresh_command("page.build"))["state"])
+        command = rig.fresh_command("page.change_by_asking")
+        command["inputs"]["instruction"] = "Add a new section about proof."
+        self.assertEqual("done", r.adapter.handle(command)["state"])
+        self.assertEqual("done", r.adapter.handle(rig.fresh_command("page.add_question"))["state"])
+        for argv in r.argvs():
+            self.assertNotIn("--allow-paid", argv)
+        asked = [Path(argv[1]).name for argv in r.argvs() if "--help" not in argv]
+        self.assertNotIn("picture.make", asked)
+        self.assertEqual(["write_intake.py", "assemble_page.py", "validate_page.py", "validate_design.py",
+                          "conversion_check.py", "visual_repair.py", "validate_page.py", "validate_design.py",
+                          "conversion_check.py"], asked)
+
+    def test_every_edit_is_a_new_revision_and_the_earlier_ones_stay(self):
+        r = rig.Rig(self)
+        rev1 = copy.deepcopy(r.store.get("client-a", "page_revision", "run-a:solo:A", revision=1))
+        html1 = (Path(r.workspace) / rev1["body"]["html_file"]).read_bytes()
+        self.assertEqual("done", r.adapter.handle(rig.fresh_command("page.build"))["state"])
+        rev2 = copy.deepcopy(r.store.get("client-a", "page_revision", "run-a:solo:A", revision=2))
+        html2 = (Path(r.workspace) / rev2["body"]["html_file"]).read_bytes()
+        self.assertEqual("done", r.adapter.handle(rig.fresh_command("page.add_question"))["state"])
+        self.assertEqual(rev1, r.store.get("client-a", "page_revision", "run-a:solo:A", revision=1))
+        self.assertEqual(rev2, r.store.get("client-a", "page_revision", "run-a:solo:A", revision=2))
+        self.assertEqual(html1, (Path(r.workspace) / rev1["body"]["html_file"]).read_bytes())
+        self.assertEqual(html2, (Path(r.workspace) / rev2["body"]["html_file"]).read_bytes())
+        rev3 = r.store.get("client-a", "page_revision", "run-a:solo:A", revision=3)
+        self.assertTrue(rev3["body"]["needs_look"])
+        self.assertEqual([rev1, rev2, rev3], [r.store.get("client-a", "page_revision", "run-a:solo:A", revision=n) for n in (1, 2, 3)])
+
+
+if __name__ == "__main__":
+    unittest.main()

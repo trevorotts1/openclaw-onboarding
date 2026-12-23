@@ -1,0 +1,117 @@
+{
+  "schema": "signature-launch-blocks/v1",
+  "group": "story",
+  "purpose": "What each section design of the story group takes: its copy blocks, its picture slots with the composition treatment each one is drawn with, and the grounds it may stand on (the first is its own). story.py refuses anything else by name. drawing is the one line that tells the wireframe and mockup prompts what the section looks like. closing is what stands right above the button (the reason to act); 5A, 5B and 5C are the children of Section 5 in the copy specs.",
+  "blocks": [
+    {
+      "id": "pain-overlap-card",
+      "drawing": "One large photo fills the right two thirds of the band; a solid light card stands on the left, drawn above the photo and crossing its left edge, and holds the headline, the copy and one solid button (on a phone the photo comes first and the card rises over its bottom edge).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "card-overlaps-photo", "required": true}}
+    },
+    {
+      "id": "pain-photo-caption",
+      "drawing": "One wide photo runs the full width of the content column with the headline set ON it as a caption, in light type on a see-through dark plate in its quiet lower left corner; under the photo the copy sits on the plain ground with one solid button beside it (on a phone the photo is square and the copy and the button stack under it).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "caption-over-photo", "required": true}}
+    },
+    {
+      "id": "pain-split",
+      "drawing": "Two halves: one tall photo on the left, the headline, the copy and one solid button on the right, with a clear gap between them and a short accent rule above the headline (on a phone the photo sits above the words).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "split", "required": true}}
+    },
+    {
+      "id": "pain-dark-panel",
+      "drawing": "One full-width photo, edge to edge, fades down into a solid dark panel; the headline sits ON the dark lower left part of the photo in light type, and a long text runs on in the dark panel under it in two columns with one solid button after it (on a phone in one column).",
+      "grounds": ["ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "overlay-dark-scrim", "required": true}}
+    },
+    {
+      "id": "solution-light-field",
+      "drawing": "One very light line-art field runs edge to edge behind the whole band; the large headline sits on the field at the left, and the copy and one solid button sit on a solid light card at the right (on a phone the card sits under the headline).",
+      "grounds": ["ground_light"],
+      "copy": {
+        "headline": {"kind": "text", "required": true},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"field": {"treatment": "band-light-field", "required": true}}
+    },
+    {
+      "id": "solution-split",
+      "drawing": "Two halves: the headline, the copy and one solid button on the left, one tall photo on the right with a solid accent block showing along its right and bottom edges (on a phone the photo sits above the words).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "headline": {"kind": "text", "required": true},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "split", "required": true}}
+    },
+    {
+      "id": "why-texture-band",
+      "drawing": "One full-width band, edge to edge, with a dark photo or fabric texture under an even dark tint; the opening statement sits ON the band, large, centered and in light type, with one solid button under it; a long text runs under the band on the plain ground in two columns with the button after it (on a phone in one column).",
+      "grounds": ["ground_dark", "ground_light"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "band-over-texture", "required": true}}
+    },
+    {
+      "id": "why-dark-photo",
+      "drawing": "One full-width low-key photo, edge to edge, under a dark tint that is heaviest on the left; the opening statement and one solid button sit ON the left half in light type and the subject stands on the right; a long text runs under the photo on the plain ground in two columns with the button after it (on a phone the words sit at the foot of the photo and the rest follows in one column).",
+      "grounds": ["ground_dark", "ground_light"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "body": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "overlay-dark-scrim", "required": true}}
+    },
+    {
+      "id": "why-three-beats",
+      "drawing": "One full-width dark textured band carries the opening statement in large light type; under it three passages of text step across the page from left to right, each under a thin rule, the last one set larger with one solid button after it (on a phone the three passages stack in one column).",
+      "grounds": ["ground_dark", "ground_light"],
+      "copy": {
+        "headline": {"kind": "text", "required": false},
+        "5A": {"kind": "paragraphs", "required": true},
+        "5B": {"kind": "paragraphs", "required": true},
+        "5C": {"kind": "paragraphs", "required": true},
+        "closing": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": false, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "band-over-texture", "required": true}}
+    }
+  ]
+}

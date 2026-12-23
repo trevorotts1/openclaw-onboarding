@@ -1,0 +1,41 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "report.json",
+ "title": "Report",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "report_id", "revision", "run_ids", "period", "cutoff",
+  "timezone", "metrics", "freshness", "missing_counts", "action", "recipient_ref", "channel", "delivery_key", "provider_status",
+  "text_file", "corrects_report_id"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "report_id": {"$ref": "common.json#/$defs/id"},
+  "revision": {"type": "integer", "minimum": 1},
+  "run_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}, "uniqueItems": true},
+  "period": {"$ref": "common.json#/$defs/period"},
+  "cutoff": {"$ref": "common.json#/$defs/time"},
+  "timezone": {"$ref": "common.json#/$defs/timezone"},
+  "metrics": {"type": "array", "items": {"$ref": "shapes.json#/$defs/figure"}},
+  "freshness": {"type": "array", "items": {"$ref": "shapes.json#/$defs/freshness"}},
+  "missing_counts": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+  "action": {
+   "description": "The one next recommendation; null reads 'no recommendation yet'.",
+   "anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]
+  },
+  "recipient_ref": {"description": "The approved recipient, as a reference.", "$ref": "common.json#/$defs/id"},
+  "channel": {"enum": ["email", "telegram", "chat", "command_center"]},
+  "delivery_key": {"$ref": "common.json#/$defs/id"},
+  "provider_status": {"enum": ["not_sent", "sent", "delivered", "failed", "unknown"]},
+  "text_file": {"$ref": "common.json#/$defs/workspace_path"},
+  "corrects_report_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]}
+ },
+ "description": "One client's report for one fixed period. Sent is not read."
+}

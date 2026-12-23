@@ -1,0 +1,14 @@
+<section class="sl-offer" data-block="{{block}}" data-section="{{section}}" data-ground="{{ground}}">
+{{>head}}
+<div class="sl-offer-inner{{#portrait}} sl-offer-beside{{/portrait}}">
+{{&portrait}}
+<ul class="sl-offer-list" role="list">
+{{#personas}}
+<li class="sl-offer-item">
+{{&portrait}}
+{{>entry}}
+</li>
+{{/personas}}
+</ul>
+</div>
+</section>

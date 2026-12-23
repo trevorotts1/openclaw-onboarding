@@ -71,6 +71,20 @@
       "proof": "PROFILE",
       "use": "Replay native Create variation and allocation controls; preserve exact source/variant IDs"
     },
+    "funnels.split_finish": {
+      "name": "native_split_finish",
+      "action": "native_split_finish",
+      "implemented": true,
+      "proof": "PROFILE",
+      "use": "Stop a running native split and keep one named version, replaying only controls from an approved live capture; with no approved capture answers NEEDS_CAPTURE with the by-hand steps"
+    },
+    "funnels.split_stats": {
+      "name": "native_split_stats",
+      "action": "native_split_stats",
+      "implemented": true,
+      "proof": "PROFILE",
+      "use": "Read only: each version's visits and sign-ups from Convert & Flow's own numbers table through the approved live capture; a missing read is not counted, never zero"
+    },
     "pages.seo": {
       "name": "10_fill_page_seo",
       "action": "seo",

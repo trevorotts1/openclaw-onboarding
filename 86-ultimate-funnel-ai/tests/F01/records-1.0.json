@@ -1,0 +1,57 @@
+{
+ "description": "Records exactly as schema version 1.0 first stored them, from before the board fields, the origin and the pictures. They must read back unchanged for ever: never edit a line, only add one.",
+ "records": [
+  {
+   "kind": "campaign",
+   "text": "{\"build_state\":\"draft\",\"client_id\":\"client-a\",\"experiment_state\":\"none\",\"location_id\":\"location-a\",\"offer_revision\":1,\"provider_delivery_state\":\"absent\",\"revision\":1,\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"working_mode\":\"do_it_for_me\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "destination",
+   "text": "{\"approved_default\":{\"approval_id\":null,\"target\":{\"kind\":\"page\",\"ref\":\"page-1\"}},\"approved_tags\":[\"solo\",\"creators\"],\"client_id\":\"client-a\",\"default_page_key\":\"main\",\"destination_id\":\"destination-1\",\"link_version\":1,\"location_id\":\"location-a\",\"pages\":[{\"address\":\"https://www.example.com/class\",\"page_key\":\"main\",\"rules\":{},\"state\":\"published\",\"versions\":[{\"page_id\":\"page-0\",\"revision\":1,\"version\":\"A\"}]},{\"address\":\"https://www.example.com/solo\",\"page_key\":\"solo\",\"rules\":{\"audience_tag\":\"solo\"},\"state\":\"published\",\"versions\":[{\"page_id\":\"page-1\",\"revision\":1,\"version\":\"A\"},{\"page_id\":\"page-2\",\"revision\":1,\"version\":\"B\"}]},{\"address\":null,\"page_key\":\"creators\",\"rules\":{\"audience_tag\":\"creators\"},\"state\":\"draft\",\"versions\":[{\"page_id\":null,\"revision\":1,\"version\":\"A\"}]}],\"promise_id\":\"promise-1\",\"revision\":1,\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"source_precision\":\"ad_set\",\"target\":{\"kind\":\"page\",\"ref\":\"page-1\"},\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "release",
+   "text": "{\"after\":{\"component\":null,\"destination\":null,\"form\":null,\"page\":\"page-1\",\"script\":null},\"before\":{\"component\":null,\"destination\":null,\"form\":null,\"page\":null,\"script\":null},\"client_id\":\"client-a\",\"expected_version\":null,\"location_id\":\"location-a\",\"observed_version\":1,\"release_id\":\"release-1\",\"restore_ref\":null,\"revision\":1,\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"state\":\"verified\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "binding",
+   "text": "{\"ad_account_id\":null,\"ad_workspace_id\":null,\"binding_id\":\"binding-a\",\"brand_id\":\"brand-a\",\"channel\":null,\"client_id\":\"client-a\",\"currency\":\"USD\",\"dataset_id\":null,\"domain\":\"www.example.com\",\"identity_ref\":\"sign-in-1\",\"last_confirmed_at\":\"2026-12-22T14:30:00Z\",\"location_id\":\"location-a\",\"location_name\":\"Example Company\",\"page_id\":null,\"permitted_operations\":[\"page.install\"],\"revision\":1,\"schema_version\":\"1.0\",\"timezone\":\"America/New_York\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "command",
+   "text": "{\"action\":\"campaign.set_mode\",\"approval_refs\":[],\"binding_id\":\"binding-a\",\"client_id\":\"client-a\",\"command_id\":\"command-1\",\"expected_revision\":1,\"inputs\":{\"working_mode\":\"drive_it_myself\"},\"location_id\":\"location-a\",\"principal\":{\"id\":\"owner-1\",\"kind\":\"owner\"},\"request_key\":\"request-1\",\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"source_channel\":\"chat\",\"target\":{\"id\":\"run-a\",\"kind\":\"campaign\"},\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "result",
+   "text": "{\"action\":\"campaign.set_mode\",\"client_id\":\"client-a\",\"command_id\":\"command-1\",\"details\":{\"working_mode\":\"drive_it_myself\"},\"evidence\":null,\"failure_code\":null,\"location_id\":\"location-a\",\"message\":\"You are driving now.\",\"object_refs\":[{\"id\":\"run-a\",\"kind\":\"campaign\",\"revision\":2}],\"observed_at\":\"2026-12-22T14:30:00Z\",\"observed_version\":2,\"prior_version\":1,\"recovery_action\":null,\"request_key\":\"request-1\",\"retry\":\"never\",\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"state\":\"done\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "creative",
+   "text": "{\"approved_text\":\"Outline your book in one evening. Free class on Thursday.\",\"audience\":\"Solo owners\",\"client_id\":\"client-a\",\"compatible_with\":[],\"creative_id\":\"creative-1\",\"destination_ids\":[\"destination-1\"],\"goal\":\"Registrations\",\"headline\":\"Your book, outlined tonight\",\"image\":{\"address\":\"https://media.example.com/ad-1.png\",\"file\":\"runs/run-a/pictures/ad-1.png\",\"media_id\":\"media-1\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"job_id\":\"ad-job-1\",\"location_id\":\"location-a\",\"overlay\":\"Outline it tonight\",\"promise_id\":\"promise-1\",\"revision\":1,\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"usage_scope\":\"This client's own ads and pages\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "assignment_outcome",
+   "text": "{\"arm\":\"B\",\"arrived_at\":\"2026-12-22T14:30:00Z\",\"assigned_at\":\"2026-12-22T14:30:00Z\",\"audience_tag\":\"solo\",\"client_id\":\"client-a\",\"consent\":\"granted\",\"environment\":\"live\",\"event_at\":\"2026-12-22T14:30:00Z\",\"event_source\":\"convert_and_flow\",\"experiment_id\":\"experiment-1\",\"first_source\":\"meta:ad-1\",\"latest_source\":\"meta:ad-1\",\"location_id\":\"location-a\",\"outcome_key\":\"submission-1\",\"outcome_kind\":\"registration\",\"page_key\":\"solo\",\"provider_key\":\"delivery-1\",\"record_id\":\"line-1\",\"record_type\":\"outcome\",\"release_id\":\"release-1\",\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"status\":\"confirmed\",\"unit_id\":\"visit-1\",\"value\":null,\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "experiment",
+   "text": "{\"authority\":\"ask_owner\",\"baseline\":{\"revision\":1,\"version\":\"A\"},\"baseline_rate\":0.1,\"challenger\":{\"revision\":1,\"version\":\"B\"},\"client_id\":\"client-a\",\"decision\":null,\"eligible\":\"Everyone who opens the page for solo owners.\",\"experiment_id\":\"experiment-1\",\"frozen_evidence\":null,\"hypothesis\":\"Speaking to time brings more sign-ups than speaking to money.\",\"location_id\":\"location-a\",\"new_route\":null,\"old_route\":\"page-1\",\"outcome\":{\"metric\":\"registration\",\"min_gain_points\":5,\"window_days\":7},\"owner\":\"owner-1\",\"page_kind\":\"opt_in\",\"quality\":{\"max_loss_points\":5,\"metric\":\"attendance\",\"min_mature_per_arm\":50,\"window_days\":7},\"recovery_status\":\"ready\",\"revision\":1,\"route\":{\"destination_id\":\"destination-1\",\"page_key\":\"solo\"},\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"spend_limit\":null,\"state\":\"collecting\",\"stopping_rule\":{\"max_enrollment_days\":42,\"min_days\":14,\"target_total\":1400},\"undo\":\"Version A stays stored and goes back in.\",\"unit\":\"visitor\",\"version_b\":{\"file\":\"runs/run-a/solo/version-b.json\",\"idea\":\"B0\",\"number_to_move\":\"registration\",\"reason\":\"The second angle speaks to time, not money.\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"unchanged\":[\"the look\",\"the form\",\"every picture\"]},\"visitor_temperature\":\"cold\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "report",
+   "text": "{\"action\":null,\"channel\":\"email\",\"client_id\":\"client-a\",\"corrects_report_id\":null,\"cutoff\":\"2026-12-22T14:30:00Z\",\"delivery_key\":\"report-1:owner-1\",\"freshness\":[{\"last_good_at\":\"2026-12-22T14:30:00Z\",\"source\":\"convert_and_flow\",\"state\":\"fresh\"}],\"location_id\":\"location-a\",\"metrics\":[{\"count\":42,\"currency\":null,\"denominator\":700,\"name\":\"registrations\",\"note\":null,\"source\":\"Convert & Flow\",\"value\":42},{\"count\":null,\"currency\":null,\"denominator\":42,\"name\":\"cost_per_registration\",\"note\":\"spend unknown\",\"source\":\"nobody has given the spend\",\"value\":null}],\"missing_counts\":[\"visits to version B: not counted\"],\"period\":{\"end\":\"2026-12-21T05:00:00Z\",\"start\":\"2026-12-14T05:00:00Z\"},\"provider_status\":\"not_sent\",\"recipient_ref\":\"owner-1\",\"report_id\":\"report-1\",\"revision\":1,\"run_ids\":[\"run-a\"],\"schema_version\":\"1.0\",\"text_file\":\"runs/run-a/reports/report-1.html\",\"timezone\":\"America/New_York\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "step_event",
+   "text": "{\"client_id\":\"client-a\",\"event_id\":\"event-1\",\"event_type\":\"step\",\"line\":\"Working on the page: headline\",\"location_id\":\"location-a\",\"occurred_at\":\"2026-12-22T14:30:00Z\",\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"state\":\"now\",\"step\":\"page.section\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "card_event",
+   "text": "{\"card_kind\":\"page\",\"client_id\":\"client-a\",\"content\":{\"lines\":[\"Ready for you to look at\"]},\"event_id\":\"event-2\",\"event_type\":\"card\",\"html_file\":\"runs/run-a/solo/r1.html\",\"location_id\":\"location-a\",\"next_actions\":[{\"action\":\"approval.ask\",\"label\":\"Ask me to publish it\"}],\"occurred_at\":\"2026-12-22T14:30:00Z\",\"pictures\":[{\"file\":\"runs/run-a/solo/r1-390.png\",\"view\":\"phone\"},{\"file\":\"runs/run-a/solo/r1-1440.png\",\"view\":\"desktop\"}],\"record\":{\"id\":\"run-a:solo:A\",\"kind\":\"page\",\"revision\":1},\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"state\":\"draft\",\"title\":\"The page for solo owners\",\"workspace_id\":\"workspace-a\"}"
+  },
+  {
+   "kind": "named_event",
+   "text": "{\"body\":{\"working_mode\":\"drive_it_myself\"},\"client_id\":\"client-a\",\"event_id\":\"event-3\",\"event_type\":\"mode\",\"location_id\":\"location-a\",\"occurred_at\":\"2026-12-22T14:30:00Z\",\"run_id\":\"run-a\",\"schema_version\":\"1.0\",\"workspace_id\":\"workspace-a\"}"
+  }
+ ]
+}

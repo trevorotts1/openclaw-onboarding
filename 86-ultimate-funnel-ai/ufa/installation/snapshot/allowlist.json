@@ -1,0 +1,172 @@
+{
+  "schema_version": "1.0",
+  "format": "ufa.snapshot_allowlist",
+  "snapshot": "Ultimate Funnel Snapshot v1.0",
+  "description": "Versioned allowlist for Ultimate Funnel Snapshot v1.0: the neutral, disabled classes that may be captured from a clean Convert & Flow template location and every excluded class. Design only: no snapshot or container has been created or loaded, and no agency capture ran during this build.",
+  "capture": {
+    "mode": "export_only",
+    "captured": false,
+    "imported": false,
+    "agency_capture": false,
+    "isolated_location": true,
+    "source": "clean_convert_and_flow_template_location",
+    "next_step": "Review this allowlist, the inventory and the manifest, then capture only the allowlisted objects in an isolated location."
+  },
+  "included_classes": [
+    {
+      "class": "funnel_layout",
+      "what": "Generic opt-in, event registration, booking, thank-you and native checkout layouts, plus one disabled alternate layout for reference.",
+      "state": "disabled",
+      "items": ["opt-in", "event-registration", "booking", "thank-you", "native-checkout", "alternate-reference-layout"]
+    },
+    {
+      "class": "form_template",
+      "what": "Blank forms for a resource, an event or an appointment; no submission, consent answer or personal detail.",
+      "state": "disabled",
+      "items": ["resource-form", "event-form", "appointment-form"]
+    },
+    {
+      "class": "crm_pipeline",
+      "what": "One reusable opportunity pipeline; a skipped stage is supported.",
+      "state": "disabled",
+      "items": ["opportunity-pipeline"],
+      "stages": ["New", "Registered", "Qualified", "Booked", "Attended", "Won", "Lost"],
+      "allows_skipped_stages": true
+    },
+    {
+      "class": "crm_field",
+      "what": "Field definitions only; contact fields hold the latest summary and history stays outside the contact.",
+      "state": "disabled",
+      "items": ["latest-summary-fields"]
+    },
+    {
+      "class": "crm_tag",
+      "what": "Neutral tag names only; no contact carries one until the destination binds it.",
+      "state": "disabled",
+      "items": ["ufa-page-version", "ufa-payment-complete", "ufa-followup-stop"]
+    },
+    {
+      "class": "custom_value",
+      "what": "Blank custom values only.",
+      "state": "disabled",
+      "items": ["blank-custom-values"]
+    },
+    {
+      "class": "workflow_skeleton",
+      "what": "Inactive workflow skeletons W01 to W08: neutral messages, blank custom values and stop branches; every trigger suppressed and nothing armed.",
+      "state": "disabled",
+      "items": ["W01", "W02", "W03", "W04", "W05", "W06", "W07", "W08"]
+    },
+    {
+      "class": "tracking_dictionary",
+      "what": "The data dictionary and blank logical source fields only; no client code, container or measurement ID.",
+      "state": "disabled",
+      "items": ["data-dictionary", "logical-source-fields"]
+    },
+    {
+      "class": "report_layout",
+      "what": "An optional internal report layout with no client numbers.",
+      "state": "disabled",
+      "items": ["internal-report-layout"]
+    },
+    {
+      "class": "event_hook",
+      "what": "Disabled event hooks only; no destination address and no sender.",
+      "state": "disabled",
+      "items": ["disabled-event-hooks"]
+    }
+  ],
+  "excluded_classes": [
+    {
+      "class": "ad_campaign",
+      "reason": "Ad campaigns are excluded even when Convert & Flow offers them for export."
+    },
+    {
+      "class": "purchase",
+      "reason": "Real purchases and transactions never enter the template."
+    },
+    {
+      "class": "lead",
+      "reason": "Real leads never enter the template."
+    },
+    {
+      "class": "contact",
+      "reason": "Contacts and any real person never enter the template."
+    },
+    {
+      "class": "appointment",
+      "reason": "Real appointments never enter the template."
+    },
+    {
+      "class": "conversation",
+      "reason": "Real conversations and messages never enter the template."
+    },
+    {
+      "class": "integration",
+      "reason": "Connected integrations never enter the template."
+    },
+    {
+      "class": "client_media",
+      "reason": "Client media and assets never enter the template."
+    },
+    {
+      "class": "claim",
+      "reason": "Client claims and approved copy are bound in the destination only."
+    },
+    {
+      "class": "url",
+      "reason": "Real domains, paths and URLs are bound in the destination only."
+    },
+    {
+      "class": "account_token",
+      "reason": "Account tokens, keys and secrets never enter the template."
+    },
+    {
+      "class": "client_data",
+      "reason": "Any client-specific data is excluded."
+    },
+    {
+      "class": "approval",
+      "reason": "Owner approvals never enter the template."
+    },
+    {
+      "class": "previous_result",
+      "reason": "Previous results, reports and test history never enter the template."
+    },
+    {
+      "class": "live_audience",
+      "reason": "A live audience is never carried over."
+    },
+    {
+      "class": "sender",
+      "reason": "Real senders, phone numbers and email identities are bound in the destination only."
+    },
+    {
+      "class": "client_code_or_id",
+      "reason": "Client-specific code and real IDs are bound in the destination only."
+    }
+  ],
+  "workflows": [
+    {"workflow_id": "W01", "folder": "W01-web-capture", "state": "disabled", "trigger_suppressed": true, "armed": false},
+    {"workflow_id": "W02", "folder": "W02-native-lead", "state": "disabled", "trigger_suppressed": true, "armed": false},
+    {"workflow_id": "W03", "folder": "W03-conversation", "state": "disabled", "trigger_suppressed": true, "armed": false},
+    {"workflow_id": "W04", "folder": "W04-registration", "state": "disabled", "trigger_suppressed": true, "armed": false},
+    {"workflow_id": "W05", "folder": "W05-booking-attendance", "state": "disabled", "trigger_suppressed": true, "armed": false},
+    {"workflow_id": "W06", "folder": "W06-payment-refund", "state": "disabled", "trigger_suppressed": true, "armed": false},
+    {"workflow_id": "W07", "folder": "W07-recovery-suppression", "state": "disabled", "trigger_suppressed": true, "armed": false},
+    {"workflow_id": "W08", "folder": "W08-results-errors", "state": "disabled", "trigger_suppressed": true, "armed": false}
+  ],
+  "bind_in_destination": [
+    "Real domain, stable paths, consent text, form IDs, calendar, available times, products, price, payment connection, assets and privacy links.",
+    "Actual pipeline, field, user, calendar and event-key IDs; reuse a compatible existing pipeline first.",
+    "Sender, approved copy, real triggers, opt-in, quiet hours, owner assignment, time zone, webhook and separate activation permissions.",
+    "Actual Google Tag Manager container, GA4, Google Ads IDs and labels, Meta dataset, TikTok IDs, consent policy, secrets, n8n destinations and recipients."
+  ],
+  "capture_rules": [
+    "Capture only objects whose class is on the included list and that stay disabled and neutral.",
+    "Suppress every workflow trigger; exclude any trigger or action that might become active upon import.",
+    "Capture into an isolated location; never capture from a live client account.",
+    "Record logical names, versions and dependencies on the manifest; compare the target inventory before loading.",
+    "Read back activation state immediately after any later install; a repeat install must produce zero new duplicate objects."
+  ]
+}

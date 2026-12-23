@@ -1,0 +1,261 @@
+{
+  "schema_version": "1.0",
+  "format": "ufa.snapshot_manifest",
+  "snapshot": "Ultimate Funnel Snapshot v1.0",
+  "status": "planned_not_captured",
+  "allowlist_sha256": "3a1d247dd56676cb504bddc8764d0ff187135b0829b7c46f36257c959a426030",
+  "capture": {
+    "mode": "export_only",
+    "captured": false,
+    "imported": false,
+    "agency_capture": false,
+    "isolated_location": true,
+    "source": "clean_convert_and_flow_template_location",
+    "next_step": "Review this allowlist, the inventory and the manifest, then capture only the allowlisted objects in an isolated location."
+  },
+  "entries": [
+    {
+      "class": "funnel_layout",
+      "state": "disabled",
+      "what": "Generic opt-in, event registration, booking, thank-you and native checkout layouts, plus one disabled alternate layout for reference.",
+      "items": [
+        "opt-in",
+        "event-registration",
+        "booking",
+        "thank-you",
+        "native-checkout",
+        "alternate-reference-layout"
+      ]
+    },
+    {
+      "class": "form_template",
+      "state": "disabled",
+      "what": "Blank forms for a resource, an event or an appointment; no submission, consent answer or personal detail.",
+      "items": [
+        "resource-form",
+        "event-form",
+        "appointment-form"
+      ]
+    },
+    {
+      "class": "crm_pipeline",
+      "state": "disabled",
+      "what": "One reusable opportunity pipeline; a skipped stage is supported.",
+      "items": [
+        "opportunity-pipeline"
+      ],
+      "stages": [
+        "New",
+        "Registered",
+        "Qualified",
+        "Booked",
+        "Attended",
+        "Won",
+        "Lost"
+      ],
+      "allows_skipped_stages": true
+    },
+    {
+      "class": "crm_field",
+      "state": "disabled",
+      "what": "Field definitions only; contact fields hold the latest summary and history stays outside the contact.",
+      "items": [
+        "latest-summary-fields"
+      ]
+    },
+    {
+      "class": "crm_tag",
+      "state": "disabled",
+      "what": "Neutral tag names only; no contact carries one until the destination binds it.",
+      "items": [
+        "ufa-page-version",
+        "ufa-payment-complete",
+        "ufa-followup-stop"
+      ]
+    },
+    {
+      "class": "custom_value",
+      "state": "disabled",
+      "what": "Blank custom values only.",
+      "items": [
+        "blank-custom-values"
+      ]
+    },
+    {
+      "class": "workflow_skeleton",
+      "state": "disabled",
+      "what": "Inactive workflow skeletons W01 to W08: neutral messages, blank custom values and stop branches; every trigger suppressed and nothing armed.",
+      "items": [
+        "W01",
+        "W02",
+        "W03",
+        "W04",
+        "W05",
+        "W06",
+        "W07",
+        "W08"
+      ]
+    },
+    {
+      "class": "tracking_dictionary",
+      "state": "disabled",
+      "what": "The data dictionary and blank logical source fields only; no client code, container or measurement ID.",
+      "items": [
+        "data-dictionary",
+        "logical-source-fields"
+      ]
+    },
+    {
+      "class": "report_layout",
+      "state": "disabled",
+      "what": "An optional internal report layout with no client numbers.",
+      "items": [
+        "internal-report-layout"
+      ]
+    },
+    {
+      "class": "event_hook",
+      "state": "disabled",
+      "what": "Disabled event hooks only; no destination address and no sender.",
+      "items": [
+        "disabled-event-hooks"
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "workflow_id": "W01",
+      "name": "Web capture",
+      "folder": "W01-web-capture",
+      "source": "workflows/W01-web-capture/workflow.json",
+      "sha256": "9729dc4875188ca46f7b4dacaa95a91acb5ff53b7b283fedb87fddddbe2ed605",
+      "state": "disabled",
+      "armed": false,
+      "trigger_suppressed": true,
+      "steps": 1,
+      "stops": 2
+    },
+    {
+      "workflow_id": "W02",
+      "name": "Native lead",
+      "folder": "W02-native-lead",
+      "source": "workflows/W02-native-lead/workflow.json",
+      "sha256": "7c3af987e49657f52287f7e3194bc8bdc42597a55c6fc6f188b551ba38bdae97",
+      "state": "disabled",
+      "armed": false,
+      "trigger_suppressed": true,
+      "steps": 1,
+      "stops": 2
+    },
+    {
+      "workflow_id": "W03",
+      "name": "Conversation entry",
+      "folder": "W03-conversation",
+      "source": "workflows/W03-conversation/workflow.json",
+      "sha256": "16f5857a0105b076c3f5a9735a6b853aa5c7c9a7e62c060ac6cbffe927571cbe",
+      "state": "disabled",
+      "armed": false,
+      "trigger_suppressed": true,
+      "steps": 1,
+      "stops": 4
+    },
+    {
+      "workflow_id": "W04",
+      "name": "Registration",
+      "folder": "W04-registration",
+      "source": "workflows/W04-registration/workflow.json",
+      "sha256": "03d2fb842b250a37d06cf00f6ae2bee3fa039ef1bead4abc04e16bd62eb0160a",
+      "state": "disabled",
+      "armed": false,
+      "trigger_suppressed": true,
+      "steps": 6,
+      "stops": 3
+    },
+    {
+      "workflow_id": "W05",
+      "name": "Booking and attendance",
+      "folder": "W05-booking-attendance",
+      "source": "workflows/W05-booking-attendance/workflow.json",
+      "sha256": "7fe5fbf6649e35b381b9812891ddaa6f200f46ddc3162b0ba039ef26ebbf4e7f",
+      "state": "disabled",
+      "armed": false,
+      "trigger_suppressed": true,
+      "steps": 7,
+      "stops": 3
+    },
+    {
+      "workflow_id": "W06",
+      "name": "Payment and refund",
+      "folder": "W06-payment-refund",
+      "source": "workflows/W06-payment-refund/workflow.json",
+      "sha256": "82eb92ddabe436303f5ad01b3af433e021fd92dcb9dc89f4372c1b9c3c696999",
+      "state": "disabled",
+      "armed": false,
+      "trigger_suppressed": true,
+      "steps": 1,
+      "stops": 6
+    },
+    {
+      "workflow_id": "W07",
+      "name": "Recovery and suppression",
+      "folder": "W07-recovery-suppression",
+      "source": "workflows/W07-recovery-suppression/workflow.json",
+      "sha256": "0d81b087aa3fff9e632cd24570f6f9a5130c907c7fb861da9b494c56a2a551e0",
+      "state": "disabled",
+      "armed": false,
+      "trigger_suppressed": true,
+      "steps": 1,
+      "stops": 4
+    },
+    {
+      "workflow_id": "W08",
+      "name": "Results and errors",
+      "folder": "W08-results-errors",
+      "source": "workflows/W08-results-errors/workflow.json",
+      "sha256": "592b92c759a96ae98e8e0daf9b0ff52eb91099147ca2e05569fa01a72688d622",
+      "state": "disabled",
+      "armed": false,
+      "trigger_suppressed": true,
+      "steps": 1,
+      "stops": 4
+    }
+  ],
+  "excluded_classes": [
+    "ad_campaign",
+    "purchase",
+    "lead",
+    "contact",
+    "appointment",
+    "conversation",
+    "integration",
+    "client_media",
+    "claim",
+    "url",
+    "account_token",
+    "client_data",
+    "approval",
+    "previous_result",
+    "live_audience",
+    "sender",
+    "client_code_or_id"
+  ],
+  "checks": {
+    "trigger_suppression": true,
+    "active_senders": [],
+    "paid_ads": [],
+    "real_ids": []
+  },
+  "bind_in_destination": [
+    "Real domain, stable paths, consent text, form IDs, calendar, available times, products, price, payment connection, assets and privacy links.",
+    "Actual pipeline, field, user, calendar and event-key IDs; reuse a compatible existing pipeline first.",
+    "Sender, approved copy, real triggers, opt-in, quiet hours, owner assignment, time zone, webhook and separate activation permissions.",
+    "Actual Google Tag Manager container, GA4, Google Ads IDs and labels, Meta dataset, TikTok IDs, consent policy, secrets, n8n destinations and recipients."
+  ],
+  "capture_rules": [
+    "Capture only objects whose class is on the included list and that stay disabled and neutral.",
+    "Suppress every workflow trigger; exclude any trigger or action that might become active upon import.",
+    "Capture into an isolated location; never capture from a live client account.",
+    "Record logical names, versions and dependencies on the manifest; compare the target inventory before loading.",
+    "Read back activation state immediately after any later install; a repeat install must produce zero new duplicate objects."
+  ]
+}

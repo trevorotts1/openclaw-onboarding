@@ -1,0 +1,427 @@
+/*
+ * Section library, story group: pain, solution and why (owner: S71, design system 2).
+ *
+ * Load it after tokens.page_css(). Phone styles are the base and the one min-width block adds to
+ * them (a media query cannot read a variable, so 60rem is written there). Every color, size and gap
+ * is a --sl-* variable, no section has a fixed height, and every class is under .sl-story.
+ */
+
+.sl-story {
+  position: relative;
+  margin: 0;
+  padding: var(--sl-section-rhythm) var(--sl-space-5);
+  background: var(--sl-color-ground-light);
+  color: var(--sl-color-on-ground-light);
+  font-family: var(--sl-font-body);
+  font-size: var(--sl-text-body);
+  line-height: var(--sl-leading-body);
+  text-align: start;
+}
+
+.sl-story[data-ground="ground_dark"] {
+  background: var(--sl-color-ground-dark);
+  color: var(--sl-color-on-ground-dark);
+}
+
+.sl-story-inner,
+.sl-story-words,
+.sl-story-stage,
+.sl-story-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sl-story-inner {
+  position: relative;
+  gap: var(--sl-space-6);
+  max-width: calc(2 * var(--sl-measure-desktop) + var(--sl-space-10));
+  margin: 0 auto;
+}
+
+.sl-story-words {
+  gap: var(--sl-space-5);
+  align-content: center;
+}
+
+/* ---------- Words */
+
+.sl-story-headline,
+.sl-story-statement,
+.sl-story-text,
+.sl-story-closing,
+.sl-story-microcopy {
+  margin: 0;
+  color: inherit;
+  overflow-wrap: break-word;
+}
+
+.sl-story-headline {
+  font-size: var(--sl-text-heading);
+  line-height: var(--sl-leading-heading);
+  text-wrap: balance;
+}
+
+/* A section with no headline shows its first paragraph as the heading. */
+.sl-story-statement {
+  font-size: var(--sl-text-subheading);
+  line-height: var(--sl-leading-subheading);
+}
+
+.sl-story-headline::before,
+.sl-story-statement::before {
+  content: "";
+  display: block;
+  width: var(--sl-space-9);
+  margin-bottom: var(--sl-space-4);
+  border-top: var(--sl-space-1) solid var(--sl-color-accent);
+}
+
+.sl-story-text,
+.sl-story-closing,
+.sl-story-microcopy {
+  max-width: var(--sl-measure-desktop);
+}
+
+.sl-story-text + .sl-story-text {
+  margin-top: var(--sl-space-4);
+}
+
+.sl-story-action {
+  gap: var(--sl-space-3);
+  align-content: start;
+}
+
+.sl-story-closing {
+  font-size: var(--sl-text-lead);
+  line-height: var(--sl-leading-lead);
+}
+
+.sl-story-microcopy {
+  font-size: var(--sl-text-small);
+  line-height: var(--sl-leading-small);
+}
+
+/* Color and font of the button come from page_css(). */
+.sl-story .sl-cta {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: calc(var(--sl-space-8) + var(--sl-space-2));
+  padding: var(--sl-space-3) var(--sl-space-6);
+  border: 0;
+  border-radius: var(--sl-radius-button);
+  box-shadow: var(--sl-shadow-2);
+  font-size: var(--sl-text-body);
+  font-weight: 700;
+  line-height: var(--sl-leading-subheading);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* ---------- Pictures */
+
+.sl-story-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: var(--sl-radius-lg);
+}
+
+.sl-story-card {
+  position: relative;
+  padding: var(--sl-space-5);
+  border-radius: var(--sl-radius-lg);
+  background: var(--sl-color-ground-light);
+  color: var(--sl-color-on-ground-light);
+  box-shadow: var(--sl-shadow-3);
+}
+
+/* Words on a photo: the photo and the scrim share one grid cell, so the frame grows with the words
+   and the words can only sit inside the scrim. No scrim is under 70 percent anywhere: that keeps
+   body words readable (4.5 to 1) on a white photo too. */
+.sl-story-stage {
+  position: relative;
+  margin: 0;
+}
+
+.sl-story-stage .sl-story-photo,
+.sl-story-stage .sl-story-scrim {
+  grid-area: 1 / 1 / 2 / 2;
+}
+
+.sl-story-scrim {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: end;
+  padding: var(--sl-section-rhythm) var(--sl-space-5);
+  background: color-mix(in srgb, var(--sl-color-ground-dark) 80%, transparent);
+  color: var(--sl-color-on-ground-dark);
+}
+
+/* The rest of a long text, under the photo on the section's own ground. */
+.sl-story-beneath {
+  padding: var(--sl-section-rhythm) var(--sl-space-5);
+}
+
+/* ---------- Pain: card overlapping the photo */
+
+.sl-pain-overlap-card .sl-story-inner {
+  gap: 0;
+}
+
+.sl-pain-overlap-card .sl-story-card {
+  margin: calc(-1 * var(--sl-space-10)) var(--sl-space-3) 0;
+}
+
+/* ---------- Pain: photo with a caption */
+
+.sl-pain-photo-caption .sl-story-scrim {
+  align-self: end;
+  justify-self: start;
+  max-width: var(--sl-measure-desktop);
+  margin: var(--sl-space-5);
+  padding: var(--sl-space-4) var(--sl-space-5);
+  border-radius: var(--sl-radius-md);
+}
+
+.sl-pain-photo-caption .sl-story-headline {
+  font-size: var(--sl-text-subheading);
+  line-height: var(--sl-leading-subheading);
+}
+
+.sl-pain-photo-caption .sl-story-statement {
+  font-size: var(--sl-text-lead);
+  line-height: var(--sl-leading-lead);
+}
+
+/* ---------- Bands that run edge to edge */
+
+.sl-pain-dark-panel,
+.sl-why-dark-photo,
+.sl-why-texture-band,
+.sl-why-three-beats {
+  padding: 0;
+}
+
+.sl-pain-dark-panel .sl-story-photo,
+.sl-why-dark-photo .sl-story-photo,
+.sl-why-texture-band .sl-story-photo,
+.sl-why-three-beats .sl-story-photo,
+.sl-solution-light-field .sl-story-photo {
+  border-radius: 0;
+}
+
+/* The photo fades down into the dark panel. */
+.sl-pain-dark-panel .sl-story-scrim {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sl-color-ground-dark) 70%, transparent), var(--sl-color-ground-dark));
+}
+
+.sl-pain-dark-panel .sl-story-beneath {
+  padding-top: var(--sl-space-5);
+}
+
+/* The subject stands on the right of a photo that holds words on its left. */
+.sl-pain-dark-panel .sl-story-photo,
+.sl-why-dark-photo .sl-story-photo {
+  object-position: right;
+}
+
+.sl-why-dark-photo .sl-story-photo {
+  aspect-ratio: 3 / 4;
+}
+
+.sl-why-dark-photo .sl-story-scrim {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sl-color-ground-dark) 70%, transparent), color-mix(in srgb, var(--sl-color-ground-dark) 90%, transparent));
+}
+
+.sl-why-texture-band .sl-story-scrim,
+.sl-why-three-beats .sl-story-scrim {
+  align-content: center;
+}
+
+.sl-why-texture-band .sl-story-scrim {
+  text-align: center;
+}
+
+.sl-why-texture-band .sl-story-headline::before,
+.sl-why-texture-band .sl-story-statement::before {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* ---------- Why: the three passages */
+
+.sl-story-beat {
+  padding-top: var(--sl-space-5);
+  border-top: var(--sl-hairline);
+  border-top-color: currentColor;
+}
+
+/* ---------- Solution: words on a light field. No accent rule stands on the field: the page check
+   refuses a field that holds anything darker than its own lines. */
+
+.sl-solution-light-field .sl-story-headline::before {
+  content: none;
+}
+
+.sl-solution-light-field .sl-story-photo {
+  position: absolute;
+  inset: 0;
+}
+
+/* ---------- Solution: photo beside words, with an accent block behind the photo */
+
+.sl-solution-split .sl-story-photo {
+  box-shadow: var(--sl-space-3) var(--sl-space-3) 0 var(--sl-color-accent);
+}
+
+/* ---------- Wider screens */
+
+@media (min-width: 60rem) {
+  .sl-story,
+  .sl-story-scrim,
+  .sl-story-beneath {
+    padding-left: var(--sl-section-rhythm);
+    padding-right: var(--sl-section-rhythm);
+  }
+
+  .sl-pain-dark-panel,
+  .sl-why-dark-photo,
+  .sl-why-texture-band,
+  .sl-why-three-beats {
+    padding: 0;
+  }
+
+  .sl-story .sl-cta {
+    justify-self: start;
+    width: auto;
+    padding: var(--sl-space-3) var(--sl-space-8);
+  }
+
+  .sl-pain-overlap-card .sl-story-inner,
+  .sl-why-three-beats .sl-story-beneath {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .sl-pain-overlap-card .sl-story-photo {
+    grid-area: 1 / 5 / 2 / -1;
+    aspect-ratio: 5 / 4;
+  }
+
+  .sl-pain-overlap-card .sl-story-card {
+    grid-area: 1 / 1 / 2 / 7;
+    align-self: center;
+    margin: var(--sl-space-9) 0;
+    padding: var(--sl-space-8);
+  }
+
+  .sl-pain-photo-caption .sl-story-photo {
+    aspect-ratio: 16 / 9;
+  }
+
+  .sl-pain-photo-caption .sl-story-scrim {
+    margin: var(--sl-space-9);
+    padding: var(--sl-space-6);
+  }
+
+  .sl-pain-photo-caption .sl-story-words {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: var(--sl-space-9);
+  }
+
+  .sl-pain-split .sl-story-inner,
+  .sl-solution-split .sl-story-inner {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sl-space-9);
+  }
+
+  .sl-pain-split .sl-story-photo {
+    aspect-ratio: 4 / 5;
+  }
+
+  .sl-solution-split .sl-story-photo {
+    grid-area: 1 / 2 / 2 / 3;
+    aspect-ratio: 3 / 4;
+    box-shadow: var(--sl-space-5) var(--sl-space-5) 0 var(--sl-color-accent);
+  }
+
+  .sl-solution-split .sl-story-words {
+    grid-area: 1 / 1 / 2 / 2;
+  }
+
+  .sl-solution-light-field .sl-story-inner {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: var(--sl-space-9);
+  }
+
+  .sl-solution-light-field .sl-story-card {
+    padding: var(--sl-space-8);
+  }
+
+  .sl-pain-dark-panel .sl-story-photo,
+  .sl-why-dark-photo .sl-story-photo {
+    aspect-ratio: 2 / 1;
+  }
+
+  .sl-why-dark-photo .sl-story-scrim {
+    align-content: center;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--sl-color-ground-dark) 90%, transparent), color-mix(in srgb, var(--sl-color-ground-dark) 70%, transparent));
+  }
+
+  .sl-pain-dark-panel .sl-story-scrim .sl-story-words,
+  .sl-why-dark-photo .sl-story-scrim .sl-story-words {
+    max-width: var(--sl-measure-desktop);
+  }
+
+  .sl-why-texture-band .sl-story-photo,
+  .sl-why-three-beats .sl-story-photo {
+    aspect-ratio: 3 / 1;
+  }
+
+  .sl-why-texture-band .sl-story-statement,
+  .sl-why-three-beats .sl-story-statement {
+    font-size: var(--sl-text-heading);
+    line-height: var(--sl-leading-heading);
+  }
+
+  .sl-why-texture-band .sl-story-scrim .sl-story-words {
+    justify-items: center;
+  }
+
+  .sl-why-texture-band .sl-story-scrim .sl-cta {
+    justify-self: center;
+  }
+
+  .sl-story-beneath .sl-story-body {
+    columns: 2;
+    column-gap: var(--sl-space-9);
+  }
+
+  .sl-story-beneath .sl-story-text {
+    break-inside: avoid;
+  }
+
+  .sl-story-beat:nth-child(1) {
+    grid-column: 1 / 8;
+  }
+
+  .sl-story-beat:nth-child(2) {
+    grid-column: 4 / 11;
+  }
+
+  .sl-story-beat:nth-child(3) {
+    grid-column: 6 / -1;
+    font-size: var(--sl-text-lead);
+    line-height: var(--sl-leading-lead);
+  }
+
+  .sl-why-three-beats .sl-story-action {
+    grid-column: 6 / -1;
+  }
+}

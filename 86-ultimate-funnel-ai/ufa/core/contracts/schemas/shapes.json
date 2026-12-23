@@ -1,0 +1,914 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "shapes.json",
+ "description": "What the interfaces hand to each other. None of these is an eleventh contract.",
+ "$defs": {
+  "ad_match_brief": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "promise", "offer", "terms", "offer_style", "colours", "image", "destination_kind", "destination_reason", "section_order",
+    "source"
+   ],
+   "properties": {
+    "promise": {
+     "description": "The ad's own promise, word for word. The page's first section must hold it.",
+     "type": "string",
+     "minLength": 1
+    },
+    "offer": {"type": "string", "minLength": 1},
+    "terms": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "offer_style": {
+     "anyOf": [
+      {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["kind", "value"],
+       "properties": {
+        "kind": {
+         "enum": [
+          "promo_code", "deadline", "countdown"
+         ]
+        },
+        "value": {"type": "string", "minLength": 1}
+       }
+      },
+      {"type": "null"}
+     ]
+    },
+    "colours": {
+     "type": "array",
+     "items": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}
+    },
+    "image": {"anyOf": [{"$ref": "common.json#/$defs/picture_ref"}, {"type": "null"}]},
+    "destination_kind": {
+     "enum": [
+      "checkout", "offer_page", "lead_form", "returning_offer"
+     ]
+    },
+    "destination_reason": {"$ref": "common.json#/$defs/line"},
+    "section_order": {
+     "description": "From a reference page: the order and kind of its sections and nothing else.",
+     "type": "array",
+     "items": {"type": "string", "minLength": 1}
+    },
+    "source": {"type": "string", "minLength": 1}
+   },
+   "description": "What a page must repeat from the ad (F62 writes it, Skill 71 reads it as its ad_match file)."
+  },
+  "design_record": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["layout", "direction", "token_version", "sections", "file", "sha256"],
+   "properties": {
+    "layout": {"type": "string", "minLength": 1},
+    "direction": {"type": "string", "minLength": 1},
+    "token_version": {"type": "string", "minLength": 1},
+    "sections": {
+     "type": "array",
+     "items": {"type": "string", "minLength": 1},
+     "minItems": 1
+    },
+    "file": {"$ref": "common.json#/$defs/workspace_path"},
+    "sha256": {"$ref": "common.json#/$defs/sha256"}
+   },
+   "description": "What the page was made from (D13's design-record.json); file and sha256 name Skill 71's own file."
+  },
+  "look_receipt": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["status", "round", "average", "failing_lines", "automatic_fails", "file", "sha256"],
+   "properties": {
+    "status": {
+     "enum": [
+      "passed", "failed", "blocked", "no_sight", "third_look_needed", "refused"
+     ]
+    },
+    "round": {"type": "integer", "minimum": 1, "maximum": 3},
+    "average": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+    "failing_lines": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "automatic_fails": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "file": {"$ref": "common.json#/$defs/workspace_path"},
+    "sha256": {"$ref": "common.json#/$defs/sha256"}
+   },
+   "allOf": [
+    {
+     "if": {"properties": {"status": {"enum": ["passed"]}}, "required": ["status"]},
+     "then": {
+      "properties": {
+       "average": {"type": "number", "minimum": 8.5},
+       "failing_lines": {"maxItems": 0},
+       "automatic_fails": {"maxItems": 0}
+      }
+     }
+    }
+   ],
+   "description": "How the look went (D11's result file). blocked: three rounds failed."
+  },
+  "version_b_record": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["idea", "reason", "number_to_move", "unchanged", "file", "sha256"],
+   "properties": {
+    "idea": {"$ref": "common.json#/$defs/idea"},
+    "reason": {"$ref": "common.json#/$defs/line"},
+    "number_to_move": {"$ref": "common.json#/$defs/id"},
+    "unchanged": {
+     "type": "array",
+     "items": {"$ref": "common.json#/$defs/line"},
+     "minItems": 1
+    },
+    "file": {"$ref": "common.json#/$defs/workspace_path"},
+    "sha256": {"$ref": "common.json#/$defs/sha256"}
+   },
+   "description": "The one idea version B tests (D15's version-b.json)."
+  },
+  "page_revision": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "page_key", "version", "page_kind", "visitor_temperature", "promise_id", "html_file", "paste_ready_file", "pictures",
+    "copy_revision", "creative_ids", "form_id", "scripts", "destination_id", "design_system", "design_record", "look_receipt",
+    "version_b", "undo_point", "needs_look"
+   ],
+   "properties": {
+    "page_key": {"$ref": "common.json#/$defs/id"},
+    "version": {"$ref": "common.json#/$defs/version"},
+    "page_kind": {"$ref": "common.json#/$defs/page_kind"},
+    "visitor_temperature": {
+     "anyOf": [
+      {"$ref": "common.json#/$defs/visitor_temperature"},
+      {"type": "null"}
+     ]
+    },
+    "promise_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "html_file": {"$ref": "common.json#/$defs/workspace_path"},
+    "paste_ready_file": {"$ref": "common.json#/$defs/workspace_path"},
+    "pictures": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["view", "file"],
+      "properties": {
+       "view": {"enum": ["phone", "desktop", "form"]},
+       "file": {
+        "$ref": "common.json#/$defs/workspace_path"
+       }
+      }
+     }
+    },
+    "copy_revision": {"type": "integer", "minimum": 1},
+    "creative_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}},
+    "form_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "scripts": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "destination_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "design_system": {"$ref": "common.json#/$defs/design_system"},
+    "design_record": {
+     "anyOf": [
+      {"$ref": "shapes.json#/$defs/design_record"},
+      {"type": "null"}
+     ]
+    },
+    "look_receipt": {
+     "anyOf": [
+      {"$ref": "shapes.json#/$defs/look_receipt"},
+      {"type": "null"}
+     ]
+    },
+    "version_b": {
+     "anyOf": [
+      {"$ref": "shapes.json#/$defs/version_b_record"},
+      {"type": "null"}
+     ]
+    },
+    "undo_point": {
+     "description": "The revision this one was made from.",
+     "anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]
+    },
+    "needs_look": {
+     "description": "true: it may not be offered as finished or published until the look has passed.",
+     "type": "boolean"
+    }
+   },
+   "description": "The body of a stored record of the kind page_revision. record_id is '<run_id>:<page_key>:<version>'."
+  },
+  "offer": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "name", "facts", "primary_action", "quality_outcome", "terms", "restricted_category", "confirmed"
+   ],
+   "properties": {
+    "name": {"$ref": "common.json#/$defs/line"},
+    "facts": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value", "source", "state"],
+      "properties": {
+       "name": {"$ref": "common.json#/$defs/id"},
+       "value": {"type": "string", "minLength": 1},
+       "source": {
+        "description": "The address or document it came from.",
+        "type": "string",
+        "minLength": 1
+       },
+       "state": {
+        "enum": [
+         "confirmed", "unconfirmed", "old", "not_found"
+        ]
+       }
+      }
+     }
+    },
+    "primary_action": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]},
+    "quality_outcome": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]},
+    "terms": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "restricted_category": {
+     "anyOf": [
+      {"enum": ["housing", "employment", "financial", "other"]},
+      {"type": "null"}
+     ]
+    },
+    "confirmed": {"type": "boolean"}
+   },
+   "description": "The body of a stored record of the kind offer (F06). The record's revision is the campaign's offer_revision."
+  },
+  "recommendation": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["action", "reason", "affected_group", "kept_the_same", "evidence", "made_at"],
+   "properties": {
+    "action": {"$ref": "common.json#/$defs/line"},
+    "reason": {"$ref": "common.json#/$defs/line"},
+    "affected_group": {"$ref": "common.json#/$defs/line"},
+    "kept_the_same": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "evidence": {"$ref": "common.json#/$defs/result_ref"},
+    "made_at": {"$ref": "common.json#/$defs/time"}
+   },
+   "description": "The body of a stored record of the kind recommendation (F41)."
+  },
+  "alert": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["alert_kind", "page_key", "state", "repeat_key", "first_seen_at", "last_seen_at", "line"],
+   "properties": {
+    "alert_kind": {
+     "enum": [
+      "page_error_spike", "tracking_stopped", "slow_page", "ad_account_disconnected", "integration_disconnected"
+     ]
+    },
+    "page_key": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "state": {"enum": ["open", "acknowledged", "recovered"]},
+    "repeat_key": {"$ref": "common.json#/$defs/id"},
+    "first_seen_at": {"$ref": "common.json#/$defs/time"},
+    "last_seen_at": {"$ref": "common.json#/$defs/time"},
+    "line": {"$ref": "common.json#/$defs/line"}
+   },
+   "description": "The body of a stored record of the kind alert (F46)."
+  },
+  "fact": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["name", "value", "source", "state"],
+   "properties": {
+    "name": {"$ref": "common.json#/$defs/id"},
+    "value": {"type": "string", "minLength": 1},
+    "source": {
+     "description": "The address or document it came from.",
+     "type": "string",
+     "minLength": 1
+    },
+    "state": {"enum": ["confirmed", "unconfirmed", "old", "not_found"]}
+   }
+  },
+  "figure": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["name", "value", "count", "denominator", "currency", "source", "note"],
+   "properties": {
+    "name": {"$ref": "common.json#/$defs/id"},
+    "value": {
+     "description": "null reads 'not counted' or 'spend unknown', never nought.",
+     "anyOf": [{"type": "number"}, {"type": "null"}]
+    },
+    "count": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "denominator": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "currency": {"anyOf": [{"$ref": "common.json#/$defs/currency"}, {"type": "null"}]},
+    "source": {"$ref": "common.json#/$defs/line"},
+    "note": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
+   },
+   "description": "One number with what it was divided by and where it came from."
+  },
+  "freshness": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["source", "last_good_at", "state"],
+   "properties": {
+    "source": {"$ref": "common.json#/$defs/id"},
+    "last_good_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]},
+    "state": {"enum": ["fresh", "stale", "missing"]}
+   }
+  },
+  "model_connection": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["role", "address", "wire_format", "key_name", "model", "local"],
+   "properties": {
+    "role": {"$ref": "common.json#/$defs/id"},
+    "address": {"type": "string", "pattern": "^https?://[^\\s@]+$"},
+    "wire_format": {"$ref": "common.json#/$defs/id"},
+    "key_name": {
+     "description": "The NAME the key is kept under, never the key; null when none is needed.",
+     "anyOf": [
+      {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,79}$"},
+      {"type": "null"}
+     ]
+    },
+    "model": {
+     "description": "As the host's own settings name it.",
+     "anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]
+    },
+    "local": {"type": "boolean"}
+   },
+   "description": "How to reach the model for one role."
+  },
+  "child_result": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["exit_code", "output", "error_output", "timed_out"],
+   "properties": {
+    "exit_code": {"type": "integer"},
+    "output": {"type": "string"},
+    "error_output": {"type": "string"},
+    "timed_out": {"type": "boolean"}
+   },
+   "description": "What a child process answered. Every setting value it was given is blanked out."
+  },
+  "worker": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["session_id", "state", "line"],
+   "properties": {
+    "session_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "state": {"enum": ["started", "unavailable"]},
+    "line": {"$ref": "common.json#/$defs/line"}
+   }
+  },
+  "owner_message": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["message_key", "state", "line"],
+   "properties": {
+    "message_key": {"$ref": "common.json#/$defs/id"},
+    "state": {"enum": ["sent", "unavailable", "unknown"]},
+    "line": {"$ref": "common.json#/$defs/line"}
+   }
+  },
+  "event_answer": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["state", "line"],
+   "properties": {
+    "state": {
+     "description": "sent: stored there, also when it was there already. unknown_run: send the run event first. absent: there is no view on this machine.",
+     "enum": ["sent", "unknown_run", "refused", "unreachable", "absent"]
+    },
+    "line": {"$ref": "common.json#/$defs/line"}
+   }
+  },
+  "lease": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["client_id", "name", "holder", "epoch", "until"],
+   "properties": {
+    "client_id": {"$ref": "common.json#/$defs/id"},
+    "name": {"$ref": "common.json#/$defs/id"},
+    "holder": {"$ref": "common.json#/$defs/id"},
+    "epoch": {"type": "integer", "minimum": 1},
+    "until": {"$ref": "common.json#/$defs/time"}
+   }
+  },
+  "delivery": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["sent", "left", "last_answer"],
+   "properties": {
+    "sent": {"type": "integer", "minimum": 0},
+    "left": {"type": "integer", "minimum": 0},
+    "last_answer": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]}
+   }
+  },
+  "access_report": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "client_id", "location_id", "binding_id", "checked_at", "operations", "domain", "app", "command_center",
+    "missing_prerequisites", "flags"
+   ],
+   "properties": {
+    "client_id": {"$ref": "common.json#/$defs/id"},
+    "location_id": {"$ref": "common.json#/$defs/id"},
+    "binding_id": {"$ref": "common.json#/$defs/id"},
+    "checked_at": {"$ref": "common.json#/$defs/time"},
+    "operations": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "operation", "state", "last_proof_at", "next_step"
+      ],
+      "properties": {
+       "operation": {
+        "$ref": "common.json#/$defs/action_name"
+       },
+       "state": {
+        "enum": [
+         "available", "blocked", "stale", "unknown"
+        ]
+       },
+       "last_proof_at": {
+        "anyOf": [
+         {
+          "$ref": "common.json#/$defs/time"
+         },
+         {"type": "null"}
+        ]
+       },
+       "next_step": {
+        "anyOf": [
+         {
+          "$ref": "common.json#/$defs/line"
+         },
+         {"type": "null"}
+        ]
+       }
+      }
+     }
+    },
+    "domain": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["connected", "how_read", "next_step"],
+     "properties": {
+      "connected": {"enum": ["yes", "no", "unknown"]},
+      "how_read": {"$ref": "common.json#/$defs/line"},
+      "next_step": {
+       "anyOf": [
+        {"$ref": "common.json#/$defs/line"},
+        {"type": "null"}
+       ]
+      }
+     }
+    },
+    "app": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["turned_on", "open_path"],
+     "properties": {
+      "turned_on": {"type": "boolean"},
+      "open_path": {
+       "anyOf": [
+        {"type": "string", "minLength": 1},
+        {"type": "null"}
+       ]
+      }
+     }
+    },
+    "command_center": {"enum": ["available", "unavailable"]},
+    "missing_prerequisites": {
+     "type": "array",
+     "items": {"$ref": "common.json#/$defs/line"}
+    },
+    "flags": {
+     "description": "What default_account_flags() found, and anything else the owner should know.",
+     "type": "array",
+     "items": {"$ref": "common.json#/$defs/line"}
+    }
+   },
+   "description": "What this client's accounts allow today, operation by operation (F02)."
+  },
+  "run_view": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["mode", "pending_actions", "app", "open_path", "events"],
+   "properties": {
+    "mode": {"anyOf": [{"$ref": "common.json#/$defs/working_mode"}, {"type": "null"}]},
+    "pending_actions": {"type": "array", "items": {"$ref": "command.json"}},
+    "app": {"type": "boolean"},
+    "open_path": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "events": {"type": "array", "items": {"type": "object"}}
+   },
+   "description": "What Command Center's read route returns for one run (F52), read through F02."
+  },
+  "approval_request": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["kind", "action", "object", "plan", "audience", "amount", "expires_at", "undo"],
+   "properties": {
+    "kind": {"$ref": "shapes.json#/$defs/approval_kind"},
+    "action": {"$ref": "common.json#/$defs/action_name"},
+    "object": {"$ref": "common.json#/$defs/object_ref"},
+    "plan": {"$ref": "common.json#/$defs/line"},
+    "audience": {"$ref": "common.json#/$defs/line"},
+    "amount": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
+    "expires_at": {"$ref": "common.json#/$defs/time"},
+    "undo": {"$ref": "common.json#/$defs/line"},
+    "plan_answers": {
+     "description": "The owner's two PLAN MODE answers on a plan_build request for follow_up.draft: draft only, and whether one person can go through it once or more than once.",
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["publish", "reentry"],
+     "properties": {
+      "publish": {"enum": ["DRAFT"]},
+      "reentry": {"enum": ["ONCE", "ALLOW-MULTIPLE"]}
+     }
+    }
+   }
+  },
+  "approval_kind": {
+   "enum": [
+    "plan_build", "paid_asset_budget", "publish", "automation_write", "traffic_routing", "paid_launch", "report_delivery"
+   ]
+  },
+  "approval": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "approval_id", "client_id", "location_id", "run_id", "request", "status", "decided_by", "decided_at", "decided_in"
+   ],
+   "properties": {
+    "approval_id": {"$ref": "common.json#/$defs/id"},
+    "client_id": {"$ref": "common.json#/$defs/id"},
+    "location_id": {"$ref": "common.json#/$defs/id"},
+    "run_id": {"$ref": "common.json#/$defs/id"},
+    "request": {"$ref": "shapes.json#/$defs/approval_request"},
+    "status": {
+     "enum": [
+      "pending", "approved", "changes_requested", "revoked", "superseded", "expired"
+     ]
+    },
+    "decided_by": {
+     "anyOf": [
+      {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["kind", "id"],
+       "properties": {
+        "kind": {"enum": ["owner"]},
+        "id": {"$ref": "common.json#/$defs/id"}
+       }
+      },
+      {"type": "null"}
+     ]
+    },
+    "decided_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]},
+    "decided_in": {
+     "anyOf": [
+      {"enum": ["chat", "command_center", "terminal", "app"]},
+      {"type": "null"}
+     ]
+    }
+   },
+   "allOf": [
+    {
+     "if": {"properties": {"status": {"enum": ["approved"]}}, "required": ["status"]},
+     "then": {"properties": {"decided_by": {"type": "object"}, "decided_at": {"type": "string"}}}
+    }
+   ],
+   "description": "One request and, once the owner has answered, its one decision."
+  },
+  "publish_gate": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["approval_ref", "store_folder"],
+   "properties": {
+    "approval_ref": {"$ref": "common.json#/$defs/id"},
+    "store_folder": {"type": "string", "minLength": 1}
+   },
+   "description": "Where Skill 6's publish gate finds the copied decision."
+  },
+  "grant": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "grant_id", "approval_id", "client_id", "location_id", "kind", "actor", "action", "object", "amount", "expires_at",
+    "recovery"
+   ],
+   "properties": {
+    "grant_id": {"$ref": "common.json#/$defs/id"},
+    "approval_id": {"$ref": "common.json#/$defs/id"},
+    "client_id": {"$ref": "common.json#/$defs/id"},
+    "location_id": {"$ref": "common.json#/$defs/id"},
+    "kind": {"$ref": "shapes.json#/$defs/approval_kind"},
+    "actor": {"$ref": "common.json#/$defs/id"},
+    "action": {"$ref": "common.json#/$defs/action_name"},
+    "object": {"$ref": "common.json#/$defs/object_ref"},
+    "amount": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
+    "expires_at": {"$ref": "common.json#/$defs/time"},
+    "recovery": {"$ref": "common.json#/$defs/line"}
+   },
+   "description": "A yes that holds for this action at this moment (F03)."
+  },
+  "interruption": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["stopped_jobs", "to_reconcile"],
+   "properties": {
+    "stopped_jobs": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}},
+    "to_reconcile": {
+     "description": "Commands already sent whose answer is not known: never sent again, never hidden.",
+     "type": "array",
+     "items": {"$ref": "common.json#/$defs/id"}
+    }
+   }
+  },
+  "playbook_rules": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["path", "primary_record", "quality_event", "restricted_category", "needs_review"],
+   "properties": {
+    "path": {
+     "enum": [
+      "author_chapter", "author_class", "coaching", "workshop", "property", "generic"
+     ]
+    },
+    "primary_record": {"$ref": "common.json#/$defs/id"},
+    "quality_event": {"$ref": "common.json#/$defs/id"},
+    "restricted_category": {
+     "anyOf": [
+      {
+       "enum": [
+        "housing", "employment", "financial", "other"
+       ]
+      },
+      {"type": "null"}
+     ]
+    },
+    "needs_review": {"type": "boolean"}
+   }
+  },
+  "gate_answer": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["allowed", "missing"],
+   "properties": {
+    "allowed": {"type": "boolean"},
+    "missing": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}}
+   }
+  },
+  "click": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["labels", "link_from", "device", "local_time", "remembered_page", "share_key"],
+   "properties": {
+    "labels": {
+     "description": "Read from the link, exactly as they arrived.",
+     "type": "object",
+     "additionalProperties": false,
+     "required": [],
+     "properties": {
+      "aud": {"type": "string", "minLength": 1},
+      "pick": {"type": "string", "minLength": 1},
+      "keyword": {"type": "string", "minLength": 1},
+      "campaign": {"type": "string", "minLength": 1},
+      "ad_group": {"type": "string", "minLength": 1},
+      "ad": {"type": "string", "minLength": 1}
+     }
+    },
+    "link_from": {"enum": ["ad", "message", "quiz", "other"]},
+    "device": {"enum": ["phone", "tablet", "desktop", "unknown"]},
+    "local_time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"},
+    "remembered_page": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "share_key": {
+     "description": "An opaque value that spreads equal fits evenly and always the same way.",
+     "$ref": "common.json#/$defs/id"
+    }
+   },
+   "description": "One click as F21's rules see it. No personal detail."
+  },
+  "page_choice": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["page_key", "source_precision", "reason"],
+   "properties": {
+    "page_key": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "source_precision": {"$ref": "common.json#/$defs/source_precision"},
+    "reason": {"$ref": "common.json#/$defs/line"}
+   }
+  },
+  "resolved_source": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["promise_id", "destination_id", "source_precision", "link_version"],
+   "properties": {
+    "promise_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "destination_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "source_precision": {"$ref": "common.json#/$defs/source_precision"},
+    "link_version": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]}
+   }
+  },
+  "page_versions": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["takes_traffic", "versions"],
+   "properties": {
+    "takes_traffic": {"type": "boolean"},
+    "versions": {
+     "type": "array",
+     "items": {"$ref": "common.json#/$defs/version"},
+     "uniqueItems": true
+    }
+   },
+   "description": "Only a published page takes traffic, and only a running test sends any of it to version B."
+  },
+  "link": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["page_key", "audience_tag", "place", "address"],
+   "properties": {
+    "page_key": {"$ref": "common.json#/$defs/id"},
+    "audience_tag": {"anyOf": [{"$ref": "common.json#/$defs/tag"}, {"type": "null"}]},
+    "place": {"enum": ["meta", "google_search", "youtube", "tiktok", "email", "text"]},
+    "address": {"$ref": "common.json#/$defs/https_url"}
+   }
+  },
+  "outcome_counts": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["assigned", "by_kind", "unattributed", "mature_by_kind"],
+   "properties": {
+    "assigned": {
+     "description": "null reads 'not counted'.",
+     "anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]
+    },
+    "by_kind": {
+     "type": "object",
+     "additionalProperties": {
+      "anyOf": [
+       {"type": "integer", "minimum": 0},
+       {"type": "null"}
+      ]
+     }
+    },
+    "unattributed": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "mature_by_kind": {
+     "description": "The same, for the visitors whose first result is old enough to judge its quality; null when no age was asked for.",
+     "anyOf": [
+      {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      {"type": "null"}
+     ]
+    }
+   }
+  },
+  "reconciliation": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["period", "sources", "gaps", "unmatched", "corrections", "trusted"],
+   "properties": {
+    "period": {"$ref": "common.json#/$defs/period"},
+    "sources": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name", "state", "read_at", "total", "spend", "given_by_owner"
+      ],
+      "properties": {
+       "name": {"$ref": "common.json#/$defs/id"},
+       "state": {"enum": ["fresh", "stale", "missing"]},
+       "read_at": {
+        "anyOf": [
+         {
+          "$ref": "common.json#/$defs/time"
+         },
+         {"type": "null"}
+        ]
+       },
+       "total": {
+        "anyOf": [
+         {
+          "type": "integer",
+          "minimum": 0
+         },
+         {"type": "null"}
+        ]
+       },
+       "spend": {
+        "anyOf": [
+         {
+          "$ref": "common.json#/$defs/money"
+         },
+         {"type": "null"}
+        ]
+       },
+       "given_by_owner": {"type": "boolean"}
+      }
+     }
+    },
+    "gaps": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "unmatched": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}},
+    "corrections": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "trusted": {"description": "false freezes every test decision.", "type": "boolean"}
+   }
+  },
+  "source_reading": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["read_at", "total", "spend", "ids", "given_by_owner"],
+   "properties": {
+    "read_at": {"$ref": "common.json#/$defs/time"},
+    "total": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "spend": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
+    "ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}},
+    "given_by_owner": {"type": "boolean"}
+   }
+  },
+  "combination": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["headline_from", "text_from", "picture_from"],
+   "properties": {
+    "headline_from": {"$ref": "common.json#/$defs/id"},
+    "text_from": {"$ref": "common.json#/$defs/id"},
+    "picture_from": {"$ref": "common.json#/$defs/id"}
+   }
+  },
+  "suppression": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["excluded", "reason"],
+   "properties": {
+    "excluded": {
+     "description": "null: consent is not known, so do not send.",
+     "anyOf": [{"type": "boolean"}, {"type": "null"}]
+    },
+    "reason": {"$ref": "common.json#/$defs/line"}
+   }
+  },
+  "tracking_tags": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["tags"],
+   "properties": {
+    "tags": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tag_id", "event", "sender"],
+      "properties": {
+       "tag_id": {"$ref": "common.json#/$defs/id"},
+       "event": {"$ref": "common.json#/$defs/id"},
+       "sender": {"$ref": "common.json#/$defs/id"}
+      }
+     }
+    }
+   }
+  },
+  "tick_summary": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["ran", "missed", "next_due_at"],
+   "properties": {
+    "ran": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "missed": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "next_due_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]}
+   }
+  },
+  "work_order": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["posted", "card_ref", "job_id", "reason"],
+   "properties": {
+    "posted": {"type": "boolean"},
+    "card_ref": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+    "job_id": {"$ref": "common.json#/$defs/id"},
+    "reason": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
+   }
+  },
+  "test_numbers": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["version", "visits", "sign_ups"],
+   "properties": {
+    "version": {"$ref": "common.json#/$defs/version"},
+    "visits": {
+     "description": "null reads 'not counted'.",
+     "anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]
+    },
+    "sign_ups": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+   }
+  }
+ }
+}

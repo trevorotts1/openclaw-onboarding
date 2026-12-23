@@ -1,0 +1,24 @@
+<section class="sl-offer" data-block="{{block}}" data-section="{{section}}" data-ground="{{ground}}">
+{{>head}}
+<div class="sl-offer-inner">
+<div class="sl-offer-groups">
+{{#groups}}
+<div class="sl-offer-panel" data-ground="{{ground}}">
+<ul class="sl-offer-list" role="list">
+{{#inclusions}}
+<li class="sl-offer-item">
+{{>entry}}
+</li>
+{{/inclusions}}
+</ul>
+</div>
+{{/groups}}
+</div>
+</div>
+{{#foot}}
+<div class="sl-offer-inner sl-offer-pair">
+{{>end}}
+{{&photo}}
+</div>
+{{/foot}}
+</section>
