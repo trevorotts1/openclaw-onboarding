@@ -35,7 +35,7 @@ def urlopen(request, timeout=None):
     if request.get_method() != "GET" or request.data is not None:
         raise RuntimeError("only a read is allowed")
     asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(request.full_url).query))
-    row = {"_id": "funnel-1", "locationId": asked["locationId"], "domainId": "domain-1", "note": "played-" + request.get_header("Authorization")}
+    row = {"_id": "funnel-1", "locationId": asked["locationId"], "domainId": "domain-1", "deleted": False, "note": "played-" + request.get_header("Authorization")}
     return Answer(json.dumps({"funnels": [row], "count": 1, "traceId": "trace-1"}).encode())
 urllib.request.urlopen = urlopen
 '''
@@ -333,6 +333,11 @@ class TestTheDefaultReaders(unittest.TestCase):
             "blank text": ([funnel(1, domainId="  ")], "unknown", "does not say"),
             "one without the field, one with a domain": ([funnel(1), funnel(2, domainId="domain-1")], "yes", "Read from the funnel record"),
             "no funnel": ([], "unknown", "no funnel yet"),
+            "deleted funnel with a domain, live funnel with an empty domain": (
+                [funnel(1, domainId="domain-1", deleted=True), funnel(2, domainId="", deleted=False)], "no",
+                "no funnel of this location has a domain"),
+            "only deleted funnels": ([funnel(1, domainId="domain-1", deleted=True), funnel(2, domainId="", deleted=True)],
+                                     "unknown", "no funnel yet"),
             "another location": ([funnel(1, domainId="domain-1", locationId="location-z")], "unknown", "another location"),
             "not a list": ({"funnels": [funnel(1, domainId="domain-1")]}, "unknown", "not readable"),
             "not a funnel": (["domain-1"], "unknown", "not readable"),
@@ -378,7 +383,7 @@ class TestTheDefaultReaders(unittest.TestCase):
         for location in ("location-a", "location-z"):
             self.assertEqual({"connected": "yes", "how_read": "Read from the funnel record through Skill 6."},
                              providers.domain_around(host)("client-a", location, {}), location)
-            self.assertEqual({"ok": True, "value": [{"locationId": location, "domainId": "domain-1"}]}, json.loads(answers[-1]["output"]))
+            self.assertEqual({"ok": True, "value": [{"locationId": location, "domainId": "domain-1", "deleted": False}]}, json.loads(answers[-1]["output"]))
         bare = host_module.OpenClawHost(self.folder / "ws", home=home, settings={})
         self.assertEqual("unknown", providers.domain_around(bare)("client-a", "location-a", {})["connected"], "no access, no answer")
 

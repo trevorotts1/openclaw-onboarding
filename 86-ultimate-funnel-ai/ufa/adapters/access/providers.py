@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.join(request["skill_folder"], "tools"))
 try:
     import ghl_funnels_read
     funnels = ghl_funnels_read.list_funnels(request["args"]["location_id"])
-    answer = {"ok": True, "value": [{key: row[key] for key in ("locationId", "domainId") if key in row} for row in funnels]}
+    answer = {"ok": True, "value": [{key: row[key] for key in ("locationId", "domainId", "deleted") if key in row} for row in funnels]}
 except Exception as exc:
     answer = {"ok": False, "error_type": type(exc).__name__}
 print(json.dumps(answer))
@@ -98,6 +98,9 @@ def _funnel_domain(host, location_id):
         return "unknown", "This location has no funnel yet, so there is no funnel record that could show a domain."
     if any(row.get("locationId", location_id) != location_id for row in funnels):
         return "unknown", "Skill 6's answer holds a funnel of another location, so it was not used."
+    funnels = [row for row in funnels if row.get("deleted") is not True]
+    if not funnels:
+        return "unknown", "This location has no funnel yet, so there is no funnel record that could show a domain."
     domains = [row.get("domainId", False) for row in funnels]  # False: the record does not carry the field
     if any(isinstance(domain, str) and domain.strip() for domain in domains):
         return "yes", "Read from the funnel record through Skill 6."
