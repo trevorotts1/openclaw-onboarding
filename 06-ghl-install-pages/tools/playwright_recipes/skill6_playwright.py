@@ -38,6 +38,13 @@ class Stop(RuntimeError):
     pass
 
 
+class WaitRanOut(Stop):
+    """A named wait of a step did not finish. Only the fixed name is kept, never page text."""
+    def __init__(self, wait):
+        super().__init__('Wait ' + wait + ' did not finish')
+        self.wait = wait
+
+
 class EmbedSources(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -91,6 +98,8 @@ def validate_job(job, base):
         raise Stop("start_url must belong to location_id")
     if not job.get("location_name"):
         raise Stop("location_name is required for the visible account check")
+    if 'plain_names' in job and job['plain_names'] is not True:
+        raise Stop('plain_names must be the real boolean true when supplied')
     if u.query:
         # The captured course Customize manager needs three exact parameters.
         # No general query exception is granted to options or other actions.
@@ -150,7 +159,7 @@ def validate_job(job, base):
     if not isinstance(steps,list) or not steps:
         raise Stop("No executable steps")
     keys = set()
-    allowed = {"page_responsive", "page_embed", "saved_section", "page_layout", "survey_submission", "native_survey_widget_fields", "native_form_widget_fields", "native_survey_multiline_configuration", "native_split_variant", "navigate", "container", "page", "html", "seo", "checkout", "native_checkout", "native_checkout_ui", "native_course_theme", "native_course_blocks", "native_course_text_blocks", "native_course_section_media", "native_course_image_blocks", "native_course_video_blocks", "native_course_theme_media", "native_course_block_media", "native_course_live_session", "native_provider_oauth_handoff", "native_fields", "native_field_placement", "native_address_fields", "native_address_parent", "native_form_consent", "native_object_fields", "native_contact_field_chain", "native_survey_radio_creation", "native_quiz_creation", "native_survey_creation", "native_dropdown_fields", "native_large_text_fields", "quiz_short_answers", "quiz_multiple_choices", "quiz_written_answers", "quiz_picture_choices", "native_survey_object_fields", "native_survey_text_configuration", "native_condition", "native_condition_group", "native_condition_stack", "native_condition_outcomes", "native_survey_condition_outcomes", "quiz_configuration", "quiz_results", "survey_configuration", "survey_rule_stack", "form", "form_css", "native_form_css", "native_form_schedule", "native_form_tracking", "native_form_embed", "native_order_confirmation", "form_submission", "form_notifications", "form_settings", "community", "community_channels", "community_details", "community_access", "community_courses", "community_event_room", "community_branding", "assessment", "meeting", "meeting_cohosts", "native_dynamic_meeting_location", "options"}
+    allowed = {"page_responsive", "page_embed", "saved_section", "page_layout", "survey_submission", "native_survey_widget_fields", "native_form_widget_fields", "native_survey_multiline_configuration", "native_split_variant", "native_split_finish", "native_split_stats", "navigate", "container", "page", "html", "seo", "checkout", "native_checkout", "native_checkout_ui", "native_course_theme", "native_course_blocks", "native_course_text_blocks", "native_course_section_media", "native_course_image_blocks", "native_course_video_blocks", "native_course_theme_media", "native_course_block_media", "native_course_live_session", "native_provider_oauth_handoff", "native_fields", "native_field_placement", "native_address_fields", "native_address_parent", "native_form_consent", "native_object_fields", "native_contact_field_chain", "native_survey_radio_creation", "native_quiz_creation", "native_survey_creation", "native_dropdown_fields", "native_large_text_fields", "quiz_short_answers", "quiz_multiple_choices", "quiz_written_answers", "quiz_picture_choices", "native_survey_object_fields", "native_survey_text_configuration", "native_condition", "native_condition_group", "native_condition_stack", "native_condition_outcomes", "native_survey_condition_outcomes", "quiz_configuration", "quiz_results", "survey_configuration", "survey_rule_stack", "form", "form_css", "native_form_css", "native_form_schedule", "native_form_tracking", "native_form_embed", "native_order_confirmation", "form_submission", "form_notifications", "form_settings", "community", "community_channels", "community_details", "community_access", "community_courses", "community_event_room", "community_branding", "assessment", "meeting", "meeting_cohosts", "native_dynamic_meeting_location", "options"}
     prepared = json.loads(json.dumps(job))
     for s in prepared["steps"]:
         if not isinstance(s,dict):
@@ -211,6 +220,13 @@ def validate_job(job, base):
             payload=validate(s)['payload']
             if len(prepared['steps']) != 1 or any(payload[key]!=job[key] for key in ('location_id','location_name','start_url')):
                 raise Stop('Native split variants require their own exact same-location overview job')
+        if s['action'] in ('native_split_finish', 'native_split_stats'):
+            from playwright_recipes.split_finish import validate as validate_finish
+            from playwright_recipes.split_stats import validate as validate_stats
+            payload = (validate_finish if s['action'] == 'native_split_finish' else validate_stats)(s)['payload']
+            if len(prepared['steps']) != 1 or any(payload[key] != job[key] for key in ('location_id', 'location_name', 'start_url')):
+                raise Stop('Native split finish and statistics require their own exact same-location overview job')
+            s['_input_dir'] = str(base.resolve())
         if s['action']=='native_survey_multiline_configuration':
             from playwright_recipes.survey_multiline_configuration import validate
             payload=validate(s)
@@ -449,7 +465,13 @@ def validate_job(job, base):
         if s["action"] in ("container", "page") and s.get("surface") not in ("funnel", "website"):
             raise Stop("surface must be funnel or website")
         if s["action"] in ("container", "page", "form", "community"):
-            s["name"] = zhc(s.get("name"))
+            if job.get('plain_names') is True and s["action"] in ("container", "page", "form"):
+                name = s.get("name")
+                if not isinstance(name, str) or not name.strip():
+                    raise Stop("A nonempty object name is required")
+                s["name"] = name
+            else:
+                s["name"] = zhc(s.get("name"))
         if s["action"] == "page" and (not isinstance(s.get('path'),str) or not re.fullmatch(r"/[A-Za-z0-9/_-]+", s.get("path", ""))):
             raise Stop("A page path beginning with / is required")
         if s["action"] == "html":
@@ -708,15 +730,27 @@ def assert_tenant(page, job):
     switcher_manager = requested.path.endswith((
         '/memberships/courses/course-creator-studio',
         '/memberships/communities/community-groups'))
-    if switcher_manager or group.count() == 0:
-        switcher = workspace.get_by_role('button', name=re.compile(r'^Switch account from '))
+    switcher = workspace.get_by_role('button', name=re.compile(r'^Switch account from '))
+    if switcher_manager:
         switcher.wait_for(state='visible', timeout=45000)
         if (switcher.count() != 1 or not switcher.is_visible()
                 or switcher.get_attribute('aria-label') != 'Switch account from ' + job['location_name']):
             raise Stop('Workspace switcher belongs to another account')
         identity()
         return
-    group.wait_for(state='visible', timeout=45000)
+    # The menu is drawn late. Only the right account name ends this wait, in the
+    # account's group or on the switcher; a switcher drawn first does not.
+    deadline = time.monotonic() + 45
+
+    def switcher_names_account():
+        return (switcher.count() == 1 and switcher.is_visible()
+                and switcher.get_attribute('aria-label') == 'Switch account from ' + job['location_name'])
+
+    wait_until(lambda: group.count() > 0 or switcher_names_account(),
+               'Workspace menu never showed the requested account name')
+    if group.count() > 0:
+        # One 45-second limit covers both the drawing and the visibility check.
+        group.wait_for(state='visible', timeout=max(1, int((deadline - time.monotonic()) * 1000)))
     identity()
 
 
@@ -1106,6 +1140,12 @@ def placement_column_id(frame, placement):
 
 def install_html(page, step):
     frame = builder(page)
+    # The editor is drawn asynchronously; wait for it before reading anything.
+    def editor_ready():
+        if visible(frame.get_by_role("button", name="Blank Section", exact=True)):
+            return True
+        return frame.locator('.c-section').count() > 0
+    wait_until(editor_ready, 'Page editor did not show Blank Section or any section')
     before_ids = set(frame.locator('.c-custom-code').evaluate_all('(els)=>els.map(el=>el.id)'))
     before_orders = native_order_inventory(frame)
     target_column = placement_column_id(frame, step['placement']) if step.get('placement') else None
@@ -1173,41 +1213,48 @@ def install_html(page, step):
 
 def seo(page, step):
     frame = builder(page)
+
+    def waited(name, action):
+        try:
+            return action()
+        except Exception:
+            raise WaitRanOut(name) from None
+
     if not visible(frame.get_by_text("SEO & AI search optimization", exact=True)):
-        save_page(frame)
+        waited("save-before-seo", lambda: save_page(frame))
     for panel, field in (("Content", "Title"), ("Content", "Description"), ("Keywords", "Keywords"), ("Author", "Author")):
         textbox = frame.get_by_role("textbox", name=field, exact=True)
         if not visible(textbox):
-            click(frame.get_by_text(panel, exact=True))
+            waited("open-" + field.lower() + "-panel", lambda p=panel: click(frame.get_by_text(p, exact=True)))
         value = ", ".join(step["keywords"]) if field == "Keywords" else step[field.lower()]
-        fill(textbox, value)
-    click(frame.get_by_text("Links & tags", exact=True))
+        waited("fill-" + field.lower(), lambda box=textbox, text=value: fill(box, text))
+    waited("open-links-and-tags", lambda: click(frame.get_by_text("Links & tags", exact=True)))
     canonical = frame.get_by_text(step["canonical"], exact=True)
     if not canonical.count():
         adds = frame.get_by_role("button", name="Add", exact=True)
         if adds.count() != 2:
             raise Stop("Canonical section changed; no positional guess")
-        click(adds.nth(1))
+        waited("open-canonical-add", lambda: click(adds.nth(1)))
         modal = frame.get_by_role("dialog", name="UI Modal", exact=True)
-        fill(modal.get_by_role("textbox", name="https://example.com", exact=True), step["canonical"])
-        click(modal.get_by_role("button", name="Add", exact=True))
-    click(frame.get_by_text("Language", exact=True))
+        waited("fill-canonical", lambda: fill(modal.get_by_role("textbox", name="https://example.com", exact=True), step["canonical"]))
+        waited("add-canonical", lambda: click(modal.get_by_role("button", name="Add", exact=True)))
+    waited("open-language", lambda: click(frame.get_by_text("Language", exact=True)))
     lang = frame.get_by_text("en - English", exact=True)
     if not visible(lang):
         raise Stop("Language selector changed; capture required")
-    click(lang)
-    click(frame.get_by_text("en - English", exact=True).last)
-    save_page(frame)
-    href=frame.locator('a[href*="/preview/"]').get_attribute('href')
+    waited("choose-language", lambda: click(lang))
+    waited("confirm-language", lambda: click(frame.get_by_text("en - English", exact=True).last))
+    waited("save-seo", lambda: save_page(frame))
+    href=waited("preview-link", lambda: frame.locator('a[href*="/preview/"]').get_attribute('href'))
     check=page.context.new_page()
     try:
-        response=check.goto(href,wait_until='domcontentloaded',timeout=45000)
+        response=waited("preview-load", lambda: check.goto(href,wait_until='domcontentloaded',timeout=45000))
         if not response or response.status!=200:
             raise Stop('SEO preview HTTP check failed')
         def metadata():
             return check.evaluate("""() => ({title:document.title,description:document.querySelector('meta[name="description"]')?.content,keywords:document.querySelector('meta[name="keywords"]')?.content,author:document.querySelector('meta[name="author"]')?.content,canonical:document.querySelector('link[rel="canonical"]')?.href,language:document.documentElement.lang})""")
         expected={'title':step['title'],'description':step['description'],'keywords':', '.join(step['keywords']),'author':step['author'],'canonical':step['canonical'],'language':'en'}
-        wait_until(lambda:metadata()==expected,'Rendered SEO metadata did not match the saved inputs')
+        waited("preview-metadata", lambda: wait_until(lambda:metadata()==expected,'Rendered SEO metadata did not match the saved inputs'))
     finally:
         check.close()
     return {"status":"SEO_RENDERED", "canonical":step["canonical"]}
@@ -1595,6 +1642,14 @@ def native_object_fields(page, step):
 
 def native_split_variant(page, step):
     from playwright_recipes.split_variant import configure
+    return configure(page, step)
+
+def native_split_finish(page, step):
+    from playwright_recipes.split_finish import configure
+    return configure(page, step)
+
+def native_split_stats(page, step):
+    from playwright_recipes.split_stats import configure
     return configure(page, step)
 
 def native_survey_multiline_configuration(page,step):
@@ -2080,7 +2135,7 @@ def _run_on_page(page, job, evidence_root, *, contact_field_capability=None, rad
     results = []
     fresh_container = None
     state = {"fingerprint":fingerprint, "location_id":job["location_id"], "status":"RUNNING", "results":results}
-    handlers = {"page_responsive":page_responsive, "page_embed":page_embed, "saved_section":saved_section, "page_layout":page_layout, "survey_submission":survey_submission, "native_survey_widget_fields":native_survey_widget_fields, "native_form_widget_fields":native_form_widget_fields, "native_survey_multiline_configuration":native_survey_multiline_configuration, "native_split_variant":native_split_variant, "container":ensure_container, "page":ensure_page, "html":install_html, "seo":seo, "checkout":checkout, "native_checkout":native_checkout, "native_checkout_ui":native_checkout_ui, "native_course_theme":native_course_theme, "native_course_blocks":native_course_blocks, "native_course_text_blocks":native_course_text_blocks, "native_course_section_media":native_course_section_media, "native_course_image_blocks":native_course_image_blocks, "native_course_video_blocks":native_course_video_blocks, "native_course_theme_media":native_course_theme_media, "native_course_block_media":native_course_block_media, "native_course_live_session":native_course_live_session, "native_provider_oauth_handoff":native_provider_oauth_handoff, "native_fields":native_fields, "native_field_placement":native_field_placement, "native_address_fields":native_address_fields, "native_address_parent":native_address_parent, "native_form_consent":native_form_consent, "native_object_fields":native_object_fields, "native_dropdown_fields":native_dropdown_fields, "native_large_text_fields":native_large_text_fields, "quiz_short_answers":quiz_short_answers, "quiz_multiple_choices":quiz_multiple_choices, "quiz_written_answers":quiz_written_answers, "quiz_picture_choices":quiz_picture_choices, "native_survey_object_fields":native_survey_object_fields, "native_survey_text_configuration":native_survey_text_configuration, "native_condition":native_condition, "native_condition_group":native_condition_group, "native_condition_stack":native_condition_stack, "native_condition_outcomes":native_condition_outcomes,"native_survey_condition_outcomes":native_survey_condition_outcomes, "quiz_configuration":quiz_configuration, "quiz_results":quiz_results, "survey_configuration":survey_configuration, "survey_rule_stack":survey_configuration, "form":make_form, "form_css":form_css, "native_form_css":native_form_css, "native_form_schedule":native_form_schedule, "native_form_tracking":native_form_tracking, "native_form_embed":native_form_embed, "native_order_confirmation":native_order_confirmation, "form_submission":form_submission, "form_notifications":form_notifications, "form_settings":form_settings, "community":community,"assessment":assessment,"meeting":meeting,"meeting_cohosts":meeting_cohosts,"native_dynamic_meeting_location":native_dynamic_meeting_location,"options":options}
+    handlers = {"page_responsive":page_responsive, "page_embed":page_embed, "saved_section":saved_section, "page_layout":page_layout, "survey_submission":survey_submission, "native_survey_widget_fields":native_survey_widget_fields, "native_form_widget_fields":native_form_widget_fields, "native_survey_multiline_configuration":native_survey_multiline_configuration, "native_split_variant":native_split_variant, "native_split_finish":native_split_finish, "native_split_stats":native_split_stats, "container":ensure_container, "page":ensure_page, "html":install_html, "seo":seo, "checkout":checkout, "native_checkout":native_checkout, "native_checkout_ui":native_checkout_ui, "native_course_theme":native_course_theme, "native_course_blocks":native_course_blocks, "native_course_text_blocks":native_course_text_blocks, "native_course_section_media":native_course_section_media, "native_course_image_blocks":native_course_image_blocks, "native_course_video_blocks":native_course_video_blocks, "native_course_theme_media":native_course_theme_media, "native_course_block_media":native_course_block_media, "native_course_live_session":native_course_live_session, "native_provider_oauth_handoff":native_provider_oauth_handoff, "native_fields":native_fields, "native_field_placement":native_field_placement, "native_address_fields":native_address_fields, "native_address_parent":native_address_parent, "native_form_consent":native_form_consent, "native_object_fields":native_object_fields, "native_dropdown_fields":native_dropdown_fields, "native_large_text_fields":native_large_text_fields, "quiz_short_answers":quiz_short_answers, "quiz_multiple_choices":quiz_multiple_choices, "quiz_written_answers":quiz_written_answers, "quiz_picture_choices":quiz_picture_choices, "native_survey_object_fields":native_survey_object_fields, "native_survey_text_configuration":native_survey_text_configuration, "native_condition":native_condition, "native_condition_group":native_condition_group, "native_condition_stack":native_condition_stack, "native_condition_outcomes":native_condition_outcomes,"native_survey_condition_outcomes":native_survey_condition_outcomes, "quiz_configuration":quiz_configuration, "quiz_results":quiz_results, "survey_configuration":survey_configuration, "survey_rule_stack":survey_configuration, "form":make_form, "form_css":form_css, "native_form_css":native_form_css, "native_form_schedule":native_form_schedule, "native_form_tracking":native_form_tracking, "native_form_embed":native_form_embed, "native_order_confirmation":native_order_confirmation, "form_submission":form_submission, "form_notifications":form_notifications, "form_settings":form_settings, "community":community,"assessment":assessment,"meeting":meeting,"meeting_cohosts":meeting_cohosts,"native_dynamic_meeting_location":native_dynamic_meeting_location,"options":options}
     for step in job["steps"]:
         assert_tenant(page, job)
         state["current_step"] = step["id"]
@@ -2161,6 +2216,7 @@ def _run_on_page(page, job, evidence_root, *, contact_field_capability=None, rad
                 'SURVEY_SUBMISSION_SAVED_AND_REOPENED',
                 'SURVEY_WIDGET_FIELDS_SAVED_AND_REOPENED',
                 'FORM_WIDGET_FIELDS_SAVED_AND_REOPENED', 'SPLIT_VARIANT_SAVED_AND_REOPENED', 'SPLIT_VARIANT_REUSED_AND_REOPENED',
+                'SPLIT_FINISHED_AND_REOPENED', 'SPLIT_STATS_READ',
                 'CONTACT_FIELDS_SAVED_AND_REOPENED', 'SURVEY_RADIO_SAVED_AND_REOPENED', 'QUIZ_CREATED_SAVED_AND_REOPENED', 'SURVEY_CREATED_SAVED_AND_REOPENED',
                 'RENDERED', 'SEO_RENDERED', 'COMPONENT_SAVED', 'SAVED_AND_REOPENED',
                 'FORM_CSS_RENDERED', 'NATIVE_FORM_CSS_SAVED_AND_REOPENED', 'FORM_SETTINGS_PERSISTED',
@@ -2199,11 +2255,15 @@ def _run_on_page(page, job, evidence_root, *, contact_field_capability=None, rad
         except Exception as exc:
             # Never persist raw Playwright exception text: it may quote input values.
             state.update(status="NEEDS_BROWSER_RECOVERY", error_type=type(exc).__name__, failed_step=step["id"])
+            wait = exc.wait if isinstance(exc, WaitRanOut) else ''
+            if wait:
+                state.update(failed_wait=wait, error_type=type(exc.__context__).__name__)
             secure_json(state_path, state)
             from ghl_auth import AuthBridgeError
             if isinstance(exc, AuthBridgeError):
                 raise
-            raise Stop("Step " + step["id"] + " needs browser recovery; no mutation was retried") from None
+            raise Stop("Step " + step["id"] + " needs browser recovery; no mutation was retried"
+                       + ("; wait " + wait + " did not finish" if wait else "")) from None
     pending=[r['id'] for r in results if
              r['result'].get('checkout_ready') is False
              or any(r['result'].get(key) is False for key in (

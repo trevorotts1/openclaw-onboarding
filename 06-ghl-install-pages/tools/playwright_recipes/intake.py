@@ -7,7 +7,7 @@ else:
     from skill6_playwright import Stop
 
 
-COMMON = {'location_id', 'location_name', 'start_url', 'auth_activation', 'publish'}
+COMMON = {'location_id', 'location_name', 'start_url', 'auth_activation', 'publish', 'plain_names'}
 CONTAINER = {'container_name', 'page_name', 'path', 'file', 'marker', 'code_id', 'seo', 'placement'}
 CODE = {'file', 'marker', 'code_id', 'append', 'element_id', 'expected_name', 'section_id', 'seo', 'placement'}
 CHECKOUT = {'page_id', 'step_id', 'component_id', 'tab_id', 'frame_name', 'adapter_capture',
