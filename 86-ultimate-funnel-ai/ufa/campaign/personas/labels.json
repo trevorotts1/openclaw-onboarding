@@ -1,0 +1,122 @@
+{
+  "description": "F61's platform label table: the ad platform's own fill-in labels an ad link may carry, one row per platform and rule section. Every row starts unconfirmed: a row nobody has confirmed keeps its label name, its fill-in value and its date null and is left off the link, and the plan reports its rule section as not working, never assumed. The aud audience tag is not a platform label and always works. No label name is written from memory.",
+  "rows": [
+    {
+      "platform": "meta",
+      "rule_section": "campaign",
+      "label": null,
+      "value": null,
+      "source": "https://developers.facebook.com/docs/instagram/ads-api/guides/url-tags-for-tracking",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "meta",
+      "rule_section": "ad_group",
+      "label": null,
+      "value": null,
+      "source": "https://developers.facebook.com/docs/instagram/ads-api/guides/url-tags-for-tracking",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "meta",
+      "rule_section": "ad",
+      "label": null,
+      "value": null,
+      "source": "https://developers.facebook.com/docs/instagram/ads-api/guides/url-tags-for-tracking",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "google_search",
+      "rule_section": "campaign",
+      "label": null,
+      "value": null,
+      "source": "https://support.google.com/google-ads/answer/6305348",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "google_search",
+      "rule_section": "ad_group",
+      "label": null,
+      "value": null,
+      "source": "https://support.google.com/google-ads/answer/6305348",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "google_search",
+      "rule_section": "ad",
+      "label": null,
+      "value": null,
+      "source": "https://support.google.com/google-ads/answer/6305348",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "google_search",
+      "rule_section": "keyword",
+      "label": null,
+      "value": null,
+      "source": "https://support.google.com/google-ads/answer/6305348",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "youtube",
+      "rule_section": "campaign",
+      "label": null,
+      "value": null,
+      "source": "https://support.google.com/google-ads/answer/6305348",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "youtube",
+      "rule_section": "ad_group",
+      "label": null,
+      "value": null,
+      "source": "https://support.google.com/google-ads/answer/6305348",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "youtube",
+      "rule_section": "ad",
+      "label": null,
+      "value": null,
+      "source": "https://support.google.com/google-ads/answer/6305348",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "tiktok",
+      "rule_section": "campaign",
+      "label": null,
+      "value": null,
+      "source": "https://ads.tiktok.com/help/article/track-offsite-web-events-with-utm-parameters",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "tiktok",
+      "rule_section": "ad_group",
+      "label": null,
+      "value": null,
+      "source": "https://ads.tiktok.com/help/article/track-offsite-web-events-with-utm-parameters",
+      "confirmed_on": null,
+      "confirmed": false
+    },
+    {
+      "platform": "tiktok",
+      "rule_section": "ad",
+      "label": null,
+      "value": null,
+      "source": "https://ads.tiktok.com/help/article/track-offsite-web-events-with-utm-parameters",
+      "confirmed_on": null,
+      "confirmed": false
+    }
+  ]
+}
