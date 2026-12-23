@@ -1,5 +1,6 @@
 """F22-A3, F22-A6, F22-A7, F22-A8: one page built through Skill 71 and reported as events."""
 import hashlib
+import importlib.util
 import json
 import sys
 import unittest
@@ -10,6 +11,10 @@ import rig  # noqa: E402
 from ufa.adapters.skill71 import skill71  # noqa: E402
 from ufa.core.contracts import records, stand_ins  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[3]
+SKILL71 = REPO / "71-blackceo-signature-page"
+SHARED_SUPPORT = REPO / "shared-utils" / "signature_launch" / "design" / "version_b" / "tests" / "support.py"
 
 
 def build(r):
@@ -185,6 +190,138 @@ class TestTheFontStageComesBeforeTheAssembler(unittest.TestCase):
         self.assertEqual("done", result["state"], result["message"])
         self.assertEqual(1, len(r.called("assemble_page.py")))
         self.assertEqual(rig.FONT_MAP, (Path(r.host.run_folder(rig.CLIENT, rig.RUN)) / self.MAP).read_bytes())
+
+
+class RealBuildHost(rig.ScriptedSkill71Host):
+    """The rig's host, with the real write_intake.py and the real assemble_page.py; every other script stays scripted."""
+
+    def __init__(self, folder, **more):
+        super().__init__(folder, skills={71: str(SKILL71)}, **more)
+
+    def _child(self, argv, environment, folder, input_text, timeout_seconds):
+        if Path(argv[1]).name not in ("write_intake.py", "assemble_page.py"):
+            return super()._child(argv, environment, folder, input_text, timeout_seconds)
+        return stand_ins._real_child(argv, {**environment, "TMPDIR": self.folder.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"},
+                                     folder, input_text, timeout_seconds)
+
+
+class TestTheClientsDesignStyleAndBrandFile(unittest.TestCase):
+    """F22FU7: write_intake.py writes intake.json whole, so page.build hands back what the client chose."""
+
+    @staticmethod
+    def keep_intake(r, **intake):
+        r.host.keep_file(rig.CLIENT, rig.RUN, "intake.json", json.dumps(intake).encode("utf-8"))
+
+    def test_fu7_a_kept_design_style_and_brand_file_are_handed_to_the_intake(self):
+        r = rig.Rig(self)
+        self.keep_intake(r, design_style="B", design_style_source="recommended_accepted", brand_file="private/client.json")
+        result = build(r)
+        self.assertEqual("done", result["state"], result["message"])
+        argv = r.called("write_intake.py")[0]
+        self.assertNotIn("--answers-file", argv)
+        self.assertEqual(["B", "recommended_accepted", "private/client.json"],
+                         [argv[argv.index(flag) + 1] for flag in ("--design-style", "--design-style-source", "--brand-file")])
+        self.keep_intake(r, design_style="C", brand_file="private/client.json")  # an intake that names no source
+        self.assertEqual("done", build(r)["state"])
+        argv = r.called("write_intake.py")[1]
+        self.assertEqual("client_choice", argv[argv.index("--design-style-source") + 1])
+
+    def test_fu7_a_kept_answers_file_is_handed_over_instead_of_the_three_flags(self):
+        for where in ("under the run folder", "absolute", "named but not there"):
+            with self.subTest(where):
+                r = rig.Rig(self)
+                run_dir = Path(r.host.run_folder(rig.CLIENT, rig.RUN))
+                if where != "named but not there":
+                    r.host.keep_file(rig.CLIENT, rig.RUN, "client/answers.json", b"{}")
+                answers = run_dir / "client/answers.json"
+                self.keep_intake(r, answers_file=str(answers) if where == "absolute" else "client/answers.json",
+                                 design_style="A", brand_file="private/brand.json")
+                result = build(r)
+                self.assertEqual("done", result["state"], result["message"])
+                argv = r.called("write_intake.py")[0]
+                flags = [flag for flag in ("--answers-file", "--design-style", "--design-style-source", "--brand-file") if flag in argv]
+                if where == "named but not there":
+                    self.assertEqual(["--design-style", "--design-style-source", "--brand-file"], flags)
+                else:
+                    self.assertEqual(["--answers-file"], flags)
+                    self.assertEqual(str(answers), argv[argv.index("--answers-file") + 1])
+
+    def test_fu7_a_run_whose_intake_the_client_has_not_answered_is_refused_and_nothing_is_called(self):
+        for name, kept in (("no intake.json", None), ("not an object", b"[]"),
+                           ("what the old page.build left", b'{"design_style": null, "brand_file": "assets/brand/blackceo-brand.json"}'),
+                           ("a style that is not one", b'{"design_style": "D", "brand_file": "private/brand.json"}'),
+                           ("no brand file", b'{"design_style": "A", "brand_file": ""}')):
+            with self.subTest(name):
+                r = rig.Rig(self, intake=False)
+                if kept is not None:
+                    r.host.keep_file(rig.CLIENT, rig.RUN, "intake.json", kept)
+                result = build(r)
+                records.check("result", result)
+                self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]), result["message"])
+                self.assertEqual("This run has no page design style and brand file yet: Skill 71's intake has to be answered "
+                                 "by the client first.", result["message"])
+                self.assertEqual("Run Skill 71's write_intake.py for this run with the client's answers file (design style A, B or C "
+                                 "and the client's brand), then ask again.", result["recovery_action"])
+                self.assertEqual(([], []), (r.called("write_intake.py"), r.called("assemble_page.py")))
+                self.assertEqual(kept, r.adapter._fetch(rig.CLIENT, rig.RUN, "intake.json"), "the kept intake is left as it was")
+
+    def test_fu7_the_real_intake_and_the_real_assembler_build_the_clients_page(self):
+        spec = importlib.util.spec_from_file_location("f22_fu7_shared_support", str(SHARED_SUPPORT))
+        support = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(support)
+        r = rig.Rig(self, host_class=RealBuildHost)
+        run_dir = Path(r.host.run_folder(rig.CLIENT, rig.RUN))
+        fixture = support.Fixture(run_dir)  # a sales page, standard form, design style A, brand file private/brand.json
+        r.host.keep_file(rig.CLIENT, rig.RUN, fixture.brand["founder_photos"], rig.PNG_390)  # the intake wants the photo itself
+        r.host.keep_file(rig.CLIENT, rig.RUN, "responsive-html/paste-ready.html", b"left here by an earlier Version B build")
+        brand_file = run_dir / "private/brand.json"
+        brand = brand_file.read_bytes()
+        command = rig.fresh_command("page.build")
+        command["inputs"].update(page_kind="sales", ad_match_brief=None)
+        result = r.adapter.handle(command)
+        records.check("result", result)
+        self.assertEqual("done", result["state"], result["message"])
+        intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+        self.assertEqual(("A", "client_choice", "private/brand.json"),
+                         (intake["design_style"], intake["design_style_source"], intake["brand_file"]))
+        self.assertEqual("client-a", intake["brand_owner"], "the real write_intake.py wrote this intake")
+        self.assertEqual(brand, brand_file.read_bytes())
+        page, paste = ((Path(r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8"),
+                       (run_dir / "responsive-html/page.txt").read_text(encoding="utf-8"))
+        for colour in fixture.brand["palette"].values():
+            self.assertIn(colour.lower(), page.lower(), "the page is drawn in the client's own colours")
+        body = r.store.get(rig.CLIENT, "page_revision", "run-a:solo:A")["body"]
+        self.assertEqual(paste, (Path(r.workspace) / body["paste_ready_file"]).read_text(encoding="utf-8"),
+                         "the paste-ready text is the one the real assembler wrote in this build")
+        self.assertIn(paste, page)
+        argv = r.called("validate_page.py")[0]
+        self.assertEqual(str(brand_file), argv[argv.index("--brand") + 1], "the page is checked against the client's brand file")
+
+    def test_fu7_a_run_whose_intake_names_no_brand_file_fails_the_check_and_never_reads_the_house_brand(self):
+        for name, kept in (("no intake.json", None), ("no brand_file", b'{"design_style": "A"}')):
+            for action in ("page.check", "page.add_question"):
+                with self.subTest(name, action=action):
+                    r = rig.Rig(self, intake=False)
+                    if kept is not None:
+                        r.host.keep_file(rig.CLIENT, rig.RUN, "intake.json", kept)
+                    r.host.keep_file(rig.CLIENT, rig.RUN, "responsive-html/index.html", rig.FIXTURE_HTML.encode("utf-8"))
+                    result = r.adapter.handle(rig.fresh_command(action))
+                    records.check("result", result)
+                    self.assertEqual(("failed", "missing_prerequisite"), (result["state"], result["failure_code"]), result["message"])
+                    self.assertIn("the brand file refused: intake.json names no brand_file for this client", result["message"])
+                    self.assertEqual([], [argv for argv in r.argvs() if "--help" not in argv])
+                    self.assertEqual(rig.FIXTURE_HTML.encode("utf-8"),
+                                     r.host.fetch_file(rig.CLIENT, rig.RUN, "responsive-html/index.html"), "the page is left as it was")
+
+    def test_fu7_the_clients_brand_file_is_read_in_the_run_folder_never_in_skill_71s(self):
+        r = rig.Rig(self)
+        for named in ("private/brand.json", "assets/brand/blackceo-brand.json", "/clients/a/brand.json"):
+            with self.subTest(named):
+                self.keep_intake(r, design_style="A", brand_file=named)
+                self.assertEqual("done", r.adapter.handle(rig.fresh_command("page.check"))["state"])
+                argv = r.called("validate_page.py")[-1]
+                self.assertEqual(str(Path(r.host.run_folder(rig.CLIENT, rig.RUN)) / named), argv[argv.index("--brand") + 1])
+        self.assertFalse([argv for argv in r.argvs() if str(r.skill_dir / "assets") in " ".join(map(str, argv))])
 
 
 class TestStageAndSectionEvents(unittest.TestCase):

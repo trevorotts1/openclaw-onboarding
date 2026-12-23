@@ -166,7 +166,8 @@ class TestTheRealLookOfOnePageRevision(unittest.TestCase):
     def setUp(self):
         self.r = rig.Rig(self, host_class=RealLookHost)
         self.run_dir = Path(self.r.host.run_folder(rig.CLIENT, rig.RUN))
-        self.keep("intake.json", json.dumps({"design_system": 2, "page_kind": "opt_in"}))  # as page.build leaves it
+        self.keep("intake.json", json.dumps({"design_system": 2, "page_kind": "opt_in",
+                                             "brand_file": "private/brand.json"}))  # as page.build leaves it
 
     def keep(self, rel, text):
         self.r.host.keep_file(rig.CLIENT, rig.RUN, rel, text.encode("utf-8"))
@@ -236,7 +237,7 @@ class TestTheRealLookOfOnePageRevision(unittest.TestCase):
                 self.assertTrue(any(line in text for text in details["failing_lines"]), details["failing_lines"])
 
     def test_a2_a_page_of_a_run_in_which_skill_71_built_nothing_is_looked_at_too(self):
-        (self.run_dir / "intake.json").unlink()
+        self.keep("intake.json", '{"brand_file": "private/brand.json"}')  # the client's brand is all this run was told (F22FU7)
         self.passes(self.look())
 
     def test_a2_the_open_form_and_the_ad_match_brief_come_with_it_as_for_a_built_page(self):
