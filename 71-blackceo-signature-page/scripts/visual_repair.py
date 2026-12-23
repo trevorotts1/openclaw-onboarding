@@ -45,6 +45,7 @@ import re
 import shlex
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -833,7 +834,14 @@ def apply_repairs(run_dir, intents, *, approval_id=None, remake_cmd=None, used_b
 
 
 # ---- the reviewer session ---------------------------------------------------------------------
-def reviewer_session_id(stage, round_no, builder_session):
+def reviewer_session_id(stage, round_no, builder_session, template=""):
+    """The session of one reviewer start: a readable name, or a new random UUID where the command
+    asks for {session_uuid} (claude takes nothing else, and refuses a UUID it has used before)."""
+    if "{session_uuid}" in template:
+        session = str(uuid.uuid4())
+        while session == str(builder_session).strip().lower():
+            session = str(uuid.uuid4())
+        return session
     base = f"skill71-look-{stage}-r{round_no}"
     if builder_session and base.strip() == str(builder_session).strip():
         return base + "-reviewer"
@@ -852,7 +860,7 @@ def reviewer_template(args):
     if runtime == "openclaw":
         return "openclaw agent --local --session-id {session} --message-file {brief}"
     if runtime in ("claude-nine", "claude-code"):
-        return "claude --print --session-id {session} {brief_text}"
+        return "claude --print --session-id {session_uuid} {brief_text}"
     return None
 
 
@@ -873,7 +881,7 @@ def reviewer_argv(template, values):
     return argv
 
 
-def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False):
+def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_session=False):
     folder = packet_folder(run_dir, stage)
     steps = packet.get("steps") or []
     lines = [
@@ -886,6 +894,8 @@ def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False):
         "Follow the packet steps:",
     ]
     lines += [f"{n}. {step}" for n, step in enumerate(steps, 1)]
+    if new_session:
+        lines += ["", "visual-check-1 and visual-check-2 are another session's: leave them as they are."]
     if follow_up:
         lines += ["", "The verify command asked for a third look: write visual-check-3 with scripts/write_review.py "
                       "against the same packet, then run the verify command once more."]
@@ -1059,16 +1069,17 @@ def main(argv=None):
             write_report(run_dir, stage, report)
             return 1
         builder = str(packet.get("builder_session") or "")
-        session = reviewer_session_id(stage, round_no, builder)
         if template is None:
             report.update(status="refused", failing_lines=["no reviewer command is configured for this runtime"],
                           stopped_after_round=round_no - 1)
             write_report(run_dir, stage, report)
             print("FAIL: no reviewer command is configured (set SKILL71_REVIEWER_CMD or pass --reviewer-cmd)")
             return 1
+        session = reviewer_session_id(stage, round_no, builder, template)
+        sessions = [session]  # one for every start of this round, in order
         brief_path, brief_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags))
         values = {"brief": str(brief_path), "brief_text": brief_text, "stage": stage,
-                  "round": round_no, "session": session, "run_dir": str(run_dir),
+                  "round": round_no, "session": session, "session_uuid": session, "run_dir": str(run_dir),
                   "packet": str(packet_folder(run_dir, stage) / "packet.json")}
         spawn = spawn_reviewer(template, values, run_dir, args.reviewer_timeout)
         print(f"REVIEWER round {round_no}: exit {spawn.get('exit')} (session {session})")
@@ -1077,15 +1088,19 @@ def main(argv=None):
                 print(spawn["stderr"].strip()[:500])
         result, verify_code = run_verify(run_dir, flags)
         if result.get("status") == "third_look_needed":
-            follow_path, follow_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags), follow_up=True)
-            values.update({"brief": str(follow_path), "brief_text": follow_text})
+            session = reviewer_session_id(stage, round_no, builder, template)
+            sessions.append(session)
+            follow_path, follow_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags), follow_up=True,
+                                                   new_session=session != sessions[0])
+            values.update({"brief": str(follow_path), "brief_text": follow_text,
+                           "session": session, "session_uuid": session})
             spawn_reviewer(template, values, run_dir, args.reviewer_timeout)
             result, verify_code = run_verify(run_dir, flags)
         packet = load_json(packet_folder(run_dir, stage) / "packet.json", packet) or packet
         lines_scored = list(packet.get("lines_to_score") or [])
         round_doc = dict(result)
         round_doc.update({"round": round_no, "lines_scored": lines_scored,
-                          "repair_attempts_before": round_no - 1})
+                          "repair_attempts_before": round_no - 1, "reviewer_sessions": sessions})
         status = result.get("status")
         if round_no == MAX_ROUNDS and status == "failed":
             round_doc["reported_status"] = "failed"
