@@ -603,7 +603,7 @@ class TestNotBroughtAndCardF106A5(unittest.TestCase):
         self.assertEqual(2, len(fx.all_cards(world)))
         self.assertEqual({"door": "chat"}, fx.all_cards(world)[-1]["origin"])
 
-    def test_design_still_imports_when_the_frozen_card_event_contract_lacks_the_design_kind(self):
+    def test_design_card_is_stored_through_the_frozen_card_event_contract(self):
         world = fx.World(self)
         world.store = fx.StoreStandIn(host=world.host, now=world.clock)
         world.imports = fx.DesignImport(world.store, world.host, world.clock, media=world.media, figma=world.figma)
@@ -611,7 +611,10 @@ class TestNotBroughtAndCardF106A5(unittest.TestCase):
         self.assertEqual("done", answer["state"], answer["message"])
         self.assertEqual(EXPECTED_PAYLOAD, answer["details"])
         self.assertEqual(1, len(fx.design_records(world)))
-        self.assertEqual([], fx.design_cards(world))
+        cards = fx.design_cards(world)
+        self.assertEqual(1, len(cards))
+        self.assertEqual("design", cards[0]["card_kind"])
+        self.assertEqual(EXPECTED_PAYLOAD, cards[0]["content"])
 
 
 class TestF64ContractAndDispatcher(unittest.TestCase):
