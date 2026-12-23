@@ -301,7 +301,7 @@ class Refusals(unittest.TestCase):
                     else:
                         self.assertTrue(render(block, **{kind: source}))
 
-    def test_every_reason_is_given_at_once(self):
+    def test_everything_undeclared_and_missing_is_named_at_once(self):
         self.refused("hero-circle", "'headline'", "'cta'", "'photo'", "'price'", copy={"price": "x"}, pictures={})
 
     def test_a_button_needs_a_label_and_one_safe_place_to_go(self):

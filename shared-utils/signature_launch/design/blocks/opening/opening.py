@@ -16,9 +16,10 @@ Owner: S71, design system 2. One call:
 - slots     what image_slots.build_slots() made of the run's image map
 - ground    ground_light or ground_dark; without one the design stands on its own
 
-A section is refused by name, with every reason in one SectionError (or an
-image_slots.ImageSlotError for a picture the map cannot give). The text is
-returned only when nothing is wrong, so a caller never holds half a section.
+A section that is given something it does not declare, or not given something it
+requires, is refused: a SectionError names each one (an image_slots.ImageSlotError
+names a picture the map cannot give). The text is returned only when nothing is
+wrong, so a caller never holds half a section.
 
 The page needs tokens.page_css(resolve_tokens(brand, foundation=True, ...)) and
 then opening.css. The reassurance line goes straight under a button; the
@@ -60,6 +61,11 @@ def _blank(value):
     return value is None or value == [] or (isinstance(value, str) and not value.strip())
 
 
+def _refuse(block, reasons):
+    if reasons:
+        raise SectionError("opening section %s %s" % (block, "; ".join(reasons)))
+
+
 def _names(kind, given, declared):
     """What is given without being declared, and what is required without being given."""
     if not isinstance(given, dict):
@@ -95,7 +101,10 @@ def _button(name, rule, value):
     else:
         made = ('<button type="button" class="sl-cta sl-opening-button" '
                 'data-sl-popup-open="%(popup)s">%(label)s</button>' % given)
-    return {name: [made], "microcopy": [given[k] for k in ("microcopy",) if k in given]}, []
+    lines = {name: [made]}
+    if "microcopy" in given:
+        lines["microcopy"] = [given["microcopy"]]
+    return lines, []
 
 
 def render_section(block, section, copy=None, pictures=None, slots=None, ground=None):
@@ -103,16 +112,18 @@ def render_section(block, section, copy=None, pictures=None, slots=None, ground=
     if block not in BLOCKS:
         raise SectionError("the opening group has no section %r" % (block,))
     spec, copy, pictures = BLOCKS[block], copy or {}, pictures or {}
-    ground = ground or (spec["grounds"] or [""])[0]
+    grounds = spec["grounds"] or [""]
+    ground = ground or grounds[0]
     wrong = _names("copy block", copy, spec["copy"]) + _names("picture slot", pictures, spec["pictures"])
-    if ground not in (spec["grounds"] or [""]):
+    if ground not in grounds:
         wrong.append("does not stand on the ground %r" % (ground,))
     if _blank(section):
         wrong.append("needs the page's section id")
+    _refuse(block, wrong)
 
     lines = {}
-    for name, rule in spec["copy"].items():
-        value = copy.get(name) if isinstance(copy, dict) else None
+    for name, value in copy.items():
+        rule = spec["copy"][name]
         if _blank(value):
             continue
         if rule["kind"] == "button":
@@ -121,20 +132,20 @@ def render_section(block, section, copy=None, pictures=None, slots=None, ground=
         else:
             lines[name], bad = _words(name, rule, value)
         wrong += bad
-    for name, ids in pictures.items() if isinstance(pictures, dict) else ():
-        if not _blank(ids) and not (isinstance(ids, list) and len(ids) == 1):
+    for name, ids in pictures.items():
+        if not isinstance(ids, list) or len(ids) != 1:
             wrong.append("takes one picture, in a list, in the picture slot %r" % name)
-    if wrong:
-        raise SectionError("opening section %s %s" % (block, "; ".join(wrong)))
-
-    for name, rule in spec["pictures"].items():
+    _refuse(block, wrong)
+    for name, (one,) in pictures.items():
         lines[name] = [image_slots.render_img(slots or {}, one, css_class="sl-opening-image").replace(
-            "<img ", '<img data-treatment="%s" ' % rule["treatment"], 1) for one in pictures.get(name) or []]
+            "<img ", '<img data-treatment="%s" ' % spec["pictures"][name]["treatment"], 1)]
 
     page = {"block": block, "section": html.escape(str(section)), "ground": ground}
     out = []
     for line in (HERE / "templates" / (block + ".html")).read_text(encoding="utf-8").splitlines():
         name = next((n for n in re.findall(r"\$([a-z]+)", line) if n not in page), None)
-        out += [Template(line).substitute(page, **({name: value} if name else {}))
-                for value in (lines.get(name, []) if name else [""])]
+        if name is None:
+            out.append(Template(line).substitute(page))
+        for value in lines.get(name, []):
+            out.append(Template(line).substitute(page, **{name: value}))
     return "\n".join(out) + "\n"
