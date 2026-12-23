@@ -314,13 +314,15 @@ class Skill71Adapter:
             self.host.keep_file(client_id, run_id, brief_rel, records.canonical(brief).encode("utf-8"))
             brief_path = str(run_dir / brief_rel)
         kind71, form = skill71.skill71_kind(inputs["page_kind"])
-        intake = [sys.executable, skill71.script(folder, "scripts", "write_intake.py"), str(run_dir),
-                  "--page-version", form, "--copy-version", form, "--page-kind", kind71,
-                  "--brand-owner", client_id, "--image-cap", str(inputs["picture_limit"]),
-                  "--design-system", "2", "--traffic-temperature", inputs["visitor_temperature"]]
         # write_intake.py writes intake.json whole, so what the client already chose for this run is handed back to it.
         kept = self._json_first(client_id, run_id, "intake.json")[2]
         kept = kept if isinstance(kept, dict) else {}
+        owner = kept.get("brand_owner")  # Skill 71 uses the client's brand only while the intake names its owner
+        owner = owner if isinstance(owner, str) and owner.strip() else client_id
+        intake = [sys.executable, skill71.script(folder, "scripts", "write_intake.py"), str(run_dir),
+                  "--page-version", form, "--copy-version", form, "--page-kind", kind71,
+                  "--brand-owner", owner, "--image-cap", str(inputs["picture_limit"]),
+                  "--design-system", "2", "--traffic-temperature", inputs["visitor_temperature"]]
         answers, style, brand = kept.get("answers_file"), kept.get("design_style"), kept.get("brand_file")
         if isinstance(answers, str) and answers and (run_dir / answers).is_file():
             intake += ["--answers-file", str(run_dir / answers)]

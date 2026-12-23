@@ -31,6 +31,7 @@ from ufa.core.contracts import records  # noqa: E402
 from ufa.core.store import Store  # noqa: E402
 
 CLIENT, RUN, LOCATION, PAGE = "client-a", "run-a", "location-a", "run-a:solo:A"
+OWNER = "Fixture Own Your Week"  # the client's business: the design fixture's brand is filed under it, not under the client id
 FIXTURE = REPO / "shared-utils/signature_launch/design/version_b/tests/support.py"
 SKILL71, SKILL6 = "71-blackceo-signature-page", "06-ghl-install-pages"
 
@@ -124,9 +125,8 @@ class TestARealClientsWalk(unittest.TestCase):
             spec = importlib.util.spec_from_file_location("f60fu2_design_fixture", FIXTURE)
             support = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(support)
-            # The brand is filed under the client id. shortcut: page.build cannot finish yet for a brand filed under the
-            # business name with no answers file kept (report F60FU2, finding 1); walk that one too once it is repaired.
-            fixture = support.Fixture(self.run_dir, brand={**support.d13.BRAND, "brand_id": CLIENT})
+            fixture = support.Fixture(self.run_dir)
+        fixture.write("intake.json", {**fixture.intake, "brand_owner": OWNER})  # the one answer the fixture leaves out
         photo = self.run_dir / fixture.brand["founder_photos"]
         photo.parent.mkdir(parents=True, exist_ok=True)
         photo.write_bytes(b"\x89PNG\r\n\x1a\nphoto")
@@ -187,8 +187,9 @@ class TestARealClientsWalk(unittest.TestCase):
         self.assertEqual(assembled["responsive-html/page.txt"], paste.decode("utf-8"))
         self.assertEqual(fixture.layout["id"], page["body"]["design_record"]["layout"])
         intake = json.loads((self.run_dir / "intake.json").read_text(encoding="utf-8"))
-        self.assertEqual((CLIENT, "A", "private/brand.json"), (intake["brand_owner"], intake["design_style"], intake["brand_file"]),
-                         "the real intake was written again and kept the client's own style and brand file")
+        self.assertEqual(("cold", OWNER, "A", "private/brand.json"),
+                         (intake["traffic_temperature"], intake["brand_owner"], intake["design_style"], intake["brand_file"]),
+                         "the real intake was written again and kept the client's own business, style and brand file")
         self.assertEqual(brand, (self.run_dir / "private/brand.json").read_bytes())
         for colour in fixture.brand["palette"].values():
             self.assertIn(colour.lower(), html.decode("utf-8").lower(), "the page is drawn in the client's own colours")

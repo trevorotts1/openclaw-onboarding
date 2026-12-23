@@ -35,6 +35,7 @@ GROUPS = "23-ai-workforce-blueprint/department-groups"
 PROCEDURES = {
     "UFA-01": GROUPS + "/marketing-growth/universal-sops/funnel-optimization/UFA-01-CAMPAIGN-SETUP.md",
     "UFA-02": GROUPS + "/marketing-growth/universal-sops/funnel-optimization/UFA-02-ADS-AND-LAUNCH-GATE.md",
+    "UFA-03": GROUPS + "/marketing-growth/universal-sops/funnel-optimization/UFA-03-PAGES-IN-CONVERT-AND-FLOW.md",
     "UFA-04": GROUPS + "/marketing-growth/universal-sops/funnel-optimization/UFA-04-FORMS-FIELDS-TAGS-WORKFLOWS.md",
     "UFA-05": GROUPS + "/marketing-growth/universal-sops/funnel-optimization/UFA-05-TRACKING-TESTS-WEEKLY-REPORT.md",
     "UFA-06": GROUPS + "/marketing-growth/universal-sops/funnel-optimization/UFA-06-ALERTS-UNDO-RECOVERY.md",
@@ -150,6 +151,11 @@ class TestRunLinesAgainstTheEngine(unittest.TestCase):
             self.assertIn(found[0], self.handlers, group)
             self.assertLessEqual(set(schema_of(self.dispatcher, found[0]).get("required", ())),
                                  set(self._inputs_of_run_line(text)), group)
+        steps = [(m.group(1), line) for line in self.read(PROCEDURES["UFA-03"]).splitlines() for m in full_run_line().finditer(line)]
+        self.assertEqual(["page.build", "page.install", "page.publish", "split.start", "split.finish"], [action for action, _ in steps],
+                         "UFA-03 writes the run line at each of its five engine steps")
+        for action, line in steps:
+            self.assertEqual(tables.actions()[action]["approval"] is not None, "--approval <id>" in line, line)
         pages = {name: self.read(PROCEDURES[name]) for name in ("UFA-07-1", "UFA-07-2", "UFA-07-3")}
         found = [m.group(1) for text in pages.values() for m in full_run_line().finditer(text)]
         self.assertEqual(["page.build_version_b"], found, "UFA-07 writes the run line once in full, on page 3")
