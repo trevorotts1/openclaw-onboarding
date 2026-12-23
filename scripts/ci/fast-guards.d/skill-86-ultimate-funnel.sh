@@ -108,7 +108,12 @@ entry86 = rows86[0]
 assert entry86["slug"] == "ultimate-funnel-ai", entry86.get("slug")
 assert entry86["name"] == "ultimate-funnel-ai", entry86.get("name")
 assert entry86["client_facing"] is True, "F07-A1: skill 86 must be client_facing"
-assert entry86.get("execution_sops") == [], "F07-A1: execution_sops stays empty until F59"
+EXPECTED_EXECUTION_SOPS = ["funnel-optimization"]
+assert entry86.get("execution_sops") == EXPECTED_EXECUTION_SOPS, (
+    f"F59-A3: execution_sops must name exactly {EXPECTED_EXECUTION_SOPS}, found {entry86.get('execution_sops')!r}"
+)
+for sop in EXPECTED_EXECUTION_SOPS:
+    assert (ROOT / "universal-sops" / sop).is_dir(), f"F59-A3: execution_sop cluster universal-sops/{sop}/ missing on disk"
 
 EXPECTED_DEPARTMENTS = ["marketing", "paid-advertisement", "web-development", "funnels", "crm", "graphics"]
 assert sorted(entry86.get("departments", [])) == sorted(EXPECTED_DEPARTMENTS), entry86.get("departments")

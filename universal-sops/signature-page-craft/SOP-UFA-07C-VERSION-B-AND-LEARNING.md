@@ -1,0 +1,1 @@
+../../23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/signature-page-craft/SOP-UFA-07C-VERSION-B-AND-LEARNING.md

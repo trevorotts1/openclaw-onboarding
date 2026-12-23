@@ -1827,7 +1827,9 @@
     "show which ads brought people who showed up",
     "improve my ad to booking results"
    ],
-   "execution_sops": []
+   "execution_sops": [
+    "funnel-optimization"
+   ]
   }
  ]
 }
