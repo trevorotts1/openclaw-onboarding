@@ -1,0 +1,34 @@
+{
+  "source": "TEST-ONLY fixture. The three offers are the fictional teaching examples A, B and C of Skill 71's long-form copy guide, section 1; the offer's name stands in as the eyebrow. The pictures do not exist.",
+  "image_map": [
+    {"id": "IMG-001", "ghl_media_url": "https://storage.googleapis.com/msgsndr/test-only/hero.jpg", "alt_text": "A woman writes in a notebook by a tall window"},
+    {"id": "LOGO", "ghl_media_url": "https://storage.googleapis.com/msgsndr/test-only/logo.png", "alt_text": "Return to Yourself logo"}
+  ],
+  "hero_pictures": {"photo": ["IMG-001"]},
+  "hero_copy": [
+    {
+      "eyebrow": "Return to Yourself",
+      "headline": "RECLAIM YOUR POWER. CHOOSE YOUR DIRECTION. BUILD A LIFE YOU ARE EXCITED TO LIVE.",
+      "support": ["Return to Yourself is a live 90-minute experience for turning what matters to you into choices you can act on. Find your voice, practice protecting your priorities, and build a plan that gives your own life a place in the week ahead."],
+      "cta": {"label": "Choose My Next Chapter", "microcopy": "Reserve your place in the live workshop.", "popup": "sl-interest"}
+    },
+    {
+      "eyebrow": "Own Your Week",
+      "headline": "OWN YOUR BUSINESS. OWN YOUR TIME. BE THERE FOR THE LIFE YOU BUILT IT FOR.",
+      "support": ["Own Your Week is a live two-hour owner lab for building a business you can lead instead of personally carrying every decision. Put clearer handoffs, stronger ownership, and a deliberate working plan behind the freedom you started your business to create."],
+      "cta": {"label": "Build My Freedom to Lead", "microcopy": "Reserve your place in the live owner lab.", "href": "https://checkout.example.com/own-your-week"}
+    },
+    {
+      "eyebrow": "The Unwritten Chapter",
+      "headline": "TURN THE LIFE YOU HAVE LIVED INTO A STORY ONLY YOU CAN TELL.",
+      "support": ["The Unwritten Chapter is a one-day live virtual retreat for bringing your memories onto the page in a voice that belongs to you.", "Shape a scene, give it dedicated writing time, and leave with a path for carrying your story forward."],
+      "cta": {"label": "Bring My Story to Life", "microcopy": "Reserve your place in the live virtual retreat.", "href": "#register"}
+    }
+  ],
+  "support": {
+    "logo-bar": {"copy": {}, "pictures": {"logo": ["LOGO"]}},
+    "offer-strip": {"copy": {"lines": ["A live 90-minute workshop", "Workbook & seven-day practice plan", "Your questions answered live"]}, "pictures": {}},
+    "reassurance-line": {"copy": {"microcopy": "Reserve your place in the live workshop."}, "pictures": {}},
+    "sticky-phone-button": {"copy": {"cta": {"label": "Choose My Next Chapter", "popup": "sl-interest"}}, "pictures": {}}
+  }
+}
