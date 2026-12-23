@@ -36,7 +36,6 @@ from datetime import date, datetime, timedelta, timezone
 from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 from ufa.measurement.metrics import BusinessMetrics
-from ufa.measurement.records import OutcomeLedger
 
 MEASURES = ("visitors", "sign_ups", "sign_up_rate", "bookings", "attendance", "sales", "cost_per_result")
 GROUPINGS = ("funnel", "audience", "page_version", "source", "ad_network", "ad", "day")
@@ -308,12 +307,7 @@ def _group_of(line, grouping, arm_map):
 
 def _assignment_recorded(client_id, location_id, run_id, lines, period):
     """F36's counts is None (not counted) when no assignment line was recorded in the period."""
-    ledger = OutcomeLedger()
-    for line in lines:
-        if line["record_type"] == "assignment" and _in_period(line, period):
-            ledger.record(line)
-    counted = ledger.counts(client_id, location_id, run_id)
-    return bool(counted and counted["assigned"] is not None)
+    return any(line["record_type"] == "assignment" and _in_period(line, period) for line in lines)
 
 
 def _number_or_not_counted(value):

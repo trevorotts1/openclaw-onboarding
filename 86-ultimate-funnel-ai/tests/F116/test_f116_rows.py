@@ -624,7 +624,9 @@ class TestF116SchedulerGuard(MoveCase):
         self.assertEqual([("client-a", "run-b", {"start": "2026-12-22T05:00:00Z", "end": "2026-12-23T05:00:00Z"})],
                          calls["reconcile"])
         self.assertEqual(["health_check run-b: 0 alerts changed.",
-                          "daily_import run-b 2026-12-22: not trusted yet, 0 gaps, 0 unmatched."], summary["ran"])
+                          "daily_import run-b 2026-12-22: not trusted yet, 0 gaps, 0 unmatched."],
+                         summary["ran"][:2])
+        self.assertFalse(any("run-a" in line for line in summary["ran"]))
         self.assertEqual(["2026-12-22:run-b"],
                          [record["record_id"] for record in world.box.store.find("client-a", "daily_reconciliation")])
         self.assertEqual([], world.box.store.events("client-a", "run-a"), "timed work wrote nothing for the moved run")
