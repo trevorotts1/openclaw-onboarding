@@ -17,7 +17,7 @@ from ufa.core.contracts import contract_tests, records, tables  # noqa: E402
 from ufa.core.contracts.interfaces import NoClient, Refusal  # noqa: E402
 from ufa.core.contracts.stand_ins import StageReporterStandIn  # noqa: E402
 from ufa.campaign.handoffs import sop07  # noqa: E402
-from ufa.campaign.handoffs.module import CEO_AGENT_IDS, ROLLBACK_FILE  # noqa: E402
+from ufa.campaign.handoffs.module import CEO_AGENT_IDS, ROLLBACK_FILE, _recompute  # noqa: E402
 
 CLIENT, RUN = support.CLIENT, support.RUN
 STAGE_ROW_LINE = re.compile(r"^\|\s*(P2e|P[0-5])\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*$")
@@ -57,6 +57,13 @@ def complete_all(w):
     support.advance(w)
     support.finish_stage(w, "P5")
     support.advance(w)
+
+
+def plant_state(w, stage, state):
+    """Store one stage's state by hand, as a damaged or older epic could hold it: no public call leaves it so."""
+    record = support.epic(w)
+    next(entry for entry in record["body"]["stages"] if entry["stage"] == stage)["state"] = state
+    w.store.put("funnel_epic", {**record, "revision": record["revision"] + 1})
 
 
 class TestRowA1Dependencies(unittest.TestCase):
@@ -409,6 +416,41 @@ class TestRowA3GatesDuplicatesAndFailure(unittest.TestCase):
         self.assertEqual(raw, w.host.fetch_file(CLIENT, RUN, ROLLBACK_FILE))
         self.assertEqual(calls, len(w.work_orders.calls))
         self.assertIsNone(support.stages(w)["P1"]["job_id"])
+
+    def test_advancing_a_stage_updates_the_parent_status(self):
+        w = self._reach_p4()
+        support.finish_stage(w, "P4", status="verified")
+        support.advance(w)
+        support.finish_stage(w, "P5")
+        self.assertEqual("running", support.epic(w)["body"]["status"])
+        w.module.post_stage(CLIENT, RUN, "P5")  # reads P5's finished job, the last one
+        body = support.epic(w)["body"]
+        self.assertEqual("done", _recompute(body))
+        self.assertEqual(_recompute(body), body["status"])
+
+    def test_a_failed_parent_stays_failed_when_a_later_stage_is_advanced(self):
+        w = support.World(self)
+        w.module.handle(support.start_command())
+        w.module.mark_stage(CLIENT, RUN, "P0", "failed")
+        w.module.post_stage(CLIENT, RUN, "P1")
+        self.assertEqual("failed", support.epic(w)["body"]["status"])
+        # With no stage left saying failed, only the stored parent status keeps the funnel failed.
+        plant_state(w, "P0", "queued")
+        w.module.post_stage(CLIENT, RUN, "P1")
+        self.assertEqual("failed", support.epic(w)["body"]["status"])
+
+    def test_a_failed_stage_keeps_its_result_ref(self):
+        w = support.World(self)
+        w.module.handle(support.start_command())
+        self.assertEqual("waiting_on_dependency", support.stages(w)["P1"]["state"])
+        # A new stage already waits, so only a stage stored otherwise shows that advance puts it back to waiting.
+        plant_state(w, "P1", "queued")
+        support.advance(w)
+        self.assertEqual("waiting_on_dependency", support.stages(w)["P1"]["state"])
+        run_file = f"runs/{RUN}/results/p0-failed.json"
+        w.module.mark_stage(CLIENT, RUN, "P0", "failed", result_ref=run_file)
+        self.assertEqual(("failed", run_file),
+                         (support.stages(w)["P0"]["state"], support.stages(w)["P0"]["result_ref"]))
 
     def test_a_complete_funnel_is_done_but_never_live(self):
         w = support.World(self)
