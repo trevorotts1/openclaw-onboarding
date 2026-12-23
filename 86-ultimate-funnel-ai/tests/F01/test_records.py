@@ -145,9 +145,25 @@ class TestDefaultAccounts(RecordCase):
         self.refused("binding", example("binding", ad_account_id="default"), "implicit_default_account", "ad_account_id")
 
     def test_a_company_really_called_default_is_flagged_for_the_owner_to_see(self):
-        record = example("campaign", client_id="default")
-        self.assertEqual(["client_id"], self.flagged("campaign", record))
-        records.check("campaign", record)
+        for name in ("Default", "default"):
+            record = example("campaign", client_id=name)
+            self.assertEqual(["client_id"], self.flagged("campaign", record))
+            self.assertEqual(record, records.decode("campaign", records.encode("campaign", record)))
+        found = self.refused("campaign", dict(record, workspace_id="default"), "implicit_default_account")
+        self.assertEqual(["workspace_id"], [p.where for p in found.problems])
+
+    def test_no_other_default_stands_as_a_client_and_none_as_a_workspace(self):
+        others = ("auto", "primary", "any", "none", "global", "main", "current", "all", "null", "undefined", "unknown", "Auto", "*", "", None)
+        for kind in records.KINDS:
+            for field, values in (("client_id", others), ("workspace_id", ("default", "Default", *others))):
+                left_out = example(kind)
+                del left_out[field]
+                for record in (left_out, *(example(kind, **{field: value}) for value in values)):
+                    self.assertEqual([field], self.flagged(kind, record), record)
+                    for refuse in (lambda: records.encode(kind, record), lambda: records.check(kind, record), lambda: records.decode(kind, json.dumps(record))):
+                        with self.assertRaises(records.ImplicitDefaultAccount, msg=f"{kind}.{field} {record.get(field)!r}") as caught:
+                            refuse()
+                        self.assertEqual("implicit_default_account", caught.exception.code)
 
     def test_a_new_record_gets_no_account_by_itself(self):
         with self.assertRaises(records.ImplicitDefaultAccount):

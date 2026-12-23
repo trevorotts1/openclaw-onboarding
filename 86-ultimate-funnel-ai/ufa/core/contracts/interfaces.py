@@ -318,7 +318,8 @@ class Dispatcher(Module, Protocol):
     """The one way in for chat, the command line and a queued command (F09)."""
 
     def register(self, action: str, input_schema: Record, handler: Callable[[Record], Record], *, no_model: bool = False) -> None:
-        """Add an action. A name already there raises Conflict."""
+        """Add an action. A name already there raises Conflict. A command whose inputs break `input_schema`
+        raises ContractError before anything is begun."""
 
     def submit(self, command: Record) -> Record:
         """The same Result whichever door sent it. An action nobody registered is refused as unsupported."""

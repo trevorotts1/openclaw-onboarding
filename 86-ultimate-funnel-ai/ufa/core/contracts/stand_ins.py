@@ -592,7 +592,7 @@ class StageReporterStandIn:
     CHECKS = ("pictures.check", "page.check", "page.look")
 
     def stage_of(self, step):
-        return self.BY_WORD[step.split(".")[0]] if tables.steps()[step]["on_board"] else None
+        return self.BY_WORD[step.split(".")[0]] if tables.steps().get(step, {}).get("on_board") else None
 
     def add_stage(self, event, campaign, earlier_events):
         event, stage = dict(event), self.stage_of(event["step"])
@@ -647,7 +647,7 @@ class DispatcherStandIn:
     module = "dispatcher"
 
     def __init__(self, store, *, now=None):
-        self.store, self.now, self.handlers, self._no_model = store, now or Clock(), {}, []
+        self.store, self.now, self.handlers, self._inputs, self._no_model = store, now or Clock(), {}, {}, []
         for name, action in tables.actions().items():
             if action["no_model"] or action["module"] == self.module:
                 self.register(name, action["inputs"], ModuleStandIn(action["module"], now=self.now).handle, no_model=action["no_model"])
@@ -655,7 +655,7 @@ class DispatcherStandIn:
     def register(self, action, input_schema, handler, *, no_model=False):
         if action in self.handlers:
             raise Conflict(f"the action {action!r} is already registered")
-        self.handlers[action] = handler
+        self.handlers[action], self._inputs[action] = handler, input_schema
         if no_model:
             self._no_model.append(action)
 
@@ -667,6 +667,9 @@ class DispatcherStandIn:
         if command["action"] not in self.handlers:
             return records.result_for(command, "refused", "I do not know how to do that.", time_text(self.now()), failure_code="unsupported",
                                       recovery_action="Ask for it in another way.")
+        broken = validate.problems(command["inputs"], self._inputs[command["action"]], "actions.json", "inputs")
+        if broken:
+            raise records.ContractError("command", broken)
         return self.store.begin_command(command) or self.store.finish_command(self.handlers[command["action"]](command))
 
     handle = submit

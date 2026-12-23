@@ -229,7 +229,7 @@ approvals = stand_ins.ApprovalsStandIn(); approvals.owner_decides("client-a", "a
 A yes in the third column is asked for again at the moment of action (`authority.check`). Three small steps go ahead on
 the yes of the larger action they belong to (`covered_by`): `page.publish` in `page.restore`, `convert_flow.split_step`
 in `split.start` and `split.finish`, and `records.write` in `form.prerequisites`. A later feature adds an action with
-`dispatcher.register`, never by editing `actions.json`.
+`dispatcher.register`, never by editing `actions.json`; its commands are checked against the input schema given there.
 
 | Action | Module | The yes it needs | Runs with no model | Built by |
 | --- | --- | --- | --- | --- |

@@ -101,8 +101,8 @@ def record_id(kind, record):
 def default_account_flags(kind, record):
     """[(field, why)] for every account this record leaves to a default instead of naming it.
 
-    A Command Center can really call its one company `default`, so for client_id and workspace_id the
-    word alone is flagged for the owner to see and not refused; `check` refuses all the others.
+    A Command Center can really call its one company `default`, so for client_id that one word is
+    flagged for the owner to see and not refused; `check` refuses all the others.
     """
     schema = validate.load(KINDS[kind].schema)
     flags = []
@@ -187,7 +187,7 @@ def check(kind, record):
             "schema_version", "unsupported_version",
             f"the record says {version!r}; this engine reads {', '.join(SUPPORTED_VERSIONS)}")])
     defaults = [flag for flag in default_account_flags(kind, record)
-                if not (flag[0] in ("client_id", "workspace_id") and record.get(flag[0]))]
+                if not (flag[0] == "client_id" and str(record.get("client_id")).strip().lower() == "default")]
     if defaults:
         raise ImplicitDefaultAccount(kind, [validate.Problem(f, "implicit_default_account", why) for f, why in defaults])
     name = KINDS[kind].schema

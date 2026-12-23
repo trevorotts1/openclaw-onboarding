@@ -748,6 +748,7 @@ class StageReporterContract(Contract):
         self.assert_whole(reporter)
         for step, about in tables.steps().items():
             self.assertIn(reporter.stage_of(step), self.STAGES if about["on_board"] else (None,), step)
+        self.assertIsNone(reporter.stage_of("page.dream"), "a step that is not on the list makes no card")
 
     def told(self, *events, campaign=None):
         reporter, earlier = self.make(), []
@@ -869,6 +870,24 @@ class DispatcherContract(Contract):
         self.assertIn("sample.wave", dispatcher.no_model_commands())
         with self.assertRaises(Conflict):
             dispatcher.register("campaign.set_mode", {"type": "object"}, handler)
+
+    def test_a_registered_action_takes_only_the_inputs_it_was_registered_with(self):
+        dispatcher, handled = self.dispatcher(), []
+
+        def handler(asked):
+            handled.append(asked["request_key"])
+            return records.result_for(asked, "done", "Done.", "2026-12-22T14:30:00Z")
+        dispatcher.register("sample.wave", {"type": "object", "additionalProperties": False, "required": ["mode"],
+                                            "properties": {"mode": {"enum": ["slow", "fast"]}}}, handler)
+        asked = example("command", action="sample.wave", target={"kind": "tag", "id": "tag-1"}, inputs={"mode": "slow"}, expected_revision=0)
+        for inputs, field in (({"mode": "wrong"}, "inputs.mode"), ({}, "inputs.mode"), ({"mode": "slow", "extra": 1}, "inputs.extra")):
+            with self.assertRaises(records.ContractError, msg=inputs) as caught:
+                dispatcher.submit(dict(asked, inputs=inputs))
+            self.assertEqual([field], [problem.where for problem in caught.exception.problems])
+        self.assertEqual(([], []), (handled, self.store.open_commands("client-a", "run-a")), "nothing was begun")
+        for number in (1, 1, 2, 2):  # the refused inputs left request-1 free
+            self.assertEqual("done", dispatcher.submit(dict(asked, command_id=f"command-{number}", request_key=f"request-{number}"))["state"])
+        self.assertEqual(["request-1", "request-2"], handled)
 
 
 # ---- pages and routes ----------------------------------------------------------------------------------------------------
