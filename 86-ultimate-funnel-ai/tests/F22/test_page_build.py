@@ -193,13 +193,18 @@ class TestTheFontStageComesBeforeTheAssembler(unittest.TestCase):
 
 
 class RealBuildHost(rig.ScriptedSkill71Host):
-    """The rig's host, with the real write_intake.py and the real assemble_page.py; every other script stays scripted."""
+    """The rig's host, with the real write_intake.py and the real assemble_page.py; every other script stays scripted.
+
+    The measured design check needs a browser, so only its first question is asked: does Skill 71's own resolver give
+    this run its brand?"""
 
     def __init__(self, folder, **more):
         super().__init__(folder, skills={71: str(SKILL71)}, **more)
 
     def _child(self, argv, environment, folder, input_text, timeout_seconds):
-        if Path(argv[1]).name not in ("write_intake.py", "assemble_page.py"):
+        if Path(argv[1]).name == "validate_design.py":
+            argv = [argv[0], str(SKILL71 / "scripts/brand_colors.py"), "check", argv[2]]
+        elif Path(argv[1]).name not in ("write_intake.py", "assemble_page.py"):
             return super()._child(argv, environment, folder, input_text, timeout_seconds)
         return stand_ins._real_child(argv, {**environment, "TMPDIR": self.folder.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"},
                                      folder, input_text, timeout_seconds)
@@ -207,6 +212,8 @@ class RealBuildHost(rig.ScriptedSkill71Host):
 
 class TestTheClientsDesignStyleAndBrandFile(unittest.TestCase):
     """F22FU7: write_intake.py writes intake.json whole, so page.build hands back what the client chose."""
+
+    OWNER = "Fixture Own Your Week"  # the business the design fixture's brand is filed under
 
     @staticmethod
     def keep_intake(r, **intake):
@@ -265,27 +272,60 @@ class TestTheClientsDesignStyleAndBrandFile(unittest.TestCase):
                 self.assertEqual(([], []), (r.called("write_intake.py"), r.called("assemble_page.py")))
                 self.assertEqual(kept, r.adapter._fetch(rig.CLIENT, rig.RUN, "intake.json"), "the kept intake is left as it was")
 
-    def test_fu7_the_real_intake_and_the_real_assembler_build_the_clients_page(self):
+    def test_f60fu2_the_brand_owner_the_kept_intake_names_is_handed_over_and_the_client_id_when_it_names_none(self):
+        for kept, handed in (("Example Company", "Example Company"), (None, "client-a"), ("", "client-a"), (" ", "client-a"),
+                             (["Example Company"], "client-a")):
+            for chosen in ({"design_style": "A", "brand_file": "private/brand.json"}, {"answers_file": "client/answers.json"}):
+                with self.subTest(kept=kept, chosen=chosen):
+                    r = rig.Rig(self)
+                    r.host.keep_file(rig.CLIENT, rig.RUN, "client/answers.json", b"{}")
+                    self.keep_intake(r, **chosen, **({} if kept is None else {"brand_owner": kept}))
+                    result = build(r)
+                    self.assertEqual("done", result["state"], result["message"])
+                    argv = r.called("write_intake.py")[0]
+                    self.assertEqual(handed, argv[argv.index("--brand-owner") + 1])
+
+    def answered_run(self, **brand):
+        """The run as the client's own intake leaves it, the business named as the brand's owner, and page.build asked of it."""
         spec = importlib.util.spec_from_file_location("f22_fu7_shared_support", str(SHARED_SUPPORT))
         support = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(support)
         r = rig.Rig(self, host_class=RealBuildHost)
         run_dir = Path(r.host.run_folder(rig.CLIENT, rig.RUN))
-        fixture = support.Fixture(run_dir)  # a sales page, standard form, design style A, brand file private/brand.json
+        # a sales page, standard form, design style A, brand file private/brand.json
+        fixture = support.Fixture(run_dir, brand={**support.d13.BRAND, **brand})
+        fixture.write("intake.json", {**fixture.intake, "brand_owner": self.OWNER})
         r.host.keep_file(rig.CLIENT, rig.RUN, fixture.brand["founder_photos"], rig.PNG_390)  # the intake wants the photo itself
         r.host.keep_file(rig.CLIENT, rig.RUN, "responsive-html/paste-ready.html", b"left here by an earlier Version B build")
-        brand_file = run_dir / "private/brand.json"
-        brand = brand_file.read_bytes()
         command = rig.fresh_command("page.build")
         command["inputs"].update(page_kind="sales", ad_match_brief=None)
+        brand_file = run_dir / "private/brand.json"
+        before = brand_file.read_bytes()
         result = r.adapter.handle(command)
         records.check("result", result)
+        intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+        self.assertIn("brand_flags", intake, "the real write_intake.py wrote this intake")
+        self.assertEqual(self.OWNER, intake["brand_owner"], "the owner is the one the client's own intake named")
+        self.assertEqual(before, brand_file.read_bytes())
+        brand_colors = support.load("f22_brand_colors", SKILL71 / "scripts/brand_colors.py")
+        return r, run_dir, fixture, result, brand_colors.resolve(run_dir)
+
+    def test_f60fu2_another_owners_brand_is_still_refused(self):
+        r, _run_dir, _fixture, result, resolution = self.answered_run(brand_id="another-company")
+        self.assertEqual(("failed", "check_failed"), (result["state"], result["failure_code"]), result["message"])
+        self.assertIn("palette belongs to brand_id 'another-company'", result["message"])
+        self.assertIsNone(r.store.get(rig.CLIENT, "page_revision", "run-a:solo:A", revision=2), "no page is stored")
+        self.assertFalse(resolution.ok)
+        self.assertIn("another client's palette is never used", " ".join(resolution.tried))
+
+    def test_fu7_the_real_intake_and_the_real_assembler_build_the_clients_page(self):
+        r, run_dir, fixture, result, resolution = self.answered_run()
+        brand_file = run_dir / "private/brand.json"
         self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual((True, brand_file), (resolution.ok, resolution.path), resolution.tried)
         intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
         self.assertEqual(("A", "client_choice", "private/brand.json"),
                          (intake["design_style"], intake["design_style_source"], intake["brand_file"]))
-        self.assertEqual("client-a", intake["brand_owner"], "the real write_intake.py wrote this intake")
-        self.assertEqual(brand, brand_file.read_bytes())
         page, paste = ((Path(r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8"),
                        (run_dir / "responsive-html/page.txt").read_text(encoding="utf-8"))
         for colour in fixture.brand["palette"].values():
