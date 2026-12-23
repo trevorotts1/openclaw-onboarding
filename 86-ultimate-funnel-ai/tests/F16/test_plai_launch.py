@@ -479,6 +479,36 @@ class TestDeliveryRead(unittest.TestCase):
         self.assertEqual(("2026-12-14T05:00:00Z", "2026-12-21T05:00:00Z"),
                          (payload["period"]["start"], payload["period"]["end"]))
 
+    def launched_then_read(self, status, **command):
+        mcp = FakeMcp(drafts={"draft-1": draft_fields_for()},
+                      launch_answer={"platform_status": "under_review", "provider_ref": "campaign-2"},
+                      delivery_answer={"platform_status": status, "reading": {
+                          "read_at": "2026-12-22T14:30:00Z", "total": None, "spend": None, "ids": [], "given_by_owner": False}})
+        plai = build(self, mcp=mcp)
+        self.assertEqual("done", plai.handle(launch_command())["state"])
+        before = self.store.find("client-a", "plai_launch")
+        self.assertEqual("done", records.check("result", plai.handle(delivery_command(**command)))["state"])
+        return mcp, plai, before, self.store.find("client-a", "plai_launch")
+
+    def test_an_ad_approved_after_its_launch_is_stored_as_live_and_never_launched_again(self):
+        mcp, plai, _, stored = self.launched_then_read("live")
+        self.assertEqual("ads-1", mcp.payloads[-1]["ad_set_id"], "the read names the ad set it is about")
+        self.assertEqual(1, len(stored))
+        body = stored[0]["body"]
+        self.assertEqual(("live", "2026-12-22T14:30:00Z", "under_review"),
+                         (body["delivery_status"], body["delivery_read_at"], body["platform_status"]))
+        for status in ("rejected", "paused"):
+            mcp, plai, _, stored = self.launched_then_read(status)
+            self.assertEqual(status, stored[0]["body"]["delivery_status"])
+            again = plai.handle(launch_command(command_id="command-9", request_key="request-9"))
+            self.assertEqual("refused", again["state"], "a later status never opens the door to a second spend")
+            self.assertEqual(1, mcp.calls.count("launch"))
+
+    def test_a_status_that_is_unknown_or_of_another_channel_is_not_stored(self):
+        for status, command in (("unknown", {}), ("live", {"inputs": {**delivery_command()["inputs"], "channel": "tiktok"}})):
+            _, _, before, stored = self.launched_then_read(status, **command)
+            self.assertEqual(before, stored, status)
+
     def test_a_reading_is_never_marked_given_by_the_owner(self):
         reading = {"read_at": "2026-12-22T14:30:00Z", "total": 5, "spend": None, "ids": [], "given_by_owner": True}
         mcp = FakeMcp(delivery_answer={"platform_status": "live", "reading": reading})

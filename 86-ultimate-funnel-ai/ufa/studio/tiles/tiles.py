@@ -17,8 +17,9 @@ phase one marks unknown comes back as the literal "not counted", never zero. `so
 records read, `last_reconciled_at` is the latest reconciliation read time, and a period the ledger does
 not cover (its first record, last record or reconciliation read lies outside the period) is partial.
 
-Grouping rules, read from phase one's records:
-  funnel             the campaign (run_id); with no campaign filter, every campaign of the client
+With no campaign filter a tile reads every campaign of the client. Grouping rules, read from phase one's
+records (every grouping but funnel puts a group's lines of all those campaigns in one row):
+  funnel             the campaign (run_id)
   audience           the ledger line's audience_tag
   page_version       the visitor's assigned arm (A or B), joined from the assignment
   source             first_source (else latest_source), one line such as "meta:ad-1"
@@ -91,7 +92,7 @@ CATALOGUE = {
         "day": "the UTC date the record happened (assigned_at for an assignment)",
     },
     "filters": {
-        "campaign_id": "a campaign run_id or null",
+        "campaign_id": "a campaign run_id, or null for every campaign",
         "source": "one source line to keep, or null",
         "ad_network": "one ad network to keep, or null",
     },
@@ -265,6 +266,12 @@ def _row_key(prefix, raw):
 
 def _digest(*parts):
     return hashlib.sha256(records.canonical(list(parts)).encode("utf-8")).hexdigest()[:32]
+
+
+def _in_run(line, run_id):
+    """A copy of the line that counts under one run_id; its visitor and result stay those of their own campaign."""
+    own = {key: line[key] and _digest(line["run_id"], line[key]) for key in ("unit_id", "outcome_key")}
+    return {**line, **own, "run_id": run_id}
 
 
 def _first_assignment_arms(lines):
@@ -462,7 +469,7 @@ class DashboardTiles:
         request = {"measure": measure, "grouping": grouping, "period": copy.deepcopy(inputs["period"]),
                    "filters": copy.deepcopy(filters)}
         source = CATALOGUE["measures"][measure]["source"]
-        runs = self._runs(client_id, run_id, grouping, filters["campaign_id"])
+        runs = self._runs(client_id, run_id, filters["campaign_id"])
         stored_reads = {run: self._stored_reads(client_id, run) for run in runs}
         cons = {run: self._reconcile(client_id, run, utc_period) for run in runs}
         last_reconciled_at = _latest_read_at(cons.values(), [t for times in stored_reads.values() for t in times])
@@ -547,31 +554,34 @@ class DashboardTiles:
 
     def _rows(self, client_id, runs, lines_by_run, period, reconciliations, grouping, measure, locations, cost_allowed):
         rows = []
-        for run in runs:
-            lines, location = lines_by_run.get(run, []), locations.get(run)
-            if grouping == "funnel":
+        if grouping == "funnel":
+            for run in runs:
+                lines, location = lines_by_run.get(run, []), locations.get(run)
                 if not any(_in_period(line, period) for line in lines):
                     continue
                 figures = self._figures(client_id, run, period, lines, reconciliations.get(run), location)
                 value = self._value(measure, figures, grouping, lines, client_id, run, location, period, cost_allowed)
                 rows.append({"row_key": _row_key("funnel", run), "row_label": self._funnel_label(client_id, run),
                              "_raw": run, "value": value})
+            return rows
+        # One row a group over all the campaigns read; spend belongs to a campaign, so it is never read here.
+        run, location = runs[0], locations.get(runs[0])
+        lines = [_in_run(line, run) for each in runs for line in lines_by_run.get(each, [])]
+        arm_map = _first_assignment_arms(lines)
+        groups, order = {}, []
+        for line in lines:
+            raw, label, prefix = _group_of(line, grouping, arm_map)
+            if raw not in groups:
+                groups[raw] = []
+                order.append((raw, label, prefix))
+            groups[raw].append(line)
+        for raw, label, prefix in order:
+            group_lines = groups[raw]
+            if not any(_in_period(line, period) for line in group_lines):
                 continue
-            arm_map = _first_assignment_arms(lines)
-            groups, order = {}, []
-            for line in lines:
-                raw, label, prefix = _group_of(line, grouping, arm_map)
-                if raw not in groups:
-                    groups[raw] = []
-                    order.append((raw, label, prefix))
-                groups[raw].append(line)
-            for raw, label, prefix in order:
-                group_lines = groups[raw]
-                if not any(_in_period(line, period) for line in group_lines):
-                    continue
-                figures = self._figures(client_id, run, period, group_lines, reconciliations.get(run), location)
-                value = self._value(measure, figures, grouping, group_lines, client_id, run, location, period, cost_allowed)
-                rows.append({"row_key": _row_key(prefix, raw), "row_label": _line(label), "_raw": raw, "value": value})
+            figures = self._figures(client_id, run, period, group_lines, None, location)
+            value = self._value(measure, figures, grouping, group_lines, client_id, run, location, period, cost_allowed)
+            rows.append({"row_key": _row_key(prefix, raw), "row_label": _line(label), "_raw": raw, "value": value})
         if grouping == "day":
             rows.sort(key=lambda row: row["_raw"])
         return rows
@@ -605,10 +615,10 @@ class DashboardTiles:
         return NOT_COUNTED
 
     # ---- reading phase one's records ----------------------------------------------------------------------
-    def _runs(self, client_id, run_id, grouping, campaign_id):
+    def _runs(self, client_id, run_id, campaign_id):
         if campaign_id is not None:
             return [campaign_id]
-        if grouping == "funnel" and self.store is not None:
+        if self.store is not None:
             try:
                 campaigns = self.store.find(client_id, "campaign") or []
             except NotAvailable:
