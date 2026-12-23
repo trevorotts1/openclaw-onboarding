@@ -247,3 +247,63 @@ def combine(entries):
             order.append(name)
         gathered[name].append(figure)
     return [merge(name, gathered[name]) for name in order]
+
+
+def derive(metrics, currency):
+    """Add the worked report's per-result costs from spend and the counts, when metrics did not carry them.
+
+    The worked report asks for cost per registration and cost per attendee; BusinessMetrics (F38) gives
+    spend, registrations and the show rate. Dividing spend by each count is arithmetic on its figures.
+    """
+    by_name = {figure["name"]: figure for figure in metrics}
+    result = list(metrics)
+
+    def count_of(*names):
+        for name in names:
+            figure = by_name.get(name)
+            if figure is None:
+                continue
+            if figure.get("count") is not None:
+                return figure["count"]
+            if name in ("attendees", "attended") and figure.get("value") is not None:
+                return figure["value"]
+            if figure.get("value") is not None and figure.get("denominator"):
+                rate = figure["value"] * 100 if abs(figure["value"]) <= 1 else figure["value"]
+                return round(rate / 100 * figure["denominator"])
+        return None
+
+    def add(name, value, count, denominator, source_parts, note):
+        if name in by_name:
+            return
+        added = records.check_shape("figure", {
+            "name": name, "value": value, "count": count, "denominator": denominator,
+            "currency": currency if name.startswith("cost_per") else None,
+            "source": clean("; ".join(source_parts)), "note": clean(note)})
+        result.append(added)
+        by_name[name] = added
+
+    spend = by_name.get("spend")
+    spend_value = spend.get("value") if spend else None
+    registrations = count_of("registrations")
+    attendees = count_of("show_rate", "attendees", "attended")
+    if spend is not None and "cost_per_registration" not in by_name and registrations is not None:
+        if spend_value is not None and registrations > 0:
+            add("cost_per_registration", round(spend_value / registrations, 4), None, registrations,
+                [spend["source"], by_name["registrations"]["source"]],
+                f"calculated from spend divided by {registrations} registrations")
+        elif registrations == 0:
+            add("cost_per_registration", None, None, 0, [spend["source"]], "no outcomes yet")
+    if spend is not None and "cost_per_attendee" not in by_name and attendees is not None:
+        attendance_source = (by_name.get("show_rate") or by_name.get("attendees") or {}).get("source", "attendance")
+        if spend_value is not None and attendees > 0:
+            add("cost_per_attendee", round(spend_value / attendees, 4), None, attendees,
+                [spend["source"], attendance_source], f"calculated from spend divided by {attendees} attendees")
+        elif attendees == 0:
+            add("cost_per_attendee", None, None, 0, [spend["source"]], "no outcomes yet")
+    if "show_rate" not in by_name and "attendance_rate" not in by_name and registrations and attendees is not None:
+        sources = [by_name["registrations"]["source"]]
+        if by_name.get("attendees"):
+            sources.append(by_name["attendees"]["source"])
+        add("attendance_rate", round(attendees / registrations * 100, 4), attendees, registrations,
+            sources, "calculated from attendees divided by registrations")
+    return result

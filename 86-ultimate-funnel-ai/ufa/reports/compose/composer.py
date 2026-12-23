@@ -169,8 +169,9 @@ class ReportComposer:
         cutoff_text = records.time_text(now)
         metrics = self._figures(client_id, runs, normal_period)
         currency = profile["currency"] or next((f["currency"] for f in metrics if f.get("currency")), None)
+        metrics = figlib.derive(metrics, currency)
         previous_period = periods.previous_comparison(normal_period, timezone_name)
-        previous_figures = self._figures(client_id, runs, previous_period)
+        previous_figures = figlib.derive(self._figures(client_id, runs, previous_period), currency)
         previous_by_name = {figure["name"]: figure for figure in previous_figures}
 
         diagnostics, freshness_rows = [], []
@@ -266,7 +267,7 @@ class ReportComposer:
         if existing is not None:
             candidate = self._report(fields, existing["text_file"])
             if any(candidate[key] != existing.get(key)
-                   for key in candidate if key not in ("text_file", "provider_status", "cutoff")):
+                   for key in candidate if key not in ("text_file", "provider_status", "cutoff", "revision")):
                 raise Refusal("a report for this period is already stored; compose a correction that names it")
             report = existing
         else:
@@ -375,6 +376,7 @@ class ReportComposer:
             first, last = periods.local_range(windows["overlap"], windows["timezone"])
             notes.append(f"The week overlaps the month on {first.isoformat()} to {last.isoformat()} (local dates); "
                          "each summary counts its own window and no record is counted twice.")
+        notes.append("Detailed view: " + ", ".join(built["report"]["text_file"] for _, built in parts) + ".")
         notes.append(f"Next summary: {windows['next_scheduled_for']} (Monday 9 am {windows['timezone']}).")
         return "\n\n".join([*blocks, *notes])
 
