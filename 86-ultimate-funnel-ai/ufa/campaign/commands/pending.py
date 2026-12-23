@@ -24,7 +24,8 @@ def run_pending(dispatcher, client_id, run_id=None):
             if not dispatcher.reported(command):
                 results.append(_run(dispatcher, command))
                 dispatcher.report(command, results[-1])
-        results += dispatcher.run_due(client_id, campaign["run_id"], doer="no_model", runner="pending-commands")
+        results += dispatcher.run_due(client_id, campaign["run_id"], doer="no_model", runner="pending-commands",
+                                      allowed=dispatcher.no_model_commands())
         dispatcher.report_stuck(client_id, campaign["run_id"])
     store.deliver(client_id)
     return results

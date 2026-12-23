@@ -148,6 +148,12 @@ class TestPendingCommands(World):
         result = self.do("approval.act", state="refused")
         self.assertIn("keep", result["message"])
 
+    def test_a4_a_due_step_that_is_not_one_of_the_five_is_refused_not_run(self):
+        self.orders.queue_step(example("campaign"), "ads.write", "ads.write", {"ad_set_id": "ads-1"}, doer="no_model", origin={"door": "chat"})
+        results = run_pending(self.dispatcher, "client-a")
+        self.assertEqual([("ads.write", "refused", "unsupported")], [(r["action"], r["state"], r["failure_code"]) for r in results])
+        self.assertEqual(([], "failed"), (self.handled(), self.jobs()[0]["state"]))
+
     def test_the_script_says_when_nothing_is_wired_and_prints_no_words_of_the_client(self):
         with contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertEqual(3, main(["--client", "client-a"]))

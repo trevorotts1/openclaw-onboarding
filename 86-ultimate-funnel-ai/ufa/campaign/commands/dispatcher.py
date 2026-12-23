@@ -250,14 +250,14 @@ class Dispatcher(OwnActions):
         return self.store.add_job({**job, "job_id": f"job:{events.digest(key)}", "request_key": key, "state": "queued", "created_at": self.at(),
                                    "runner": None, "claimed_until": None, "result_ref": None})
 
-    def run_due(self, client_id, run_id, *, doer, runner, source_channel="schedule", limit=None):
+    def run_due(self, client_id, run_id, *, doer, runner, source_channel="schedule", limit=None, allowed=None):
         """Claim due steps one by one and carry each out once. Returns their Results."""
         results: List[Dict] = []
         while limit is None or len(results) < limit:
             job = self.store.claim_job(client_id, runner, LEASE_SECONDS, run_id=run_id, doer=doer)
             if not job:
                 break
-            result = self._run_job(job, runner, source_channel)
+            result = self._run_job(job, runner, source_channel, allowed)
             state = {"done": "done", "refused": "failed", "failed": "failed", "cancelled": "failed"}.get(result["state"], "waiting")
             try:
                 self.store.finish_job(client_id, job["job_id"], runner, state, result_ref=result["evidence"])
@@ -266,7 +266,7 @@ class Dispatcher(OwnActions):
             results.append(result)
         return results
 
-    def _run_job(self, job, runner, source_channel):
+    def _run_job(self, job, runner, source_channel, allowed=None):
         target = target_of(job["action"], job["run_id"], job["inputs"])
         bindings = [b for b in self.store.find(job["client_id"], "binding") if b["location_id"] == job["location_id"]]
         command = records.new(
@@ -278,6 +278,8 @@ class Dispatcher(OwnActions):
         if len(bindings) != 1:
             return self._refused_at_the_door(command, self.refuse(command, "missing_prerequisite", "This campaign's account is not named clearly, so nothing was done.",
                                                                   "Connect this client's one account first."))
+        if allowed is not None and job["action"] not in allowed:
+            return self._refused_at_the_door(command, self.refuse(command, "unsupported", "This is work for the agent, so it is not done from the queue."))
         try:
             return self.submit(command)
         except records.ContractError as why:
