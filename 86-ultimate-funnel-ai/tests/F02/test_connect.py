@@ -5,11 +5,13 @@ only the answer of a live account is played."""
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -29,6 +31,27 @@ CLIENT, LOCATION, DOMAIN, RUN = "client-a", "location-a", "www.example.com", "ru
 SENTENCE = "Three pages, different angles and audiences, two versions each."
 CONNECT_COMMAND = "python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>"
 SKILL6_ACTIONS = sorted(name for name, action in tables.actions().items() if action["module"] == "skill06")
+CAPABILITY_PROBE = ROOT / "06-ghl-install-pages" / "tools" / "capability_probe.py"
+STAMP = "2026-12-22T14:30:00Z"
+TIMEZONE_NOTE = ("Time zone and currency were not read from the account; UTC and USD were used. "
+                 "Pass --timezone and --currency to set them.")
+NO_PROOF_YET = "No proof yet. Ask the owner for the first proof run."
+
+
+def probe_report(home, *, browser):
+    """What Skill 6's own run_probe() answers, with every program it asks for played: agent-browser or nothing."""
+    spec = importlib.util.spec_from_file_location("f02_connect_capability_probe", CAPABILITY_PROBE)
+    skill6 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(skill6)
+
+    def runner(argv, **more):
+        here = browser and "agent-browser" in argv
+        return types.SimpleNamespace(returncode=0 if here else 1, stdout="/bin/agent-browser 0.27.0" if here else "", stderr="")
+    return skill6.run_probe(runner=runner, env={"HOME": str(home)}, now=STAMP, sys_root=str(home))
+
+
+def child_answer(value=None, **changes):
+    return {"exit_code": 0, "output": json.dumps({"ok": True, "value": value}), "error_output": "", "timed_out": False, **changes}
 
 
 class Box(unittest.TestCase):
@@ -47,12 +70,14 @@ class Box(unittest.TestCase):
         return OpenClawHost(self.workspace, home=self.home, settings=settings)
 
     def word(self, host, *argv):
-        """Run one word of connect.py over the real composition on `host`, and read its one JSON line."""
+        """Run one word of connect.py over the real composition on `host`; read its JSON line and any note line."""
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             code = connect.main(list(argv), compose=lambda: compose(host))
         lines = printed.getvalue().splitlines()
-        self.assertEqual(1, len(lines), printed.getvalue())
+        self.assertIn(len(lines), (1, 2), printed.getvalue())
+        self.assertEqual("{", lines[0][:1], printed.getvalue())
+        self.lines = lines
         return code, json.loads(lines[0])
 
     def connect(self, host, *more):
@@ -77,6 +102,7 @@ class TestTheWords(Box):
         self.assertIn(CONNECT_COMMAND, said["message"])
         code, said = self.connect(host)
         self.assertEqual((0, "done", "connect"), (code, said["state"], said["word"]))
+        self.assertEqual(1, sum(1 for line in self.lines if line.startswith("{")), self.lines)
         printed = io.StringIO()
 
         def breaks():
@@ -139,6 +165,25 @@ class TestConnect(Box):
         self.assertEqual((0, False), (code, again["changed"]))
         self.assertEqual(binding, self.binding(host)[1])
 
+    def test_a2_fallback_timezone_and_currency_are_named_in_one_extra_line(self):
+        host = self.host()
+        code, made = self.connect(host)
+        self.assertEqual((0, "done", True), (code, made["state"], made["changed"]))
+        engine, binding = self.binding(host)
+        self.assertEqual(("UTC", "USD"), (binding["timezone"], binding["currency"]))
+        self.assertEqual([TIMEZONE_NOTE], self.lines[1:])
+        code, again = self.connect(host)
+        self.assertEqual((0, "done", False), (code, again["state"], again["changed"]))
+        self.assertEqual(1, len(self.lines), self.lines)
+
+    def test_a2_timezone_and_currency_given_by_the_owner_stay_as_given_without_the_extra_line(self):
+        host = self.host()
+        code, made = self.connect(host, "--timezone", "America/New_York", "--currency", "CAD")
+        self.assertEqual((0, "done"), (code, made["state"]))
+        engine, binding = self.binding(host)
+        self.assertEqual(("America/New_York", "CAD"), (binding["timezone"], binding["currency"]))
+        self.assertEqual(1, len(self.lines), self.lines)
+
 
 class TestTheAccountRead(Box):
     def setUp(self):
@@ -169,6 +214,7 @@ class TestTheAccountRead(Box):
         engine, binding = self.binding(host)
         self.assertEqual(("Example Company", "America/New_York", "USD"),
                          (binding["location_name"], binding["timezone"], binding["currency"]))
+        self.assertEqual(1, len(self.lines), self.lines)
         self.assertNotIn(key, json.dumps(made) + json.dumps(binding))
 
     def test_a2_another_locations_answer_is_never_used(self):
@@ -178,6 +224,17 @@ class TestTheAccountRead(Box):
         self.assertEqual(0, code)
         binding = self.binding(host)[1]
         self.assertEqual((LOCATION, "UTC", "USD"), (binding["location_name"], binding["timezone"], binding["currency"]))
+        self.assertEqual([TIMEZONE_NOTE], self.lines[1:])
+
+    def test_a2_a_location_answer_with_no_time_zone_or_currency_falls_back_and_says_so(self):
+        host = self.host(GOHIGHLEVEL_API_KEY="not-a-real-key-0001")
+        self.played_caf(host, {"id": LOCATION, "name": "Example Company"})
+        code, _made = self.connect(host)
+        self.assertEqual(0, code)
+        engine, binding = self.binding(host)
+        self.assertEqual(("Example Company", "UTC", "USD"),
+                         (binding["location_name"], binding["timezone"], binding["currency"]))
+        self.assertEqual([TIMEZONE_NOTE], self.lines[1:])
 
 
 class TestCampaignStart(Box):
@@ -211,38 +268,76 @@ class TestCampaignStart(Box):
 
 
 class TestProve(Box):
-    def test_a5_prove_with_the_real_skill6_probe_offline_stores_no_false_proof(self):
+    def scripted_probe(self, host, *, browser):
+        """Hand the probe child Skill 6's own probe report, with browser routes or without; record each call."""
+        asked, scripted = [], probe_report(self.folder, browser=browser)
+
+        def child(argv, **more):
+            request = json.loads(more.get("input_text", "{}") or "{}")
+            value = scripted if request.get("op") == "probe" else []
+            asked.append((list(argv), request, value))
+            return records.check_shape("child_result", child_answer(value))
+        host.run_child = child
+        return asked
+
+    def test_a5_prove_with_a_scripted_skill6_probe_answer_stores_no_false_proof(self):
+        for browser in (False, True):
+            with self.subTest(browser=browser):
+                host = self.host()
+                code, made = self.connect(host)
+                self.assertEqual((0, "done"), (code, made["state"]))
+                asked = self.scripted_probe(host, browser=browser)
+                code, said = self.word(host, "prove", "--client", CLIENT)
+                self.assertEqual((0, "done"), (code, said["state"]), said)
+                self.assertEqual([], said["proved"], said)
+                self.assertNotIn("GOHIGHLEVEL", json.dumps(said))
+                self.assertEqual(1, len(asked), "the probe child ran once for prove")
+                argv, request, value = asked[0]
+                self.assertEqual("ufa-skill6", argv[-1])
+                self.assertEqual("probe", request["op"])
+                self.assertEqual({}, request["args"])
+                self.assertTrue(request["skill_folder"].endswith("06-ghl-install-pages"), request["skill_folder"])
+                routes = value["operationCapabilities"]["transports"]["browser"]["routes"]
+                self.assertEqual(["agent_browser"] if browser else [], routes)
+                if browser:
+                    self.assertEqual(SKILL6_ACTIONS, said["route_found"])
+                    self.assertEqual([], said["blocked"])
+                    self.assertEqual(f"A browser route exists for {len(SKILL6_ACTIONS)} operations; none are proven "
+                                     f"until the owner's proof run. 0 are blocked and "
+                                     f"{len(tables.actions()) - len(SKILL6_ACTIONS)} stay unknown.", said["message"])
+                else:
+                    self.assertEqual([], said["route_found"])
+                    self.assertEqual(SKILL6_ACTIONS, said["blocked"])
+                    self.assertEqual(f"A browser route exists for 0 operations; none are proven until the owner's "
+                                     f"proof run. {len(SKILL6_ACTIONS)} are blocked and "
+                                     f"{len(tables.actions()) - len(SKILL6_ACTIONS)} stay unknown.", said["message"])
+                self.assertEqual(len(tables.actions()) - len(SKILL6_ACTIONS), said["unknown"])
+                engine, binding = self.binding(host)
+                report = engine.access.report(CLIENT, binding["binding_id"])
+                rows = {row["operation"]: row for row in report["operations"]}
+                for operation in SKILL6_ACTIONS:
+                    row = rows[operation]
+                    self.assertIsNone(row["last_proof_at"], (browser, operation, row))
+                    self.assertNotIn(row["state"], ("available", "stale"), (browser, operation, row))
+                    if browser:
+                        self.assertEqual(("unknown", NO_PROOF_YET), (row["state"], row["next_step"]), operation)
+                    else:
+                        self.assertEqual(("blocked", providers.NO_BROWSER_STEP), (row["state"], row["next_step"]), operation)
+                self.assertEqual(("unknown", None), (rows["page.build"]["state"], rows["page.build"]["last_proof_at"]))
+                self.assertEqual([], engine.store.find(CLIENT, "operation_proof"))
+
+    def test_a5_after_prove_with_a_browser_route_page_publish_has_no_proof_yet(self):
         host = self.host()
+        self.scripted_probe(host, browser=True)
         code, made = self.connect(host)
         self.assertEqual((0, "done"), (code, made["state"]))
-        spawned, original = [], host.run_child
-
-        def watching(argv, **more):
-            answer = original(argv, **more)
-            spawned.append((list(argv), more.get("input_text", ""), answer))
-            return answer
-        host.run_child = watching
         code, said = self.word(host, "prove", "--client", CLIENT)
         self.assertEqual((0, "done", []), (code, said["state"], said["proved"]), said)
-        self.assertEqual(SKILL6_ACTIONS, said["blocked"])
-        self.assertEqual(len(tables.actions()) - len(SKILL6_ACTIONS), said["unknown"])
-        self.assertNotIn("GOHIGHLEVEL", json.dumps(said))
-        self.assertEqual(1, len(spawned), "the real Skill 6 probe ran once")
-        argv, input_text, answer = spawned[0]
-        self.assertEqual("ufa-skill6", argv[-1])
-        request = json.loads(input_text)
-        self.assertEqual("probe", request["op"])
-        self.assertTrue(request["skill_folder"].endswith("06-ghl-install-pages"), request["skill_folder"])
-        probe = json.loads(answer["output"].splitlines()[-1])
-        self.assertTrue(probe["ok"])
-        self.assertEqual([], probe["value"]["operationCapabilities"]["transports"]["browser"]["routes"])
-        # the report says it honestly: nothing is available or stale, the probed actions are blocked, the rest unknown
+        self.assertEqual(SKILL6_ACTIONS, said["route_found"])
         engine, binding = self.binding(host)
-        report = engine.access.report(CLIENT, binding["binding_id"])
-        self.assertEqual({"blocked", "unknown"}, {row["state"] for row in report["operations"]})
-        rows = {row["operation"]: row for row in report["operations"]}
-        self.assertEqual(("blocked", providers.NO_BROWSER_STEP), (rows["page.install"]["state"], rows["page.install"]["next_step"]))
-        self.assertEqual(("unknown", None), (rows["page.build"]["state"], rows["page.build"]["last_proof_at"]))
+        rows = {row["operation"]: row for row in engine.access.report(CLIENT, binding["binding_id"])["operations"]}
+        self.assertEqual(("unknown", None, "No proof yet. Ask the owner for the first proof run."),
+                         (rows["page.publish"]["state"], rows["page.publish"]["last_proof_at"], rows["page.publish"]["next_step"]))
         self.assertEqual([], engine.store.find(CLIENT, "operation_proof"))
 
     def test_a5_a_probe_that_cannot_answer_leaves_every_operation_unknown_and_stores_nothing(self):
@@ -251,14 +346,14 @@ class TestProve(Box):
         self.assertEqual((0, "done"), (code, made["state"]))
         os.unlink(str(self.home / "skills" / "06-ghl-install-pages"))
         code, said = self.word(host, "prove", "--client", CLIENT)
-        self.assertEqual((0, "done", [], [], len(tables.actions())),
-                         (code, said["state"], said["proved"], said["blocked"], said["unknown"]))
+        self.assertEqual((0, "done", [], [], [], len(tables.actions())),
+                         (code, said["state"], said["proved"], said["route_found"], said["blocked"], said["unknown"]))
         engine, binding = self.binding(host)
         report = engine.access.report(CLIENT, binding["binding_id"])
         self.assertEqual({"unknown"}, {row["state"] for row in report["operations"]})
         self.assertEqual([], engine.store.find(CLIENT, "operation_proof"))
 
-    def test_a5_a_stand_in_probe_answer_that_is_proven_is_stored_and_nothing_else(self):
+    def test_a5_a_stand_in_probe_answer_is_proved_only_with_its_own_last_proof_at(self):
         host = self.host()
         code, made = self.connect(host)
         self.assertEqual((0, "done"), (code, made["state"]))
@@ -275,20 +370,38 @@ class TestProve(Box):
         self.assertEqual(1, len(lines), printed.getvalue())
         said = json.loads(lines[0])
         self.assertEqual((0, "done"), (code, said["state"]))
-        self.assertEqual(["page.install", "page.publish"], said["proved"])
+        self.assertEqual(["page.publish"], said["proved"])
+        self.assertEqual(["page.install"], said["route_found"])
         self.assertEqual(["page.put_back"], said["blocked"])
         self.assertEqual(len(tables.actions()) - 3, said["unknown"])
         binding_id = engine.store.find(CLIENT, "binding")[0]["binding_id"]
-        kept = engine.store.get(CLIENT, "operation_proof", f"{binding_id}:page.install")
-        self.assertEqual("page.install", kept["body"]["operation"])
-        self.assertTrue(kept["body"]["proof_at"] >= at)
-        self.assertEqual(at, engine.store.get(CLIENT, "operation_proof", f"{binding_id}:page.publish")["body"]["proof_at"])
+        self.assertIsNone(engine.store.get(CLIENT, "operation_proof", f"{binding_id}:page.install"))
+        kept = engine.store.get(CLIENT, "operation_proof", f"{binding_id}:page.publish")
+        self.assertEqual(("page.publish", at), (kept["body"]["operation"], kept["body"]["proof_at"]))
         self.assertIsNone(engine.store.get(CLIENT, "operation_proof", f"{binding_id}:page.put_back"))
         rows = {row["operation"]: row for row in engine.access.report(CLIENT, binding_id)["operations"]}
-        self.assertEqual(("available", kept["body"]["proof_at"]), (rows["page.install"]["state"], rows["page.install"]["last_proof_at"]))
+        self.assertEqual(("unknown", None, NO_PROOF_YET),
+                         (rows["page.install"]["state"], rows["page.install"]["last_proof_at"], rows["page.install"]["next_step"]))
         self.assertEqual(("available", at), (rows["page.publish"]["state"], rows["page.publish"]["last_proof_at"]))
         self.assertEqual("blocked", rows["page.put_back"]["state"])
         self.assertEqual(("unknown", None), (rows["ads.propose"]["state"], rows["ads.propose"]["last_proof_at"]))
+
+    def test_a5_an_invalid_last_proof_at_is_not_proof_and_stores_nothing(self):
+        host = self.host()
+        code, made = self.connect(host)
+        self.assertEqual((0, "done"), (code, made["state"]))
+        engine = compose(host)
+        engine.access._probe = lambda client, location, binding: {"page.install": {"allowed": True, "last_proof_at": "yesterday"}}
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = connect.main(["prove", "--client", CLIENT], compose=lambda: engine)
+        lines = printed.getvalue().splitlines()
+        self.assertEqual(1, len(lines), printed.getvalue())
+        said = json.loads(lines[0])
+        self.assertEqual((0, "done", [], ["page.install"], []),
+                         (code, said["state"], said["proved"], said["route_found"], said["blocked"]))
+        self.assertEqual(len(tables.actions()) - 1, said["unknown"])
+        self.assertEqual([], engine.store.find(CLIENT, "operation_proof"))
 
 
 if __name__ == "__main__":
