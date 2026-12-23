@@ -1,3 +1,14 @@
+## [1.3.42] - 2026-12-23 - design system 2: look and repair loop, measured design checks, web pictures, page assembler and Version B
+
+- D10 `scripts/web_images.py`, `references/image-web-rules.md`: small, fast web copies of the approved pictures, recorded as derivatives of the source picture.
+- D11 `references/visual-standard.json`, `references/visual-standard.md`, `scripts/visual_check.py`, `assets/visual-standards/sight-test/`: written visual standard, sight test and scoring packet for the look; a look whose sight-test picture was changed or removed is refused.
+- D12 `scripts/validate_design.py`: measured design checks (tokens, layout, contrast, focus and the hero read by its headline).
+- D13 `scripts/assemble_page.py`: builds the page, paste-ready text and mockup from one run.
+- D14 `scripts/wireframe_spec.py`: layout named in the design system 2 wireframe and mockup prompts.
+- D15 `scripts/build_version_b.py`, `shared-utils/signature_launch/design/version_b/` and `learning/`: Version B builder, diff receipt and Skill 71 caller.
+- D16 `scripts/visual_repair.py`, `references/design-system-2.md`, `scripts/write_intake.py`, `references/stage-contract.json`, `SKILL.md`: look and repair loop with written rules, repair bounds, paid picture approval, and Skill 71 wiring (`--design-system`, `--traffic-temperature`, `--ad-match`).
+- Version markers rolled together to 1.3.42 (`VERSION`, `skill-version.txt`, `SKILL.md` frontmatter, this entry).
+
 ## [1.3.40] - 2026-12-13 - the preflight dry run follows the spec CTA map (B20)
 
 - `scripts/preflight_installed.py` `check_dry_run`: the generated manuscript carried one `[CTA BUTTON: Continue]` in every section, including standard-v6 sections 6, 7, 8, 9, 11 and 12 whose `cta.standalone` is `forbidden`. `build_production_request.py` correctly refused section 6, so the dry run GAPed on every fresh install before it could prove the runtime. The manuscript now adds the button only where the spec does not forbid it, read from `references/copy-specs/standard-v6.json`. Section 6 copy is unchanged: the standard forbids a button there and the completed example carries none. Test added in `tests/test_preflight_dry_run_cta_map.py` (fails on 1.3.39).
