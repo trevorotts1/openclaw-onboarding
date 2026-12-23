@@ -1047,7 +1047,8 @@ def build_version_b(run_dir, request=None):
             except VersionBError:
                 a_layout_arg = None
         if a_layout_arg is None:
-            a_layout, _why_layout = RECIPES.choose(a_inputs["brand"], a_inputs["merged"], direction)
+            a_layout, _why_layout = RECIPES.choose(a_inputs["brand"], a_inputs["merged"], direction,
+                                                   a_inputs["merged"].get("last_layout"))
         else:
             a_layout = next((entry for entry in RECIPES.load()["layouts"] if entry["id"] == a_layout_arg), None)
             if a_layout is None:

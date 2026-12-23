@@ -1178,6 +1178,12 @@ def main(argv=None):
         intake["to_confirm"] = [{"id": t.get("id"), "value": t.get("value"), "reason": t.get("reason")}
                                 for t in answers_doc.get("to_confirm") or []]
 
+    # D14FU2: intake.json is rewritten whole, so keep the client's last layout a prior intake recorded
+    # (the engine's page.build runs this writer again before every page build).
+    previous = read_json_object(a.run_dir / "intake.json") or {}
+    last_layout = previous.get("last_layout")
+    if isinstance(last_layout, str) and last_layout.strip():
+        intake["last_layout"] = last_layout
     (a.run_dir / "intake.json").write_text(json.dumps(intake, indent=2) + "\n", encoding="utf-8")
     if answers_doc is not None:
         try:

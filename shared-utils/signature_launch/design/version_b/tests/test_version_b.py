@@ -399,6 +399,28 @@ class IdeaDetails(Base):
                          plan["proof_strip"])
 
 
+# ---- D14FU2: version A without a design record uses intake.json's last_layout ---------------------
+class VersionALastLayout(Base):
+    def second_page(self):
+        first = self.fixture("first")
+        last = first.layout["id"]
+        following = support.d13.assemble.recipes.choose(first.brand, first.intake, first.direction,
+                                                         last_layout=last)[0]
+        fixture = self.fixture("second", layout_id=following["id"])
+        fixture.write("intake.json", dict(fixture.intake, last_layout=last,
+                                          brand_owner=fixture.brand["brand_id"]))
+        return fixture, last, following["id"]
+
+    def test_d14fu2_a2_version_a_with_no_design_record_uses_the_last_layout_the_page_build_uses(self):
+        fixture, last, following = self.second_page()
+        self.assertFalse((fixture.root / "responsive-html" / "design-record.json").exists())
+        expected = vb.ASSEMBLE.assemble(fixture.root)["design_record"]["layout"]
+        self.assertEqual(expected, following)
+        self.assertNotEqual(expected, last)
+        built = vb.build_version_b(fixture.root, request("B3", approved_copy=[B3_CLAIM], claim=B3_CLAIM))
+        self.assertEqual(built["design_record"]["layout"], expected)
+
+
 # ---- D15-A5 ---------------------------------------------------------------------------------------
 class SameChecksAndSameLook(Base):
     def test_a5_both_versions_must_pass_the_same_measured_checks_and_look(self):

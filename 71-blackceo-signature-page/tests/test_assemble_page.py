@@ -31,6 +31,7 @@ def _load(name, path):
 
 FIXTURES = _load("sl_assemble_design_tests",
                  ROOT / "shared-utils" / "signature_launch" / "design" / "tests" / "test_assemble.py")
+write_intake = _load("sl_write_intake_under_test", SCRIPTS / "write_intake.py")
 
 
 def run_cli(argv):
@@ -140,6 +141,72 @@ class AssemblePageCli(unittest.TestCase):
                                                    "--intake", str(self.fixture.root / "intake.json")])
         self.assertEqual(code, 0)
         self.assertIn("layout: %s" % self.drawn_layouts()[0], out.getvalue().splitlines())
+
+    # ---- D14FU2: writing intake again keeps the client's last layout ------------------------------
+    def write_intake_again_like_the_adapter(self):
+        """write_intake.py run again the way the Skill 71 adapter's _build_page calls it, plus the
+        run's design style and brand file (the adapter's run already holds them at intake)."""
+        self.fixture.write("private/brand.json", dict(self.fixture.brand, founder_photos="0" * 64))
+        argv = [str(self.fixture.root), "--page-version", self.fixture.form,
+                "--copy-version", self.fixture.form, "--page-kind", self.fixture.kind,
+                "--brand-owner", self.fixture.brand["brand_id"], "--image-cap", "0",
+                "--design-system", "2", "--traffic-temperature", "cold",
+                "--handoff-missing-reason", "the form identity comes from F24 and F27 after the page is built",
+                "--design-style", self.fixture.style, "--brand-file", "private/brand.json"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = write_intake.main(argv)
+        return code, out.getvalue()
+
+    def write_intake_on_a_new_run(self, name, prior):
+        run = Path(self.tmp.name) / name
+        run.mkdir()
+        (run / "brand.json").write_text(json.dumps({"brand_id": "fixture-owner"}), encoding="utf-8")
+        if prior is not None:
+            (run / "intake.json").write_text(json.dumps(prior), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = write_intake.main([str(run), "--page-version", "standard", "--copy-version", "standard",
+                                      "--page-kind", "sales", "--brand-owner", "fixture-owner",
+                                      "--image-cap", "0", "--design-style", "A",
+                                      "--brand-file", "brand.json"])
+        return code, out.getvalue(), run
+
+    def test_d14fu2_a1_write_intake_keeps_a_nonempty_last_layout(self):
+        last = self.second_page()
+        code, said = self.write_intake_again_like_the_adapter()
+        self.assertEqual(code, 0, said)
+        written = json.loads((self.fixture.root / "intake.json").read_text(encoding="utf-8"))
+        self.assertEqual(written["last_layout"], last)
+        self.assertNotIn("last_layout", self.fixture.intake)
+
+    def test_d14fu2_a1_with_no_earlier_intake_or_none_in_it_nothing_is_added(self):
+        code, said, fresh = self.write_intake_on_a_new_run("fresh", None)
+        self.assertEqual(code, 0, said)
+        base_bytes = (fresh / "intake.json").read_bytes()
+        self.assertNotIn("last_layout", json.loads(base_bytes))
+        for name, prior in (("no-last-layout", {"page_version": "long-form"}),
+                            ("empty-text", {"last_layout": ""}),
+                            ("null", {"last_layout": None}),
+                            ("not-text", {"last_layout": 7})):
+            with self.subTest(prior=prior):
+                code, said, run = self.write_intake_on_a_new_run(name, prior)
+                self.assertEqual(code, 0, said)
+                self.assertEqual((run / "intake.json").read_bytes(), base_bytes)
+
+    def test_d14fu2_a3_write_intake_again_keeps_the_layout_the_picture_prompts_drew(self):
+        last = self.second_page()
+        drawn = self.drawn_layouts()
+        self.assertEqual(len(drawn), 1)
+        self.assertNotEqual(drawn[0], last)
+        code, said = self.write_intake_again_like_the_adapter()
+        self.assertEqual(code, 0, said)
+        code, said = run_cli([str(self.fixture.root)])
+        self.assertEqual(code, 0, said)
+        record = json.loads((self.fixture.root / "responsive-html" / "design-record.json")
+                            .read_text(encoding="utf-8"))
+        self.assertEqual(record["layout"], drawn[0])
+        self.assertNotEqual(record["layout"], last)
 
     def test_a_missing_copy_block_refuses_the_command_line_by_name(self):
         manifest = copy.deepcopy(self.fixture.manifest)
