@@ -489,7 +489,7 @@ class LiveBoardDec23(Consolidated):
 
 
 # ids as the writers mint them: uuid4 by the app's own doors and seed.ts, token_hex(8) by our scripts
-UUID = "00000000-0000-4000-8000-0000000000%02d"
+UUID = "00000000-0000-4000-8000-%012d"
 HEX = "00000000000000%02d"
 ORCHESTRATOR = {"role": "Team Lead & Orchestrator",
                 "description": "The master orchestrator who coordinates all agents and manages the mission queue"}
