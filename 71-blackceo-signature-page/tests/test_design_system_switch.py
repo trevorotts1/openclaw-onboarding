@@ -8,6 +8,7 @@ through the real scripts/write_review.py, and the stage gate runs offline.
 """
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -50,6 +51,11 @@ ADD_ONLY_DOCS = {
     "adapters/openclaw/README.md": (3755, "54bf89009ad07162c6b482bcf6738b2346f4f40690202d5cdf0cd363468614a1"),
 }
 GOOD_REASON = "In section 1 the page is clean, readable and clearly made for this test."
+TYPE_TOO_SMALL = {"low": {"type": 7}, "reason": "In section 1 the type is too small and tightly set."}
+# How fx.repair() is called for a real two-round pass and for a reviewer that never answers.
+TWO_ROUNDS = {"plan": [TYPE_TOO_SMALL, {"default": 9}]}
+SILENT = {"reviewer": False, "extra_env": {"SKILL71_REVIEWER_CMD": f"{shlex.quote(EXEC)} -c pass"}}
+ENGINE_RIG = ROOT.parent / "86-ultimate-funnel-ai" / "tests" / "F22" / "rig.py"
 
 PAGE = """<!doctype html>
 <html lang="en">
@@ -288,6 +294,12 @@ class Fixture:
 
     def round_doc(self, number):
         return json.loads((self.folder() / f"round-{number}.json").read_text(encoding="utf-8"))
+
+    def records(self):
+        """{file: its status} of every JSON record of a look and of its repairs."""
+        private = self.run_dir / "private"
+        return {path.relative_to(private).as_posix(): json.loads(path.read_text(encoding="utf-8")).get("status")
+                for name in ("visual-check", "repairs") for path in sorted((private / name).rglob("*.json"))}
 
     def report(self):
         return json.loads((self.run_dir / "private" / "repairs" / "responsive-html" / "report.json").read_text(encoding="utf-8"))
@@ -739,6 +751,115 @@ class ReviewerSessionTest(FixtureCase):
                 self.assertEqual(seen.read_text(encoding="utf-8"), name)
                 self.assertEqual(fx.round_doc(1)["reviewer_sessions"], [name])
                 self.assertEqual(self.reviewers(fx), {1: name, 2: name})
+
+
+class EarlierRunTest(FixtureCase):
+    """D16FU3: what an earlier run recorded in the same run folder never counts for this run."""
+
+    def passed_before(self):
+        fx = self.make()
+        code, out = fx.repair(**TWO_ROUNDS)
+        self.assertEqual((code, fx.round_doc(1)["status"], fx.round_doc(2)["status"]), (0, "failed", "passed"), out)
+        return fx
+
+    def test_d16fu3_a1_a_reviewer_that_never_answers_leaves_only_its_own_records(self):
+        fx = self.passed_before()
+        code, out = fx.repair(**SILENT)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(fx.records(), {
+            "visual-check/responsive-html/packet.json": None,
+            "visual-check/responsive-html/result.json": "no_sight",
+            "visual-check/responsive-html/round-1.json": "no_sight",
+            "repairs/responsive-html/report.json": "no_sight"})
+
+    def test_d16fu3_a2_a_run_that_stops_before_its_first_round_leaves_no_old_pass(self):
+        def gone(fx):
+            (fx.run_dir / "conversion-plan.json").unlink()
+
+        def switched_off(fx):
+            write_json(fx.run_dir / "intake.json", {"page_kind": "sales"})
+
+        for name, change, how, wanted in (
+                ("the packet is refused", gone, {}, 1),
+                ("the builder is unknown", None, {"extra_env": {"OPENCLAW_SESSION_ID": ""}}, 1),
+                ("no reviewer is configured", None, {"reviewer": False, "extra_env": {"SKILL71_RUNTIME": "other"}}, 1),
+                ("design system 2 is switched off", switched_off, {}, 0)):
+            with self.subTest(name):
+                fx = self.passed_before()
+                if change:
+                    change(fx)
+                code, out = fx.repair(**how)
+                self.assertEqual(code, wanted, out)
+                self.assertNotIn("passed", fx.records().values())
+
+    def test_d16fu3_a2_a_crash_before_the_first_round_leaves_no_old_pass(self):
+        fx = self.passed_before()
+        with mock.patch.object(visual_repair, "make_packet", side_effect=RuntimeError("TEST-ONLY crash")), \
+                self.assertRaises(RuntimeError):
+            fx.repair()
+        self.assertEqual(fx.records(), {})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(visual_check.main(["verify", str(fx.run_dir)]), 1)
+        self.assertIn("there is no packet for this look", out.getvalue())
+
+    def test_d16fu3_a2_old_records_that_cannot_be_removed_stop_the_run_as_an_error(self):
+        fx = self.passed_before()
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("TEST-ONLY")):
+            code, out = fx.repair()
+        self.assertEqual(code, 2, out)  # 0 and 1 would send a caller to the old records
+        self.assertIn("could not be removed", out)
+
+    def test_d16fu3_a4_the_new_runs_own_rounds_all_stay_in_order(self):
+        fx = self.passed_before()
+        code, out = fx.repair(plan=[TYPE_TOO_SMALL] * 3)
+        self.assertEqual(code, 1, out)
+        rounds = [fx.round_doc(number) for number in (1, 2, 3)]
+        self.assertEqual([(r["round"], r["status"]) for r in rounds], [(1, "failed"), (2, "failed"), (3, "blocked")])
+        self.assertEqual([len(r["reviewer_sessions"]) for r in rounds], [1, 1, 1])
+        self.assertTrue(any("type is 7" in line for line in fx.report()["failing_lines"]))
+
+
+@unittest.skipUnless(ENGINE_RIG.is_file(), "Skill 86 is not in this tree")
+class EngineReaderTest(FixtureCase):
+    """D16FU3-A3: Skill 86's own reader and its two callers, on the folder the real repair loop leaves."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("d16_f22_rig", ENGINE_RIG)
+        f22 = self.f22 = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", list(sys.path)):
+            spec.loader.exec_module(f22)
+        fx = self.make()
+
+        class Host(f22.ScriptedSkill71Host):
+            def _write_look(self, run_dir, look_only):  # the rig's scripted look: here the real loop runs
+                return self._answer(*fx.repair(**self.next_look))
+
+        self.rig = f22.Rig(self, host_class=Host)
+        fx.run_dir = Path(self.rig.host.run_folder(f22.CLIENT, f22.RUN))
+        write_json(fx.run_dir / "conversion-plan.json", {"schema": "TEST-ONLY plan", "temperature": "cold"})
+
+    def look(self, how):
+        """(page.build's look, page.check's look, the rounds the reader finds after each), as (says passed, status)."""
+        self.rig.host.next_look = how
+        build = self.f22.fresh_command("page.build")
+        build["inputs"]["page_kind"] = "sales"
+        read = sys.modules["ufa.adapters.skill71.skill71"].read_look_reports
+        found = []
+        for command in (build, self.f22.fresh_command("page.check")):
+            result = self.rig.adapter.handle(command)
+            details = result["details"] or {}
+            receipt = details.get("look_receipt") or {}
+            found.append((result["state"] == "done" and details.get("passed", True), receipt.get("status")))
+            found.append([item["doc"]["status"] for item in
+                          read(self.rig.host, self.f22.CLIENT, self.f22.RUN, "responsive-html")])
+        return found
+
+    def test_d16fu3_a3_a_real_pass_is_reported_and_an_old_one_is_not(self):
+        real = [(True, "passed"), ["failed", "passed"]] * 2
+        self.assertEqual(self.look(TWO_ROUNDS), real)
+        self.assertEqual(self.look(SILENT), [(False, "no_sight"), ["no_sight"]] * 2)
+        self.assertEqual(self.look(TWO_ROUNDS), real)
+        self.assertEqual(self.look({"extra_env": {"OPENCLAW_SESSION_ID": ""}}), [(False, None), []] * 2)  # no packet
 
 
 if __name__ == "__main__":

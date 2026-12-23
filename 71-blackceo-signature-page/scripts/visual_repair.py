@@ -6,6 +6,9 @@
                    [--paid-picture-approval ID] [--remake-cmd TEMPLATE]
                    [--reviewer-timeout SECONDS]
 
+First removes what an earlier run recorded for the same stage (packet, sight test, result,
+rounds, repair report), so an old look never counts for this run.
+
 Runs the look at most three rounds. Round 1 looks at every line of the written standard;
 after a failed round the named lines are mapped to one allowed repair each:
 
@@ -30,9 +33,9 @@ scripts/write_review.py. A reviewer command is chosen from --reviewer-cmd,
 SKILL71_REVIEWER_CMD, or the runtime template (--runtime / SKILL71_RUNTIME, else
 claude-nine when a Claude Code session is set, else openclaw).
 
-Design system 1 runs print "not applicable" and exit 0 without changing anything.
+Design system 1 runs print "not applicable" and exit 0 without changing anything else.
 Exit codes: 0 the look passed; 1 did not pass (blocked, refused, no sight, no reviewer),
-2 usage error.
+2 usage error, or an earlier run's records could not be removed.
 """
 from __future__ import annotations
 
@@ -947,6 +950,13 @@ def emit_look_event(run_dir, stage, event_type, failures=None, artifact_hash=Non
 
 
 # ---- packets and verify -----------------------------------------------------------------------
+def clear_earlier_run(run_dir, stage):
+    """Remove every record an earlier run left for this stage; readers take the last round they find."""
+    for folder in (packet_folder(run_dir, stage), Path(run_dir) / "private" / "repairs" / stage):
+        for path in sorted(folder.glob("*.json")):
+            path.unlink()
+
+
 def _save_round_files(folder):
     saved = {}
     if folder.is_dir():
@@ -1040,6 +1050,11 @@ def main(argv=None):
         stage, flags = "ghl-install-test", ["--live"]
     else:
         stage, flags = "responsive-html", []
+    try:
+        clear_earlier_run(run_dir, stage)
+    except OSError as exc:  # not exit 1: a caller would read the old records as this run's
+        print(f"ERROR: an earlier run's look could not be removed: {exc}")
+        return 2
     try:
         if design_system(run_dir) != 2:
             print("not applicable: this run does not use design system 2")
