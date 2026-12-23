@@ -49,10 +49,12 @@ run_case green 0 true "" ""
 US="$ROOT/update-skills.sh"
 awk '/^  # Item 45: the CC refresh above deferred/{f=1} f{print} /^  # WS20 step 6 record:/{exit}' "$US" | sed '$d' > "$T/reproof.sh"
 grep -q 'deferred-until-conversion' "$T/reproof.sh" || { bad "re-proof block not found in update-skills.sh"; exit 1; }
-# reproof_case <name> <prover-rc> <zheGateStatus> -> sets OUT (FATAL=<latch> STATE=<json>)
+# reproof_case <name> <prover-rc> <zheGateStatus> [failing checks] [converter's command-center line]
+#   -> sets OUT (FATAL=<latch> STATE=<json>)
 reproof_case() {
   local d="$T/rp-$1"; mkdir -p "$d/ws" "$d/skills/23-ai-workforce-blueprint/scripts"
-  printf 'import sys\nopen(sys.argv[0]+".ran","w").write("1")\nsys.exit(%s)\n' "$2" > "$d/skills/23-ai-workforce-blueprint/scripts/prove-zhe.py"
+  printf 'import sys\nopen(sys.argv[0]+".ran","w").write("1")\nfor c in "%s".split(): print("  [FAIL] %%s: x" %% c)\nsys.exit(%s)\n' "${4-}" "$2" > "$d/skills/23-ai-workforce-blueprint/scripts/prove-zhe.py"
+  printf 'import sys\nprint("command-center: %s")\nprint("PROVE-CONSOLIDATED: x")\n' "${5-present but unproven: x}" > "$d/skills/23-ai-workforce-blueprint/scripts/core-company-convert.py"
   printf '{"zheGateStatus":"%s","commandCenterStatus":"done"}' "$3" > "$d/ws/.workforce-build-state.json"
   OUT="$( OC_WORKSPACE_DEFAULT="$d/ws" SKILLS_DIR="$d/skills" OC_ROOT="$d" LOG_FILE="$d/log" _OC_CC_STATUS=not-applicable bash -c '
       set -euo pipefail; _CC_CONVERT_FATAL=no; . "'"$T"'/reproof.sh"
@@ -68,5 +70,16 @@ reproof_case pass 0 deferred-until-conversion
 reproof_case notdeferred 1 pass
 { grep -q 'FATAL=no' <<<"$OUT" && ! grep -q PROVER_RAN <<<"$OUT"; } \
   && ok "updater: gate not deferred -> no re-proof" || bad "rp-notdeferred: $OUT"
+# U26: a box proven to have no Command Center cannot pass the gate's board check; only that check is excused.
+NONE="none on this box (looked at: x)"
+reproof_case nocc 1 deferred-until-conversion command_center_board "$NONE"
+{ grep -q 'FATAL=no' <<<"$OUT" && grep -q '"zheGateStatus":"not-applicable"' <<<"$OUT" && grep -q '"commandCenterStatus":"done"' <<<"$OUT"; } \
+  && ok "updater: no Command Center on the box, only the board check fails -> not applicable, no latch" || bad "rp-nocc: $OUT"
+reproof_case nocc-other 1 deferred-until-conversion "command_center_board floor_depts_registered_as_agents" "$NONE"
+{ grep -q 'FATAL=yes' <<<"$OUT" && grep -q '"zheGateStatus":"failed"' <<<"$OUT"; } \
+  && ok "updater: no Command Center but another check fails too -> still latched" || bad "rp-nocc-other: $OUT"
+reproof_case unread 1 deferred-until-conversion command_center_board
+{ grep -q 'FATAL=yes' <<<"$OUT" && grep -q '"zheGateStatus":"failed"' <<<"$OUT"; } \
+  && ok "updater: a Command Center that is there but unproven -> still latched" || bad "rp-unread: $OUT"
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

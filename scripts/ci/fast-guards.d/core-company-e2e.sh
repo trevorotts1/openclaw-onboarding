@@ -78,6 +78,15 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 python3 -I tests/unit/dec22-u6-routing-walk-repoint.test.py
 )
+( # step: Dec 22 U26 every live workspace is headed by a live agent card
+echo "--- step: "'Dec 22 U26 every live workspace is headed by a live agent card'
+set -e
+fg_step='Dec 22 U26 every live workspace is headed by a live agent card'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+python3 -I tests/unit/dec22-u26-workspace-heads.test.py
+)
 ( # step: Fable PR G2 reconcile before gate
 echo "--- step: "'Fable PR G2 reconcile before gate'
 set -e

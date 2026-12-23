@@ -258,6 +258,8 @@ class FullRunFixture(unittest.TestCase):
         write_json(self.stub / "jobs.json", CANONICAL_JOBS)
         dst = self.tmp / name / ".openclaw"
         shutil.copytree(self.base, dst)
+        from test_core_ceo_routing import make_cc_db  # lazy: routing imports build_tree from core09
+        make_cc_db(dst)  # the board a real box carries (prove 5/9)
         return dst
 
     def run_conv(self, root, phase="convert"):
@@ -280,7 +282,8 @@ class FullRunFixture(unittest.TestCase):
     def seed_foldable(self, root):
         ids = []
         cfg = json.loads((Path(root) / "openclaw.json").read_text())
-        skip = ("dept-rescue-rangers", "dept-graphics", "dept-presentations",
+        # dept-graphics shaped too: every real agent has a folder (prove 3).
+        skip = ("dept-rescue-rangers", "dept-presentations",
                 "dept-podcast", "dept-master-orchestrator")
         for aid in cfg["agents"]["entries"]:
             if aid.startswith("dept-") and aid not in skip:

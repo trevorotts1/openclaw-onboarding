@@ -96,6 +96,14 @@ class MultiTree(unittest.TestCase):
         ])
         dst = self.tmp / name / ".openclaw"
         shutil.copytree(self.base, dst)
+        # Shaped folders + the board a real box carries (prove 3/5/9).
+        from test_core_ceo_routing import make_cc_db
+        from test_r1_retired_folders import make_agent_folder
+        make_cc_db(dst)
+        for aid in json.loads((dst / "openclaw.json").read_text())["agents"]["entries"]:
+            if aid not in ("main", "dept-rescue-rangers", "dept-presentations",
+                           "dept-podcast", "dept-master-orchestrator"):
+                make_agent_folder(dst, aid)
         return dst
 
     def run_conv(self, root, *args):
@@ -174,6 +182,9 @@ class MultiTree(unittest.TestCase):
         cfg["agents"]["entries"][CUSTOM_ID] = {
             "name": "Trading Floor", "workspace": str(custom)}
         write_json(cfg_path, cfg)
+        from test_r1_retired_folders import make_agent_folder
+        for name in FOLDED_13:  # shaped folders, so each fold can archive (prove 3)
+            make_agent_folder(root, "dept-%s" % name)
         return first, ws, custom
 
     def test_all_heads_register_and_13_fold_across_two_trees(self):

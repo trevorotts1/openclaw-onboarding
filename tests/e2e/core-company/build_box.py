@@ -339,12 +339,20 @@ def build_box(dest):
     db_path = db_dir / "mission-control.db"
     connection = sqlite3.connect(str(db_path))
     try:
+        # A real board shape (workspaces/agents/tasks): the converter's proof
+        # reads all three, and its reconcile settles these rows on the pass.
         connection.execute(
-            "create table workspaces (id text primary key, name text, slug text, "
-            "department_group text, archived_at text)")
+            "create table workspaces (id text primary key, name text, slug text, company_id text, "
+            "head_agent_id text, department_group text, archived_at text)")
+        connection.execute(
+            "create table agents (id text primary key, workspace_id text, name text, role text, "
+            "is_master integer default 0, openclaw_agent_id text, is_active integer default 1)")
+        connection.execute(
+            "create table tasks (id text primary key, workspace_id text, title text, status text, "
+            "assigned_agent_id text, assignment_version integer default 0, archived_at text, updated_at text)")
         connection.executemany(
-            "insert into workspaces (id, name, slug, department_group, archived_at) "
-            "values (?, ?, ?, ?, null)",
+            "insert into workspaces (id, name, slug, company_id, head_agent_id, department_group, archived_at) "
+            "values (?, ?, ?, 'client-a', null, ?, null)",
             [("ws-%02d" % index, "Department %02d" % index, "dept-%02d" % index,
               HEAD_IDS[index % len(HEAD_IDS)][len("dept-"):]) for index in range(48)])
         connection.commit()

@@ -210,6 +210,39 @@ for dept, specs in (("creative-media", ("graphics", "video", "audio")),
         open(os.path.join(folder, "memory", "note.md"), "w").write("%s\n" % specialty)
 os.makedirs(os.path.join(box, "workspace", "departments", "operations-delivery",
                          "general-task"), exist_ok=True)
+# A real converted box carries shaped folders for every specialty agent
+# and a Command Center board its conversion reconciles; without them
+# prove fails conditions 3/5/9 and no run may say consolidated.
+for _aid in entries:
+    if _aid.startswith("dept-") and _aid not in (
+            "dept-rescue-rangers", "dept-presentations", "dept-podcast",
+            "dept-master-orchestrator"):
+        _f = os.path.join(box, "agents", _aid, "agent")
+        os.makedirs(_f, exist_ok=True)
+        open(os.path.join(_f, "openclaw-agent.sqlite"), "w").write("db-%s\n" % _aid)
+        _s = os.path.join(box, "agents", _aid, "sessions")
+        os.makedirs(_s, exist_ok=True)
+        open(os.path.join(_s, "sessions.jsonl"), "w").write("sess-%s\n" % _aid)
+        open(os.path.join(box, "agents", _aid, "MEMORY.md"), "w").write("mem-%s\n" % _aid)
+import sqlite3 as _sq
+_dbp = os.path.join(box, "data", "mission-control.db")
+os.makedirs(os.path.dirname(_dbp), exist_ok=True)
+_con = _sq.connect(_dbp)
+_con.executescript("""
+    CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT UNIQUE, company_id TEXT,
+        head_agent_id TEXT, department_group TEXT, archived_at TEXT);
+    CREATE TABLE agents (id TEXT PRIMARY KEY, workspace_id TEXT DEFAULT 'default', name TEXT,
+        role TEXT, is_master INTEGER DEFAULT 0, openclaw_agent_id TEXT, is_active INTEGER DEFAULT 1);
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT, title TEXT, status TEXT,
+        assigned_agent_id TEXT, assignment_version INTEGER DEFAULT 0, archived_at TEXT, updated_at TEXT);
+""")
+_con.execute("INSERT INTO workspaces (id, name, slug, company_id) VALUES ('default','Default','default','c1')")
+for _slug in shipped:
+    _con.execute("INSERT INTO workspaces (id, name, slug, company_id) VALUES (?,?,?,'c1')",
+                 ("ws-" + _slug[5:], _slug.title(), _slug[5:]))
+_con.execute("INSERT INTO agents (id, workspace_id, name, role, is_master, openclaw_agent_id) "
+             "VALUES ('a-ceo','ws-master-orchestrator','','CEO',1,'')")
+_con.commit(); _con.close()
 print("box shipped:", " ".join(shipped))
 PY
 

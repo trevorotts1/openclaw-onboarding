@@ -71,7 +71,7 @@ test -f "$BOX/workspace/.core-company-convert.receipt.json" || fail "fixture: no
 
 # Marker state the updater's _oc_already_converted reads.
 python3 - "$BOX" <<'PYEOF'
-import json, sys
+import json, shutil, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 state_p = root / "workspace" / ".workforce-build-state.json"
@@ -86,6 +86,9 @@ retired_ids = [r.get("id") for r in (receipt.get("retired") or []) if isinstance
 assert retired_ids, "fixture receipt has no retired rows"
 victim = retired_ids[0]
 # Plant the shaped leftover the bug is about: agents/<retired-id>/agent/.
+# The converted fixture archived that folder already; this leftover is one
+# the old converter never archived, so its archive target starts absent.
+shutil.rmtree(root / "agents-retired" / victim, ignore_errors=True)
 folder = root / "agents" / victim
 (folder / "agent").mkdir(parents=True, exist_ok=True)
 (folder / "agent" / "keep.txt").write_text("leftover agent data\n", encoding="utf-8")
