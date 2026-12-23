@@ -30,7 +30,11 @@
     "tests/unit/dec21-fable-g2-reconcile-before-gate.test.py",
     "tests/unit/dec22-u19-prove-cond3-cond4.test.py",
     "tests/unit/dec22-u24-converter-junk-jobs-card-headed.test.py",
-    "tests/unit/dec22-u25-retire-slow-gateway-delete.test.py"
+    "tests/unit/dec22-u25-retire-slow-gateway-delete.test.py",
+    "scripts/retire-agent.py",
+    "scripts/test_retire_agent.py",
+    "shared-utils/gateway_delete_reply.py",
+    "tests/unit/dec22-u28-retire-agent-slow-gateway-delete.test.py"
    ]
   },
   "pull_request": {
@@ -58,7 +62,11 @@
     "tests/unit/dec21-fable-g2-reconcile-before-gate.test.py",
     "tests/unit/dec22-u19-prove-cond3-cond4.test.py",
     "tests/unit/dec22-u24-converter-junk-jobs-card-headed.test.py",
-    "tests/unit/dec22-u25-retire-slow-gateway-delete.test.py"
+    "tests/unit/dec22-u25-retire-slow-gateway-delete.test.py",
+    "scripts/retire-agent.py",
+    "scripts/test_retire_agent.py",
+    "shared-utils/gateway_delete_reply.py",
+    "tests/unit/dec22-u28-retire-agent-slow-gateway-delete.test.py"
    ]
   }
  }

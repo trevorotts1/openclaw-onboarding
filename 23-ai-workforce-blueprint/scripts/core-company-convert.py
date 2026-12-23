@@ -101,6 +101,13 @@ for _su in (HERE.parent.parent / "shared-utils", HERE.parent / "shared-utils",
             _CC_PATHS = None
         if _CC_PATHS is not None:
             break
+# U28: the one list of "this delete is still being processed" replies. Absent
+# (shared-utils not rolled yet): a failed delete reads as unknown, never refused.
+try:
+    from gateway_delete_reply import delete_in_flight
+except Exception:  # noqa: BLE001
+    def delete_in_flight(_out):
+        return True
 
 MARKER_KEY = "rosterModel"
 MARKER = "core-v1"
@@ -5281,25 +5288,7 @@ def gateway_delete(agent_id):
     if code == 0:
         return True, (out or "agents.delete")[-300:]
     detail = (out or "agents.delete")[-300:]
-    # In flight = the request was dispatched and its outcome is unknown, or
-    # this operation lost cleanup ownership to the operation that still owns
-    # it (journal/lease/tombstone replies). Matching runs on the FULL output:
-    # a draining reply lists sessions and can push its phrase out of the
-    # 300-char tail above. Anything else keeps the refused-delete path.
-    _low = (out or "").lower()
-    in_flight = any(p in _low for p in (
-        "took too long to respond", "timed out after", "timeout after",
-        "may have completed",
-        "may have been applied even though no response arrived",
-        "no longer owns", "deletion already completed",
-        "tombstone changed before fresh deletion",
-        "deletion cleanup is still pending", "deletion is still draining",
-        "deletion drain has ended", "lost its live lease admission",
-        "requires its original target lease", "deletion journal for agent",
-        "failed to fence cleanup paths for agent",
-        "belongs to an active deletion cleanup",
-        "database cleanup is no longer active",
-        "database target changed before cleanup"))
+    in_flight = delete_in_flight(out)
     not_gone = None if in_flight else False
     # G5: a mid-restart gateway burns the whole DELETE_POLL budget on
     # unreadable reads (each list call can take 30s). Wait bounded for
