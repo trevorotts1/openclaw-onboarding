@@ -79,6 +79,7 @@ jobs:
       - name: Publish the archive and its digest files
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }} # no checkout here, so gh cannot find the repository itself
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
