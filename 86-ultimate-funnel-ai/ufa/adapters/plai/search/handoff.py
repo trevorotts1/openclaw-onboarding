@@ -4,9 +4,9 @@ Every provider action is routed through the common authorized PLAi transport (th
 given to these functions as an object with `capability(action)` and `send(request)`. This module
 never calls a provider itself. An action the capability report or the transport has not proven
 for this exact account and action stays disabled and says why; with no transport the handoff is
-a review-only export. PLAi's automatic Optimize for Me live rewrite is always disabled. Changing
-keywords, locations or headlines on a live campaign is refused unless F03's Authority checks a
-current owner's paid_launch grant at the moment of the rewrite.
+a review-only export. PLAi's automatic Optimize for Me live rewrite is always disabled. A launch,
+and changing keywords, locations or headlines on a live campaign, is refused unless F03's Authority
+gives a current owner's paid_launch grant at the moment of action; no caller can hand a grant in.
 """
 from __future__ import annotations
 
@@ -152,8 +152,8 @@ def _domain_problems(plan: Mapping[str, Any], binding: Mapping[str, Any]) -> lis
 
 
 def _grant_shape_problem(grant: Any, client_id: str, location_id: str, action: str,
-                         now: Optional[datetime], *, amount: Optional[Mapping[str, Any]] = None,
-                         check_amount: bool = False) -> tuple[Optional[str], Optional[Mapping[str, Any]]]:
+                         object_ref: Mapping[str, Any], now: Optional[datetime], *,
+                         amount: Optional[Mapping[str, Any]] = None, check_amount: bool = False) -> tuple[Optional[str], Optional[Mapping[str, Any]]]:
     if grant is None:
         return "spending, launch and live edits need their own explicit paid_launch grant", None
     try:
@@ -166,6 +166,8 @@ def _grant_shape_problem(grant: Any, client_id: str, location_id: str, action: s
         return f"the owner grant is a {grant['kind']} yes, not a paid_launch yes", None
     if grant["action"] != action:
         return f"the owner grant names {grant['action']}, not {action}", None
+    if grant["object"] != object_ref:
+        return "the owner grant is for another object", None
     if grant["expires_at"] <= _now_text(now):
         return "the owner grant has run out", None
     if check_amount:
@@ -179,6 +181,43 @@ def _grant_shape_problem(grant: Any, client_id: str, location_id: str, action: s
         if limit["currency"] != amount["currency"] or amount["amount_minor"] > limit["amount_minor"]:
             return "the launch budget is outside the amount the owner approved", None
     return None, grant
+
+
+def _check_object_ref(object_ref: Any, what: str) -> None:
+    problems = validate.problems(object_ref, validate.resolve("common.json#/$defs/object_ref", "common.json")[0],
+                                 "common.json", "object_ref")
+    if problems:
+        raise SearchRefusal(f"{what} names an invalid object", [str(problem) for problem in problems])
+
+
+def _launch_grant(binding: Mapping[str, Any], run_id: str, command: Optional[Mapping[str, Any]], authority: Any,
+                  object_ref: Optional[Mapping[str, Any]], amount: Optional[Mapping[str, Any]],
+                  now: Optional[datetime]) -> tuple[Optional[str], Optional[str], Optional[Mapping[str, Any]]]:
+    """(reason, failure code, grant): the paid_launch grant Authority gives for this very launch, now."""
+    if authority is None or command is None or object_ref is None:
+        return ("a launch needs its own explicit paid_launch grant: name the authority, the command and "
+                "the object it launches"), "not_authorized", None
+    records.check("command", command)
+    _check_object_ref(object_ref, "the launch")
+    reason = None
+    if command["action"] != "ads.launch":
+        reason = f"{command['action']} is not an ads.launch command"
+    elif (command["run_id"] != run_id
+          or any(command[key] != binding[key] for key in ("client_id", "workspace_id", "location_id", "binding_id"))):
+        reason = "the launch command is for another client, binding or campaign than the plan"
+    elif (object_ref["kind"], object_ref["id"]) != (command["target"]["kind"], command["target"]["id"]):
+        reason = "the object named for the launch is not the one the command launches"
+    elif amount != command["inputs"]["budget"]:
+        reason = "a launch needs an explicit budget amount, the same one its command names"
+    if reason is not None:
+        return reason, "not_authorized", None
+    try:
+        grant = authority.check(command, "paid_launch", object_ref, amount=amount)
+    except Refusal as exc:
+        return str(exc), exc.code, None
+    reason, grant = _grant_shape_problem(grant, binding["client_id"], binding["location_id"], "ads.launch",
+                                         object_ref, now, amount=amount, check_amount=True)
+    return reason, "not_authorized" if reason else None, grant
 
 
 def _refused(action: str, failure_code: str, reasons: Sequence[str], disabled: list[dict]) -> dict:
@@ -215,9 +254,14 @@ def _sent(action: str, request: Mapping[str, Any], answer: Any, disabled: list[d
 
 def route_request(action: str, payload: Mapping[str, Any], *, binding: Mapping[str, Any],
                   access_report: Mapping[str, Any], transport: Optional[AuthorizedPLAiTransport] = None,
-                  grant: Optional[Mapping[str, Any]] = None, amount: Optional[Mapping[str, Any]] = None,
+                  authority: Any = None, command: Optional[Mapping[str, Any]] = None,
+                  object_ref: Optional[Mapping[str, Any]] = None, amount: Optional[Mapping[str, Any]] = None,
                   now: Optional[datetime] = None, export: Optional[Mapping[str, Any]] = None) -> dict:
-    """Route one checked action through the common authorized PLAi transport, or say why not."""
+    """Route one checked action through the common authorized PLAi transport, or say why not.
+
+    A draft or a launch carries a plan, which is checked again here. A launch also names F03's
+    authority, its command and the object it launches, and Authority is asked at that moment.
+    """
     if not isinstance(payload, Mapping):
         raise SearchRefusal("a routed request must carry an object payload")
     records.check("binding", binding)
@@ -226,6 +270,9 @@ def route_request(action: str, payload: Mapping[str, Any], *, binding: Mapping[s
     disabled = disabled_actions(statuses)
 
     scope = _scope_problems(binding, access_report)
+    if action in ("ads.draft", "ads.launch"):
+        payload = validate_plan(payload)
+        scope = _scope_problems(binding, access_report, payload) + _domain_problems(payload, binding)
     if scope:
         return _refused(action, "not_authorized", scope, disabled)
     if action in UNSUPPORTED_PROVIDER_ACTIONS or action not in SUPPORTED_PROVIDER_ACTIONS:
@@ -237,15 +284,10 @@ def route_request(action: str, payload: Mapping[str, Any], *, binding: Mapping[s
 
     checked_grant = None
     if action == "ads.launch":
-        reason, checked_grant = _grant_shape_problem(grant, binding["client_id"], binding["location_id"],
-                                                     "ads.launch", now, amount=amount, check_amount=True)
+        reason, code, checked_grant = _launch_grant(binding, payload["run_id"], command, authority, object_ref,
+                                                    amount, now)
         if reason is not None:
-            return _refused(action, "not_authorized", [reason], disabled)
-    elif grant is not None:
-        reason, checked_grant = _grant_shape_problem(grant, binding["client_id"], binding["location_id"],
-                                                     action, now)
-        if reason is not None:
-            return _refused(action, "not_authorized", [reason], disabled)
+            return _refused(action, code, [reason], disabled)
 
     if transport is None:
         return {"allowed": False, "state": "review_only_export", "action": action, "failure_code": "unavailable",
@@ -274,7 +316,8 @@ def route_request(action: str, payload: Mapping[str, Any], *, binding: Mapping[s
 
 def handoff(plan: Mapping[str, Any], binding: Mapping[str, Any], access_report: Mapping[str, Any],
             transport: Optional[AuthorizedPLAiTransport] = None, *, action: str = "ads.draft",
-            grant: Optional[Mapping[str, Any]] = None, amount: Optional[Mapping[str, Any]] = None,
+            authority: Any = None, command: Optional[Mapping[str, Any]] = None,
+            object_ref: Optional[Mapping[str, Any]] = None, amount: Optional[Mapping[str, Any]] = None,
             now: Optional[datetime] = None) -> dict:
     """Check the plan and binding, then route the action through the common authorized transport."""
     checked = validate_plan(plan)
@@ -287,12 +330,14 @@ def handoff(plan: Mapping[str, Any], binding: Mapping[str, Any], access_report: 
         return _refused(action, "not_authorized", scope, disabled)
     if action in UNSUPPORTED_PROVIDER_ACTIONS or action not in SUPPORTED_PROVIDER_ACTIONS:
         return route_request(action, checked, binding=binding, access_report=access_report, transport=transport,
-                             grant=grant, amount=amount, now=now, export=review_only_export(checked))
+                             authority=authority, command=command, object_ref=object_ref, amount=amount, now=now,
+                             export=review_only_export(checked))
     domains = _domain_problems(checked, binding)
     if domains:
         return _refused(action, "not_authorized", domains, disabled)
     return route_request(action, checked, binding=binding, access_report=access_report, transport=transport,
-                         grant=grant, amount=amount, now=now, export=review_only_export(checked))
+                         authority=authority, command=command, object_ref=object_ref, amount=amount, now=now,
+                         export=review_only_export(checked))
 
 
 def _normalise_rewrite(change: Any) -> dict:
@@ -335,10 +380,7 @@ def apply_live_rewrite(change: Mapping[str, Any], *, command: Mapping[str, Any],
     if command.get("action") != "ads.launch":
         return _refused(LIVE_REWRITE_ACTION, "not_authorized",
                         ["a live rewrite is covered only by an ads.launch paid_launch approval"], [])
-    problems = validate.problems(object_ref, validate.resolve("common.json#/$defs/object_ref", "common.json")[0],
-                                 "common.json", "object_ref")
-    if problems:
-        raise SearchRefusal("the live rewrite names an invalid object", [str(problem) for problem in problems])
+    _check_object_ref(object_ref, "the live rewrite")
     try:
         grant = authority.check(command, "paid_launch", object_ref, amount=amount)
     except NotAuthorized as exc:
@@ -346,7 +388,7 @@ def apply_live_rewrite(change: Mapping[str, Any], *, command: Mapping[str, Any],
     except Refusal as exc:
         return _refused(LIVE_REWRITE_ACTION, getattr(exc, "code", "not_authorized"), [str(exc)], [])
     reason, checked_grant = _grant_shape_problem(grant, command["client_id"], command["location_id"],
-                                                 "ads.launch", now, amount=amount, check_amount=False)
+                                                 "ads.launch", object_ref, now, amount=amount, check_amount=False)
     if reason is not None:
         return _refused(LIVE_REWRITE_ACTION, "not_authorized", [reason], [])
     if amount is not None and checked_grant is not None and checked_grant["amount"] is not None:

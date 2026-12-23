@@ -266,6 +266,7 @@ def build_campaign(spec: Mapping[str, Any]) -> dict:
         "run_id": destination["run_id"],
         "promise_id": destination["promise_id"],
         "destination_id": destination["destination_id"],
+        "default_page_key": default_key,
         "objective": objective,
         "locations": locations,
         "ad": ad,
@@ -307,7 +308,7 @@ def validate_plan(plan: Any) -> dict:
     problems: list[str] = []
     if plan.get("channel") != GOOGLE_PLACE:
         problems.append(f"channel must be {GOOGLE_PLACE!r}")
-    for field in ("client_id", "workspace_id", "location_id", "run_id", "promise_id"):
+    for field in ("client_id", "workspace_id", "location_id", "run_id", "promise_id", "default_page_key"):
         if not isinstance(plan.get(field), str) or not plan[field].strip():
             problems.append(f"{field} is missing")
     try:
@@ -399,6 +400,14 @@ def validate_plan(plan: Any) -> dict:
                              raw_fallback.get("audience_tag"), labels)
             if not isinstance(raw_fallback.get("page_key"), str) or not raw_fallback["page_key"].strip():
                 problems.append("the keyword fallback names no page")
+            if raw_fallback.get("page_key") != plan.get("default_page_key"):
+                problems.append("the keyword fallback must use the destination's default page "
+                                f"{plan.get('default_page_key')!r}, not {raw_fallback.get('page_key')!r}")
+            for group in groups:
+                if (group["page_key"] != raw_fallback.get("page_key")
+                        and _same_page(group["page_address"], raw_fallback["page_address"])):
+                    problems.append(f"the keyword fallback shares the page address of intent {group['intent']!r}, "
+                                    "which is another page")
             if raw_fallback.get("audience_tag") is not None and not isinstance(raw_fallback.get("audience_tag"), str):
                 problems.append("the keyword fallback has a bad audience tag")
             fallback = {
@@ -423,6 +432,7 @@ def validate_plan(plan: Any) -> dict:
         "run_id": plan["run_id"],
         "promise_id": plan["promise_id"],
         "destination_id": plan.get("destination_id"),
+        "default_page_key": plan["default_page_key"],
         "objective": objective,
         "locations": locations,
         "ad": ad,

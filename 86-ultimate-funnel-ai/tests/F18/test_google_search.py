@@ -493,6 +493,33 @@ class TestKeywordResolutionAndLinks(F18Test):
         self.assert_refused(lambda: resolve_keyword(tamper(lambda p: p["keyword_fallback"].clear()), "book"),
                             "not valid")
 
+    def test_a_fallback_moved_off_the_default_page_is_refused_everywhere(self):
+        plan = self.plan()
+        solo = plan["intent_groups"][0]
+        moved = {key: solo[key] for key in ("page_key", "audience_tag", "page_address", "final_url")}
+        address_only = {key: solo[key] for key in ("audience_tag", "page_address", "final_url")}
+        for change, part in ((moved, "default page 'main', not 'solo'"),
+                             (address_only, "shares the page address of intent 'outline'")):
+            bad = copy.deepcopy(plan)
+            bad["keyword_fallback"].update(change)
+            transport = FakeTransport()
+            for call in (lambda: validate_plan(bad), lambda: resolve_keyword(bad, "something else entirely"),
+                         lambda: review_only_export(bad),
+                         lambda: handoff(bad, binding_fixture(), report_fixture(), transport),
+                         lambda: route_request("ads.draft", bad, binding=binding_fixture(),
+                                               access_report=report_fixture(), transport=transport)):
+                self.assert_refused(call, part)
+            self.assertEqual([], transport.calls)
+        self.assertEqual("main", plan["default_page_key"])
+        without = copy.deepcopy(plan)
+        del without["default_page_key"]
+        self.assert_refused(lambda: validate_plan(without), "default_page_key is missing")
+
+        # An intent group may still use the default page itself.
+        spec = base_spec()
+        spec["intent_groups"][1]["page_key"] = "main"
+        self.assertEqual("main", build_campaign(spec)["intent_groups"][1]["page_key"])
+
 
 class TestCapabilityAndHandoff(F18Test):
     """F18-A2: disabled unsupported actions, capability at handoff and the common transport."""
@@ -589,6 +616,21 @@ class TestCapabilityAndHandoff(F18Test):
         self.assertEqual(("refused", "not_authorized"), (result["state"], result["failure_code"]))
         self.assertIn("names no domain", result["reasons"][0])
 
+    def test_route_request_checks_a_plan_itself_and_trusts_no_caller(self):
+        plan = self.plan()
+        transport = FakeTransport()
+        for payload, binding, part in (
+            (dict(plan, client_id="client-b"), binding_fixture(), "another client, workspace or location"),
+            (plan, binding_fixture(domain="other.example.com"), "other.example.com"),
+        ):
+            result = route_request("ads.draft", payload, binding=binding, access_report=report_fixture(),
+                                   transport=transport)
+            self.assertEqual(("refused", "not_authorized"), (result["state"], result["failure_code"]), part)
+            self.assertIn(part, result["reasons"][0])
+        self.assert_refused(lambda: route_request("ads.draft", {"run_id": "run-a"}, binding=binding_fixture(),
+                                                  access_report=report_fixture(), transport=transport), "not valid")
+        self.assertEqual([], transport.calls)
+
     def test_unsupported_actions_are_disabled_and_never_sent(self):
         plan = self.plan()
         transport = FakeTransport()
@@ -657,34 +699,100 @@ class TestCapabilityAndHandoff(F18Test):
         self.assertIn("paid_launch grant", refused["reasons"][0])
         self.assertEqual([], transport.calls)
 
-        clock, approvals, authority, command, obj = authority_fixture()
-        grant = authority.check(command, "paid_launch", obj, amount=BUDGET)
-        sent = handoff(plan, binding_fixture(), report_fixture(), transport, action="ads.launch",
-                       grant=grant, amount=BUDGET, now=clock.time)
+        sent = self.launch(transport, authority_fixture())
         self.assertEqual("done", sent["state"], sent["reasons"])
         self.assertEqual(1, len(transport.calls))
         self.assertEqual(["approval-1"], transport.calls[0]["approval_refs"])
         self.assertEqual("ads.launch", transport.calls[0]["action"])
 
-        for bad_grant, amount, part in (
-            (dict(grant, expires_at="2026-12-22T14:00:00Z"), BUDGET, "run out"),
-            (dict(grant, client_id="client-b"), BUDGET, "another client or location"),
-            (dict(grant, kind="publish"), BUDGET, "not a paid_launch yes"),
-            (dict(grant, action="page.publish"), BUDGET, "names page.publish"),
-            (grant, None, "explicit budget amount"),
-            (grant, {"amount_minor": 5001, "currency": "USD"}, "outside the amount"),
-            (grant, {"amount_minor": 5000, "currency": "EUR"}, "outside the amount"),
+        more, euros = {"amount_minor": 5001, "currency": "USD"}, {"amount_minor": 5000, "currency": "EUR"}
+        _, _, _, command, _ = authority_fixture()
+        for approval, changes, part in (
+            ({"status": "pending"}, {}, "the approval is pending"),
+            ({"expires": "2026-12-22T14:00:00Z"}, {}, "it has run out"),
+            ({"kind": "publish"}, {}, "it is for another action"),
+            ({"action": "page.publish"}, {}, "it is for another action"),
+            ({}, {"amount": None}, "explicit budget amount"),
+            ({}, {"amount": more}, "explicit budget amount"),
+            ({}, {"amount": more, "command": dict(command, inputs=dict(command["inputs"], budget=more))},
+             "does not cover this amount"),
+            ({}, {"amount": euros, "command": dict(command, inputs=dict(command["inputs"], budget=euros))},
+             "does not cover this amount"),
+            ({}, {"authority": None}, "paid_launch grant"),
+            ({}, {"command": None}, "paid_launch grant"),
+            ({}, {"object_ref": None}, "paid_launch grant"),
         ):
-            before = len(transport.calls)
-            bad = handoff(plan, binding_fixture(), report_fixture(), transport, action="ads.launch",
-                          grant=bad_grant, amount=amount, now=clock.time)
+            bad = self.launch(transport, authority_fixture(**approval), **changes)
             self.assertEqual(("refused", "not_authorized"), (bad["state"], bad["failure_code"]), part)
             self.assertIn(part, bad["reasons"][0])
-            self.assertEqual(before, len(transport.calls))
+            self.assertEqual(1, len(transport.calls), part)
 
-        pending = authority_fixture(status="pending")
-        with self.assertRaises(NotAuthorized):
-            pending[2].check(pending[3], "paid_launch", pending[4], amount=BUDGET)
+    def launch(self, transport, fixture, **changes):
+        """An ads.launch handoff of the good plan under this approval, with some arguments changed."""
+        clock, _, authority, command, obj = fixture
+        given = {"authority": authority, "command": command, "object_ref": obj, "amount": BUDGET, "now": clock.time}
+        return handoff(self.plan(), binding_fixture(), report_fixture(), transport, action="ads.launch",
+                       **{**given, **changes})
+
+    def test_a_fabricated_or_wrong_object_grant_launches_nothing(self):
+        plan = self.plan()
+        transport = FakeTransport()
+        never = {"kind": "ad_set", "id": "ads-never-approved", "revision": 1}
+        forged = dict(tables.examples()["shapes"]["grant"], kind="paid_launch", action="ads.launch", object=never,
+                      amount=BUDGET)
+        # A grant a caller holds is no longer an input at all.
+        for call in (lambda: handoff(plan, binding_fixture(), report_fixture(), transport, action="ads.launch",
+                                     grant=forged, amount=BUDGET, now=NOW),
+                     lambda: route_request("ads.launch", plan, binding=binding_fixture(), access_report=report_fixture(),
+                                           transport=transport, grant=forged, amount=BUDGET, now=NOW)):
+            with self.assertRaises(TypeError):
+                call()
+        self.assertEqual([], transport.calls)
+
+        fixture = authority_fixture()
+        _, approvals, _, command, obj = fixture
+        other_run = approvals.read("client-a", "approval-1")
+        approvals.plant(dict(other_run, approval_id="approval-2", run_id="run-b"))
+        never_target = {"kind": "ad_set", "id": never["id"]}
+
+        class WrongAuthority:
+            def check(self, *_, **__):
+                return forged
+
+        for changes, part in (
+            ({"command": dict(command, approval_refs=["approval-404"])}, "no such approval"),
+            ({"command": dict(command, approval_refs=[])}, "names no approval"),
+            # The owner never said yes to this object, or to this revision of it.
+            ({"command": dict(command, target=never_target), "object_ref": never}, "another thing"),
+            ({"object_ref": dict(obj, revision=2)}, "another version"),
+            # The approved object is named, but the command launches a different one.
+            ({"command": dict(command, target=never_target)}, "not the one the command launches"),
+            ({"object_ref": never}, "not the one the command launches"),
+            ({"authority": WrongAuthority()}, "another object"),
+            # A real yes for another campaign, client, binding or action does not launch this plan.
+            ({"command": dict(command, run_id="run-b", approval_refs=["approval-2"])}, "another client, binding or campaign"),
+            ({"command": dict(command, client_id="client-b")}, "another client, binding or campaign"),
+            ({"command": dict(command, binding_id="binding-b")}, "another client, binding or campaign"),
+            ({"command": contract_tests.command("ads.draft", approval_refs=["approval-1"])}, "not an ads.launch command"),
+        ):
+            result = self.launch(transport, fixture, **changes)
+            self.assertEqual(("refused", "not_authorized", False),
+                             (result["state"], result["failure_code"], result["sent"]), part)
+            self.assertIn(part, result["reasons"][0])
+            self.assertEqual([], transport.calls, part)
+        self.assert_refused(lambda: self.launch(transport, fixture, object_ref={"kind": "ad_set"}), "invalid object")
+        self.assertEqual([], transport.calls)
+
+    def test_the_launch_approval_is_read_again_at_the_moment_of_action(self):
+        transport = FakeTransport()
+        fixture = authority_fixture(expires="2026-12-22T14:31:00Z")
+        clock, _, authority, command, obj = fixture
+        authority.check(command, "paid_launch", obj, amount=BUDGET)
+        clock.forward(120)
+        late = self.launch(transport, fixture)
+        self.assertEqual(("refused", "not_authorized"), (late["state"], late["failure_code"]))
+        self.assertIn("it has run out", late["reasons"][0])
+        self.assertEqual([], transport.calls)
 
     def test_handoff_never_rewrites_live_by_itself(self):
         plan = self.plan()
@@ -787,11 +895,9 @@ class TestLiveRewriteGuard(F18Test):
         self.assertEqual(("refused", "not_authorized"), (result["state"], result["failure_code"]))
         self.assertEqual([], transport.calls)
 
-        # A grant handed in directly with an expiry in the past is refused too.
-        _, _, live_authority, live_command, live_obj = authority_fixture()
-        grant = live_authority.check(live_command, "paid_launch", live_obj, amount=BUDGET)
+        # The same expired yes does not launch either.
         expired_result = handoff(self.plan(), binding_fixture(), report_fixture(), transport,
-                                 action="ads.launch", grant=dict(grant, expires_at="2026-12-22T14:00:00Z"),
+                                 action="ads.launch", authority=authority, command=command, object_ref=obj,
                                  amount=BUDGET, now=clock.time)
         self.assertEqual(("refused", "not_authorized"), (expired_result["state"], expired_result["failure_code"]))
         self.assertEqual([], transport.calls)
