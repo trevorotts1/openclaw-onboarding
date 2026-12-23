@@ -12,8 +12,8 @@ import fixtures as fx  # noqa: E402
 from ufa.releases.history import History  # noqa: E402
 from ufa.studio.blocks import Blocks  # noqa: E402
 from ufa.studio.blocks.document import block_map  # noqa: E402
-from ufa.studio.composition import (FIXED_WORDS, NO_CAMPAIGN, StudioEngine, attach_studio, compose,  # noqa: E402
-                                    dispatcher_for, origin_from_header, parse_header_line, render_header_line)
+from ufa.studio.composition import (FIXED_WORDS, NO_CAMPAIGN, attach_studio, compose, dispatcher_for,  # noqa: E402
+                                    origin_from_header, parse_header_line, render_header_line)
 from ufa.studio.design_import import DesignImport  # noqa: E402
 from ufa.studio.history import PageHistory  # noqa: E402
 from ufa.studio.map import FunnelMap  # noqa: E402
@@ -123,7 +123,8 @@ class TestCompositionStartsNothing(unittest.TestCase):
 
     def test_composing_runs_nothing_and_wires_real_modules(self):
         world = fx.World(self, seed=False)
-        self.assertIsInstance(world.engine, StudioEngine)
+        self.assertIs(world.engine.store, world.store)
+        self.assertTrue(callable(world.engine.dispatcher.submit))
         self.assertIsInstance(world.engine.history, History)
         self.assertIsInstance(world.engine.blocks, Blocks)
         self.assertIsInstance(world.engine.style, PageStyler)
