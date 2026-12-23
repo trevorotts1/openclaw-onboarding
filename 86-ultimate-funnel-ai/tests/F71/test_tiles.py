@@ -192,13 +192,13 @@ def request_inputs(*, title="Sign-ups by audience, last 7 days", measure="sign_u
 class World:
     def __init__(self, *, now=NOW, recon=None, store=None, source_period=None):
         self.clock = Clock(now)
-        self.ledger = OutcomeLedger()
+        self.store = store if store is not None else StudioStore(now=self.clock)
+        self.ledger = OutcomeLedger(self.store)
         self.recon = recon if recon is not None else Reconciler(now=self.clock)
         if recon is None:
             period = copy.deepcopy(source_period or P_UTC)
             self.recon.register_source("meta", lambda client_id, run_id, asked: reading(
                 30000, read_at=records.time_text(self.clock())) if asked == period else None)
-        self.store = store if store is not None else StudioStore(now=self.clock)
         self.tiles = DashboardTiles(self.ledger, self.recon, store=self.store, location_id="location-a",
                                     now=self.clock)
 
@@ -743,7 +743,7 @@ class TestF71DaysPeriodAndStoredReads(unittest.TestCase):
                            spend=money(30000), read_at="2026-12-22T06:00:00Z")
         recon = Reconciler(now=clock)
         capi.register_source(recon)
-        ledger = OutcomeLedger()
+        ledger = OutcomeLedger(store)
         ledger.record(assignment(1, unit_id="visit-1", assigned_at="2026-12-21T00:00:00Z"))
         ledger.record(outcome(2, unit_id="visit-1", outcome_key="reg-1", event_at="2026-12-21T12:00:00Z",
                               arrived_at="2026-12-21T12:00:00Z"))
