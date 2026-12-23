@@ -696,6 +696,32 @@ class NeverTouched(unittest.TestCase):
         gaps = repair.cc_head_gaps(b.path, CFG)
         self.assertEqual([g for g in gaps["heads"] if g[0] in ("frontdoor-a", "custom-a", "podcast")], [])
 
+    def test_an_unclaimed_seed_duplicate_in_a_kept_workspace_is_retired(self):
+        # U35: an old seed card left active beside a kept agent's own card failed condition 9 on every
+        # run: settle skipped the whole workspace while the proof counted the card.
+        b = self.b
+        b.ws("podcast", head="dept-podcast")
+        b.card("dept-podcast", "podcast", "dept-podcast", 1, role="Specialist")
+        b.card("head-agent-podcast", "podcast", None, 1)
+        b.card("qc-agent-podcast", "podcast", "dept-podcast", 1, role="QC")  # bound: unbound first, then retired
+        b.ws("custom-a", head="dept-custom-a")
+        b.card("dept-custom-a", "custom-a", "dept-custom-a", 1, role="Specialist")
+        b.card("client-writer", "custom-a", None, 1, role="Writer")          # a client's own team member
+        b.task("t-own", "dept-podcast", "podcast")
+        b.task("t-old", "head-agent-podcast", "podcast", status="done")
+        before = b.dump()
+        self.assertEqual(repair.cc_head_gaps(b.path, CFG)["retire"], ["head-agent-podcast"])
+        self.reconcile()
+        after = b.dump()
+        self.assertEqual(b.run("SELECT id, is_active FROM agents WHERE id IN ('head-agent-podcast','qc-agent-podcast') "
+                               "ORDER BY id"), [("head-agent-podcast", 0), ("qc-agent-podcast", 0)])
+        for card in ("dept-podcast", "dept-custom-a", "client-writer"):
+            self.assertEqual(after["agents"][card], before["agents"][card], "%s was written" % card)
+        self.assertEqual(after["tasks"], before["tasks"], "a task moved")
+        self.assertLessEqual(set(before["agents"]), set(after["agents"]), "a card was deleted")
+        gaps = repair.cc_head_gaps(b.path, CFG)
+        self.assertEqual((gaps["retire"], gaps["two_cards"], gaps["heads"]), ([], [], []))
+
     def test_release_group_never_makes_a_second_card_for_a_live_agent(self):
         b = self.b
         b.ws("video", group="creative-media")

@@ -7072,8 +7072,10 @@ _m5_marker_sweep() {
 # Exit 2 (loud, non-zero) when the check latches GHL_MCP_RUNTIME_FATAL.
 # _oc_catchup_before_ghl_exit: the k7 catch-up block factored out so
 # guards can extract it verbatim with its two probe/runner helpers.
-# Same contract as its old inline body: catch-up ONLY, never a full
-# convert; failure recorded loud, caller exit code untouched.
+# U35: once the catch-up leaves nothing pending, the once-guarded convert step
+# follows it (archiving alone never re-heads the Command Center board). A clean
+# rerun has no catch-up due and still makes no converter --apply call.
+# Failure recorded loud, caller exit code untouched.
 _oc_catchup_before_ghl_exit() {
   declare -F _oc_catchup_pending_with_retired_marker >/dev/null 2>&1 || return 0
   declare -F _oc_run_retired_catchup >/dev/null 2>&1 || return 0
@@ -7089,6 +7091,10 @@ _oc_catchup_before_ghl_exit() {
   if [ "$(OC_CONVERTER_PY="$_ce_py" _oc_catchup_pending_with_retired_marker)" = "yes" ]; then
     echo "  [core-company] retired-folder catch-up pending on the content-current path -- running --apply --phase catchup-retired before the GHL gate"
     _oc_run_retired_catchup "$_ce_py" || true
+    if declare -F _c8_convert_before_gate_exit >/dev/null 2>&1 \
+       && [ "$(OC_CONVERTER_PY="$_ce_py" _oc_retired_catchup_due)" != "yes" ]; then
+      _c8_convert_before_gate_exit || true
+    fi
   fi
   return 0
 }
@@ -7118,10 +7124,10 @@ _content_current_exit() {
   # to exit (0, or 2 on a GHL fatal) without ever reaching
   # _c8_convert_before_gate_exit / the full-pass convert, so shaped
   # receipt-retired folders were never archived on exactly the boxes
-  # that take this exit. Catch-up ONLY (never a full convert -- the full
-  # pass owns re-converts; routing here is the single coherent mechanism,
-  # NOT a new convergence probe: a probe would force a multi-minute full
-  # sync for folder moves the catch-up phase does alone). Failure is
+  # that take this exit. U35: a due catch-up is followed once by the convert
+  # step, because archiving folders alone never re-heads the Command Center
+  # board (NOT a new convergence probe: a probe would force a multi-minute
+  # full sync for work the converter does alone). Failure is
   # recorded loud (warn + _OC_CC_STATUS=failed) and never masks the GHL
   # verdict below: exit stays 2 iff GHL_MCP_RUNTIME_FATAL, else the
   # frontdoor verdict / 0 -- mirroring the full pass, where a failed
@@ -7733,8 +7739,9 @@ oc_dec8_core_company_step() {
     oc_dec8_core_company_notice_once
     return 0
   fi
-  # k7: catch-up-due boxes (incl. the completed=false dead zone) run ONLY
-  # --phase catchup-retired here -- never the plan/convert below. This
+  # k7: catch-up-due boxes (incl. the completed=false dead zone) run
+  # --phase catchup-retired here first; the plan/convert below follows only when
+  # that leaves nothing pending (U35, as in oc_convert_core_company). This
   # deletes the dead seam where the apply site only knew add|retire|
   # convert and relied on the plan reading "work" to reach a catch-up
   # that site could not name. Routing through _oc_run_retired_catchup
@@ -7760,8 +7767,11 @@ oc_dec8_core_company_step() {
       _OC_CC_STATUS="$_word"
     fi
     oc_dec8_step core-company "${_OC_CC_STATUS:-failed}" "catchup-retired (receipt-retired shaped folders pending; completed flag not required)"
-    [ "${_OC_CC_STATUS:-}" = "consolidated" ] && oc_dec8_core_company_notice_once
-    return 0
+    if [ "$(OC_CONVERTER_PY="$_py" _oc_retired_catchup_due)" = "yes" ]; then
+      [ "${_OC_CC_STATUS:-}" = "consolidated" ] && oc_dec8_core_company_notice_once
+      return 0
+    fi
+    _rc=0
   fi
   if ! oc_dec8_gateway_up; then
     oc_dec8_step core-company gateway-stopped "gateway not answering; nothing changed"
@@ -8767,17 +8777,19 @@ oc_convert_core_company() {
   # runs and the converter sweep deletes >48h stamped folders.
   # R1 catch-up (k6): already-converted + pending shaped retired folders
   # falls through the same way (consolidated_now refuses while pending, so
-  # the plan reads work). The catch-up branch below then runs ONLY the
-  # retired-folder catch-up -- never a re-convert -- and records its word.
+  # the plan reads work). The catch-up branch below runs the retired-folder
+  # catch-up first and stops there only while folders are still pending.
   if [ "$mode" != "check" ] && [ "$_cc_catchup_due" = "yes" ]; then
     # k7: same runner _content_current_exit uses (one catch-up
     # implementation). It records via _OC_CC_STATUS + oc_run_warn exactly
     # as the inline branch did; the full pass then latches
     # _CC_CONVERT_FATAL from that word at the WS20 site, unchanged.
     [ "$_cc_marker_catchup_due" = "yes" ] \
-      && echo "  [core-company] retired marker + pending catch-up (receipt completed is not required) -- running catchup-retired only"
+      && echo "  [core-company] retired marker + pending catch-up (receipt completed is not required) -- running catchup-retired first"
     _oc_run_retired_catchup "$py" || true
-    return 0
+    # U35: the catch-up only archives folders, it never re-heads the Command Center board. With nothing
+    # left to archive, the plan/--apply below finishes the box and its word replaces the catch-up's.
+    [ "$(OC_CONVERTER_PY="$py" _oc_retired_catchup_due)" = "yes" ] && return 0
   fi
 
   # The plan: no flag. Read the contract line's STATUS= word (see _oc_cc_field);
@@ -12462,6 +12474,10 @@ PYEOF
   # latches above: content current, consolidation needs attention).
   _CC_CONVERT_FATAL="no"
   _CC_CONVERT_DETAIL=""
+  # U35: same family. A failed Command Center refresh or bootstrap is latched, not exited on, so the
+  # converter still re-heads the board that is already there; the final verdict returns 2.
+  _CC_REFRESH_FATAL="no"
+  _CC_REFRESH_DETAIL=""
 
   # ----------------------------------------------------------
   # U008: PRE-FLIGHT SPEND CHECK. Runs BEFORE the first paid-API step (U6b
@@ -17374,8 +17390,9 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     # client box is load-bearing (same rule _cc_currency_probe's own dirty-state
     # marker already follows). This is intentionally NOT the same code path as
     # the genuine installer-failure / not-on-origin-main cases below (U005
-    # exit-2 advisory, unchanged) -- those remain fatal-to-this-section by
-    # design; a dirty tree is a different, recoverable, expected condition.
+    # exit-2 advisory): those latch _CC_REFRESH_FATAL, so the converter still
+    # runs and the final verdict exits 2 (U35); a dirty tree is a different,
+    # recoverable, expected condition.
     # TRACKED changes only — the canonical spelling, inline because this block
     # is extracted verbatim and sourced standalone by
     # scripts/test-updater-traps-1-and-3.sh. A tree whose only difference is
@@ -17516,7 +17533,8 @@ EOF_CC_LO_BRS
       # layouts silently refreshed $HOME/projects/command-center instead (or did
       # nothing). The installer also proves it is on the origin default branch,
       # contains latest origin/main, and ends on a freshly-built GREEN deployment.
-      # OC_CONVERT_RUNS_NEXT=1 (item 45): an unconsolidated box defers phase 7z to the re-proof after the converter below.
+      # OC_CONVERT_RUNS_NEXT=1 (item 45, U35): an unconsolidated box, or one failing only on its board
+      # checks, defers phase 7z to the re-proof after the converter below.
       if ONBOARDING_VERSION="${ONBOARDING_VERSION:-}" OC_CONVERT_RUNS_NEXT=1 bash "$_CC_RUN_INSTALL" --update-only --app-dir "$_CC_DIR" \
           "${_CC_SLUG:-}" "${_CC_COMPANY:-}" "${_CC_EMAIL:-}" >>"$LOG_FILE" 2>&1; then
         _CC_BRANCH="$(git -C "$_CC_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
@@ -17541,11 +17559,15 @@ EOF_CC_LO_BRS
           else
             echo "FATAL: Command Center installer returned success but checkout is not current on origin/$_CC_DEFAULT" >&2
             echo "       ADVISORY: skills CONTENT is current (.onboarding-version stamp written); CC checkout not on origin/$_CC_DEFAULT." >&2
-            exit 2
+            _CC_REFRESH_FATAL="yes"; _CC_REFRESH_DETAIL="the installer returned success but the checkout is not current on origin/$_CC_DEFAULT"
           fi
         fi
-        _OC_D8_CC_WORD="ok"; _OC_D8_CC_DETAIL="refreshed on origin/$_CC_DEFAULT"
-        echo "  ✓ Command Center app refreshed, current on origin/$_CC_DEFAULT, rebuilt, and health-verified"
+        if [ "${_CC_REFRESH_FATAL:-no}" = "yes" ]; then
+          _OC_D8_CC_WORD="failed"; _OC_D8_CC_DETAIL="$_CC_REFRESH_DETAIL"
+        else
+          _OC_D8_CC_WORD="ok"; _OC_D8_CC_DETAIL="refreshed on origin/$_CC_DEFAULT"
+          echo "  ✓ Command Center app refreshed, current on origin/$_CC_DEFAULT, rebuilt, and health-verified"
+        fi
         # Report a branch switch the installer made (checkout was not on the default branch).
         _CC_BRANCH_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt"
         if [ -s "$_CC_BRANCH_NOTE_FILE" ]; then
@@ -17570,13 +17592,13 @@ try:
 except Exception:
     print('')
 " "$OC_WORKSPACE_DEFAULT/.workforce-build-state.json" 2>/dev/null || echo "")"
-        if [ "${_CC_PARITY_N:-}" = "warn" ]; then
+        if [ "$_OC_D8_CC_WORD" = "ok" ] && [ "${_CC_PARITY_N:-}" = "warn" ]; then
           echo "    CC refreshed to $(cat "$_CC_DIR/package.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version","?"))' 2>/dev/null || echo "?"); parity guard WARN: department(s) on the board have no matching runtime entry — run materialize-dept-agents.sh to reconcile (the app itself is current)."
         fi
         # Schema 133 is available only AFTER the verified CC upgrade. This scoped
         # synchronizer never seeds identities or binds another company's runtime.
         _CC_BINDING_SYNC="$SKILLS_DIR/shared-utils/sync_ceo_runtime_bindings.py"
-        if [ -f "$_CC_BINDING_SYNC" ] && [ -n "${_CC_SLUG:-}" ]; then
+        if [ "$_OC_D8_CC_WORD" = "ok" ] && [ -f "$_CC_BINDING_SYNC" ] && [ -n "${_CC_SLUG:-}" ]; then
           python3 "$_CC_BINDING_SYNC" --db "$_CC_DIR/mission-control.db" \
             --config "$OC_ROOT/openclaw.json" --company-slug "$_CC_SLUG" \
             --build-state "$OC_WORKSPACE_DEFAULT/.workforce-build-state.json" >>"$LOG_FILE" 2>&1 \
@@ -17598,7 +17620,8 @@ except Exception:
         echo "FATAL: Command Center refresh failed or rolled back; skills content is current but CC web-app is NOT fully refreshed." >&2
         echo "       Check $OC_WORKSPACE_DEFAULT/.command-center-install.log and re-run the updater." >&2
         echo "       ADVISORY: skills CONTENT is current (.onboarding-version stamp written); CC web-app refresh FAILED — check install log." >&2
-        exit 2
+        _CC_REFRESH_FATAL="yes"; _CC_REFRESH_DETAIL="run-full-install.sh --update-only exited $_CC_INSTALL_RC, see $OC_WORKSPACE_DEFAULT/.command-center-install.log"
+        _OC_D8_CC_WORD="failed"; _OC_D8_CC_DETAIL="$_CC_REFRESH_DETAIL"
       fi
     fi
   elif [ -f "$_CC_RUN_INSTALL" ]; then
@@ -17706,7 +17729,8 @@ except Exception:
         echo "FATAL: Command Center bootstrap failed; skills content is current but CC web-app was not bootstrapped." >&2
         echo "       Check $OC_WORKSPACE_DEFAULT/.command-center-install.log and re-run." >&2
         echo "       ADVISORY: skills CONTENT is current (.onboarding-version stamp written); CC bootstrap FAILED." >&2
-        exit 2
+        _CC_REFRESH_FATAL="yes"; _CC_REFRESH_DETAIL="Command Center bootstrap (run-full-install.sh) exited $_CC_INSTALL_RC, see $OC_WORKSPACE_DEFAULT/.command-center-install.log"
+        _OC_D8_CC_WORD="failed"; _OC_D8_CC_DETAIL="$_CC_REFRESH_DETAIL"
       fi
     elif [ -n "$_CC_SLUG" ]; then
       _OC_D8_CC_WORD="pending"; _OC_D8_CC_DETAIL="not provisioned (missing company/email)"
@@ -18808,6 +18832,12 @@ The onboarding-resume cron will keep re-firing wiring + QC until every skill pas
 ⚠️ NOT READY: the Black Friday Launcher and the page skills (49, 71, 78-83, 44, 38) cannot run on this box yet -- the Python package jsonschema is not importable (convergence exit ${_JSONSCHEMA_RC}). Content is current and was NOT rolled back. Fix: cd to the 83-black-friday-launcher folder and run python3 -m launcher_core.cli dependencies --install (never --break-system-packages, never a venv); the next roll retries it."
   fi
 
+  if [ "${_CC_REFRESH_FATAL:-no}" = "yes" ]; then
+    _TG_HEADLINE="${_TG_HEADLINE}
+
+⚠️ NOT READY: the Command Center refresh FAILED (${_CC_REFRESH_DETAIL}). Skills content is current."
+  fi
+
   # WS20-a / A20: the client sentence rides this completion note exactly once.
   # PR relay (_OC_CC_CLIENT_NOTE, set only on a first consolidated apply that
   # printed CLIENT-NOTE) wins; the dec8 notice (_OC_DEC8_CLIENT_NOTICE) is the
@@ -19078,6 +19108,14 @@ BACKUP_BLOCK
   if [ "${_JSONSCHEMA_RC:-0}" -ne 0 ]; then
     return 2
   fi
+  # >>> U35-CC-REFRESH-VERDICT-BEGIN  (extracted verbatim by scripts/test-updater-traps-1-and-3.sh)
+  # U35: the converter ran after a failed Command Center refresh; the run is still never a success.
+  if [ "${_CC_REFRESH_FATAL:-no}" = "yes" ]; then
+    echo "  UPDATE COMPLETED, BUT THE COMMAND CENTER REFRESH FAILED: ${_CC_REFRESH_DETAIL:-see the install log}" >&2
+    echo "  Exiting 2 = content current, Command Center needs attention." >&2
+    [ "${_CC_CONVERT_FATAL:-no}" = "yes" ] || return 2
+  fi
+  # <<< U35-CC-REFRESH-VERDICT-END
   # CANARY-R6-M3: a failed core-company conversion is never a clean success.
   # Skills content IS current and the version stamp WAS written, but the box
   # is not consolidated (converter receipt completed=false). Exit 2 (same

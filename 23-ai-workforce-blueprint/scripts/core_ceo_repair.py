@@ -1644,8 +1644,8 @@ def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, cli
         teams = _client_teams(ws, cards, tbl)
         for c in my_cards:
             w = by_ws.get(c["workspace_id"])
-            if w and (own_agent(w) or "").lower() in protected:
-                continue  # D2: a kept/front-door/custom workspace's cards are not ours to retire
+            # D2/U35: decided by the card's own claim, never by its workspace: a kept agent's card is claimed,
+            # so it is never written; an unclaimed seed duplicate beside it retires, as cc_head_gaps demands.
             if c["is_active"] and not _claim(c, live) and _app_retires(c, teams) and not (w and group_head(w) in held):
                 put(c, is_active=0)
                 result["cards_retired"] += 1

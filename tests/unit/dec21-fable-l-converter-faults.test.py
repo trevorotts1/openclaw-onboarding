@@ -329,5 +329,63 @@ class L3HeadsProof(_BoxFixture):
         self.assertEqual((depts / "creative-media" / "TOOLS.md").read_bytes(),
                          divergent.encode(), "divergent custom content was overwritten")
 
+class U35ContentCurrentConvert(_BoxFixture):
+    """U35: on the content-current path a due catch-up only archived folders, so a converted box whose
+    Command Center lost a head stayed that way on every run. The convert step now follows it once."""
+
+    FUNCS = ("_oc_bound_pin", "_registry_parity_ocjson", "_oc_root_dir", "_oc_already_converted",
+             "_oc_retired_sweep_due", "_oc_retired_catchup_due", "_oc_repair_due",
+             "_oc_catchup_pending_with_retired_marker", "_oc_run_retired_catchup", "_oc_cc_field",
+             "oc_convert_core_company", "_c8_convert_before_gate_exit", "_oc_catchup_before_ghl_exit", "_content_current_exit")
+
+    def content_current_exit(self, root):
+        src = (REPO / "update-skills.sh").read_text(encoding="utf-8").splitlines()
+        lib = ["oc_run_warn() { echo \"WARN $*\"; }", "wire_ghl_mcp() { return 0; }"] + [
+            "%s() { return 0; }" % n for n in ("migrate_backups_out_of_departments", "_m5_marker_sweep",
+                                               "oc_zhc_welcome_step", "frontdoor_final_verdict",
+                                               "oc_dec8_record_cc_from_call")]
+        for name in self.FUNCS:
+            start = next(i for i, line in enumerate(src) if line.lstrip().startswith("%s() {" % name))
+            indent = src[start][:len(src[start]) - len(src[start].lstrip())]
+            lib += src[start:src.index(indent + "}", start) + 1]
+        path = self.tmp / "content-current.sh"
+        path.write_text("\n".join(lib + ["_content_current_exit"]) + "\n", encoding="utf-8")
+        env = dict(os.environ, HOME=str(Path(root).parent), PATH=str(self.stub) + os.pathsep + os.environ["PATH"],
+                   STUB_BOX=str(root), STUB_JOBS=str(self.stub / "jobs.json"), OPENCLAW_ROOT=str(root),
+                   OC_ROOT=str(root), OC_CONFIG=str(root), SKILLS_DIR=str(REPO), EXTRACTED_DIR="", ONBOARDING_DIR="",
+                   LOG_FILE=str(self.tmp / "roll.log"), TEMP_EXTRACT=str(self.tmp / "x"), TEMP_ZIP=str(self.tmp / "z"))
+        return subprocess.run(["bash", str(path)], capture_output=True, text=True, timeout=600, env=env)
+
+    def test_catchup_is_followed_by_the_convert_that_reheads_the_board(self):
+        import sqlite3
+        root = self.fresh("content-current")
+        first = self.run_conv(root)
+        self.assertIn("STATUS=consolidated", first.stdout, first.stdout + first.stderr)
+        retired = self.receipt(root)["retired"][0]["id"]
+        left = Path(root) / "agents" / retired / "agent"
+        left.mkdir(parents=True)
+        (left / "keep.txt").write_text("left over\n", encoding="utf-8")
+        board = Path(root).parent / "data" / "mission-control.db"
+
+        def headless():
+            with contextlib.closing(sqlite3.connect(str(board))) as db:
+                return db.execute("SELECT COUNT(*) FROM workspaces WHERE head_agent_id IS NULL").fetchone()[0]
+        self.assertEqual(headless(), 0)
+        with contextlib.closing(sqlite3.connect(str(board))) as db:
+            db.execute("UPDATE workspaces SET head_agent_id=NULL")
+            db.commit()
+        receipt = self.receipt(root)
+        receipt["completed"] = False
+        write_json(Path(root) / "workspace" / ".core-company-convert.receipt.json", receipt)
+        proc = self.content_current_exit(root)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertFalse(left.parent.exists(), out)
+        self.assertEqual(headless(), 0, "the convert step never re-headed the board: " + out)
+        self.assertIs(self.receipt(root)["completed"], True, out)
+        # nothing pending on the next clean rerun: no converter apply at all
+        again = self.content_current_exit(root)
+        self.assertNotIn("[core-company]", again.stdout + again.stderr)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

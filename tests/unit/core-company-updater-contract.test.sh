@@ -267,4 +267,26 @@ ok = cc.get("status") == "consolidated" and isinstance(cc.get("live"), int) \
 sys.exit(0 if ok else 1)
 PY
 
+# ---- U35: a due retired-folder catch-up is not the end of the convert ------
+# $1 = what the pending-folder probe says once the catch-up ran (yes|no)
+run_catchup() {
+  { echo 'set -u'; echo 'oc_run_warn() { :; }'
+    echo '_oc_already_converted() { printf no; }; _oc_catchup_pending_with_retired_marker() { printf yes; }'
+    echo "_oc_retired_catchup_due() { printf $1; }"
+    extract_fn _oc_cc_field; extract_fn _oc_run_retired_catchup; extract_fn oc_convert_core_company
+    echo 'oc_convert_core_company convert; echo "FINAL=$_OC_CC_STATUS"'
+  } > "$T/step.sh"
+  : > "$T/fake.log"
+  env -i HOME="$T/home" TMPDIR="$T/tmp" PATH="$T/bin:$PATH" SKILLS_DIR="$T/skills" LOG_FILE="$T/roll.log" \
+    FAKE_LOG="$T/fake.log" FAKE_WORD=work FAKE_RC=1 FAKE_APPLY_WORD="$2" bash "$T/step.sh" 2>&1
+}
+OUT="$(run_catchup no consolidated)"
+{ grep -q -- '--phase catchup-retired' "$T/fake.log" && grep -q -- '--phase convert' "$T/fake.log" && grep -q 'FINAL=consolidated' <<<"$OUT"; } \
+  && ok "catch-up left nothing pending: the convert runs in the same pass and decides the word" \
+  || bad "catch-up ended the convert (calls: $(tr '\n' ';' < "$T/fake.log")): $OUT"
+OUT="$(run_catchup yes retire-pending)"
+{ [ "$(wc -l < "$T/fake.log" | tr -d ' ')" = 1 ] && grep -q -- '--phase catchup-retired' "$T/fake.log" && grep -q 'FINAL=failed' <<<"$OUT"; } \
+  && ok "folders still pending: catch-up only, no convert, recorded failed" \
+  || bad "a still-pending catch-up went on (calls: $(tr '\n' ';' < "$T/fake.log")): $OUT"
+
 exit $fail
