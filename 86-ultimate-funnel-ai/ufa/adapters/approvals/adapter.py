@@ -195,21 +195,26 @@ class Approvals:
 
     # ---- reading the decision -------------------------------------------------------------------------
     def read(self, client_id, approval_id):
+        return self._decision(client_id, approval_id)[0]
+
+    def _decision(self, client_id, approval_id):
+        """(frozen approval shape or None, the minted launch record or None). The minted record is
+        what Skill 44's gate fetches by its own id; the frozen shape keeps the request id."""
         client_id = _named(client_id)
         if not _is_id(approval_id):
-            return None
+            return None, None
         stored = self.store.get(client_id, STORE_KIND, approval_id)
         if stored is None:
-            return None
+            return None, None
         request_id = stored["record_id"]
         if approval_id != request_id:
-            return None
+            return None, None
         answer = self._call("request", {"request_id": request_id})
         if answer["state"] != "ok" or not isinstance(answer["value"], dict):
-            return None
+            return None, None
         reply = answer["value"].get("body")
         if not isinstance(reply, dict):
-            return None
+            return None, None
         status = str(reply.get("status") or "").strip().lower()
         asked = stored["body"]["request"]
         stored_expires = asked["expires_at"]
@@ -218,33 +223,33 @@ class Approvals:
                 "run_id": stored["run_id"], "request": {**asked, "expires_at": expires}}
         if status == "pending":
             return records.check_shape("approval", {**base, "status": "pending", "decided_by": None,
-                                                    "decided_at": None, "decided_in": None})
+                                                    "decided_at": None, "decided_in": None}), None
         if status in ("changes_requested", "expired", "revoked", "superseded"):
             decided_at = _cc_time(reply.get("decided_at"))
             return records.check_shape("approval", {**base, "status": status, "decided_by": None,
-                                                    "decided_at": decided_at, "decided_in": None})
+                                                    "decided_at": decided_at, "decided_in": None}), None
         if status != "approved":
-            return None
+            return None, None
         minted = reply.get("approval_id")
         if not _is_id(minted):
-            return None
+            return None, None
         launch = self._call("approval", {"approval_id": minted})
         if launch["state"] != "ok" or not isinstance(launch["value"], dict):
-            return None
+            return None, None
         record = launch["value"].get("body")
         if not isinstance(record, dict):
-            return None
+            return None, None
         bound = {"kind": asked["kind"], "location_id": stored["location_id"], "action": asked["action"],
                  "object_key": asked["object"]["id"], "plan_sha256": stored["body"]["plan_sha256"]}
         if any(record.get(key) != value for key, value in bound.items()):
-            return None
+            return None, None
         approver = record.get("approver")
         if not isinstance(approver, str) or not approver.strip():
-            return None
+            return None, None
         if record.get("verification_class") != "authenticated_platform_record":
-            return None
+            return None, None
         if record.get("request_id") not in (None, request_id):
-            return None
+            return None, None
         decided_at = (_cc_time(reply.get("decided_at")) or _cc_time(record.get("created_at"))
                       or records.time_text(self.now()))
         decided_in = "chat" if ":chat:" in str(record.get("source_message_ref") or "") else "command_center"
@@ -258,7 +263,7 @@ class Approvals:
             final = "approved"
         return records.check_shape("approval", {
             **base, "request": request, "status": final, "decided_by": {"kind": "owner", "id": _owner_id(approver)},
-            "decided_at": decided_at, "decided_in": decided_in})
+            "decided_at": decided_at, "decided_in": decided_in}), record
 
     # ---- the publish gate copy -------------------------------------------------------------------------
     def copy_for_publish_gate(self, client_id, run_id, approval_id, page_ids):

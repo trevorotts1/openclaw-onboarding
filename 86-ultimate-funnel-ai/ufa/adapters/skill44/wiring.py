@@ -136,6 +136,24 @@ class WiringMixin:
         grant, refused = self._grant(command)
         if refused:
             return refused
+        # Skill 44's build first verifies a plan-mode record of kind plan_build carrying the
+        # owner's publish and re-entry answers; the frozen automation_write yes alone cannot
+        # satisfy that gate, so both resolves happen before any Skill 44 child starts.
+        plan_grant, refused = self._grant_kind(
+            command, "plan_build", self._object_ref(command),
+            "Skill 44's build gate compares a separate plan_build owner yes carrying the publish "
+            "and re-entry answers for this draft")
+        if refused:
+            return refused
+        re_entry_word = "ONCE" if command["inputs"].get("re_entry") == "once" else "ALLOW-MULTIPLE"
+        plan_resolved, refused = self._resolve_gate(
+            command, plan_grant, kind="plan_build",
+            scope=("publish:DRAFT", f"reentry:{re_entry_word}"))
+        if refused:
+            return refused
+        resolved, refused = self._resolve_gate(command, grant, kind="automation_write")
+        if refused:
+            return refused
         gate, refused = self._p5_gate(command)
         if refused:
             return refused
@@ -170,14 +188,14 @@ class WiringMixin:
             model = None
         mode_rel = f"{base}/plan-mode.json"
         self._keep_json(client, run, mode_rel, handoff.plan_mode_record(
-            approval_id=grant["approval_id"], plan_hash=plan_sha, re_entry=re_entry, build_model=model))
+            approval_id=plan_resolved["approval_id"], plan_hash=plan_resolved["plan_sha256"],
+            re_entry=re_entry, build_model=model))
         pre_rel = f"{base}/precheck-plan.json"
         pre_ws = self._keep_json(client, run, pre_rel, handoff.precheck_plan(
             folder=folder, workflow_key=wf_key, workflow_name=wf_name, start_tag=inputs["start_tag"], steps=steps))
         journal_rel = f"{base}/journal.jsonl"
         run_folder = self.host.run_folder(client, run)
-        env = self._write_env(command, grant, plan_obj={"action": command["action"],
-                                                        "object": self._object_ref(command), "plan_sha256": plan_sha})
+        env = self._write_env(command, resolved)
 
         outcome = self.caf.run_caf(["--experimental", "workflows", "precheck", "--from-plan", pre_rel],
                                    settings=WORKFLOW_SETTINGS, environment=env, folder=run_folder)
@@ -266,6 +284,17 @@ class WiringMixin:
         grant, refused = self._grant(command)
         if refused:
             return refused
+        # Switching the trigger on is a Skill 44 write its gate checks as automation_write,
+        # beside the frozen publish yes this action also needs. Both yeses must be named.
+        write_grant, refused = self._grant_kind(
+            command, "automation_write", self._object_ref(command),
+            "Skill 44's write gate compares an automation_write owner yes for this switch-on, "
+            "beside the publish yes")
+        if refused:
+            return refused
+        resolved, refused = self._resolve_gate(command, write_grant, kind="automation_write")
+        if refused:
+            return refused
         gate, refused = self._p5_gate(command)
         if refused:
             return refused
@@ -320,10 +349,7 @@ class WiringMixin:
         trigger_rel = f"{base}/trigger-on.json"
         self._keep_json(client, run, trigger_rel, trigger)
         run_folder = self.host.run_folder(client, run)
-        env = self._write_env(command, grant, plan_obj={"action": command["action"],
-                                                        "object": self._object_ref(command),
-                                                        "workflow_id": workflow_id, "trigger": trigger},
-                              draft_only=False)
+        env = self._write_env(command, resolved, draft_only=False)
         outcome = self.caf.run_caf(["--experimental", "workflows", "patch-trigger", "--workflow-id", workflow_id,
                                     "--trigger-json", trigger_rel],
                                    settings=WORKFLOW_SETTINGS, environment=env, folder=run_folder)
@@ -368,6 +394,9 @@ class WiringMixin:
         grant, refused = self._grant(command)
         if refused:
             return refused
+        resolved, refused = self._resolve_gate(command, grant, kind="automation_write")
+        if refused:
+            return refused
         client, run, inputs = command["client_id"], command["run_id"], command["inputs"]
         workflow_id, snapshot_file = inputs["workflow_id"], inputs["snapshot_file"]
         record = self._wiring_for_workflow(client, run, workflow_id)
@@ -393,10 +422,7 @@ class WiringMixin:
         snap_rel = f"{base}/restore-source.json"
         self.host.keep_file(client, run, snap_rel, snap_bytes)
         run_folder = self.host.run_folder(client, run)
-        env = self._write_env(command, grant, plan_obj={"action": command["action"],
-                                                        "object": self._object_ref(command),
-                                                        "workflow_id": workflow_id,
-                                                        "snapshot_sha256": handoff.sha256_hex(snap_bytes)})
+        env = self._write_env(command, resolved)
         outcome = self.caf.run_caf(["--experimental", "workflows", "restore", "--workflow-id", workflow_id,
                                     "--snapshot", snap_rel],
                                    settings=WORKFLOW_SETTINGS, environment=env, folder=run_folder)

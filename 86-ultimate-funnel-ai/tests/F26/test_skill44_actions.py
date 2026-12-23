@@ -61,7 +61,7 @@ class TestRecordsWrite(unittest.TestCase):
         self.assertEqual("done", res["state"], res["message"])
         self.assertEqual({"objects": [{"kind": "field", "id": "field-1"}], "read_back": True}, res["details"])
         call = w.child.calls[-1]
-        self.assertEqual(("approval-1", "records.write", "true"),
+        self.assertEqual(("minted-approval-1", "records.write", "true"),
                          (call["environment"]["CAF_APPROVAL_ID"], call["environment"]["CAF_WRITE_ACTION"],
                           call["environment"]["CAF_DRAFT_ONLY"]))
         self.assertEqual(64, len(call["environment"]["CAF_PLAN_SHA256"]))

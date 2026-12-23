@@ -20,6 +20,7 @@ from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noq
 from ufa.core.contracts.interfaces import NotAuthorized  # noqa: E402
 from ufa.core.contracts.stand_ins import (ApprovalsStandIn, AuthorityStandIn, Clock, ModuleStandIn,
                                             OpenClawHostStandIn, StoreStandIn, WorkOrdersStandIn)  # noqa: E402
+from ufa.adapters.approvals.stand_in import Skill44GateStandIn  # noqa: E402
 from ufa.adapters.skill44 import Skill44Adapter  # noqa: E402
 
 CLIENT, RUN, LOCATION, WORKSPACE = "client-a", "run-a", "location-a", "workspace-a"
@@ -302,7 +303,7 @@ def build_world(world="works", *, gate_answer=None, gate_callable=None, authorit
     gate = ModuleStandIn("full_funnel_gate", now=now, answers=answers)
     work_orders = WorkOrdersStandIn(store, now=now)
     adapter = Skill44Adapter(host=host, store=store, authority=authority, work_orders=work_orders,
-                             full_funnel_gate=gate, now=now)
+                             full_funnel_gate=gate, now=now, skill44_gate=Skill44GateStandIn(now=now))
     store.put("campaign", contract_tests.example("campaign"))
     store.put("destination", contract_tests.example("destination"))
     host.keep_file(CLIENT, RUN, "handoff/automation-handoff.json", json.dumps(HANDOFF).encode("utf-8"))

@@ -22,6 +22,9 @@ from typing import Any, Optional
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 
+from ufa.adapters.approvals.adapter import Approvals
+from ufa.adapters.approvals.skill44_bridge import Skill44Gate
+
 from . import handoff
 from .caf import (ChildOutcome, Caf, READ_SETTINGS, WORKFLOW_SETTINGS, WRITE_SETTINGS,
                   contact_record, rows_of, safe_line, visible_words)
@@ -63,10 +66,14 @@ class Skill44Adapter(WiringMixin):
     module = MODULE
 
     def __init__(self, *, host: Any, store: Any, authority: Any, work_orders: Any,
-                 full_funnel_gate: Any, now: Any, timeout_seconds: int = 600):
+                 full_funnel_gate: Any, now: Any, timeout_seconds: int = 600, skill44_gate: Any = None):
         self.host, self.store, self.authority = host, store, authority
         self.work_orders, self.full_funnel_gate, self.now = work_orders, full_funnel_gate, now
         self.caf = Caf(host, timeout_seconds=timeout_seconds)
+        # The minted-id mapping for Skill 44's gate lives in the approvals adapter (F26FU1);
+        # tests inject its stand-in, production builds the real one over this host and store.
+        self.skill44_gate = skill44_gate if skill44_gate is not None else Skill44Gate(
+            Approvals(host, store, now=now))
 
     # ---- one door: every action ----------------------------------------------------------------
     def handle(self, command: dict) -> dict:
@@ -140,6 +147,47 @@ class Skill44Adapter(WiringMixin):
                 failure_code="not_authorized", retry="after_owner",
                 recovery_action="Ask the owner for a yes covering this follow-up, then send the request again.")
 
+    def _grant_kind(self, command: dict, kind: str, object_ref: dict, mismatch: str):
+        """A second F03 check for a kind Skill 44's own gate compares beside the action's frozen
+        kind. `mismatch` names that second kind in plain words when no yes covers it."""
+        try:
+            return records.check_shape("grant", self.authority.check(command, kind, object_ref)), None
+        except NotAuthorized as exc:
+            return None, self._refused(
+                command, f"{mismatch}: {exc}" if str(exc) else mismatch,
+                failure_code="not_authorized", retry="after_owner",
+                recovery_action="Ask the owner for that yes as well, then send the request again.")
+        except Refusal as exc:
+            return None, self._refused(
+                command, f"{mismatch}: authority refused ({getattr(exc, 'code', 'not_authorized')}).",
+                failure_code="not_authorized", retry="after_owner",
+                recovery_action="Ask the owner for that yes as well, then send the request again.")
+
+    def _resolve_gate(self, command: dict, grant: dict, *, kind: str, scope=()):
+        """The minted record fields Skill 44's gate compares, re-read at the moment of action.
+        A refusal here starts no Skill 44 child."""
+        try:
+            resolved = self.skill44_gate.resolve(command, grant, kind=kind, scope=tuple(scope))
+        except NotAuthorized as exc:
+            return None, self._refused(
+                command, str(exc) or "No verified owner yes covers this Skill 44 write now.",
+                failure_code="not_authorized", retry="after_owner",
+                recovery_action="Ask the owner for a yes covering this exactly, then send again.")
+        except Refusal as exc:
+            return None, self._refused(
+                command, f"The owner's yes could not be verified for Skill 44's gate: "
+                         f"{getattr(exc, 'code', 'not_authorized')}.",
+                failure_code="not_authorized", retry="after_owner",
+                recovery_action="Ask the owner for a yes covering this exactly, then send again.")
+        if not isinstance(resolved, dict) or not all(
+                isinstance(resolved.get(key), str) and resolved.get(key)
+                for key in ("approval_id", "action", "object_key", "plan_sha256")):
+            return None, self._refused(
+                command, "The owner's yes could not be read for Skill 44's gate; nothing was started.",
+                failure_code="not_authorized", retry="after_owner",
+                recovery_action="Ask the owner for a yes covering this exactly, then send again.")
+        return resolved, None
+
     def _p5_gate(self, command: dict):
         try:
             answer = self.full_funnel_gate.may_start(command["client_id"], command["run_id"], P5_STEP)
@@ -178,12 +226,14 @@ class Skill44Adapter(WiringMixin):
         data = (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
         return self.host.keep_file(client_id, run_id, rel_path, data)
 
-    def _write_env(self, command: dict, grant: dict, *, plan_obj: Any, draft_only: bool = True) -> dict:
+    def _write_env(self, command: dict, resolved: dict, *, draft_only: bool = True) -> dict:
+        # Every field Skill 44's gate compares comes from the verified owner decision the bridge
+        # resolved: the minted approval id, the yes's action and object key, and its plan hash.
         return {
-            "CAF_APPROVAL_ID": grant["approval_id"],
-            "CAF_WRITE_ACTION": command["action"],
-            "CAF_OBJECT_KEY": f"{command['target']['kind']}:{command['target']['id']}",
-            "CAF_PLAN_SHA256": handoff.sha256_hex(handoff.canonical_bytes(plan_obj)),
+            "CAF_APPROVAL_ID": resolved["approval_id"],
+            "CAF_WRITE_ACTION": resolved["action"],
+            "CAF_OBJECT_KEY": resolved["object_key"],
+            "CAF_PLAN_SHA256": resolved["plan_sha256"],
             "CAF_DRAFT_ONLY": "true" if draft_only else "false",
             "CAF_DATA_DIR": os.path.join(self.host.run_folder(command["client_id"], command["run_id"]), ".caf"),
         }
@@ -286,10 +336,12 @@ class Skill44Adapter(WiringMixin):
         if not isinstance(values, dict):
             return self._refused(command, "values must be an object.", failure_code="invalid_input",
                                  recovery_action="Send the values to write.")
+        resolved, refused = self._resolve_gate(command, grant, kind="automation_write")
+        if refused:
+            return refused
         client, run = command["client_id"], command["run_id"]
         run_folder = self.host.run_folder(client, run)
-        env = self._write_env(command, grant, plan_obj={"action": command["action"],
-                                                        "object": self._object_ref(command), "values": values})
+        env = self._write_env(command, resolved)
         if what == "custom_field":
             name = values.get("name")
             if not isinstance(name, str) or not name.strip():
