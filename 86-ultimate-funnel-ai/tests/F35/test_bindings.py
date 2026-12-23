@@ -240,12 +240,12 @@ class TestDestinationAndLabelIsolation(unittest.TestCase):
         good = [google(), tiktok(), google(client="client-b", **GOOGLE_B), tiktok(client="client-b", **TIKTOK_B)]
         self.assertEqual(4, len(channels.bind_all(good)))
         pairs = [
-            (google(), google(client="client-b", ga4_measurement_id="G-TEST0001", ads_customer_id="AW-7654321")),
-            (google(), google(client="client-b", ads_customer_id="AW-1234567")),
-            (google(), google(client="client-b", registration_label="reg-label-a")),
-            (google(), google(client="client-b", purchase_label="purchase-label-a")),
-            (tiktok(), tiktok(client="client-b", pixel_id="CTESTPIXEL01")),
-            (tiktok(), tiktok(client="client-b", advertiser_id="700001")),
+            (google(), google(client="client-b", **{**GOOGLE_B, "ga4_measurement_id": "G-TEST0001"})),
+            (google(), google(client="client-b", **{**GOOGLE_B, "ads_customer_id": "AW-1234567"})),
+            (google(), google(client="client-b", **{**GOOGLE_B, "registration_label": "reg-label-a"})),
+            (google(), google(client="client-b", **{**GOOGLE_B, "purchase_label": "purchase-label-a"})),
+            (tiktok(), tiktok(client="client-b", **{**TIKTOK_B, "pixel_id": "CTESTPIXEL01"})),
+            (tiktok(), tiktok(client="client-b", **{**TIKTOK_B, "advertiser_id": "700001"})),
         ]
         for first, second in pairs:
             with self.assertRaises(interfaces.Conflict):
