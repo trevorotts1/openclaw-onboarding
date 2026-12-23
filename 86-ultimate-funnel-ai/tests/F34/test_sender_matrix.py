@@ -3,13 +3,17 @@ Events and CAPI; overlapping owners, mismatched identifiers and native-as-websit
 
     cd 86-ultimate-funnel-ai && python3 -m unittest discover -s tests/F34 -p 'test_*.py' -v
 """
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from ufa.core.contracts import contract_tests, records  # noqa: E402
+from ufa.adapters.forms import Forms  # noqa: E402
+from ufa.core.authority import Authority  # noqa: E402
+from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
 from ufa.measurement import gtm  # noqa: E402
 from ufa.measurement.meta import (  # noqa: E402
     ACTIONS, CONSENT_KEYS, META_EVENT, SENDERS, MetaRefusal, matrix, meta_event_for, plan_senders, trace_action,
@@ -238,6 +242,56 @@ class TestTraceOneAction(unittest.TestCase):
         ok = trace_action("registration", binding=binding(), declarations=declarations,
                           tracking_plan=tracking_plan(), forms_plan=forms_plan(), page_key="solo")
         self.assertFalse(ok["blocked"], ok["blocks"])
+
+    def test_the_form_plan_is_f24s_own_plan_and_traces_cleanly(self):
+        """The real F24 adapter and the real F33 tracking plan feed the trace (the pair tested together)."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = str(Path(folder.name))
+
+        def fake_caf(argv, environment, folder_path, input_text, timeout_seconds):
+            def says(payload):
+                return {"exit_code": 0, "output": json.dumps(payload), "error_output": "", "timed_out": False}
+            if "custom-fields" in argv and "create" not in argv:
+                return says({"customFields": [{"id": "field-1", "name": "zhc_visit_ref", "dataType": "TEXT"}]})
+            if "locations" in argv and "tags" in argv:
+                return says({"tags": [{"id": "tag-1", "name": "ufa-solo-a"}]})
+            return {"exit_code": 2, "output": "", "error_output": "unknown command", "timed_out": False}
+
+        clock = stand_ins.Clock()
+        host = stand_ins.OpenClawHostStandIn(root, settings={"CAF_ALLOWED_LOCATION_IDS": "location-a"},
+                                             skills={44: str(Path(root) / "44-convert-and-flow-operator")},
+                                             child=fake_caf)
+        approvals = stand_ins.ApprovalsStandIn(now=clock)
+        approvals.plant(records.check_shape("approval", {
+            "approval_id": "approval-1", "client_id": "client-a", "location_id": "location-a", "run_id": "run-a",
+            "request": {"kind": "automation_write", "action": "form.prerequisites",
+                        "object": {"kind": "form", "id": "run-a:solo"},
+                        "plan": "Settle the fields and tags the form needs.", "audience": "Solo owners",
+                        "amount": None, "expires_at": "2027-01-01T00:00:00Z", "undo": "Remove unwanted fields by hand."},
+            "status": "approved", "decided_by": {"kind": "owner", "id": "owner-1"},
+            "decided_at": "2026-12-22T14:30:00Z", "decided_in": "chat"}))
+        forms = Forms(host=host, authority=Authority(approvals, stand_ins.StoreStandIn(now=clock), clock),
+                      access=stand_ins.ModuleStandIn("access", answers={"binding": contract_tests.example("binding")}),
+                      intake=None, now=clock)
+        asked = contract_tests.example("command", action="form.prerequisites", target={"kind": "form", "id": "run-a:solo"},
+                                       expected_revision=0, approval_refs=["approval-1"], inputs={
+                                           "page_key": "solo",
+                                           "fields": [{"key": "visit_ref", "label": "Visit reference", "type": "hidden"}],
+                                           "tags": ["ufa-solo-a"]})
+        result = records.check("result", forms.handle(asked))
+        self.assertEqual("done", result["state"], result["message"])
+        f24_plan = json.loads(host.fetch_file("client-a", "run-a", result["details"]["plan_file"]).decode("utf-8"))
+        self.assertEqual("form_dependency_plan", f24_plan["kind"])
+
+        trace = trace_action("registration", binding=binding(),
+                             declarations=[decl("gtm", "registration", event_id_source="outcome_key"),
+                                           decl("capi", "registration", event_id_source="outcome_key")],
+                             tracking_plan=tracking_plan(), forms_plan=f24_plan, page_key="solo")
+        self.assertFalse(trace["blocked"], trace["blocks"])
+        self.assertEqual("gtm", trace["dual"]["browser"])
+        self.assertEqual({"page_key": "solo", "visit_reference": "visit_ref", "tags": ["ufa-solo-a"]},
+                         trace["evidence"]["forms_plan"])
 
     def test_the_trace_reads_only_this_pages_declarations(self):
         declarations = [decl("native_events", "PageView", page_key="solo"),
