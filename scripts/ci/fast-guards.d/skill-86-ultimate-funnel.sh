@@ -422,6 +422,12 @@ def outside_write_hits(source: str, filename: str):
     """Write calls whose target is a constant outside the skill folder or a run folder."""
     tree = ast.parse(source)
     hits = []
+    module_names = {"os", "shutil"}
+    for imp in ast.walk(tree):
+        if isinstance(imp, ast.Import):
+            for alias in imp.names:
+                if alias.name.split(".")[0] in ("os", "shutil"):
+                    module_names.add(alias.asname or alias.name.split(".")[0])
 
     def cstr(node):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -464,12 +470,23 @@ def outside_write_hits(source: str, filename: str):
             if target and suspicious(target):
                 hits.append((filename, node.lineno, target))
         elif fname in ("remove", "unlink", "rename", "replace", "copy", "copyfile", "move", "rmtree", "makedirs"):
+            # str.replace(old, new[, count]) is text, never a write; Path.replace(target) takes one
+            # target and os.replace(src, dst) is a module call.
+            if (fname == "replace" and isinstance(fn, ast.Attribute) and len(node.args) >= 2
+                    and not (isinstance(fn.value, ast.Name) and fn.value.id in module_names)):
+                continue
             for arg in (node.args or [])[:2]:
                 target = cstr(arg)
                 if target and suspicious(target):
                     hits.append((filename, node.lineno, target))
     return hits
 
+
+# Prove the write scanner leaves string replace alone and still catches real writes to constant paths.
+assert outside_write_hits('def f(rel):\n    return rel.replace(os.sep, "/")\n', "planted") == [], "F07-A9: str.replace false positive"
+assert outside_write_hits('open("/tmp/x", "w")\n', "planted"), "F07-A9: positive control missed open write"
+assert outside_write_hits('import os\nos.replace("/tmp/a", "/tmp/b")\n', "planted"), "F07-A9: positive control missed os.replace"
+assert outside_write_hits('from pathlib import Path\nPath("x").replace("/tmp/y")\n', "planted"), "F07-A9: positive control missed Path.replace"
 
 ufa_dir = SKILL / "ufa"
 py_files = sorted(ufa_dir.rglob("*.py"))
