@@ -18,6 +18,7 @@ from pathlib import Path
 SKILL = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILL))
 from ufa.adapters.access.access import Access  # noqa: E402
+from ufa.adapters.approvals.adapter import plan_sha256  # noqa: E402
 from ufa.campaign.commands import Dispatcher  # noqa: E402
 from ufa.core.authority import Authority  # noqa: E402
 from ufa.core.contracts import contract_tests, interfaces, records, stand_ins  # noqa: E402
@@ -31,6 +32,20 @@ NAME = "UFA opportunity-pipeline"
 STAGES = ["New", "Registered", "Qualified", "Booked", "Attended", "Won", "Lost"]
 SETTINGS = {"GOHIGHLEVEL_API_KEY": "made-up-access-value", "GOHIGHLEVEL_LOCATION_ID": "location-a",
             "MISSION_CONTROL_URL": "http://127.0.0.1:9", "MC_API_TOKEN": "made-up-board-value"}
+
+
+def gate_values(approvals, client_id, run_id, approval_id):
+    """The planted yes as the approvals part gives it to Skill 44: under Command Center's minted id."""
+    approval = approvals.read(client_id, approval_id)
+    if approval is None or approval["run_id"] != run_id:
+        raise interfaces.NotAuthorized("there is no such approval for this client and campaign")
+    if approval["status"] != "approved":
+        raise interfaces.NotAuthorized(f"the approval is {approval['status']}; a write needs the owner's current yes")
+    request = approval["request"]
+    return {"approval_id": "minted-" + approval_id, "action": request["action"],
+            "object_key": request["object"]["id"],
+            "plan_sha256": plan_sha256(approval["client_id"], approval["location_id"], approval["run_id"], request),
+            "scope": None}
 
 
 class Location:
@@ -96,6 +111,7 @@ class World(unittest.TestCase):
         for name in ("binding", "campaign"):
             self.store.put(name, contract_tests.example(name))
         self.approvals = stand_ins.ApprovalsStandIn(now=self.now)
+        self.approvals.read_for_write_gate = lambda client_id, run_id, approval_id: gate_values(self.approvals, client_id, run_id, approval_id)
         self.authority = Authority(self.approvals, self.store, self.now)
         self.number = 0
         self.module = self.new_module()
@@ -398,7 +414,8 @@ class TestTheInstall(World):
 
     def test_the_pipeline_is_made_and_bound_and_the_rest_is_exact_steps(self):
         planned = self.plan()
-        result = self.install(planned)
+        refs = self.yes(planned["approval_request"])
+        result = self.install(planned, approval_refs=refs)
         details, write = result["details"], self.here.writes[0]
         self.assertEqual((NAME, STAGES), (write["name"], write["stages"]))
         self.assertEqual({PIPELINE: self.here.lists["pipelines"][0]["id"]}, details["bound"])
@@ -410,6 +427,7 @@ class TestTheInstall(World):
                          (environment["CAF_WRITE_ACTION"], environment["CAF_OBJECT_KEY"], environment["CAF_DRAFT_ONLY"]))
         self.assertEqual(snapshot.digest({"client_id": "client-a", "location_id": "location-a", "run_id": "run-a", "request": planned["approval_request"]}),
                          environment["CAF_PLAN_SHA256"], "the plan digest the approval bridge binds")
+        self.assertEqual("minted-" + refs[0], environment["CAF_APPROVAL_ID"], "the minted id the gate looks up, not the request id")
         self.assertNotIn("made-up-access-value", json.dumps(result) + json.dumps(self.record()))
 
     def test_what_was_loaded_by_hand_is_found_bound_and_its_switch_read(self):

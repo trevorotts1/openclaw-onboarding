@@ -171,7 +171,7 @@ class TestAgentCannotImpersonate(unittest.TestCase):
 
     def test_the_adapter_has_no_way_to_decide_and_the_child_names_no_decision_route(self):
         public = sorted(name for name in dir(Approvals) if not name.startswith("_"))
-        self.assertEqual(["copy_for_publish_gate", "handle", "module", "read"], public)
+        self.assertEqual(["copy_for_publish_gate", "handle", "module", "read", "read_for_write_gate"], public)
         for word in ("decide", "approve", "mint", "create", "grant", "owner_decides"):
             for name in public:
                 self.assertNotIn(word, name.lower())
@@ -239,6 +239,134 @@ class TestAgentCannotImpersonate(unittest.TestCase):
             self.assertEqual({"kind": "owner", "id": "owner-" + hashlib.sha256(OWNER.encode()).hexdigest()[:24]},
                              approval["decided_by"])
             self.assertNotIn("worker-1", json.dumps(approval))
+
+
+class TestTheYesAsSkill44sGateReadsIt(unittest.TestCase):
+    """F26FU2: the write gate looks a yes up by the minted id; only this adapter turns one id into the other."""
+
+    def test_the_minted_id_comes_from_the_same_verified_yes_and_from_nothing_else(self):
+        request = make_request("automation_write", "records.write", {"kind": "field", "id": "run-a:audience"})
+        with World() as w:
+            approval_id, _ = ask_ok(w, request)
+
+            def refused(why, client_id="client-a", run_id="run-a"):
+                with self.assertRaisesRegex(NotAuthorized, why):
+                    w.adapter.read_for_write_gate(client_id, run_id, approval_id)
+
+            refused("pending")
+            w.cc.owner_decides(approval_id)
+            minted = w.cc.requests[approval_id]["approval_id"]
+            launch = w.cc.launch[minted]
+            self.assertNotEqual(approval_id, minted)
+            self.assertEqual({"approval_id": minted, "action": "records.write", "object_key": "run-a:audience",
+                              "plan_sha256": plan_sha256("client-a", "location-a", "run-a", request),
+                              "scope": launch["scope"]},
+                             w.adapter.read_for_write_gate("client-a", "run-a", approval_id))
+            self.assertEqual(approval_id, w.adapter.read("client-a", approval_id)["approval_id"])
+            with self.assertRaises(NotAuthorized):
+                w.adapter.read_for_write_gate("client-a", "run-a", minted)
+            refused("no such approval", client_id="client-b")
+            refused("no such approval", run_id="run-b")
+            w.cc.corrupt_launch(minted, object_key="run-a:other")
+            refused("no such approval")
+            w.cc.corrupt_launch(minted, object_key="run-a:audience")
+            w.cc.revoke(minted)
+            refused("revoked")
+
+    def test_a_yes_from_the_machines_own_bearer_is_not_the_owners(self):
+        with World() as w:
+            page = {"kind": "page", "id": "run-a:solo:A", "revision": 1}
+            approval_id, _ = ask_ok(w, make_request("publish", "page.publish", page))
+            w.cc.owner_decides(approval_id, approver="operator:api")
+            seen = records.check_shape("approval", w.adapter.read("client-a", approval_id))
+            self.assertEqual(("pending", None), (seen["status"], seen["decided_by"]))
+            with self.assertRaisesRegex(NotAuthorized, "the owner did not decide it"):
+                Authority(approvals=w.adapter, store=w.store, now=w.now).check(
+                    contract_tests.command("page.publish", approval_refs=[approval_id]), "publish", page)
+            for refused in (lambda: w.adapter.copy_for_publish_gate("client-a", "run-a", approval_id, ["page-1"]),
+                            lambda: w.adapter.read_for_write_gate("client-a", "run-a", approval_id)):
+                with self.assertRaises(NotAuthorized):
+                    refused()
+
+
+class TestPlanAnswers(unittest.TestCase):
+    """F26FU4-A1, A2, A3: a plan_build request may carry the owner's two answers; nothing else may."""
+
+    FLOW = {"kind": "workflow", "id": "run-a:solo"}
+
+    def plan_request(self, reentry="ONCE"):
+        return {**make_request("plan_build", "follow_up.draft", self.FLOW),
+                "plan_answers": {"publish": "DRAFT", "reentry": reentry}}
+
+    def test_the_answers_are_sent_covered_by_the_plan_hash_and_read_back(self):
+        for reentry, words in (("ONCE", "once only"), ("ALLOW-MULTIPLE", "more than once")):
+            with self.subTest(reentry), World() as w:
+                request = self.plan_request(reentry)
+                approval_id, _ = ask_ok(w, request)
+                post = w.asked()
+                self.assertEqual({"publish": "DRAFT", "reentry": reentry}, post["body"]["plan_answers"])
+                self.assertEqual(plan_sha256("client-a", "location-a", "run-a", request),
+                                 post["body"]["plan_sha256"])
+                self.assertIn("only drafted, not switched on", post["body"]["summary"])
+                self.assertIn(words, post["body"]["summary"])
+                self.assertEqual(request, w.adapter.read("client-a", approval_id)["request"])
+                w.cc.owner_decides(approval_id, via="page")
+                approved = w.adapter.read("client-a", approval_id)
+                self.assertEqual(("approved", "2026-12-29T14:30:00Z",
+                                  {**request, "expires_at": "2026-12-29T14:30:00Z"}),
+                                 (approved["status"], approved["request"]["expires_at"], approved["request"]))
+                launch = w.cc.launch[w.cc.requests[approval_id]["approval_id"]]
+                self.assertEqual(["publish:DRAFT", f"reentry:{reentry}"], launch["scope"])
+                grant = Authority(approvals=w.adapter, store=w.store, now=w.now).check(
+                    contract_tests.command("follow_up.draft", approval_refs=[approval_id]),
+                    "plan_build", self.FLOW)
+                self.assertEqual(approval_id, grant["approval_id"])
+
+    def test_the_answers_change_the_plan_hash_so_a_different_answer_is_a_new_request(self):
+        with World() as w:
+            first, _ = ask_ok(w, self.plan_request("ONCE"))
+            second, _ = ask_ok(w, self.plan_request("ALLOW-MULTIPLE"), command_id="ask-2", request_key="key-2")
+            self.assertNotEqual(first, second)
+            self.assertEqual(2, len(w.cc.requests))
+
+    def test_the_answers_are_refused_on_any_other_kind_in_plain_words(self):
+        answers = {"publish": "DRAFT", "reentry": "ONCE"}
+        with World() as w:
+            for number, (kind, action, obj) in enumerate((
+                    ("publish", "page.publish", {"kind": "page", "id": "run-a:solo:A"}),
+                    ("automation_write", "follow_up.draft", self.FLOW),
+                    ("paid_launch", "ads.launch", {"kind": "ad_set", "id": "ads-1"}),
+                    ("report_delivery", "report.send", {"kind": "report", "id": "report-1"})), 1):
+                request = {**make_request(kind, action, obj), "plan_answers": answers}
+                result = w.adapter.handle(ask_command(request, command_id=f"bad-{number}",
+                                                      request_key=f"bad-key-{number}"))
+                self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]), kind)
+                self.assertIn("plan_build", result["message"])
+                self.assertTrue(result["recovery_action"])
+            self.assertEqual([], w.cc.http_calls, "nothing reached Command Center")
+
+    def test_malformed_answers_never_leave_the_engine(self):
+        bad = ({"publish": "LIVE", "reentry": "ONCE"}, {"publish": "DRAFT"},
+               {"publish": "DRAFT", "reentry": "ONCE", "extra": 1}, {"publish": "draft", "reentry": "once"},
+               None, "publish:DRAFT, reentry:ONCE")
+        with World() as w:
+            for number, answers in enumerate(bad, 1):
+                request = {**self.plan_request(), "plan_answers": answers}
+                with self.assertRaises(records.ContractError, msg=repr(answers)):
+                    w.adapter.handle(ask_command(request, command_id=f"malformed-{number}",
+                                                 request_key=f"malformed-key-{number}"))
+            self.assertEqual([], w.cc.http_calls)
+
+    def test_a_request_without_the_field_sends_exactly_the_base_body(self):
+        with World() as w:
+            request = make_request("plan_build", "page_set.build", {"kind": "funnel", "id": "run-a:class"})
+            approval_id, _ = ask_ok(w, request)
+            post = w.asked()
+            self.assertEqual({"kind", "location_id", "action", "object_key", "plan_sha256", "title",
+                              "summary", "preview", "requested_by", "expires_at"}, set(post["body"]))
+            self.assertNotIn("plan_answers", post["body"])
+            self.assertNotIn("Follow-up:", post["body"]["summary"])
+            self.assertEqual(request, w.adapter.read("client-a", approval_id)["request"])
 
 
 class TestNoSpendUnderARoutingPolicy(unittest.TestCase):

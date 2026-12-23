@@ -106,6 +106,13 @@ class TestEachElementMatchesThePromise(unittest.TestCase):
         problems = promise.check(strip_only, body(), brief(), unconfirmed, self.destination)
         self.assertTrue(any(p.startswith("proof:") and "no supplied proof" in p for p in problems), problems)
 
+    def test_proof_confirmed_tells_the_check_proof_exists_without_the_offers_words(self):
+        strip = '<section data-block="proof-strip"><p>Over 2,000 students</p></section>'
+        html = rig.FIXTURE_HTML.replace("</body>", strip + "</body>")
+        self.assertEqual([], promise.check(html, body(), None, None, self.destination, None, proof_confirmed=True))
+        problems = promise.check(html, body(), None, None, self.destination, None)
+        self.assertTrue(any(p.startswith("proof:") and "no supplied proof" in p for p in problems), problems)
+
 
 class TestTheBuildRefusesAPageThatDoesNotMatch(unittest.TestCase):
     def test_a_mismatched_page_is_not_finished_and_names_the_line(self):

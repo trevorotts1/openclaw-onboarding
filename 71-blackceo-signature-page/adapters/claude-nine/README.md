@@ -29,6 +29,11 @@ How `scripts/swarm_runner.py` spawns one worker per item under Claude-Nine, the 
 - **swarm_mode declaration.** Runs under this adapter declare `swarm_mode: swarm` in `private/runner-state.json` when subagents actually spawned in parallel.
 - **Sequential fallback.** Where the harness cannot spawn isolated subagents, the runner declares the fallback in `private/runner-fallback.json` in the format `references/runtime-adapters.md` specifies, runs items one at a time through the same briefs and gate commands, and declares `swarm_mode: sequential-fallback`. Reviews performed by the same session that authored an item are stamped SELF-REVIEWED; the fallback never presents them as independent.
 
+**What the runner does now (D16FU5).** This replaces the command and the session id in the first two points above, which are out of date. The runner starts `claude --print --session-id {session_uuid} {brief_text}` with no shell and fills in both values itself:
+
+- `{brief_text}` is the rendered brief's whole text, passed as one argument: it is the subagent's prompt.
+- `{session_uuid}` is a new random UUID at every start, a retry and a review included. The runner stores that UUID per item as the session, whatever the subagent prints, and review stamping uses it.
+
 ## The look and repair loop under Claude-Nine (D16)
 
 Who does the looking is the one thing that differs: under claude-nine a reviewer subagent does it, its model coming through 9Router rather than a hardcoded provider, started in its own session and never the builder's session. The sight test comes first for that subagent exactly as for an OpenClaw reviewer session: it reads the word on `sight_test.picture`, runs `scripts/visual_check.py sight-test`, then scores the packet and writes the same Review Receipt v2 files with `scripts/write_review.py`. Both runtimes share the same packet, the same written standard and `scripts/visual_repair.py` (at most three repair rounds; copy never changed; a version marker never written by the reviewer), and the same `item_blocked` / `item_closed` look events.

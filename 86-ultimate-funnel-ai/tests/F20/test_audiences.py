@@ -2,6 +2,7 @@
 import ast
 import copy
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
 from ufa.core.contracts.interfaces import NoClient, NotAuthorized, NotAvailable, Refusal  # noqa: E402
+from ufa.core.store import Store, StoreConnector  # noqa: E402
 from ufa.campaign.audiences import (EXCLUSION_PRECEDENCE, MAX_RETRY_SECONDS, RESTRICTED_CATEGORIES,  # noqa: E402
                                     UPLOAD_ACTION, UPLOAD_APPROVAL_KIND, Suppression, exclusion_for, may_send,
                                     retry_delay)
@@ -97,11 +99,14 @@ def command(**changes):
 class EngineCase(unittest.TestCase):
     """One in-memory engine with the F01 stand-ins and a clock that moves only when a test moves it."""
 
+    def new_store(self):
+        return None
+
     def engine(self, contacts=(), playbooks=None, routes=True):
         self.clock = stand_ins.Clock(NOW)
         self.approvals = stand_ins.ApprovalsStandIn(now=self.clock)
         self.authority = stand_ins.AuthorityStandIn(self.approvals, now=self.clock)
-        self.audiences = Suppression(playbooks or PlaybooksFor(), self.authority, now=self.clock,
+        self.audiences = Suppression(playbooks or PlaybooksFor(), self.authority, store=self.new_store(), now=self.clock,
                                      routes=stand_ins.RoutesStandIn() if routes is True else routes,
                                      contacts=list(contacts))
         return self.audiences
@@ -702,6 +707,170 @@ class TestUnapprovedUpload(EngineCase):
         payload = self.audiences.gate_upload("client-a", plan, command())
         self.assertNotIn("@", records.canonical(payload))
         self.assertTrue(all(isinstance(c, str) and " " not in c for c in payload["contact_ids"]))
+
+
+class WithAStore:
+    """The rows above again, on an object that keeps what it learns."""
+
+    def new_store(self):
+        store = stand_ins.StoreStandIn(now=self.clock)
+        store.put("campaign", contract_tests.example("campaign"))
+        return store
+
+
+class TestProviderReconciliationWithAStore(WithAStore, TestProviderReconciliation):
+    pass
+
+
+class TestUnapprovedUploadWithAStore(WithAStore, TestUnapprovedUpload):
+    pass
+
+
+class TestFactsAreKept(EngineCase):
+    """F20FU1: a fact learned in reconcile is kept in the store, so the next process still honours it."""
+
+    PEOPLE = [fact("first"), fact("goal")]
+    OPT_OUT = {"contact_id": "first", "kind": "opt_out", "event_at": AT_1D, "source": "meta"}
+
+    def setUp(self):
+        self.engine()
+        self.approve()
+        self.make_store()
+        self.opened().put("campaign", contract_tests.example("campaign"))
+
+    def make_store(self):
+        store = stand_ins.StoreStandIn(now=self.clock)
+        self.opened = lambda: store
+
+    def process(self, contacts=()):
+        """A new object on the same store, told only `contacts`, with the same owner's approvals."""
+        return Suppression(PlaybooksFor(), self.authority, store=self.opened(), now=self.clock,
+                           routes=stand_ins.RoutesStandIn(), contacts=list(contacts))
+
+    def excluded(self, contact_id="first"):
+        """What a process that was told nothing answers."""
+        return self.process().check("client-a", contact_id, "retargeting")["excluded"]
+
+    def test_an_opt_out_survives_a_new_object(self):
+        one = self.process(self.PEOPLE)
+        plan = one.build_audience("client-a", spec())
+        self.assertEqual(["first", "goal"], one.gate_upload("client-a", plan, command())["contact_ids"])
+        one.reconcile("client-a", plan, [self.OPT_OUT])
+        # The next process is told the old list again by a source that missed the opt-out, or is told nothing.
+        for told in (self.PEOPLE, []):
+            two = self.process(told)
+            answer = two.check("client-a", "first", "retargeting")
+            self.assertIsNotNone(answer, "the opt-out itself is known, not only that nothing is known")
+            self.assertIs(True, answer["excluded"])
+            self.assertIn("asked to stop", answer["reason"])
+            with self.assertRaisesRegex(Refusal, "changed since it was reviewed"):
+                two.gate_upload("client-a", plan, command())
+        self.assertIs(False, self.process(self.PEOPLE).check("client-a", "goal", "retargeting")["excluded"],
+                      "nobody else is stopped")
+
+    def test_a_newer_fact_replaces_the_stored_one_and_an_older_one_never_does(self):
+        def consent(value, at):
+            return {**self.OPT_OUT, "kind": "consent", "event_at": at, "value": value}
+
+        plan = self.process(self.PEOPLE).build_audience("client-a", spec())
+        for value, at, excluded, revision in (("denied", AT_2D, True, 1), ("granted", AT_30D, True, 1),
+                                              ("granted", AT_1D, False, 2), ("denied", AT_2D, False, 2)):
+            self.process(self.PEOPLE).reconcile("client-a", plan, [consent(value, at)])
+            self.assertIs(excluded, self.excluded(), (value, at))
+            self.assertEqual(revision, self.opened().get("client-a", "contact_fact", "first")["revision"], (value, at))
+        self.process().reconcile("client-a", plan, [self.OPT_OUT, consent("granted", "2026-12-22T00:00:00Z")])
+        self.assertIs(True, self.excluded(), "a later consent does not undo an opt-out")
+        for later, excluded in (({"suppressed": False}, False), ({"consent": {"retargeting": "denied"}}, True)):
+            self.process().remember({"client_id": "client-a", "contact_id": "first", **later})
+            self.assertIs(excluded, self.excluded(), later)
+
+    def test_a_stored_fact_is_one_clients_and_holds_no_personal_detail(self):
+        one = self.process([*self.PEOPLE, fact("first", client_id="client-b")])
+        plan = one.build_audience("client-a", spec())
+        for _ in range(2):
+            one.reconcile("client-a", plan, [self.OPT_OUT])
+        kept = self.opened().find("client-a", "contact_fact")
+        self.assertEqual([("client-a", "run-a", "contact_fact", "first", 1)], [
+            tuple(row[key] for key in ("client_id", "run_id", "kind", "record_id", "revision")) for row in kept],
+            "only what was learned is written, once, under the opaque contact id")
+        self.assertEqual({"client_id", "contact_id", "run_id", "consent", "suppressed", "completed_goals",
+                          "behaviors", "returning", "visits", "provider"}, set(kept[0]["body"]))
+        self.assertEqual([], self.opened().find("client-b", "contact_fact"))
+        two = self.process()
+        self.assertIsNone(two.check("client-b", "first", "retargeting"), "another client's fact is never read")
+        self.assertIsNone(two.check("client-a", "goal", "retargeting"), "no fact still means do not send")
+        with self.assertRaises(NoClient):
+            two.check("", "first", "retargeting")
+
+    def test_an_object_that_was_already_there_honours_what_another_one_learned(self):
+        early, late = self.process(self.PEOPLE), self.process(self.PEOPLE)
+        plan = early.build_audience("client-a", spec())
+        late.reconcile("client-a", plan, [self.OPT_OUT])
+        with self.assertRaisesRegex(Refusal, "changed since it was reviewed"):
+            early.gate_upload("client-a", plan, command())
+        self.assertIs(True, early.check("client-a", "first", "retargeting")["excluded"])
+        early.reconcile("client-a", plan, [{**self.OPT_OUT, "kind": "add"}])
+        self.assertIs(True, self.excluded(), "the older object never writes over the opt-out")
+        early.remember({"client_id": "client-a", "contact_id": "goal", "suppressed": True})
+        late.reconcile("client-a", plan, [{**self.OPT_OUT, "contact_id": "goal", "kind": "consent", "value": "granted"}])
+        self.assertIs(True, early.check("client-a", "goal", "retargeting")["excluded"], "nor does the store lift one it was told")
+
+    def test_a_stop_stands_whether_the_store_or_the_list_told_again_says_it(self):
+        member = {"value": "added", "at": AT_2D, "source": "meta"}
+        plan = self.process(self.PEOPLE).build_audience("client-a", spec())
+        stops = [{"kind": "opt_out"}, {"kind": "consent", "value": "denied"}, {"kind": "consent", "value": "unknown"},
+                 {"kind": "goal_completed", "value": "registration"}, {"kind": "remove"}]
+        for number, stop in enumerate(stops):
+            who = f"stopped-{number}"
+            old = fact(who, consent="granted", provider={"audience-1": member, "audience-2": member})
+            self.process([old]).reconcile("client-a", plan, [{**self.OPT_OUT, "contact_id": who, **stop}])
+            for told in ([], [old]):
+                self.assertFalse(may_send(self.process(told).check("client-a", who, "retargeting")), (stop, told))
+            self.assertEqual([who], [row["contact_id"] for row in self.process([old]).build_audience("client-a", spec())["excluded"]])
+        opt_in = {**self.OPT_OUT, "contact_id": "in", "kind": "consent", "value": "granted"}
+        self.process().reconcile("client-a", plan, [opt_in, {**opt_in, "kind": "add", "value": None, "event_at": AT_2D}])
+        for says, sends in (({}, True), ({"consent": {}}, True), ({"consent": "denied"}, False),
+                            ({"consent": {"retargeting": "denied"}}, False), ({"consent": None}, False),
+                            ({"suppressed": True}, False), ({"completed_goals": ["registration"]}, False),
+                            ({"provider": {"audience-1": {**member, "value": "removed"}}}, False),
+                            ({"provider": {"audience-1": {**member, "value": "removed", "at": AT_30D}}}, True)):
+            told = {"client_id": "client-a", "contact_id": "in", **says}
+            self.assertIs(sends, may_send(self.process([told]).check("client-a", "in", "retargeting")), says)
+        self.assertTrue(may_send(self.process().check("client-a", "in", "retargeting")), "a list never changes the store")
+
+    def test_an_upload_reviewed_before_a_restart_still_passes_when_nothing_changed(self):
+        one = self.process([fact("first"), fact("goal", returning=True)])
+        plan = one.build_audience("client-a", spec())
+        plan = one.reconcile("client-a", plan, [{**self.OPT_OUT, "contact_id": who, "kind": "add"} for who in ("first", "goal")])
+        payload = self.process().gate_upload("client-a", plan, command())
+        self.assertEqual({"first_time": ["first"], "returning": ["goal"]}, payload["groups"])
+
+    def test_facts_that_cannot_be_kept_are_refused_and_nothing_changes(self):
+        self.make_store()  # an empty store: the run has no campaign, so its workspace and location are not known
+        one = self.process(self.PEOPLE)
+        plan = one.build_audience("client-a", spec())
+        self.assertEqual(plan, one.reconcile("client-a", plan, []))
+        with self.assertRaisesRegex(Refusal, "no campaign"):
+            one.reconcile("client-a", plan, [self.OPT_OUT])
+        self.assertIs(False, one.check("client-a", "first", "retargeting")["excluded"])
+        self.assertEqual([], self.opened().find("client-a", "contact_fact"))
+
+
+class TestFactsAreKeptInTheRealStore(TestFactsAreKept):
+    """The same rows on F04's store, opened again from its file for every object, as a new process does."""
+
+    def make_store(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = str(Path(folder.name) / "store.db")
+
+        def opened():
+            store = Store(now=self.clock, host=stand_ins.OpenClawHostStandIn(
+                folder.name, connect=lambda: StoreConnector().connect(path)))
+            self.addCleanup(store._conn.close)
+            return store
+
+        self.opened = opened
 
 
 if __name__ == "__main__":

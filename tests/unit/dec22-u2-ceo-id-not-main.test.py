@@ -539,6 +539,8 @@ class Cond4EndToEnd(_TmpCase):
                 entries.pop(aid)
         cfg["bindings"] = [b for b in cfg.get("bindings") or [] if b.get("agentId") in entries]
         (dst / "openclaw.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        from test_core_ceo_routing import make_cc_db  # lazy: routing imports build_tree from core09
+        make_cc_db(dst)  # the board a real box carries (prove 5/9)
         return dst
 
     def _run(self, root, *extra):

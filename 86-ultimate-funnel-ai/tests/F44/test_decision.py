@@ -169,6 +169,20 @@ class TestGatesAndVerdicts(DecisionCase):
         self.assertEqual("recommend_b", ready["verdict"])
         self.assertEqual("2027-01-12T00:00:00Z", ready["cutoff"])
 
+    def test_the_four_argument_call_still_respects_the_clock(self):
+        self.calc = decision.DecisionCalculator(now=self.clock, started_at_of=lambda e: "2026-12-21T14:30:00Z")
+        found = self.decide(counts(700, 70, mature=QUALITY_OK_A), counts(700, 112, mature=QUALITY_OK_B))
+        self.assertEqual("wait", found["verdict"])
+        self.assertIn("The clock is not ready", found["reason"])
+        self.assertIsNone(found["number_verdict"])
+
+    def test_no_recorded_start_waits(self):
+        self.calc = decision.DecisionCalculator(now=self.clock, started_at_of=lambda e: None)
+        found = self.decide(counts(700, 70, mature=QUALITY_OK_A), counts(700, 112, mature=QUALITY_OK_B))
+        self.assertEqual("wait", found["verdict"])
+        self.assertEqual("The test has no recorded start, so the clock cannot be checked.", found["reason"])
+        self.assertIsNone(found["number_verdict"])
+
     def test_a_zero_mature_base_with_no_minimum_returns_a_checked_decision(self):
         experiment = example("experiment", quality={**example("experiment")["quality"], "min_mature_per_arm": 0})
         for mature_a, mature_b in (({"registration": 0, "attendance": 56}, {"registration": 0, "attendance": 91}),

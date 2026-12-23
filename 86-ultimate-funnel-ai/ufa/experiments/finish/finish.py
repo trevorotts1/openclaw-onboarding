@@ -167,12 +167,12 @@ class Finish:
 
     def __init__(self, store: Any, host: Any, now: Any = None, *, authority: Any = None, history: Any = None,
                  skill06: Any = None, recovery: Any = None, learning_ledger: Any = None,
-                 http_get: Optional[Any] = None) -> None:
+                 http_get: Optional[Any] = None, fetch: Optional[Any] = None) -> None:
         self.store, self.host = store, host
         self.now = now if now is not None else (lambda: datetime.now(timezone.utc))
         self.authority, self.history, self.skill06 = authority, history, skill06
         self.recovery, self.learning_ledger = recovery, learning_ledger
-        self.http_get = http_get or _http_get
+        self.http_get = fetch or http_get or _http_get  # fetch: the host's, from the composition root (F60)
 
     # ---- time ---------------------------------------------------------------------------------------
     def _now(self) -> datetime:
@@ -433,7 +433,7 @@ class Finish:
                     and body.get("restore_verified") is True):
                 continue
             expires = body.get("expires_at")
-            if isinstance(expires, str) and _is_time(expires) and expires <= now:
+            if not (_is_time(expires) and expires > now):
                 continue
             return True
         return False

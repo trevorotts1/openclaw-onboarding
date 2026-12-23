@@ -6186,12 +6186,13 @@ def _check_word(box, state, plan, receipt):
     live == expected) is still ``work`` -- reason receipt-not-finished -- when
     its receipt is unfinished, exactly as prove condition 6 fails. The proof
     says "receipt finished" false for the same receipt; one fact, one answer.
+    U26: the same holds for a Command Center board that fails condition 5 or 9.
     """
     if not consolidated_now(box, plan):
         return "not-applicable" if preconditions(box, state) == "departments tree missing" \
             else ("refused" if plan is None else "work")
-    if _receipt_unfinished(receipt):
-        return "work"
+    if _receipt_unfinished(receipt) or _board_gap(box) or _prove_gate(box):
+        return "work"  # D1: the same prove --apply is gated on decides here too
     return "consolidated"
 
 
@@ -6589,11 +6590,15 @@ def do_check(box, as_json=False):
     unfinished = _receipt_unfinished(receipt)
     if not adds and not allow:
         if word == "consolidated":
-            return _emit(box, "consolidated", plan=plan)
+            return _emit(box, "consolidated", reason=_absent_note(box), plan=plan)
         if is_done and unfinished:
             # G2/3: state looks consolidated, the receipt is not finished -- the
             # proof fails condition 6 for the same reason; say work, name the fact.
             return _emit(box, "work", reason="receipt-not-finished: %s" % "; ".join(unfinished), plan=plan)
+        if is_done and word == "work":
+            gap = _board_gap(box)[:300]
+            return _emit(box, "work", reason="prove-consolidated failed: " + "; ".join(
+                _prove_gate(box) + ([gap] if gap else [])), plan=plan)
     return _emit(box, "work" if word == "consolidated" else word, plan=plan)
 
 
@@ -7050,7 +7055,7 @@ def do_add(box):
             return _emit(box, "failed",
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan)
-        return _emit(box, "consolidated", plan=plan)
+        return _emit_consolidated(box, plan=plan)
     adds, info = plan_add(box, state, plan)
     _linked_custom = _ensure_custom_workspace_tree(box, state, plan=plan)
     if _linked_custom:
@@ -7667,6 +7672,16 @@ def _repoint_dead_jobs(box, receipt):
     return len(moved_all)
 
 
+def _board_path(box):
+    """The Command Center board, or None when there is none or two boards cannot be told apart
+    (the routing walk and the proof name them; nothing is written to either)."""
+    if repair is None:
+        return None
+    try:
+        return repair.find_cc_db(box.root, box.st())
+    except repair.BoardUnproven:
+        return None
+
 def _board_tasks_for(box, agent_id, head_id):
     """A4 step 3 / G2: open Command Center task rows still assigned to the
     retiring agent, as [{task, from, to}]. Read-only; [] when no board.
@@ -7678,7 +7693,7 @@ def _board_tasks_for(box, agent_id, head_id):
     # upgrade: give the stub a root if a test needs real board rows.
     if not getattr(box, "root", None):
         return []
-    db_path = repair.find_cc_db(box.root, box.st())
+    db_path = _board_path(box)
     if not db_path:
         return []
     import sqlite3
@@ -8134,7 +8149,7 @@ def _rollback_cc(box, receipt, ids):
     """
     if repair is None or not ids:
         return 0
-    db_path = repair.find_cc_db(box.root, box.st())
+    db_path = _board_path(box)
     if not db_path:
         return 0
     rebound = receipt.get("cc_rebound") or {}
@@ -8224,6 +8239,20 @@ def _restore_fold(box, row, agent_id, moved_b, moved_j):
         pass
 
 
+def _undo_cc_board(box, receipt, only=None):
+    """U26: put back exactly the board rows ``cc_board`` names (heads, companies, archive state, card
+    links, task owners), each only while it still holds what the converter wrote."""
+    if repair is None or not receipt.get("cc_board"):
+        return 0
+    db = repair.find_cc_db(box.root, box.st())
+    if not db:
+        return 0
+    n, left = repair.undo_changes(db, receipt["cc_board"], box.cfg(), only)
+    receipt["cc_board"] = left
+    if not left:
+        receipt.pop("cc_board")
+    return n
+
 def _restore_cc_tasks(box, receipt, ids):
     """A4 step 3: put back every task reconcile_cc moved off a restored agent's card
     (compare-and-set on the target the board move wrote). Returns rows restored."""
@@ -8304,7 +8333,11 @@ def _note_step_failures(receipt, failed):
 
 
 def _record_cc_tasks(receipt, res):
-    """Record the board task moves reconcile_cc made, {task, from, to}, for rollback."""
+    """Record what reconcile_cc wrote, for rollback: the board task moves, {task, from, to}, and
+    (U26) the before/after journal of every workspace, card and task row in ``cc_board``."""
+    changes = (res or {}).pop("changes", None)
+    if changes:
+        receipt["cc_board"] = repair.merge_changes(receipt.get("cc_board") or {}, changes)
     for row in (res or {}).get("tasks_moved") or ():
         if isinstance(row, dict) and row.get("task") and row.get("from") and row.get("to"):
             key = (row["task"], row["from"], row["to"])
@@ -8312,6 +8345,18 @@ def _record_cc_tasks(receipt, res):
                        for r in receipt.get("cc_tasks_moved") or ()):
                 receipt.setdefault("cc_tasks_moved", []).append(dict(row))
 
+
+def _board_line(choice):
+    """One line: the board's path, the rule that chose it and every other board seen."""
+    return "%s (%s)%s" % (choice.get("path"), choice.get("rule") or "given", "; not used: %s" % ", ".join(
+        choice["also"]) if choice.get("also") else "")
+
+def _note_board_gap(box):
+    """A finished run whose board still fails the proof says so on its STATUS line."""
+    gap = _board_gap(box)
+    if gap and gap not in _OPERATOR_NOTES:
+        print("%s %s" % (P, gap))
+        _OPERATOR_NOTES.append(gap[:300])
 
 def _reconcile_before_gate(box, receipt):
     """G2: the converter's own re-point BEFORE the consistency/routing gate.
@@ -8335,6 +8380,7 @@ def _reconcile_before_gate(box, receipt):
     try:
         db = repair.find_cc_db(box.root, box.st())
         if db:
+            print("%s command center board: %s" % (P, _board_line(repair.board_choice(box.root) or {"path": db})))
             res = repair.reconcile_cc(db, box.cfg(), box.st())
             for k, v in (res.get("was") or {}).items():
                 receipt.setdefault("cc_rebound", {}).setdefault(k, v)
@@ -8530,7 +8576,7 @@ def _fix_board_link(box, receipt, slug):
     (folder and own files must be there), else every folded old agent of the group.
     The group's own row is answered only by the head."""
     import sqlite3
-    db = repair.find_cc_db(box.root, box.st()) if repair is not None else None
+    db = _board_path(box)
     if not db:
         return False
     con = sqlite3.connect(str(db))
@@ -8602,7 +8648,7 @@ def _fix_board_link(box, receipt, slug):
 def _group_held(box, head_id):
     """True when the Command Center group row of this head's department is archived (an
     operator's call or a dedupe): its old agents are left alone, never folded."""
-    db = repair.find_cc_db(box.root, box.st()) if repair is not None else None
+    db = _board_path(box)
     if not db:
         return False
     try:
@@ -8885,15 +8931,15 @@ def _finish_repair(box, receipt):
             db = repair.find_cc_db(box.root, box.st())
             if db:
                 cc_result = repair.reconcile_cc(db, box.cfg(), box.st())
-                cc_changed = bool(cc_result.get("tasks_moved") or any(
-                    cc_result.get(k) for k in ("grouped", "head_rows", "rebound", "ceo_card")))
+                done = ("grouped", "head_rows", "rebound", "ceo_card", "headed", "rehomed", "cards_made",
+                        "cards_retired", "tasks_assigned")
+                cc_changed = bool(cc_result.get("tasks_moved") or any(cc_result.get(k) for k in done))
                 for k, v in (cc_result.pop("was", None) or {}).items():
                     receipt.setdefault("cc_rebound", {}).setdefault(k, v)
                 _record_cc_tasks(receipt, cc_result)
                 if cc_changed:
                     receipt.setdefault("repair", {})["cc"] = {
-                        k: cc_result.get(k) for k in
-                        ("grouped", "head_rows", "rebound", "ceo_card", "tasks_left", "tenant")}
+                        k: cc_result.get(k) for k in done + ("tasks_left", "tenant", "company_note")}
         except Exception as exc:  # noqa: BLE001 - named in the receipt, never silent
             receipt.setdefault("repair", {})["cc_error"] = str(exc)
             print("%s warn: Command Center reconcile failed: %s" % (P, exc))
@@ -8973,6 +9019,7 @@ def _finish_verified(box, receipt, plan, jobs_ok, write_finished=True):
                          and "rolledBackAt" not in receipt
                          and "refused" not in receipt)
     _reconcile_receipt_rows_with_live(box, receipt)
+    _note_board_gap(box)
     if not write_finished:
         return True, "", ""
     receipt["completed"] = True
@@ -9104,7 +9151,7 @@ def _do_convert(box):
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan)
         _archive_stale_parity_marker(box, consolidated=True)  # N5: stale marker never blocks proof forever
-        return _emit(box, "consolidated", plan=plan)
+        return _emit_consolidated(box, plan=plan)
     if not jobs_ok:
         # Item 6: an unreadable job list folds NOBODY; heads may still go in.
         print("%s retire-pending: scheduled jobs unread" % P)
@@ -9614,7 +9661,8 @@ def _do_convert(box):
         print("%s converted: added %d head(s), folded %d, peak_live=%d"
               % (P, added, folded, peak))
         _archive_stale_parity_marker(box, consolidated=True)  # N5
-        return _emit(box, "consolidated", plan=plan2)
+        _note_board_gap(box)
+        return _emit_consolidated(box, plan=plan2)  # D1: prove decides the word
     receipt["completed"] = False
     _note_step_failures(receipt, step_failed)
     if _routing_ok and pending:
@@ -9860,7 +9908,7 @@ def do_retire(box, only=None):
         if _is_cons:
             ok_fin, word_fin, why_fin = _finish_verified(box, receipt, _plan_for(box, state), jobs_ok)
             if ok_fin:
-                return _emit(box, "consolidated")
+                return _emit_consolidated(box)  # D1: prove decides the word
             if word_fin == "retire-pending":
                 receipt = box.rc()
                 receipt["completed"] = False
@@ -10004,6 +10052,9 @@ def do_rollback(box, remove_heads=False, only=None):
         _tasks_back = _restore_cc_tasks(box, receipt, [only] if only else None)
         if _tasks_back:
             print("%s rolled-back: %d task(s) returned to their restored card" % (P, _tasks_back))
+        _board_back = _undo_cc_board(box, receipt, only)
+        if _board_back:
+            print("%s rolled-back: %d Command Center row(s) put back" % (P, _board_back))
     except Exception as exc:  # noqa: BLE001 - named, never silent
         print("%s warn: task restore failed: %s" % (P, exc))
     # Row A4: put the CEO's old name back when this conversion replaced it --
@@ -10036,7 +10087,7 @@ def do_rollback(box, remove_heads=False, only=None):
         return _emit(box, "failed", reason=why)
     plan = _plan_for(box)
     if consolidated_now(box, plan):
-        return _emit(box, "consolidated", plan=plan)
+        return _emit_consolidated(box, plan=plan)  # D1: prove decides the word, here too
     return _emit(box, "work", reason="rolled-back", plan=plan)
 
 
@@ -10165,26 +10216,31 @@ def _live_ids_lower(cfg):
 
 
 def _prove_board(box):
-    """F4 condition 5: Command Center stale refs and board_unresolved.
+    """F4 conditions 5 and 9: Command Center stale refs and board_unresolved, and
+    (U26) where the board does not match the live roster.
 
     Returns {"checked": bool, "dead_bound": [...], "tasks_on_dead_cards": [...],
-    "live_id_on_two_cards": [...], "board_unresolved": [...], "why": ""}.
-    ``checked`` False when no board could be found or read (then the caller
-    reports it as unproven, never as zero).
+    "live_id_on_two_cards": [...], "board_unresolved": [...], "gaps": {...},
+    "board": "path (rule)", "why": "", "case", "looked", "empty"}. ``checked`` False when no
+    board was read: ``case`` (``cc_presence``) is then ``none`` when this box is proven to have
+    no Command Center, else ``unproven``, which the caller fails and never counts as zero.
     """
     out = {"checked": False, "dead_bound": [], "tasks_on_dead_cards": [],
-           "live_id_on_two_cards": [], "board_unresolved": [], "why": ""}
+           "live_id_on_two_cards": [], "board_unresolved": [], "gaps": {}, "board": "", "why": "",
+           "case": "unproven", "looked": "", "empty": []}
     if repair is None:
         out["why"] = "core_ceo_repair missing"
         return out
     try:
-        db = repair.find_cc_db(box.root, box.st())
-    except Exception as exc:  # noqa: BLE001
-        out["why"] = "board lookup failed: %s" % exc
+        found = repair.cc_presence(box.root)
+    except Exception as exc:  # noqa: BLE001 - a lookup that failed proves nothing
+        out["why"] = "Command Center lookup failed: %s" % exc
         return out
-    if not db:
-        out["why"] = "no Command Center board"
+    out.update({k: found[k] for k in ("case", "why", "looked", "empty")})
+    choice = found["choice"]
+    if not choice:
         return out
+    db, out["board"] = choice["path"], _board_line(choice)
     cfg = box.maybe_cfg() or {}
     try:
         if hasattr(repair, "cc_stale_refs"):
@@ -10193,10 +10249,56 @@ def _prove_board(box):
             out["tasks_on_dead_cards"] = list(stale.get("tasks_on_dead_cards") or [])
             out["live_id_on_two_cards"] = list(stale.get("live_id_on_two_cards") or [])
         out["board_unresolved"] = list(repair.board_unresolved(db, cfg, state=box.st()) or [])
+        out["gaps"] = repair.cc_head_gaps(db, cfg)
         out["checked"] = True
     except Exception as exc:  # noqa: BLE001 - an unreadable board cannot be proven
-        out["why"] = "board unread: %s" % exc
+        out["case"], out["why"] = "unproven", "board unread: %s [%s]" % (exc, out["board"])
     return out
+
+_NO_CC = "no Command Center on this box"
+
+def _case_line(board):
+    """Prove's own line: which of the three cases this box is in, and what says so."""
+    if board["case"] == "none":
+        return "none on this box (looked at: %s)%s" % (board["looked"], "".join(
+            "; 0-byte file, not a database: %s" % p for p in board["empty"]))
+    return "board %s" % board["board"] if board["checked"] else "present but unproven: %s" % (board["why"] or "board unread")
+
+def _absent_note(box, reason="-"):
+    """``reason`` for a consolidated STATUS line: a box with no Command Center says so there."""
+    if _prove_board(box)["case"] != "none":
+        return reason
+    return _NO_CC + ("; " + reason if reason != "-" else "")
+
+def _board_verdict(board):
+    """(condition 5 ok, condition 9 ok, condition 9 detail) for a board _prove_board read.
+    Condition 5, plan F4: zero dead-bound cards, zero open tasks on dead/unbound/inactive cards,
+    board_unresolved []; live_id_on_two_cards is printed too (reported, not part of it)."""
+    ok5 = (not board["dead_bound"] and not board["tasks_on_dead_cards"]
+           and not board["board_unresolved"])
+    gaps = board["gaps"]
+    said = ["%s [%s]: %s" % tuple(g) for g in gaps["heads"]] + ["%s: %s" % tuple(g) for g in gaps["no_card"]] \
+        + ["%s on two cards: %s" % (a, ", ".join(ids)) for a, ids in gaps["two_cards"]] \
+        + ["active card with no live agent: %s" % c for c in gaps["retire"]]
+    tw = gaps.get("two_workspace_cards") or []
+    tw_said = ["%s headed by two workspaces: %s" % (agent, ", ".join(
+        "%s [%s] card=%s active=%d" % tuple(e) for e in entries)) for agent, entries in tw]
+    detail = "workspaces=%d cards=%d agents=%d companies=%d wrong_heads=%d no_card=%d two_cards=%d two_workspace_cards=%d stale_cards=%d board=%s%s%s%s" % (
+        gaps["workspaces"], gaps["cards"], gaps["agents"], gaps["companies"], len(gaps["heads"]), len(gaps["no_card"]),
+        len(gaps["two_cards"]), len(tw), len(gaps["retire"]), board["board"],
+        " note=" + gaps["note"] if gaps["note"] else "", " | " + "; ".join(said) if said else "",
+        " | " + "; ".join(tw_said) if tw_said else "")
+    return ok5, not said, detail
+
+def _board_gap(box):
+    """Why this box's board fails the proof, or "". A box proven to have no Command Center has no
+    board to fail; the STATUS word is decided by _prove_gate."""
+    board = _prove_board(box)
+    if not board["checked"]:
+        return "" if repair is None or board["case"] == "none" else "command center unproven: %s" % board["why"]
+    ok5, ok9, detail = _board_verdict(board)
+    return "" if ok5 and ok9 else "command center does not match the roster: %s" % (
+        detail if not ok9 else "stale card links, see --prove-consolidated condition 5")
 
 
 def _prove_retired_rows(box):
@@ -10264,10 +10366,13 @@ def _prove_bindings_and_jobs(box):
     return bad, len(jobs or [])
 
 
-def prove_consolidated(box, as_json=False):
+def _prove_checks(box):
     """F4: read-only proof that a box is consolidated; exit 0 only when ALL hold.
 
-    Eight conditions (Fable Dec 21-22 F4), each printed with its number:
+    Returns (passed, checks, result, board). --prove-consolidated prints this;
+    --apply's STATUS word is gated on it too (D1), so one function decides.
+
+    Nine conditions (Fable Dec 21-22 F4, U26), each printed with its number:
       1 live ids == expected ids (F2), with live and target counts;
       2 extras empty;
       3 every receipt row done and not restored has a folder under agents-retired/
@@ -10278,7 +10383,17 @@ def prove_consolidated(box, as_json=False):
       6 receipt completed True, finished_phase convert, no pending / step_failures
         / refused / rolledBackAt;
       7 --check would add 0 and fold 0;
-      8 unknown_agents listed (does not fail).
+      8 unknown_agents listed (does not fail);
+      9 Command Center matches the roster, EVERY company counted: each live
+        workspace is headed by an active card bound to a live agent, each live
+        agent has exactly one active card, and no active card the app itself
+        would retire is left. The board's path and the rule that chose it are printed.
+
+    On a box PROVEN to have no Command Center (cc_presence "none") 5 and 9 do not apply: they
+    carry ok None, are counted as not applicable and never as passed, and are left out of the
+    returned checks, so the gate reads only conditions that can fail. An app, a service, a
+    leftover database or a record of an install without a readable board is not that case: it
+    fails both, named.
     """
     state = box.st()
     receipt = box.rc()
@@ -10296,7 +10411,7 @@ def prove_consolidated(box, as_json=False):
     checks = []
 
     def add(num, name, ok, detail=""):
-        checks.append({"n": num, "name": name, "ok": bool(ok), "detail": str(detail)})
+        checks.append({"n": num, "name": name, "ok": None if ok is None else bool(ok), "detail": str(detail)})
         return ok
 
     # 1 live ids == expected ids
@@ -10326,14 +10441,12 @@ def prove_consolidated(box, as_json=False):
                               if bad_refs else ""))
     # 5 Command Center
     board = _prove_board(box)
+    absent = board["case"] == "none"
     if not board["checked"]:
-        add(5, "command center clean", False, "unproven: %s" % (board["why"] or "board unread"))
+        add(5, "command center clean", None if absent else False,
+            _NO_CC if absent else "unproven: %s" % (board["why"] or "board unread"))
     else:
-        # plan F4 condition 5: zero dead-bound cards, zero open tasks on dead/
-        # unbound/inactive cards, board_unresolved []. live_id_on_two_cards is
-        # printed too (reported, not part of the condition).
-        ok5 = (not board["dead_bound"] and not board["tasks_on_dead_cards"]
-               and not board["board_unresolved"])
+        ok5, ok9, matches = _board_verdict(board)
         add(5, "command center clean", ok5,
             "dead_bound=%d tasks_on_dead_cards=%d live_id_on_two_cards=%d board_unresolved=%d%s"
             % (len(board["dead_bound"]), len(board["tasks_on_dead_cards"]),
@@ -10358,19 +10471,92 @@ def prove_consolidated(box, as_json=False):
         "unknown=%d%s" % (len(unknown_agents),
                           (" " + ",".join(str(u.get("id")) for u in unknown_agents[:12]))
                           if unknown_agents else ""))
-    passed = all(c["ok"] for c in checks)
+    # 9 the Command Center matches the roster
+    if board["checked"]:
+        add(9, "command center matches roster", ok9, matches)
+    else:
+        add(9, "command center matches roster", None if absent else False,
+            _NO_CC if absent else "unproven: %s" % (board["why"] or "board unread"))
+    applicable = [c for c in checks if c["ok"] is not None]
+    passed = all(c["ok"] for c in applicable)
     result = {"mode": "prove-consolidated", "ok": passed, "checks": checks,
               "live": len(live), "expected": len(expected), "unknown": len(unknown_agents),
-              "unknown_agents": unknown_agents, "extras": extras}
+              "unknown_agents": unknown_agents, "extras": extras,
+              "board": board["board"], "board_gaps": board["gaps"],
+              "two_workspace_cards": board["gaps"].get("two_workspace_cards") or [],
+              "not_applicable": [c["n"] for c in checks if c["ok"] is None] + (["two_workspace_cards"] if absent else []),
+              "command_center": {k: board[k] for k in ("case", "board", "why", "looked", "empty")}}
+    return passed, applicable, result, board
+
+
+def prove_consolidated(box, as_json=False):
+    """Print _prove_checks; exit 0 only when every condition passes.
+
+    Always prints the two-workspace-cards line of its own: live workspaces naming
+    two different cards of one agent (the app keeps one card per agent active, so
+    one workspace ends with an inactive head). It changes no verdict by itself --
+    condition 9 already fails on the inactive head or the duplicate -- so a roll
+    can flag the limit per box even while the count is the only signal.
+    Always prints which case applied too: no Command Center on this box, the board
+    and the rule that chose it, or present but unproven and why."""
+    passed, applicable, result, board = _prove_checks(box)
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
-        for c in checks:
-            print("%d. %s %s: %s" % (c["n"], "PASS" if c["ok"] else "FAIL", c["name"], c["detail"]))
-        print("PROVE-CONSOLIDATED: %s (%d/%d)" % (
-            "PASS" if passed else "FAIL",
-            sum(1 for c in checks if c["ok"]), len(checks)))
+        for c in result["checks"]:
+            print("%d. %s %s: %s" % (c["n"], "N/A" if c["ok"] is None else "PASS" if c["ok"] else "FAIL",
+                                     c["name"], c["detail"]))
+        print("command-center: %s" % _case_line(board))
+        tw = result.get("two_workspace_cards") or []
+        if board["checked"]:
+            print("two-workspace-cards: %d%s" % (len(tw), (" " + "; ".join(
+                "%s: %s" % (agent, ", ".join("%s [%s] card=%s active=%d" % tuple(e) for e in entries))
+                for agent, entries in tw)) if tw else ""))
+        elif board["case"] == "none":
+            print("two-workspace-cards: not applicable (%s)" % _NO_CC)
+        else:
+            print("two-workspace-cards: unproven (%s)" % (board["why"] or "board unread"))
+        skipped = len(result["checks"]) - len(applicable)
+        print("PROVE-CONSOLIDATED: %s (%d/%d%s)" % (
+            "PASS" if passed else "FAIL", sum(1 for c in applicable if c["ok"]), len(applicable),
+            "; %d not applicable" % skipped if skipped else ""))
     return 0 if passed else 1
+
+
+def _prove_gate(box):
+    """Failing prove conditions as labels, [] only when prove passes outright (D1).
+
+    No exemptions: condition 3 (a folded agent whose folder was never shaped),
+    conditions 5/9 on an installed, unreadable or unidentifiable Command Center,
+    and condition 6 carrying only a recorded settings_proof_failure all block
+    STATUS=consolidated exactly as --prove-consolidated fails them. The word
+    means the proof passed; anything else is unfinished, named in reason=.
+    On a box proven to have no Command Center prove itself says 5/9 do not
+    apply; nothing is skipped here."""
+    import contextlib
+    import io
+    try:  # silent: the planner's own lines must not double in --apply/--check output
+        with contextlib.redirect_stdout(io.StringIO()):
+            _passed, checks, _result, _board = _prove_checks(box)
+    except Exception as exc:  # noqa: BLE001 - an unreadable proof is unproven, never consolidated
+        return ["prove unreadable: %s" % exc]
+    return ["%d %s: %s" % (c["n"], c["name"], " ".join(str(c["detail"]).split())[:400])
+            for c in checks if not c["ok"]]
+
+
+def _emit_consolidated(box, plan=None, reason="-"):
+    """D1: STATUS=consolidated only when _prove_gate passes on the final state.
+
+    A failing or unproven condition downgrades to retire-pending (exit 3):
+    update-skills.sh records that as failed for this run and the roll
+    continues; the next run re-proves from scratch, so an unrepairable gap
+    (a second real client company) reports unfinished every run without
+    latching state. --check's _check_word vetoes on the same gate (work)."""
+    fails = _prove_gate(box)
+    if fails:
+        why = "prove-consolidated failed: " + "; ".join(fails)
+        return _emit(box, "retire-pending", reason=why + ("; " + reason if reason != "-" else ""), plan=plan)
+    return _emit(box, "consolidated", reason=_absent_note(box, reason), plan=plan)
 
 
 def _proof_condition_1(box, cfg):
@@ -10437,8 +10623,10 @@ def do_catchup_retired(box):
     _mig = (_json(Path(box.retired_receipt)).get("migrated_carry_this_run") or [])
     if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box):
         _archive_stale_parity_marker(box, consolidated=True)  # N5 catch-up success
-    return _emit(box, "consolidated" if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box) else "work",
-                 reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
+    if _pending_retired_folders(box, receipt) or _carry_migration_pending(box):
+        return _emit(box, "work",
+                     reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
+    return _emit_consolidated(box, reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
 
 
 def _outside_blocks(text):
@@ -10512,7 +10700,8 @@ def main(argv=None):
                         help="with --rollback: also take the added heads off (their files stay)")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--prove-consolidated", action="store_true",
-                        help="F4 read-only proof: exit 0 only when all eight conditions hold; "
+                        help="F4 read-only proof: exit 0 only when all nine conditions hold (5 and 9 do "
+                             "not apply on a box proven to have no Command Center); "
                              "with --selftest run the known-bad control")
     parser.add_argument("--selftest", action="store_true",
                         help="with --prove-consolidated: known-bad control (bare marketing added, one head removed)")

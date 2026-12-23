@@ -7708,8 +7708,22 @@ oc_dec8_core_company_step() {
     _d8_marker_due="$(OC_CONVERTER_PY="$_py" _oc_catchup_pending_with_retired_marker)"
     [ "$_d8_marker_due" = "yes" ] && _d8_catchup_due="yes"
   fi
+  # U26: the marker alone never earns the skip. An already-converted box
+  # still proves itself (--prove-consolidated, every condition); only a
+  # PASS keeps the fast skip. A fail or an unproven result falls through
+  # to the plan/apply below, and the recorded word comes from that apply.
+  local _d8_prove_ok="no" _d8_prove_out="" _d8_prove_rc=0
+  if declare -F _oc_already_converted >/dev/null 2>&1 \
+     && [ "$(_oc_already_converted)" = "yes" ]; then
+    _d8_prove_out="$(python3 "$_py" --root "$(_oc_root_dir)" --prove-consolidated 2>/dev/null)" || _d8_prove_rc=$?
+    if [ "$_d8_prove_rc" -eq 0 ] \
+       && printf '%s\n' "$_d8_prove_out" | grep -q "PROVE-CONSOLIDATED: PASS"; then
+      _d8_prove_ok="yes"
+    fi
+  fi
   if declare -F _oc_already_converted >/dev/null 2>&1 \
      && [ "$(_oc_already_converted)" = "yes" ] \
+     && [ "$_d8_prove_ok" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
           || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
      && [ "$(OC_CONVERTER_PY="$_py" _oc_repair_due)" != "yes" ] \
@@ -8723,8 +8737,23 @@ oc_convert_core_company() {
     _cc_marker_catchup_due="$(OC_CONVERTER_PY="$py" _oc_catchup_pending_with_retired_marker)"
     [ "$_cc_marker_catchup_due" = "yes" ] && _cc_catchup_due="yes"
   fi
+  # U26: the marker alone never earns the skip. An already-converted box
+  # still proves itself (--prove-consolidated, every condition); only a
+  # PASS keeps the fast skip. A fail or an unproven result falls through
+  # to the plan/apply below, and the recorded word comes from that apply
+  # (consolidated only when the apply's own proof passes).
+  _cc_prove_ok="no"; _cc_prove_out=""; _cc_prove_rc=0
+  if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
+     && [ "$(_oc_already_converted)" = "yes" ]; then
+    _cc_prove_out="$(python3 "$py" --root "$(_oc_root_dir)" --prove-consolidated 2>/dev/null)" || _cc_prove_rc=$?
+    if [ "$_cc_prove_rc" -eq 0 ] \
+       && printf '%s\n' "$_cc_prove_out" | grep -q "PROVE-CONSOLIDATED: PASS"; then
+      _cc_prove_ok="yes"
+    fi
+  fi
   if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
      && [ "$(_oc_already_converted)" = "yes" ] \
+     && [ "$_cc_prove_ok" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
           || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
      && [ "$(OC_CONVERTER_PY="$py" _oc_repair_due)" != "yes" ] \
@@ -17733,8 +17762,19 @@ except Exception:
   _OC_ZHE_STATE="${OC_WORKSPACE_DEFAULT:-${OC_ROOT:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
   if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("zheGateStatus") or "")' "$_OC_ZHE_STATE" 2>/dev/null || true)" = "deferred-until-conversion" ]; then
     _OC_ZHE_RC=0
-    python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" >>"$LOG_FILE" 2>&1 || _OC_ZHE_RC=$?
-    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass; else
+    _OC_ZHE_OUT="$(python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" 2>&1)" || _OC_ZHE_RC=$?
+    printf '%s\n' "$_OC_ZHE_OUT" >>"$LOG_FILE"
+    # U26: the gate's board check cannot pass on a box with no Command Center. When it is the ONLY failing
+    # check and the converter's own proof says there is none on this box, it does not apply; any other
+    # failing check, and a Command Center that is there but unreadable, still fail the run.
+    _OC_ZHE_FAILS="$(printf '%s\n' "$_OC_ZHE_OUT" | sed -n 's/^ *\[FAIL\] \([^:]*\):.*/\1/p' | sort -u)"
+    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass
+    elif { [ "$_OC_ZHE_FAILS" = command_center_board ] || [ "$_OC_ZHE_FAILS" = command_center_board_join ]; } \
+       && { python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/core-company-convert.py" --root "${OC_ROOT:-$HOME/.openclaw}" --prove-consolidated 2>/dev/null || true; } \
+          | grep '^command-center: none on this box' >/dev/null; then
+      _OC_ZHE_WORD=not-applicable
+      echo "  [core-company] deferred ZHE gate: only its board check fails and this box has no Command Center -- not applicable"
+    else
       _OC_ZHE_WORD=failed
       _CC_CONVERT_FATAL="yes"
       _CC_CONVERT_DETAIL="phase 7z ZHE gate (deferred until conversion) still FAILS after core-company convert STATUS=${_OC_CC_STATUS:-not-run} (prove-zhe rc=$_OC_ZHE_RC); see $LOG_FILE"

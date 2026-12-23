@@ -23,6 +23,7 @@ from ufa.core.contracts import stand_ins  # noqa: E402
 BASE = "http://127.0.0.1:43117"
 TOKEN = "f53-test-token"
 OWNER = "owner@client.test"
+TENANT = "company-a"
 REQUEST_KINDS = (
     "plan_build", "paid_asset_budget", "publish", "automation_write", "design_board",
     "pin_rotation", "stub_render", "email_deploy", "qc_session",
@@ -72,6 +73,11 @@ class FakeCommandCenter:
         kind = b.get("kind")
         if kind not in REQUEST_KINDS:
             return 400, {"error": "invalid_kind", "detail": "unknown approval kind"}
+        answers = b.get("plan_answers")
+        if "plan_answers" in b and not (
+                kind == "plan_build" and isinstance(answers, dict) and set(answers) == {"publish", "reentry"}
+                and answers["publish"] == "DRAFT" and answers["reentry"] in ("ONCE", "ALLOW-MULTIPLE")):
+            return 400, {"error": "invalid_plan_answers"}
         for key in ("location_id", "action", "object_key", "plan_sha256", "title", "summary"):
             if not isinstance(b.get(key), str) or not b[key].strip():
                 return 400, {"error": f"invalid_{key}"}
@@ -113,6 +119,8 @@ class FakeCommandCenter:
             "expires_at": cc_time(expires), "created_at": cc_time(now), "decided_at": None, "decided_by": None,
             "decision_note": None, "approval_id": None, "path": f"/approvals/{request_id}",
         }
+        if "plan_answers" in b:
+            row["plan_answers"] = copy.deepcopy(answers)
         self.requests[request_id] = row
         return 201, self._view_request(row)
 
@@ -157,11 +165,15 @@ class FakeCommandCenter:
                    decision_note=note or None)
         launch_id = row["approval_id"]
         self.mints += 1
+        scope = (["publish:DRAFT", f"reentry:{row['plan_answers']['reentry']}"]
+                 if row["kind"] == "plan_build" and row.get("plan_answers")
+                 else json.dumps({"location_id": row["location_id"], "action": row["action"], "object_key": row["object_key"]}))
         self.launch[launch_id] = {
-            "approval_id": launch_id, "kind": row["kind"], "location_id": row["location_id"],
+            "approval_id": launch_id, "tenant_id": TENANT, "client_identity_ref": approver,
+            "kind": row["kind"], "location_id": row["location_id"],
             "action": row["action"], "object_key": row["object_key"], "plan_sha256": row["plan_sha256"],
             "plan_hash": "sha256:" + row["plan_sha256"],
-            "scope": json.dumps({"location_id": row["location_id"], "action": row["action"], "object_key": row["object_key"]}),
+            "scope": scope,
             "cap_minor": row["cap_minor"], "currency": row["currency"],
             "expires_at": cc_time(now + timedelta(days=7)), "created_at": decided_at,
             "revoked": False, "approver": approver, "verification_class": "authenticated_platform_record",

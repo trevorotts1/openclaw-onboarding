@@ -220,7 +220,7 @@ class TestF26A4HandoffFromPublishedPage(unittest.TestCase):
         self.assertEqual(("ufa-solo-a", "draft", 1), (workflow["tag"], workflow["status"], workflow["email_count"]))
         self.assertIn("Thanks for signing up", workflow["steps"][0]["attributes"]["html"])
         mode = json.loads(w.host.fetch_file(CLIENT, RUN, "automation/solo/plan-mode.json"))
-        self.assertEqual(("approval-1", "DRAFT", "ONCE"),
+        self.assertEqual(("launch-approval-1", "DRAFT", "ONCE"),
                          (mode["approval_id"], mode["publish_intent"], mode["re_entry"]))
         verb_calls = [" ".join(c["argv"]) for c in w.child.calls]
         self.assertTrue(any("workflows precheck --from-plan" in call for call in verb_calls))

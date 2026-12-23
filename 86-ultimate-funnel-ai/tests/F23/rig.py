@@ -1,7 +1,7 @@
 """Test rig for F23: a scripted Skill 49 / Skill 56 / Skill 71 child and host, and the frozen stand-ins.
 
 Nothing here reaches a provider, starts a browser or reads a credential. The scripted child plays
-the Skill 49 consumer wrappers, Skill 56's front door, render_page.py and visual_check.py the way
+the Skill 49 consumer wrappers, Skill 56's front door, pictures.py and visual_check.py the way
 the real scripts answer; the reviewer worker writes the sight test and the Review Receipt v2 files
 a real reviewer writes.
 """
@@ -184,15 +184,17 @@ class ScriptedHost(stand_ins.OpenClawHostStandIn):
             if script in self.help_design_system:
                 text += " [--design-system {1,2}]"
             return self._answer(0, text + "\n")
-        if script == "render_page.py":
-            html, out = args[0], Path(self._arg(args, "--out") or "")
-            width = self._arg(args, "--widths") or "390"
-            page_key = out.parents[1].name if len(out.parents) > 1 else ""
-            if self._plan_for(page_key) == "render_fails":
-                return self._answer(2, "", "ERROR: render failed: Chromium launch failed")
-            out.mkdir(parents=True, exist_ok=True)
-            (out / f"{width}.png").write_bytes(PNG_390 if width == "390" else PNG_1440)
-            return self._answer(0, f"RENDER OK: {width}px -> {out / (width + '.png')}")
+        if script == "pictures.py":
+            look_dir = Path(args[1])
+            if self._plan_for(look_dir.name) == "render_fails":
+                return self._answer(1, "ERROR: Chromium launch failed\n"
+                                       "FAIL: render_page.py could not picture the page at 390 px")
+            for name in ("full", "form") if b"sl-popup-overlay" in Path(args[2]).read_bytes() else ("full",):
+                for width, raw in (("390", PNG_390), ("1440", PNG_1440)):
+                    out = look_dir / "render" / f"{name}-{width}"
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / f"{width}.png").write_bytes(raw)
+            return self._answer(0, "RENDER OK")
         if script == "visual_check.py":
             command, look_dir = args[0], Path(args[1])
             page_key = look_dir.name
@@ -317,7 +319,7 @@ class Rig:
     def __init__(self, case, *, world="works", steps=("main", "thank_you"), style="signature", set_key="class",
                  launch=None, adapters=None, look_plan=None, host_kw=None, seed_campaign=True, seed_work=True,
                  gate_answer=None, routes=None, skip_skills=(), skill_dirs=None, write_requests=True,
-                 write_manifest=True):
+                 write_manifest=True, host_class=ScriptedHost):
         self.workspace = tempfile.mkdtemp(prefix="ufa-f23-")
         case.addCleanup(lambda: shutil.rmtree(self.workspace, ignore_errors=True))
         host_kw = dict(host_kw or {})
@@ -331,7 +333,7 @@ class Rig:
             skills = dict(skill_dirs)
         host_kw["skills"] = skills
         self.clock = stand_ins.Clock()
-        self.host = ScriptedHost(self.workspace, world=world, **host_kw)
+        self.host = host_class(self.workspace, world=world, **host_kw)
         self.store = stand_ins.StoreStandIn(host=self.host, now=self.clock,
                                             stage_reporter=stand_ins.StageReporterStandIn())
         if gate_answer is None:

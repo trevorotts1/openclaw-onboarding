@@ -26,6 +26,16 @@ move). Every new word is checked against the run's approved copy (`copy/public-c
 approved copy. `B2` is refused without `picture_approval_id` (and `allow_paid` false); `B8` is
 refused without substantiated proof and `proof_allowed`.
 
+Beside the run-wide files (`copy/public-copy.md`, `copy/version-b-approved-copy.md` and
+`version-b-request.json`), one run may hold several audience pages. Each page keeps its approved
+words in `page/<page_key>/version-b-changes.json` (a changes object: the request change keys of
+the table above, such as `copy` and `form_headline`) and its approved lines in
+`page/<page_key>/version-b-approved-copy.md`. The engine's `page.build_version_b` command passes
+them to `build_version_b.py`: the changes file as `--changes` for `B0`, `B3` and `B4` only, the
+approved lines as `--approved-copy` for every idea. A changes file left on the page does not stop an
+idea that takes no words. Among those three, write it again for each idea: `B3` or `B4` handed the
+words of `B0` is refused.
+
 ## Building
 
 ```python

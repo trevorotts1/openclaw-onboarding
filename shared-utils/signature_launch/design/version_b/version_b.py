@@ -878,7 +878,7 @@ def _write_all(root, files):
 
 def _stage_run(run_dir, stage, intake, map_rel, manifest, plan, map_data, public_text):
     run_dir, stage = Path(run_dir), Path(stage)
-    for name in ("copy", "launch"):
+    for name in ("copy", "launch", "font-action-plan"):
         source = run_dir / name
         if source.is_dir():
             shutil.copytree(source, stage / name)
@@ -1047,7 +1047,8 @@ def build_version_b(run_dir, request=None):
             except VersionBError:
                 a_layout_arg = None
         if a_layout_arg is None:
-            a_layout, _why_layout = RECIPES.choose(a_inputs["brand"], a_inputs["merged"], direction)
+            a_layout, _why_layout = RECIPES.choose(a_inputs["brand"], a_inputs["merged"], direction,
+                                                   a_inputs["merged"].get("last_layout"))
         else:
             a_layout = next((entry for entry in RECIPES.load()["layouts"] if entry["id"] == a_layout_arg), None)
             if a_layout is None:

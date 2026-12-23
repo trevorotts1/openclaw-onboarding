@@ -1,17 +1,20 @@
 """F14-A1, F14-A2, F14-A3 and the frozen `media` contract test."""
 import ast
 import base64
+import contextlib
 import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ufa.core.contracts import contract_tests, records, stand_ins, validate  # noqa: E402
-from ufa.adapters.media import library as media_library  # noqa: E402
+from ufa.adapters.media import library as media_library, media_upload, quality  # noqa: E402
 from ufa.adapters.media.library import Media  # noqa: E402
 
 # A real 1x1 PNG header and body; two fixtures differ only after the picture.
@@ -158,6 +161,12 @@ class TestMediaContract(contract_tests.CONTRACT_TESTS["media"], unittest.TestCas
         child = ScriptedChild(upload_world={"works": "ok", "refuses": "refuses", "no_answer": "no_answer"}[world])
         media, *_ = build(child=child)
         return media
+
+    def ask(self, name, **changes):
+        """The frozen example's digest is 64 zeros; this is the real one of the file `make` gives the host."""
+        asked = super().ask(name, **changes)
+        asked["inputs"]["sha256"] = SHA
+        return asked
 
 
 class TestA1NoShortcutNoApprovalOnScore(MediaCase):
@@ -384,6 +393,21 @@ class TestA2FailurePaths(MediaCase):
         self.assertIn("digest", result["message"])
         self.assertEqual([], self.child.calls)
 
+    def test_zero_digest_is_not_a_pass(self):
+        self.assertIsNotNone(quality.digest_problem("0" * 64, SHA))
+        result = self.media.handle(command_for(inputs={"sha256": "0" * 64}))
+        self.assertEqual(("refused", "check_failed", "after_fresh_diff"),
+                         (result["state"], result["failure_code"], result["retry"]))
+        self.assertEqual([], self.child.calls)
+
+    def test_a_zero_digest_on_the_creative_is_not_a_pass(self):
+        image = {**contract_tests.example("creative")["image"], "sha256": "0" * 64}
+        self.store.put("creative", contract_tests.example("creative", creative_id="creative-1", image=image))
+        result = self.media.handle(command_for(target={"kind": "creative", "id": "creative-1"}))
+        self.assertEqual(("refused", "check_failed"), (result["state"], result["failure_code"]))
+        self.assertIn("digest stored on the creative", result["message"])
+        self.assertEqual([], self.child.calls)
+
     def test_a_provider_refusal_is_told_with_a_recovery_step(self):
         media, host, store, clock, child = build(child=ScriptedChild(upload_world="refuses"))
         result = media.handle(command_for())
@@ -438,11 +462,6 @@ class TestA3MediaReference(MediaCase):
         brief = contract_tests.shape("ad_match_brief", image=picture)
         records.check_shape("ad_match_brief", brief)
         self.assertEqual(creative["image"], brief["image"])
-
-    def test_the_frozen_zero_digest_is_replaced_by_the_real_file_digest(self):
-        result = self.media.handle(contract_tests.command("picture.store"))
-        self.assertEqual("done", result["state"], result["message"])
-        self.assertEqual(SHA, result["details"]["picture"]["sha256"])
 
     def test_the_stored_upload_attaches_qc_rights_placement_and_digest(self):
         self.media.handle(command_for())
@@ -519,6 +538,19 @@ class TestHelperEntryPoints(unittest.TestCase):
         code, answer = self.helper("media_upload.py", {"operation": "store", "location_id": "location-a",
                                                        "image_b64": "", "sha256": "0" * 64})
         self.assertEqual((1, "missing_setting", "GOHIGHLEVEL_API_KEY"), (code, answer["error_code"], answer["error"]))
+
+    def test_upload_child_refuses_bytes_that_do_not_match_the_digest(self):
+        uploader, printed = mock.Mock(), io.StringIO()
+        uploader.upload_media.return_value = {}  # were it ever reached, no address comes back to be opened
+        request = {"operation": "store", "location_id": "location-a", "image_b64": base64.b64encode(PNG).decode("ascii"),
+                   "sha256": hashlib.sha256(b"other bytes").hexdigest()}
+        with mock.patch.dict(os.environ, SETTINGS), mock.patch("sys.stdin", io.StringIO(json.dumps(request))), \
+                mock.patch.object(media_upload, "_load_ghl_media", return_value=uploader), contextlib.redirect_stdout(printed):
+            code = media_upload.main()
+        answer = json.loads(printed.getvalue())
+        self.assertEqual((1, "invalid_input", "the picture bytes do not match sha256"),
+                         (code, answer["error_code"], answer["error"]))
+        self.assertEqual([], uploader.mock_calls)
 
     def test_review_helper_refuses_without_a_proven_wire_format(self):
         code, answer = self.helper("media_review.py", {"operation": "review", "wire_format": "anthropic_messages"})

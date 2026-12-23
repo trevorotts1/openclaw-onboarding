@@ -65,6 +65,7 @@ def make_cc_db(root):
     decoy = Path(root).parent / "command-center"   # a 0-byte file the old finder returned
     decoy.mkdir(parents=True, exist_ok=True)
     (decoy / "mission-control.db").touch()
+    (cc / "mission-control.db").unlink(missing_ok=True)  # fresh() already lays one down; a test resets it to the old rows
     db = sqlite3.connect(str(cc / "mission-control.db"))
     db.executescript("""
         CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT UNIQUE, company_id TEXT,
@@ -105,6 +106,11 @@ class CeoRouting(unittest.TestCase):
         write_json(self.stub / "jobs.json", CANONICAL_JOBS)
         dst = self.tmp / name / ".openclaw"
         shutil.copytree(self.base, dst)
+        make_cc_db(dst)  # the board a real box carries (prove 5/9)
+        for aid in json.loads((dst / "openclaw.json").read_text())["agents"]["entries"]:
+            if aid not in ("main", "dept-rescue-rangers", "dept-presentations",
+                           "dept-podcast", "dept-master-orchestrator"):
+                make_agent_folder(dst, aid)  # shaped folders every real agent has (prove 3)
         return dst
 
     def run_conv(self, root, *extra):
@@ -761,9 +767,11 @@ class CeoRouting(unittest.TestCase):
         self.seed_folded_agents(root)
         self.assert_converted(self.run_conv(root))
         con = sqlite3.connect(str(db))
-        # one answer per group: exactly one workspace names the head
-        per_group = dict(con.execute("SELECT department_group, COUNT(head_agent_id) FROM workspaces "
-                                     "WHERE department_group IS NOT NULL AND head_agent_id != '' GROUP BY department_group"))
+        # one answer per group: every live workspace is headed, and one card alone carries the group's live head
+        self.assertEqual(con.execute("SELECT slug FROM workspaces WHERE COALESCE(head_agent_id,'')='' AND archived_at IS NULL"
+                                     ).fetchall(), [])
+        per_group = dict(con.execute("SELECT w.department_group, COUNT(DISTINCT a.id) FROM workspaces w JOIN agents a "
+                                     "ON a.openclaw_agent_id='dept-' || w.department_group GROUP BY w.department_group"))
         self.assertTrue(per_group and set(per_group.values()) == {1}, per_group)
         bound = {r[0] for r in con.execute("SELECT openclaw_agent_id FROM agents WHERE openclaw_agent_id != ''")}
         self.assertTrue(set(HEAD_IDS) - {"dept-general-task"} <= bound | {"dept-general-task"}

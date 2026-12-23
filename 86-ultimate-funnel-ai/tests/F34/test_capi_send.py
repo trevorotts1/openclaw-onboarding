@@ -104,7 +104,7 @@ class Harness:
     def __init__(self):
         self.clock = Clock()
         self.store = stand_ins.StoreStandIn(now=self.clock)
-        self.outcomes = OutcomeLedger()
+        self.outcomes = OutcomeLedger(self.store)
         self.approvals = stand_ins.ApprovalsStandIn(now=self.clock)
         self.authority = Authority(self.approvals, self.store, self.clock)
         self.capi = MetaCapi(store=self.store, outcomes=self.outcomes, authority=self.authority, now=self.clock)

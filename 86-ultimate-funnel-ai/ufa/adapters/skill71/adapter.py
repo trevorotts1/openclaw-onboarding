@@ -36,6 +36,10 @@ from . import asking, promise, question_block, skill71
 
 VERSION_A, VERSION_B = "A", "B"
 
+# page kinds that are never a run's landing page, in the words the check's Result says (F22FU3-A2)
+NOT_LANDING_KINDS = {"checkout": "a checkout page", "upsell": "an upsell page", "downsell": "a downsell page",
+                     "thank_you": "a thank-you page", "quiz": "a quiz"}
+
 
 class Skill71Adapter:
     """The engine's adapter for Skill 71: one landing page at a time (F22)."""
@@ -141,6 +145,29 @@ class Skill71Adapter:
         doc = self._json_first(client_id, run_id, "conversion-plan.json")[2]
         return doc if isinstance(doc, dict) else None
 
+    def _not_the_landing_page(self, client_id, run_id, body):
+        """Plain words for what the run's stored records say this page is, when they say it is not the landing page.
+
+        Read from the stored records only (F22FU3-A2): the revision's own page_kind, or a page_set of this run
+        naming the page as a step while the revision carries no design record of Skill 71's (F23 stores its steps
+        so, its first step with the kind "sales"). Anything else, or nothing, counts as a landing page."""
+        if NOT_LANDING_KINDS.get(body.get("page_kind")):
+            return NOT_LANDING_KINDS[body["page_kind"]]
+        if body.get("design_record") is None and self._in_a_page_set(client_id, run_id, body.get("page_key")):
+            return "a step page of a set"
+        return None
+
+    def _in_a_page_set(self, client_id, run_id, page_key):
+        if not page_key:
+            return False
+        for record in self.store.find(client_id, "page_set", run_id=run_id) or []:
+            for revision in range(record.get("revision") or 1, 0, -1):  # every revision: a stopped rebuild writes fewer steps
+                held = self.store.get(client_id, "page_set", record["record_id"], revision=revision)
+                steps = (held or {}).get("body", {}).get("steps") or []
+                if any(isinstance(step, dict) and step.get("page_key") == page_key for step in steps):
+                    return True
+        return False
+
     def _ad_match_from_run(self, client_id, run_id, page_key):
         """The ad match brief the run folder holds for this page, when one was kept."""
         doc = self._json_first(client_id, run_id, f"page/{page_key}/ad-match.json")[2]
@@ -168,15 +195,17 @@ class Skill71Adapter:
         return [sys.executable, skill71.script(folder, "scripts", "validate_page.py"), html_path,
                 "--brand", brand_path, "--mode", "page", "--run-dir", str(run_dir)]
 
-    def _check_children(self, folder, client_id, run_id, run_dir):
-        """Skill 71's page check, measured design checks and conversion check on responsive-html/index.html."""
+    def _check_children(self, folder, client_id, run_id, run_dir, *, against_plan=True):
+        """Skill 71's page check and measured design checks on responsive-html/index.html, and its conversion
+        check against the run's plan when against_plan: page.check leaves that one out for a page the stored
+        records say is not the landing page, and only there (F22FU3-A1). The two measured checks always run."""
         html_path = str(run_dir / "responsive-html" / "index.html")
         steps = (
             ("validate_page.py", self._validate_page_argv(folder, run_dir, html_path,
                                                           self._brand_path(folder, client_id, run_id))),
             ("validate_design.py", [sys.executable, skill71.script(folder, "scripts", "validate_design.py"), str(run_dir)]),
-            ("conversion_check.py", [sys.executable, skill71.conversion_check(folder), str(run_dir)]),
-        )
+        ) + ((("conversion_check.py", [sys.executable, skill71.conversion_check(folder), str(run_dir)]),)
+             if against_plan else ())
         failures = []
         for name, argv in steps:
             answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
@@ -192,6 +221,8 @@ class Skill71Adapter:
             argv += ["--look-only", "--builder-session", builder]
             for role in pictures:
                 argv += ["--picture", f"{role}={skill71.look_picture(role)}"]
+        elif builder:  # a page Skill 71 built: the look still needs the session that built it named (F22FU3-A4)
+            argv += ["--builder-session", builder]
         answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code") not in (0, 1):
             raise skill71.SkillRefused("visual_repair.py", skill71.output_lines(answer) or [], answer.get("exit_code"))
@@ -296,6 +327,14 @@ class Skill71Adapter:
         answer = skill71.call(self.host, intake, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code"):
             raise skill71.SkillRefused("write_intake.py", skill71.output_lines(answer), answer.get("exit_code"))
+        fonts = "font-action-plan/font-map.json"
+        if self._fetch(client_id, run_id, fonts) is None:
+            # Skill 71 has no script for this stage: a worker session (a model) writes the map and checks the fonts online.
+            self._pass_on_reports(command)
+            return self._refused(
+                command, f"The run has no {fonts}: Skill 71's font-action-plan stage has to run before the page is assembled.",
+                "missing_prerequisite",
+                "Have Skill 71 run its font-action-plan stage for this run, which writes that file, then ask again.")
         assemble = [sys.executable, skill71.script(folder, "scripts", "assemble_page.py"), str(run_dir)]
         answer = skill71.call(self.host, assemble, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code"):
@@ -303,7 +342,8 @@ class Skill71Adapter:
         failures = self._check_children(folder, client_id, run_id, run_dir)
         if failures:
             raise skill71.SkillRefused("Skill 71's page checks", failures, 1, code="check_failed")
-        self._look(folder, client_id, run_id, run_dir, look_only=False)
+        self._look(folder, client_id, run_id, run_dir, look_only=False,
+                   builder=f"ufa-skill71-{command['command_id']}")
         return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
                                  page_key=page_key, version=version, inputs=inputs, brief=brief,
                                  expect_version_b=False)
@@ -332,6 +372,17 @@ class Skill71Adapter:
         argv = [sys.executable, skill71.script(folder, "scripts", "build_version_b.py"), str(run_dir),
                 "--page-key", page_key, "--from-revision", str(inputs["from_revision"]), "--idea", idea,
                 "--reason", inputs["reason"], "--number-to-move", inputs["number_to_move"], "--design-system", "2"]
+        words = f"page/{page_key}/version-b-changes.json"
+        approved = f"page/{page_key}/version-b-approved-copy.md"
+        if idea in ("B0", "B3", "B4"):  # the builder refuses every other idea when it is handed a words file
+            if self._fetch(client_id, run_id, words) is None:
+                return self._refused(
+                    command, f"Idea {idea} changes words, and the approved words for this page are not written yet ({words}).",
+                    "missing_prerequisite",
+                    "Have the words written and reviewed under the page copy rules, save them as that file, then ask again.")
+            argv += ["--changes", str(run_dir / words)]
+        if self._fetch(client_id, run_id, approved) is not None:
+            argv += ["--approved-copy", str(run_dir / approved)]
         if idea == "B2" and approval:  # only idea B2 (one paid picture) may spend, and only with its approval
             argv += ["--allow-paid", "--picture-approval-id", approval]
         answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
@@ -716,8 +767,11 @@ class Skill71Adapter:
 
     def _check_page(self, command):
         """Check one stored page revision. The revision's stored HTML is put at Skill 71's page path
-        (responsive-html/index.html) so validate_page.py, validate_design.py and conversion_check.py
-        read that revision, and nothing newer."""
+        (responsive-html/index.html) so validate_page.py and validate_design.py read that revision, and
+        nothing newer. A page the run's stored records say is not the landing page (a step page, a quiz)
+        is not compared with what the landing page must carry: conversion_check.py is left out, and no plan,
+        offer or ad match brief is handed to the promise check, which is told only whether the run holds
+        confirmed proof. The Result says so in plain words (F22FU3-A1, F22FU4-A1, F22FU5-A1)."""
         inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
         page_key, version, revision = inputs["page_key"], inputs["version"], inputs["revision"]
         with_look, look_only = inputs["with_look"], inputs["look_only"]
@@ -736,11 +790,16 @@ class Skill71Adapter:
                                       self._at(), failure_code="missing_prerequisite", recovery_action="Build the page again.")
         run_dir = self._run_dir(client_id, run_id)
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)
-        failing = self._check_children(folder, client_id, run_id, run_dir)
+        not_landing = self._not_the_landing_page(client_id, run_id, body)
+        failing = self._check_children(folder, client_id, run_id, run_dir, against_plan=not_landing is None)
         html_text = html_raw.decode("utf-8", errors="replace")
         brief = self._ad_match_from_run(client_id, run_id, page_key)
-        failing += promise.check(html_text, body, brief, self._latest_body(client_id, run_id, "offer"),
-                                 self._destination(client_id, run_id, page_key), self._run_plan(client_id, run_id))
+        offer = self._latest_body(client_id, run_id, "offer")
+        failing += promise.check(html_text, body, None if not_landing else brief,
+                                 None if not_landing else offer,
+                                 self._destination(client_id, run_id, page_key),
+                                 None if not_landing else self._run_plan(client_id, run_id),
+                                 proof_confirmed=bool(not_landing and promise.confirmed_proof(offer)))
         receipt = None
         if with_look:
             if look_only:
@@ -765,5 +824,9 @@ class Skill71Adapter:
         details = {"page_key": page_key, "version": version, "revision": revision, "passed": passed,
                    "failing_lines": failing, "look_receipt": receipt}
         message = "The page passed the checks." if passed else skill71.line_text(f"The page did not pass: {len(failing)} line(s) failed.")
+        if not_landing:
+            message = skill71.line_text(
+                f"{message} It was not compared with the landing page's plan, and the promise check left out the offer and the ad, "
+                f"because it is not the landing page: it is {not_landing}.")
         return records.result_for(command, "done", message, self._at(), details=details,
                                   object_refs=[{"kind": "page", "id": record_id, "revision": revision}], observed_version=revision)

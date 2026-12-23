@@ -151,12 +151,22 @@ class KeptFrontDoor(_Case):
         self.assertEqual(self.task(db, "t-bound"), ("head-agent-dept-sales-partnerships", 0))
         self.assertNotIn("t-bound", [m["task"] for m in res["tasks_moved"]])
 
-    def test_t4_inactive_kept_card_is_reactivated(self):
+    def test_t4_inactive_kept_card_is_left_for_the_app_pass(self):
+        # D2 (U26 fixer): no column of a kept front door's own card is ever
+        # written by the converter. The task still lands on it; the app's own
+        # roster pass (roster-reconcile.ts:268-286) reactivates the first card
+        # claiming a live id, after which the stale check is clean.
         db = shape(self.tmp, kept_active=0)
         res = repair.reconcile_cc(db, CFG, STATE)
         self.assertIn({"task": "t-kept", "from": "da-agent-frontdoor-a", "to": "dept-frontdoor-a"},
                       res["tasks_moved"])
-        self.assertEqual(rows(db, "SELECT is_active FROM agents WHERE id='dept-frontdoor-a'")[0][0], 1)
+        self.assertEqual(rows(db, "SELECT is_active FROM agents WHERE id='dept-frontdoor-a'")[0][0], 0)
+        stale = repair.cc_stale_refs(db, CFG, state=STATE)
+        self.assertEqual([t[1] for t in stale["tasks_on_dead_cards"]], ["t-kept"])
+        con = sqlite3.connect(str(db))  # the app pass's effect on this card
+        with con:
+            con.execute("UPDATE agents SET is_active=1 WHERE id='dept-frontdoor-a'")
+        con.close()
         stale = repair.cc_stale_refs(db, CFG, state=STATE)
         self.assertEqual(stale["tasks_on_dead_cards"], [])
 

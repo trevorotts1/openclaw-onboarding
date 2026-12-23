@@ -12,6 +12,7 @@ import copy
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import (CUTOFF, CODE, FakeSkill06, RecordingLedger, World, decision_record, ex,
                      method_proof, page_body, shape, split_run_record)
@@ -312,6 +313,29 @@ class TestNoSelfAuthorizedPublishOrAutoMode(Base):
         self.assertEqual(["convert_flow.split_step"], [call["action"] for call in world.skill06.calls])
         self.assertNotIn("page.publish", [call["action"] for call in world.skill06.calls])
         self.assertEqual(1, len(world.ledger.added))
+
+    def test_auto_mode_stays_off_when_the_proof_expiry_is_missing_or_malformed(self):
+        cases = [("missing", True, None), ("null", False, None), ("number", False, 1798761600),
+                 ("garbage", False, "not-a-time"), ("bad-format", False, "2027-01-01"),
+                 ("expired", False, "2026-12-22T14:30:00Z")]
+        for label, drop, expires in cases:
+            with self.subTest(label=label):
+                world = World(self)
+                world.ready()
+                proof = method_proof(world.latest("experiment", "experiment-1"))
+                if drop:
+                    del proof["body"]["expires_at"]
+                else:
+                    proof["body"]["expires_at"] = expires
+                world.store.put("finish_method_proof", proof)
+                before = world.raw_state()
+                answer = self.result(world.promote(mode="auto"))
+                self.assertEqual(("waiting_on_owner", "after_owner"), (answer["state"], answer["retry"]))
+                self.assertEqual(PATH_OPERATOR_REQUIRED, answer["details"]["path"])
+                self.assertTrue(answer["details"]["auto_disabled"])
+                self.assertEqual(before, world.raw_state())
+                self.assertEqual([], world.skill06.calls)
+                self.assertEqual([], world.ledger.added)
 
 # =====================================================================================================
 # F45-A2 — an unknown outcome is stored and reconciled by reading the live page before any retry
@@ -940,6 +964,19 @@ class TestClientsAndNoNewTest(Base):
             self.assertEqual(("refused", "conflict", "after_reconcile"),
                              (retry["state"], retry["failure_code"], retry["retry"]), label)
             self.assertEqual(1, len(world.skill_split_calls()), label)
+
+    def test_readback_uses_the_fetch_it_was_given(self):
+        world = World(self)
+        world.finish = Finish(
+            world.store, world.host, world.now, authority=world.authority, history=world.history,
+            skill06=world.skill06, recovery=world.recovery, learning_ledger=world.ledger, fetch=world.page)
+        world.ready()
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("opened the web itself")) as urlopen:
+            answer = self.result(world.promote())
+        urlopen.assert_not_called()  # the plain read turns any exception into a reading, so ask the patch
+        self.assertEqual("done", answer["state"], answer)
+        self.assertEqual(["https://www.example.com/solo"], world.page.calls)
+        self.assertIs(finish_module._http_get, Finish(world.store, world.host).http_get, "the default is unchanged")
 
     def test_a_refused_split_or_unconfirmed_kept_page_never_promotes(self):
         world = World(self)

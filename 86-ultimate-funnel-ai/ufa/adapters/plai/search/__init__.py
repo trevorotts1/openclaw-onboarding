@@ -7,8 +7,9 @@ Entry points:
                keyword and intent groups, a separate keyword fallback, headlines, descriptions,
                negatives and each group's matching final URL from F21's link list.
   handoff      action_statuses, handoff, route_request, apply_live_rewrite: capability at handoff,
-               disabled unsupported actions, routing through the common authorized PLAi transport,
-               review-only export without one, and live rewrites only under a current owner grant.
+               disabled unsupported actions, drafts and delivery reads through F16's PLAi connection,
+               review-only export without one, a launch checked and returned `ready_for_launch` for
+               F16 to send, and live rewrites checked under a current owner grant but never sent.
 """
 from __future__ import annotations
 

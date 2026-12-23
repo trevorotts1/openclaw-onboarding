@@ -199,6 +199,22 @@ class TestF47A2FiveStates(unittest.TestCase):
                         result_ref="runs/run-a/solo/r1.html", line="Put the earlier version back."))
         self.assertEqual("reverted", self.state(store, now)["state"])
 
+    def test_a_pages_stage_that_is_not_done_is_never_verified(self):
+        store, now = ready_store()
+        store.emit(step("event-1", "page.change", "now", stage="pages", stage_state="working",
+                        result_ref="runs/run-a/solo/r1.html", line="Changing the headline."))
+        self.assertNotEqual("verified", self.state(store, now)["state"])
+
+    def test_a_done_card_event_alone_is_not_verified(self):
+        done = step("event-1", "page.words", result_ref="runs/run-a/solo/r1.html", line="The words are written.")
+        store, now = ready_store()
+        # The card contract has no result_ref, so the store refuses this card: it is handed over as if read back.
+        store.events = lambda client_id, run_id, *, after=None: [{**done, "event_type": "card"}]
+        self.assertNotEqual("verified", self.state(store, now)["state"])
+        store, now = ready_store()
+        store.emit(done)
+        self.assertEqual("verified", self.state(store, now)["state"])
+
 
 class TestF47A3NoPromiseWithoutEvidence(unittest.TestCase):
     def promises(self, view):

@@ -1,7 +1,7 @@
 """F20: retargeting, exclusions and the `suppression` interface.
 
 Entry points:
-  Suppression(playbooks, authority, *, now=None, routes=None, contacts=())
+  Suppression(playbooks, authority, *, store=None, now=None, routes=None, contacts=())
     .check(client_id, contact_id, purpose)    -> the frozen `suppression` shape, or None when the contact is not known
     .remember(contact)                        -> keep or update one contact's facts
     .build_audience(client_id, spec)          -> one audience plan (always a draft: every mutation needs review)
@@ -12,7 +12,9 @@ Entry points:
   retry_delay(attempt, base_seconds=2, max_seconds=60)
 
 Outputs: the `suppression` shape of F01; an audience plan (see `build_audience`); an upload payload of opaque
-contact ids only. Nothing here contacts a provider, reads a credential or keeps a personal detail.
+contact ids only; and, for every contact a provider update names, one stored_record of kind `contact_fact` in
+F04's store, under the opaque contact id, so an opt-out outlives the process that learned it. Nothing here
+contacts a provider, reads a credential or keeps a personal detail.
 
 Failure paths: NoClient (a blank client), NotAuthorized (no current owner yes on this exact plan revision),
 Refusal (bad input, an out-of-date plan, rules that cannot be enforced), records.ContractError (a malformed
@@ -35,6 +37,7 @@ from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 CONSENT_STATES = ("granted", "denied", "unknown")
 RESTRICTED_CATEGORIES = ("housing", "employment", "financial", "other")
 EXCLUSION_PRECEDENCE = ("suppressed", "consent_denied", "completed_goal", "provider_removed", "consent_unknown")
+FACT_KIND = "contact_fact"
 UPLOAD_ACTION = "audience.upload"
 # An uploaded audience is a paid targeting change: its review is a paid_launch yes on the exact plan revision.
 UPLOAD_APPROVAL_KIND = "paid_launch"
@@ -91,7 +94,7 @@ def _consent_of(value):
     return value if value in CONSENT_STATES else "unknown"
 
 
-def _consent_for(fact, purpose):
+def _consent_for(fact, purpose, unstated="unknown"):
     cons = fact.get("consent")
     if isinstance(cons, str):
         return _consent_of(cons)
@@ -103,7 +106,7 @@ def _consent_for(fact, purpose):
         for key in keys:
             if key in cons:
                 return _consent_of(cons[key])
-    return "unknown"
+    return unstated
 
 
 def _objectives(purpose, goal_ids):
@@ -274,6 +277,24 @@ def _merge(old, new):
     return merged
 
 
+def _together(kept, told):
+    """One fact from the one the store keeps and the one this object was told; either may be None.
+
+    An old contact list can be told again after an opt-out was learned, so a stop on either side stands.
+    """
+    if kept is None or told is None:
+        return told if kept is None else kept
+    consent = {purpose: max((state for state in (_consent_for(kept, purpose, None), _consent_for(told, purpose, None))
+                             if state), key=_CONSENT_RANK.get) for purpose in {**kept["consent"], **told["consent"]}}
+    provider = {audience_id: max((side["provider"][audience_id] for side in (kept, told) if audience_id in side["provider"]),
+                                 key=lambda state: (state["at"], state["value"] == "removed"))
+                for audience_id in {**kept["provider"], **told["provider"]}}
+    stamps = {**told.get("consent_at", {}), **kept.get("consent_at", {})}
+    return {**kept, **told, "suppressed": kept["suppressed"] or told["suppressed"], "consent": consent,
+            "completed_goals": sorted({*kept["completed_goals"], *told["completed_goals"]}), "provider": provider,
+            **({"consent_at": stamps} if stamps else {})}
+
+
 def _spec(spec):
     """One audience request, checked. Only the fields below are allowed: nothing here filters by a person."""
     if not isinstance(spec, dict):
@@ -387,26 +408,49 @@ class Suppression:
     """F20: the `suppression` interface of the frozen contracts, and the retargeting audience rules.
 
     `playbooks` is F10's module (or its stand-in), `authority` is F03's (or its stand-in), `routes` is F21's
-    (or its stand-in); `now` returns the present UTC datetime. Facts are kept per client in memory and every
-    read names its client.
+    (or its stand-in), `store` is F04's; `now` returns the present UTC datetime. `contacts` is a list to start
+    from: it never lifts a stop the store keeps. Without a store the facts last only as long as this object.
+    Every read names its client.
     """
     module = "suppression"
 
-    def __init__(self, playbooks, authority, *, now=None, routes=None, contacts=()):
-        self.playbooks, self.authority, self.routes = playbooks, authority, routes
+    def __init__(self, playbooks, authority, *, store=None, now=None, routes=None, contacts=()):
+        self.playbooks, self.authority, self.store, self.routes = playbooks, authority, store, routes
         self.now = now or (lambda: datetime.now(timezone.utc))
         self._contacts = {}
-        for contact in contacts:
-            self.remember(contact)
+        for fact in map(_contact, contacts):
+            told = self._contacts.setdefault(fact["client_id"], {})
+            told[fact["contact_id"]] = _merge(told.get(fact["contact_id"]), fact)
 
     # ---- facts ------------------------------------------------------------------------------------
     def remember(self, contact):
-        """Keep or update one contact's facts for its client. Unknown fields are refused."""
-        fact = _contact(contact)
-        client = fact["client_id"]
-        store = self._contacts.setdefault(client, {})
-        store[fact["contact_id"]] = _merge(store.get(fact["contact_id"]), fact)
-        return copy.deepcopy(store[fact["contact_id"]])
+        """Keep or update one contact's facts for its client. Unknown fields are refused.
+
+        This is said now, so it also replaces what the store keeps of this contact, when it keeps one.
+        """
+        told = _contact(contact)
+        client_id, contact_id = told["client_id"], told["contact_id"]
+        fact = _merge(self._fact(client_id, contact_id), told)
+        kept = self._kept(client_id, contact_id)
+        if kept:
+            self._put(kept, kept, fact)
+        self._contacts.setdefault(client_id, {})[contact_id] = fact
+        return copy.deepcopy(fact)
+
+    def _kept(self, client_id, contact_id):
+        """The stored record of this client's contact, or None. Read every time: another process may have learned more."""
+        return self.store.get(client_id, FACT_KIND, contact_id) if self.store is not None else None
+
+    def _fact(self, client_id, contact_id):
+        kept = self._kept(client_id, contact_id)
+        return _together(kept and kept["body"], self._contacts.get(client_id, {}).get(contact_id))
+
+    def _put(self, scope, kept, fact):
+        """Keep the next revision of one contact's fact; the same fact again writes nothing."""
+        if kept is None or kept["body"] != fact:
+            self.store.put(FACT_KIND, records.new(
+                "stored_record", **{key: scope[key] for key in records.SCOPE}, kind=FACT_KIND,
+                record_id=fact["contact_id"], revision=kept["revision"] + 1 if kept else 1, body=fact))
 
     # ---- the frozen interface ----------------------------------------------------------------------
     def check(self, client_id, contact_id, purpose):
@@ -417,7 +461,7 @@ class Suppression:
         _named(client_id)
         if not isinstance(purpose, str) or not purpose.strip():
             raise Refusal("a purpose is needed")
-        fact = self._contacts.get(client_id, {}).get(contact_id) if isinstance(contact_id, str) else None
+        fact = self._fact(client_id, contact_id) if isinstance(contact_id, str) else None
         if fact is None:
             return None
         removed = False
@@ -441,13 +485,19 @@ class Suppression:
 
         Updates apply by event time, never by arrival order; an exclusion outranks an inclusion at the same
         moment; a late exclusion still applies; an unpermitted source can never add or grant consent, while
-        a denial, a removal or an opt-out from any source is always honoured. Returns the same plan when
-        nothing changed, otherwise the next revision, still a draft needing review.
+        a denial, a removal or an opt-out from any source is always honoured. Every contact named is kept in
+        the store, all or none of them. Returns the same plan when nothing changed, otherwise the next
+        revision, still a draft needing review.
         """
         _named(client_id)
         _check_plan(client_id, plan)
-        for update in _updates(updates, self.now()):
-            self._apply(plan, update)
+        updates = _updates(updates, self.now())
+        if self.store is None:
+            learned = self._learn(client_id, plan, updates)
+        else:
+            with self.store.transaction(client_id):
+                learned = self._learn(client_id, plan, updates)
+        self._contacts.setdefault(client_id, {}).update(learned)
         candidate = self._evaluate(client_id, plan["spec"], plan["revision"])
         if _body(candidate) == _body(plan):
             return copy.deepcopy(plan)
@@ -473,7 +523,8 @@ class Suppression:
             raise Refusal("the command must target the exact audience plan it uploads")
         object_ref = {"kind": "audience_plan", "id": plan["audience_id"], "revision": plan["revision"]}
         grant = self.authority.check(command, UPLOAD_APPROVAL_KIND, object_ref)
-        current = self._evaluate(client_id, spec, plan["revision"])
+        current = self._evaluate(client_id, spec, plan["revision"],
+                                 {*plan["eligible"]["first_time"], *plan["eligible"]["returning"]})
         if not current["enforceable"]:
             raise Refusal("the exclusions or category rules cannot be enforced, so this audience stays in draft: "
                           + "; ".join(current["blocked_reasons"]))
@@ -533,15 +584,18 @@ class Suppression:
         enforceable = not any(block["code"] in _HARD_BLOCKS for block in blocks)
         return blocks, links, enforceable, bool(blocks)
 
-    def _evaluate(self, client_id, spec, revision):
+    def _evaluate(self, client_id, spec, revision, named=()):
+        """The plan for the contacts this object knows and those `named`, whose facts may be in the store alone."""
         blocks, links, enforceable, needs_review = self._blocks(client_id, spec)
         now = self.now()
         start = now - timedelta(days=spec["lookback_days"])
-        facts = self._contacts.get(client_id, {})
+        told = self._contacts.get(client_id, {})
+        kept = {} if self.store is None else {
+            row["record_id"]: row["body"] for row in self.store.find(client_id, FACT_KIND)}
         first_time, returning, excluded, not_qualified = [], [], [], []
-        for contact_id in sorted(facts):
-            fact = facts[contact_id]
-            if fact.get("run_id") not in (None, spec["run_id"]):
+        for contact_id in sorted({*told, *named}):
+            fact = _together(kept.get(contact_id), told.get(contact_id))
+            if fact is None or fact.get("run_id") not in (None, spec["run_id"]):
                 continue
             state = fact.get("provider", {}).get(spec["audience_id"])
             removed = bool(state and state["value"] == "removed")
@@ -577,15 +631,27 @@ class Suppression:
                     return True
         return False
 
-    def _apply(self, plan, update):
-        client, contact_id, spec = plan["client_id"], update["contact_id"], plan["spec"]
-        store = self._contacts.setdefault(client, {})
-        fact = store.get(contact_id)
-        if fact is None:
-            fact = {"client_id": client, "contact_id": contact_id, "run_id": plan["run_id"], "consent": {},
+    def _learn(self, client_id, plan, updates):
+        """{contact id: its fact after these updates}, each one written to the store when there is one."""
+        learned = {}
+        for update in updates:
+            contact_id = update["contact_id"]
+            if contact_id not in learned:
+                learned[contact_id] = copy.deepcopy(self._fact(client_id, contact_id)) or {
+                    "client_id": client_id, "contact_id": contact_id, "run_id": plan["run_id"], "consent": {},
                     "suppressed": False, "completed_goals": [], "behaviors": [], "returning": False, "visits": 0,
                     "provider": {}}
-            store[contact_id] = fact
+            self._apply(plan["spec"], learned[contact_id], update)
+        if self.store is not None and learned:
+            campaign = self.store.get(client_id, "campaign", plan["run_id"])
+            if campaign is None:
+                raise Refusal("the store has no campaign for this run, so what the provider said cannot be kept")
+            for contact_id, fact in learned.items():
+                self._put(campaign, self._kept(client_id, contact_id), fact)
+        return learned
+
+    @staticmethod
+    def _apply(spec, fact, update):
         kind, source, stamp, value = update["kind"], update["source"], update["event_at"], update["value"]
         if kind == "opt_out":
             fact["suppressed"] = True

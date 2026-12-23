@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
@@ -613,6 +614,19 @@ class TestRestorationIsNotDeclaredByACommandAlone(RestoreCase):
         self.assertEqual([], world.skill06.handled, "read back before anything is sent again")
         release = world.store.get("client-a", "release", "release-1")
         self.assertEqual(("restored", 3), (release["state"], release["revision"]))
+
+    def test_readback_uses_the_fetch_it_was_given(self):
+        world = World(self)
+        world.recovery = recovery.Recovery(
+            world.store, world.host, authority=world.authority, skill06=world.skill06, history=world.history,
+            stage_reporter=world.reporter, now=world.clock, fetch=world.http)
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("opened the web itself")) as urlopen:
+            result = world.restore()
+            world.checks()
+        urlopen.assert_not_called()  # the plain read turns any exception into a reading, so ask the patch
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual(["https://www.example.com/solo"] * 2, world.http.calls, "the restore, then the page check")
+        self.assertIs(recovery._http_get, recovery.Recovery(world.store, world.host).http_get, "the default is unchanged")
 
     def test_an_unresolvable_evidence_write_does_not_declare_success(self):
         world = World(self)

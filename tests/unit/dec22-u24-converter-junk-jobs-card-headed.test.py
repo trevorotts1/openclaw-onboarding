@@ -90,6 +90,12 @@ class JunkRetire(unittest.TestCase):
                              "agentDir": str(root / "agents" / junk)}
             make_agent_folder(root, junk)
         (root / "openclaw.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        # Shaped folders for the foldables + the board a real box carries (prove 3/5/9).
+        for aid in entries:
+            if aid.startswith("dept-") and aid not in keep and aid not in ("dept-departments", "dept-memory"):
+                make_agent_folder(root, aid)
+        from test_core_ceo_routing import make_cc_db
+        make_cc_db(root)
         write_json(self.stub / "jobs.json", [
             {"id": "m1", "name": "memory check", "agent": "dept-memory", "enabled": False}])
         return root

@@ -47,6 +47,10 @@ import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+# make_cc_db / make_agent_folder are imported lazily in copy_tree:
+# test_core_ceo_routing and test_r1_retired_folders import build_tree from
+# this module, so top-level imports here would be circular.
 CONVERTER = HERE / "core-company-convert.py"
 
 SHIP_SPECIALTIES = ("graphics", "video", "audio", "email-marketing", "social-media",
@@ -308,6 +312,18 @@ def build_tree(root, stub_dir):
     cap = root / "scripts" / "oc-sqlite-store-cap.py"
     cap.parent.mkdir(parents=True, exist_ok=True)
     cap.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+    # A real converted box carries shaped folders for every specialty agent
+    # and a Command Center board its conversion reconciles; direct
+    # build_tree boxes (k6/k7, a20, canary bases) need the same completion
+    # copy_tree/fresh already do, or prove fails conditions 3/5/9.
+    from test_core_ceo_routing import make_cc_db
+    from test_r1_retired_folders import make_agent_folder
+    make_cc_db(root)
+    for aid in entries:
+        if aid.startswith("dept-") and aid not in (
+                "dept-rescue-rangers", "dept-presentations", "dept-podcast",
+                "dept-master-orchestrator"):
+            make_agent_folder(root, aid)
     return root
 
 
@@ -343,6 +359,21 @@ class Converter(unittest.TestCase):
         if dst.exists():
             dst = self.tmp / (name + "-" + uuid.uuid4().hex[:8]) / ".openclaw"
         shutil.copytree(self.base, dst)
+        # A real converted box carries shaped folders for every agent and a
+        # Command Center board its conversion reconciles; without them the
+        # proof fails conditions 3/5/9 and no run may say consolidated.
+        from test_core_ceo_routing import make_cc_db
+        from test_r1_retired_folders import make_agent_folder
+        make_cc_db(dst)
+        try:
+            entries = json.loads((dst / "openclaw.json").read_text())["agents"]["entries"]
+        except Exception:  # noqa: BLE001 - c1's broken settings refuse every mode anyway
+            entries = {}
+        for aid in entries:
+            if aid.startswith("dept-") and aid not in (
+                    "dept-rescue-rangers", "dept-presentations", "dept-podcast",
+                    "dept-master-orchestrator"):
+                make_agent_folder(dst, aid)
         return dst
 
     def run_conv(self, root, *args, sessions=None, fail_edit=None, no_stub=False,
@@ -752,7 +783,7 @@ class Converter(unittest.TestCase):
         cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
         # Shaped folder so the archive actually attempts the move.
         folder = root / "agents" / "dept-video"
-        (folder / "agent").mkdir(parents=True)
+        (folder / "agent").mkdir(parents=True, exist_ok=True)  # copy_tree pre-shapes it now
         (folder / "agent" / "state").write_text("x\n", encoding="utf-8")
         db = root / "state" / "openclaw.sqlite"
         db.parent.mkdir(parents=True, exist_ok=True)
@@ -1099,6 +1130,15 @@ class HeadMemoryPaths(unittest.TestCase):
             legacy.symlink_to(depts / "creative-media" / "video", target_is_directory=True)
         except OSError:
             legacy = None
+        # Shaped folders + the board a real box carries (conditions 3/5/9).
+        from test_core_ceo_routing import make_cc_db
+        from test_r1_retired_folders import make_agent_folder
+        make_cc_db(root)
+        for aid in json.loads((root / "openclaw.json").read_text())["agents"]["entries"]:
+            if aid.startswith("dept-") and aid not in (
+                    "dept-rescue-rangers", "dept-presentations", "dept-podcast",
+                    "dept-master-orchestrator"):
+                make_agent_folder(root, aid)
         env = dict(os.environ)
         env["HOME"] = str(tmp / "box")
         env["PATH"] = str(stub) + os.pathsep + env.get("PATH", "")

@@ -28,6 +28,7 @@ PNG_1440 = b"\x89PNG\r\n\x1a\ndesktop-preview"
 
 DESIGN_RECORD = {"layout": "cover-story", "direction": "bold-stage", "token_version": "1.0.0",
                  "sections": ["hero", "close"]}
+FONT_MAP = b'{"fonts": {"display": "Test Serif", "body": "Test Sans", "accent": "Test Script"}}\n'
 
 FIXTURE_HTML = """<!doctype html>
 <html lang="en">
@@ -324,7 +325,7 @@ def seed_page(case, host, store, *, html=None, paste=None, page_key="solo", vers
 
 class Rig:
     def __init__(self, case, *, world="works", seed=True, skills=True, store_seed=True, reporter=None,
-                 host_class=None, html=None, look_plan=None, **host_kw):
+                 host_class=None, html=None, look_plan=None, font_map=True, **host_kw):
         self.workspace = tempfile.mkdtemp(prefix="ufa-f22-")
         case.addCleanup(lambda: shutil.rmtree(self.workspace, ignore_errors=True))
         skill_dir = Path(self.workspace) / "skill71"
@@ -338,6 +339,8 @@ class Rig:
             host_kw["html"] = html
         self.clock = stand_ins.Clock()
         self.host = (host_class or ScriptedSkill71Host)(self.workspace, world=world, **host_kw)
+        if font_map:  # what Skill 71's font-action-plan stage leaves in the run before a page is assembled
+            self.host.keep_file(CLIENT, RUN, "font-action-plan/font-map.json", FONT_MAP)
         self.reporter = reporter if reporter is not None else stand_ins.StageReporterStandIn()
         self.store = stand_ins.StoreStandIn(host=self.host, now=self.clock, stage_reporter=self.reporter)
         self.adapter = Skill71Adapter(self.host, self.store, now=self.clock)

@@ -125,7 +125,7 @@ def main(argv=None):
         brand = _json(args.brand)
         intake = dict(_json(args.answers) if args.answers else {}, **_json(args.intake))
         direction, why_direction = art_direction.choose(brand, intake)
-        layout, why_layout = choose(brand, intake, direction, args.last_layout)
+        layout, why_layout = choose(brand, intake, direction, args.last_layout or intake.get("last_layout"))
     except (OSError, TypeError, ValueError) as refusal:
         print("REFUSED: %s" % refusal, file=sys.stderr)
         return 1

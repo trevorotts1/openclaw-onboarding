@@ -695,15 +695,16 @@ def _approval_records(run_dir):
                     continue
                 add_doc(load_json(path))
     add_doc(load_json(run_dir / "private" / "approvals.json"))
-    intake = load_json(run_dir / "intake.json", {}) or {}
-    for key in ("picture_approval", "paid_picture_approval", "paid_picture_approvals"):
-        if isinstance(intake, dict) and key in intake:
-            add_doc(intake[key])
-    return found
+    return found  # never intake.json: the builder writes it, so it cannot be the owner's yes
 
 
 def _approval_is_current(record, approval_id, slot):
     if not isinstance(record, dict):
+        return False
+    if record.get("revoked"):
+        return False
+    marks = {str(record.get(key) or "").strip().lower() for key in ("status", "decision", "state")}
+    if marks & {"revoked", "revoke", "withdrawn", "withdraw", "cancelled", "canceled"}:
         return False
     decision = None
     for key in ("status", "decision", "state"):
@@ -713,11 +714,12 @@ def _approval_is_current(record, approval_id, slot):
     if decision not in ("approved", "approve", "yes"):
         return False
     kind = record.get("kind")
-    if kind is not None and str(kind).strip().lower() not in PAID_APPROVAL_KINDS:
+    if str(kind or "").strip().lower() not in PAID_APPROVAL_KINDS:
         return False
     action = record.get("action")
     if action is not None and str(action).strip().lower() not in PAID_APPROVAL_ACTIONS:
         return False
+    expires = False
     for key in ("expires_at", "valid_until"):
         value = record.get(key)
         if isinstance(value, str) and value.strip():
@@ -729,13 +731,16 @@ def _approval_is_current(record, approval_id, slot):
                 when = when.replace(tzinfo=timezone.utc)
             if when <= datetime.now(timezone.utc):
                 return False
+            expires = True
+    if not expires:
+        return False
     rid = record.get("approval_id") or record.get("id") or record.get("grant_id")
-    if approval_id and str(rid) != str(approval_id):
+    if not rid or (approval_id and str(rid) != str(approval_id)):
         return False
     if slot:
-        for key in ("slot", "slot_id", "object_id"):
-            if record.get(key) is not None and str(record.get(key)) != str(slot):
-                return False
+        named = {str(record[key]) for key in ("slot", "slot_id", "object_id") if record.get(key) is not None}
+        if named != {str(slot)}:  # none named, or another picture named
+            return False
     return True
 
 
@@ -758,6 +763,9 @@ def _remake_argv(template, values):
 
 
 def apply_remake(run_dir, section, approval_id=None, remake_cmd=None):
+    if not approval_id:
+        raise RepairBlocked("remake_picture: a paid picture needs the id of its recorded paid-picture approval "
+                            "(--paid-picture-approval), and none was given")
     slot = resolve_picture_slot(run_dir, section)
     if not slot:
         raise RepairRefused("remake_picture: there is no picture slot to remake")

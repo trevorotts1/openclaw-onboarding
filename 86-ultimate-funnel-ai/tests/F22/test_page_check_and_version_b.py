@@ -1,12 +1,18 @@
 """F22-A2, page.check and page.build_version_b."""
 import copy
+import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
-from ufa.core.contracts import records  # noqa: E402
+from ufa.core.contracts import records, stand_ins  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[3]
+SKILL71 = REPO / "71-blackceo-signature-page"
+SHARED_SUPPORT = REPO / "shared-utils" / "signature_launch" / "design" / "version_b" / "tests" / "support.py"
 
 
 def page_check(r, **changes):
@@ -19,6 +25,15 @@ def version_b(r, **changes):
     command = rig.fresh_command("page.build_version_b")
     command["inputs"].update(changes)
     return r.adapter.handle(command)
+
+
+def write_words(r, *, page_key="solo", changes=None, approved=None):
+    if changes is not None:
+        r.host.keep_file(rig.CLIENT, rig.RUN, f"page/{page_key}/version-b-changes.json",
+                         json.dumps(changes).encode("utf-8"))
+    if approved is not None:
+        r.host.keep_file(rig.CLIENT, rig.RUN, f"page/{page_key}/version-b-approved-copy.md",
+                         approved.encode("utf-8"))
 
 
 class TestPageCheck(unittest.TestCase):
@@ -92,6 +107,7 @@ class TestPageCheck(unittest.TestCase):
 class TestVersionB(unittest.TestCase):
     def test_version_b_is_built_as_one_named_idea_with_its_record(self):
         r = rig.Rig(self)
+        write_words(r, changes={"form_headline": "Save your place."})
         result = version_b(r)
         self.assertEqual("done", result["state"], result["message"])
         details = result["details"]
@@ -142,6 +158,77 @@ class TestVersionB(unittest.TestCase):
         result = version_b(r, from_revision=4)
         self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
         self.assertEqual([], r.called("build_version_b.py"))
+
+    def test_fu6_the_approved_words_files_are_named_in_the_builders_flags(self):
+        r = rig.Rig(self)
+        write_words(r, changes={"form_headline": "Save your place."}, approved="Save your place.\n")
+        result = version_b(r)
+        self.assertEqual("done", result["state"], result["message"])
+        run_dir = Path(r.host.run_folder(rig.CLIENT, rig.RUN))
+        argv = r.called("build_version_b.py")[0]
+        self.assertEqual(str(run_dir / "page/solo/version-b-changes.json"), argv[argv.index("--changes") + 1])
+        self.assertEqual(str(run_dir / "page/solo/version-b-approved-copy.md"), argv[argv.index("--approved-copy") + 1])
+
+    def test_fu6_ideas_b0_b3_and_b4_without_approved_words_are_refused_before_the_builder(self):
+        for idea in ("B0", "B3", "B4"):
+            with self.subTest(idea=idea):
+                r = rig.Rig(self)
+                result = version_b(r, idea=idea)
+                self.assertEqual(("refused", "missing_prerequisite"),
+                                 (result["state"], result["failure_code"]), result["message"])
+                self.assertIn("page/solo/version-b-changes.json", result["message"])
+                self.assertEqual([], r.called("build_version_b.py"))
+
+    def test_fu6_idea_b6_without_approved_words_is_still_called(self):
+        r = rig.Rig(self)
+        result = version_b(r, idea="B6")
+        self.assertEqual("done", result["state"], result["message"])
+        called = r.called("build_version_b.py")
+        self.assertEqual(1, len(called))
+        self.assertNotIn("--changes", called[0])
+        self.assertNotIn("--approved-copy", called[0])
+
+
+class RealBuilderHost(rig.ScriptedSkill71Host):
+    """The rig's host, with the real build_version_b.py; every other Skill 71 script stays scripted."""
+
+    def __init__(self, folder, **more):
+        super().__init__(folder, skills={71: str(SKILL71)}, **more)
+
+    def _child(self, argv, environment, folder, input_text, timeout_seconds):
+        if Path(argv[1]).name != "build_version_b.py":
+            return super()._child(argv, environment, folder, input_text, timeout_seconds)
+        return stand_ins._real_child(argv, {**environment, "TMPDIR": self.folder.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"},
+                                     folder, input_text, timeout_seconds)
+
+
+class TestTheRealVersionBBuilder(unittest.TestCase):
+    def run_with_b0_words(self):
+        spec = importlib.util.spec_from_file_location("f22_fu6_shared_support", str(SHARED_SUPPORT))
+        support = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(support)
+        r = rig.Rig(self, host_class=RealBuilderHost)
+        run_dir = support.Fixture(r.host.run_folder(rig.CLIENT, rig.RUN)).root
+        write_words(r, changes=support.B0_CHANGES, approved="\n\n".join(support.APPROVED_B0) + "\n")
+        return r, run_dir, support
+
+    def test_fu6_words_left_from_b0_do_not_stop_an_idea_that_takes_no_words(self):
+        for idea in ("B1", "B6", "B7"):
+            with self.subTest(idea=idea):
+                r, run_dir, _support = self.run_with_b0_words()
+                result = version_b(r, idea=idea)
+                self.assertEqual("done", result["state"], result["message"])
+                self.assertNotIn("--changes", r.called("build_version_b.py")[0])
+                self.assertEqual(idea, json.loads((run_dir / "version-b.json").read_text(encoding="utf-8"))["idea"])
+
+    def test_fu6_the_real_builder_builds_idea_b0_from_the_pages_words_files(self):
+        r, run_dir, support = self.run_with_b0_words()
+        result = version_b(r)
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual("B0", json.loads((run_dir / "version-b.json").read_text(encoding="utf-8"))["idea"])
+        page = (Path(r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
+        for line in support.APPROVED_B0:
+            self.assertIn(line, page)
 
 
 class TestNoUncontrolledEditsOrLiveGeneration(unittest.TestCase):

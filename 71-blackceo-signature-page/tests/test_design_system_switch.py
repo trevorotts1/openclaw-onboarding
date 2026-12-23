@@ -620,7 +620,7 @@ class RepairLoopTest(FixtureCase):
         # with the recorded approval, the approved route runs once and copy is still unchanged
         write_json(fx.run_dir / "private" / "approvals" / "paid-picture.json", {
             "approval_id": "approval-1", "kind": "paid_asset_budget", "status": "approved",
-            "slot": "IMG-001", "approved_by": "fixture-owner"})
+            "slot": "IMG-001", "expires_at": "2999-01-01T00:00:00Z", "approved_by": "fixture-owner"})
         repairs, _, after = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
                                                         remake_cmd=remake_cmd)
         self.assertTrue(repairs[0]["applied"], repairs)
@@ -630,17 +630,106 @@ class RepairLoopTest(FixtureCase):
 
     def test_d16_a5_paid_approval_must_be_approved_current_and_for_the_slot(self):
         fx = self.make()
-        bad = [
-            {"approval_id": "a1", "kind": "paid_asset_budget", "status": "pending", "slot": "IMG-001"},
-            {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-999"},
-            {"approval_id": "a1", "kind": "publish", "status": "approved", "slot": "IMG-001"},
-            {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
-             "expires_at": "2000-01-01T00:00:00Z"},
-        ]
-        for index, record in enumerate(bad):
-            path = fx.run_dir / "private" / "approvals" / f"bad-{index}.json"
-            write_json(path, record)
-            self.assertIsNone(visual_repair.recorded_paid_approval(fx.run_dir, "a1", "IMG-001"), record)
+        good = {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
+                "expires_at": "2999-01-01T00:00:00Z"}
+
+        def but(*gone, **changed):
+            return {**{key: value for key, value in good.items() if key not in gone}, **changed}
+
+        def found():
+            """What the run's records unlock, asked for by the approval's id and with no id."""
+            return [visual_repair.recorded_paid_approval(fx.run_dir, approval_id, "IMG-001")
+                    for approval_id in ("a1", None)]
+
+        for record in (good, but("slot", slot_id="IMG-001"), but("slot", object_id="IMG-001"),
+                       but("expires_at", valid_until="2999-01-01"), but("approval_id", id="a1"),
+                       but("approval_id", grant_id="a1")):
+            with self.subTest(good=record):
+                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
+                self.assertEqual(found(), [record, record])
+        for record in (
+                {"status": "approved"},
+                {"approval_id": "a1", "status": "approved", "slot": "IMG-001"},
+                {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved"},
+                but("status"), but(status="pending"),
+                but("kind"), but(kind=""), but(kind="publish"),
+                but("slot"), but(slot="IMG-999"), but(object_id="IMG-999"),
+                but("expires_at"), but(expires_at="soon"), but(expires_at="2000-01-01T00:00:00Z"),
+                but("approval_id"), but(approval_id="")):
+            with self.subTest(bad=record):
+                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
+                self.assertEqual(found(), [None, None])
+        # the builder writes intake.json, so a yes in it is never the owner's
+        fx = self.make()
+        for key in ("picture_approval", "paid_picture_approval", "paid_picture_approvals"):
+            for value in (good, [good], {"decision": "yes"}):
+                with self.subTest(intake=key, value=value):
+                    write_json(fx.run_dir / "intake.json", {"design_system": 2, key: value})
+                    self.assertEqual(found(), [None, None])
+
+    def test_d16_a5_a_remake_with_no_approval_id_is_blocked(self):
+        fx = self.make()
+        write_json(fx.run_dir / "private" / "approvals" / "one.json", {
+            "approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
+            "expires_at": "2999-01-01T00:00:00Z"})
+        marker = self.tmp / "remake-ran.txt"
+        command = shlex.join([EXEC, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker)])
+        for approval_id in (None, ""):
+            with self.subTest(approval_id=approval_id):
+                with self.assertRaises(visual_repair.RepairBlocked):
+                    visual_repair.apply_remake(fx.run_dir, "1", approval_id, command)
+                self.assertFalse(marker.exists())
+                self.assertFalse((fx.run_dir / "private" / "repairs").exists())
+        repairs, _, _ = visual_repair.apply_repairs(  # as main() calls it without --paid-picture-approval
+            fx.run_dir, [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}],
+            remake_cmd=command)
+        self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
+        self.assertFalse(marker.exists())
+        self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "a1", command)["applied"])
+        self.assertTrue(marker.exists())
+
+    def test_d16fu7_a2_a_revoked_approval_never_unlocks_a_remake(self):
+        fx = self.make()
+        good = {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
+                "expires_at": "2999-01-01T00:00:00Z"}
+        marker = self.tmp / "remake-ran.txt"
+        command = shlex.join([EXEC, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker)])
+
+        def found():
+            return [visual_repair.recorded_paid_approval(fx.run_dir, approval_id, "IMG-001")
+                    for approval_id in ("a1", None)]
+
+        for record in (good, {**good, "revoked": False}):
+            with self.subTest(valid=record):
+                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
+                self.assertEqual(found(), [record, record])
+        for label, record in (
+                ("revoked true", {**good, "revoked": True}),
+                ("revoked 1", {**good, "revoked": 1}),
+                ("status revoked", {**good, "status": "revoked"}),
+                ("status withdrawn", {**good, "status": "withdrawn"}),
+                ("status cancelled", {**good, "status": "cancelled"}),
+                ("state revoked behind approved", {**good, "state": "revoked"}),
+                ("decision withdrawn behind approved", {**good, "decision": "withdrawn"})):
+            with self.subTest(mark=label):
+                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
+                self.assertEqual(found(), [None, None])
+                with self.assertRaises(visual_repair.RepairBlocked):
+                    visual_repair.apply_remake(fx.run_dir, "1", "a1", command)
+                self.assertFalse(marker.exists())
+                repairs, _, _ = visual_repair.apply_repairs(
+                    fx.run_dir, [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}],
+                    approval_id="a1", remake_cmd=command)
+                self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
+                self.assertFalse(marker.exists())
+                self.assertFalse((fx.run_dir / "private" / "repairs").exists())
+        # a revoked yes beside a current unrevoked one refuses its own id and never blocks the good one
+        write_json(fx.run_dir / "private" / "approvals" / "a-revoked.json", {**good, "approval_id": "a2", "revoked": True})
+        write_json(fx.run_dir / "private" / "approvals" / "b-good.json", {**good, "approval_id": "a3"})
+        self.assertIsNone(visual_repair.recorded_paid_approval(fx.run_dir, "a2", "IMG-001"))
+        self.assertEqual(visual_repair.recorded_paid_approval(fx.run_dir, "a3", "IMG-001")["approval_id"], "a3")
+        self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "a3", command)["applied"])
+        self.assertTrue(marker.exists())
 
 
 class ReviewerSessionTest(FixtureCase):

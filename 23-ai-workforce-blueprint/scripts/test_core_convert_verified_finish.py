@@ -75,7 +75,9 @@ def seed_foldable(root):
     """A shaped folder + memory for every shipped specialty agent that folds."""
     root = Path(root)
     cfg = json.loads((root / "openclaw.json").read_text())
-    skip = ("dept-rescue-rangers", "dept-graphics", "dept-presentations",
+    # dept-graphics is shaped too: every real agent has a folder, and a
+    # folderless fold can never archive one (prove condition 3).
+    skip = ("dept-rescue-rangers", "dept-presentations",
             "dept-podcast", "dept-master-orchestrator")
     ids = []
     for aid in cfg["agents"]["entries"]:
@@ -143,6 +145,7 @@ class VerifiedFinish(unittest.TestCase):
     def converted(self, name):
         root = self.fresh(name)
         seed_foldable(root)
+        make_cc_db(root)  # a real converted box carries its Command Center board
         proc = self.run_conv(root)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("STATUS=consolidated", proc.stdout, proc.stdout + proc.stderr)
@@ -381,7 +384,12 @@ class VerifiedFinish(unittest.TestCase):
         rc0 = self.receipt(root)
         live0, expected0, added0, retired0, kept0 = self.conv._counts(self.conv.Box(root))
         proc = self.run_conv(root, "--rollback", "--only", "dept-video")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # A rollback puts the old board rows back on purpose, so the proof
+        # fails 5/9 on this state and the word is retire-pending, never
+        # consolidated: the gate has no rollback exemption either.
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", proc.stdout, proc.stdout + proc.stderr)
+        self.assertIn("9 command center matches roster", proc.stdout, proc.stdout + proc.stderr)
         rc = self.receipt(root)
         row = next(r for r in rc["retired"] if r.get("id") == "dept-video")
         self.assertFalse(row.get("done"))

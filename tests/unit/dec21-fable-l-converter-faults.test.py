@@ -75,6 +75,15 @@ class _BoxFixture(unittest.TestCase):
         write_json(self.stub / "jobs.json", CANONICAL_JOBS)
         dst = self.tmp / name / ".openclaw"
         shutil.copytree(self.base, dst)
+        # Shaped folders + the board a real box carries (prove 3/5/9).
+        from test_core_ceo_routing import make_cc_db
+        from test_r1_retired_folders import make_agent_folder
+        make_cc_db(dst)
+        for aid in json.loads((dst / "openclaw.json").read_text())["agents"]["entries"]:
+            if aid.startswith("dept-") and aid not in (
+                    "dept-rescue-rangers", "dept-presentations", "dept-podcast",
+                    "dept-master-orchestrator"):
+                make_agent_folder(dst, aid)
         return dst
 
     def run_conv(self, root):

@@ -11,7 +11,7 @@ from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 
 from . import handoff
-from .caf import WORKFLOW_SETTINGS, safe_line
+from .caf import BUILD_SETTINGS, WORKFLOW_SETTINGS, safe_line
 
 WIRING_RECORD = "automation_wiring"
 REVIEW_RECORD = "automation_review"
@@ -136,6 +136,12 @@ class WiringMixin:
         grant, refused = self._grant(command)
         if refused:
             return refused
+        mode = handoff.plan_mode_answers(command["inputs"]["re_entry"])
+        plan_grant, refused = self._grant(command, "plan_build", needs=(
+            "Skill 44's PLAN MODE builds only under a yes of kind plan_build that carries "
+            f"publish:{mode['publish_intent']} and reentry:{mode['re_entry']}; automation_write does not count."))
+        if refused:
+            return refused
         gate, refused = self._p5_gate(command)
         if refused:
             return refused
@@ -148,6 +154,19 @@ class WiringMixin:
                                  recovery_action="Restore an earlier follow-up with follow_up.restore instead.")
         ctx = self._wiring_prereqs(command, page_key=page_key, form_id=inputs["form_id"], emails=inputs["emails"])
         refused = self._prereq_result(command, ctx)
+        if refused:
+            return refused
+        plan_yes, refused = self._gate_yes(command, plan_grant)
+        if refused:
+            return refused
+        unsaid = handoff.plan_mode_scope_missing(mode, plan_yes["scope"])
+        if unsaid:
+            return self._not_authorized(
+                command, f"The owner's plan_build yes does not carry {' and '.join(unsaid)}, which Skill 44's "
+                         "PLAN MODE looks for in its scope, so nothing was built.", mismatch="scope", retry="never",
+                recovery="Command Center has to keep the owner's two answers with a plan_build yes first; "
+                         "asking the owner again changes nothing until it does.")
+        gate_yes, refused = self._gate_yes(command, grant)
         if refused:
             return refused
         hdoc, bodies, emails, re_entry = ctx["handoff"], ctx["bodies"], inputs["emails"], inputs["re_entry"]
@@ -170,17 +189,17 @@ class WiringMixin:
             model = None
         mode_rel = f"{base}/plan-mode.json"
         self._keep_json(client, run, mode_rel, handoff.plan_mode_record(
-            approval_id=grant["approval_id"], plan_hash=plan_sha, re_entry=re_entry, build_model=model))
+            approval_id=plan_yes["approval_id"], plan_hash=plan_yes["plan_sha256"], re_entry=re_entry,
+            build_model=model))
         pre_rel = f"{base}/precheck-plan.json"
         pre_ws = self._keep_json(client, run, pre_rel, handoff.precheck_plan(
             folder=folder, workflow_key=wf_key, workflow_name=wf_name, start_tag=inputs["start_tag"], steps=steps))
         journal_rel = f"{base}/journal.jsonl"
         run_folder = self.host.run_folder(client, run)
-        env = self._write_env(command, grant, plan_obj={"action": command["action"],
-                                                        "object": self._object_ref(command), "plan_sha256": plan_sha})
+        env = self._write_env(command, gate_yes)
 
         outcome = self.caf.run_caf(["--experimental", "workflows", "precheck", "--from-plan", pre_rel],
-                                   settings=WORKFLOW_SETTINGS, environment=env, folder=run_folder)
+                                   settings=BUILD_SETTINGS, environment=env, folder=run_folder)
         if outcome.timed_out or not outcome.ok:
             return self._child_failed(command, outcome, "checking the workflow's prerequisites")
         report = outcome.data if isinstance(outcome.data, dict) else {}
@@ -193,7 +212,7 @@ class WiringMixin:
 
         outcome = self.caf.run_caf(["--experimental", "workflows", "build", "--from-automation-build", plan_rel,
                                     "--journal", journal_rel, "--plan-mode-file", mode_rel],
-                                   settings=WORKFLOW_SETTINGS, environment=env, folder=run_folder)
+                                   settings=BUILD_SETTINGS, environment=env, folder=run_folder)
         if outcome.timed_out or not outcome.ok:
             return self._child_failed(command, outcome, "building the draft follow-up workflow")
         stats = outcome.data if isinstance(outcome.data, dict) else {}
@@ -266,6 +285,10 @@ class WiringMixin:
         grant, refused = self._grant(command)
         if refused:
             return refused
+        write_grant, refused = self._grant(command, "automation_write", needs=(
+            "Skill 44's gate lets a write through only under a yes of kind automation_write; publish does not count."))
+        if refused:
+            return refused
         gate, refused = self._p5_gate(command)
         if refused:
             return refused
@@ -320,10 +343,10 @@ class WiringMixin:
         trigger_rel = f"{base}/trigger-on.json"
         self._keep_json(client, run, trigger_rel, trigger)
         run_folder = self.host.run_folder(client, run)
-        env = self._write_env(command, grant, plan_obj={"action": command["action"],
-                                                        "object": self._object_ref(command),
-                                                        "workflow_id": workflow_id, "trigger": trigger},
-                              draft_only=False)
+        gate_yes, refused = self._gate_yes(command, write_grant)
+        if refused:
+            return refused
+        env = self._write_env(command, gate_yes, draft_only=False)
         outcome = self.caf.run_caf(["--experimental", "workflows", "patch-trigger", "--workflow-id", workflow_id,
                                     "--trigger-json", trigger_rel],
                                    settings=WORKFLOW_SETTINGS, environment=env, folder=run_folder)
@@ -393,10 +416,10 @@ class WiringMixin:
         snap_rel = f"{base}/restore-source.json"
         self.host.keep_file(client, run, snap_rel, snap_bytes)
         run_folder = self.host.run_folder(client, run)
-        env = self._write_env(command, grant, plan_obj={"action": command["action"],
-                                                        "object": self._object_ref(command),
-                                                        "workflow_id": workflow_id,
-                                                        "snapshot_sha256": handoff.sha256_hex(snap_bytes)})
+        gate_yes, refused = self._gate_yes(command, grant)
+        if refused:
+            return refused
+        env = self._write_env(command, gate_yes)
         outcome = self.caf.run_caf(["--experimental", "workflows", "restore", "--workflow-id", workflow_id,
                                     "--snapshot", snap_rel],
                                    settings=WORKFLOW_SETTINGS, environment=env, folder=run_folder)
