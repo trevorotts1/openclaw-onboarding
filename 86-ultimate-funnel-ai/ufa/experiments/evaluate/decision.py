@@ -46,17 +46,18 @@ def _record(experiment, decided_at, cutoff, verdict, number_verdict, reason):
 class DecisionCalculator:
     """F44 behind F01's `decisions` interface: one pure calculation over frozen records."""
 
-    def __init__(self, *, now):
+    def __init__(self, *, now, started_at_of=None):
+        """`started_at_of(experiment)` gives the test's recorded start time text, or None."""
         if not callable(now):
             raise Refusal("now must be a function that returns the present UTC datetime")
-        self.now = now
+        self.now, self.started_at_of = now, started_at_of
 
     def decide(self, experiment, a, b, reconciliation, *, cutoff=None, started_at=None,
                enrollment_ended_at=None):
         """The Decision for one test from its two arms' outcome_counts and its reconciliation.
 
-        `started_at` turns on the time boundary from the plan's stopping rule. `cutoff` records the
-        cohort cutoff; when neither is given the decision time is its own cutoff.
+        `started_at`, or else `started_at_of`, turns on the time boundary from the plan's stopping
+        rule. `cutoff` records the cohort cutoff; when none is given the decision time is its own cutoff.
         """
         experiment = records.check("experiment", experiment)
         a = records.check_shape("outcome_counts", a)
@@ -64,9 +65,14 @@ class DecisionCalculator:
         reconciliation = records.check_shape("reconciliation", reconciliation)
         at = calc.parse_time(self.now())
         at_text = records.time_text(at)
+        chosen_cutoff = records.time_text(calc.parse_time(cutoff)) if cutoff is not None else None
+        if started_at is None and self.started_at_of is not None:
+            started_at = self.started_at_of(experiment)
+            if started_at is None:
+                return _record(experiment, at_text, chosen_cutoff or at_text, "wait", None,
+                               "The test has no recorded start, so the clock cannot be checked.")
         if enrollment_ended_at is not None and started_at is None:
             raise Refusal("enrollment_ended_at needs started_at")
-        chosen_cutoff = records.time_text(calc.parse_time(cutoff)) if cutoff is not None else None
 
         if started_at is not None:
             assigned = sum(n for n in (a["assigned"], b["assigned"]) if isinstance(n, int))
