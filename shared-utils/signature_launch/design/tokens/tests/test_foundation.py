@@ -30,13 +30,29 @@ def _brand(name, **extra):
 
 tokens = _load("sl_tokens_foundation", "tokens", "tokens.py")
 
-# SHA-256 of resolution_to_json() and page_css() at the commit before the foundation.
+# SHA-256 of resolution_to_json() and page_css() at the commit before the foundation. With foundation=False the
+# output is that output plus one line, --sl-color-on-accent; without the line it hashes to the old value.
 BEFORE = {
     "test_alpha": ("a6d5b0c915d7641c6550c02e356811d87cba5ccb0f6e9fc1e30a47d2c2e6e86b",
-                   "6c94d786e0f35e06e3062972252b0c21fee06337e2b51ac09d50d1ea9cbef223"),
+                   "2bf75305c1011012177fa0e3ef49a98eef0d2e8fa8f166b8bfea1000cc70b767"),
     "test_beta": ("0c628b9d1ffcd5b891d027a5d023b8592b6586acbc1c998b1829a090c241ea69",
-                  "e63902213789db7a34aa2aa8272779d96b5bd1dc55e0375964e8d1f7a1d3f436"),
+                  "3b76b1921a828dd9f3f91ee73fa9901c190be29a45814ca17dff24482d2aec92"),
 }
+OLD_GOLDEN = {"test_alpha": "bd3fdc76714b6f83f5c9eecd13943038774e1500d6d9bb9c6fb5b04297526fb8",
+              "test_beta": "d0fe5d73ff2a1468a41c49af0eec6f533c6709ab440e7a08319f0e04e12b4112"}
+OLD_PAGE_CSS = {"test_alpha": "6c94d786e0f35e06e3062972252b0c21fee06337e2b51ac09d50d1ea9cbef223",
+                "test_beta": "e63902213789db7a34aa2aa8272779d96b5bd1dc55e0375964e8d1f7a1d3f436"}
+
+
+def _without_label_line(css):
+    lines = css.splitlines(True)
+    kept = [line for line in lines if not re.fullmatch(r"  --sl-color-on-accent: #[0-9A-Fa-f]{6};\n", line)]
+    assert len(lines) - len(kept) == 1, css
+    return "".join(kept)
+
+
+def _sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _variables(css):
@@ -51,17 +67,19 @@ def _pair(resolution, text, ground):
 
 
 class DefaultIsUnchanged(unittest.TestCase):
-    def test_a1_css_is_byte_identical_to_the_output_before_the_foundation(self):
+    def test_a1_css_is_the_output_before_the_foundation_plus_only_the_label_line(self):
         for name in BEFORE:
             css = tokens.tokens_to_css(tokens.resolve_tokens(_brand(name), foundation=False))
-            self.assertEqual(css, _read("tokens", "tests", "golden", "brand_%s.css" % name))
+            golden = _read("tokens", "tests", "golden", "brand_%s.css" % name)
+            self.assertEqual(css, golden)
+            self.assertEqual(_sha(_without_label_line(golden)), OLD_GOLDEN[name], name)
 
-    def test_a1_document_and_page_css_are_unchanged_too(self):
-        for name, before in BEFORE.items():
+    def test_a1_document_is_unchanged_and_page_css_differs_by_only_that_line(self):
+        for name, (json_before, page_before) in BEFORE.items():
             res = tokens.resolve_tokens(_brand(name))
-            now = [hashlib.sha256(text.encode("utf-8")).hexdigest()
-                   for text in (tokens.resolution_to_json(res), tokens.page_css(res))]
-            self.assertEqual(now, list(before), name)
+            now = [_sha(tokens.resolution_to_json(res)), _sha(tokens.page_css(res))]
+            self.assertEqual(now, [json_before, page_before], name)
+            self.assertEqual(_sha(_without_label_line(tokens.page_css(res))), OLD_PAGE_CSS[name], name)
 
 
 class BrandOwnsTheValues(unittest.TestCase):
@@ -225,6 +243,9 @@ class ReadableLabel(unittest.TestCase):
             on, off = (tokens.page_css(tokens.resolve_tokens(_brand(name), foundation=f)) for f in (True, False))
             self.assertIn(self.POPUP_RULE, on.splitlines())
             self.assertNotIn("sl-popup", off)
+            # Without the foundation the variable still reaches design.css's label rule.
+            self.assertEqual(_variables(tokens.tokens_to_css(tokens.resolve_tokens(_brand(name))))["--sl-color-on-accent"],
+                             tokens.resolve_tokens(_brand(name), foundation=True)["foundation"]["readable_text"]["accent"])
 
     def test_a7_white_fails_on_alpha_so_the_label_is_the_brand_dark(self):
         alpha = tokens.resolve_tokens(_brand("test_alpha"), foundation=True)
@@ -248,6 +269,26 @@ class ReadableLabel(unittest.TestCase):
         self.assertNotIn("--sl-color-on-accent", tokens.page_css(res))
         self.assertIn({"field": "readable_text.accent", "state": "no_safe_pair"}, res["missing"])
         self.assertFalse(res["complete"])
+        self.assertNotIn("--sl-color-on-accent", tokens.page_css(tokens.resolve_tokens(brand)))
+
+    def test_an_old_black_page_with_gold_accent_gets_the_readable_label(self):
+        # BlackCEO-like: gold #C9A227 fails against white (2.42 to 1); the brand's dark reads on it.
+        brand = _brand("test_alpha")
+        brand["palette"] = dict(brand["palette"], gold="#C9A227", navy="#1A1A2E")
+        res = tokens.resolve_tokens(brand)
+        self.assertEqual(_variables(tokens.tokens_to_css(res))["--sl-color-on-accent"], "#1A1A2E")
+        self.assertGreaterEqual(tokens.contrast("#1A1A2E", "#C9A227"), 4.5)
+        self.assertLess(tokens.contrast("#FFFFFF", "#C9A227"), 3)
+        # Without the foundation the readable color is the one design system 2 picks, and nothing new is missing.
+        new = tokens.resolve_tokens(brand, foundation=True)
+        self.assertEqual(_variables(tokens.tokens_to_css(new))["--sl-color-on-accent"],
+                         new["foundation"]["readable_text"]["accent"])
+        self.assertEqual(res["missing"], tokens.resolve_tokens(brand, foundation=True)["missing"])
+        # A missing accent or a color that is not #RRGGBB writes no line; an old page is never refused.
+        self.assertNotIn("--sl-color-on-accent", tokens.tokens_to_css(tokens.resolve_tokens(_brand("incomplete"))))
+        odd = _brand("test_alpha")
+        odd["palette"] = dict(odd["palette"], gold="gold")
+        self.assertNotIn("--sl-color-on-accent", tokens.tokens_to_css(tokens.resolve_tokens(odd)))
 
 
 class SpaceCornersDepthMotion(unittest.TestCase):

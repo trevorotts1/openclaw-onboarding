@@ -53,8 +53,8 @@ styling rather than an invented brand value.
 
 `resolve_tokens(brand, foundation=True, design_style="A"|"B"|"C")` adds
 one key, `foundation`, built from `../foundation.json` and the brand's
-own colors. Without `foundation=True` the document and the CSS are
-exactly what they were before.
+own colors. Without `foundation=True` the document is exactly what it was
+before and the CSS gains only the `--sl-color-on-accent` line.
 
 | Part | CSS variables |
 |---|---|
@@ -67,12 +67,17 @@ exactly what they were before.
 | The text color that is safe on a ground | `--sl-color-on-accent`, `--sl-color-on-ground-dark`, `--sl-color-on-ground-light` |
 | See-through mixes, off by default | `--sl-mix-*` |
 
-`page_css(resolution)` adds the rules that use those variables. With the
-foundation it also gives the popup button (`.sl-popup-submit`) the label
-color that is safe on the brand's accent, so a design system 2 page
-includes `page_css()`, not `tokens_to_css()` alone. The rule is not in
-`../design.css`: Skill 71 refuses a `design.css` whose SHA-256 is not the
-recorded one, and a page without the foundation keeps today's style.
+`page_css(resolution)` adds the rules that use those variables. `../design.css`
+gives the popup button (`.sl-popup-submit`) the label color that is safe on the
+brand's accent: `color: var(--sl-color-on-accent, var(--sl-color-logo-white, inherit))`.
+
+A page without the foundation gets that one variable too, worked out by the
+same safe-pairs code and written in its `:root` block: `tokens_to_css()` writes
+`--sl-color-on-accent` on every page, old design or new. Nothing else about an
+old page changes. When no brand text color is readable on the accent (4.5 to 1
+or more), or the accent or a text color is missing, the line is not written and
+the label stays as it was. An old page is never refused for a color. With the
+foundation, `page_css()` also repeats the label rule as `.sl-popup .sl-popup-submit`.
 
 `foundation.safe_pairs` lists every text color on every ground with its
 contrast and one of `body` (4.5 to 1 or more), `large type only` (3 to
@@ -101,6 +106,8 @@ brand; a second, different brand resolves to its own values (nothing is
 hardcoded to one client); sentinel values resolve to `None` and are
 named in `missing`; CSS output omits unresolved variables.
 `tests/test_foundation.py`: the design system 2 foundation, and the
-default output byte for byte against `tests/golden/`.
+default output against `tests/golden/`: the output before the foundation
+plus the one `--sl-color-on-accent` line, and the readable label on an
+old page whose accent fails against white.
 `tests/test_design_guard.py`: the GitHub guard pair that runs every
 test folder under the design folder.

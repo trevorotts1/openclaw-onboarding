@@ -23,7 +23,9 @@ for client brand values.
 ``resolve_tokens(brand, foundation=True)`` adds the design system 2
 foundation (type scale, spacing steps, corners, depth, motion, safe
 pairs) from ../foundation.json and the brand's own colors. The default
-returns the document exactly as it was before the foundation existed.
+returns the document exactly as it was before the foundation existed,
+and its CSS differs by one line: ``--sl-color-on-accent``, the popup
+button's label color.
 
 Deterministic, standard library only.
 """
@@ -113,10 +115,14 @@ def _collect_missing(brand):
     return missing
 
 
+def _is_hex(value):
+    return re.fullmatch(r"#[0-9A-Fa-f]{6}", str(value)) is not None
+
+
 def _check_colors(brand):
     for group in ("palette", "logo_only_colors"):
         for key, value in (brand.get(group) or {}).items():
-            if not is_missing(value) and not re.fullmatch(r"#[0-9A-Fa-f]{6}", str(value)):
+            if not is_missing(value) and not _is_hex(value):
                 raise ValueError("%s.%s: %r is not a #RRGGBB color" % (group, key, value))
 
 
@@ -151,6 +157,20 @@ def _safe_pairs(colors, limits):
                           "ground_color": ground_value,
                           "contrast": math.floor(ratio * 100) / 100, "use": use})
     return pairs
+
+
+def _load_spec():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "foundation.json")
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _readable_on(ground, pairs, spec):
+    """The first of the ground's text colors that is safe for body text on it
+    (None when there is none), and whether there was any pair to judge."""
+    rows = {row["text"]: row for row in pairs if row["ground"] == ground}
+    tried = [rows[text] for text in spec["readable_text"][ground] if text in rows]
+    return next((row["text_color"] for row in tried if row["use"] == "body"), None), bool(tried)
 
 
 def _fluid(phone_px, desktop_px, viewport):
@@ -196,20 +216,15 @@ def _mix(role, strength_pct, over):
 
 
 def _resolve_foundation(brand, colors, missing):
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "foundation.json")
-    with open(path, "r", encoding="utf-8") as handle:
-        spec = json.load(handle)
+    spec = _load_spec()
     _check_colors(brand)
     viewport = spec["viewport_px"]
     pairs = _safe_pairs(colors, spec["contrast"])
 
     readable = {}
-    for ground, candidates in spec["readable_text"].items():
-        rows = {row["text"]: row for row in pairs if row["ground"] == ground}
-        tried = [rows[text] for text in candidates if text in rows]
-        safe = [row["text_color"] for row in tried if row["use"] == "body"]
-        readable[ground] = safe[0] if safe else None
-        if tried and not safe:
+    for ground in spec["readable_text"]:
+        readable[ground], tried = _readable_on(ground, pairs, spec)
+        if tried and readable[ground] is None:
             missing.append({"field": "readable_text." + ground, "state": "no_safe_pair"})
 
     has_dark = colors["ground_dark"] is not None
@@ -369,6 +384,21 @@ def _foundation_css(foundation):
     return lines
 
 
+def _old_page_on_accent(colors):
+    """The readable color on the accent for a page without the foundation, or None.
+
+    It is the choice design system 2 makes. None leaves the popup button's label
+    as it was. Such a page is never refused: a color that is not #RRGGBB is
+    skipped, and a tokens.py installed without foundation.json judges nothing.
+    """
+    try:
+        spec = _load_spec()
+    except FileNotFoundError:
+        return None
+    judged = {key: colors.get(key) if _is_hex(colors.get(key)) else None for _, key in _CSS_COLOR_VARS}
+    return _readable_on("accent", _safe_pairs(dict(judged, palette={}), spec["contrast"]), spec)[0]
+
+
 def tokens_to_css(resolution):
     """Render resolved tokens as a CSS :root custom-property block.
 
@@ -397,6 +427,10 @@ def tokens_to_css(resolution):
             lines.append("  --sl-radius-%s: %s;" % (key, radii[key]))
     if resolution.get("foundation"):
         lines.extend(_foundation_css(resolution["foundation"]))
+    else:
+        on_accent = _old_page_on_accent(colors)
+        if on_accent is not None:
+            lines.append("  --sl-color-on-accent: %s;" % on_accent)
     lines.append("}")
     return "\n".join(lines) + "\n"
 
@@ -438,8 +472,8 @@ def page_css(resolution):
     if cta:
         lines.append(".sl-cta, button.sl-cta { %s }" % " ".join(cta))
     if readable.get("accent") is not None:
-        # Written here because launch_context.py refuses a design.css whose bytes are not the recorded
-        # ones. Two classes outrank design.css's own label rule in either order of the two styles.
+        # design.css's own label rule reads the same variable; this one gives the same color on a page
+        # that carries this block with an earlier design.css.
         lines.append(".sl-popup .sl-popup-submit { color: var(--sl-color-on-accent); }")
     return tokens_to_css(resolution) + "".join(line + "\n" for line in lines)
 
