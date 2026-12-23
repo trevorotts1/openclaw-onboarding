@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ufa.core.contracts import records, stand_ins, validate  # noqa: E402
+from ufa.adapters.media import quality  # noqa: E402
 from ufa.core.contracts.interfaces import Conflict  # noqa: E402
 from ufa.core.contracts.stand_ins import Clock, OpenClawHostStandIn, StoreStandIn  # noqa: E402
 from ufa.studio.design_import import (  # noqa: E402
@@ -29,12 +30,15 @@ PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08
        b"\x00\x00IEND\xaeB`\x82")
 FRAME_PNG = PNG + b"frame"
 PIC1_PNG = PNG + b"pic1"
-PIC2_PNG = PNG + b"pic2"
+# Saved picture 2 is a JPEG on Figma's image-fill link; its node's PNG render is saved in frame_image.json.
+PIC2_JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"pic2-jpeg"
+PIC2_PNG = PNG + b"pic2-render"
 
 FRAME_URL = "https://s3.example.com/frame.png"
 PIC1_URL = "https://s3.example.com/pic1.png"
 PIC2_URL = "https://s3.example.com/pic2.png"
-PICTURES = {FRAME_URL: FRAME_PNG, PIC1_URL: PIC1_PNG, PIC2_URL: PIC2_PNG}
+PIC2_RENDER_URL = "https://s3.example.com/pic2-render.png"
+PICTURES = {FRAME_URL: FRAME_PNG, PIC1_URL: PIC1_PNG, PIC2_URL: PIC2_JPEG, PIC2_RENDER_URL: PIC2_PNG}
 
 FRAME_LINK = "https://www.figma.com/design/demoFileKey/Demo-class-file?node-id=1-2&t=abc"
 FRAME_LINK_LEGACY = "https://www.figma.com/file/demoFileKey/Demo-class-file?node-id=1-2"
@@ -142,6 +146,11 @@ class FakeMedia:
                 "picture": {"media_id": "!!bad", "file": "x", "sha256": "x", "address": "x"}}}
         inputs = command["inputs"]
         data = self.host.fetch_file(command["client_id"], command["run_id"], inputs["file"])
+        image_problem = quality.png_problem(data)
+        if image_problem:
+            return records.result_for(command, "refused", f"The picture file {inputs['file']!r} {image_problem}.",
+                                      at, failure_code="invalid_input",
+                                      recovery_action="Correct the picture's details and send a new request.")
         if hashlib.sha256(data).hexdigest() != inputs["sha256"]:
             return records.result_for(command, "refused", "The picture bytes do not match their digest.", at,
                                       failure_code="check_failed", recovery_action="Hash the picture again.")
@@ -229,8 +238,9 @@ class SavedFigma:
         self._hit("list_top_frames", (file_key,))
         return copy.deepcopy(self.saved["file_top_frames"])
 
-    def get_frame_image(self, file_key, node_id):
-        self._hit("get_frame_image", (file_key, node_id))
+    def get_frame_image(self, file_key, node_ids):
+        ids = node_ids if isinstance(node_ids, str) else ",".join(str(item) for item in node_ids)
+        self._hit("get_frame_image", (file_key, ids))
         return copy.deepcopy(self.saved["frame_image"])
 
     def get_image_fills(self, file_key):
@@ -272,12 +282,12 @@ class FakeHttp:
         return value
 
 
-def api_routes(saved=None, *, pictures=None, node_id="1:2", file_key="demoFileKey"):
+def api_routes(saved=None, *, pictures=None, node_id="1:2", node_ids="1:2,1:4,1:8", file_key="demoFileKey"):
     saved = saved or load_saved()
     pictures = PICTURES if pictures is None else pictures
     nodes_url = f"https://api.figma.com/v1/files/{file_key}/nodes?{urllib.parse.urlencode({'ids': node_id})}"
     image_url = (f"https://api.figma.com/v1/images/{file_key}?"
-                 f"{urllib.parse.urlencode({'ids': node_id, 'format': 'png'})}")
+                 f"{urllib.parse.urlencode({'ids': node_ids, 'format': 'png'})}")
     fills_url = f"https://api.figma.com/v1/files/{file_key}/images"
     file_url = f"https://api.figma.com/v1/files/{file_key}?{urllib.parse.urlencode({'depth': '2'})}"
     routes = {
@@ -350,7 +360,8 @@ __all__ = [
     "Clock", "Conflict", "DesignImport", "DesignStore", "FakeHttp", "FakeMedia", "FigmaClient", "FigmaError",
     "OpenClawHostStandIn", "QuietHost", "SavedFigma", "StoreStandIn", "TokenHost", "World", "APP_CARD_KINDS",
     "DESIGN_SCHEMA", "EXPECTED_NOT_BROUGHT", "FILE_LINK", "FRAME_LINK", "FRAME_LINK_LEGACY", "FRAME_PNG",
-    "FRAME_URL", "ORIGIN", "PIC1_PNG", "PIC1_URL", "PIC2_PNG", "PIC2_URL", "PICTURES", "PNG", "SAVED_DIR",
+    "FRAME_URL", "ORIGIN", "PIC1_PNG", "PIC1_URL", "PIC2_JPEG", "PIC2_PNG", "PIC2_RENDER_URL", "PIC2_URL",
+    "PICTURES", "PNG", "SAVED_DIR",
     "TOKEN_SETTING", "all_cards", "api_routes", "check_design", "client_figma", "design_cards", "design_records",
     "import_command", "link_state_command", "load_saved", "make_command", "records", "stand_ins", "token_from_host",
     "validate",

@@ -291,7 +291,7 @@ def _image_refs(root):
             ref = fill.get("imageRef")
             if isinstance(ref, str) and ref and ref not in seen:
                 seen.add(ref)
-                refs.append(ref)
+                refs.append((ref, node.get("id")))
     return refs
 
 
@@ -403,6 +403,20 @@ def _image_urls(answer, refs):
     return urls
 
 
+def _node_picture_url(answer, node_id):
+    """The PNG render URL Figma returned for one inside picture's node, or None."""
+    images = answer.get("images") if isinstance(answer, dict) else None
+    if not isinstance(images, dict) or not isinstance(node_id, str) or not node_id:
+        return None
+    url = images.get(node_id)
+    if not isinstance(url, str) or not url:
+        for key, value in images.items():
+            if isinstance(key, str) and key.replace("-", ":", 1) == node_id:
+                url = value
+                break
+    return url if isinstance(url, str) and url.lower().startswith("https://") else None
+
+
 def _checked_design(payload):
     problems = validate.problems(payload, _DESIGN_SHAPE, "F64")
     if problems:
@@ -429,8 +443,8 @@ class _Budget:
     def get_file_tree(self, file_key, node_id):
         return self._api("get_file_tree", file_key, node_id)
 
-    def get_frame_image(self, file_key, node_id):
-        return self._api("get_frame_image", file_key, node_id)
+    def get_frame_image(self, file_key, node_ids):
+        return self._api("get_frame_image", file_key, node_ids)
 
     def get_image_fills(self, file_key):
         return self._api("get_image_fills", file_key)
@@ -572,16 +586,32 @@ class DesignImport:
         file_key, node_id = parsed["file_key"], parsed["node_id"]
         at = self._at()
         root, frame_name, file_version = _named_frame(budget.get_file_tree(file_key, node_id), node_id)
-        frame_url = _frame_image_url(budget.get_frame_image(file_key, node_id), node_id)
         image_refs = _image_refs(root)
-        fill_urls = _image_urls(budget.get_image_fills(file_key), image_refs)
+        render_ids = [node_id]
+        for _ref, image_node in image_refs:
+            if isinstance(image_node, str) and image_node and image_node not in render_ids:
+                render_ids.append(image_node)
+        render_answer = budget.get_frame_image(file_key, render_ids)
+        frame_url = _frame_image_url(render_answer, node_id)
+        fill_urls = _image_urls(budget.get_image_fills(file_key), [ref for ref, _node in image_refs])
         width, height = _frame_size(root)
         text_layers, font_families = _text_layers(root)
         colours = _colours(root)
         frame_bytes = budget.download(frame_url)
         if not frame_bytes.startswith(PNG_MAGIC):
             raise _stop("failed", "check_failed", "Figma's rendered frame picture is not a PNG picture.")
-        fill_bytes = [(ref, budget.download(url)) for ref, url in fill_urls]
+        image_nodes = dict(image_refs)
+        fill_bytes = []
+        for ref, url in fill_urls:
+            data = budget.download(url)
+            if not data.startswith(PNG_MAGIC):
+                render_url = _node_picture_url(render_answer, image_nodes.get(ref))
+                if render_url is None:
+                    raise _stop("failed", "check_failed", "Figma gave no PNG picture for one picture inside the frame.")
+                data = budget.download(render_url)
+                if not data.startswith(PNG_MAGIC):
+                    raise _stop("failed", "check_failed", "Figma gave no PNG picture for one picture inside the frame.")
+            fill_bytes.append((ref, data))
 
         client_id, run_id = command["client_id"], command["run_id"]
         folder = f"design-import/{_safe_name(file_key)}/{_safe_name(node_id.replace(':', '-'))}"
@@ -698,16 +728,7 @@ class DesignImport:
         problems = validate.problems(event, _DESIGN_CARD, "F64")
         if problems:
             raise ValueError("design card: " + "; ".join(map(str, problems)))
-        try:
-            return self.store.emit(event)
-        except records.ContractError as exc:
-            # F66 owns ufa/core/contracts and widens card_event.json for F64's app card kinds. Until that
-            # lands, a frozen schema that lacks `design` refuses only on card_kind/content; the reference stands.
-            frozen = validate.load("card_event.json")["properties"]["card_kind"]["enum"]
-            gaps = [p for p in exc.problems if p.where != "card_kind" and not p.where.startswith("content")]
-            if "design" not in frozen and not gaps:
-                return None
-            raise
+        return self.store.emit(event)
 
 
 def _import_message(frame_name, width, height, payload):
