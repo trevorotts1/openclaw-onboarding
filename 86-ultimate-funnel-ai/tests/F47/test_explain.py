@@ -159,6 +159,8 @@ class TestF47A2FiveStates(unittest.TestCase):
         self.assertEqual(["planned", "waiting", "verified", "broken", "reverted"], [found[s]["state"] for s in STATES])
         self.assertEqual(["Planned", "Waiting on you", "Verified", "Broken", "Reverted"], [found[s]["state_word"] for s in STATES])
         self.assertEqual(5, len({found[s]["what_happened"] for s in STATES}))
+        for state in STATES:
+            self.assertLessEqual(len(found[state]["choices"]), MAX_CHOICES, state)
         self.assertIn("Should I publish the page?", waiting["what_happened"])
         self.assertIn("Verified by stored evidence.", verified["what_happened"])
         self.assertIn("Something is broken:", broken["what_happened"])
@@ -451,6 +453,17 @@ class TestAutomaticRouting(unittest.TestCase):
         self.assertEqual("approval-1", choice["approval_id"])
         self.assertLessEqual(len(view["choices"]), MAX_CHOICES)
         self.assertIn("approval-1", view["automatic"]["reason"])
+
+    def test_a_verified_grant_never_pushes_choices_past_three(self):
+        store, now = ready_store()
+        store.put("experiment", contract_tests.example("experiment"))
+        store.emit(step("event-1", "page.publish", stage="pages", stage_state="done",
+                        result_ref="runs/run-a/solo/r2.html", line="The page is live."))
+        store.put("release", contract_tests.example("release", restore_ref="runs/run-a/solo/r1.html"))
+        exp = experience(store, now, found=recommendation(), authority=granted(now))
+        view = exp.view("client-a", "run-a", owner="returning", approval_refs=["approval-1"], binding_id="binding-a")
+        self.assertEqual(["accept", "automatic", "why"], [c["id"] for c in view["choices"]])
+        self.assertLessEqual(len(view["choices"]), MAX_CHOICES)
 
     def test_a_stored_binding_is_used_when_none_is_passed(self):
         store, now = ready_store()
