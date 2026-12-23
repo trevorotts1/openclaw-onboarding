@@ -142,3 +142,12 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 python3 -I tests/unit/dec22-u30-retire-undo-retire.test.py
 )
+( # step: Dec 22 U31 a channel account a live agents.list agent also uses is never removed
+echo "--- step: "'Dec 22 U31 a channel account a live agents.list agent also uses is never removed'
+set -e
+fg_step='Dec 22 U31 a channel account a live agents.list agent also uses is never removed'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+python3 -I tests/unit/dec22-u31-shared-account-reads-agents-list.test.py
+)
