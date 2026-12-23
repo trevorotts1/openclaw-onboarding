@@ -204,6 +204,27 @@ class RunScript(unittest.TestCase):
         real = self.child(*cases["--inputs-file is not JSON"])
         self.assertEqual((3, "", "Refused: --inputs-file is not JSON\n"), (real.returncode, real.stdout, real.stderr))
 
+    def test_an_extra_field_is_refused_without_saying_the_clients_key(self):
+        self.connect()
+        sentinel = "sentinel-key"
+        code, printed, said = self.here("--client", CLIENT, "--action", "campaign.start",
+                                        "--inputs-file", self.file({"goal": "Fill the class.", sentinel: 1}))
+        self.assertEqual((3, "", 1), (code, printed, len(said.splitlines())), printed or said)
+        self.assertTrue(said.startswith("Refused: "), said)
+        self.assertIn("is not a field it takes", said)
+        self.assertNotIn(sentinel, said)
+        self.assertEqual([], self.engine.store.find(CLIENT, "campaign"))
+
+    def test_a_field_named_like_a_secret_is_refused_without_saying_the_clients_key(self):
+        self.connect()
+        sentinel = "sentinel_password"
+        code, printed, said = self.here("--client", CLIENT, "--action", "campaign.start",
+                                        "--inputs-file", self.file({"goal": "Fill the class.", sentinel: "x"}))
+        self.assertEqual((3, "", 1), (code, printed, len(said.splitlines())), printed or said)
+        self.assertTrue(said.startswith("Refused: "), said)
+        self.assertNotIn(sentinel, said)
+        self.assertEqual([], self.engine.store.find(CLIENT, "campaign"))
+
     def test_a_break_nobody_foresaw_is_one_line_too_and_says_that_the_outcome_is_not_known(self):
         self.start()
         with mock.patch.object(self.engine.dispatcher, "submit", side_effect=RuntimeError(WORDS)):

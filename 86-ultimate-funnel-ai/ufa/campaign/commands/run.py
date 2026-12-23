@@ -84,9 +84,13 @@ def _raise(error):
 
 
 def plain(problem):
-    """One field's trouble in plain words, with no value quoted."""
+    """One field's trouble in plain words, with no value or client-typed field name quoted."""
+    if problem.code == "unknown_field":
+        return f"the request {SAY[problem.code]}"
+    if problem.message.startswith("a secret never goes into a record"):
+        return problem.message
     where = problem.where or "the request"
-    return f"{where} {SAY.get(problem.code, problem.message)}"
+    return " ".join(f"{where} {SAY.get(problem.code, problem.message)}".split())
 
 
 def default_target(action, run_id, inputs):
