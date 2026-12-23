@@ -190,6 +190,15 @@ class TestFormBuild(unittest.TestCase):
         self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]))
         self.assertEqual([], skill.handled)
 
+    def test_a_page_key_that_cannot_make_a_version_tag_is_refused_before_skill6(self):
+        for page_key in ("solo_class", "solo.class", "solo:class", "y" * 45):
+            with self.subTest(page_key=page_key):
+                builder, skill = self.builder()
+                result = builder.handle(self.ask(page_key=page_key))
+                self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]))
+                self.assertTrue(result["recovery_action"])
+                self.assertEqual([], skill.handled)
+
     def test_a_skill6_refusal_is_told_and_no_copy_is_kept(self):
         builder, _ = self.builder(world="refuses")
         result = builder.handle(self.ask())

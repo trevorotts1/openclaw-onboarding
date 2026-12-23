@@ -158,7 +158,7 @@ class FormBuilder:
                 failure_code="missing_prerequisite", recovery_action="Run form.prerequisites for this page first.")
         try:
             tag, steps = form_steps(read_plan(raw), page_key, version)
-        except PlanError as exc:
+        except ValueError as exc:
             return records.result_for(
                 command, "refused", _line(str(exc)), at, failure_code="invalid_input",
                 recovery_action="Fix the form-dependency plan from form.prerequisites and build again.")
