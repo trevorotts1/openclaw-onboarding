@@ -196,5 +196,5 @@ campaign", "10 facebook ads from my bio", "run the ad generator".
 | Skill | Reach for it when the client says… | On-box path | Execution playbook |
 |---|---|---|---|
 | **48** facebook-ad-generator | "make me Facebook ads" · "make me Instagram ads" · "10 ad variations" | `~/.openclaw/skills/48-facebook-ad-generator/` | `universal-sops/fb-ad-craft/` |
-| **86** ultimate-funnel-ai | "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" | `~/.openclaw/skills/86-ultimate-funnel-ai/` | — |
+| **86** ultimate-funnel-ai | "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" | `~/.openclaw/skills/86-ultimate-funnel-ai/` | `universal-sops/funnel-optimization/` |
 <!-- END SKILLS_YOU_OPERATE_V1 -->

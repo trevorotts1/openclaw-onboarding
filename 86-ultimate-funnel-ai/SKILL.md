@@ -45,7 +45,7 @@ Skill 86 needs no new department. The eleven existing departments cover it.
   `conversion-rate-optimization-cro-specialist`, `funnels` /
   `funnel-qa-conversion-verification-specialist`.
 - **Map entry:** `23-ai-workforce-blueprint/skill-department-map.json`, skill `86`,
-  slug `ultimate-funnel-ai`. Its `execution_sops` stays an empty list until F59.
+  slug `ultimate-funnel-ai`. Its `execution_sops` names one cluster: `funnel-optimization`.
 - Respect declined departments. When a role the work needs is unavailable or its
   department was declined, return a named dependency gap. Never invent a department
   or a role.

@@ -27,7 +27,7 @@ Each line is PASS or FAIL. A FAIL names the file and the smallest correction.
 - PASS when `23-ai-workforce-blueprint/skill-department-map.json` has exactly one
   entry for skill `86`, slug `ultimate-funnel-ai`, `client_facing: true`, with the
   six departments, nine roles (one primary, `marketing/funnel-strategist`), four
-  intent triggers and `execution_sops: []`.
+  intent triggers and `execution_sops: ["funnel-optimization"]`.
 - PASS when every role pair exists in the role library `_index.json`, and the map
   check finds no orphan and no missing skill folder.
 - PASS when `SOP-00-Owner-Task-Routing.md` carries one routing row and one Step 2
