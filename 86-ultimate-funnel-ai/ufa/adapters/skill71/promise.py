@@ -91,8 +91,17 @@ def offer_terms(brief, offer):
     return terms if isinstance(terms, str) and terms.strip() else None
 
 
-def check(html, body, brief=None, offer=None, destination=None, plan=None):
-    """Every way the page fails to match its promise, by name; [] means it matches."""
+def confirmed_proof(offer):
+    """The confirmed proof facts a stored offer holds."""
+    return [f for f in ((offer or {}).get("facts") or []) if isinstance(f, dict) and f.get("state") == "confirmed"
+            and re.search(r"proof|testimonial|credential", str(f.get("name", "")), re.I)]
+
+
+def check(html, body, brief=None, offer=None, destination=None, plan=None, proof_confirmed=False):
+    """Every way the page fails to match its promise, by name; [] means it matches.
+
+    proof_confirmed tells the check that the run holds confirmed proof without handing over the offer's
+    words; a page that is not the landing page is told only this (F22FU5-A1)."""
     brief, offer, plan = brief or {}, offer or {}, plan or {}
     problems = []
     text = visible_text(html)
@@ -161,9 +170,8 @@ def check(html, body, brief=None, offer=None, destination=None, plan=None):
                 problems.append(f"voice alternatives: the choice {label!r} sends to the tag {aud!r}, which the campaign did not approve")
 
     # -- proof: only real, supplied proof --
-    facts = [f for f in (offer.get("facts") or []) if isinstance(f, dict) and f.get("state") == "confirmed"
-             and re.search(r"proof|testimonial|credential", str(f.get("name", "")), re.I)]
-    if PROOF_STRIP_RE.search(html) and not (plan.get("proof_strip") or facts):
+    facts = confirmed_proof(offer)
+    if PROOF_STRIP_RE.search(html) and not (plan.get("proof_strip") or facts or proof_confirmed):
         problems.append("proof: the page shows a proof strip with no supplied proof record")
     for fact in facts:
         value = fact.get("value")
