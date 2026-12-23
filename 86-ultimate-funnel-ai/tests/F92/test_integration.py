@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixtures as fx  # noqa: E402
 
+from ufa.campaign.composition import Engine  # noqa: E402
 from ufa.releases.history import History  # noqa: E402
 from ufa.studio.blocks import Blocks  # noqa: E402
 from ufa.studio.blocks.document import block_map  # noqa: E402
@@ -144,6 +145,13 @@ class TestCompositionStartsNothing(unittest.TestCase):
         again = dispatcher_for(fx.CLIENT, host=world.host, now=world.now)
         self.assertEqual(world.engine.dispatcher.no_model_commands(), again.no_model_commands())
         self.assertTrue(set(APP_COMMANDS) <= set(again.no_model_commands()))
+
+    def test_the_app_runs_on_phase_ones_full_engine(self):
+        world = fx.World(self, seed=False)
+        self.assertIsInstance(world.engine, Engine)
+        live = set(world.engine.dispatcher._handlers)
+        wanted = set(fx.tables.actions()) | set(APP_COMMANDS) | {"campaign.start", "page.build", "page.install"}
+        self.assertEqual(set(), wanted - live)
 
     def test_the_composition_sources_name_no_operator_path_and_no_live_tool(self):
         root = fx.ENGINE / "ufa" / "studio" / "composition"

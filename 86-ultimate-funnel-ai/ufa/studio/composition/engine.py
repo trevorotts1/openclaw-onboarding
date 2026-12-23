@@ -8,10 +8,9 @@ One place wires F67 to F72 and F106 behind F66's registry, on the real store and
     engine.dispatcher                    # every app command is on Dispatcher.no_model_commands()
 
 Putting it together starts nothing: no job, no schedule, no message, no child process and no provider call.
-When phase one's own composition (`ufa.campaign.composition.Engine`, F60) is present, `compose` builds that
-engine and attaches the studio modules to its dispatcher; on this base, where F60 is not folded yet, the small
-StudioEngine below builds the same real modules for the app and mirrors phase one's `campaign.start`, which
-F92's stand-in agent turn uses when the header says "no campaign yet". No phase-one module is edited.
+`compose` builds phase one's own engine (`ufa.campaign.composition.Engine`, F60) and attaches the studio modules
+to its dispatcher. Only where F60's folder is missing does the small StudioEngine below stand in, with the same
+real modules and a mirror of phase one's `campaign.start`. No phase-one module is edited.
 """
 from __future__ import annotations
 
@@ -43,7 +42,7 @@ from ufa.studio.tiles import DashboardTiles
 
 from .header import origin_from_header, parse_header_line, render_header_line
 
-try:  # F60's composition is folded only when its branch is in; use it the moment it is there.
+try:  # F60's composition is in this tree; the fallback is for a pack built without it.
     from ufa.campaign.composition import Engine as _PhaseOneEngine
 except ModuleNotFoundError as why:  # only this module's absence is expected on the base
     if why.name != "ufa.campaign.composition":
