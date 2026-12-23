@@ -27,6 +27,7 @@ ID, LINE, TAG, FILE = _ref("id"), _ref("line"), _ref("tag"), _ref("workspace_pat
 OBJECTS, OBJECT = {"type": "array", "items": {"type": "object"}, "minItems": 1}, {"type": "object"}
 INPUTS = {
     "campaign.start": _object(["goal"], goal=LINE, offer_name=LINE, visitor_temperature=_ref("visitor_temperature"), working_mode=_ref("working_mode")),
+    "offer.answer": _object(["name"], name=ID, value={"type": "string", "minLength": 1}),
     "audiences.propose": _object(request=LINE),
     "audiences.decide": _object(["decisions"], decisions={"type": "array", "minItems": 1, "items": _object(
         ["tag", "decision"], tag=TAG, decision={"enum": ["keep", "change", "drop"]}, new_tag=TAG, name=LINE, angle=LINE, button=LINE)}),
@@ -82,11 +83,11 @@ class OwnActions:
     def _refused(self, command, code, message, recovery):
         return records.result_for(command, "refused", events.line(message), self._at(), failure_code=code, recovery_action=events.line(recovery))
 
-    def _step(self, command, step, line, state="done"):
+    def _step(self, command, step, line, **more):
         """The step on the board. The dispatcher itself reports these commands as one instruction only."""
         campaign = self.store.get(command["client_id"], "campaign", command["run_id"])
         self.store.emit(events.build("step_event", command, self._at(), command.get("origin") or campaign.get("origin"), f"{command['command_id']}:{step}",
-                                     event_type="step", step=step, state=state, line=events.line(line)))
+                                     event_type="step", step=step, state="done", line=events.line(line), **more))
 
     @staticmethod
     def _who(command):
@@ -114,6 +115,21 @@ class OwnActions:
             self._step(command, "campaign.start", "Your campaign has started.")
         return self._done(command, "Your campaign has started. I will read what I know about your offer first.", {"run_id": command["run_id"]},
                           object_refs=[{"kind": "campaign", "id": command["run_id"], "revision": 1}], observed_version=1)
+
+    def _offer_answer(self, command):
+        """The owner's answer to one question about the offer; with no value, yes to what was found."""
+        intake, client_id, run_id, asked = self.engine.intake, command["client_id"], command["run_id"], command["inputs"]
+        if command["principal"]["kind"] != "owner":
+            raise Refusal("only the owner says what is true about the offer")
+        if "value" in asked:
+            intake.answer(client_id, run_id, asked["name"], asked["value"], command=command)
+        else:
+            intake.confirm(client_id, run_id, asked["name"], command=command)
+        after, offer = intake.next_question(client_id, run_id), intake.offer(client_id, run_id)
+        if offer["body"]["confirmed"]:
+            self._step(command, "offer.confirm", "Your offer is confirmed.")
+        return self._done(command, after["question"] if after else "That is all I need to know about your offer.",
+                          {"next_question": after, "confirmed": offer["body"]["confirmed"]}, observed_version=offer["revision"])
 
     def _audiences_propose(self, command):
         kept = self.engine.personas.propose(command["client_id"], command["run_id"], command["inputs"].get("request"))
@@ -148,11 +164,12 @@ class OwnActions:
     def _pages_plan(self, command):
         client_id, run_id = command["client_id"], command["run_id"]
         kept = self.engine.personas.build_plan(client_id, run_id, **self._who(command), **command["inputs"])
-        self._step(command, "pages.plan", "Every group has its page, in two versions, and one test planned.")
         plan = kept["body"]
+        file = self.engine.host.keep_file(client_id, run_id, "plan/page-plan.json", records.canonical(plan).encode("utf-8"))
+        self._step(command, "pages.plan", "Every group has its page, in two versions, and one test planned.", result_ref=file)
         return self._done(command, f"{len(plan['audiences'])} pages are planned, each in two versions with one test that has not started.", {
             "links": plan["links"], "tests": [a["test"]["experiment_id"] for a in plan["audiences"]], "set_up_steps": plan["set_up_steps"],
-            "question_added": plan["question"]["added"]}, observed_version=kept["revision"])
+            "question_added": plan["question"]["added"]}, evidence=file, observed_version=kept["revision"])
 
     def _pages_check_set(self, command):
         problems = page_set_problems(self.store, command["client_id"], command["run_id"])

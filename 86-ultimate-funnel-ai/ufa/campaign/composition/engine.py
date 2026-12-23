@@ -62,6 +62,7 @@ from ufa.releases.restore.recovery import Recovery
 from ufa.reports.delivery import ReportDelivery
 
 from .joins import AudienceMetrics, Counting, Learning, LiveRecommendations, Reports, Sources
+from .looks import Skill71WithStoredLook
 from .own_actions import OwnActions
 from .search_ads import AdsDoor
 
@@ -121,7 +122,7 @@ class Engine:
         self.creative_mix = CreativeMix(store)
 
         # the outside skills
-        self.skill71 = Skill71Adapter(host, store, now=now)
+        self.skill71 = Skill71WithStoredLook(Skill71Adapter(host, store, now=now), store, self.routes, now)
         self.skill06 = Skill06(host, store, self.approvals, self.authority, self.skill71, now=now)
         self.skill44 = Skill44Adapter(host=host, store=store, authority=self.authority, work_orders=self.work_orders,
                                       full_funnel_gate=self.full_funnel_gate, now=now)
