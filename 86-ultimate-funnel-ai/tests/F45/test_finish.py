@@ -12,6 +12,7 @@ import copy
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import (CUTOFF, CODE, FakeSkill06, RecordingLedger, World, decision_record, ex,
                      method_proof, page_body, shape, split_run_record)
@@ -963,6 +964,19 @@ class TestClientsAndNoNewTest(Base):
             self.assertEqual(("refused", "conflict", "after_reconcile"),
                              (retry["state"], retry["failure_code"], retry["retry"]), label)
             self.assertEqual(1, len(world.skill_split_calls()), label)
+
+    def test_readback_uses_the_fetch_it_was_given(self):
+        world = World(self)
+        world.finish = Finish(
+            world.store, world.host, world.now, authority=world.authority, history=world.history,
+            skill06=world.skill06, recovery=world.recovery, learning_ledger=world.ledger, fetch=world.page)
+        world.ready()
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("opened the web itself")) as urlopen:
+            answer = self.result(world.promote())
+        urlopen.assert_not_called()  # the plain read turns any exception into a reading, so ask the patch
+        self.assertEqual("done", answer["state"], answer)
+        self.assertEqual(["https://www.example.com/solo"], world.page.calls)
+        self.assertIs(finish_module._http_get, Finish(world.store, world.host).http_get, "the default is unchanged")
 
     def test_a_refused_split_or_unconfirmed_kept_page_never_promotes(self):
         world = World(self)
