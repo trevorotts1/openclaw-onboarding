@@ -254,7 +254,7 @@ CCQEOF
 # upgrades to version 2 without touching a byte outside the markers).
 _adb_upgrade_block() {
     local _file="$1" _emit="$2" _label="$3" _tmp _new
-    _tmp="$(mktemp -t agents-doctrine 2>/dev/null)" || return 1
+    _tmp="$(mktemp "${TMPDIR:-/tmp}/agents-doctrine.XXXXXX" 2>/dev/null)" || return 1
     _new="$_tmp.new"
     if "$_emit" > "$_tmp" 2>/dev/null && awk -v blockfile="$_tmp" '
         /<!-- CC_OWNER_QUESTIONS_V1 -->/ { while ((getline line < blockfile) > 0) print line; close(blockfile); skip = 1; next }
@@ -384,9 +384,9 @@ stamp_plain_stop_message() {
         # (keep first). ponytail: byte-identical copies only (the observed
         # 3x failure); divergent hand-edited copies stay untouched.
         local _blk _tmp _beforesum _aftersum
-        _blk="$(mktemp -t plain-stop-blk 2>/dev/null)" || _blk=""
+        _blk="$(mktemp "${TMPDIR:-/tmp}/plain-stop-blk.XXXXXX" 2>/dev/null)" || _blk=""
         if [ -n "$_blk" ] && emit_plain_stop_message_block > "$_blk" 2>/dev/null && [ -s "$_blk" ]; then
-            _tmp="$(mktemp -t plain-stop-agents 2>/dev/null)" || _tmp=""
+            _tmp="$(mktemp "${TMPDIR:-/tmp}/plain-stop-agents.XXXXXX" 2>/dev/null)" || _tmp=""
             if [ -n "$_tmp" ] && command -v python3 >/dev/null 2>&1; then
                 _beforesum="$(shasum -a 256 "$_file" 2>/dev/null | awk '{print $1}')"
                 if PLAIN_STOP_BLK="$_blk" PLAIN_STOP_FILE="$_file" PLAIN_STOP_TMP="$_tmp" python3 -I -c '
