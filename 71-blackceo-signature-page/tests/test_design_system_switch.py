@@ -13,10 +13,12 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -152,6 +154,58 @@ sys.exit(0)
 '''
 
 
+FAKE_CLAUDE = r'''#!/usr/bin/env python3
+"""TEST-ONLY stand-in for the `claude` program, on its own folder's PATH.
+
+It refuses a --session-id that uuid.UUID() will not take and a second use of an ID it has
+already seen, exactly as the real one does; anything else is handed to the scripted reviewer
+of REVIEWER_SCRIPT. The argv it was started with is logged to SKILL71_TEST_CLAUDE_LOG."""
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+
+seen = Path(os.environ["SKILL71_TEST_SESSION_IDS"])
+argv = sys.argv[1:]
+with open(os.environ["SKILL71_TEST_CLAUDE_LOG"], "a", encoding="utf-8") as f:
+    f.write(json.dumps(argv) + "\n")
+if "--session-id" not in argv:
+    print("no --session-id was given", file=sys.stderr)
+    sys.exit(2)
+session = argv[argv.index("--session-id") + 1]
+try:
+    uuid.UUID(session)
+except ValueError:
+    print("Error: --session-id must be a valid UUID", file=sys.stderr)
+    sys.exit(1)
+known = seen.read_text(encoding="utf-8").split()
+if session in known:
+    print("Error: session id already in use", file=sys.stderr)
+    sys.exit(1)
+seen.write_text(" ".join([*known, session]) + "\n", encoding="utf-8")
+argv.remove("--print")
+argv.remove("--session-id")
+argv.remove(session)
+sys.argv = [
+    os.environ["SKILL71_TEST_REVIEWER_SCRIPT"],
+    "--stage", os.environ.get("SKILL71_REPAIR_STAGE", "responsive-html"),
+    "--round", os.environ.get("SKILL71_REPAIR_ROUND", "1"),
+    *argv,
+]
+# The brief text names its round and stage; carry them to the scripted reviewer.
+import re
+if argv:
+    m = re.search(r"round (\d+) of \d+ \(([^)]+)\)", argv[0])
+    if m:
+        sys.argv[sys.argv.index("--round") + 1] = m.group(1)
+        sys.argv[sys.argv.index("--stage") + 1] = m.group(2)
+with open(sys.argv[0], encoding="utf-8") as f:
+    code = compile(f.read(), sys.argv[0], "exec")
+exec(code, {"__name__": "__main__", "__file__": sys.argv[0]})
+'''
+
+
 def flat(path, width, height, colour=(20, 20, 40)):
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (width, height), colour).save(path)
@@ -218,7 +272,24 @@ class Fixture:
         return (f"{shlex.quote(EXEC)} {shlex.quote(str(self.reviewer_script))} "
                 "--stage {stage} --round {round}")
 
-    def repair(self, *args, plan=None, extra_env=None, patch_render=True, reviewer=True):
+    def fake_claude(self, tmp):
+        """A TEST-ONLY stand-in for the `claude` program, in its own folder (see FAKE_CLAUDE)."""
+        folder = Path(tmp) / "bin"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.claude_seen = Path(tmp) / "session-ids-seen.txt"
+        self.claude_seen.write_text("", encoding="utf-8")
+        self.claude_log = Path(tmp) / "claude-argv.jsonl"
+        self.claude_log.write_text("", encoding="utf-8")
+        script = folder / "claude"
+        script.write_text(FAKE_CLAUDE, encoding="utf-8")
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        return folder
+
+    def reviewer_sessions(self):
+        return [json.loads(path.read_text(encoding="utf-8"))["reviewer_session"] for path in
+                sorted((self.run_dir / "private" / "reviews" / "responsive-html").glob("*.review.json"))]
+
+    def repair(self, *args, plan=None, extra_env=None, patch_render=True, reviewer=True, extra_args=()):
         if plan is not None:
             self.plan(plan)
         env = {"SKILL71_REVIEWER_CMD": self.reviewer_cmd() if reviewer else ""}
@@ -230,7 +301,7 @@ class Fixture:
         try:
             with self.env(**env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                 try:
-                    code = visual_repair.main([str(self.run_dir), *[str(a) for a in args]])
+                    code = visual_repair.main([str(self.run_dir), *[str(a) for a in (*args, *extra_args)]])
                 except SystemExit as exc:
                     code = exc.code
         finally:
@@ -427,6 +498,115 @@ class IntakeFlagsTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("REFUSED", proc.stdout)
         self.assertFalse((run_dir / "intake.json").exists())
+
+
+class ReviewerSessionTest(FixtureCase):
+    def fake_claude_env(self, fx):
+        return {"PATH": str(fx.tmp / "bin") + os.pathsep + os.environ.get("PATH", ""),
+                "SKILL71_TEST_SESSION_IDS": str(fx.claude_seen),
+                "SKILL71_TEST_CLAUDE_LOG": str(fx.claude_log),
+                "SKILL71_TEST_REVIEWER_SCRIPT": str(fx.reviewer_script)}
+
+    def test_d16fu1_a1_the_claude_nine_reviewers_carry_valid_uuids_and_they_are_recorded(self):
+        fx = self.make()
+        fx.fake_claude(fx.tmp)
+        reason = "In section 1 the type is too small and tightly set."
+        code, out = fx.repair(plan=[{"low": {"type": 7}, "reason": reason}, {"default": 9}],
+                              reviewer=False, extra_env=self.fake_claude_env(fx),
+                              extra_args=("--runtime", "claude-nine"))
+        self.assertEqual(code, 0, out)
+        starts = [json.loads(line) for line in fx.claude_log.read_text(encoding="utf-8").splitlines() if line]
+        self.assertEqual(len(starts), 2, starts)
+        used = []
+        for argv in starts:
+            self.assertEqual(argv[:3], ["--print", "--session-id", argv[2]])
+            used.append(uuid.UUID(argv[2]))  # must be a valid UUID, as `claude --help` demands
+        self.assertEqual(fx.claude_seen.read_text(encoding="utf-8").split(),
+                         [str(u) for u in used])
+        # the ID really used is the one named in the round's record and in the receipts
+        reviewer_sessions = fx.reviewer_sessions()
+        for number, session in enumerate(used, 1):
+            self.assertEqual(fx.round_doc(number).get("reviewer_session"), str(session))
+            self.assertEqual(fx.report()["rounds"][number - 1].get("reviewer_session"), str(session))
+        self.assertLessEqual(set(reviewer_sessions), {str(u) for u in used})
+        self.assertNotIn("builder-session-1", reviewer_sessions)
+        self.assertEqual(fx.round_doc(2)["status"], "passed")
+
+    def test_d16fu1_a2_every_round_of_every_run_gets_a_fresh_id(self):
+        # two rounds of one run, then the same rounds of a second run on the same machine
+        fx = self.make()
+        reason = "In section 1 the type is too small and tightly set."
+        fx.fake_claude(fx.tmp)
+        code, out = fx.repair(plan=[{"low": {"type": 7}, "reason": reason}, {"default": 9}],
+                              reviewer=False, extra_env=self.fake_claude_env(fx),
+                              extra_args=("--runtime", "claude-nine"))
+        self.assertEqual(code, 0, out)
+        fx2 = Fixture(fx.tmp / "second")
+        fx2.plan([{"default": 9}])
+        code, out = fx2.repair(reviewer=False, extra_env=self.fake_claude_env(fx),
+                               extra_args=("--runtime", "claude-nine"))
+        self.assertEqual(code, 0, out)
+        seen = fx.claude_seen.read_text(encoding="utf-8").split()
+        self.assertEqual(len(seen), 3, seen)
+        self.assertEqual(len(set(seen)), 3, f"an ID was reused: {seen}")
+        for session in seen:
+            uuid.UUID(session)
+
+    def test_d16fu1_a3_a_reviewer_started_again_after_a_crash_gets_another_id(self):
+        fx = self.make()
+        fx.fake_claude(fx.tmp)
+        first, out = fx.repair(plan=[{"default": 9}], reviewer=False,
+                               extra_env=self.fake_claude_env(fx),
+                               extra_args=("--runtime", "claude-nine"))
+        self.assertEqual(first, 0, out)
+        # the same round is asked for again, as after a crash mid-round
+        code, out = fx.repair(plan=[{"default": 9}], reviewer=False,
+                              extra_env=self.fake_claude_env(fx),
+                              extra_args=("--runtime", "claude-nine"))
+        self.assertEqual(code, 0, out)
+        seen = fx.claude_seen.read_text(encoding="utf-8").split()
+        self.assertEqual(len(seen), len(set(seen)), seen)
+        starts = [json.loads(line) for line in fx.claude_log.read_text(encoding="utf-8").splitlines() if line]
+        self.assertEqual([a[2] for a in starts], seen)
+
+    def test_d16fu1_a3_reviewer_and_builder_sessions_stay_separate(self):
+        fx = self.make()
+        fx.fake_claude(fx.tmp)
+        code, out = fx.repair(plan=[{"default": 9}], reviewer=False,
+                              extra_env=self.fake_claude_env(fx),
+                              extra_args=("--runtime", "claude-nine", "--builder-session", "builder-session-1"))
+        self.assertEqual(code, 0, out)
+        starts = [json.loads(line)[2] for line in
+                  fx.claude_log.read_text(encoding="utf-8").splitlines() if line]
+        builder = fx.round_doc(1)["builder_session"]
+        self.assertEqual(builder, "builder-session-1")
+        for session in starts:
+            self.assertNotEqual(session, builder)
+            self.assertNotEqual(session.strip(), builder.strip())
+        for receipt_session in fx.reviewer_sessions():
+            self.assertNotEqual(receipt_session, builder)
+        self.assertEqual(fx.round_doc(1)["status"], "passed")
+
+    def test_d16fu1_a4_the_openclaw_route_and_a_custom_command_behave_as_before(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9}], reviewer=False,
+                              extra_env={"SKILL71_REVIEWER_CMD": fx.reviewer_cmd()},
+                              extra_args=("--runtime", "openclaw"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fx.round_doc(1)["reviewer_session"], "skill71-look-responsive-html-r1")
+        self.assertIn("skill71-look-responsive-html-r1", fx.reviewer_sessions())
+        for template, runtime in ((None, "claude-nine"), (None, "claude-code")):
+            argv = visual_repair.reviewer_argv(f"claude --print --session-id {{session}} {{brief_text}}",
+                                               {"session": "abc", "brief_text": "text"})
+            self.assertEqual(argv, ["claude", "--print", "--session-id", "abc", "text"])
+
+
+class RouteSectionTest(FixtureCase):
+    def test_d16fu1_a5_the_route_section_says_the_999_installer_provides_caf(self):
+        text = (ROOT / "repo-integration" / "skill71-999-route-section.md").read_text(encoding="utf-8")
+        self.assertIn("installer-registration/caf/install_caf.py", text)
+        self.assertNotIn("does not provision it", text)
+        self.assertNotIn("external prerequisite", text)
 
 
 class RepairLoopTest(FixtureCase):

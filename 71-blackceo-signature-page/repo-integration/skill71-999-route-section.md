@@ -64,9 +64,8 @@ configured in the environment (Item 28 Row 5).
   carried as data in the GHL pack's adapter contract
   (`.claude/skills/ghl-install-pages/ADAPTER.md`), not as a skill
   copy.
-- **The caf CLI is an external prerequisite in this harness.** The
-  step-zero audit proved the 999 installer does not provision it
-  (zero hits across the install corpus, where the same corpus
-  provisions the Vercel CLI). Until the install provisions it, the
-  pack's API rail is unavailable and funnel and workflow work falls
-  to the Tier 4 agent-browser backstop, recorded as such in receipts.
+- **The caf CLI comes from the 999 installer.** `installer-registration/caf/install_caf.py`
+  makes a `caf` command that points at this edition's own copy of Skill 44
+  (`.claude/skills/ghl-install-pages/ADAPTER.md`). Where the command could not be made, the
+  pack's API rail is unavailable and funnel and workflow work falls to the Tier 4
+  agent-browser backstop, recorded as such in receipts.

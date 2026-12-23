@@ -45,6 +45,7 @@ import re
 import shlex
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -833,11 +834,41 @@ def apply_repairs(run_dir, intents, *, approval_id=None, remake_cmd=None, used_b
 
 
 # ---- the reviewer session ---------------------------------------------------------------------
-def reviewer_session_id(stage, round_no, builder_session):
+def reviewer_session_name(stage, round_no, builder_session):
+    """The readable reviewer name (the OpenClaw and custom-command session id)."""
     base = f"skill71-look-{stage}-r{round_no}"
     if builder_session and base.strip() == str(builder_session).strip():
         return base + "-reviewer"
     return base
+
+
+def reviewer_session_id(stage, round_no, builder_session, *, use_uuid=False, exclude=()):
+    """The session id for one reviewer start.
+
+    The built-in claude-nine/claude-code templates pass `--session-id` to `claude`, which
+    accepts only a valid UUID and refuses an ID already in use, so those starts get a fresh
+    random UUID. The OpenClaw route and a custom reviewer command keep the readable name.
+    The id is never the builder's."""
+    if not use_uuid:
+        return reviewer_session_name(stage, round_no, builder_session)
+    taken = {str(x).strip() for x in exclude if str(x).strip()}
+    if builder_session and str(builder_session).strip():
+        taken.add(str(builder_session).strip())
+    while True:
+        candidate = str(uuid.uuid4())
+        if candidate not in taken:
+            return candidate
+
+
+def reviewer_uses_uuid(args):
+    """True only for the built-in claude-nine/claude-code templates (no custom command)."""
+    if args.reviewer_cmd or os.environ.get("SKILL71_REVIEWER_CMD"):
+        return False
+    runtime = args.runtime or os.environ.get("SKILL71_RUNTIME")
+    if runtime is None:
+        runtime = "claude-nine" if (os.environ.get("CLAUDE_CODE_SESSION_ID")
+                                    or os.environ.get("CLAUDE_SESSION_ID")) else "openclaw"
+    return runtime in ("claude-nine", "claude-code")
 
 
 def reviewer_template(args):
@@ -998,9 +1029,16 @@ def write_report(run_dir, stage, report):
     return path
 
 
-def _round_summary(round_no, result, lines_scored, repairs=None):
+def _round_summary(round_no, result, lines_scored, repairs=None, reviewer_session=None,
+                   reviewer_session_name=None, reviewer_sessions=None):
     summary = {"round": round_no, "status": result.get("status"),
                "lines_scored": lines_scored, "failing_lines": failing_line_texts(result)}
+    if reviewer_session:
+        summary["reviewer_session"] = reviewer_session
+    if reviewer_session_name:
+        summary["reviewer_session_name"] = reviewer_session_name
+    if reviewer_sessions:
+        summary["reviewer_sessions"] = list(reviewer_sessions)
     if repairs is not None:
         summary["repairs"] = repairs
     return summary
@@ -1059,7 +1097,10 @@ def main(argv=None):
             write_report(run_dir, stage, report)
             return 1
         builder = str(packet.get("builder_session") or "")
-        session = reviewer_session_id(stage, round_no, builder)
+        uses_uuid = reviewer_uses_uuid(args)
+        session_name = reviewer_session_name(stage, round_no, builder)
+        session = reviewer_session_id(stage, round_no, builder, use_uuid=uses_uuid)
+        reviewer_sessions = [session]
         if template is None:
             report.update(status="refused", failing_lines=["no reviewer command is configured for this runtime"],
                           stopped_after_round=round_no - 1)
@@ -1078,6 +1119,13 @@ def main(argv=None):
         result, verify_code = run_verify(run_dir, flags)
         if result.get("status") == "third_look_needed":
             follow_path, follow_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags), follow_up=True)
+            if uses_uuid:
+                # a second start: claude refuses an ID already in use, so it gets a fresh one
+                third_session = reviewer_session_id(stage, round_no, builder, use_uuid=True,
+                                                    exclude=reviewer_sessions)
+                reviewer_sessions.append(third_session)
+                values["session"] = third_session
+                print(f"REVIEWER round {round_no} third look: (session {third_session})")
             values.update({"brief": str(follow_path), "brief_text": follow_text})
             spawn_reviewer(template, values, run_dir, args.reviewer_timeout)
             result, verify_code = run_verify(run_dir, flags)
@@ -1085,7 +1133,11 @@ def main(argv=None):
         lines_scored = list(packet.get("lines_to_score") or [])
         round_doc = dict(result)
         round_doc.update({"round": round_no, "lines_scored": lines_scored,
-                          "repair_attempts_before": round_no - 1})
+                          "repair_attempts_before": round_no - 1,
+                          "reviewer_session": session,
+                          "reviewer_session_name": session_name,
+                          "reviewer_sessions": list(reviewer_sessions),
+                          "builder_session": builder})
         status = result.get("status")
         if round_no == MAX_ROUNDS and status == "failed":
             round_doc["reported_status"] = "failed"
@@ -1095,7 +1147,7 @@ def main(argv=None):
         write_json(round_path, round_doc)
         if status == "passed":
             emit_look_event(run_dir, stage, "item_closed", artifact_hash=sha256_file(round_path))
-            report["rounds"].append(_round_summary(round_no, result, lines_scored))
+            report["rounds"].append(_round_summary(round_no, result, lines_scored, reviewer_session=session, reviewer_session_name=session_name, reviewer_sessions=reviewer_sessions))
             report.update(status="passed", failing_lines=[], stopped_after_round=round_no)
             report["public_copy_sha256_after"] = public_copy_sha(run_dir)
             report["copy_files_after"] = copy_hashes(run_dir)
@@ -1107,7 +1159,7 @@ def main(argv=None):
         if status in ("failed", "blocked"):
             emit_look_event(run_dir, stage, "item_blocked", failures=failures)
             if round_no == MAX_ROUNDS:
-                report["rounds"].append(_round_summary(round_no, result, lines_scored))
+                report["rounds"].append(_round_summary(round_no, result, lines_scored, reviewer_session=session, reviewer_session_name=session_name, reviewer_sessions=reviewer_sessions))
                 report.update(status="blocked", failing_lines=failures, stopped_after_round=round_no)
                 report["public_copy_sha256_after"] = public_copy_sha(run_dir)
                 report["copy_files_after"] = copy_hashes(run_dir)
@@ -1133,11 +1185,13 @@ def main(argv=None):
                           "copy_files_after": copy_after_round}
             write_json(Path(run_dir) / "private" / "repairs" / stage / f"round-{round_no}-repair.json", repair_doc)
             report["rounds"].append(_round_summary(round_no, result, lines_scored, repairs=[
-                {k: r.get(k) for k in ("repair", "section", "applied", "error", "detail")} for r in repairs]))
+                {k: r.get(k) for k in ("repair", "section", "applied", "error", "detail")} for r in repairs],
+                reviewer_session=session, reviewer_session_name=session_name,
+                reviewer_sessions=reviewer_sessions))
             prior_lines = failed_line_ids(result)
             continue
         # no_sight / refused / third_look_needed / no_result: no score, no pass, stop here
-        report["rounds"].append(_round_summary(round_no, result, lines_scored))
+        report["rounds"].append(_round_summary(round_no, result, lines_scored, reviewer_session=session, reviewer_session_name=session_name, reviewer_sessions=reviewer_sessions))
         reasons = result.get("reasons") or [f"the look is {status}"]
         report.update(status=status if status else "refused", failing_lines=failures, stopped_after_round=round_no)
         report["public_copy_sha256_after"] = public_copy_sha(run_dir)
