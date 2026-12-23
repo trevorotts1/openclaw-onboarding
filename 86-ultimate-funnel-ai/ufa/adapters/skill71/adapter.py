@@ -1,0 +1,720 @@
+"""The Skill 71 adapter (F22): one landing page, built by Skill 71 and recorded by the engine.
+
+`Skill71Adapter` is the real `skill71` module behind the frozen `Module` interface
+(`ufa/core/contracts/interfaces.py`). Its five actions are the ones `actions.json` gives this
+module:
+
+    page.build            build version A of one page with design system 2
+    page.build_version_b  build version B as one named idea (D15)
+    page.change_by_asking the owner's instruction in words: text changes for F39, or "needs a rebuild"
+    page.add_question     put F61's one question block under the page's first section
+    page.check            check a stored page, and look at it when asked
+
+The adapter writes no page copy and no design: it calls Skill 71 through the host
+(`ufa/adapters/skill71/skill71.py`), stores the page revision as a `page_revision` stored record,
+and reports Skill 71's stage and section reports and its look reports as events through the store's
+one emitter. The adapter adds no stage and no stage state itself: K03's stage reporter does, inside
+the emitter. Every event about a page points at files kept under the workspace folder through
+`host.keep_file`, the one area Command Center's file preview may read.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from ufa.core.contracts import records, tables
+from ufa.core.contracts.interfaces import NotAvailable, Refusal
+
+from . import asking, promise, question_block, skill71
+
+VERSION_A, VERSION_B = "A", "B"
+
+
+class Skill71Adapter:
+    """The engine's adapter for Skill 71: one landing page at a time (F22)."""
+
+    module = "skill71"
+
+    def __init__(self, host, store, *, now=None, timeout=600):
+        self.host, self.store, self.timeout = host, store, timeout
+        self.now = now or (lambda: datetime.now(timezone.utc))
+        self._handlers = {
+            "page.build": self._build_page,
+            "page.build_version_b": self._build_version_b,
+            "page.change_by_asking": self._change_by_asking,
+            "page.add_question": self._add_question,
+            "page.check": self._check_page,
+        }
+
+    # ---- the Module interface ---------------------------------------------------------------------
+
+    def handle(self, command):
+        """The checked Result of one checked Command; raises ContractError only for a broken Command."""
+        records.check("command", command)
+        action = command.get("action")
+        spec = tables.actions().get(action) if isinstance(action, str) else None
+        if not spec or spec.get("module") != self.module or action not in self._handlers:
+            return self._refused(command, "This is not something this part can do.", "unsupported",
+                                 "Ask for it in another way.")
+        try:
+            return self._handlers[action](command)
+        except skill71.NoAnswer as exc:
+            return records.result_for(
+                command, "unknown", skill71.line_text(f"{exc.what} did not answer."), self._at(),
+                recovery_action="Read what Skill 71 says before anything is asked again; nothing was finished.")
+        except skill71.SkillRefused as exc:
+            self._pass_on_reports(command)
+            message = " ".join([f"{exc.what} refused:", "; ".join(exc.lines) or f"exit code {exc.exit_code}"])
+            return records.result_for(
+                command, "failed", skill71.line_text(message), self._at(), failure_code=exc.code,
+                recovery_action="Read what Skill 71 reported, fix it, then ask again.")
+
+    # ---- small helpers ------------------------------------------------------------------------------
+
+    def _at(self):
+        return records.time_text(self.now())
+
+    def _refused(self, command, message, code, recovery, *, retry="never", **more):
+        return records.result_for(command, "refused", skill71.line_text(message), self._at(),
+                                  failure_code=code, retry=retry, recovery_action=skill71.line_text(recovery), **more)
+
+    def _problem(self, command, problem):
+        if problem["state"] == "unknown":
+            return records.result_for(command, "unknown", problem["message"], self._at(),
+                                      recovery_action=problem["recovery_action"])
+        return records.result_for(command, problem["state"], problem["message"], self._at(),
+                                  failure_code=problem["failure_code"], recovery_action=problem["recovery_action"])
+
+    def _require_skill71(self, command):
+        """(skill folder, None), or (None, the Result to hand back). NoAnswer propagates."""
+        folder, problem = skill71.probe(self.host, min(self.timeout, 60))
+        if problem:
+            return None, self._problem(command, problem)
+        return folder, None
+
+    def _run_dir(self, client_id, run_id):
+        try:
+            return Path(self.host.run_folder(client_id, run_id))
+        except Refusal as exc:
+            raise skill71.SkillRefused("the run folder", [str(exc)], 2, code="unavailable") from None
+
+    def _fetch(self, client_id, run_id, rel):
+        try:
+            return self.host.fetch_file(client_id, run_id, rel)
+        except (Refusal, OSError, ValueError):
+            return None
+
+    def _fetch_first(self, client_id, run_id, *candidates):
+        for rel in candidates:
+            raw = self._fetch(client_id, run_id, rel)
+            if raw is not None:
+                return rel, raw
+        return None, None
+
+    def _json_first(self, client_id, run_id, *candidates):
+        rel, raw = self._fetch_first(client_id, run_id, *candidates)
+        if raw is None:
+            return None, None, None
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            doc = None
+        return rel, raw, doc
+
+    def _latest_body(self, client_id, run_id, kind):
+        found = self.store.find(client_id, kind, run_id=run_id) or []
+        return found[-1].get("body") if found else None
+
+    def _destination(self, client_id, run_id, page_key):
+        found = [d for d in (self.store.find(client_id, "destination", run_id=run_id) or [])
+                 if any(isinstance(p, dict) and p.get("page_key") == page_key for p in d.get("pages") or [])]
+        return found[-1] if found else None
+
+    def _run_plan(self, client_id, run_id):
+        doc = self._json_first(client_id, run_id, "conversion-plan.json")[2]
+        return doc if isinstance(doc, dict) else None
+
+    def _ad_match_from_run(self, client_id, run_id, page_key):
+        """The ad match brief the run folder holds for this page, when one was kept."""
+        doc = self._json_first(client_id, run_id, f"page/{page_key}/ad-match.json")[2]
+        if isinstance(doc, dict):
+            return doc
+        intake = self._json_first(client_id, run_id, "intake.json")[2]
+        brief = intake.get("ad_match") if isinstance(intake, dict) else None
+        if isinstance(brief, dict):
+            return brief
+        if isinstance(brief, str):
+            doc = self._json_first(client_id, run_id, brief)[2]
+            if isinstance(doc, dict):
+                return doc
+        return None
+
+    def _brand_path(self, folder, client_id, run_id):
+        brand = "assets/brand/blackceo-brand.json"
+        intake = self._json_first(client_id, run_id, "intake.json")[2]
+        if isinstance(intake, dict) and intake.get("brand_file"):
+            brand = str(intake["brand_file"])
+        path = Path(brand)
+        return str(path if path.is_absolute() else Path(folder) / path)
+
+    def _validate_page_argv(self, folder, run_dir, html_path, brand_path):
+        return [sys.executable, skill71.script(folder, "scripts", "validate_page.py"), html_path,
+                "--brand", brand_path, "--mode", "page", "--run-dir", str(run_dir)]
+
+    def _check_children(self, folder, client_id, run_id, run_dir):
+        """Skill 71's page check, measured design checks and conversion check on responsive-html/index.html."""
+        html_path = str(run_dir / "responsive-html" / "index.html")
+        steps = (
+            ("validate_page.py", self._validate_page_argv(folder, run_dir, html_path,
+                                                          self._brand_path(folder, client_id, run_id))),
+            ("validate_design.py", [sys.executable, skill71.script(folder, "scripts", "validate_design.py"), str(run_dir)]),
+            ("conversion_check.py", [sys.executable, skill71.conversion_check(folder), str(run_dir)]),
+        )
+        failures = []
+        for name, argv in steps:
+            answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+            if answer.get("exit_code"):
+                lines = [skill71.line_text(f"{name}: {line}") for line in skill71.output_lines(answer)]
+                failures += lines or [skill71.line_text(f"{name} refused the page (exit {answer.get('exit_code')}).")]
+        return failures
+
+    def _look(self, folder, client_id, run_id, run_dir, *, look_only=False):
+        """Run Skill 71's look (D16's repair loop, at most three rounds). Exit 1 is a look that did not pass."""
+        argv = [sys.executable, skill71.script(folder, "scripts", "visual_repair.py"), str(run_dir)]
+        if look_only:
+            argv.append("--look-only")
+        answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+        if answer.get("exit_code") not in (0, 1):
+            raise skill71.SkillRefused("visual_repair.py", skill71.output_lines(answer) or [], answer.get("exit_code"))
+        return answer
+
+    def _next_revision(self, client_id, record_id):
+        number = 1
+        while self.store.get(client_id, "page_revision", record_id, revision=number) is not None:
+            number += 1
+        return number
+
+    @staticmethod
+    def _scripts(html):
+        import re
+        return [m.group(1) for m in re.finditer(r"<script\b[^>]*\bsrc\s*=\s*[\"']([^\"']+)[\"']", html, re.I)]
+
+    @staticmethod
+    def _creative_ids(brief):
+        source = brief.get("source") if isinstance(brief, dict) else None
+        if isinstance(source, str) and source.startswith("creative:"):
+            first = source.split("creative:", 1)[1].split(",")[0].strip()
+            if first:
+                return [first]
+        return []
+
+    # ---- page.build -------------------------------------------------------------------------------
+
+    def _build_page(self, command):
+        inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
+        if inputs["design_system"] != 2:
+            return self._refused(command, "Every page is requested with design system 2.", "invalid_input",
+                                 "Ask for the page with design_system 2.")
+        if inputs["picture_limit"] > 0 and not inputs["picture_approval_id"]:
+            return self._refused(command,
+                                 "A paid picture needs the owner's yes first: picture_limit is above 0 and picture_approval_id is null.",
+                                 "not_authorized", "Ask the owner to approve the paid pictures, then ask again.",
+                                 retry="after_owner")
+        folder, problem_result = self._require_skill71(command)
+        if problem_result:
+            return problem_result
+        page_key, version = inputs["page_key"], VERSION_A
+        record_id = f"{run_id}:{page_key}:{version}"
+        run_dir = self._run_dir(client_id, run_id)
+        brief = inputs["ad_match_brief"]
+        brief_rel = f"page/{page_key}/ad-match.json"
+        brief_path = None
+        if brief is not None:
+            self.host.keep_file(client_id, run_id, brief_rel, records.canonical(brief).encode("utf-8"))
+            brief_path = str(run_dir / brief_rel)
+        kind71, form = skill71.skill71_kind(inputs["page_kind"])
+        intake = [sys.executable, skill71.script(folder, "scripts", "write_intake.py"), str(run_dir),
+                  "--page-version", form, "--copy-version", form, "--page-kind", kind71,
+                  "--brand-owner", client_id, "--image-cap", str(inputs["picture_limit"]),
+                  "--design-system", "2", "--traffic-temperature", inputs["visitor_temperature"]]
+        if brief_path:
+            intake += ["--ad-match", brief_path]
+        if inputs["form_id"]:
+            intake += ["--handoff-form-name", inputs["form_id"], "--handoff-form-id", inputs["form_id"]]
+        else:
+            intake += ["--handoff-missing-reason", "the form identity comes from F24 and F27 after the page is built"]
+        answer = skill71.call(self.host, intake, folder=str(run_dir), timeout=self.timeout)
+        if answer.get("exit_code"):
+            raise skill71.SkillRefused("write_intake.py", skill71.output_lines(answer), answer.get("exit_code"))
+        assemble = [sys.executable, skill71.script(folder, "scripts", "assemble_page.py"), str(run_dir)]
+        answer = skill71.call(self.host, assemble, folder=str(run_dir), timeout=self.timeout)
+        if answer.get("exit_code"):
+            raise skill71.SkillRefused("assemble_page.py", skill71.output_lines(answer), answer.get("exit_code"))
+        failures = self._check_children(folder, client_id, run_id, run_dir)
+        if failures:
+            raise skill71.SkillRefused("Skill 71's page checks", failures, 1, code="check_failed")
+        self._look(folder, client_id, run_id, run_dir, look_only=False)
+        return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
+                                 page_key=page_key, version=version, inputs=inputs, brief=brief,
+                                 expect_version_b=False)
+
+    # ---- page.build_version_b -----------------------------------------------------------------------
+
+    def _build_version_b(self, command):
+        inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
+        page_key, version, idea, approval = inputs["page_key"], VERSION_B, inputs["idea"], inputs["picture_approval_id"]
+        if idea == "B2" and not approval:
+            return self._refused(command,
+                                 "Idea B2 makes one paid picture, which needs its own owner approval first (picture_approval_id is null).",
+                                 "not_authorized", "Ask the owner to approve the paid picture for idea B2, then ask again.",
+                                 retry="after_owner")
+        folder, problem_result = self._require_skill71(command)
+        if problem_result:
+            return problem_result
+        base_id = f"{run_id}:{page_key}:{VERSION_A}"
+        base = self.store.get(client_id, "page_revision", base_id, revision=inputs["from_revision"])
+        if base is None:
+            return self._refused(
+                command, f"There is no stored page revision {base_id} at revision {inputs['from_revision']} to build version B from.",
+                "missing_prerequisite", "Build version A of the page first.")
+        record_id = f"{run_id}:{page_key}:{version}"
+        run_dir = self._run_dir(client_id, run_id)
+        argv = [sys.executable, skill71.script(folder, "scripts", "build_version_b.py"), str(run_dir),
+                "--page-key", page_key, "--from-revision", str(inputs["from_revision"]), "--idea", idea,
+                "--reason", inputs["reason"], "--number-to-move", inputs["number_to_move"], "--design-system", "2"]
+        if idea == "B2" and approval:  # only idea B2 (one paid picture) may spend, and only with its approval
+            argv += ["--allow-paid", "--picture-approval-id", approval]
+        answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+        if answer.get("exit_code"):
+            raise skill71.SkillRefused("build_version_b.py", skill71.output_lines(answer), answer.get("exit_code"))
+        failures = self._check_children(folder, client_id, run_id, run_dir)
+        if failures:
+            raise skill71.SkillRefused("Skill 71's page checks", failures, 1, code="check_failed")
+        self._look(folder, client_id, run_id, run_dir, look_only=False)
+        return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
+                                 page_key=page_key, version=version, inputs=inputs, brief=None, expect_version_b=True,
+                                 base_body=base["body"])
+
+    # ---- the shared finish of a build: store the revision, report it, offer it only when it passed ----
+
+    def _version_b_record(self, client_id, run_id, page_key, revision, inputs):
+        rel, raw, doc = self._json_first(client_id, run_id, "version-b.json", "responsive-html/version-b.json")
+        if not isinstance(doc, dict):
+            raise skill71.SkillRefused("the Version B record", ["Skill 71 wrote no readable version-b.json"], 1, code="check_failed")
+        problems = []
+        if doc.get("idea") != inputs["idea"]:
+            problems.append(f"the Version B record names idea {doc.get('idea')!r}, not the idea {inputs['idea']!r} that was asked for")
+        if doc.get("number_to_move") != inputs["number_to_move"]:
+            problems.append(f"the Version B record moves {doc.get('number_to_move')!r}, not {inputs['number_to_move']!r}")
+        if problems:
+            raise skill71.SkillRefused("the Version B record", problems, 1, code="check_failed")
+        kept = self.host.keep_file(client_id, run_id, f"{page_key}/{VERSION_B}/r{revision}-version-b.json", raw)
+        try:
+            return records.check_shape("version_b_record", {
+                "idea": doc.get("idea"), "reason": doc.get("reason"), "number_to_move": doc.get("number_to_move"),
+                "unchanged": doc.get("unchanged"), "file": kept, "sha256": skill71.sha256_hex(raw)})
+        except records.ContractError as exc:
+            raise skill71.SkillRefused("the Version B record", [f"not a valid Version B record: {exc}"], 1, code="check_failed") from None
+
+    def _finish_page(self, command, folder, client_id, run_id, run_dir, *, record_id, page_key, version, inputs,
+                     brief, expect_version_b, base_body=None):
+        the_base = base_body or {}
+        stage = "responsive-html"
+        html_raw = self._fetch(client_id, run_id, "responsive-html/index.html")
+        if html_raw is None:
+            raise skill71.SkillRefused("the built page", ["Skill 71 wrote no responsive-html/index.html"], 1, code="check_failed")
+        _rel, paste_raw = self._fetch_first(client_id, run_id, "responsive-html/paste-ready.html", "paste-ready.html")
+        if paste_raw is None:
+            raise skill71.SkillRefused("the built page", ["Skill 71 wrote no paste-ready page (responsive-html/paste-ready.html)"],
+                                       1, code="check_failed")
+        _drel, design_raw, design_doc = self._json_first(client_id, run_id, "design-record.json", "responsive-html/design-record.json")
+        if not isinstance(design_doc, dict):
+            raise skill71.SkillRefused("the design record", ["Skill 71 wrote no readable design-record.json"], 1, code="check_failed")
+        next_rev = self._next_revision(client_id, record_id)
+        html_file = self.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{next_rev}.html", html_raw)
+        paste_file = self.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{next_rev}-paste.html", paste_raw)
+        try:
+            design_record = records.check_shape("design_record", {
+                "layout": design_doc.get("layout"), "direction": design_doc.get("direction"),
+                "token_version": str(design_doc.get("token_version")), "sections": design_doc.get("sections"),
+                "file": self.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{next_rev}-design-record.json", design_raw),
+                "sha256": skill71.sha256_hex(design_raw)})
+        except records.ContractError as exc:
+            raise skill71.SkillRefused("the design record", [f"the design record is not valid: {exc}"], 1, code="check_failed") from None
+        reports = skill71.read_look_reports(self.host, client_id, run_id, stage)
+        if not reports:
+            raise skill71.SkillRefused("the look", ["Skill 71 reported no look result for the page"], 1, code="check_failed")
+        look_events = []
+        for item in reports:
+            kept = self.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{next_rev}-look-{item['round']}.json", item["raw"])
+            try:
+                receipt = skill71.look_receipt(item["doc"], item["round"], kept, item["raw"])
+            except records.ContractError as exc:
+                raise skill71.SkillRefused("the look result", [f"the look result is not a valid look receipt: {exc}"],
+                                           1, code="check_failed") from None
+            look_events.append((item["round"], receipt))
+        final = look_events[-1][1]
+        pictures = []
+        for view, tag, rel in (("phone", "390", f"private/visual-check/{stage}/render/full-390/390.png"),
+                               ("desktop", "1440", f"private/visual-check/{stage}/render/full-1440/1440.png"),
+                               ("form", "form", f"private/visual-check/{stage}/render/form-390/390.png")):
+            raw = skill71.read_bytes(self.host, client_id, run_id, rel)
+            if raw is None:
+                continue
+            kept = self.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{next_rev}-{tag}.png", raw)
+            pictures.append({"view": view, "file": kept})
+        if not {"phone", "desktop"} <= {p["view"] for p in pictures}:
+            raise skill71.SkillRefused("the stored previews", ["Skill 71 stored no phone and desktop preview pictures of the page"],
+                                       1, code="check_failed")
+        version_b = self._version_b_record(client_id, run_id, page_key, next_rev, inputs) if expect_version_b else None
+        destination = self._destination(client_id, run_id, page_key)
+        html_text = html_raw.decode("utf-8", errors="replace")
+        creative_ids = self._creative_ids(brief) if brief is not None else list(the_base.get("creative_ids") or [])
+        form_id = inputs["form_id"] if "form_id" in inputs else the_base.get("form_id")
+        destination_id = destination["destination_id"] if destination else the_base.get("destination_id")
+        page_kind = inputs.get("page_kind") or the_base.get("page_kind")
+        temperature = inputs.get("visitor_temperature") or the_base.get("visitor_temperature")
+        promise_id = inputs.get("promise_id") or the_base.get("promise_id")
+        copy_revision = inputs.get("offer_revision") or the_base.get("copy_revision")
+        try:
+            body = records.check_shape("page_revision", {
+                "page_key": page_key, "version": version, "page_kind": page_kind,
+                "visitor_temperature": temperature, "promise_id": promise_id,
+                "html_file": html_file, "paste_ready_file": paste_file, "pictures": pictures,
+                "copy_revision": copy_revision, "creative_ids": creative_ids,
+                "form_id": form_id, "scripts": self._scripts(html_text),
+                "destination_id": destination_id,
+                "design_system": 2, "design_record": design_record, "look_receipt": final,
+                "version_b": version_b, "undo_point": None, "needs_look": final["status"] != "passed"})
+        except records.ContractError as exc:
+            raise skill71.SkillRefused("the page revision", [f"the page revision is not valid: {exc}"], 1, code="check_failed") from None
+        run_brief = brief if brief is not None else self._ad_match_from_run(client_id, run_id, page_key)
+        mismatches = promise.check(html_text, body, run_brief, self._latest_body(client_id, run_id, "offer"),
+                                   destination, self._run_plan(client_id, run_id))
+        record = records.new("stored_record", client_id=client_id, workspace_id=command["workspace_id"],
+                             location_id=command["location_id"], run_id=run_id, kind="page_revision",
+                             record_id=record_id, revision=next_rev, body=body)
+        with self.store.transaction(client_id):
+            self.store.put("page_revision", record)
+            self._emit_step_events(command, client_id, run_id, page_key, version, next_rev, design_record["sections"])
+            blocked_lines = self._emit_look_events(command, client_id, run_id, record_id, next_rev, look_events)
+            if final["status"] == "blocked":
+                self.emit_page_card(client_id, run_id, record_id, next_rev,
+                                    title=f"The look is blocked for page {page_key}, version {version}",
+                                    state="blocked", lines=blocked_lines or ["The look is blocked."],
+                                    event_key="look-blocked",
+                                    next_actions=[{"action": "page.check", "label": "Look at the page again"}])
+            if final["status"] == "passed" and not mismatches:
+                self.emit_page_card(client_id, run_id, record_id, next_rev,
+                                    title=f"The page for {page_key}, version {version} is ready", state="draft",
+                                    lines=[f"Version {version}, revision {next_rev} passed the look and is ready for you to look at."],
+                                    event_key="finished",
+                                    next_actions=[{"action": "approval.ask", "label": "Ask me to publish it"}])
+        ref = {"kind": "page", "id": record_id, "revision": next_rev}
+        details = {"page_key": page_key, "version": version, "revision": next_rev, "html_file": html_file,
+                   "pictures": [{"view": p["view"], "file": p["file"]} for p in pictures],
+                   "design_record": design_record, "look_receipt": final, "version_b": version_b}
+        if final["status"] != "passed":
+            lines = final["failing_lines"] or [f"the look is {final['status']} at round {final['round']} of 3"]
+            return records.result_for(
+                command, "failed", skill71.line_text(f"The page is not offered: the look is {final['status']} ({'; '.join(lines)})."),
+                self._at(), failure_code="check_failed",
+                recovery_action="Fix the lines still failing, then build the page again.",
+                details={"look_receipt": final, "failing_lines": final["failing_lines"]},
+                object_refs=[ref], observed_version=next_rev, evidence=final["file"])
+        if mismatches:
+            return records.result_for(
+                command, "failed", skill71.line_text("The page does not match its promise: " + "; ".join(mismatches)),
+                self._at(), failure_code="check_failed",
+                recovery_action="Fix the lines the check named, then build the page again.",
+                details={"mismatches": mismatches}, object_refs=[ref], observed_version=next_rev, evidence=html_file)
+        return records.result_for(
+            command, "done", skill71.line_text(f"Built page {page_key}, version {version}, revision {next_rev}; the look passed."),
+            self._at(), details=details, object_refs=[ref], observed_version=next_rev, evidence=final["file"])
+
+    def _pass_on_reports(self, command):
+        """A failed build still passes on every stage and section Skill 71 reported before it stopped."""
+        action = command.get("action")
+        if action not in ("page.build", "page.build_version_b"):
+            return
+        inputs = command["inputs"]
+        page_key = inputs.get("page_key")
+        if not isinstance(page_key, str) or not page_key:
+            return
+        version = VERSION_A if action == "page.build" else VERSION_B
+        client_id, run_id = command["client_id"], command["run_id"]
+        record_id = f"{run_id}:{page_key}:{version}"
+        design_doc = self._json_first(client_id, run_id, "design-record.json", "responsive-html/design-record.json")[2]
+        sections = design_doc.get("sections") if isinstance(design_doc, dict) else None
+        sections = [name for name in sections if isinstance(name, str) and name.strip()] if isinstance(sections, list) else []
+        self._emit_step_events(command, client_id, run_id, page_key, version,
+                               self._next_revision(client_id, record_id), sections)
+
+    def _emit_step_events(self, command, client_id, run_id, page_key, version, revision, sections):
+        """One step event per stage Skill 71 reported (its run events) and per section of its design record."""
+        scope = {"client_id": client_id, "workspace_id": command["workspace_id"],
+                 "location_id": command["location_id"], "run_id": run_id}
+        for number, event in enumerate(skill71.read_run_events(self.host, client_id, run_id)):
+            kind, stage = event.get("event_type"), event.get("stage")
+            if kind not in ("stage_closed", "stage_blocked") or stage not in skill71.STAGE_STEPS:
+                continue
+            if kind == "stage_closed":
+                state = "done"
+                line = f"Skill 71 stage {stage} closed."
+                if event.get("receipt_status") == "not_authorized":
+                    line += " Not authorized."
+            else:
+                state = "failed"
+                failures = event.get("failures") if isinstance(event.get("failures"), list) else []
+                line = f"Skill 71 stage {stage} blocked" + (": " + "; ".join(str(x) for x in failures) if failures else ".")
+            self.store.emit(records.new(
+                "step_event", **scope,
+                event_id=skill71.event_id(run_id, page_key, version, revision, "run-event", event.get("event_id") or number, stage, kind),
+                occurred_at=self._at(), event_type="step", step=skill71.STAGE_STEPS[stage], state=state, line=skill71.line_text(line)))
+        for number, name in enumerate(sections):
+            self.store.emit(records.new(
+                "step_event", **scope,
+                event_id=skill71.event_id(run_id, page_key, version, revision, "section", number, name),
+                occurred_at=self._at(), event_type="step", step="page.section", state="done",
+                line=skill71.line_text(f"Section {name} is built.")))
+
+    def _emit_look_events(self, command, client_id, run_id, record_id, revision, look_events):
+        """One step event per look report, oldest round first; returns the lines still failing when blocked."""
+        scope = {"client_id": client_id, "workspace_id": command["workspace_id"],
+                 "location_id": command["location_id"], "run_id": run_id}
+        blocked_lines = []
+        for round_no, receipt in look_events:
+            status, failing = receipt["status"], receipt["failing_lines"]
+            if status == "passed":
+                state = "done"
+                line = f"Looking at the page: round {round_no} of 3 passed" + (
+                    f" (average {receipt['average']:g})." if receipt["average"] is not None else ".")
+            elif status == "blocked":
+                state, blocked_lines = "failed", list(failing)
+                line = f"Looking at the page: blocked at round {round_no} of 3." + (
+                    f" Still failing: {'; '.join(failing)}." if failing else "")
+            else:
+                state = "now"
+                line = f"Looking at the page: round {round_no} of 3 ({status.replace('_', ' ')})." + (
+                    f" Still failing: {'; '.join(failing)}." if failing else "")
+            self.store.emit(records.new(
+                "step_event", **scope,
+                event_id=skill71.event_id(run_id, record_id, revision, "look", round_no, status), occurred_at=self._at(),
+                event_type="step", step="page.look", state=state, line=skill71.line_text(line), result_ref=receipt["file"]))
+        return blocked_lines
+
+    # ---- a page card event, refused for a record that does not exist --------------------------------
+
+    def emit_page_card(self, client_id, run_id, record_id, revision, *, title=None, state="draft", lines=(),
+                       next_actions=None, event_key="finished"):
+        """Emit one page card event for a stored page revision. A record that does not exist is refused."""
+        record = self.store.get(client_id, "page_revision", record_id, revision=revision)
+        if record is None:
+            raise Refusal(f"a card event for page revision {record_id} at revision {revision} is refused: the record does not exist")
+        body = record["body"]
+        text_lines = [skill71.line_text(line) for line in lines] or [
+            skill71.line_text(f"Revision {revision} of page {body['page_key']} is ready.")]
+        actions = [{"action": a["action"], "label": skill71.line_text(a["label"])} for a in (next_actions or [])]
+        event = records.new(
+            "card_event", client_id=client_id, workspace_id=record["workspace_id"], location_id=record["location_id"],
+            run_id=run_id, event_id=skill71.event_id(run_id, record_id, revision, event_key), occurred_at=self._at(),
+            event_type="card", card_kind="page", record={"kind": "page", "id": record_id, "revision": revision},
+            title=skill71.line_text(title or f"Page {body['page_key']}, version {body['version']}"), state=state,
+            html_file=body["html_file"], pictures=[{"view": p["view"], "file": p["file"]} for p in body["pictures"]],
+            content={"lines": text_lines}, next_actions=actions)
+        return self.store.emit(event)
+
+    # ---- page.change_by_asking -----------------------------------------------------------------------
+
+    def _change_by_asking(self, command):
+        inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
+        page_key, version, revision = inputs["page_key"], inputs["version"], inputs["revision"]
+        folder, problem_result = self._require_skill71(command)
+        if problem_result:
+            return problem_result
+        record_id = f"{run_id}:{page_key}:{version}"
+        record = self.store.get(client_id, "page_revision", record_id, revision=revision)
+        if record is None:
+            return self._refused(command, f"There is no stored page revision {record_id} at revision {revision}.",
+                                 "missing_prerequisite", "Build the page first.")
+        verdict = asking.classify(inputs["instruction"])
+        if verdict["kind"] == "colour":
+            confirmed = asking.brand_colours(self.store, client_id, run_id)
+            outside = [colour for colour in verdict["colours"] if colour not in confirmed]
+            if outside:
+                known = ", ".join(sorted(confirmed)) if confirmed else "no confirmed brand colour is stored for this client"
+                return self._refused(
+                    command, f"The colour {outside[0]} is outside the client's confirmed brand ({known}).",
+                    "invalid_input", "Ask for a colour in the client's confirmed brand, or ask for a rebuild the owner approves.")
+        ref = {"kind": "page", "id": record_id, "revision": revision}
+        if verdict["kind"] != "words":
+            return records.result_for(command, "done", asking.NEEDS_REBUILD_SAY, self._at(),
+                                      details={"answer": "needs_rebuild", "changes": [], "say": asking.NEEDS_REBUILD_SAY},
+                                      object_refs=[ref], observed_version=revision)
+        body = record["body"]
+        html_raw = self._fetch(client_id, run_id, body["html_file"])
+        if html_raw is None:
+            return self._refused(command, f"The stored HTML file {body['html_file']} is missing from the workspace.",
+                                 "missing_prerequisite", "Build the page again.")
+        html_text = html_raw.decode("utf-8", errors="replace")
+        rel = asking.draft_file(page_key, version, revision)
+        instructions = asking.draft_instructions(page_key, version, revision, rel, inputs["instruction"])
+        try:
+            worker = self.host.start_skill71_worker(client_id, run_id, "builder", instructions)
+        except NotAvailable as exc:
+            return records.result_for(command, "failed", skill71.line_text(f"A Skill 71 worker session could not start: {exc}"),
+                                      self._at(), failure_code="unavailable",
+                                      recovery_action="Check Skill 71 on this machine, then ask again.")
+        if not isinstance(worker, dict) or worker.get("state") != "started":
+            return records.result_for(command, "failed", "Skill 71 could not start a worker session to draft the new words.",
+                                      self._at(), failure_code="unavailable",
+                                      recovery_action="Check Skill 71 on this machine, then ask again.")
+        draft_raw = self._fetch(client_id, run_id, rel)
+        if draft_raw is None:
+            return records.result_for(command, "unknown", "The Skill 71 worker was started and wrote no draft of the new words.",
+                                      self._at(), recovery_action="Read the Skill 71 worker session before anything is asked again.")
+        try:
+            draft = json.loads(draft_raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            draft = None
+        changes, problems = asking.validate_changes(draft, html_text)
+        if problems:
+            return records.result_for(command, "failed",
+                                      skill71.line_text("The drafted words were refused: " + "; ".join(problems)),
+                                      self._at(), failure_code="check_failed",
+                                      recovery_action="Draft the words again under Skill 71's copy rules; the page was not changed.")
+        say = "Here are the new words for F39's text-change command."
+        return records.result_for(command, "done", say, self._at(),
+                                  details={"answer": "text_changes", "changes": changes, "say": say},
+                                  object_refs=[ref], observed_version=revision)
+
+    # ---- page.add_question ---------------------------------------------------------------------------
+
+    def _left_out(self, command, page_key, version, revision, html_file, why):
+        why_line = skill71.line_text(f"{why}. The block was left out; the plan offers the quiz link (F63) instead.")
+        return records.result_for(
+            command, "done", skill71.line_text(f"The question block was left out: {why}. The plan offers the quiz link (F63) instead."),
+            self._at(), details={"page_key": page_key, "version": version, "revision": revision, "added": False,
+                                 "why_not": why_line, "html_file": html_file},
+            object_refs=[{"kind": "page", "id": f"{command['run_id']}:{page_key}:{version}", "revision": revision}],
+            observed_version=revision)
+
+    def _add_question(self, command):
+        inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
+        page_key, version, revision = inputs["page_key"], inputs["version"], inputs["revision"]
+        folder, problem_result = self._require_skill71(command)
+        if problem_result:
+            return problem_result
+        record_id = f"{run_id}:{page_key}:{version}"
+        record = self.store.get(client_id, "page_revision", record_id, revision=revision)
+        if record is None:
+            return self._refused(command, f"There is no stored page revision {record_id} at revision {revision}.",
+                                 "missing_prerequisite", "Build the page first.")
+        destination = self._destination(client_id, run_id, page_key)
+        if destination is None or destination.get("default_page_key") != page_key:
+            return self._refused(
+                command, "The question block is added to the default page only; this page is not the default page of the campaign's Destination.",
+                "invalid_input", "Add the block to the default page, or save the Destination with this page as its default.")
+        body = record["body"]
+        html_raw = self._fetch(client_id, run_id, body["html_file"])
+        if html_raw is None:
+            return self._refused(command, f"The stored HTML file {body['html_file']} is missing from the workspace.",
+                                 "missing_prerequisite", "Build the page again.")
+        html_text = html_raw.decode("utf-8", errors="replace")
+        block = question_block.render(inputs["question"], inputs["choices"])
+        problems = question_block.block_problems(block)
+        if problems:
+            return self._refused(command, "The question block was not drawn from the page's tokens: " + "; ".join(problems),
+                                 "invalid_input", "Ask again with plain https choice links.")
+        missing = question_block.missing_page_style(html_text, block)
+        if missing:
+            return self._left_out(command, page_key, version, revision, body["html_file"],
+                                  "the page does not carry the tokens and section styles the block draws with (" + ", ".join(missing) + ")")
+        candidate, why = question_block.insert_after_first_section(html_text, block)
+        if candidate is None:
+            return self._left_out(command, page_key, version, revision, body["html_file"], why)
+        paste_raw = self._fetch(client_id, run_id, body["paste_ready_file"])
+        new_paste = None
+        if paste_raw is not None:
+            new_paste, _ = question_block.insert_after_first_section(paste_raw.decode("utf-8", errors="replace"), block)
+        candidate_bytes = candidate.encode("utf-8")
+        run_dir = self._run_dir(client_id, run_id)
+        self.host.keep_file(client_id, run_id, "responsive-html/index.html", candidate_bytes)
+        failures = self._check_children(folder, client_id, run_id, run_dir)
+        if failures or new_paste is None:
+            self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)  # put the page back as it was
+            why = failures[0] if failures else "the stored paste-ready page was not found"
+            return self._left_out(command, page_key, version, revision, body["html_file"], why)
+        next_rev = self._next_revision(client_id, record_id)
+        html_file = self.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{next_rev}.html", candidate_bytes)
+        paste_file = self.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{next_rev}-paste.html", new_paste.encode("utf-8"))
+        new_body = copy.deepcopy(body)
+        new_body.update(html_file=html_file, paste_ready_file=paste_file, undo_point=revision,
+                        look_receipt=None, needs_look=True)
+        new_record = records.new("stored_record", client_id=client_id, workspace_id=command["workspace_id"],
+                                 location_id=command["location_id"], run_id=run_id, kind="page_revision",
+                                 record_id=record_id, revision=next_rev, body=new_body)
+        with self.store.transaction(client_id):
+            self.store.put("page_revision", new_record)
+        return records.result_for(
+            command, "done", skill71.line_text(f"Added the question block under the first section as revision {next_rev} of page {page_key}; Skill 71's page check passed."),
+            self._at(), details={"page_key": page_key, "version": version, "revision": next_rev, "added": True,
+                                 "why_not": None, "html_file": html_file},
+            object_refs=[{"kind": "page", "id": record_id, "revision": next_rev}], observed_version=next_rev)
+
+    # ---- page.check ----------------------------------------------------------------------------------
+
+    def _check_page(self, command):
+        """Check one stored page revision. The revision's stored HTML is put at Skill 71's page path
+        (responsive-html/index.html) so validate_page.py, validate_design.py and conversion_check.py
+        read that revision, and nothing newer."""
+        inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
+        page_key, version, revision = inputs["page_key"], inputs["version"], inputs["revision"]
+        with_look, look_only = inputs["with_look"], inputs["look_only"]
+        folder, problem_result = self._require_skill71(command)
+        if problem_result:
+            return problem_result
+        record_id = f"{run_id}:{page_key}:{version}"
+        record = self.store.get(client_id, "page_revision", record_id, revision=revision)
+        if record is None:
+            return self._refused(command, f"There is no stored page revision {record_id} at revision {revision}.",
+                                 "missing_prerequisite", "Build the page first.")
+        body = record["body"]
+        html_raw = self._fetch(client_id, run_id, body["html_file"])
+        if html_raw is None:
+            return records.result_for(command, "failed", skill71.line_text(f"The stored HTML file {body['html_file']} is missing from the workspace."),
+                                      self._at(), failure_code="missing_prerequisite", recovery_action="Build the page again.")
+        run_dir = self._run_dir(client_id, run_id)
+        self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)
+        failing = self._check_children(folder, client_id, run_id, run_dir)
+        html_text = html_raw.decode("utf-8", errors="replace")
+        failing += promise.check(html_text, body, self._ad_match_from_run(client_id, run_id, page_key),
+                                 self._latest_body(client_id, run_id, "offer"),
+                                 self._destination(client_id, run_id, page_key), self._run_plan(client_id, run_id))
+        receipt = None
+        if with_look:
+            self._look(folder, client_id, run_id, run_dir, look_only=look_only)
+            stage = "look-only" if look_only else "responsive-html"
+            reports = skill71.read_look_reports(self.host, client_id, run_id, stage)
+            if reports:
+                item = reports[-1]
+                kept = self.host.keep_file(client_id, run_id, item["rel"], item["raw"])
+                try:
+                    receipt = skill71.look_receipt(item["doc"], item["round"], kept, item["raw"])
+                except records.ContractError as exc:
+                    failing.append(skill71.line_text(f"the look result is not a valid look receipt: {exc}"))
+                if receipt is not None and receipt["status"] != "passed":
+                    failing += receipt["failing_lines"] or [
+                        skill71.line_text(f"the look is {receipt['status']} at round {receipt['round']} of 3.")]
+            else:
+                failing.append("the look reported no result for the page")
+        failing = [skill71.line_text(line) for line in failing if str(line).strip()]
+        passed = not failing and (not with_look or (receipt is not None and receipt["status"] == "passed"))
+        details = {"page_key": page_key, "version": version, "revision": revision, "passed": passed,
+                   "failing_lines": failing, "look_receipt": receipt}
+        message = "The page passed the checks." if passed else skill71.line_text(f"The page did not pass: {len(failing)} line(s) failed.")
+        return records.result_for(command, "done", message, self._at(), details=details,
+                                  object_refs=[{"kind": "page", "id": record_id, "revision": revision}], observed_version=revision)
