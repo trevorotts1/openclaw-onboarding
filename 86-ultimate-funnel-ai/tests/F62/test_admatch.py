@@ -225,6 +225,7 @@ class TestA2OfferStyle(AdmatchCase):
             ("Use OUTLINE20 at checkout.", {"kind": "promo_code", "value": "OUTLINE20"}),
             ("Offer ends 19 December 2026.", {"kind": "deadline", "value": "19 December 2026"}),
             ("Deadline: 19 December 2026.", {"kind": "deadline", "value": "19 December 2026"}),
+            ("Offer ends Friday.", {"kind": "deadline", "value": "Friday"}),
             ("Register by Friday 19 December 2026 and bring a friend.",
              {"kind": "deadline", "value": "Friday 19 December 2026"}),
             ("The offer runs with a countdown of 24 hours.", {"kind": "countdown", "value": "countdown of 24 hours"}),
@@ -660,6 +661,14 @@ class TestScopeAndRefusals(AdmatchCase):
         result = self.build(self.intake(), supplied_ad=supplied_ad(image=IMAGE))
         self.assertEqual([], result["needs"])
         self.assertEqual(IMAGE, result["brief"]["image"])
+
+    def test_a_repeated_build_gives_the_same_brief_and_says_the_owner_message_once(self):
+        intake, ad = self.intake(), supplied_ad()
+        first = self.build(intake, supplied_ad=ad)
+        second = self.build(intake, supplied_ad=ad)
+        self.assertEqual(first["brief"], second["brief"])
+        self.assertEqual(first["file"], second["file"])
+        self.assertEqual(1, len(self.host.messages))
 
 
 if __name__ == "__main__":

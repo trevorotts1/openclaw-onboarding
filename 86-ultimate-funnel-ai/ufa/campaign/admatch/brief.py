@@ -76,7 +76,8 @@ _WEEKDAY = r"(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|
 _DATE = (r"(?:" + _WEEKDAY + r"\d{1,2}(?:st|nd|rd|th)?\s+" + _MONTHS + r"\.?,?\s*\d{2,4}"
          r"|" + _WEEKDAY + _MONTHS + r"\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*\d{0,4}"
          r"|\d{4}-\d{2}-\d{2}"
-         r"|\d{1,2}/\d{1,2}(?:/\d{2,4})?)")
+         r"|\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+         r"|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b)")
 CODE_RE = re.compile(r"(?i)\b(?:promo\s+code|coupon\s+code|discount\s+code|promo|coupon|voucher|code|use|enter|apply)"
                      r"(?:\s+(?:is|named))?\s*[:=#-]?\s*(?P<q>[\"'`]?)(?P<code>[A-Za-z0-9][A-Za-z0-9_-]{2,23})(?P=q)")
 DEADLINE_RE = re.compile(r"(?i)\b(?:by|before|until|till|through|ends?|ending|deadline(?:\s+is)?|"
