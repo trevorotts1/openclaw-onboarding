@@ -1,5 +1,9 @@
 # Changelog — Skill 50 (email-engine)
 
+## [2.0.14] - 2026-12-23 - version level with the 999 edition
+
+- Version stamp only: the 999 edition of this skill already carries v2.0.14, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number. No behavior changed; `ENGINE-PIN.sha256` stays the same.
+
 ## [2.0.11] - 2026-11-11 - Harmony-95 Batch T: email engine producers and seams (WP-05b)
 
 - Batch T member WP-05b lands in this skill; `ENGINE-PIN.sha256` is recomputed with the CI formula over the final file set.
