@@ -1,0 +1,57 @@
+{
+  "brand_id": "TEST-ONLY-unwritten-chapter",
+  "source": "TEST-ONLY fictional brand of a teaching case; never a client's brand file.",
+  "palette": {
+    "gold": "#A63A2B",
+    "navy": "#1E332A",
+    "cream": "#F8F1E4"
+  },
+  "palette_status": "provided",
+  "logo_only_colors": {
+    "black": "#000000",
+    "white": "#FFFFFF"
+  },
+  "color_tolerance": 3,
+  "fonts": {
+    "display": "Libre Caslon Display",
+    "body": "Libre Baskerville",
+    "accent": "Alegreya Sans"
+  },
+  "font_policy": {
+    "when_brand_fonts_missing": "derive-document"
+  },
+  "banned_fonts": [
+    "Inter",
+    "Arial",
+    "Helvetica",
+    "Helvetica Neue",
+    "Roboto",
+    "Open Sans",
+    "system-ui"
+  ],
+  "logo": {
+    "files": "brand/wordmark.png",
+    "masthead_files": "brand/wordmark.png"
+  },
+  "founder_photos": "image-generation-qc/Image-012.png",
+  "people_rule": "Black writers of every adult age, at home, with the objects of a real life around them.",
+  "default_creative_direction": "SECRET_SAUCE_ONLY",
+  "page_design_rules": [
+    "Classic and timeless, like a well-kept book.",
+    "Paper, ink and hands before screens."
+  ],
+  "layout_thresholds": {
+    "single_cta_design": true,
+    "card_grid_allowlist": [
+      "div.sl-story-body",
+      "div.sl-story-inner.sl-story-beneath",
+      "ul.sl-offer-list",
+      "ol.sl-offer-list",
+      "div.sl-offer-words",
+      "div.sl-offer-panel.sl-offer-words",
+      "div.sl-letter-body",
+      "ul.sl-levels",
+      "section.sl-trust"
+    ]
+  }
+}
