@@ -308,6 +308,27 @@ class TestA2FailurePaths(MediaCase):
             self.assertEqual([], child.calls)
             self.assertEqual([], store.find("client-a", media_library.RECORD_KIND, run_id="run-a"))
 
+    def test_a_second_placement_outside_the_stored_rights_is_not_reused(self):
+        counter = {"n": 0}
+
+        def numbered_upload(req):
+            counter["n"] += 1
+            n = counter["n"]
+            return good_upload_for(req, fileId=f"media-{n}", url=f"https://media.example.com/ad-{n}.png")
+
+        media, host, store, clock, child = build(child=ScriptedChild(upload=numbered_upload))
+        first = media.handle(command_for(inputs={"usage_rights": "Made for this client; placements: Square feed ad",
+                                                 "placement": "Square feed ad"}))
+        self.assertEqual("done", first["state"], first["message"])
+        second = media.handle(command_for(command_id="command-2", request_key="request-2",
+                                          inputs={"usage_rights": "Made for this client", "placement": "Email only"}))
+        self.assertEqual("done", second["state"], second["message"])
+        self.assertNotEqual(first["details"]["picture"], second["details"]["picture"])
+        self.assertEqual("media-2", second["details"]["picture"]["media_id"])
+        self.assertEqual(["media_review.py", "media_upload.py", "media_review.py", "media_upload.py"],
+                         [call["script"] for call in child.calls])
+        self.assertEqual(2, len(store.find("client-a", media_library.RECORD_KIND)))
+
     def test_missing_review_is_refused(self):
         for review in ({}, (1, {"ok": False, "error_code": "review_unavailable", "error": "no reviewer could see the picture"})):
             media, host, store, clock, child = build(child=ScriptedChild(review=lambda req, r=review: r))
@@ -331,6 +352,23 @@ class TestA2FailurePaths(MediaCase):
         self.assertEqual(("unknown", "unknown_outcome", "after_reconcile"),
                          (again["state"], again["failure_code"], again["retry"]))
         self.assertEqual(1, len([call for call in child.calls if call["script"] == "media_upload.py"]))
+
+    def test_a_hosted_digest_that_differs_from_the_local_file_is_refused(self):
+        def wrong_digest(req):
+            answer = good_upload_for(req)
+            answer["liveness"]["sha256"] = "b" * 64
+            return answer
+
+        media, host, store, clock, child = build(child=ScriptedChild(upload=wrong_digest))
+        result = media.handle(command_for())
+        self.assertEqual(("failed", "check_failed", "after_reconcile"),
+                         (result["state"], result["failure_code"], result["retry"]))
+        self.assertIn("could not be verified", result["message"])
+        self.assertEqual([], result.get("pictures", []))
+        self.assertEqual({}, result["details"])
+        record = store.find("client-a", media_library.RECORD_KIND, run_id="run-a")[0]
+        self.assertEqual("unverified", record["body"]["state"])
+        self.assertIsNone(record["body"]["picture"])
 
     def test_a_non_https_address_is_refused(self):
         child = ScriptedChild(upload=lambda req: good_upload_for(req, url="http://media.example.com/ad-1.png"))
@@ -432,6 +470,18 @@ class TestA3MediaReference(MediaCase):
         self.assertEqual(1, len(self.uploads()))
         self.assertEqual(1, len(self.reviews()))
         self.assertEqual(1, len(self.records_of()))
+
+    def test_the_same_bytes_in_a_second_run_reuse_the_same_reference(self):
+        files = {("client-a", "run-a", FILE): FILE_BYTES, ("client-a", "run-b", FILE): FILE_BYTES}
+        media, host, store, clock, child = build(files=files)
+        first = media.handle(command_for())
+        second = media.handle(command_for(run_id="run-b", command_id="command-2", request_key="request-2"))
+        self.assertEqual(("done", "done"), (first["state"], second["state"]),
+                         f"first={first['message']} second={second['message']}")
+        self.assertEqual(first["details"]["picture"], second["details"]["picture"])
+        self.assertEqual(1, len([call for call in child.calls if call["script"] == "media_upload.py"]))
+        self.assertEqual(1, len([call for call in child.calls if call["script"] == "media_review.py"]))
+        self.assertEqual(1, len(store.find("client-a", media_library.RECORD_KIND)))
 
     def test_an_unknown_upload_is_never_sent_twice(self):
         media, host, store, clock, child = build(child=ScriptedChild(upload_world="no_answer"))

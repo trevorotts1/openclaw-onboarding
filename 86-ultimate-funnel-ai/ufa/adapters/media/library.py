@@ -135,7 +135,7 @@ class Media:
                         retry="after_fresh_diff", recovery="Hash the picture again and send its real digest.")
         expected_overlay = self._expected_overlay(command, actual)
 
-        existing = self._existing_upload(client_id, run_id, location_id, actual)
+        existing = self._existing_upload(client_id, location_id, actual, inputs["placement"], inputs["usage_rights"])
         if existing is not None:
             return self._from_existing(command, existing, expected_overlay, at)
 
@@ -209,10 +209,11 @@ class Media:
                         recovery="Name the creative as the command's target.")
         return next(iter(overlays)) if overlays else None
 
-    def _existing_upload(self, client_id, run_id, location_id, sha256):
-        for record in self.store.find(client_id, RECORD_KIND, run_id=run_id):
+    def _existing_upload(self, client_id, location_id, sha256, placement, usage_rights):
+        for record in self.store.find(client_id, RECORD_KIND):
             body = record.get("body") or {}
-            if body.get("location_id") == location_id and body.get("sha256") == sha256:
+            if (body.get("location_id") == location_id and body.get("sha256") == sha256
+                    and body.get("placement") == placement and body.get("usage_rights") == usage_rights):
                 return record
         return None
 
@@ -368,7 +369,8 @@ class Media:
             problems.append("the media folder id is not usable")
         live_ok = (liveness.get("live") is True and isinstance(liveness.get("http"), int)
                    and 200 <= liveness["http"] < 300 and liveness.get("decodes") is True
-                   and str(liveness.get("content_type") or "").lower().startswith("image/"))
+                   and str(liveness.get("content_type") or "").lower().startswith("image/")
+                   and liveness.get("sha256") == actual)
         if not live_ok:
             problems.append("the media address did not return a live picture")
         if problems:
@@ -422,7 +424,8 @@ class Media:
         }
 
     def _put_record(self, command, body):
-        key = records.canonical([command["client_id"], command["location_id"], body["sha256"]])
+        key = records.canonical([command["client_id"], command["location_id"], body["sha256"],
+                                 body["placement"], body["usage_rights"]])
         record_id = "media-upload-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
         record = records.new("stored_record", client_id=command["client_id"], workspace_id=command["workspace_id"],
                              location_id=command["location_id"], run_id=command["run_id"], kind=RECORD_KIND,
