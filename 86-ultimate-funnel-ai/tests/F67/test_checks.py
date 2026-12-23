@@ -81,6 +81,9 @@ class TestPageChecks(unittest.TestCase):
         self.assertEqual(1, len(world.store.find("client-a", "release")))
         release = world.store.find("client-a", "release")[0]
         self.assertEqual(("applied", 1, 2), (release["state"], release["expected_version"], release["observed_version"]))
+        note = world.store.get("client-a", "page_history", "run-a:solo:A:r2")
+        self.assertEqual(("owner_chat", "Moved section story down."),
+                         (note["body"]["by"], note["body"]["description"]))
         self.assertEqual(1, len(world.skill.checked))
         self.assertEqual((2, False, False),
                          (world.skill.checked[0]["inputs"]["revision"], world.skill.checked[0]["inputs"]["with_look"],

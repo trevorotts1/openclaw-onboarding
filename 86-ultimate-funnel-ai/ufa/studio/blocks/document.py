@@ -376,7 +376,7 @@ def _way_forward(element):
     """A link or button that moves the visitor on, not a form's own submit or reset."""
     tag, attrs = element["tag"], element["attrs"]
     if tag == "a":
-        return bool(attrs.get("href", "").strip()) or attrs.get("role", "").strip().lower() == "button"
+        return bool(attrs.get("href", "").strip()) and _looks_like_button(element)
     if tag == "button":
         kind = (attrs.get("type") or "submit").strip().lower()
         if kind == "reset":

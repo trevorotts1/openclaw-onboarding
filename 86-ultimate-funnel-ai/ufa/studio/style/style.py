@@ -511,6 +511,7 @@ class PageStyler(History):
         try:
             with self.store.transaction(client_id):
                 self.store.put("page_revision", record)
+                self._write_note(command, page_id, candidate, new_revision, _one_line(lines[0]), "change")
                 check = self._page_check(command, page_id, candidate, new_revision)
                 if not check["passed"]:
                     raise _NeedsLook(check)
@@ -526,6 +527,7 @@ class PageStyler(History):
                                   record_id=page_id, revision=new_revision, body=body)
             with self.store.transaction(client_id):
                 self.store.put("page_revision", blocked)
+                self._write_note(command, page_id, body, new_revision, _one_line(lines[0]), "change")
                 failing = ["Needs the look: " + _one_line(line) for line in need.answer["failing_lines"][:10]] or \
                           ["Needs the look: Skill 71's check did not pass."]
                 self._emit_card(command, body, page_id, new_revision, "blocked", lines + failing)

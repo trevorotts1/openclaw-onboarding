@@ -301,11 +301,14 @@ class PageHistory(History):
         for number in sorted(rows):
             if rows[number]["at"] and rows[number]["by"]:
                 continue
+            missing = not rows[number]["at"] or not rows[number]["by"]
             older = [other for other in known if other < number]
             newer = [other for other in known if other > number]
             nearest = older[-1] if older else newer[0]
             rows[number]["at"] = rows[number]["at"] or rows[nearest]["at"]
             rows[number]["by"] = rows[number]["by"] or rows[nearest]["by"]
+            if missing:
+                rows[number]["description"] = _one_line("time not recorded: " + rows[number]["description"])
         entries = [{"revision": number, **rows[number]} for number in sorted(rows, reverse=True)]
         payload = _checked_history_list({"page": record_id, "entries": entries})
         self._emit_app_card(command, "history_list", payload, f"History of page {page_key}, version {version}")
@@ -516,13 +519,4 @@ class PageHistory(History):
         problems = validate.problems(event, _APP_CARD, "F64")
         if problems:
             raise ValueError(f"{card_kind}: " + "; ".join(map(str, problems)))
-        try:
-            return self.store.emit(event)
-        except records.ContractError as exc:
-            # F66 owns ufa/core/contracts and adds F64's app card kinds to card_event.json. Before that
-            # contract change lands the read command still answers with the payload and writes no card.
-            frozen = validate.load("card_event.json")["properties"]["card_kind"]["enum"]
-            gaps = [p for p in exc.problems if p.where != "card_kind" and not p.where.startswith("content")]
-            if card_kind not in frozen and not gaps:
-                return None
-            raise
+        return self.store.emit(event)
