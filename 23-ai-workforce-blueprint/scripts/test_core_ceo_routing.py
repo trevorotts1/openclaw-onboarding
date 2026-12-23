@@ -761,9 +761,11 @@ class CeoRouting(unittest.TestCase):
         self.seed_folded_agents(root)
         self.assert_converted(self.run_conv(root))
         con = sqlite3.connect(str(db))
-        # one answer per group: exactly one workspace names the head
-        per_group = dict(con.execute("SELECT department_group, COUNT(head_agent_id) FROM workspaces "
-                                     "WHERE department_group IS NOT NULL AND head_agent_id != '' GROUP BY department_group"))
+        # one answer per group: every live workspace is headed, and one card alone carries the group's live head
+        self.assertEqual(con.execute("SELECT slug FROM workspaces WHERE COALESCE(head_agent_id,'')='' AND archived_at IS NULL"
+                                     ).fetchall(), [])
+        per_group = dict(con.execute("SELECT w.department_group, COUNT(DISTINCT a.id) FROM workspaces w JOIN agents a "
+                                     "ON a.openclaw_agent_id='dept-' || w.department_group GROUP BY w.department_group"))
         self.assertTrue(per_group and set(per_group.values()) == {1}, per_group)
         bound = {r[0] for r in con.execute("SELECT openclaw_agent_id FROM agents WHERE openclaw_agent_id != ''")}
         self.assertTrue(set(HEAD_IDS) - {"dept-general-task"} <= bound | {"dept-general-task"}

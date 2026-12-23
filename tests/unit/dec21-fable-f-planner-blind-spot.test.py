@@ -16,7 +16,7 @@
       dept-master-orchestrator) are registered when absent and their department
       folder exists: --apply adds 3 and ends 16/16; with no folder the box ends
       13/13 and prints three "no folder" lines.
-  F4  --prove-consolidated: eight conditions, one failing fixture each, and
+  F4  --prove-consolidated: nine conditions, one failing fixture each, and
       --prove-consolidated --selftest (bare marketing added; one head removed
       must both fail, else PROOF INSTRUMENT BROKEN and exit 4).
   F5  --check prints "unknown <id> <reason>" and "extra <id> <reason>" lines
@@ -76,7 +76,7 @@ def _std_entries():
 
 
 def _make_cc_db(path, live_ids, company="co"):
-    """A clean Command Center board: one card per live head, group rows answering."""
+    """A clean Command Center board: one active card per live agent, every row headed by one."""
     db = sqlite3.connect(str(path))
     db.executescript("""
         CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT, company_id TEXT,
@@ -89,14 +89,14 @@ def _make_cc_db(path, live_ids, company="co"):
             updated_at TEXT);
     """)
     db.execute("INSERT INTO workspaces VALUES ('default','Default','default',?,'','',NULL)", (company,))
-    for i, aid in enumerate(sorted(live_ids)):
-        if not aid.startswith("dept-"):
-            continue
-        ws = "ws-" + aid[5:]
-        db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,NULL)",
-                   (ws, aid, aid[5:], company, aid, aid[5:]))
+    for aid in sorted(live_ids):
+        ws = "ws-" + aid[5:] if aid.startswith("dept-") else "default"
+        if ws != "default":
+            db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,NULL)",
+                       (ws, aid, aid[5:], company, "card-" + aid, aid[5:]))
         db.execute("INSERT INTO agents (id, workspace_id, name, role, is_master, openclaw_agent_id, is_active) "
                    "VALUES (?,?,?,?,0,?,1)", ("card-" + aid, ws, aid, "Head", aid))
+    db.execute("UPDATE workspaces SET head_agent_id='card-main' WHERE id='default'")
     db.commit()
     db.close()
     return path
@@ -370,7 +370,7 @@ class F4ProveConsolidated(_BoxCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         return root
 
-    def test_f4_all_eight_pass_on_a_consolidated_box(self):
+    def test_f4_all_nine_pass_on_a_consolidated_box(self):
         root = self._converted("f4-good")
         live = sorted(json.loads((root / "openclaw.json").read_text())["agents"]["entries"])
         db = _make_cc_db(Path(root).parent / "mission-control.db", live)
@@ -384,9 +384,9 @@ class F4ProveConsolidated(_BoxCase):
             else:
                 os.environ["DATABASE_PATH"] = saved
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        for n in range(1, 9):
+        for n in range(1, 10):
             self.assertRegex(proc.stdout, r"(?m)^%d\. PASS " % n)
-        self.assertIn("PROVE-CONSOLIDATED: PASS (8/8)", proc.stdout)
+        self.assertIn("PROVE-CONSOLIDATED: PASS (9/9)", proc.stdout)
 
     def test_f4_condition_1_fails_when_live_ne_expected(self):
         root = self._converted("f4-c1")
@@ -402,7 +402,7 @@ class F4ProveConsolidated(_BoxCase):
         proc = self.run_conv(root, "--prove-consolidated", "--json")
         data = json.loads(proc.stdout)
         # conditions list present, numbers 1..8 in order
-        self.assertEqual([c["n"] for c in data["checks"]], list(range(1, 9)))
+        self.assertEqual([c["n"] for c in data["checks"]], list(range(1, 10)))
         self.assertFalse(data["ok"])
 
     def test_f4_condition_3_fails_when_a_retired_row_has_no_folder(self):
@@ -497,7 +497,7 @@ class F4ProveConsolidated(_BoxCase):
         root = self._converted("f4-json")
         proc = self.run_conv(root, "--prove-consolidated", "--json")
         data = json.loads(proc.stdout)
-        self.assertEqual([c["n"] for c in data["checks"]], list(range(1, 9)))
+        self.assertEqual([c["n"] for c in data["checks"]], list(range(1, 10)))
         self.assertEqual(data["mode"], "prove-consolidated")
 
 
