@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -15,6 +18,7 @@ for entry in (str(ENGINE), str(HERE)):
 
 import support  # noqa: E402
 from ufa.campaign.routes import rules  # noqa: E402
+from ufa.core.contracts import records  # noqa: E402
 from ufa.experiments.assignment import chooser  # noqa: E402
 from ufa.experiments.assignment.chooser import Chooser  # noqa: E402
 
@@ -417,6 +421,33 @@ class TestReviewerAndRetry(ChooserCase):
         twice = self.check(tagged, href("aud=solo"), stored=once["storage"][chooser.STORAGE_KEY], expect="solo")
         self.assertEqual(once["navigated_to"], twice["navigated_to"])
         self.assertEqual("solo", twice["storage"].get(chooser.STORAGE_KEY))
+
+
+class TestShaIsTheStandardOne(unittest.TestCase):
+    """F43FU1: the template's own SHA-256, run by Node, gives the same answer as Python's hashlib."""
+
+    TEMPLATE = chooser.TEMPLATE.read_text(encoding="utf-8")
+
+    def by_node(self, code, values):
+        """`code` defines answer(value); the answers for `values`, in order."""
+        code += '\nprocess.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(0, "utf8")).map(answer)));'
+        done = subprocess.run([support.NODE, "-e", code], input=json.dumps(values), capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, done.returncode, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_the_shared_traffic_inputs_and_an_input_of_no_bits_hash_as_python_does(self):
+        texts = [""]
+        for destination, pages in ((overlap_dest(), ["alpha", "beta"]), (tagged_overlap_dest(), ["solo-a", "solo-b"])):
+            texts += [records.canonical([destination["destination_id"], f"visit-{number}", pages]) for number in range(43)]
+        source = self.TEMPLATE[self.TEMPLATE.index("var K256"):self.TEMPLATE.index("function sharedIndex")]
+        self.assertEqual([hashlib.sha256(text.encode("utf-8")).hexdigest() for text in texts],
+                         self.by_node(source + "function answer(text) { return sha256Hex(text); }", texts))
+
+    def test_the_two_length_words_are_the_high_and_low_32_bits_of_the_bit_length(self):
+        line = next(line for line in self.TEMPLATE.splitlines() if line.strip().startswith("var hi = "))
+        lengths = [0, 8, 2 ** 32 - 8, 2 ** 32, 2 ** 32 + 8, 5 * 2 ** 32 + 800, 2 ** 50 + 16]
+        self.assertEqual([[bits >> 32, bits % 2 ** 32] for bits in lengths],
+                         self.by_node("function answer(bitLen) { " + line + " return [hi, lo]; }", lengths))
 
 
 if __name__ == "__main__":
