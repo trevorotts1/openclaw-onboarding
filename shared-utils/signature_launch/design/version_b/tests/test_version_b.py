@@ -85,6 +85,24 @@ class FontImportsCarriedToVersionB(Base):
         self.assertEqual(a_imports, font_imports(b_page))
 
 
+# ---- D13FU3: the Version B page carries the same font variables as Version A ----------------------
+def font_variables(page):
+    style = page.split("<style>", 1)[1].split("</style>", 1)[0]
+    return sorted(line.strip() for line in style.splitlines() if line.strip().startswith("--sl-font-"))
+
+class FontVariablesCarriedToVersionB(Base):
+    def test_d13fu3_a3_the_version_b_page_carries_the_same_font_variables_as_version_a(self):
+        fixture = self.fixture()
+        fixture.build_and_write()
+        a_vars = font_variables((fixture.root / "responsive-html" / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual(['--sl-font-accent: "Fixture Script", "DM Sans", "Trebuchet MS", sans-serif;',
+                          '--sl-font-body: "Fixture Sans", "Public Sans", Verdana, sans-serif;',
+                          '--sl-font-display: "Fixture Serif", Fraunces, Georgia, "Times New Roman", serif;'],
+                         a_vars)
+        vb.build_version_b(fixture.root, idea_request("B1", fixture))
+        b_page = (fixture.root / "responsive-html" / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(a_vars, font_variables(b_page))
+
 # ---- D15-A3 ---------------------------------------------------------------------------------------
 class RecordShape(Base):
     def test_a3_the_request_needs_reason_and_number_to_move(self):
