@@ -298,6 +298,8 @@ class ReportDelivery:
                     "provider_status": "not_sent", "provider_message_id": None,
                     "last_checked_at": None, "alerted": False, "created_at": at}
         body.update(rendered_file=rendered_file, rendered_sha256=rendered_sha256,
+                    report_revision=report["revision"], run_ids=list(report["run_ids"]),
+                    period=report["period"],
                     approval_id=grant.get("approval_id") or (command["approval_refs"] or [None])[0],
                     grant_id=grant.get("grant_id"), state="queued", attempts=attempts, updated_at=at)
         # The durable record, with the frozen rendered copy, the permission and the send key, is stored

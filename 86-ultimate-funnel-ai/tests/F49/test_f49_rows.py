@@ -42,6 +42,8 @@ class TestA1SendSavesAndReplays(DeliveryCase):
         body = self.delivery(w)["body"]
         self.assertEqual(("sent", "sent", 1), (body["state"], body["provider_status"], body["attempts"]))
         self.assertEqual(("approval-1", "grant:approval-1"), (body["approval_id"], body["grant_id"]))
+        self.assertEqual((1, ["run-a"], w.store.get("client-a", "report", "report-1")["period"]),
+                         (body["report_revision"], body["run_ids"], body["period"]))
         self.assertEqual(request["request_key"], body["provider_request_key"])
         self.assertEqual("message-1", body["provider_message_id"])
         self.assertEqual(hashlib.sha256(b"<h1>Week 51</h1>").hexdigest(), body["rendered_sha256"])
