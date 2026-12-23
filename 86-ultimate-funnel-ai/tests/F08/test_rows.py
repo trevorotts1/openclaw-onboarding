@@ -464,6 +464,10 @@ class TestRowA4A5WorkOrdersAndStore(unittest.TestCase):
         unique_cards = {entry["card_ref"] for entry in entries.values()}
         self.assertEqual(5, len(unique_cards), "five stage cards hold the seven work orders")
         self.assertLessEqual(1 + len(unique_cards), 6, "main card plus stage cards: six at most")
+        self.assertEqual({(CLIENT, RUN, BOARD_STAGE[stage]) for stage in sop07.STAGES},
+                         set(w.work_orders.cards), "each work order is tucked under its stage card")
+        self.assertEqual({"sales", "marketing", "graphics", "web-development", "crm"},
+                         {job["department"] for job in jobs.values()})
         self.assertEqual(7, len(w.work_orders.in_store_at_post))
 
     def test_posting_all_seven_at_once_fails_for_the_six_not_due(self):
