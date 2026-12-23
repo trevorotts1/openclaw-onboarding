@@ -1,21 +1,23 @@
 """Google Search handoff, capability checks and the guarded live rewrite (F18).
 
-Every provider action is routed through the common authorized PLAi transport (the F16 transport),
-given to these functions as an object with `capability(action)` and `send(request)`. This module
-never calls a provider itself. An action the capability report or the transport has not proven
-for this exact account and action stays disabled and says why; with no transport the handoff is
-a review-only export. PLAi's automatic Optimize for Me live rewrite is always disabled. A launch,
-and changing keywords, locations or headlines on a live campaign, is refused unless F03's Authority
-gives a current owner's paid_launch grant at the moment of action; no caller can hand a grant in.
+Every provider action is routed through the common authorized PLAi transport: the one connection F16
+defines (`proven_for`, `save_draft`, `read_delivery` and the rest). This module never calls a provider
+itself. An action the capability report or the connection has not proven for this exact account and
+action stays disabled and says why; with no connection the handoff is a review-only export. PLAi's
+automatic Optimize for Me live rewrite is always disabled. A launch, and changing keywords, locations
+or headlines on a live campaign, is refused unless F03's Authority gives a current owner's paid_launch
+grant at the moment of action; no caller can hand a grant in. Neither is ever sent from here: a checked
+launch comes back `ready_for_launch` for F16's Plai.handle, which keeps the launch record, and the
+connection has no method that edits a live campaign.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional, Protocol, Sequence
+from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
 from urllib.parse import urlsplit
 
-from ufa.core.contracts import records, validate
-from ufa.core.contracts.interfaces import NotAuthorized, Refusal
+from ufa.core.contracts import records, tables, validate
+from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 
 from .campaign import GOOGLE_PLACE, validate_plan
 from .limits import (
@@ -39,13 +41,28 @@ LIVE_REWRITE_KINDS = ("keywords", "locations", "headlines")
 
 
 class AuthorizedPLAiTransport(Protocol):
-    """The common authorized PLAi transport (F16). F18 routes every provider action through it."""
+    """The common authorized PLAi transport: F16's connection (ufa/adapters/plai/draft/adapter.py).
 
-    def capability(self, action: str) -> Optional[Mapping[str, Any]]:
-        """The account's capability for this exact action (F02's operation entry), or None."""
+    F18 asks `proven_for` and calls `save_draft` and `read_delivery`; the rest is F16's alone. A
+    refusal raises Refusal, a missing connection NotAvailable, and no answer TimeoutError or OSError.
+    """
 
-    def send(self, request: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Send one checked request. Answers with state done, refused, failed or unknown."""
+    launch: Callable[[Mapping[str, Any]], Mapping[str, Any]]
+
+    def proven_for(self, action: str) -> bool:
+        """True only when this exact action is proven."""
+
+    def workspace(self) -> Mapping[str, Any]:
+        """The workspace_id and ad_account_id PLAi is in now."""
+
+    def save_draft(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        """{"saved": True, "draft_ref": its id} when the draft was saved."""
+
+    def read_draft(self, draft_ref: str) -> Mapping[str, Any]:
+        """The saved draft, reopened."""
+
+    def read_delivery(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        """{"platform_status": what PLAi reports, "reading": a `source_reading`}."""
 
 
 def _now_text(now: Optional[datetime]) -> str:
@@ -94,14 +111,9 @@ def _binding_action_problem(action: str, binding: Mapping[str, Any], access_repo
 def _transport_problem(action: str, transport: Optional[AuthorizedPLAiTransport]) -> tuple[Optional[str], Optional[str]]:
     if transport is None:
         return "no authorized PLAi connection is proven on this machine; review-only export", "unavailable"
-    capability = transport.capability(action)
-    if not isinstance(capability, Mapping):
-        return f"the common authorized PLAi transport reports nothing for {action}", "unavailable"
-    if capability.get("state") != "available":
-        reason = f"the common authorized PLAi transport reports {action} as {capability.get('state') or 'unknown'}"
-        if capability.get("next_step"):
-            reason += f": {capability['next_step']}"
-        return reason, "unavailable"
+    if transport.proven_for(action) is not True:
+        return (f"the common authorized PLAi transport is not proven for {action}: prove this exact action "
+                "on the account first"), "unavailable"
     return None, None
 
 
@@ -226,30 +238,45 @@ def _refused(action: str, failure_code: str, reasons: Sequence[str], disabled: l
             "request": None, "provider_result": None, "recovery_action": None, "review_export": None}
 
 
-def _sent(action: str, request: Mapping[str, Any], answer: Any, disabled: list[dict]) -> dict:
+def _answer_state(action: str, answer: Any) -> str:
+    """done, refused or unknown, read as F16 reads it: no proof of a saved draft or a reading is never done."""
     if not isinstance(answer, Mapping):
-        answer = {"state": "unknown", "line": "The transport returned no answer."}
-    state = answer.get("state")
-    if state not in ("done", "refused", "failed", "unknown"):
-        state = "unknown"
-    if state == "done":
-        failure_code, recovery, reasons = None, None, []
-    elif state == "unknown":
-        failure_code = "unknown_outcome"
-        recovery = answer.get("recovery_action") or "Read the provider before anything is sent again."
-        reasons = [str(answer.get("line") or "The request was sent and no answer came back.")]
-    elif state == "refused":
-        failure_code = answer.get("failure_code") or "not_authorized"
-        recovery = answer.get("recovery_action") or "Read the provider answer."
-        reasons = [str(answer.get("line") or "The provider refused it.")]
+        return "unknown"
+    if answer.get("refused") is True or "refused" in (answer.get("state"), answer.get("error")):
+        return "refused"
+    if answer.get("state") in ("timeout", "no_answer", "unknown"):
+        return "unknown"
+    if action == "ads.draft":
+        proven = answer.get("saved") is True and not validate.problems(
+            answer.get("draft_ref"), {"$ref": "#/$defs/id"}, "common.json")
     else:
-        failure_code = answer.get("failure_code") or "provider_refused"
-        recovery = answer.get("recovery_action") or "Read the provider answer."
-        reasons = [str(answer.get("line") or "The provider failed it.")]
+        proven = not validate.problems({key: answer.get(key) for key in ("platform_status", "reading")},
+                                       tables.actions()[action]["outputs"], "actions.json")
+    return "done" if proven else "unknown"
+
+
+def _sent(action: str, request: Mapping[str, Any], transport: AuthorizedPLAiTransport, disabled: list[dict]) -> dict:
+    """Give a checked draft or delivery read to F16's connection and say what came of it."""
+    try:
+        answer = transport.save_draft(request) if action == "ads.draft" else transport.read_delivery(request)
+    except NotAvailable:
+        return _refused(action, "unavailable", ["the PLAi connection is not available; nothing was sent"], disabled)
+    except Refusal:
+        answer = {"refused": True}
+    except (TimeoutError, OSError):
+        answer = None
+    state = _answer_state(action, answer)
+    failure_code, recovery, reasons = {
+        "done": (None, None, []),
+        "refused": ("provider_refused", "Read what PLAi says before trying again.", ["PLAi refused it."]),
+        "unknown": ("unknown_outcome", "Read PLAi before anything is sent again.",
+                    ["It was sent and PLAi gave no clear answer; nothing is assumed done."]),
+    }[state]
     return {"allowed": state == "done", "state": state, "action": action, "failure_code": failure_code,
-            "mode": answer.get("mode"), "sent": True, "reasons": reasons, "disabled_actions": disabled,
-            "request": dict(request), "provider_result": dict(answer), "recovery_action": recovery,
-            "review_export": None}
+            "mode": "saved_draft" if state == "done" and action == "ads.draft" else None, "sent": True,
+            "reasons": reasons, "disabled_actions": disabled, "request": dict(request),
+            "provider_result": dict(answer) if isinstance(answer, Mapping) else None,
+            "recovery_action": recovery, "review_export": None}
 
 
 def route_request(action: str, payload: Mapping[str, Any], *, binding: Mapping[str, Any],
@@ -260,7 +287,9 @@ def route_request(action: str, payload: Mapping[str, Any], *, binding: Mapping[s
     """Route one checked action through the common authorized PLAi transport, or say why not.
 
     A draft or a launch carries a plan, which is checked again here. A launch also names F03's
-    authority, its command and the object it launches, and Authority is asked at that moment.
+    authority, its command and the object it launches, and Authority is asked at that moment. The
+    launch itself is not sent: it comes back `ready_for_launch`, and the caller gives the same
+    command to F16's Plai.handle.
     """
     if not isinstance(payload, Mapping):
         raise SearchRefusal("a routed request must carry an object payload")
@@ -308,10 +337,20 @@ def route_request(action: str, payload: Mapping[str, Any], *, binding: Mapping[s
         "workspace_id": binding["workspace_id"],
         "location_id": binding["location_id"],
         "run_id": payload.get("run_id"),
+        # F16's connection reads these three beside the channel in a delivery read.
+        "ad_workspace_id": binding["ad_workspace_id"],
+        "ad_account_id": binding["ad_account_id"],
+        "period": payload.get("period"),
         "approval_refs": [checked_grant["approval_id"]] if checked_grant else [],
         "payload": payload,
     }
-    return _sent(action, request, transport.send(request), disabled)
+    if action == "ads.launch":
+        # Sending it here would leave no launch record, and the same launch could be sent twice.
+        return {"allowed": True, "state": "ready_for_launch", "action": action, "failure_code": None, "mode": None,
+                "sent": False, "reasons": [], "disabled_actions": disabled, "request": request, "provider_result": None,
+                "recovery_action": "Give this same ads.launch command to F16's Plai.handle, which keeps the launch record.",
+                "review_export": None}
+    return _sent(action, request, transport, disabled)
 
 
 def handoff(plan: Mapping[str, Any], binding: Mapping[str, Any], access_report: Mapping[str, Any],
@@ -370,10 +409,11 @@ def _normalise_rewrite(change: Any) -> dict:
 def apply_live_rewrite(change: Mapping[str, Any], *, command: Mapping[str, Any],
                        authority: Any, object_ref: Mapping[str, Any], transport: Optional[AuthorizedPLAiTransport] = None,
                        amount: Optional[Mapping[str, Any]] = None, now: Optional[datetime] = None) -> dict:
-    """Change keywords, locations or headlines of a live campaign, only with a current owner grant.
+    """Check a change to a live campaign's keywords, locations or headlines, only with a current owner grant.
 
-    Authority is asked again at the moment of action. Without it nothing is sent. The automatic
-    Optimize for Me rewrite is never called from here or anywhere else.
+    Authority is asked again at the moment of action. F16's connection has no method that edits a live
+    campaign, so nothing is sent even with the grant: the checked change comes back in `request`. The
+    automatic Optimize for Me rewrite is never called from here or anywhere else.
     """
     rewrite = _normalise_rewrite(change)
     records.check("command", command)
@@ -421,4 +461,6 @@ def apply_live_rewrite(change: Mapping[str, Any], *, command: Mapping[str, Any],
         "approval_refs": [grant["approval_id"]],
         "change": rewrite,
     }
-    return _sent(LIVE_REWRITE_ACTION, request, transport.send(request), [])
+    return {**_refused(LIVE_REWRITE_ACTION, "unsupported",
+                       ["the PLAi connection has no way to change a live campaign; nothing was sent"], []),
+            "request": request}

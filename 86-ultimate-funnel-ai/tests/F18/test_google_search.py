@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
-from ufa.core.contracts.interfaces import NotAuthorized  # noqa: E402
+from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal  # noqa: E402
 from ufa.adapters.plai.search import (  # noqa: E402
     DEFAULT_TRACKING_LABELS,
     GOOGLE_PLACE,
@@ -110,28 +110,36 @@ def report_fixture(**changes):
     return report
 
 
+READING = {"platform_status": "live", "reading": {
+    "read_at": "2026-12-22T14:30:00Z", "total": 42, "spend": None, "ids": [], "given_by_owner": False}}
+
+
 class FakeTransport:
-    """Stands in for the common authorized PLAi transport; records, never sends."""
+    """Stands in for F16's PLAi connection: its method names and its answers. Records, never sends."""
 
-    def __init__(self, available=("ads.draft", "ads.launch", "ads.read_delivery", "ads.live_rewrite"),
-                 state="done", mode="saved_draft", answer=None):
-        self.available, self.state, self.mode, self.answer = set(available), state, mode, answer
-        self.capabilities, self.calls = [], []
+    def __init__(self, available=("ads.draft", "ads.launch", "ads.read_delivery", "ads.live_rewrite")):
+        self.available = set(available)
+        self.capabilities, self.methods, self.calls = [], [], []
 
-    def capability(self, action):
-        self.capabilities.append(action)
-        if action in self.available:
-            return {"operation": action, "state": "available", "last_proof_at": "2026-12-22T14:30:00Z",
-                    "next_step": None}
-        return {"operation": action, "state": "blocked", "last_proof_at": None,
-                "next_step": "Prove this exact action on the account first."}
-
-    def send(self, request):
+    def _record(self, method, request, answer):
+        self.methods.append(method)
         self.calls.append(copy.deepcopy(dict(request)))
-        if self.answer is not None:
-            return self.answer
-        return {"state": self.state, "mode": self.mode, "provider_ref": "draft-1",
-                "line": "Saved the Google Search draft."}
+        return copy.deepcopy(answer)
+
+    def proven_for(self, action):
+        self.capabilities.append(action)
+        return action in self.available
+
+    def save_draft(self, request):
+        return self._record("save_draft", request, {"saved": True, "draft_ref": "draft-1"})
+
+    def read_delivery(self, request):
+        return self._record("read_delivery", request, READING)
+
+    def _launch_call(self, request):
+        return self._record("launch", request, {"platform_status": "submitted", "provider_ref": "campaign-1"})
+
+    launch = _launch_call  # as in tests/F16/fixtures.py: a def named launch trips the bare launch() guard
 
 
 def authority_fixture(*, status="approved", kind="paid_launch", action="ads.launch", amount=BUDGET,
@@ -541,8 +549,8 @@ class TestCapabilityAndHandoff(F18Test):
         statuses = action_statuses(binding_fixture(), report_fixture(), blocked)
         self.assertTrue(statuses["ads.draft"]["available"])
         self.assertFalse(statuses["ads.launch"]["available"])
-        self.assertIn("blocked", statuses["ads.launch"]["reason"])
-        self.assertIn("Prove this exact action", statuses["ads.launch"]["reason"])
+        self.assertIn("not proven for ads.launch", statuses["ads.launch"]["reason"])
+        self.assertIn("prove this exact action", statuses["ads.launch"]["reason"])
 
         no_transport = action_statuses(binding_fixture(), report_fixture())
         for action in SUPPORTED_PROVIDER_ACTIONS:
@@ -678,7 +686,7 @@ class TestCapabilityAndHandoff(F18Test):
                          (request["channel"], request["action"], request["binding_id"], request["client_id"], request["run_id"]))
         self.assertEqual(plan, request["payload"])
         self.assertEqual([], request["approval_refs"])
-        self.assertEqual("draft-1", result["provider_result"]["provider_ref"])
+        self.assertEqual("draft-1", result["provider_result"]["draft_ref"])
         self.assertIn("ads.draft", transport.capabilities)
         self.assertNotIn("ads.optimize_for_me", transport.capabilities)
         self.assertEqual("ads.draft", request["action"])
@@ -688,6 +696,115 @@ class TestCapabilityAndHandoff(F18Test):
                              binding=binding_fixture(), access_report=report_fixture(), transport=transport)
         self.assertEqual("done", read["state"])
         self.assertEqual("ads.read_delivery", transport.calls[1]["action"])
+        self.assertEqual(["save_draft", "read_delivery"], transport.methods)
+
+    def test_search_uses_the_f16_connection_shape(self):
+        plan, period = self.plan(), tables.examples()["shapes"]["reconciliation"]["period"]
+        calls = []
+
+        class F16Shape:
+            """Only what Search may meet of F16's connection, answering as F16 reads it."""
+
+            def proven_for(self, action):
+                return action != "ads.launch"
+
+            def save_draft(self, payload):
+                calls.append(("save_draft", payload))
+                return {"saved": True, "draft_ref": "draft-7"}
+
+            def read_delivery(self, payload):
+                calls.append(("read_delivery", payload))
+                return copy.deepcopy(READING)
+
+            launch = lambda self, payload: calls.append(("launch", payload))  # noqa: E731 - see FakeTransport
+
+        given = {"binding": binding_fixture(), "access_report": report_fixture(), "transport": F16Shape()}
+        draft = route_request("ads.draft", plan, **given)
+        self.assertEqual(("done", True, True, "saved_draft", "draft-7"),
+                         (draft["state"], draft["allowed"], draft["sent"], draft["mode"],
+                          draft["provider_result"]["draft_ref"]))
+        read = route_request("ads.read_delivery", {"run_id": "run-a", "period": period}, **given)
+        self.assertEqual(("done", True, READING), (read["state"], read["sent"], read["provider_result"]))
+        self.assertEqual(["save_draft", "read_delivery"], [method for method, _ in calls])
+        self.assertEqual(plan, calls[0][1]["payload"])
+        # F16's connection reads a delivery request by these four names.
+        self.assertEqual({"channel": "google_search", "period": period, "ad_workspace_id": "ad-workspace-1",
+                          "ad_account_id": "ad-account-1"},
+                         {key: calls[1][1][key] for key in ("channel", "period", "ad_workspace_id", "ad_account_id")})
+
+        # proven_for is asked for the exact action, and only True opens it.
+        self.assertFalse(action_statuses(binding_fixture(), report_fixture(), F16Shape())["ads.launch"]["available"])
+        for answer in (False, None, "yes", {"state": "available"}):
+            unproven = F16Shape()
+            unproven.proven_for = lambda action, answer=answer: answer
+            result = route_request("ads.draft", plan, **{**given, "transport": unproven})
+            self.assertEqual(("refused", "unavailable", False),
+                             (result["state"], result["failure_code"], result["sent"]), answer)
+        self.assertEqual(2, len(calls))
+
+    def test_an_f16_answer_without_its_proof_is_never_done(self):
+        def answering(value):
+            def method(_):
+                if isinstance(value, Exception):
+                    raise value
+                return value
+            transport = FakeTransport()
+            transport.save_draft = transport.read_delivery = method
+            return transport
+
+        both = (("ads.draft", self.plan()), ("ads.read_delivery", {"run_id": "run-a"}))
+        for value, state, code, sent in (
+            (None, "unknown", "unknown_outcome", True),
+            ("saved", "unknown", "unknown_outcome", True),
+            ({}, "unknown", "unknown_outcome", True),
+            ({"state": "done"}, "unknown", "unknown_outcome", True),
+            ({"saved": True, "draft_ref": None}, "unknown", "unknown_outcome", True),
+            ({"saved": True, "draft_ref": "no spaces allowed"}, "unknown", "unknown_outcome", True),
+            ({"saved": "yes", "draft_ref": "draft-1"}, "unknown", "unknown_outcome", True),
+            ({**READING, "saved": True, "draft_ref": "draft-1", "state": "timeout"}, "unknown", "unknown_outcome", True),
+            ({**READING, "platform_status": "running"}, "unknown", "unknown_outcome", True),
+            ({"platform_status": "live", "reading": {"total": 1}}, "unknown", "unknown_outcome", True),
+            (TimeoutError("no answer"), "unknown", "unknown_outcome", True),
+            (OSError("cut off"), "unknown", "unknown_outcome", True),
+            ({"refused": True}, "refused", "provider_refused", True),
+            ({"state": "refused"}, "refused", "provider_refused", True),
+            (Refusal("PLAi says no"), "refused", "provider_refused", True),
+            (NotAvailable("not connected"), "refused", "unavailable", False),
+        ):
+            for action, payload in both:
+                result = route_request(action, payload, binding=binding_fixture(), access_report=report_fixture(),
+                                       transport=answering(value))
+                self.assertEqual((state, code, sent, False),
+                                 (result["state"], result["failure_code"], result["sent"], result["allowed"]),
+                                 (action, value))
+                self.assertTrue(result["reasons"], (action, value))
+        with self.assertRaises(KeyError):  # a bug in the connection is not swallowed
+            route_request("ads.draft", self.plan(), binding=binding_fixture(), access_report=report_fixture(),
+                          transport=answering(KeyError("bug")))
+
+    def test_search_launch_is_never_sent_from_here(self):
+        transport = FakeTransport()
+        clock, _, authority, command, obj = authority_fixture()
+        given = {"binding": binding_fixture(), "access_report": report_fixture(), "transport": transport,
+                 "authority": authority, "command": command, "object_ref": obj, "amount": BUDGET, "now": clock.time}
+        plan = self.plan()
+        for _ in range(2):  # the same launch command twice: neither is sent
+            ready = route_request("ads.launch", plan, **given)
+            self.assertEqual(("ready_for_launch", True, False, None, None),
+                             (ready["state"], ready["allowed"], ready["sent"], ready["failure_code"],
+                              ready["provider_result"]))
+            self.assertEqual(("ads.launch", ["approval-1"], plan),
+                             (ready["request"]["action"], ready["request"]["approval_refs"], ready["request"]["payload"]))
+            self.assertIn("Plai.handle", ready["recovery_action"])
+        self.assertEqual(([], []), (transport.methods, transport.calls))
+
+        # Without the owner's grant, or without a proven connection, it does not get that far.
+        no_grant = route_request("ads.launch", plan, **{**given, "command": dict(command, approval_refs=[])})
+        self.assertEqual(("refused", "not_authorized"), (no_grant["state"], no_grant["failure_code"]))
+        unproven = route_request("ads.launch", plan, **{**given, "transport": FakeTransport(available=("ads.draft",))})
+        self.assertEqual(("refused", "unavailable"), (unproven["state"], unproven["failure_code"]))
+        nothing = route_request("ads.launch", plan, **{**given, "transport": None})
+        self.assertEqual("review_only_export", nothing["state"])
 
     def test_launch_needs_its_own_paid_launch_grant_and_budget(self):
         plan = self.plan()
@@ -699,11 +816,11 @@ class TestCapabilityAndHandoff(F18Test):
         self.assertIn("paid_launch grant", refused["reasons"][0])
         self.assertEqual([], transport.calls)
 
-        sent = self.attempt_handoff(transport, authority_fixture())
-        self.assertEqual("done", sent["state"], sent["reasons"])
-        self.assertEqual(1, len(transport.calls))
-        self.assertEqual(["approval-1"], transport.calls[0]["approval_refs"])
-        self.assertEqual("ads.launch", transport.calls[0]["action"])
+        ready = self.attempt_handoff(transport, authority_fixture())
+        self.assertEqual("ready_for_launch", ready["state"], ready["reasons"])
+        self.assertEqual([], transport.calls)
+        self.assertEqual(["approval-1"], ready["request"]["approval_refs"])
+        self.assertEqual("ads.launch", ready["request"]["action"])
 
         more, euros = {"amount_minor": 5001, "currency": "USD"}, {"amount_minor": 5000, "currency": "EUR"}
         _, _, _, command, _ = authority_fixture()
@@ -725,7 +842,7 @@ class TestCapabilityAndHandoff(F18Test):
             bad = self.attempt_handoff(transport, authority_fixture(**approval), **changes)
             self.assertEqual(("refused", "not_authorized"), (bad["state"], bad["failure_code"]), part)
             self.assertIn(part, bad["reasons"][0])
-            self.assertEqual(1, len(transport.calls), part)
+            self.assertEqual([], transport.calls, part)
 
     def attempt_handoff(self, transport, fixture, **changes):
         """An ads.launch handoff of the good plan under this approval, with some arguments changed."""
@@ -856,14 +973,16 @@ class TestLiveRewriteGuard(F18Test):
             self.assert_refused(lambda bad=bad: apply_live_rewrite(
                 bad, command=command, authority=authority, object_ref=obj, transport=transport, now=clock.time), part)
 
-    def test_live_rewrite_with_a_current_owner_grant_routes_through_the_transport(self):
+    def test_live_rewrite_with_a_current_owner_grant_is_checked_and_handed_back_unsent(self):
         transport = FakeTransport()
         clock, approvals, authority, command, obj = authority_fixture()
         result = apply_live_rewrite(self.change(), command=command, authority=authority, object_ref=obj,
                                     transport=transport, amount=BUDGET, now=clock.time)
-        self.assertEqual(("done", True), (result["state"], result["sent"]), result["reasons"])
-        self.assertEqual(1, len(transport.calls))
-        request = transport.calls[0]
+        # F16's connection has no method that edits a live campaign, whatever it says it has proven.
+        self.assertEqual(("refused", "unsupported", False), (result["state"], result["failure_code"], result["sent"]))
+        self.assertIn("no way to change a live campaign", result["reasons"][0])
+        self.assertEqual([], transport.calls)
+        request = result["request"]
         self.assertEqual(LIVE_REWRITE_ACTION, request["action"])
         self.assertEqual(["approval-1"], request["approval_refs"])
         self.assertEqual(obj, request["object_ref"])
