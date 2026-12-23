@@ -101,6 +101,9 @@ def _summary(request):
         f"Action: {request['action']}",
         f"Object: {obj['kind']} {obj['id']}" + (f" revision {obj['revision']}" if "revision" in obj else ""),
     ]
+    if request.get("plan_answers") is not None:
+        reentry = "once only" if request["plan_answers"]["reentry"] == "ONCE" else "more than once"
+        lines.append(f"Follow-up: only drafted, not switched on; one person can go through it {reentry}.")
     if request.get("amount") is not None:
         amount = request["amount"]
         lines.append(f"Amount: {amount['amount_minor']} {amount['currency']} (minor units)")
@@ -142,6 +145,8 @@ class Approvals:
             raise Refusal(f"a {kind} yes never carries an amount; only a paid_asset_budget or a paid_launch may")
         if kind == "paid_asset_budget" and (amount is None or amount["amount_minor"] <= 0):
             raise Refusal("a paid_asset_budget needs a positive amount (cap_minor and currency)")
+        if request.get("plan_answers") is not None and kind != "plan_build":
+            raise Refusal(f"plan_answers belongs only to a plan_build approval; this is a {kind} approval")
         if request["expires_at"] <= at:
             raise Refusal("this approval has already run out; ask for a new one")
         plan_sha = plan_sha256(command["client_id"], command["location_id"], command["run_id"], request)
@@ -153,6 +158,8 @@ class Approvals:
             "preview": {"text": summary}, "requested_by": "agent",
             "expires_at": request["expires_at"],
         }
+        if request.get("plan_answers") is not None:
+            body["plan_answers"] = dict(request["plan_answers"])
         if kind == "paid_asset_budget":
             body["cap_minor"], body["currency"] = amount["amount_minor"], amount["currency"]
         answer = self._call("ask", {"body": body})
