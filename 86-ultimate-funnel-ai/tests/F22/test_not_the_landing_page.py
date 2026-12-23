@@ -1,4 +1,5 @@
-"""F22FU3: page.check compares a page with the landing page's plan only when that page is a landing page.
+"""F22FU3 and F22FU4: page.check compares a page with the landing page's plan, with the stored offer and with the ad's
+brief only when that page is a landing page.
 
 Real here: D08's conversion_plan.py and conversion_check.py, started as child processes, and F63's Quiz, which draws
 the quiz page and asks for its check itself. The stand-ins are the browser (a package named playwright that reads the
@@ -13,13 +14,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
-from ufa.core.contracts import records, stand_ins  # noqa: E402
+from ufa.core.contracts import records, stand_ins, tables  # noqa: E402
 from ufa.journeys.quiz.module import Quiz  # noqa: E402
 
 REPOSITORY = rig.SKILL_ROOT.parent
 SKILL71 = REPOSITORY / "71-blackceo-signature-page"
 PLANNER = REPOSITORY / "shared-utils/signature_launch/design/conversion/conversion_plan.py"
 FORM, LINE = "frm-test-only-1", "No card needed today."
+TERMS, PROOF, PROMISE = "Free to join; cancel any time.", "Over 2,000 students", "Words of section 1."
 NOT_COMPARED = "It was not compared with the landing page's plan"
 
 BROWSER = '''"""TEST-ONLY browser: none is started. The headline stands on the first screen, each button one screen further."""
@@ -82,7 +84,7 @@ class RealPlanHost(rig.ScriptedSkill71Host):
 
 class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
     def setUp(self):
-        # No offer is stored: the promise check also compares a page with the offer, and that is left as it was.
+        # No offer is stored and no ad's brief is kept until a test calls hold_an_offer_and_an_ad_brief (F22FU4).
         self.r = rig.Rig(self, host_class=RealPlanHost, seed=False, store_seed=False)
         self.r.store.put("destination", rig.destination_record())
         self.run_dir = Path(self.r.host.run_folder(rig.CLIENT, rig.RUN))
@@ -107,8 +109,7 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
                 "copy/internal-manuscript.md": "\n\n".join(private), "copy/public-copy.md": "\n\n".join(public),
                 "copy/copy-manifest.json": json.dumps({"offer_name": "Evening class"})}.items():
             self.r.host.keep_file(rig.CLIENT, rig.RUN, name, text.encode("utf-8"))
-        done = subprocess.run([sys.executable, str(PLANNER), str(self.run_dir)], capture_output=True, text=True)
-        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.make_the_plan()
         plan = json.loads((self.run_dir / "conversion-plan.json").read_text(encoding="utf-8"))
         buttons = {button["section"]: button for button in plan["buttons"]}
         sections = []
@@ -121,6 +122,10 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
         return ("<!doctype html><html><head><title>TEST-ONLY</title></head><body>" + "\n".join(sections)
                 + f'<form id="sign-up" data-form="{FORM}">{fields}<button>Save my seat</button></form></body></html>')
 
+    def make_the_plan(self):
+        done = subprocess.run([sys.executable, str(PLANNER), str(self.run_dir)], capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+
     def check(self, page_key="solo", **inputs):
         command = rig.fresh_command("page.check")
         command["inputs"].update(page_key=page_key, **inputs)
@@ -132,7 +137,7 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
     def not_compared(self, result, because):
         self.assertEqual([], result["details"]["failing_lines"])
         self.assertTrue(result["details"]["passed"])
-        self.assertIn(f"{NOT_COMPARED}, because it is not the landing page: it is {because}.", result["message"])
+        self.assertIn(f"{NOT_COMPARED}, offer or ad, because it is not the landing page: it is {because}.", result["message"])
         self.assertEqual([], self.r.called("conversion_check.py"))
         self.assertEqual(len(self.r.called("validate_page.py")), len(self.r.called("validate_design.py")))
         self.assertTrue(self.r.called("validate_page.py"))
@@ -143,9 +148,8 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
                         result["details"]["failing_lines"])
         self.assertNotIn(NOT_COMPARED, result["message"])
 
-    # ---- F22FU3-A1 ------------------------------------------------------------------------------------
-
-    def test_a1_the_real_quiz_page_in_a_run_with_a_landing_page_is_offered(self):
+    def build_the_real_quiz(self):
+        """F63's own build: it stores the quiz page and offers it only when page.check passes it."""
         site = "https://www.example.com/"
         self.r.store.put("page_plan", records.new(
             "stored_record", client_id=rig.CLIENT, workspace_id=rig.WORKSPACE, location_id=rig.LOCATION, run_id=rig.RUN,
@@ -162,6 +166,21 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
             questions=[{"question": "Which sounds most like you?", "options": [
                 {"label": "I work alone", "tag": "solo"}, {"label": "I make videos", "tag": "creators"}]}])
         self.assertTrue(offered["body"]["offered"])
+
+    def hold_an_offer_and_an_ad_brief(self):
+        """What a real run holds as well: the stored offer, and the brief of the ad that leads to the landing page."""
+        self.r.store.put("offer", rig.offer_record(terms=TERMS, extra_facts=[
+            {"name": "proof", "value": PROOF, "source": "https://www.example.com/class", "state": "confirmed"}]))
+        brief = {**tables.examples()["shapes"]["ad_match_brief"], "promise": PROMISE}
+        intake = json.loads((self.run_dir / "intake.json").read_text(encoding="utf-8"))
+        self.r.host.keep_file(rig.CLIENT, rig.RUN, "intake.json", json.dumps({**intake, "ad_match": brief}).encode("utf-8"))
+        self.make_the_plan()  # the plan carries the ad's promise
+        return brief
+
+    # ---- F22FU3-A1 ------------------------------------------------------------------------------------
+
+    def test_a1_the_real_quiz_page_in_a_run_with_a_landing_page_is_offered(self):
+        self.build_the_real_quiz()
         for look_only in (True, False):  # F25 and F39 check a stored quiz without look_only
             self.not_compared(self.check("quiz-page", look_only=look_only), "a quiz")
 
@@ -181,9 +200,9 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
 
     # ---- F22FU3-A2 ------------------------------------------------------------------------------------
 
-    def step_page(self, page_key, page_kind, design_record=None):
+    def step_page(self, page_key, page_kind, design_record=None,
+                  html='<h1>Thank you.</h1><a class="sl-cta" href="#next">Go on</a>'):
         """A step page as F23 stores it (ufa/adapters/skill49/adapter.py): no design record of Skill 71's, unless one is given."""
-        html = '<h1>Thank you.</h1><a class="sl-cta" href="#next">Go on</a>'
         host = self.r.host
         html_file = host.keep_file(rig.CLIENT, rig.RUN, f"{page_key}/A/r1.html", html.encode("utf-8"))
         paste_file = host.keep_file(rig.CLIENT, rig.RUN, f"{page_key}/A/r1-paste.html", html.encode("utf-8"))
@@ -227,6 +246,44 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
             for look_only in (True, False):
                 with self.subTest(page_key=page_key, look_only=look_only):
                     self.compared_and_refused(self.check(page_key, look_only=look_only))
+
+    # ---- F22FU4 ---------------------------------------------------------------------------------------
+
+    def test_fu4_the_real_quiz_page_in_a_run_that_holds_an_offer_is_offered(self):
+        self.hold_an_offer_and_an_ad_brief()
+        self.build_the_real_quiz()
+        for look_only in (True, False):
+            self.not_compared(self.check("quiz-page", look_only=look_only), "a quiz")
+
+    def test_fu4_a_step_page_in_a_run_that_holds_an_offer_is_not_refused_for_the_offers_words(self):
+        self.step_page("class-upsell", "upsell", html=(REPOSITORY / "80-signature-upsell/components/pages/upsell1/default.html")
+                       .read_text(encoding="utf-8"))  # the upsell page Skill 80 ships
+        before = self.check("class-upsell")["details"]
+        self.hold_an_offer_and_an_ad_brief()
+        after = self.check("class-upsell")["details"]
+        self.assertEqual((before["passed"], before["failing_lines"]), (after["passed"], after["failing_lines"]))
+        self.step_page("class-main", "sales")
+        self.step_page("class-thanks", "thank_you")
+        self.page_set(1, "class-main", "class-thanks")
+        self.not_compared(self.check("class-main"), "a step page of a set")
+        self.not_compared(self.check("class-thanks", look_only=False), "a thank-you page")
+
+    def test_fu4_a_landing_page_is_still_compared_with_the_offer_and_the_brief(self):
+        brief = self.hold_an_offer_and_an_ad_brief()
+        picture = brief["image"]["address"]
+        page = self.landing.replace('<form id="sign-up"', f'<p>{TERMS}</p>\n<p>{PROOF}</p>\n<img src="{picture}" alt="Class">\n'
+                                                          '<form id="sign-up"')
+        rig.seed_page(self, self.r.host, self.r.store, html=page, revision=2)
+        follows = self.check(revision=2)
+        self.assertEqual(("The page passed the checks.", []), (follows["message"], follows["details"]["failing_lines"]))
+        for revision, (words, line) in enumerate(((TERMS, "terms: the offer's terms"), (PROOF, "proof: the confirmed proof"),
+                                                  (picture, "image: the ad's picture"), (PROMISE, "promise: the ad's promise")), 3):
+            with self.subTest(line):
+                rig.seed_page(self, self.r.host, self.r.store, html=page.replace(words, "Something else."), revision=revision)
+                details = self.check(revision=revision)["details"]
+                said = [each for each in details["failing_lines"] if not each.startswith("conversion_check.py:")]
+                self.assertEqual((False, 1), (details["passed"], len(said)), details["failing_lines"])
+                self.assertIn(line, said[0])
 
 
 if __name__ == "__main__":
