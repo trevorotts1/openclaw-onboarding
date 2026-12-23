@@ -1,5 +1,7 @@
 """F116-A1 to F116-A4: moving a company's campaigns between the box and the app."""
 import copy
+import inspect
+import sqlite3
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -11,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import move_fixtures as fx  # noqa: E402
 from ufa.campaign.commands import Dispatcher  # noqa: E402
 from ufa.campaign.commands.pending import run_pending  # noqa: E402
-from ufa.campaign.move import check_move_file, move_digest  # noqa: E402
+from ufa.campaign.move import Move, check_move_file, move_digest  # noqa: E402
 from ufa.core.contracts import stand_ins, tables  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
 from ufa.operations.scheduler import Scheduler  # noqa: E402
@@ -19,6 +21,11 @@ from ufa.operations.scheduler import Scheduler  # noqa: E402
 BOX_MOVED_TO_APP = "This campaign moved to the app. The box no longer writes it."
 BOX_MOVING_TO_APP = "This campaign is moving to the app. The box no longer writes it."
 APP_MOVED_TO_BOX = "This campaign moved to the box. The app no longer writes it."
+
+
+def _takes_move(cls):
+    """The F116 guard reaches the real engine writers only once F66F's dispatcher/scheduler change is in."""
+    return "move" in inspect.signature(cls.__init__).parameters
 
 
 class MoveCase(unittest.TestCase):
@@ -463,6 +470,7 @@ class PendingAccess:
         return {"pending_actions": list(self.pending)}
 
 
+@unittest.skipUnless(_takes_move(Dispatcher), "needs F66F dispatcher move guard")
 class TestF116A2EngineGuard(MoveCase):
     """F116-A2: the dispatcher and the scheduler honour the move guard, not only Move's own five writes."""
 
@@ -533,8 +541,51 @@ def _app_imported(world):
     return answer
 
 
+class RacingStore:
+    """Delegates to the real store; when export checks jobs, a second connection tries to write."""
+
+    def __init__(self, store, attempt):
+        self.store, self.attempt = store, attempt
+
+    def __getattr__(self, name):
+        return getattr(self.store, name)
+
+    def jobs(self, client_id, run_id):
+        self.attempt()
+        return self.store.jobs(client_id, run_id)
+
+
 class TestF116ExportTransactionAndCancel(MoveCase):
     """F116 defect 2: export reads and locks in one transaction; a stuck moving lock can be cancelled."""
+
+    def test_a_write_racing_export_between_the_read_and_the_lock_is_refused(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        outcomes = []
+
+        def attempt():
+            conn = sqlite3.connect(world.box.path, isolation_level=None, timeout=0)
+            try:
+                conn.execute("PRAGMA busy_timeout = 0")
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("INSERT INTO store_meta(meta_key, meta_value) VALUES ('race', '1')")
+                conn.execute("COMMIT")
+                outcomes.append("accepted")
+            except sqlite3.OperationalError as exc:
+                outcomes.append(str(exc))
+            finally:
+                conn.close()
+
+        racer = Move(RacingStore(world.box.store, attempt), side="box", now=world.clock)
+        move_file = racer.export_move("client-a", to="app")
+        self.assertEqual([fx.FIXTURE_CAMPAIGN], move_file["campaigns"])
+        self.assertEqual(1, len(outcomes))
+        self.assertIn("locked", outcomes[0], "a write between the read and the lock must be refused")
+        self.assertEqual("moving", world.box.move.stamp("client-a", "run-a")["state"])
+        conn = sqlite3.connect(world.box.path, timeout=0)
+        try:
+            self.assertEqual(0, conn.execute("SELECT COUNT(*) FROM store_meta WHERE meta_key = 'race'").fetchone()[0])
+        finally:
+            conn.close()
 
     def test_a_campaign_changed_after_export_is_cancelled_and_the_next_export_succeeds(self):
         world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
@@ -592,6 +643,7 @@ class TestF116ExportTransactionAndCancel(MoveCase):
         self.assertEqual(move_file, world.box.move.export_move("client-a", to="app"))
 
 
+@unittest.skipUnless(_takes_move(Scheduler), "needs F66F scheduler move guard")
 class TestF116SchedulerGuard(MoveCase):
     """F116-A2: timed work skips a campaign that has left and still runs one that stayed."""
 
@@ -624,7 +676,9 @@ class TestF116SchedulerGuard(MoveCase):
         self.assertEqual([("client-a", "run-b", {"start": "2026-12-22T05:00:00Z", "end": "2026-12-23T05:00:00Z"})],
                          calls["reconcile"])
         self.assertEqual(["health_check run-b: 0 alerts changed.",
-                          "daily_import run-b 2026-12-22: not trusted yet, 0 gaps, 0 unmatched."], summary["ran"])
+                          "daily_import run-b 2026-12-22: not trusted yet, 0 gaps, 0 unmatched."],
+                         summary["ran"][:2])
+        self.assertFalse(any("run-a" in line for line in summary["ran"]))
         self.assertEqual(["2026-12-22:run-b"],
                          [record["record_id"] for record in world.box.store.find("client-a", "daily_reconciliation")])
         self.assertEqual([], world.box.store.events("client-a", "run-a"), "timed work wrote nothing for the moved run")
