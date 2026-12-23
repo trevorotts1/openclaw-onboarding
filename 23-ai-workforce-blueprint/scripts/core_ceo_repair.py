@@ -1171,7 +1171,7 @@ def _no_group_card_for(db, card_id, slug, company, state, tbl, live, ws_cols, ag
     return ""
 
 
-def reconcile_cc(db_path, cfg, state, tbl=None):
+def reconcile_cc(db_path, cfg, state, tbl=None, receipt=None):
     """Make the board match the live roster; never deletes a row.
 
     - every workspace row filed under an ours alias gets its ``department_group``
@@ -1181,6 +1181,8 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
     - a card bound to a retired runtime id is UNBOUND (old value in ``was``),
       never rebound to the head: that is the duplicate the resolver calls
       ambiguous. A legacy card a workspace names as head first drops that link;
+    - a card no live agent answers and nothing proves ours (``_proven_ours``, which reads the
+      converter's ``receipt``) keeps its binding, its switch and its open tasks;
     - ``_settle_board`` (U26): one active card per live agent, every live
       workspace headed by one, open tasks on that card;
     - the master (CEO) card carries the CEO name and the CEO's runtime id.
@@ -1221,6 +1223,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                 "WHERE COALESCE(a.openclaw_agent_id,'')<>''")
                 if str(r[2] or "") not in scope and str(r[1]).lower() not in low_live)
         before = _board_state(db, ws_cols, ag_cols)
+        proven = _proven_ours(tbl, receipt, was)
         with db:
             if client:
                 for dept_id in (tbl.get("departments") or {}):
@@ -1289,12 +1292,15 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                 # the master card is unbound, the same as any other retired binding;
                 # _settle_board below settles any duplicate.
                 legacy_ceo = ("main", "dept-ceo")
+                rows_by_id = {c["id"]: c for c in _read_board(db)[1]}
                 for aid, bound, is_master, co in db.execute(
                         "SELECT a.id, a.openclaw_agent_id, %s, %s FROM agents a LEFT JOIN workspaces w ON w.id=a.workspace_id" % (
                             "a.is_master" if "is_master" in ag_cols else "0",
                             "w.company_id" if has_co else "NULL")).fetchall():
                     if not bound or bound.lower() in low_live or (scope is not None and str(co or "") not in scope):
                         continue
+                    if aid not in live and not proven(rows_by_id[aid]):
+                        continue  # U35: a client's own card keeps the agent it names
                     was.setdefault(aid, bound)
                     if bound.lower() in legacy_ceo and ceo.lower() in low_live \
                             and int(is_master or 0) == 1:
@@ -1329,7 +1335,7 @@ def reconcile_cc(db_path, cfg, state, tbl=None):
                         db.execute("UPDATE agents SET name=? WHERE id=?", (want, aid))
                         result["ceo_card"] += 1
             if scope != []:
-                _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, scope, client, result)
+                _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, scope, client, result, proven)
             after = _board_state(db, ws_cols, ag_cols)
             if len(after["tasks"]) != len(before["tasks"]):  # raising here undoes the whole pass
                 raise RuntimeError("open task count changed: %d -> %d" % (len(before["tasks"]), len(after["tasks"])))
@@ -1365,13 +1371,28 @@ def _drop_retired_ws_head(db, ws_cols, low_live, card_id, co_sql, co_args):
 #   src/lib/jobs/intake-advance-sweep.ts   an assigned task starts only when its
 #       card sits in the task's own workspace.
 _WS_READ = ("id", "slug", "name", "company_id", "department_group", "head_agent_id", "archived_at", "archived_reason")
-_CARD_READ = ("id", "workspace_id", "name", "role", "role_type", "openclaw_agent_id", "is_active", "is_master")
+_CARD_READ = ("id", "workspace_id", "name", "role", "role_type", "openclaw_agent_id", "is_active", "is_master", "description")
 _CEO_SLUGS = ("ceo", "master-orchestrator", "ceo-com")
 _CATCH_ALL_SLUGS = _CEO_SLUGS + ("default", "general", "general-task")
 _ENGINE_SOURCES = ("build_deck", "build_deck_phase", "podcast-engine", "ad-campaign")  # the engine owns these cards
 _SEED_ID = re.compile(r"^(head-agent|qc-agent|research-agent|da-agent|dept)-")
 _SEED_IDS = ("podcast-editor", "podcast-producer", "show-notes-writer")
 _SEED_ROLES = ("healer", "deep-research")
+# add-department.sh and lib-trio-quad-rows.py: a 16-hex id with one of these role types, or named
+# "<role> -- <department>" where the board had no role_type. A bare title is not enough: the app's
+# "add a role" button (add-role.sh) mints a 16-hex id for a client's role too.
+_TRIO_ROLES = ("QC Specialist", "Deep Research Specialist", "Devil's Advocate", "Healer")
+_TRIO_TYPES = ("qc", "research", "deep-research", "devils-advocate", "healer")
+# src/lib/db/seed.ts: a uuid like a client's own card, known by the exact role and description it writes
+_SEED_TEXT = frozenset((
+    ("Team Lead & Orchestrator", "The master orchestrator who coordinates all agents and manages the mission queue"),
+    ("Code & Automation", "Writes code, creates automations, handles technical tasks"),
+    ("Research & Analysis", "Gathers information, analyzes data, provides insights"),
+    ("Content & Documentation", "Creates content, writes documentation, handles communications"),
+    ("Creative & Design", "Handles visual design, UX decisions, creative work")))
+# the only id shape the app's own doors write: api/agents/route.ts (a client's "create an agent", which
+# can tick "master") and api/tasks/[id]/subagent/route.ts
+_DOOR_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 # canonical-slug.ts entries shared-utils/canonical_slug.py does not carry
 _APP_ALIASES = {"finance-accounting": "accounting", "bookkeeping": "accounting",
                 "comms": "communications", "communication": "communications",
@@ -1465,10 +1486,37 @@ def _app_retires(card, teams):
         return _app_seed(card)
     return card["workspace_id"] not in teams or card["role_type"] in _SEED_ROLES
 
+def _proven_ours(tbl, receipt=None, was=None):
+    """U35: the one test ``_settle_board`` and the proof share. Returns f(card), True only when the
+    card is PROVABLY ours: written by a shipped seeder, by provisioning or by the converter, or
+    standing for an agent the role library ships or the converter folded (its receipt's rows).
+    ``was``: bindings this pass cleared; the receipt's ``cc_rebound`` holds those of earlier passes.
+
+    Where the card sits, that no live agent answers it, and its name alone prove nothing. The app's
+    own doors leave a uuid (``_DOOR_ID``) and no role_type: such a card counts only by the exact agent
+    id it is bound to. So does an agent-sync.ts or roster-reconcile.ts card, which mirrors a registered
+    agent, a client's too. Missing evidence reads unknown."""
+    rc = receipt if isinstance(receipt, dict) else {}
+    agents = {str(i).lower() for i in roster.shipped_agent_ids(tbl) | _standard_agent_ids(tbl)}
+    agents |= {str(r["id"]).lower() for r in rc.get("retired") or ()
+               if isinstance(r, dict) and r.get("id") and r.get("done") and not r.get("restored")}
+    made = {k for k, d in ((rc.get("cc_board") or {}).get("agents") or {}).items() if d.get("made")}
+    was, before = {} if was is None else was, rc.get("cc_rebound") or {}
+
+    def ours(card):
+        cid, role = card["id"], card["role"]
+        stands_for = {str(i or "").lower() for i in (cid, card["openclaw_agent_id"], was.get(cid), before.get(cid))}
+        return bool(
+            _app_seed(card) or cid.startswith("legacy-agent-") or cid in made or stands_for & agents
+            or re.fullmatch(r"[0-9a-f]{16}", cid) and (card["role_type"] in _TRIO_TYPES or (
+                role in _TRIO_ROLES and str(card["name"] or "").startswith(role + " -- ")))
+            or (role, card["description"]) in _SEED_TEXT)
+    return ours
+
 def _bare_slug(w):
     return re.sub(r"^dept-", "", str(w["slug"] or w["id"]).strip().lower())
 
-def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, client, result):
+def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, client, result, proven):
     """One active card per live agent, every live workspace headed by one, open tasks on it.
 
     - each live agent keeps ONE bound card in the whole table (a department head's in the
@@ -1480,7 +1528,8 @@ def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, cli
       resolveWorkspaceId and department-router.ts comDispatch read live rows only);
     - the CEO row, 'default' and a declared custom department keep any head that already is an
       active card of a live agent; nothing resolvable means nothing is changed;
-    - an active card no live agent answers is set inactive only where the app would do it too."""
+    - an active card no live agent answers is set inactive only where the app would do it too and
+      only when it is ``proven`` ours; any other is a client's and stays as it is."""
     rows = _rows(cfg)
     live = {k.lower(): k for k in rows}
     ceo = roster.resolve_ceo_id(cfg)
@@ -1553,7 +1602,9 @@ def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, cli
         if "openclaw_agent_id" in ag_cols:
             # an unbound card already seeded for this very seat is reused before one is made
             seat = by_card.get("head-agent-%s" % place["id"]) if gid and place else None
-            spare = [seat] if seat else [c for c in my_cards if agent == ceo and c["is_master"]] if not own else []
+            # (the CEO's: a master card, but never one a client made through the app's own door)
+            spare = [seat] if seat else [c for c in my_cards if agent == ceo and c["is_master"] and (
+                proven(c) or not _DOOR_ID.fullmatch(c["id"]))] if not own else []
             own += [c for c in spare if c in my_cards and _claim(c, live) is None]
         itself = by_card.get(agent)
         if itself in own:  # its id can never be unbound: only a card the app reads before it can stay the active one
@@ -1646,15 +1697,17 @@ def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, cli
             w = by_ws.get(c["workspace_id"])
             # D2/U35: decided by the card's own claim, never by its workspace: a kept agent's card is claimed,
             # so it is never written; an unclaimed seed duplicate beside it retires, as cc_head_gaps demands.
-            if c["is_active"] and not _claim(c, live) and _app_retires(c, teams) and not (w and group_head(w) in held):
+            if c["is_active"] and not _claim(c, live) and _app_retires(c, teams) and proven(c) \
+                    and not (w and group_head(w) in held):
                 put(c, is_active=0)
                 result["cards_retired"] += 1
     if _cols(db, "tasks"):
-        _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine, fixed, folded, answer, tbl, result)
+        _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine, fixed, folded, answer, tbl, result, proven)
 
-def _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine, fixed, folded, answer, tbl, result):
+def _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine, fixed, folded, answer, tbl, result, proven):
     """G2, inside reconcile_cc's transaction: every open task on an inactive, unbound, dead-bound or
-    missing card goes to the live head; compare-and-set on the old assignee.
+    missing card goes to the live head; compare-and-set on the old assignee. An active card that is
+    not ``proven`` ours and that no live agent answered keeps its tasks (U35).
 
     A task in a folded specialty's workspace moves to the head's own workspace and department with it:
     the app starts an assigned task only from its card's workspace, and re-routes an unassigned one by
@@ -1677,6 +1730,8 @@ def _move_open_tasks(db, by_ws, by_card, live, claimed, keepers, open_ids, mine,
         if not all(mine(w["company_id"]) for w in (lane, home) if w):
             continue
         to = assigned
+        if card and card["is_active"] and not (claimed.get(assigned) or _claim(card, live) or proven(card)):
+            continue
         if assigned and not (card and card["is_active"] and _claim(card, live)):
             to = keepers.get(live.get(assigned.lower())) or (answer(home, assigned) if home else "") or (
                 answer(lane, assigned) if lane else "") or keepers.get(claimed.get(assigned)) or keepers.get(
@@ -1802,7 +1857,7 @@ def undo_changes(db_path, changes, cfg, only=None):
         db.close()
     return n, left
 
-def cc_head_gaps(db_path, cfg, tbl=None):
+def cc_head_gaps(db_path, cfg, tbl=None, receipt=None):
     """Proof condition 9: where the board does not match the live roster. EVERY company counts.
 
     - heads: [[slug, company, why]] - a live workspace with no head, or whose head is no card, an
@@ -1813,7 +1868,11 @@ def cc_head_gaps(db_path, cfg, tbl=None):
       workspaces naming DIFFERENT cards of one live agent (the app keeps one active card per
       agent, so one of those workspaces ends headed by an inactive card; read from what the
       workspaces name, so it is still found after the app switched one card off);
-    - retire: [card id] - an active card no live agent answers that the app itself would retire."""
+    - retire: [card id] - an active card no live agent answers that the app itself would retire and
+      that is provably ours (``_proven_ours`` with the converter's ``receipt``, as _settle_board has it);
+    - unknown_cards: [card id] - a WARNING, never a gap: the cards no live agent answers that nothing
+      proves ours and that would fail 5 or 9 if they were (active where the app retires, bound to an
+      agent that is not live, or active with an open task)."""
     tbl = tbl or table()
     live = {k.lower(): k for k in _rows(cfg)}
     db = sqlite3.connect(str(db_path))
@@ -1822,13 +1881,19 @@ def cc_head_gaps(db_path, cfg, tbl=None):
         if not ws_cols or not ag_cols:
             raise RuntimeError("no workspaces/agents tables in %s" % db_path)
         ws, cards = _read_board(db)
+        t_cols = _cols(db, "tasks")
+        busy = {r[0] for r in db.execute(
+            "SELECT assigned_agent_id FROM tasks WHERE lower(COALESCE(status,'')) NOT IN (%s)%s" % (
+                ",".join("?" * len(_OPEN_TASK_EXCLUDED)),
+                " AND COALESCE(archived_at,'')=''" if "archived_at" in t_cols else ""),
+            _OPEN_TASK_EXCLUDED)} if {"assigned_agent_id", "status"} <= set(t_cols) else set()
     finally:
         db.close()
     by_card = {c["id"]: c for c in cards}
     rows = [w for w in ws if w["archived_at"] is None]
     out = {"workspaces": len(rows), "agents": len(live), "cards": sum(c["is_active"] for c in cards),
            "companies": len({w["company_id"] for w in rows}), "heads": [], "no_card": [], "two_cards": [],
-           "two_workspace_cards": [], "retire": [],
+           "two_workspace_cards": [], "retire": [], "unknown_cards": [],
            "note": "" if "head_agent_id" in ws_cols else "this board has no head_agent_id column: heads not checked"}
     for w in (rows if "head_agent_id" in ws_cols else ()):
         card = by_card.get(w["head_agent_id"])
@@ -1854,9 +1919,15 @@ def cc_head_gaps(db_path, cfg, tbl=None):
             out["no_card"].append([agent, "card %s is inactive" % answers[0] if answers else "no card"])
         if len(active) > 1 or len(bound) > 1:
             out["two_cards"].append([agent, sorted(set(active) | set(bound))])
-    teams = _client_teams(ws, cards, tbl)
-    if "is_active" in ag_cols:  # an older board records no retirement: every card there reads active
-        out["retire"] = sorted(c["id"] for c in cards if c["is_active"] and not _claim(c, live) and _app_retires(c, teams))
+    teams, proven = _client_teams(ws, cards, tbl), _proven_ours(tbl, receipt)
+    for c in sorted((c for c in cards if not _claim(c, live)), key=lambda c: c["id"]):
+        # an older board records no retirement: every card there reads active
+        retires = "is_active" in ag_cols and c["is_active"] and _app_retires(c, teams)
+        if proven(c):
+            if retires:
+                out["retire"].append(c["id"])
+        elif retires or c["openclaw_agent_id"] or c["is_active"] and c["id"] in busy:
+            out["unknown_cards"].append(c["id"])
     return out
 
 def release_group(db_path, cfg, group, head, was):
@@ -1959,14 +2030,16 @@ def group_row_archived(db_path, group):
         db.close()
 
 
-def cc_stale_refs(db_path, cfg, state=None, tenant=None):
+def cc_stale_refs(db_path, cfg, state=None, tenant=None, receipt=None):
     """Board references that no longer reach a runnable agent, scoped per company.
 
     - dead_bound: [[company, card id, bound id]] - a card bound to a runtime id that is not live;
     - tasks_on_dead_cards: [[company, task id, card id]] - an OPEN task assigned to a card that is
       inactive (is_active=0), unbound, or bound to a non-live id;
     - live_id_on_two_cards: [[company, runtime id, [card ids]]] - one live runtime id on two cards.
-    All empty means the board agrees with the live roster."""
+    All empty means the board agrees with the live roster. A card no live agent answers and nothing
+    proves ours (U35) is left out while active, its dead binding always: the converter never changes
+    it, and cc_head_gaps lists it in ``unknown_cards``."""
     tbl = table()
     live = _rows(cfg)
     low_live = {k.lower() for k in live}
@@ -1979,6 +2052,8 @@ def cc_stale_refs(db_path, cfg, state=None, tenant=None):
             tenant = _tenant_company(db_path, state)
         co_sql, co_args = (" AND w.company_id=?", (tenant,)) if tenant else ("", ())
         has_active = "is_active" in ag_cols
+        by_low, proven = {k.lower(): k for k in live}, _proven_ours(tbl, receipt)
+        theirs = {c["id"]: c["is_active"] for c in _read_board(db)[1] if not _claim(c, by_low) and not proven(c)}
         dead_bound, two = [], {}
         for aid, bound, company in db.execute(
                 "SELECT a.id, a.openclaw_agent_id, w.company_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
@@ -1986,7 +2061,8 @@ def cc_stale_refs(db_path, cfg, state=None, tenant=None):
                 co_args).fetchall():
             low = str(bound).lower()
             if low not in low_live:
-                dead_bound.append([company, aid, bound])
+                if aid not in theirs:
+                    dead_bound.append([company, aid, bound])
             else:
                 two.setdefault((company, low, bound), []).append(aid)
         two_list = [[co, rid, ids] for (co, _low, rid), ids in sorted(two.items()) if len(ids) > 1]
@@ -2006,7 +2082,8 @@ def cc_stale_refs(db_path, cfg, state=None, tenant=None):
                     sql += " AND COALESCE(t.archived_at,'')=''"
                 sql += co_sql + " ORDER BY w.company_id, t.id"
                 for company, tid, aid, bound, active in db.execute(sql, list(_OPEN_TASK_EXCLUDED) + list(co_args)).fetchall():
-                    if (has_active and int(active or 0) == 0) or not bound or bound.lower() not in low_live:
+                    if ((has_active and int(active or 0) == 0) or not bound or bound.lower() not in low_live) \
+                            and not theirs.get(aid):
                         tasks.append([company, tid, aid])
         return {"dead_bound": dead_bound, "tasks_on_dead_cards": tasks, "live_id_on_two_cards": two_list}
     finally:
