@@ -335,6 +335,23 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
         self.assertEqual([True] * 5, self.holds("solo", self.built("solo", "B")))
         self.assertEqual(self.own_words, self.words_now())
 
+    def test_another_layout_that_failed_a_check_is_built_again_from_version_as_own_layout(self):
+        self.built("solo", "A")
+        record = self.run_dir / "responsive-html" / "design-record.json"
+        own_record = record.read_bytes()
+        self.r.host.check_failures = {"validate_design.py": (1, "FAIL: a check")}
+        self.assertEqual("failed", version_b(self.r, idea="B7")["state"])
+        self.assertEqual(own_record, record.read_bytes())
+        self.r.host.check_failures = {}
+        layouts = []
+        for _build in range(2):  # the retry, then one more from the same Version A
+            result = version_b(self.r, idea="B7")
+            self.assertEqual("done", result["state"], result["message"])
+            layouts.append(result["details"]["design_record"]["layout"])
+            self.assertEqual(own_record, record.read_bytes())
+        self.assertEqual(layouts[0], layouts[1])
+        self.assertNotEqual(json.loads(own_record)["layout"], layouts[0])
+
     def seen_by(self, name):
         return [words for script, words in self.r.host.words_seen if script == name][-1]
 

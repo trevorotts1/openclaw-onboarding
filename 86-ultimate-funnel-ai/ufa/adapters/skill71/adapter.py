@@ -37,9 +37,10 @@ from . import asking, promise, question_block, skill71
 
 VERSION_A, VERSION_B = "A", "B"
 
-# the run's words and pictures, which build_version_b.py writes over with Version B's own (its image map is one of the two)
+# the run's words, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
+# (its image map is one of the two; the layout is in the design record)
 WORDS_FILES = ("copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json",
-               "image-map-upload/image-map.json", "image-map.json")
+               "image-map-upload/image-map.json", "image-map.json", "responsive-html/design-record.json")
 KEPT_WORDS = "private/run-words"  # the run's own, while a page's words stand in their place
 
 # page kinds that are never a run's landing page, in the words the check's Result says (F22FU3-A2)
@@ -127,7 +128,7 @@ class Skill71Adapter:
 
     @contextmanager
     def _words_of(self, client_id, run_id, run_dir, body):
-        """The words files a stored page revision was built from, in their place in the run folder; the run's own
+        """The words files and the layout a stored page revision was built from, in their place in the run folder; the run's own
         are back afterwards, whatever happened. The files are shared by every page of the run, so a page built as
         Version B has its own kept beside its design record, which stays with it when it is promoted to Version A."""
         self._put_words_back(run_dir)
@@ -469,7 +470,7 @@ class Skill71Adapter:
         if problems:
             raise skill71.SkillRefused("the Version B record", problems, 1, code="check_failed")
         kept = self.host.keep_file(client_id, run_id, f"{page_key}/{VERSION_B}/r{revision}-version-b.json", raw)
-        for name in WORDS_FILES:  # this page's own words, for every later check of it (_words_of)
+        for name in WORDS_FILES:  # this page's own words and layout, for every later check of it (_words_of)
             words = self._fetch(client_id, run_id, name)
             if words is not None:
                 self.host.keep_file(client_id, run_id, f"{page_key}/{VERSION_B}/r{revision}-words/{name}", words)
