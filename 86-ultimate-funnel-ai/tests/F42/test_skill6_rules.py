@@ -4,6 +4,7 @@ The Skill 6 modules are loaded by path from this repository's 06-ghl-install-pag
 imports a browser, reads a credential or calls a provider.
 """
 import hashlib
+import re
 import sys
 import tempfile
 import unittest
@@ -25,7 +26,7 @@ UNTOUCHED = {
     'ghl_inventory.py': 'd388d2366363cd5f4286cd353188b5476561f45a715dbbb46c7f0abc6f124f55',
     'ghl_builder.py': 'aeecd6df8d91bfffc1b5a1d976105d686143da2354c15f7bde8c0b36b00828c2',
 }
-SKILL_VERSION = 'b2e29affc55b9201e831ca478dae10173e357905c3694c4e9cee2bcfcd2be88c'
+OLDEST_VERSION = (27, 1, 121)  # Skill 6 when F42 was built; the integrator bumps it from there
 
 
 class PlainNamesTests(unittest.TestCase):
@@ -99,11 +100,18 @@ class PlainNamesTests(unittest.TestCase):
                 job = runner.validate_job(recipe_cli.compile_recipe(op, data), Path('.'))
                 self.assertEqual('ZHC ' + name, job['steps'][0]['name'])
 
-    def test_shared_skill6_files_and_the_version_marker_are_unchanged(self):
+    def test_shared_skill6_files_are_unchanged_and_the_version_marker_is_sound(self):
         for name, wanted in UNTOUCHED.items():
             with self.subTest(file=name):
                 self.assertEqual(wanted, hashlib.sha256((TOOLS / name).read_bytes()).hexdigest())
-        self.assertEqual(SKILL_VERSION, hashlib.sha256((REPO / '06-ghl-install-pages' / 'skill-version.txt').read_bytes()).hexdigest())
+        skill6 = REPO / '06-ghl-install-pages'
+        version = (skill6 / 'skill-version.txt').read_text(encoding='utf-8').removesuffix('\n')
+        self.assertRegex(version, r'\Av(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}\Z', 'skill-version.txt is not vMAJOR.MINOR.PATCH')
+        self.assertGreaterEqual(tuple(int(part) for part in version[1:].split('.')), OLDEST_VERSION, 'Skill 6 went back a version')
+        frontmatter = (skill6 / 'SKILL.md').read_text(encoding='utf-8').split('\n---\n')[0]
+        stated = {value.strip(' "\'') for value in re.findall(r'(?m)^[ \t]*version:(.*)$', frontmatter)}
+        # the line is nested under metadata:, which scripts/batch-prep.sh does not rewrite: bump it by hand with the file
+        self.assertEqual({version}, stated, "SKILL.md's version line and skill-version.txt disagree: bump both")
 
 
 if __name__ == '__main__':

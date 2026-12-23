@@ -22,6 +22,8 @@ STATUSES = {
     'survey_submission': {'SURVEY_SUBMISSION_SAVED_AND_REOPENED'},
     'native_survey_widget_fields': {'SURVEY_WIDGET_FIELDS_SAVED_AND_REOPENED'},
     'native_split_variant': {'SPLIT_VARIANT_SAVED_AND_REOPENED', 'SPLIT_VARIANT_REUSED_AND_REOPENED'},
+    'native_split_finish': {'SPLIT_FINISHED_AND_REOPENED'},
+    'native_split_stats': {'SPLIT_STATS_READ'},
     'native_address_parent': {'ADDRESS_PARENT_SAVED_AND_REOPENED'},
     'native_form_widget_fields': {'FORM_WIDGET_FIELDS_SAVED_AND_REOPENED'},
     'native_survey_text_configuration': {'SURVEY_TEXT_PROPERTIES_SAVED_AND_REOPENED'},
@@ -88,6 +90,8 @@ REQUIRED = {
     'survey_submission': ('mode','editor_url','value_sha256','conditional_precedence_present','conditional_precedence_acknowledged','independent_readback','behavior_verified','submission_verified'),
     'native_survey_widget_fields': ('editor_url','configuration_sha256','widget_fields','saved_snapshot','independent_readback','behavior_verified','submission_verified'),
     'native_split_variant': ('editor_url','configuration_sha256','control_page_id','variant_page_id','control_traffic','variant_traffic','active','created','independent_readback','functional_verified'),
+    'native_split_finish': ('editor_url','kept','kept_page_id','configuration_sha256','independent_readback','functional_verified'),
+    'native_split_stats': ('editor_url','numbers','read_at','source','configuration_sha256','independent_readback','functional_verified'),
     'native_survey_multiline_configuration': ('editor_url','configuration_sha256','multiline_questions','independent_readback','behavior_verified','submission_verified'),
     'native_address_parent': ('kind','editor_url','configuration_sha256','controls','independent_readback','behavior_verified','submission_verified'),
     'native_form_widget_fields': ('editor_url','configuration_sha256','fields','saved_snapshot','independent_readback','behavior_verified','submission_verified'),
@@ -210,6 +214,57 @@ def _operation(value):
     return {key:value[key] for key in keys}
 
 
+def _split_finish_result(step, value, job):
+    from playwright_recipes.split_finish import configuration_hash, kept_page_id, validate
+    data = validate(step)['payload']
+    if any(data[key] != job[key] for key in ('location_id', 'location_name', 'start_url')):
+        _fail()
+    fields = {'status', 'editor_url', 'kept', 'kept_page_id', 'configuration_sha256',
+              'independent_readback', 'functional_verified'}
+    if (not isinstance(value, Mapping) or set(value) != fields
+            or value['status'] != 'SPLIT_FINISHED_AND_REOPENED'
+            or value['editor_url'] != data['start_url'] or value['kept'] != data['keep']
+            or value['kept_page_id'] != kept_page_id(data)
+            or value['configuration_sha256'] != configuration_hash(data)
+            or value['independent_readback'] != 'VERIFIED'
+            or value['functional_verified'] is not False):
+        _fail()
+    return {'status': 'SPLIT_FINISHED_AND_REOPENED', 'editor_url': data['start_url'],
+            'kept': data['keep'], 'kept_page_id': kept_page_id(data),
+            'configuration_sha256': configuration_hash(data),
+            'independent_readback': 'VERIFIED', 'functional_verified': False}
+
+
+def _split_stats_result(step, value, job):
+    from playwright_recipes.split_finish import configuration_hash
+    from playwright_recipes.split_stats import validate
+    data = validate(step)['payload']
+    if any(data[key] != job[key] for key in ('location_id', 'location_name', 'start_url')):
+        _fail()
+    fields = {'status', 'editor_url', 'numbers', 'read_at', 'source',
+              'configuration_sha256', 'independent_readback', 'functional_verified'}
+    numbers = value.get('numbers') if isinstance(value, Mapping) else None
+    if (not isinstance(value, Mapping) or set(value) != fields
+            or value['status'] != 'SPLIT_STATS_READ' or value['editor_url'] != data['start_url']
+            or value['source'] != 'convert_and_flow' or not isinstance(value['read_at'], str)
+            or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', value['read_at'])
+            or value['configuration_sha256'] != configuration_hash(data)
+            or value['independent_readback'] != 'VERIFIED' or value['functional_verified'] is not False
+            or not isinstance(numbers, list) or len(numbers) != 2
+            or any(not isinstance(row, Mapping) or set(row) != {'version', 'visits', 'sign_ups'}
+                   or row.get('version') != version
+                   or any(row.get(key) is not None and (type(row[key]) is not int or row[key] < 0)
+                          for key in ('visits', 'sign_ups'))
+                   for row, version in zip(numbers, ('A', 'B')))):
+        _fail()
+    return {'status': 'SPLIT_STATS_READ', 'editor_url': data['start_url'],
+            'numbers': [{'version': row['version'], 'visits': row['visits'], 'sign_ups': row['sign_ups']}
+                        for row in numbers],
+            'read_at': value['read_at'], 'source': 'convert_and_flow',
+            'configuration_sha256': configuration_hash(data),
+            'independent_readback': 'VERIFIED', 'functional_verified': False}
+
+
 def _result(step, value, job):
     action = step['action']
     if action == 'page_embed':
@@ -318,6 +373,10 @@ def _result(step, value, job):
         from playwright_recipes.split_variant import validate_receipt
         if any(step['payload'][key]!=job[key] for key in ('location_id','location_name','start_url')):_fail()
         return validate_receipt(value,step)
+    if action == 'native_split_finish':
+        return _split_finish_result(step, value, job)
+    if action == 'native_split_stats':
+        return _split_stats_result(step, value, job)
     if action == 'native_survey_multiline_configuration':
         from playwright_recipes.survey_multiline_configuration import validate_receipt
         if any(step['payload'][key]!=job[key] for key in ('location_id','location_name','start_url')):_fail()

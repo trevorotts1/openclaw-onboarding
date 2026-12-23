@@ -157,7 +157,7 @@
     var bitLen = bytes.length * 8;
     bytes.push(0x80);
     while (bytes.length % 64 !== 56) bytes.push(0);
-    var hi = Math.floor(bitLen / 4294967296), lo = bitLen >>> 0;
+    var hi = Math.floor(bitLen / Math.pow(2, 32)), lo = bitLen >>> 0;
     bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255,
                (lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
     var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];

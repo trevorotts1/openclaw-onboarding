@@ -51,13 +51,19 @@ echo "--- step: Read-first guard tests"
 set -eo pipefail
 fg_step='Read-first guard tests'
 trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards skill-86-ultimate-funnel: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+# Name every test file: Node 22 and 24 run a bare folder name as one file and fail.
+guard_tests=()
+while IFS= read -r guard_test; do
+  [ -z "$guard_test" ] || guard_tests+=("$guard_test")
+done <<< "$(find extensions/full-read-guard/test -type f -name '*.test.mjs' | sort)"
+[ "${#guard_tests[@]}" -gt 0 ] || { echo "no test file (*.test.mjs) found under extensions/full-read-guard/test"; exit 1; }
 case "$PWD$TMPDIR" in
   *" "*)
     echo "path contains a space: skipping the two fixtures that embed an unquoted temp path; GitHub's Linux paths have no spaces and run all 72 tests"
-    node --test --test-skip-pattern="recorded-shape events|act-before-read" extensions/full-read-guard/test/
+    node --test --test-skip-pattern="recorded-shape events|act-before-read" "${guard_tests[@]}"
     ;;
   *)
-    (cd extensions/full-read-guard && node --test test/)
+    (cd extensions/full-read-guard && node --test "${guard_tests[@]#extensions/full-read-guard/}")
     ;;
 esac
 )
