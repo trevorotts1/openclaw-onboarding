@@ -1,3 +1,10 @@
+## [Unreleased]  -  2026-12-22  -  retire-agent.py: a channel account a live agents.list agent also uses is never removed (U31)
+
+- `scripts/retire-agent.py`: on a box whose roster is a legacy `agents.list`, the shared-account check saw no live agent at all, because it read `agents.entries` only. `--force` removed a channel account another agent was still using and exited 0. It now refuses with exit 3, with or without `--force`, before anything is touched, and names the channel, the account and the other agent, as it already did for `agents.entries`.
+- The run that finishes a slow delete had the same gap: it no longer removes an account that was given to a live `agents.list` agent in the meantime, and on either roster shape no longer removes a list-shaped account without an id that was given away by position.
+- One rule now decides everywhere in the script whether an agent is live: named in `agents.entries` or in `agents.list`, any letter case. A list row without an id names nobody. An `agents.entries` key counts even when its row is empty.
+- Tests: `tests/unit/dec22-u31-shared-account-reads-agents-list.test.py` (`core-company-e2e`). Risk: LOW.
+
 ## [Unreleased]  -  2026-12-22  -  retire-agent.py: retire, --undo, retire again finishes; --undo restores legacy list-row allow lists (U30)
 
 - `scripts/retire-agent.py`: `--undo` leaves its records in `agents-retired/<id>/`, and the next retire took that folder for a stale copy: it merged the live agent's folder away, printed "deduped" and exited 0 with the config entry, bindings, cron jobs and channel accounts still there and the gateway never asked. `openclaw.json` decides now. An agent it still names is retired in full, however often it was retired and restored, also from what an older `--undo` or that false "deduped" left on a box. A retire prints "retired" and exits 0 only after reading the config back without the agent.
