@@ -370,7 +370,7 @@ def average(receipt):
 def changed_files(run_dir, packet):
     """Everything the reviewer saw must still be what is on disk."""
     bad = []
-    for item in packet["pictures"] + ([packet["page"]] if packet["page"] else []):
+    for item in [packet["sight_test"], *packet["pictures"]] + ([packet["page"]] if packet["page"] else []):
         path = run_dir / item["path"]
         if not path.is_file():
             bad.append(f"{item['path']} is gone; make a new packet and look again")

@@ -464,6 +464,18 @@ class PinnedPicturesTest(LookCase):
                 path.write_bytes(kept)
         self.verify("passed")
 
+    def test_a7_a_sight_test_picture_replaced_after_the_sight_test_is_refused(self):
+        self.ready()
+        self.verify("passed")
+        flat(self.folder / "sight-test.png", 1440, 900)
+        self.verify("refused", "sight-test.png is not the file that was looked at")
+
+    def test_a7_a_sight_test_picture_removed_after_the_sight_test_is_refused(self):
+        self.ready()
+        self.verify("passed")
+        (self.folder / "sight-test.png").unlink()
+        self.verify("refused", "sight-test.png is gone")
+
     def test_a7_a_receipt_counts_for_its_own_packet_only(self):
         self.ready()
         self.make_packet()  # the same page, pictured again
