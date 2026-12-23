@@ -5,8 +5,9 @@
          [--baseline DIR]  default: <repo-root>/23-ai-workforce-blueprint/
                            department-groups/_baseline
          [--before/--map/--changes FILE]  override the baseline files directly
-         [--local-no-baseline]  exit 0 with SKIP instead of FAIL when the
-                           committed baseline is absent (local sandboxes only)
+                           (all three together)
+         [--local-no-baseline]  exit 0 with SKIP instead of FAIL when a
+                           baseline file is missing (local sandboxes only)
 
 The frozen control files (SOP-INVENTORY-BEFORE.jsonl, SOP-MAP.csv,
 SOP-CHANGES.csv, DUPLICATE-GROUPS-43.csv) are COMMITTED under
@@ -15,45 +16,53 @@ that folder by default, so the check runs on GitHub with no repository
 variable. A missing baseline is FAIL: an unarmed gate must never look green.
 Only ``--local-no-baseline`` turns it into an explicit SKIP.
 
-The exit code is the verdict: 0 = no loss (or an allowed SKIP), 1 = loss,
-2 = usage or IO error.
+The exit code is the verdict: 0 = no loss (or an allowed SKIP), 1 = loss, or a
+baseline or checkout file that is missing or cannot be read, 2 = usage error (a
+bad argument, or a ``--repo-root`` that is none of the three checkouts).
 
 Using the same inventory walk as sop_inventory.py, for every BEFORE file of the
 repository the checkout belongs to it proves:
 
-  * the file exists AFTER at the map's ``path_after``;
-  * its bytes are unchanged, or the changed bytes are listed in SOP-CHANGES.csv
+  * the file exists AFTER at the map's ``path_after``, or its removal is listed
+    in the change list (below);
+  * its bytes are unchanged, or the changed bytes are listed in the change list
     with that row's ledger id and the exact old/new hashes;
-  * every BEFORE ``### SOP`` section (heading plus body hash) still exists AFTER;
+  * every BEFORE ``### SOP`` section (heading plus body hash) still exists AFTER,
+    apart from a restamped generated block inside it (below);
   * AFTER file count is not below BEFORE;
   * the map has no empty ``home_department`` and no ``action`` other than
     ``keep`` or ``move``. A move is the department move Trevor ordered on
-    December 8 (orders 1 and 3); only deletions, renames and unknown words
-    remain losses.
+    December 8 (orders 1 and 3); every other word (a deletion, a rename, an
+    unknown word) is still a loss.
 
 The change list is the UNION of the frozen ``SOP-CHANGES.csv`` (``.gz``) and every
-plain-text fragment in a ``SOP-CHANGES.d/`` folder beside it, read in sorted
-filename order (SOP-CHANGES-D). Each PR appends its own ``<unit>.csv`` fragment and
-never edits the binary baseline, so two PRs that change different files no longer
-conflict at batch merge (#4023, #4033). A fragment only ADDS listed changes; the
-frozen rows are always read, so a lost byte still fails unless the union names it.
-Rows identical in every column across sources collapse to one, never double-counted.
+plain-text fragment in the ``SOP-CHANGES.d/`` folders beside it and in the
+checkout's own ``_baseline``, each read in sorted filename order (SOP-CHANGES-D).
+Each PR appends its own ``<unit>.csv`` fragment and never edits the binary
+baseline, so two PRs that change different files no longer conflict at batch
+merge (#4023, #4033). A fragment only ADDS listed changes; the frozen rows are
+always read, so a lost byte still fails unless the union names it. Rows identical in every column across sources collapse to one, never double-counted.
 
 Deletion is forbidden by every order, Dec 3 to Dec 8; the physical department
 move is not (Trevor overruled the December 3 plan's "no SOP moved", "no
 re-embedding", "no agent removed" on December 8, status row B15). A ``move``
 row is therefore not a loss; the row's file must still exist AFTER at its
 ``path_after`` with every section, which is what proves nothing was lost.
+The one exception is an ordered removal (a client-branded file that must never
+ship, CATALOG-BRAND-REMOVAL-20261213): it is accepted only when a change row
+names the file, or the SHA-256 of its path, with the exact old hash, ``DELETED``
+as the new hash and a ledger id.
 
-A generated block is not SOP prose. A marker-guarded block stamped by a
+A generated block is not SOP prose. It is a marker-guarded block stamped by a
 generator (``SKILLS_YOU_OPERATE_V1``, ``DEPT_SKILLS_V1``,
-``CRAFT_INTENT_TRIGGERS_V1``) may sit at the end of a bespoke-skeleton role,
-inside the last ``### SOP`` section's body, so a restamp changes that body hash
-with no SOP text touched. A BEFORE section that does not match by exact body
-hash is therefore tried against two more proofs, in this order:
+``CRAFT_INTENT_TRIGGERS_V1``). When one stands inside a ``### SOP`` section's
+body, as the first does at the end of ``facebook-instagram-ad-run-producer.md``,
+a restamp changes that body hash with no SOP text touched. A BEFORE section that
+does not match by exact body hash is therefore tried against two more proofs, in
+this order:
 
   1. Added rows, no git needed. From the AFTER body of the same heading, one
-     and then two whole table rows are taken out of its generated block, and
+     and then two whole table rows are taken out of its generated blocks, and
      the rest is hashed. If that equals the frozen ``body_sha256``, the prose
      and every old row are byte for byte the same and only generated rows were
      added. SHA-256 equality is the proof, so nothing else is trusted. Never
@@ -63,13 +72,14 @@ hash is therefore tried against two more proofs, in this order:
      the consolidation start pin and trusted only when its SHA-256 equals the
      baseline record's (the proof ``sop_no_lost_lines.py`` makes).
 
-If neither proof holds, or the pin or blob is unavailable (an unpacked archive
-has no ``.git``), the section still counts as lost (fail closed).
+If neither proof holds, the section counts as lost (fail closed). The second
+cannot hold when the pin or blob is unavailable, as in an unpacked archive,
+which has no ``.git``; there only the first can save a restamped section.
 
 Only the repository matched by
 ``--repo-root`` is compared, so one gate run verifies one checkout.
 
-Python 3 standard library only. Never edits the target.
+Python 3 standard library only. Never edits a file of the target.
 """
 
 import argparse

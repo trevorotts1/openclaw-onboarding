@@ -7,8 +7,8 @@ nothing in an unpacked archive too, where there is no git history to read
 (tests/unit/wfc-guard-mutations.test.sh runs it exactly there), and must still
 refuse every real loss.
 
-Every case runs the real gate on a copy of this checkout without .git. A case
-that edits the role file also lists the new bytes in the copy's SOP-CHANGES.d,
+Every verdict is the real gate's, on a copy of this checkout without .git. A
+case that edits the role file also lists the new bytes in the copy's SOP-CHANGES.d,
 so the BYTES check is satisfied and only the section check can refuse the edit.
 
 Run: python3 -B 23-ai-workforce-blueprint/scripts/test_wfc_zero_loss_generated_block.py
