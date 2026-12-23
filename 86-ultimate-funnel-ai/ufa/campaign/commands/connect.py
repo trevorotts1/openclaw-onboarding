@@ -5,6 +5,7 @@
 
 `commands/run.py` hands these two words to `main(argv)` with the full argument list (the word first).
 Each call prints ONE JSON line and returns its exit code: 0 done, 3 refused, 4 failed.
+When connect falls back to UTC and USD it prints one more plain line saying so.
 No credential value is read out, printed or asked for.
 """
 from __future__ import annotations
@@ -20,6 +21,8 @@ EXIT_DONE, EXIT_REFUSED, EXIT_FAILED = 0, 3, 4
 CONNECT_COMMAND = "python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>"
 CAF_READ_SETTINGS = ("GOHIGHLEVEL_API_KEY",)
 DEFAULT_TIMEZONE, DEFAULT_CURRENCY, DEFAULT_IDENTITY = "UTC", "USD", "openclaw"
+TIMEZONE_CURRENCY_NOTE = ("Time zone and currency were not read from the account; UTC and USD were used. "
+                          "Pass --timezone and --currency to set them.")
 COMMON = "common.json"
 
 
@@ -143,6 +146,7 @@ def _connect(engine, asked):
                                            "last_confirmed_at": now_text})
         return _done_binding(engine.access.add_binding(record), changed=True)
     account = {} if (asked.location_name and asked.timezone and asked.currency) else _account_location(engine.host, location_id)
+    timezone, currency = asked.timezone or account.get("timezone"), asked.currency or account.get("currency")
     record = records.check("binding", {
         "schema_version": records.SCHEMA_VERSION, "client_id": client_id,
         "workspace_id": asked.workspace_id or client_id, "location_id": location_id,
@@ -151,20 +155,22 @@ def _connect(engine, asked):
         "brand_id": asked.brand_id or client_id, "ad_workspace_id": None, "ad_account_id": None, "channel": None,
         "domain": domain, "page_id": None, "dataset_id": None, "permitted_operations": sorted(tables.actions()),
         "identity_ref": asked.identity_ref or DEFAULT_IDENTITY, "last_confirmed_at": now_text,
-        "timezone": asked.timezone or account.get("timezone") or DEFAULT_TIMEZONE,
-        "currency": asked.currency or account.get("currency") or DEFAULT_CURRENCY})
-    return _done_binding(engine.access.add_binding(record), changed=True)
+        "timezone": timezone or DEFAULT_TIMEZONE, "currency": currency or DEFAULT_CURRENCY})
+    code = _done_binding(engine.access.add_binding(record), changed=True)
+    if timezone is None and currency is None:
+        print(TIMEZONE_CURRENCY_NOTE)
+    return code
 
 
-def _proof_at(info, fallback):
+def _proof_at(info):
     given = info.get("last_proof_at")
     if isinstance(given, str) and not validate.problems(given, {"$ref": "#/$defs/time"}, COMMON):
         return given
-    return fallback
+    return None
 
 
 def _prove(engine, asked):
-    """Run Access's own probe reader and keep a proof only for what it says is allowed."""
+    """Run Access's own probe reader: a route is never a proof, so only a recorded owner proof is kept."""
     client_id = asked.client
     bindings = engine.store.find(client_id, "binding")
     if not bindings:
@@ -175,22 +181,31 @@ def _prove(engine, asked):
     binding_id = bindings[0]["binding_id"]
     now_text = records.time_text(engine.now())
     answers = engine.access.probe_answers(client_id, binding_id)
-    proved, blocked, unknown = [], [], 0
+    proved, route_found, blocked, unknown = [], [], [], 0
     for operation in sorted(tables.actions()):
         info = answers.get(operation) if isinstance(answers, dict) else None
         info = info if isinstance(info, dict) else {}
         if info.get("allowed") is True:
-            engine.access.remember_proof(client_id, binding_id, operation, _proof_at(info, now_text))
-            proved.append(operation)
+            proof_at = _proof_at(info)
+            if proof_at is None:
+                route_found.append(operation)
+            else:
+                engine.access.remember_proof(client_id, binding_id, operation, proof_at)
+                proved.append(operation)
         elif info.get("allowed") is False:
             blocked.append(operation)
         else:
             unknown += 1
-    message = (f"The probe proved {len(proved)} of {len(tables.actions())} operations; {len(blocked)} are blocked "
-               f"and {unknown} stay unknown.")
+    if proved:
+        message = (f"The probe proved {len(proved)} of {len(tables.actions())} operations from a recorded owner proof; "
+                   f"a browser route exists for {len(route_found)} operations with no proof yet. "
+                   f"{len(blocked)} are blocked and {unknown} stay unknown.")
+    else:
+        message = (f"A browser route exists for {len(route_found)} operations; none are proven until the owner's proof run. "
+                   f"{len(blocked)} are blocked and {unknown} stay unknown.")
     return _out({"word": "prove", "state": "done", "client_id": client_id, "binding_id": binding_id,
-                 "proved": proved, "blocked": blocked, "unknown": unknown, "checked_at": now_text,
-                 "message": message}, EXIT_DONE)
+                 "route_found": route_found, "proved": proved, "blocked": blocked, "unknown": unknown,
+                 "checked_at": now_text, "message": message}, EXIT_DONE)
 
 
 if __name__ == "__main__":
