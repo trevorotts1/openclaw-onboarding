@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ufa.core.contracts import contract_tests, records, stand_ins, validate  # noqa: E402
 from ufa.core.contracts.interfaces import Conflict  # noqa: E402
 from ufa.core.contracts.stand_ins import Clock, StoreStandIn  # noqa: E402
+from ufa.measurement.meta.capi import MetaCapi  # noqa: E402
 from ufa.measurement.metrics import BusinessMetrics  # noqa: E402
 from ufa.measurement.records import OutcomeLedger  # noqa: E402
 from ufa.measurement.reconcile import Reconciler  # noqa: E402
@@ -189,13 +190,14 @@ def request_inputs(*, title="Sign-ups by audience, last 7 days", measure="sign_u
 
 
 class World:
-    def __init__(self, *, now=NOW, recon=None, store=None):
+    def __init__(self, *, now=NOW, recon=None, store=None, source_period=None):
         self.clock = Clock(now)
         self.ledger = OutcomeLedger()
         self.recon = recon if recon is not None else Reconciler(now=self.clock)
         if recon is None:
-            self.recon.register_source("meta", lambda client_id, run_id, period: reading(
-                30000, read_at=records.time_text(self.clock())))
+            period = copy.deepcopy(source_period or P_UTC)
+            self.recon.register_source("meta", lambda client_id, run_id, asked: reading(
+                30000, read_at=records.time_text(self.clock())) if asked == period else None)
         self.store = store if store is not None else StudioStore(now=self.clock)
         self.tiles = DashboardTiles(self.ledger, self.recon, store=self.store, location_id="location-a",
                                     now=self.clock)
@@ -446,7 +448,7 @@ class TestF71A3TileRequestChecking(unittest.TestCase):
                             FILTERS)
         self.assert_refused(world, request_inputs(filters={"campaign_id": None, "source": None}), FILTERS)
         self.assert_refused(world, request_inputs(period={"kind": "days", "days": 3}),
-                            ["1, 7 or 30 days", "YYYY-MM-DD"])
+                            ["1, 7 or 30 full days before today (UTC)", "YYYY-MM-DD"])
         self.assert_refused(world, request_inputs(period={"kind": "range", "start": "2026-12-20",
                                                           "end": "2026-12-10"}), ["YYYY-MM-DD"])
         self.assert_refused(world, request_inputs(period={"kind": "weeks", "weeks": 2}), ["YYYY-MM-DD"])
@@ -525,7 +527,7 @@ class TestF71A4SourceAndPartial(unittest.TestCase):
 
     def test_a_period_the_ledger_does_not_cover_is_marked_partial(self):
         late = datetime(2026, 12, 19, 12, 0, 0, tzinfo=timezone.utc)
-        world = World(now=late)
+        world = World(now=late, source_period={"start": "2026-12-15T00:00:00Z", "end": "2026-12-19T00:00:00Z"})
         world.record(
             assignment(1, unit_id="visit-1", assigned_at="2026-12-17T10:00:00Z"),
             outcome(2, unit_id="visit-1", outcome_key="reg-1", event_at="2026-12-18T12:00:00Z",
@@ -708,18 +710,82 @@ class TestF71A5GroupingsAndNotCounted(unittest.TestCase):
         funnel = check_tile_data(world.data("cost_per_result", "funnel")["details"])
         self.assertEqual(30000.0, funnel["rows"][0]["value"])
 
-    def test_a_frozen_card_event_contract_still_answers_and_writes_no_card(self):
-        store = StoreStandIn(now=Clock(NOW))
-        world = World(store=store)
-        world.record(assignment(1), outcome(2, outcome_key="reg-1"))
-        answer = world.data("sign_ups", "funnel")
+class TestF71DaysPeriodAndStoredReads(unittest.TestCase):
+    def test_one_day_cost_per_result_reads_the_full_day_phase_one_stored(self):
+        self.assertIn("1, 7 or 30 full days before today (UTC)", CATALOGUE["periods"])
+        clock = Clock(datetime(2026, 12, 22, 14, 3, 27, tzinfo=timezone.utc))
+        store = StudioStore(now=clock)
+        capi = MetaCapi(store=store, now=clock)
+        window = {"start": "2026-12-21T00:00:00Z", "end": "2026-12-22T00:00:00Z"}
+        capi.record_claims("client-a", "workspace-a", "location-a", "run-a", window, claim_ids=[],
+                           spend=money(30000), read_at="2026-12-22T06:00:00Z")
+        recon = Reconciler(now=clock)
+        capi.register_source(recon)
+        ledger = OutcomeLedger()
+        ledger.record(assignment(1, unit_id="visit-1", assigned_at="2026-12-21T00:00:00Z"))
+        ledger.record(outcome(2, unit_id="visit-1", outcome_key="reg-1", event_at="2026-12-21T12:00:00Z",
+                              arrived_at="2026-12-21T12:00:00Z"))
+        tiles = DashboardTiles(ledger, recon, store=store, location_id="location-a", now=clock)
+        answer = tiles.handle(make_command(
+            "tile.data", tile_inputs("cost_per_result", "funnel", period={"kind": "days", "days": 1})))
         self.assertEqual("done", answer["state"], answer["message"])
-        check_tile_data(answer["details"])
-        self.assertEqual([], world.store.events("client-a", "run-a"))
-        requested = world.request(request_inputs())
-        self.assertEqual("done", requested["state"], requested["message"])
-        check_tile_request(requested["details"])
-        self.assertEqual([], world.store.events("client-a", "run-a"))
+        payload = check_tile_data(answer["details"])
+        self.assertEqual(30000.0, payload["rows"][0]["value"])
+        self.assertEqual("2026-12-22T06:00:00Z", payload["last_reconciled_at"])
+        self.assertFalse(payload["partial"])
+
+    def test_one_day_tile_asks_the_reconciler_for_one_window_all_day(self):
+        window = {"start": "2026-12-21T00:00:00Z", "end": "2026-12-22T00:00:00Z"}
+        asked = []
+
+        def source(client_id, run_id, period):
+            asked.append((period["start"], period["end"]))
+            return reading(30000, read_at="2026-12-22T06:00:00Z") if period == window else None
+
+        recon = Reconciler()
+        recon.register_source("meta", source)
+        for at in (datetime(2026, 12, 22, 14, 3, 27, tzinfo=timezone.utc),
+                   datetime(2026, 12, 22, 18, 40, 0, tzinfo=timezone.utc)):
+            world = World(now=at, recon=recon)
+            world.record(assignment(1, unit_id="visit-1", assigned_at="2026-12-21T10:00:00Z"),
+                         outcome(2, unit_id="visit-1", outcome_key="reg-1", event_at="2026-12-21T12:00:00Z",
+                                 arrived_at="2026-12-21T12:00:00Z"))
+            answer = world.data("sign_ups", "funnel", period={"kind": "days", "days": 1})
+            self.assertEqual("done", answer["state"], answer["message"])
+            self.assertEqual(1, rows_by_key(answer["details"])["funnel_run-a"]["value"])
+        self.assertEqual([(window["start"], window["end"])] * 2, asked)
+        self.assertEqual(1, len(set(asked)))
+
+    def test_stored_daily_reconciliation_gives_the_last_reconciled_time(self):
+        at = datetime(2026, 12, 22, 14, 3, 27, tzinfo=timezone.utc)
+        store = StudioStore(now=Clock(at))
+        body = shape("reconciliation", period=P_UTC, trusted=True, gaps=[], unmatched=[], corrections=[],
+                     sources=[{"name": "meta", "state": "fresh", "read_at": "2026-12-22T06:00:00Z", "total": 42,
+                               "spend": None, "given_by_owner": False}])
+        store.put("daily_reconciliation", records.new(
+            "stored_record", client_id="client-a", workspace_id="workspace-a", location_id="location-a",
+            run_id="run-a", kind="daily_reconciliation", record_id="2026-12-21:run-a", revision=1, body=body))
+        recon = Reconciler(now=Clock(at))
+        recon.register_source("meta", lambda client_id, run_id, period: None)
+        world = World(now=at, recon=recon, store=store)
+        world.record(assignment(1, unit_id="visit-1", assigned_at="2026-12-21T10:00:00Z"),
+                     outcome(2, unit_id="visit-1", outcome_key="reg-1", event_at="2026-12-21T12:00:00Z",
+                             arrived_at="2026-12-21T12:00:00Z"))
+        answer = world.data("sign_ups", "funnel", period={"kind": "days", "days": 7})
+        self.assertEqual("done", answer["state"], answer["message"])
+        payload = check_tile_data(answer["details"])
+        self.assertEqual("2026-12-22T06:00:00Z", payload["last_reconciled_at"])
+        self.assertEqual([1], [row["value"] for row in payload["rows"]])
+
+    def test_a_store_that_refuses_the_card_makes_tile_data_raise(self):
+        class RefusingStore(StudioStore):
+            def emit(self, event):
+                raise records.ContractError("card_event", [validate.Problem("card_kind", "not_allowed", "refused")])
+
+        world = World(store=RefusingStore(now=Clock(NOW)))
+        world.record(assignment(1), outcome(2, outcome_key="reg-1"))
+        with self.assertRaises(records.ContractError):
+            world.data("sign_ups", "funnel")
 
 
 if __name__ == "__main__":
