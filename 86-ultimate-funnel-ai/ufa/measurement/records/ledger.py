@@ -14,7 +14,6 @@ again, when it repeats:
 """
 from __future__ import annotations
 
-import copy
 from typing import List, Optional
 
 from ufa.core.contracts import records
@@ -35,19 +34,22 @@ def _within(period, moment):
 
 
 class OutcomeLedger:
-    """The outcome ledger of one engine. Lines are kept in arrival order, oldest first."""
+    """The outcome ledger of one engine, kept in the engine's store (F04), so it outlives the process."""
 
-    def __init__(self) -> None:
-        self._lines: List[Record] = []
+    def __init__(self, store) -> None:
+        self.store = store
 
     # ---- writes -----------------------------------------------------------------------------------
     def record(self, line: Record) -> bool:
         """Store one assignment_outcome line. False: it is already there and nothing changes."""
         records.check("assignment_outcome", line)
-        for old in self._lines:
-            if (old["client_id"], old["location_id"]) == (line["client_id"], line["location_id"]) and self._same_fact(old, line):
+        # One transaction holds the look and the write, so two processes cannot both find nothing and both write.
+        # shortcut: every write reads all the client's lines; ask F04 for a lookup by key when a ledger grows large.
+        with self.store.transaction(line["client_id"]):
+            existing = [x for x in self.store.find(line["client_id"], "assignment_outcome") if x["location_id"] == line["location_id"]]
+            if any(self._same_fact(old, line) for old in existing):
                 return False
-        self._lines.append(copy.deepcopy(line))
+            self.store.put("assignment_outcome", line)
         return True
 
     @staticmethod
@@ -65,13 +67,15 @@ class OutcomeLedger:
 
     # ---- reads ------------------------------------------------------------------------------------
     def lines(self, client_id: str, location_id: str, run_id: str, *, period: Optional[Record] = None) -> Optional[List[Record]]:
-        """The run's lines, oldest first, or None when nothing was ever recorded for it.
+        """The run's lines, oldest first (event_at, then record_id), or None when nothing was ever recorded for it.
 
         `period` narrows to what happened in it (event_at). Every record type is returned.
         """
         _named(client_id)
-        mine = [x for x in self._lines if (x["client_id"], x["location_id"], x["run_id"]) == (client_id, location_id, run_id)]
-        return [copy.deepcopy(x) for x in mine if _within(period, x["event_at"])] if mine else None
+        mine = [x for x in self.store.find(client_id, "assignment_outcome", run_id=run_id)
+                if (x["location_id"], x["run_id"]) == (location_id, run_id)]
+        mine.sort(key=lambda x: (x["event_at"], x["record_id"]))
+        return [x for x in mine if _within(period, x["event_at"])] if mine else None
 
     def counts(self, client_id: str, location_id: str, run_id: str, *, experiment_id: Optional[str] = None,
                arm: Optional[str] = None, period: Optional[Record] = None, mature_before: Optional[str] = None) -> Optional[Record]:
