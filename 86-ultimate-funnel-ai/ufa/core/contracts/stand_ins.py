@@ -163,6 +163,30 @@ class ClaudeNineHostStandIn(OpenClawHostStandIn):
 
 
 # ---- the store -------------------------------------------------------------------------------------------
+class ConnectionStandIn:
+    """A connection that holds nothing: enough to see that a host opened one, and where."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def cursor(self):
+        return self
+
+    def commit(self):
+        """Nothing to keep."""
+
+    rollback = close = commit
+
+
+class StoreConnectorStandIn:
+    def __init__(self):
+        self.opened = []
+
+    def connect(self, path):
+        self.opened.append(path)
+        return ConnectionStandIn(path)
+
+
 class StoreStandIn:
     """Records, commands, events, jobs and leases in one object, like the real store (F04). Everything is
     held as the encoded text, so a record is checked on the way in and again on the way out."""
@@ -256,6 +280,10 @@ class StoreStandIn:
             raise Conflict("this command already has its final result")
         known["result"] = text
         return copy.deepcopy(result)
+
+    def result_of(self, client_id, request_key):
+        known = self._state["commands"].get((self._client(client_id), request_key))
+        return records.decode("result", known["result"]) if known and known["result"] else None
 
     def open_commands(self, client_id, run_id):
         self._client(client_id)
@@ -816,6 +844,7 @@ class LearningLedgerStandIn:
 
 EXPLICIT = {
     "host": (OpenClawHostStandIn, ClaudeNineHostStandIn),
+    "store_connector": (StoreConnectorStandIn,),
     **dict(zip(("records", "command_log", "emitter", "job_queue", "leases"), itertools.repeat((StoreStandIn,)))),
     "authority": (AuthorityStandIn,), "approvals": (ApprovalsStandIn,), "models": (ModelsStandIn,), "stage_reporter": (StageReporterStandIn,),
     "work_orders": (WorkOrdersStandIn,), "dispatcher": (DispatcherStandIn,), "routes": (RoutesStandIn,), "chooser": (ChooserStandIn,),

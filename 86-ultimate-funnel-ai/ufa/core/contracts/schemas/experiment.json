@@ -6,8 +6,9 @@
  "additionalProperties": false,
  "required": [
   "schema_version", "client_id", "workspace_id", "location_id", "run_id", "experiment_id", "revision", "state", "route",
-  "page_kind", "visitor_temperature", "owner", "hypothesis", "baseline", "challenger", "version_b", "stopping_rule", "outcome",
-  "quality", "decision", "frozen_evidence", "authority", "old_route", "new_route", "recovery_status"
+  "page_kind", "visitor_temperature", "owner", "hypothesis", "unit", "eligible", "baseline_rate", "spend_limit", "undo",
+  "baseline", "challenger", "version_b", "stopping_rule", "outcome", "quality", "decision", "frozen_evidence", "authority",
+  "old_route", "new_route", "recovery_status"
  ],
  "properties": {
   "schema_version": {"enum": ["1.0"]},
@@ -35,6 +36,14 @@
   "visitor_temperature": {"$ref": "common.json#/$defs/visitor_temperature"},
   "owner": {"$ref": "common.json#/$defs/id"},
   "hypothesis": {"$ref": "common.json#/$defs/line"},
+  "unit": {"description": "Who is given a version, once.", "enum": ["visitor", "contact"]},
+  "eligible": {"description": "Who is counted, fixed before the first visitor.", "$ref": "common.json#/$defs/line"},
+  "baseline_rate": {
+   "description": "What A brings today, from 0 to 1; null when nobody knows.",
+   "anyOf": [{"type": "number"}, {"type": "null"}]
+  },
+  "spend_limit": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
+  "undo": {"description": "How it is put back.", "$ref": "common.json#/$defs/line"},
   "baseline": {
    "type": "object",
    "additionalProperties": false,

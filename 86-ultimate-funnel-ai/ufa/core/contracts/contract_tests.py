@@ -60,6 +60,11 @@ def missing_parts(module, protocol):
 class Contract:
     interface = ""
 
+    def assert_connection(self, connection):
+        for part in ("cursor", "commit", "rollback", "close"):
+            self.assertTrue(callable(getattr(connection, part, None)), part)
+        connection.close()
+
     def assert_whole(self, module):
         self.assertEqual([], missing_parts(module, interfaces.INTERFACES[self.interface].protocol))
 
@@ -116,10 +121,7 @@ class HostContract(Contract):
         self.assertTrue(self.child(host, "import time; time.sleep(60)", timeout_seconds=1)["timed_out"])
 
     def test_4_the_store_gets_a_database_connection(self):
-        connection = self.host().store_connection()
-        for part in ("cursor", "commit", "rollback", "close"):
-            self.assertTrue(callable(getattr(connection, part, None)), part)
-        connection.close()
+        self.assert_connection(self.host().store_connection())
 
     def test_5_a_file_is_kept_and_fetched_by_its_path_in_the_run(self):
         host = self.host()
@@ -132,7 +134,7 @@ class HostContract(Contract):
     def test_5_no_path_leaves_the_run_and_no_run_reads_another(self):
         host = self.host()
         kept = host.keep_file("client-a", "run-a", "solo/r1.html", b"a")
-        for path in ("../run-b/x.html", "solo/../../x", "/x.html", "~/x.html", ""):
+        for path in ("../run-b/x.html", "solo/../../x", "/x.html", "~x.html", ""):
             with self.assertRaises(Refusal, msg=path):
                 host.keep_file("client-a", "run-a", path, b"x")
         for client, run in (("client-b", "run-a"), ("client-a", "run-b")):
@@ -174,6 +176,17 @@ class StoreBase(Contract):
         self.now = Clock()
         self.host = stand_ins.OpenClawHostStandIn(".", view=view)
         return self.make(host=self.host, now=self.now, **more)
+
+
+class StoreConnectorContract(Contract):
+    """make(): the connector. place(): where a store may be made, inside a folder the test owns."""
+    interface = "store_connector"
+
+    def test_it_opens_the_place_it_is_given_as_often_as_asked(self):
+        connector, place = self.make(), self.place()
+        self.assert_whole(connector)
+        for _ in range(2):
+            self.assert_connection(connector.connect(place))
 
 
 class RecordsContract(StoreBase):
@@ -273,7 +286,10 @@ class CommandLogContract(StoreBase):
         store, first = self.ready(), example("command")
         self.assert_whole(store)
         self.assertIsNone(store.begin_command(first))
+        self.assertIsNone(store.result_of("client-a", "request-1"))
         result = store.finish_command(self.done(first))
+        self.assertEqual(result, store.result_of("client-a", "request-1"))
+        self.assertIsNone(store.result_of("client-b", "request-1"))
         for number, door in enumerate(("chat", "command_line", "command_center")):
             again = dict(first, command_id=f"command-{number + 5}", source_channel=door, origin={"door": "app", "ref": "tab-1"})
             self.assertEqual(result, store.begin_command(again))
@@ -734,11 +750,14 @@ class StageReporterContract(Contract):
 
     def test_the_stage_state_follows_the_step(self):
         events = [{"step": "page.words", "state": "now"}, {"step": "page.look", "state": "now"},
-                  {"step": "page.approve", "state": "waiting", "approval_id": "approval-1"}, {"step": "page.publish", "state": "now"},
-                  {"step": "page.publish", "state": "failed"}, {"step": "page.publish", "state": "now"},
+                  {"step": "page.approve", "state": "waiting", "approval_id": "approval-1"}, {"step": "page.approve", "state": "done"},
+                  {"step": "page.install", "state": "failed"}, {"step": "page.install", "state": "now"},
+                  {"step": "page.install", "state": "done", "result_ref": "https://www.example.com/preview/solo"},
                   {"step": "page.publish", "state": "done", "result_ref": "https://www.example.com/solo"}]
         first, again = self.told(*events), self.told(*events)
-        self.assertEqual(["working", "checking", "waiting_on_owner", "working", "failed", "working", "done"], [e["stage_state"] for e in first])
+        states = [e["stage_state"] for e in first]
+        self.assertEqual(["working", "checking", "waiting_on_owner", "working", "failed", "working"], states[:6])
+        self.assertEqual("done", states[-1], "whichever of the two is this stage's last step, both are done now")
         self.assertEqual({"pages"}, {e["stage"] for e in first})
         self.assertEqual(first, again, "the same steps give the same stages")
 
@@ -1038,7 +1057,7 @@ class LearningLedgerContract(Contract):
 
 
 SPECIAL = {
-    "host": HostContract, "records": RecordsContract, "command_log": CommandLogContract, "emitter": EmitterContract, "job_queue": JobQueueContract,
+    "host": HostContract, "store_connector": StoreConnectorContract, "records": RecordsContract, "command_log": CommandLogContract, "emitter": EmitterContract, "job_queue": JobQueueContract,
     "leases": LeasesContract, "authority": AuthorityContract, "approvals": ApprovalsContract, "models": ModelsContract, "stage_reporter": StageReporterContract,
     "work_orders": WorkOrdersContract, "dispatcher": DispatcherContract, "routes": RoutesContract, "chooser": ChooserContract, "outcomes": OutcomesContract,
     "reconciliation": ReconciliationContract, "decisions": DecisionsContract, "learning_ledger": LearningLedgerContract,

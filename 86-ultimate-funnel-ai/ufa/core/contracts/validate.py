@@ -2,7 +2,8 @@
 
 It reads the part of JSON Schema (draft 2020-12) the files use, with the standard library alone, so the
 engine and its tests need no package. A keyword it does not know stops the load: no rule in a schema
-file can be written down and then quietly not be checked.
+file can be written down and then quietly not be checked. In one thing it is stricter than the standard:
+1.0 is not a whole number, because it is not written the same as 1.
 """
 from __future__ import annotations
 

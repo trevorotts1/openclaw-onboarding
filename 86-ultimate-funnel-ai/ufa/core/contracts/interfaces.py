@@ -75,8 +75,8 @@ class Host(Protocol):
         child that is given its address and bearer by name."""
 
     def store_connection(self) -> Any:
-        """The connection (Python DB-API) to this machine's one store. The host knows the place; it opens
-        it with the store package's own helper, because no file outside that package may name a database."""
+        """The connection (Python DB-API) to this machine's one store. The host knows the place and opens
+        it with the store's own StoreConnector, because no file outside that package may name a database."""
 
     def run_folder(self, client_id: str, run_id: str) -> str:
         """The run's working folder. It is inside the workspace folder and is made when it is missing."""
@@ -114,6 +114,14 @@ EIGHT_QUESTIONS: Dict[str, Tuple[str, ...]] = {
 
 
 # ---- the store (F04): five interfaces, one object ---------------------------------------------------
+class StoreConnector(Protocol):
+    """How a host opens the database: `ufa/core/store/dialect.py` has this one function (F04)."""
+
+    def connect(self, path: str) -> Any:
+        """A new connection to the store kept at `path`, set up for writing; the file is made when missing.
+        `path` comes from the host. The store itself never opens a file or builds a path."""
+
+
 class Records(Protocol):
     """What is stored and read back. `kind` is a contract name, or the kind a feature gave its own
     stored_record. Every record passes records.check on the way in and on the way out."""
@@ -144,6 +152,10 @@ class CommandLog(Protocol):
     def finish_command(self, result: Record) -> Record:
         """Record what came of a begun command. running, waiting_on_owner and unknown may be replaced by a
         later Result; a final one may not (Conflict)."""
+
+    def result_of(self, client_id: str, request_key: str) -> Optional[Record]:
+        """The latest Result for a request, or None: never begun, or begun and not answered yet. Reading it
+        starts nothing, so a caller that lost its connection asks here and never sends again."""
 
     def open_commands(self, client_id: str, run_id: str) -> List[Record]:
         """The commands begun and not finally finished, for reconciling."""
@@ -459,6 +471,7 @@ class Interface(NamedTuple):
 
 INTERFACES: Dict[str, Interface] = {
     "host": Interface(Host, "F02 and F57"),
+    "store_connector": Interface(StoreConnector, "F04"),
     "records": Interface(Records, "F04"),
     "command_log": Interface(CommandLog, "F04"),
     "emitter": Interface(Emitter, "F04"),

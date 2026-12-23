@@ -194,6 +194,11 @@
    "visitor_temperature": "cold",
    "owner": "owner-1",
    "hypothesis": "Speaking to time brings more sign-ups than speaking to money.",
+   "unit": "visitor",
+   "eligible": "Everyone who opens the page for solo owners.",
+   "baseline_rate": 0.1,
+   "spend_limit": null,
+   "undo": "Version A stays stored and goes back in.",
    "baseline": {"version": "A", "revision": 1},
    "challenger": {"version": "B", "revision": 1},
    "version_b": {

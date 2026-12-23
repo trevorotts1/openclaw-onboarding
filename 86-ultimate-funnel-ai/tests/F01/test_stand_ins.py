@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
+from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
 from ufa.core.contracts.interfaces import EIGHT_QUESTIONS, INTERFACES, Host  # noqa: E402
 
 S = stand_ins
@@ -23,6 +23,7 @@ def _module(self, world):
 
 
 MAKE = {
+    "store_connector": lambda self: S.StoreConnectorStandIn(),
     "authority": lambda self, *, approvals, store, now: S.AuthorityStandIn(approvals, store=store, now=now),
     "approvals": lambda self, world: S.ApprovalsStandIn(world=world),
     "models": lambda self, *, host, local_only: S.ModelsStandIn(host, local_only=local_only),
@@ -71,7 +72,7 @@ for _name, _contract in contract_tests.CONTRACT_TESTS.items():
     if _name != "host":
         _case = "Test" + _contract.__name__
         globals()[_case] = type(_case, (_contract, unittest.TestCase), {
-            "make": MAKE.get(_name, _module), "make_ready": lambda self: S.ModuleStandIn(self.interface),
+            "make": MAKE.get(_name, _module), "place": lambda self: "store/engine.db", "make_ready": lambda self: S.ModuleStandIn(self.interface),
             "decide": lambda self, module, approval_id, status: module.owner_decides("client-a", approval_id, status)}
             if _name != "decisions" else {"make": MAKE[_name]})
 
@@ -125,6 +126,11 @@ class TestCoverage(unittest.TestCase):
             broken["inputs"][field] = wrong
             with self.assertRaises(records.ContractError, msg=field):
                 adapter.handle(broken)
+        for action, field in (("page.build", "look_receipt"), ("page.build", "design_record"), ("page.build_version_b", "version_b")):
+            for wrong in ({"status": "passed"}, "passed", 1):
+                careless = S.ModuleStandIn("skill71", outputs={action: {**tables.actions()[action]["example"]["outputs"], field: wrong}})
+                with self.assertRaises(records.ContractError, msg=field):
+                    careless.handle(contract_tests.command(action))
 
 
 if __name__ == "__main__":

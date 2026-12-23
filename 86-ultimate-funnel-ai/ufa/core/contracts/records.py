@@ -191,7 +191,8 @@ def check(kind, record):
     if defaults:
         raise ImplicitDefaultAccount(kind, [validate.Problem(f, "implicit_default_account", why) for f, why in defaults])
     name = KINDS[kind].schema
-    found = list(_secrets(record)) + validate.problems(record, validate.load(name), name)
+    # A secret is named first and alone: the other messages quote the value they refuse.
+    found = list(_secrets(record)) or validate.problems(record, validate.load(name), name)
     if not found and kind in MORE_RULES:
         found = list(MORE_RULES[kind](record))
     if found:
@@ -201,7 +202,7 @@ def check(kind, record):
 
 def shape_problems(name, value, where=""):
     schema, file = validate.resolve(f"#/$defs/{name}", "shapes.json")
-    return list(_secrets(value, where)) + validate.problems(value, schema, file, where)
+    return list(_secrets(value, where)) or validate.problems(value, schema, file, where)
 
 
 def check_shape(name, value):

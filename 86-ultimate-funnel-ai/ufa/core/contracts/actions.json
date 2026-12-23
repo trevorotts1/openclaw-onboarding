@@ -1935,7 +1935,7 @@
     "additionalProperties": false,
     "required": [
      "page_key", "baseline_revision", "challenger_revision", "version_b", "metric", "min_gain_points", "target_total",
-     "min_days", "max_enrollment_days"
+     "min_days", "max_enrollment_days", "outcome_window_days", "baseline_rate", "spend_limit", "quality"
     ],
     "properties": {
      "page_key": {"$ref": "common.json#/$defs/id"},
@@ -1946,7 +1946,21 @@
      "min_gain_points": {"type": "number"},
      "target_total": {"type": "integer", "minimum": 1},
      "min_days": {"type": "integer", "minimum": 1},
-     "max_enrollment_days": {"type": "integer", "minimum": 1}
+     "max_enrollment_days": {"type": "integer", "minimum": 1},
+     "outcome_window_days": {"type": "integer", "minimum": 0},
+     "baseline_rate": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+     "spend_limit": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
+     "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "window_days", "max_loss_points", "min_mature_per_arm"],
+      "properties": {
+       "metric": {"$ref": "common.json#/$defs/id"},
+       "window_days": {"type": "integer", "minimum": 0},
+       "max_loss_points": {"type": "number"},
+       "min_mature_per_arm": {"type": "integer", "minimum": 0}
+      }
+     }
     }
    },
    "outputs": {
@@ -1973,7 +1987,11 @@
      "min_gain_points": 5,
      "target_total": 1400,
      "min_days": 14,
-     "max_enrollment_days": 42
+     "max_enrollment_days": 42,
+     "outcome_window_days": 7,
+     "baseline_rate": 0.1,
+     "spend_limit": null,
+     "quality": {"metric": "attendance", "window_days": 7, "max_loss_points": 5, "min_mature_per_arm": 50}
     },
     "outputs": {"experiment_id": "experiment-1", "page_key": "solo"}
    }
