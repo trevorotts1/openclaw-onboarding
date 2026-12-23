@@ -10540,7 +10540,8 @@ def _prove_gate(box):
             _passed, checks, _result, _board = _prove_checks(box)
     except Exception as exc:  # noqa: BLE001 - an unreadable proof is unproven, never consolidated
         return ["prove unreadable: %s" % exc]
-    return ["%d %s" % (c["n"], c["name"]) for c in checks if not c["ok"]]
+    return ["%d %s: %s" % (c["n"], c["name"], " ".join(str(c["detail"]).split())[:220])
+            for c in checks if not c["ok"]]
 
 
 def _emit_consolidated(box, plan=None, reason="-"):

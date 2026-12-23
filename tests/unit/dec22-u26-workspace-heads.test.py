@@ -1134,7 +1134,9 @@ class NoCommandCenter(Consolidated):
         proc = self.run_conv(self.root)
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertIn("STATUS=retire-pending", self.status_line(proc.stdout))
-        self.assertIn("5 command center clean; 9 command center matches roster", self.status_line(proc.stdout))
+        line = self.status_line(proc.stdout)
+        self.assertIn("5 command center clean", line)
+        self.assertIn("9 command center matches roster", line)
         self.assertIn("an app folder is at", self.status_line(proc.stdout))
         one = self.evidence_board(self.home / "projects" / "command-center" / "mission-control.db")
         two = self.evidence_board(self.root / "workspace" / "mission-control.db")
@@ -1196,6 +1198,54 @@ class NoCommandCenter(Consolidated):
         unit.write_text("WorkingDirectory=%s/board" % os.path.realpath(self.home))
         self.assertEqual(case(_UNIT_DIRS=(str(units),))[0], "unproven")
 
+    def test_conditions_3_and_6_still_fail_on_a_none_box(self):
+        """No Command Center waives only 5 and 9: a missing archived folder
+        (3) blocks every word, and a recorded settings failure (6) blocks
+        the word unless the apply itself clears it -- then prove passes."""
+        self.bare("none-gate3")
+        self.apply()
+        rc = json.loads((self.root / "workspace" / ".core-company-convert.receipt.json").read_text())
+        row = next(r for r in rc["retired"] if r.get("done") and not r.get("restored") and r.get("archived_to"))
+        folder = Path(row["archived_to"])
+        self.assertTrue(folder.is_dir(), row)
+        shutil.move(str(folder), str(self.root / "gone" / folder.name))
+        _result, checks = self.prove()
+        self.assertFalse(checks[3]["ok"], checks[3]["detail"])
+        self.assertIsNone(checks[5]["ok"], checks[5])
+        self.assertIsNone(checks[9]["ok"], checks[9])
+        self.assertIn("STATUS=work", self.status_line(self.run_conv(self.root, "--check").stdout))
+        for args in ((), ("--apply", "--phase", "retire"), ("--apply", "--phase", "catchup-retired")):
+            proc = self.run_conv(self.root, *args)
+            line = self.status_line(proc.stdout + proc.stderr)
+            self.assertNotEqual(proc.returncode, 0, (args, proc.stdout))
+            self.assertIn("STATUS=retire-pending", line, (args, line))
+            self.assertIn("3 retired rows archived", line, (args, line))
+        self.bare("none-gate6")
+        rc_path = self.root / "workspace" / ".core-company-convert.receipt.json"
+        rc = json.loads(rc_path.read_text())
+        rc["settings_proof_failure"] = "settings changed an agent outside the plan: dept-podcast"
+        rc_path.write_text(json.dumps(rc))
+        _result, checks = self.prove()
+        self.assertFalse(checks[6]["ok"], checks[6]["detail"])
+        proc = self.run_conv(self.root)
+        result, checks = self.prove()
+        if "STATUS=consolidated" in proc.stdout:
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue(result["ok"], result["checks"])
+            self.assertNotIn("settings_proof_failure", json.loads(rc_path.read_text()))
+        else:
+            self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse(checks[6]["ok"], checks[6]["detail"])
+            self.assertIn("6 receipt finished", self.status_line(proc.stdout + proc.stderr))
+
+    def test_retire_phase_on_a_none_box(self):
+        self.bare("none-retire")
+        proc = self.run_conv(self.root, "--apply", "--phase", "retire")
+        line = self.status_line(proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=consolidated", line)
+        self.assertIn("reason=no Command Center on this box", line)
+
     def test_the_places_and_names_are_the_ones_the_updater_uses(self):
         text = (REPO / "update-skills.sh").read_text(encoding="utf-8")
         walked = set(re.findall(r'"((?:\$HOME|/data|/opt|\$\{OC_(?:ROOT|CONFIG):-\$HOME/\.openclaw\})?(?:/[\w.-]+)*'
@@ -1205,6 +1255,100 @@ class NoCommandCenter(Consolidated):
                          - set(repair.CC_APP_CANDIDATES), set(), "the updater walks a folder cc_presence does not look at")
         names = re.search(r'(?m)^\s*_CC_PM2_NAMES="([^"]+)"', text).group(1).split()
         self.assertEqual(set(names), set(repair._APP_NAMES))
+
+
+class UpdaterSkip(Consolidated):
+    """U26 updater round: the already-converted fast path proves first.
+
+    On main the updater skipped the converter on marker+receipt alone, so
+    a box whose board U26 must re-head (shape B: live workspaces headed by
+    an inactive card) stayed wrong forever and was recorded consolidated.
+    Head: the skip keeps only when --prove-consolidated passes; a fail
+    runs the idempotent --apply and the recorded word comes from it."""
+
+    def run_updater(self):
+        src = (REPO / "update-skills.sh").read_text(encoding="utf-8").splitlines()
+
+        def extract(name):
+            hits = [i for i, l in enumerate(src) if re.match(r"^\s*%s\(\) \{" % re.escape(name), l)]
+            self.assertTrue(hits, name + " not found verbatim in update-skills.sh")
+            s = hits[0]
+            indent = src[s][:len(src[s]) - len(src[s].lstrip())]
+            e = next(j for j in range(s + 1, len(src)) if src[j] == indent + "}")
+            return "\n".join(src[s:e + 1])
+
+        lib = self.tmp / ("updater-lib-%s.sh" % self._testMethodName)
+        body = "set -u\n_OC_CC_STATUS=''; _OC_CC_LIVE=''; _OC_CC_EXPECTED=''\n"
+        for fn in ("_oc_bound_pin", "_registry_parity_ocjson", "_oc_root_dir",
+                   "_oc_already_converted", "_oc_retired_sweep_due",
+                   "_oc_retired_catchup_due", "_oc_catchup_pending_with_retired_marker",
+                   "_oc_repair_due", "_oc_run_retired_catchup", "_oc_cc_field",
+                   "oc_run_warn", "oc_convert_core_company"):
+            body += extract(fn) + "\n"
+        body += "_oc_proof_snapshot_before_convert() { return 0; }\n"
+        body += "oc_convert_core_company convert\nprintf 'STATUS=%s\\n' \"$_OC_CC_STATUS\"\n"
+        lib.write_text(body, encoding="utf-8")
+        env = dict(os.environ)
+        env.update({"HOME": str(self.root.parent),
+                    "PATH": str(self.stub) + os.pathsep + env.get("PATH", ""),
+                    "STUB_BOX": str(self.root), "STUB_JOBS": str(self.stub / "jobs.json"),
+                    "SKILLS_DIR": str(REPO), "EXTRACTED_DIR": "", "ONBOARDING_DIR": "",
+                    "LOG_FILE": str(self.tmp / "updater.log"),
+                    "OPENCLAW_ROOT": str(self.root), "OC_ROOT": str(self.root),
+                    "OC_CONFIG": str(self.root)})
+        for key in ("MC_COMPANY_ID", "DATABASE_PATH", "DASHBOARD_DB_PATH", "CC_APP_DIR"):
+            env.pop(key, None)
+        return subprocess.run(["bash", str(lib)], capture_output=True, text=True,
+                              timeout=600, env=env)
+
+    def test_shape_b_box_is_reheaded_by_the_updater_then_fast_skips(self):
+        self.box("upd-shapeb")
+        b = self.evidence_board()
+        _result, checks = self.prove()
+        self.assertFalse(checks[9]["ok"], checks[9]["detail"])  # shape B: wrong heads, old receipt says done
+        proc = self.run_updater()
+        out = proc.stdout + proc.stderr
+        self.assertNotIn("consolidation skipped", out, out)
+        self.assertIn("STATUS=consolidated", out, out)
+        self.assert_headed(b)
+        _result, checks = self.prove()
+        self.assertTrue(_result["ok"], _result["checks"])
+        settled = b.dump()
+        proc = self.run_updater()  # converged: prove passes, fast skip, no writes
+        out = proc.stdout + proc.stderr
+        self.assertIn("already consolidated", out, out)
+        self.assertIn("STATUS=consolidated", out, out)
+        self.assertEqual(b.dump(), settled)
+
+    def test_unfixable_box_records_unfinished_not_consolidated(self):
+        self.box("upd-unfixable")
+        b = self.evidence_board()
+        self.apply()
+        rc = json.loads((self.root / "workspace" / ".core-company-convert.receipt.json").read_text())
+        row = next(r for r in rc["retired"] if r.get("done") and not r.get("restored") and r.get("archived_to"))
+        folder = Path(row["archived_to"])
+        self.assertTrue(folder.is_dir(), row)
+        shutil.move(str(folder), str(self.root / "gone" / folder.name))  # cond3 truly fails now
+        proc = self.run_updater()
+        out = proc.stdout + proc.stderr
+        self.assertNotIn("consolidation skipped", out, out)
+        self.assertIn("retire-pending", out, out)
+        self.assertIn("3 retired rows archived", out, out)
+        self.assertIn("STATUS=failed", out, out)  # recorded word: never consolidated
+
+    def test_no_command_center_box_records_consolidated(self):
+        self.box("upd-none")
+        shutil.rmtree(self.data)
+        (self.root / "skills" / ".command-center-state").write_text(
+            "state=absent\ndir=\nhead=\nbranch=\nchecked_utc=2026-12-22T00:00:00Z\n")
+        state_path = self.root / "workspace" / ".workforce-build-state.json"
+        state = json.loads(state_path.read_text())
+        state.pop("commandCenterRoot", None)
+        state_path.write_text(json.dumps(state))
+        proc = self.run_updater()
+        out = proc.stdout + proc.stderr
+        self.assertIn("already consolidated", out, out)
+        self.assertIn("STATUS=consolidated", out, out)
 
 del Consolidated  # a base class, not a test case
 if __name__ == "__main__":

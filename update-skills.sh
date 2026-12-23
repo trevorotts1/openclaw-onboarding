@@ -7708,8 +7708,22 @@ oc_dec8_core_company_step() {
     _d8_marker_due="$(OC_CONVERTER_PY="$_py" _oc_catchup_pending_with_retired_marker)"
     [ "$_d8_marker_due" = "yes" ] && _d8_catchup_due="yes"
   fi
+  # U26: the marker alone never earns the skip. An already-converted box
+  # still proves itself (--prove-consolidated, every condition); only a
+  # PASS keeps the fast skip. A fail or an unproven result falls through
+  # to the plan/apply below, and the recorded word comes from that apply.
+  local _d8_prove_ok="no" _d8_prove_out="" _d8_prove_rc=0
+  if declare -F _oc_already_converted >/dev/null 2>&1 \
+     && [ "$(_oc_already_converted)" = "yes" ]; then
+    _d8_prove_out="$(python3 "$_py" --root "$(_oc_root_dir)" --prove-consolidated 2>/dev/null)" || _d8_prove_rc=$?
+    if [ "$_d8_prove_rc" -eq 0 ] \
+       && printf '%s\n' "$_d8_prove_out" | grep -q "PROVE-CONSOLIDATED: PASS"; then
+      _d8_prove_ok="yes"
+    fi
+  fi
   if declare -F _oc_already_converted >/dev/null 2>&1 \
      && [ "$(_oc_already_converted)" = "yes" ] \
+     && [ "$_d8_prove_ok" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
           || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
      && [ "$(OC_CONVERTER_PY="$_py" _oc_repair_due)" != "yes" ] \
@@ -8723,8 +8737,23 @@ oc_convert_core_company() {
     _cc_marker_catchup_due="$(OC_CONVERTER_PY="$py" _oc_catchup_pending_with_retired_marker)"
     [ "$_cc_marker_catchup_due" = "yes" ] && _cc_catchup_due="yes"
   fi
+  # U26: the marker alone never earns the skip. An already-converted box
+  # still proves itself (--prove-consolidated, every condition); only a
+  # PASS keeps the fast skip. A fail or an unproven result falls through
+  # to the plan/apply below, and the recorded word comes from that apply
+  # (consolidated only when the apply's own proof passes).
+  _cc_prove_ok="no"; _cc_prove_out=""; _cc_prove_rc=0
+  if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
+     && [ "$(_oc_already_converted)" = "yes" ]; then
+    _cc_prove_out="$(python3 "$py" --root "$(_oc_root_dir)" --prove-consolidated 2>/dev/null)" || _cc_prove_rc=$?
+    if [ "$_cc_prove_rc" -eq 0 ] \
+       && printf '%s\n' "$_cc_prove_out" | grep -q "PROVE-CONSOLIDATED: PASS"; then
+      _cc_prove_ok="yes"
+    fi
+  fi
   if [ "$mode" != "check" ] && declare -F _oc_already_converted >/dev/null 2>&1 \
      && [ "$(_oc_already_converted)" = "yes" ] \
+     && [ "$_cc_prove_ok" = "yes" ] \
      && { ! declare -F _oc_retired_sweep_due >/dev/null 2>&1 \
           || [ "$(_oc_retired_sweep_due)" != "yes" ]; } \
      && [ "$(OC_CONVERTER_PY="$py" _oc_repair_due)" != "yes" ] \

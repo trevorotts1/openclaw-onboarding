@@ -109,6 +109,15 @@ class RetiredFolders(unittest.TestCase):
         write_json(self.stub / "jobs.json", CANONICAL_JOBS)
         dst = self.tmp / name / ".openclaw"
         shutil.copytree(self.base, dst)
+        # Shaped folders + the board a real box carries (prove 3/5/9);
+        # copytree of the base does not carry the sibling board along.
+        from test_core_ceo_routing import make_cc_db
+        make_cc_db(dst)
+        for aid in json.loads((dst / "openclaw.json").read_text())["agents"]["entries"]:
+            if aid.startswith("dept-") and aid not in (
+                    "dept-rescue-rangers", "dept-presentations", "dept-podcast",
+                    "dept-master-orchestrator"):
+                make_agent_folder(dst, aid)
         return dst
 
     def run_conv(self, root, extra=None):
@@ -185,6 +194,10 @@ class RetiredFolders(unittest.TestCase):
         live = set(self.entries(root))
         for aid in live:  # every live agent gets a shaped folder
             make_agent_folder(root, aid)
+        # The first conversion archived these folders; the leftovers this
+        # test plants are ones that conversion never archived.
+        for aid in RETIRED:
+            shutil.rmtree(root / "agents-retired" / aid, ignore_errors=True)
         before = {aid: manifest(make_agent_folder(root, aid)) for aid in RETIRED}
         # Real Mac receipt retires dept-no-custom-teams as a placeholder
         # phantom; fixture roster never had it, so record that row here.
@@ -309,6 +322,9 @@ class RetiredFolders(unittest.TestCase):
         live = set(self.entries(root))
         for aid in live:
             make_agent_folder(root, aid)
+        # The first conversion archived this folder; the leftover planted
+        # below is one that conversion never archived.
+        shutil.rmtree(root / "agents-retired" / "dept-video", ignore_errors=True)
         folder = make_agent_folder(root, "dept-video")
         ws_skills = folder / "workshop-skills" / "alpha"
         ws_skills.mkdir(parents=True, exist_ok=True)
@@ -391,6 +407,9 @@ class RetiredFolders(unittest.TestCase):
         self.assert_consolidated(self.run_conv(root))
         for aid in set(self.entries(root)):
             make_agent_folder(root, aid)
+        # The first conversion archived this folder; the leftover planted
+        # below is one that conversion never archived.
+        shutil.rmtree(root / "agents-retired" / "dept-video", ignore_errors=True)
         folder = make_agent_folder(root, "dept-video")
         sop_body = "# Client onboarding SOP\n\nStep one: welcome the new client.\n"
         (folder / "workshop-skills").mkdir(parents=True, exist_ok=True)
@@ -425,6 +444,9 @@ class RetiredFolders(unittest.TestCase):
         self.assert_consolidated(self.run_conv(root))
         for aid in set(self.entries(root)):
             make_agent_folder(root, aid)
+        # The first conversion archived this folder; the leftover planted
+        # below is one that conversion never archived.
+        shutil.rmtree(root / "agents-retired" / "dept-video", ignore_errors=True)
         folder = make_agent_folder(root, "dept-video")
         (folder / "my-SOP.md").write_text("client SOP v1\n", encoding="utf-8")
         head_ws = Path(self.entries(root)["dept-creative-media"]["workspace"])
@@ -442,12 +464,16 @@ class RetiredFolders(unittest.TestCase):
         self.assert_consolidated(self.run_conv(root))
         for aid in set(self.entries(root)):
             make_agent_folder(root, aid)
+        # The first conversion archived this folder; the leftover planted
+        # below is one that conversion never archived.
+        shutil.rmtree(root / "agents-retired" / "dept-video", ignore_errors=True)
         folder = make_agent_folder(root, "dept-video")
         (folder / "MEMORY.md").write_text("only-in-retired\n", encoding="utf-8")
         # make the P5 carry-home path a FILE so copy/mkdir fails
         head_ws = Path(self.entries(root)["dept-creative-media"]["workspace"]) if "dept-creative-media" in self.entries(root) else None
         if head_ws is None:
             self.skipTest("head not registered in fixture")
+        shutil.rmtree(root / "workspace" / "memory" / "r1-carry", ignore_errors=True)
         (root / "workspace" / "memory" / "r1-carry").parent.mkdir(parents=True, exist_ok=True)
         (root / "workspace" / "memory" / "r1-carry").write_text("blocker\n", encoding="utf-8")
         proc = self.run_conv(root)
@@ -469,6 +495,9 @@ class RetiredFolders(unittest.TestCase):
         live = set(self.entries(root))
         for aid in live:
             make_agent_folder(root, aid)
+        # The first conversion archived this folder; the leftover planted
+        # below is one that conversion never archived.
+        shutil.rmtree(root / "agents-retired" / "dept-video", ignore_errors=True)
         folder = make_agent_folder(root, "dept-video")
         receipt_only = "k9-receipt-only-memory\n"
         ro_digest = hashlib.sha256(receipt_only.encode()).hexdigest()
@@ -493,6 +522,15 @@ class RetiredFolders(unittest.TestCase):
         # Given-root twin of E: suffix after E's .openclaw segment.
         twin = root / "workspace" / "departments" / "technology-automation"
         twin.mkdir(parents=True, exist_ok=True)
+        # A real department folder carries the shared core copies; seed E
+        # with the head folder's own bytes so the stale-copy heal (which
+        # fills missing workspace copies) has nothing to write into E.
+        _head_ws0 = Path(head_ws_text)
+        for _name in ("AGENTS.md", "TOOLS.md", "USER.md"):
+            _src = _head_ws0 / _name
+            if _src.is_file():
+                (e_ws / _name).write_bytes(_src.read_bytes())
+        e_before = manifest(sentinel)
         cfg["agents"]["entries"][head_id]["workspace"] = str(e_ws)
         mem = cfg["agents"]["entries"][head_id].get("memory")
         if not isinstance(mem, dict):
@@ -739,6 +777,9 @@ class RetiredFolders(unittest.TestCase):
         self.assert_consolidated(self.run_conv(root))
         for aid in set(self.entries(root)):
             make_agent_folder(root, aid)
+        # The first conversion archived this folder; the leftover planted
+        # below is one that conversion never archived.
+        shutil.rmtree(root / "agents-retired" / "dept-video", ignore_errors=True)
         make_agent_folder(root, "dept-video")
         db = root / "state" / "openclaw.sqlite"
         db.parent.mkdir(parents=True, exist_ok=True)

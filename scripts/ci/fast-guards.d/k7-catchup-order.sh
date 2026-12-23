@@ -227,8 +227,12 @@ OUT="$(run_exit "$BA" fatal x)"; RC=$?
 [ "$RC" -eq 2 ] || fail "(a) expected rc=2 (GHL fatal), got rc=$RC: $OUT"
 printf '%s\n' "$OUT" | grep -q "catchup-retired before the GHL gate" \
   || fail "(a) catch-up did not run on the content-current path: $OUT"
-printf '%s\n' "$OUT" | grep -q "catchup-retired: consolidated" \
-  || fail "(a) catch-up did not consolidate: $OUT"
+# completed=false: catch-up archives the folder, but the receipt is
+# unfinished so prove condition 6 fails and no run may say consolidated.
+printf '%s\n' "$OUT" | grep -q "catchup-retired reported STATUS=retire-pending" \
+  || fail "(a) catch-up did not run: $OUT"
+printf '%s\n' "$OUT" | grep -q "6 receipt finished" \
+  || fail "(a) catch-up outcome does not name condition 6: $OUT"
 assert_archived "$BA" "(a)" "completed=false+GHL-fatal" "$OUT"
 
 # --- (b) completed=True + GHL ok => catch-up archives, rc=0 ------------------
@@ -267,8 +271,10 @@ assert_archived "$BD" "(d)" "half-converted convert path" "$OUT"
 BE="$(fresh_copy boxE)"; set_state "$BE" false retired; plant_shaped "$BE"
 OUT="$(run_convert "$BE")"; RC=$?
 [ "$RC" -eq 0 ] || fail "(e) convert rc!=0: $OUT"
-printf '%s\n' "$OUT" | grep -q "catchup-retired: consolidated" \
-  || fail "(e) dead-zone box did not run catch-up: $OUT"
+printf '%s\n' "$OUT" | grep -q "catchup-retired reported STATUS=retire-pending" \
+  || fail "(e) dead-zone catch-up did not run: $OUT"
+printf '%s\n' "$OUT" | grep -q "6 receipt finished" \
+  || fail "(e) dead-zone outcome does not name condition 6: $OUT"
 assert_archived "$BE" "(e)" "completed=false dead zone" "$OUT"
 
 # --- (f) oc_dec8_core_company_step dead zone ---------------------------------
@@ -278,8 +284,8 @@ OUT="$(run_dec8 "$BF")"; RC=$?
 [ "$RC" -eq 0 ] || fail "(f) dec8 step rc!=0: $OUT"
 printf '%s\n' "$OUT" | grep -q "catchup-retired" \
   || fail "(f) dec8 did not run catch-up for dead-zone box: $OUT"
-grep -q "core-company.*consolidated.*catchup-retired" "$TMP/dec8-steps.txt" \
-  || fail "(f) dec8 step record lacks catchup-retired consolidated: $(cat "$TMP/dec8-steps.txt" 2>/dev/null)"
+grep -q "core-company.*failed.*catchup-retired" "$TMP/dec8-steps.txt" \
+  || fail "(f) dec8 step record lacks catchup-retired failed (cond6 unfinished): $(cat "$TMP/dec8-steps.txt" 2>/dev/null)"
 assert_archived "$BF" "(f)" "dec8 completed=false dead zone" "$OUT"
 
 echo "k7-catchup-order: PASS"

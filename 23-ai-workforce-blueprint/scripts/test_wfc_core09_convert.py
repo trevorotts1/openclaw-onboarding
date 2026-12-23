@@ -312,6 +312,18 @@ def build_tree(root, stub_dir):
     cap = root / "scripts" / "oc-sqlite-store-cap.py"
     cap.parent.mkdir(parents=True, exist_ok=True)
     cap.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+    # A real converted box carries shaped folders for every specialty agent
+    # and a Command Center board its conversion reconciles; direct
+    # build_tree boxes (k6/k7, a20, canary bases) need the same completion
+    # copy_tree/fresh already do, or prove fails conditions 3/5/9.
+    from test_core_ceo_routing import make_cc_db
+    from test_r1_retired_folders import make_agent_folder
+    make_cc_db(root)
+    for aid in entries:
+        if aid.startswith("dept-") and aid not in (
+                "dept-rescue-rangers", "dept-presentations", "dept-podcast",
+                "dept-master-orchestrator"):
+            make_agent_folder(root, aid)
     return root
 
 
