@@ -49,7 +49,8 @@ _FIELD = re.compile(r"\$(\w+)(?:\.(\w+))?")
 # A button or link may only hold a web address, a page of the same site, a place on the page,
 # or the id of a popup; never a script.
 _TARGETS = {"href": re.compile(r"https?://[^\s/]\S*|/(?!/)\S*|#\S*"), "popup": re.compile(r"[A-Za-z][\w-]*")}
-_MONEY = "[$¢-¥₠-⃏]"
+# shortcut: an amount spelled out ("ninety dollars") passes; add it when a real run shows one.
+_MONEY = "[$\u00a2-\u00a5\u20a0-\u20cf]"
 _PRICE = re.compile(r"%s\s*\d|\d\s*%s|\b(?:USD|EUR|GBP|CAD|AUD)\s*\d|\d\s*(?:USD|EUR|GBP|CAD|AUD|dollars?|euros?)\b"
                     % (_MONEY, _MONEY), re.I)
 

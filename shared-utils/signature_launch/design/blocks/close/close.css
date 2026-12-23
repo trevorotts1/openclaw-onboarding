@@ -299,20 +299,13 @@
     max-width: var(--sl-measure-desktop);
   }
 
-  .sl-letter-photo {
-    grid-template-columns: 11fr 9fr;
-  }
-
   .sl-letter-photo .sl-letter-image {
-    aspect-ratio: 2 / 1;
+    aspect-ratio: 4 / 3;
   }
 
   .sl-letter-photo .sl-letter-message {
-    display: grid;
-    align-content: center;
-    align-self: stretch;
-    padding: var(--sl-section-rhythm) var(--sl-space-10) var(--sl-section-rhythm) var(--sl-section-rhythm);
-    background: linear-gradient(to left, transparent, color-mix(in srgb, var(--sl-close-tint) 88%, transparent) var(--sl-space-10), var(--sl-close-tint));
+    padding-left: var(--sl-section-rhythm);
+    padding-right: var(--sl-section-rhythm);
   }
 
   .sl-letter-photo + .sl-letter-body {
@@ -368,9 +361,26 @@
   }
 }
 
-/* ---------- Desktop: the levels stand side by side, each a step taller */
+/* ---------- Desktop: the words move to the side of the photo, and the levels stand
+   side by side, each a step taller */
 
 @media (min-width: 64em) {
+  .sl-letter-photo {
+    grid-template-columns: 11fr 9fr;
+  }
+
+  .sl-letter-photo .sl-letter-image {
+    aspect-ratio: 2 / 1;
+  }
+
+  .sl-letter-photo .sl-letter-message {
+    display: grid;
+    align-content: center;
+    align-self: stretch;
+    padding: var(--sl-section-rhythm) var(--sl-space-10) var(--sl-section-rhythm) var(--sl-section-rhythm);
+    background: linear-gradient(to left, transparent, color-mix(in srgb, var(--sl-close-tint) 88%, transparent) var(--sl-space-10), var(--sl-close-tint));
+  }
+
   .sl-levels {
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
