@@ -26,20 +26,28 @@ class PlanError(ValueError):
     """The form-dependency plan cannot build a form; nothing is sent to Skill 6."""
 
 
+# GHL custom-field dataType -> the native simple field type Skill 6's forms.configure edits.
+GHL_FIELD_TYPES = {"TEXT": "text", "EMAIL": "email", "DATE": "date", "SINGLE_OPTIONS": "select",
+                   "PHONE": "text", "NUMBER": "text"}
+# Skill 6 finds an existing field by its placeholder and current query key. The F24 plan carries the
+# field's label and field key; the hidden Tags object field is looked for by the anchors below.
+TAGS_FIELD_ANCHORS = {"field_type": "text", "current_placeholder": "Tags", "current_query_key": "tags"}
+
+
 def read_plan(raw):
     """Parse and minimally check the F24 form-dependency plan kept at `plan_file`."""
     try:
         plan = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
     except (ValueError, UnicodeDecodeError):
         raise PlanError("the form plan is not readable JSON") from None
-    if not isinstance(plan, dict) or not isinstance(plan.get("fields"), list):
-        raise PlanError("the form plan needs a fields list")
+    if not isinstance(plan, dict) or not isinstance(plan.get("custom_fields"), list):
+        raise PlanError("the form plan needs its custom_fields list")
     return plan
 
 
 def _plan_fields(plan):
     fields = {}
-    for item in plan["fields"]:
+    for item in plan["custom_fields"]:
         if not isinstance(item, dict):
             raise PlanError("every field in the plan is an object")
         key = item.get("key") or item.get("field_key")
@@ -51,24 +59,32 @@ def _plan_fields(plan):
     return fields
 
 
+def _anchors(item):
+    data_type = str(item.get("data_type") or "").upper()
+    return {"field_type": item.get("field_type") or GHL_FIELD_TYPES.get(data_type) or "text",
+            "current_placeholder": item.get("current_placeholder") or item.get("label"),
+            "current_query_key": item.get("current_query_key") or item.get("field_key")}
+
+
 def configure_fields(plan, page_key, version):
     """The `forms.configure` field edits: hidden query-key fields and the hidden Tags version mark."""
     fields = _plan_fields(plan)
     out = []
     for hidden in marks.hidden_fields(page_key, version):
         if hidden["key"] == marks.TAGS_FIELD:
-            item = fields.get(marks.TAGS_FIELD) or plan.get("tags_field") or {}
-            entry = {"field": marks.TAGS_FIELD, "hidden": True, "required": False, "hidden_value": hidden["preset"]}
+            inventory = dict(TAGS_FIELD_ANCHORS)
+            supplied = fields.get(marks.TAGS_FIELD) or plan.get("tags_field")
+            if isinstance(supplied, dict):
+                inventory.update({key: value for key, value in supplied.items()
+                                  if key in TAGS_FIELD_ANCHORS and isinstance(value, str) and value})
+            entry = {"field": marks.TAGS_FIELD, "hidden": True, "required": False,
+                     "hidden_value": hidden["preset"], **inventory}
         else:
             item = fields.get(hidden["key"])
             if item is None:
                 raise PlanError(f"the plan has no {hidden['key']} field; run form.prerequisites first")
             entry = {"field": item.get("label") or hidden["key"], "hidden": True, "required": False,
-                     "query_key": hidden["query_key"]}
-        if isinstance(item, dict):
-            for name in ("field_type", "current_placeholder", "current_query_key"):
-                if item.get(name):
-                    entry[name] = item[name]
+                     "query_key": hidden["query_key"], **{key: value for key, value in _anchors(item).items() if value}}
         out.append(entry)
     return out
 

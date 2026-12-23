@@ -114,9 +114,9 @@ class TestFormBuild(unittest.TestCase):
                          (configure["target"], configure["expected_revision"]))
         self.assertEqual([
             {"field": "Visit reference", "hidden": True, "required": False, "query_key": "visit_ref",
-             "field_type": "text", "current_placeholder": "Visit reference", "current_query_key": "zhc_ufa_visit_ref"},
+             "field_type": "text", "current_placeholder": "Visit reference", "current_query_key": "zhc_visit_ref"},
             {"field": "Audience", "hidden": True, "required": False, "query_key": "aud",
-             "field_type": "text", "current_placeholder": "Audience", "current_query_key": "zhc_ufa_aud"},
+             "field_type": "text", "current_placeholder": "Audience", "current_query_key": "zhc_aud"},
             {"field": "Tags", "hidden": True, "required": False, "hidden_value": "ufa-solo-a",
              "field_type": "text", "current_placeholder": "Tags", "current_query_key": "tags"},
         ], configure["inputs"]["operation_inputs"]["fields"])
@@ -156,13 +156,13 @@ class TestFormBuild(unittest.TestCase):
         self.assertEqual({"settings": {"save_progress": False}}, skill.handled[3]["inputs"]["operation_inputs"])
         self.assertEqual("form-ufa-solo-a-form", skill.handled[3]["target"]["id"])
 
-    def test_a_plan_without_a_tags_field_inventory_still_carries_the_hidden_version_mark(self):
-        bare = json.loads(PLAN)
-        bare.pop("tags_field")
-        self.host.keep_file("client-a", "run-a", "form-dependency-plan.json", json.dumps(bare).encode("utf-8"))
+    def test_a_plan_with_a_tags_field_inventory_overrides_the_default_anchors(self):
+        self.host.keep_file("client-a", "run-a", "form-dependency-plan.json", plan(
+            tags_field={"current_placeholder": "Tags (hidden)", "current_query_key": "contact_tags"}))
         builder, skill = self.builder()
         self.assertEqual("done", builder.handle(self.ask())["state"])
-        self.assertEqual({"field": "Tags", "hidden": True, "required": False, "hidden_value": "ufa-solo-a"},
+        self.assertEqual({"field": "Tags", "hidden": True, "required": False, "hidden_value": "ufa-solo-a",
+                          "field_type": "text", "current_placeholder": "Tags (hidden)", "current_query_key": "contact_tags"},
                          skill.handled[1]["inputs"]["operation_inputs"]["fields"][-1])
 
     def test_a_missing_plan_is_refused_and_skill6_is_not_called(self):
@@ -172,14 +172,16 @@ class TestFormBuild(unittest.TestCase):
         self.assertTrue(result["recovery_action"])
         self.assertEqual([], skill.handled)
 
-    def test_a_plan_without_the_visit_reference_is_refused_before_skill6(self):
-        self.host.keep_file("client-a", "run-a", "form-dependency-plan.json", plan(
-            fields=[item for item in json.loads(PLAN)["fields"] if item["key"] != "visit_ref"]))
-        builder, skill = self.builder()
-        result = builder.handle(self.ask())
-        self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]))
-        self.assertIn("visit_ref", result["message"])
-        self.assertEqual([], skill.handled)
+    def test_a_plan_without_the_visit_reference_or_the_audience_field_is_refused_before_skill6(self):
+        for missing in ("visit_ref", "aud"):
+            with self.subTest(missing=missing):
+                self.host.keep_file("client-a", "run-a", "form-dependency-plan.json", plan(
+                    custom_fields=[item for item in json.loads(PLAN)["custom_fields"] if item["key"] != missing]))
+                builder, skill = self.builder()
+                result = builder.handle(self.ask())
+                self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]))
+                self.assertIn(missing, result["message"])
+                self.assertEqual([], skill.handled)
 
     def test_a_plan_that_is_not_readable_is_refused(self):
         self.host.keep_file("client-a", "run-a", "form-dependency-plan.json", b"not json")
