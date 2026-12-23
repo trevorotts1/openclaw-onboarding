@@ -2,18 +2,16 @@
 import copy
 import importlib.util
 import json
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
-from ufa.core.contracts import records  # noqa: E402
+from ufa.core.contracts import records, stand_ins  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
-BUILD_VERSION_B = REPO / "71-blackceo-signature-page" / "scripts" / "build_version_b.py"
+SKILL71 = REPO / "71-blackceo-signature-page"
 SHARED_SUPPORT = REPO / "shared-utils" / "signature_launch" / "design" / "version_b" / "tests" / "support.py"
 
 
@@ -191,30 +189,33 @@ class TestVersionB(unittest.TestCase):
         self.assertNotIn("--approved-copy", called[0])
 
 
+class RealBuilderHost(rig.ScriptedSkill71Host):
+    """The rig's host, with the real build_version_b.py; every other Skill 71 script stays scripted."""
+
+    def __init__(self, folder, **more):
+        super().__init__(folder, skills={71: str(SKILL71)}, **more)
+
+    def _child(self, argv, environment, folder, input_text, timeout_seconds):
+        if Path(argv[1]).name != "build_version_b.py":
+            return super()._child(argv, environment, folder, input_text, timeout_seconds)
+        return stand_ins._real_child(argv, {**environment, "TMPDIR": self.folder.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"},
+                                     folder, input_text, timeout_seconds)
+
+
 class TestTheRealVersionBBuilder(unittest.TestCase):
     def test_fu6_the_real_builder_builds_idea_b0_from_the_pages_words_files(self):
         spec = importlib.util.spec_from_file_location("f22_fu6_shared_support", str(SHARED_SUPPORT))
         support = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(support)
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        fixture = support.Fixture(Path(tmp.name) / "run")
-        words = Path("page/solo/version-b-changes.json")
-        approved = Path("page/solo/version-b-approved-copy.md")
-        (fixture.root / words).parent.mkdir(parents=True, exist_ok=True)
-        (fixture.root / words).write_text(json.dumps(support.B0_CHANGES), encoding="utf-8")
-        (fixture.root / approved).write_text("\n\n".join(support.APPROVED_B0) + "\n", encoding="utf-8")
-        done = subprocess.run(
-            [sys.executable, str(BUILD_VERSION_B), str(fixture.root),
-             "--page-key", "solo", "--from-revision", "1", "--idea", "B0",
-             "--reason", support.REASON, "--number-to-move", support.NUMBER, "--design-system", "2",
-             "--changes", str(fixture.root / words), "--approved-copy", str(fixture.root / approved)],
-            capture_output=True, text=True, timeout=120)
-        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
-        record = json.loads((fixture.root / "version-b.json").read_text(encoding="utf-8"))
-        self.assertEqual("B0", record["idea"])
-        page = (fixture.root / "responsive-html" / "index.html").read_text(encoding="utf-8")
-        self.assertIn(support.APPROVED_B0[0], page)
+        r = rig.Rig(self, host_class=RealBuilderHost)
+        run_dir = support.Fixture(r.host.run_folder(rig.CLIENT, rig.RUN)).root
+        write_words(r, changes=support.B0_CHANGES, approved="\n\n".join(support.APPROVED_B0) + "\n")
+        result = version_b(r)
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual("B0", json.loads((run_dir / "version-b.json").read_text(encoding="utf-8"))["idea"])
+        page = (Path(r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
+        for line in support.APPROVED_B0:
+            self.assertIn(line, page)
 
 
 class TestNoUncontrolledEditsOrLiveGeneration(unittest.TestCase):

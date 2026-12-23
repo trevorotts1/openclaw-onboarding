@@ -15,7 +15,7 @@
 
 1. Choose exactly one idea. The list, B0 to B8, is in `shared-utils/signature_launch/design/version_b/README.md`. A page's first test is B0, the second angle. After that the ledger offers the next idea, from this client's own results only.
 2. Write one reason in one sentence, and the one number the idea should move.
-3. Check what the idea needs. A new picture needs the owner's paid-picture approval. A proof strip needs real proof. Every word must already be approved copy. Save the approved words for this page as page/<page_key>/version-b-changes.json (the changes object of the Version B README) and the approved lines as page/<page_key>/version-b-approved-copy.md in the run folder before step 4.
+3. Check what the idea needs. A new picture needs the owner's paid-picture approval. A proof strip needs real proof. Every word must already be approved copy. Save the approved words for this page as `page/<page_key>/version-b-changes.json` (the changes object of the Version B README) and the approved lines as `page/<page_key>/version-b-approved-copy.md` in the run folder before step 4.
 4. Hand the idea over to be built (07-3-A). The builder uses `page.build_version_b`. Everything outside the idea stays as it was, and `version-b-diff.json` proves it.
 5. Take Version B through the same measured checks and the same look as Version A (UFA-07, page 2).
 6. When both have passed, hand the pair over for the test (07-3-B). UFA-05 registers it. UFA-03 starts the split inside Convert & Flow through Skill 6, on the owner's yes.

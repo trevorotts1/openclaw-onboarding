@@ -30,8 +30,10 @@ Beside the run-wide files (`copy/public-copy.md`, `copy/version-b-approved-copy.
 `version-b-request.json`), one run may hold several audience pages. Each page keeps its approved
 words in `page/<page_key>/version-b-changes.json` (a changes object: the request change keys of
 the table above, such as `copy` and `form_headline`) and its approved lines in
-`page/<page_key>/version-b-approved-copy.md`. Skill 71's page adapter passes them to this builder
-as `--changes` and `--approved-copy`.
+`page/<page_key>/version-b-approved-copy.md`. The engine's `page.build_version_b` command passes
+them to `build_version_b.py` as `--changes` and `--approved-copy`.
+The changes file holds the words of one idea: replace or remove it before the next idea on that page,
+because a change the asked idea does not name is refused.
 
 ## Building
 
