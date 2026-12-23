@@ -219,8 +219,9 @@ const matches = (el, list) => list.split(/,(?![^(]*\))/).some(one => {
     cls ? el.classList.includes(cls) : name in el.spec.attrs && (value === undefined || el.spec.attrs[name] === value));
 });
 class Style {
-  constructor(values) {
-    return new Proxy(this, {get: (_, key) => key === 'getPropertyValue' ? name => values[name] ?? 'normal'
+  constructor(values) {  // a browser computes "auto" to the pixels it takes up
+    return new Proxy(this, {get: (_, key) => key === 'getPropertyValue'
+      ? name => (values[name] === 'auto' ? '37px' : values[name] ?? 'normal')
       : values[String(key).replace(/[A-Z]/g, c => '-' + c.toLowerCase())]});
   }
 }
@@ -533,9 +534,13 @@ class Measured(Case):
             self.assertEqual(code == 0, passes, out)
             if not passes:
                 self.assertIn("contrast: h2 in section 2", failures[0])
-        page = Page()  # 18.66 px and bold is large type; 18 px is not
-        page.small.css.update({"font-weight": "700", "color": "#8A8A8A"})
-        self.assertOnly(page, "needs 4.5 to 1")
+        for step, weight, passes in (("lead", "700", True), ("lead", "400", False), ("small", "700", False)):
+            page = Page()  # 22.5 px on a phone: large type only when it is bold; 16 px never is
+            page.small.css.update({"font-size": f"var(--sl-text-{step})", "font-weight": weight, "color": "#8A8A8A"})
+            code, out, failures = self.check(page)
+            self.assertEqual(code == 0, passes, out)
+            if not passes:
+                self.assertIn("needs 4.5 to 1", failures[0])
 
     def test_words_on_a_photo_are_read_against_the_worst_of_the_photo(self):
         for shade, passes in (("#101010", True), ("#F0F0F0", False)):
@@ -547,6 +552,17 @@ class Measured(Case):
             if not passes:
                 self.assertIn("contrast: p.on-photo in section 1", failures[0])
 
+    def test_words_half_on_a_patch_they_cannot_be_read_on_fail(self):
+        for ink, shade, patch in (("#FAF6ED", "#101010", "#F0F0F0"), ("#101828", "#F0F0F0", "#101010")):
+            for patched in (False, True):
+                page = Page()
+                page.hero.shade = shade
+                if patched:
+                    page.opening.kids.append(El("div", box=(48, 340, 60, 30), css={"background-color": patch}))
+                page.opening.kids.append(words("p", "Doors open at nine.", "body", class_="on-photo", css={"color": ink},
+                                               box=(48, 340, 200, 30)))
+                self.assertEqual(self.check(page)[0], int(patched), (ink, patched))
+
     def test_see_through_words_are_read_as_they_show(self):
         for css in ({"opacity": "0.4"}, {"color": "rgba(16, 24, 40, 0.4)"}):
             page = Page()
@@ -556,7 +572,7 @@ class Measured(Case):
     def test_a_field_is_read_inside_its_border_with_its_placeholder(self):
         def field(placeholder):
             return El("input", type="email", placeholder="Your email", id="email", tall=48, css={
-                "font-size": "var(--sl-text-body)", "border-top-width": "2px", "border-color": "#101828",
+                "font-size": "var(--sl-text-body)", "border-top-width": "4px", "border-color": "#101828",
                 "background-color": "#FFFFFF", "--placeholder": placeholder})
         page = Page()
         page.close.kids.insert(3, field("#4A4A4A"))
@@ -619,6 +635,11 @@ class Measured(Case):
         page.hero.bytes, page.photo.bytes = 250 * KB + 100, 200 * KB
         self.assertOnly(page, ("picture weight: img in section 1: 250.1 KB, the limit is 250 KB", "(phone and desktop)"),
                         "picture weight: img in section 2: 200.0 KB, the limit is 160 KB")
+        page = Page()  # a bar above the opening does not take the opening's limit
+        page.body.kids.insert(0, El("section", words("p", "As seen in the test paper", "small"), id="bar",
+                                    css={"background-color": "var(--sl-color-ground-light)"}))
+        page.hero.bytes = 250 * KB
+        self.assertEqual(self.check(page)[0], 0)
         page = Page()
         page.photo.bytes, page.photo.attrs["src"] = None, "never-made.jpg"
         self.assertOnly(page, "picture weight: img in section 2: the picture could not be read")
@@ -626,12 +647,19 @@ class Measured(Case):
     def test_a_button_that_stays_on_the_screen(self):
         for position in ("fixed", "sticky"):
             page = Page()
-            bar = button("Save my seat now", class_="bar", box=(0, 784, 390, 60), css={"position": position})
+            bar = button("Save my seat now", class_="bar", box=(0, 784, 390, 60), css={
+                "position": position, "background-color": "var(--sl-color-ground-dark)", "color": "var(--sl-color-ground-light)"})
+            under = button("Read on", class_="under", box=(24, 240, 280, 60))
+            page.middle.kids.append(under)
             page.body.kids.append(bar)
             code, out, failures = self.check(page)
-            self.assertEqual((code, failures), (0, []), out)  # it covers other targets and words, and that is its place
-            bar.css["color"] = "#C9B25A"
+            self.assertEqual((code, failures), (0, []), out)  # it covers a button and dark words, and that is its place
+            bar.css["color"] = "#5A5A5A"
             self.assertOnly(page, "contrast: a.bar")
+            bar.css.update({"position": "static", "color": "var(--sl-color-ground-light)"})
+            failures = self.check(page)[2]
+            self.assertIn("tap target: a.under in section 2: 0 px from a.bar, needs 8 px (phone)", failures)
+            self.assertTrue(any(line.startswith("contrast: p.story in section 2") for line in failures), failures)
 
     def test_what_the_page_hides_is_not_measured_and_is_said(self):
         page = Page()
@@ -710,6 +738,13 @@ class Source(Case):
         self.assertIn("CODE: page.txt is 300.0 KB in 3 sections and needs 3 code blocks", out)
         self.assertEqual(self.report()["code"]["code_blocks"], 3)
         self.assertEqual(self.report()["failures"], [])
+        self.write("responsive-html/page.txt", part("1", 20) + part("2", 181) + "<canvas></canvas><script>fetch('/x')</script>"
+                   "<style>* { margin: 0 }</style>")
+        with mock.patch.object(vd.vp, "sync_playwright", None):
+            code, out = self.command()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: section size: section 2 is 181.0 KB of code; the limit is 180 KB", out)
+        self.assertIn("FAIL: Skill 6 method: the page is called vercel_embed", out)
 
     def test_a3_code_with_no_sections_cannot_be_cut(self):
         failures, _, facts = self.code("<p>" + "x" * 200 * KB + "</p>")

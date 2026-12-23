@@ -53,7 +53,7 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 REPORT = "validate-design.json"
 KB = 1024
 SECTION_KB = 180  # this build's working size for one part of a page; Skill 6's own limit for a block is 256
-PICTURE_KB = {"hero": 250, "other": 160}  # the web picture limits; the hero is the first section
+PICTURE_KB = {"hero": 250, "other": 160}  # the web picture limits; the hero is the section with the headline
 PHONE_HEIGHT = 844
 TAP_PX, TAP_APART_PX = 44, 8
 # The public "good" marks. A warning until Trevor makes them a bar: then add the line to failures.
@@ -154,7 +154,7 @@ MEASURE_JS = r"""(gapNames) => {
   const read = rules => {
     for (const rule of rules) {
       if (rule.selectorText) {
-        if (/:focus(?!-within)/.test(rule.selectorText)) focusRules.push(rule);
+        if (rule.selectorText.includes(':focus')) focusRules.push(rule);
       } else if (rule.cssRules && (!rule.media || matchMedia(rule.media.mediaText).matches)) read(rule.cssRules);
     }
   };
@@ -423,8 +423,9 @@ def measured_failures(screens, weights, rules, names):
             # Only running text can be too narrow: words that fill three lines even at the longest measure.
             if usual > high or (usual < low and sum(block["lines"]) >= 3 * high):
                 note("line length", device, block, f"{usual:.1f} characters a line, the limits are {low} to {high}")
+        hero = section_at(seen["headline"], seen["sections"]) if seen["headline"] else None
         for picture in seen["pictures"]:
-            limit = PICTURE_KB["hero" if section_at(picture["box"], seen["sections"]) == 1 else "other"]
+            limit = PICTURE_KB["hero" if hero and section_at(picture["box"], seen["sections"]) == hero else "other"]
             weight = weights.get(picture["url"])
             if weight is None:
                 note("picture weight", device, picture, "the picture could not be read")
