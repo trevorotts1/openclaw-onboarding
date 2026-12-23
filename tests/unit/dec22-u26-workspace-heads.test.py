@@ -1218,6 +1218,64 @@ class NoCommandCenter(Consolidated):
             if (self.home / d).is_dir():
                 (self.home / d).chmod(0o755)
 
+    # U35: the board runs on another machine, and an earlier local install left its stamps in the build state
+    STAMPS = dict(commandCenterStatus="done", commandCenterBranding=True, commandCenterDbPathParity=True,
+                  commandCenterEnvLocalProvisioned=True, commandCenterPhase1Done=True, commandCenterUrl="https://client-a.example",
+                  commandCenterFailureReason="phase=6: health check failed")
+    REMOTE = dict(commandCenterHosting="remote", commandCenterHostingNote="runs on the operator server, container-a")
+
+    def test_a_board_hosted_on_another_machine_does_not_block_the_convert(self):
+        self.bare("remote")
+        self.record(**self.STAMPS, **self.REMOTE)
+        looked = self.assert_none()["command_center"]["looked"]
+        self.assertIn("the board runs on another machine (commandCenterHosting=remote, commandCenterHostingNote): "
+                      "that board was not read", looked)
+        self.assertNotIn("container-a", self.run_conv(self.root, "--prove-consolidated", "--json").stdout, "the note was printed")
+        rc_path = self.root / "workspace" / ".core-company-convert.receipt.json"  # what the last run left on such a box
+        rc_path.write_text(json.dumps(dict(json.loads(rc_path.read_text()), completed=False, pending={"left": "heads proof"})))
+        _result, checks = self.prove()
+        self.assertEqual([n for n, c in checks.items() if c["ok"] is False], [6])
+        self.apply()
+        self.assertTrue(self.prove()[0]["ok"])
+        kept = {p: p.read_bytes() for p in (self.root / "openclaw.json", self.root / "workspace" / ".workforce-build-state.json")}
+        self.apply()
+        self.assertEqual({p: p.read_bytes() for p in kept}, kept, "a second run changed the box")
+
+    def test_remote_hosting_never_hides_a_command_center_that_is_here(self):
+        self.bare("remote-signs")
+        self.record(**self.STAMPS, **self.REMOTE)
+        plain = self.home.with_name("remote-signs-plain")
+        shutil.copytree(self.home, plain, symlinks=True)
+        self.assertEqual(self.prove()[0]["command_center"]["case"], "none", "the control: only the record of another machine")
+        app, unsaid = "projects/command-center/", "commandCenterHostingNote does not say where"
+        for name, plant, reason in (
+                ("the same stamps on a box that hosts its own", lambda: self.record(
+                    commandCenterHosting=None, commandCenterHostingNote=None), "the build state says one is installed (commandCenterBranding, "),
+                ("a note without the switch", lambda: self.record(commandCenterHosting="local"), "one is installed (commandCenterBranding, "),
+                ("the switch without a place", lambda: self.record(commandCenterHostingNote=None), unsaid),
+                ("the switch with a blank place", lambda: self.record(commandCenterHostingNote=" "), unsaid),
+                ("the switch with a place that is no text", lambda: self.record(commandCenterHostingNote=True), unsaid),
+                ("a recorded folder on this box", lambda: self.record(commandCenterRoot="/srv/board"),
+                 "the build state says one is installed (commandCenterRoot)"),
+                ("an app folder", lambda: self.put(app + "package.json", '{"name": "mission-control"}'), "an app folder is at"),
+                ("a leftover database", lambda: self.put(app + "data/mission-control.db", "left over"), "a database file is left at"),
+                ("a service", lambda: self.put("Library/LaunchAgents/com.example.mission-control.plist"), "is the Command Center's"),
+                ("a pm2 app", lambda: self.put(".pm2/dump.pm2", '[{"name": "mission-control"}]'), "pm2 lists the app mission-control"),
+                ("the updater's marker", lambda: self.put(".openclaw/skills/.command-center-state", "state=clean\ndir=/srv/cc\n"),
+                 "the updater's marker says one is installed"),
+                ("a broken pm2 list", lambda: self.put(".pm2/dump.pm2", "null"), "pm2's list in")):
+            with self.subTest(name):
+                shutil.rmtree(self.home)
+                shutil.copytree(plain, self.home, symlinks=True)
+                plant()
+                self.assert_unproven(reason)
+        shutil.rmtree(self.home)
+        shutil.copytree(plain, self.home, symlinks=True)
+        (self.root / "data").mkdir(exist_ok=True)
+        self.evidence_board(self.root / "data" / "mission-control.db")  # a real board here, still headed by the old company
+        result, checks = self.prove()
+        self.assertEqual((result["command_center"]["case"], checks[9]["ok"], result["ok"]), ("board", False, False), checks[9]["detail"])
+
     def test_an_unreadable_database_and_two_unnamed_boards_still_fail_an_apply(self):
         self.bare("unreadable")
         db = self.put(".openclaw/data/mission-control.db", "SQLite format 3\0" + "\0" * 5000)

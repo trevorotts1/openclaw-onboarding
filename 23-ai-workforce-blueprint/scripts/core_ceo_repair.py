@@ -688,6 +688,7 @@ _CC_NAMED = re.compile(r"(?<![a-z0-9])(?:%s|watchdog-cc)(?![a-z0-9])" % "|".join
 # commandCenter* build-state fields written BEFORE an install lands anything: the address asked for
 # (interview-launch.py seeds it with the identity), the product name, why an install failed, pm2 installed.
 _CC_NOT_YET = ("commandCenterUrl", "commandCenterName", "commandCenterFailureReason", "commandCenterPhase1Done")
+_CC_FOLDERS = ("commandCenterRoot", "commandCenterPath")  # these name a folder on THIS box, maybe one no list knows
 
 def _at(root, raws):
     """Each ``~/`` path under this HOME and under the root's own home (/data on a container box)."""
@@ -870,7 +871,11 @@ def cc_presence(root):
     none      this box has no Command Center. That needs positive proof of ALL of these: no app folder at
               any place this repository knows, no service (a process working in one, a launchd or systemd
               unit, a pm2 app), no non-empty database file at any board place, and no record of an install,
-              here or outside this container. ``looked`` says what was read.
+              here or outside this container. ``looked`` says what was read. One record is no install HERE:
+              the build state's commandCenterHosting=remote (the switch the installer and the updater obey)
+              with a commandCenterHostingNote that says where the board runs. The stamps an earlier local
+              install left beside it are then history. It clears no other look, and ``looked`` says that the
+              remote board was not read.
     unproven  anything else, a place that could not be read included. ``why`` names every reason.
 
     ``empty`` lists 0-byte database files: not databases, but named. Read-only: files only, no pm2 or
@@ -984,16 +989,23 @@ def cc_presence(root):
     def build_state():  # run-full-install.sh writes these fields as it installs
         path = root / "workspace" / ".workforce-build-state.json"
         state = json.loads(path.read_text(encoding="utf-8")) if _stat(path) else {}
+        remote, note = state.get("commandCenterHosting") == "remote", state.get("commandCenterHostingNote")
+        elsewhere = remote and isinstance(note, str) and bool(note.strip())
         claims = sorted(k for k, v in state.items() if k.startswith("commandCenter") and v and k not in _CC_NOT_YET
-                        and (k, v) not in (("commandCenterStatus", "pending"), ("commandCenterStatus", "failed")))
+                        and (k, v) not in (("commandCenterStatus", "pending"), ("commandCenterStatus", "failed"))
+                        and (not elsewhere or k in _CC_FOLDERS))
         if claims:
-            said.append("the build state says one is %s (%s)" % (
-                "hosted on another machine" if state.get("commandCenterHosting") == "remote" else "installed", ", ".join(claims)))
+            said.append("the build state says one is %s (%s)%s" % (
+                "hosted on another machine" if remote and not elsewhere else "installed", ", ".join(claims),
+                " and commandCenterHostingNote does not say where" if remote and not elsewhere else ""))
+        return elsewhere
 
     attempt("the updater's marker .command-center-state", marker)
-    attempt("the build state .workforce-build-state.json", build_state)
+    elsewhere = attempt("the build state .workforce-build-state.json", build_state)
     out["looked"] = ("%d app folders, %d database places, %d running processes, %d service files, pm2's saved list, "
-                     "the updater's marker, the build state" % (len(places), len(boards), len(cwds), units))
+                     "the updater's marker, the build state" % (len(places), len(boards), len(cwds), units)) + (
+                         ", which says the board runs on another machine (commandCenterHosting=remote, "
+                         "commandCenterHostingNote): that board was not read" if elsewhere else "")
     out["case"], out["why"] = ("unproven", "; ".join(dict.fromkeys(said))) if said else ("none", "")
     return out
 
