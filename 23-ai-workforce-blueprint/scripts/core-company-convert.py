@@ -8133,6 +8133,9 @@ def _reconcile_receipt_rows_with_live(box, receipt):
             _mark_row_restored(row, now)
             _drop_obligation(box, aid, archived_to)
             changed.append(aid)
+    if changed:
+        print("%s live again with its own folder since it was retired, receipt row marked restored: %s"
+              % (P, ", ".join(changed)))
     return changed
 
 
@@ -9651,6 +9654,9 @@ def _do_convert(box):
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan2)
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
+        # U35: live == expected holds here, so a done row that is live names an agent put back since: it
+        # stays, exactly as in _finish_verified, or proof check 3 refuses this run and only the next one ends.
+        _reconcile_receipt_rows_with_live(box, receipt)
         _migrate_convert_retired(box, receipt)  # D2 one-time
         receipt["completed"] = True
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3

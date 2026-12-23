@@ -28,6 +28,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "23-ai-workforce-blueprint" / "scripts"
@@ -328,6 +329,83 @@ class L3HeadsProof(_BoxFixture):
         self.assertIn("STATUS=retire-pending", out)
         self.assertEqual((depts / "creative-media" / "TOOLS.md").read_bytes(),
                          divergent.encode(), "divergent custom content was overwritten")
+
+class U35PutBackAgent(_BoxFixture):
+    """U35: an agent an earlier run retired that is live again was put back by somebody. It is not ours to
+    retire a second time: the full pass marks its receipt row restored, as the consolidated exit already did."""
+
+    AGENT, SHIPPED = "client-helper", "dept-audio"
+
+    def entries(self, root):
+        return json.loads((Path(root) / "openclaw.json").read_text())["agents"]["entries"]
+
+    def put_live(self, root, agent_id, entry, folder=True):
+        from test_r1_retired_folders import make_agent_folder
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        cfg["agents"]["entries"][agent_id] = entry
+        write_json(Path(root) / "openclaw.json", cfg)
+        if folder:
+            make_agent_folder(root, agent_id)
+
+    def entry(self, root, name):
+        workspace = Path(root) / "workspace" / self.AGENT
+        workspace.mkdir(exist_ok=True)
+        return {"name": name, "workspace": str(workspace), "agentDir": str(Path(root) / "agents" / self.AGENT / "agent")}
+
+    def row(self, root, agent_id):
+        return next(r for r in self.receipt(root)["retired"] if r["id"] == agent_id)
+
+    def retired_then_live_again(self, name, folder=True):
+        """A converted box whose receipt retired AGENT; AGENT is live again with a new entry, and one shipped
+        specialty came back too, so the next --apply has a fold to do and takes the full pass."""
+        root = self.fresh(name)
+        self.assertIn("STATUS=consolidated", self.run_conv(root).stdout)
+        self.put_live(root, self.AGENT, self.entry(root, "Client Helper"))
+        env = {"HOME": str(Path(root).parent), "PATH": str(self.stub) + os.pathsep + os.environ["PATH"],
+               "STUB_BOX": str(root), "STUB_JOBS": str(self.stub / "jobs.json")}
+        with mock.patch.dict(os.environ, env):
+            conv = load_converter()
+            box = conv.Box(root)
+            receipt = box.rc()
+            self.assertEqual(conv._fold_one(box, receipt, self.AGENT, "dept-marketing-growth")[0], "ok")
+            conv.flush_receipt(box, receipt)
+        self.assertNotIn(self.AGENT, self.entries(root))
+        self.put_live(root, self.AGENT, self.entry(root, "Client Helper, Again"), folder=folder)
+        self.put_live(root, self.SHIPPED, self.row(root, self.SHIPPED)["entry"])
+        return root
+
+    def test_put_back_agent_stays_and_the_same_run_finishes(self):
+        root = self.retired_then_live_again("putback")
+        archive = Path(self.row(root, self.AGENT)["archived_to"])
+        proc = self.run_conv(root)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertIn("STATUS=consolidated", out)
+        self.assertIn("receipt row marked restored: %s\n" % self.AGENT, out)
+        self.assertEqual(self.entries(root)[self.AGENT], self.entry(root, "Client Helper, Again"))
+        self.assertTrue((Path(root) / "agents" / self.AGENT / "agent").is_dir())
+        self.assertTrue(archive.is_dir(), "the folder archived by the first retirement is gone")
+        row = self.row(root, self.AGENT)
+        self.assertEqual((row["done"], row["restored"]), (False, True), row)
+        # a shipped specialty that came back is still ours: folded again, never marked restored
+        self.assertNotIn(self.SHIPPED, self.entries(root))
+        self.assertTrue(self.row(root, self.SHIPPED)["done"])
+        # a second run changes nothing
+        files = [Path(root) / "openclaw.json", Path(root) / "workspace" / ".core-company-convert.receipt.json"]
+        before = [f.read_bytes() for f in files]
+        self.assertIn("STATUS=consolidated", self.run_conv(root).stdout)
+        self.assertEqual([f.read_bytes() for f in files], before)
+
+    def test_entry_without_its_own_folder_is_a_lost_removal_and_still_fails(self):
+        """Control: only the settings entry is back. Nothing shows the agent was put back, so the row stays
+        retired, check 3 names it on every run and the entry is left alone."""
+        root = self.retired_then_live_again("lost-removal", folder=False)
+        for _ in range(2):  # the full pass, then the consolidated exit
+            out = self.run_conv(root).stdout
+            self.assertIn("STATUS=retire-pending", out)
+            self.assertIn("%s: entry still in openclaw.json" % self.AGENT, out)
+            self.assertIn(self.AGENT, self.entries(root))
+            self.assertTrue(self.row(root, self.AGENT)["done"])
 
 class U35ContentCurrentConvert(_BoxFixture):
     """U35: on the content-current path a due catch-up only archived folders, so a converted box whose
