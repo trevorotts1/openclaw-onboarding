@@ -16,7 +16,7 @@ from pathlib import Path
 from support import (CUTOFF, CODE, FakeSkill06, RecordingLedger, World, decision_record, ex,
                      method_proof, page_body, shape, split_run_record)
 
-from ufa.core.contracts import contract_tests, records, stand_ins, tables, validate  # noqa: E402
+from ufa.core.contracts import contract_tests, interfaces, records, stand_ins, tables, validate  # noqa: E402
 from ufa.core.contracts.interfaces import NotAvailable, Refusal  # noqa: E402
 from ufa.experiments.finish import (ACTION_END, ACTION_OPERATOR, ACTION_PROMOTE, ACTIONS, Finish,
                                     INPUT_SCHEMAS, PATHS, PATH_END, PATH_OPERATOR_REQUIRED, PATH_PROMOTE)  # noqa: E402
@@ -1020,6 +1020,7 @@ class TestWiringAndSupportedSurface(Base):
             self.assertNotIn(banned, source.lower())
         self.assertIn("funnels.split_finish", source)
         world = World(self)
+        self.assertEqual([], contract_tests.missing_parts(world.finish, interfaces.Module))
         answer = self.result(world.finish.handle(ex("command")))
         self.assertEqual(("refused", "unsupported"), (answer["state"], answer["failure_code"]))
         self.assertEqual([], world.skill06.calls)
