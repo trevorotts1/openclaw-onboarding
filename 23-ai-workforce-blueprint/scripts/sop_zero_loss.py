@@ -41,7 +41,8 @@ checkout's own ``_baseline``, each read in sorted filename order (SOP-CHANGES-D)
 Each PR appends its own ``<unit>.csv`` fragment and never edits the binary
 baseline, so two PRs that change different files no longer conflict at batch
 merge (#4023, #4033). A fragment only ADDS listed changes; the frozen rows are
-always read, so a lost byte still fails unless the union names it. Rows identical in every column across sources collapse to one, never double-counted.
+always read, so a lost byte still fails unless the union names it.
+Rows identical in every column across sources collapse to one, never double-counted.
 
 Deletion is forbidden by every order, Dec 3 to Dec 8; the physical department
 move is not (Trevor overruled the December 3 plan's "no SOP moved", "no
