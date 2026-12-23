@@ -7,14 +7,17 @@ page, reached only through F25's Skill 6 adapter (`skill06`):
   and both stored revisions (F39), checks the chooser on both versions when the
   main page itself is tested (F43), makes version B inactive through
   `funnels.split_variant`, installs revision B's code on version B's own page id
-  block by block by name through F25's `page.put_back`, verifies the block plan,
+  block by block by name through F25's `page.install`, verifies the block plan,
   asks the owner's approval again and starts the even 50/50 split.
 * `split.read_numbers` — reads each version's visits and sign-ups through
   `funnels.split_stats`, or uses numbers given by the owner (stored with their
   date), or reports "not counted" with the by-hand steps.  A missing count is
   never zero.
-* `split.finish` — stops the running split and keeps one named version, or
-  returns the by-hand steps until Skill 6's capture is approved.
+* `split.finish` — stops the running split and keeps one named version.
+
+Reading and finishing go to Skill 6 only when an approved capture is stored for
+this client (`split_capture`); until then each returns the by-hand steps.  Skill 6
+checks that capture itself and refuses a made-up one.
 
 `proven_live` stays false and every Result says "not yet proven live" until an
 owner proof record (`split_live_proof`) is stored.  A recipe run alone is never
@@ -25,6 +28,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import re
+from urllib.parse import urlsplit
 
 from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NoClient, NotAuthorized, NotAvailable
@@ -35,20 +39,35 @@ STORED_KIND = "split_run"
 FINISH_KIND = "split_finish"
 NUMBERS_KIND = "split_numbers"
 PROOF_KIND = "split_live_proof"
+DRAFT_KIND = "split_draft"          # version B's page id, kept as soon as Skill 6 has made it
+CAPTURE_KIND = "split_capture"      # body: {"capture_file": the approved capture's workspace path}
+STEP_KIND = "funnel_step"           # body: {"step_id", "page_name"} of one page's own funnel step
+INSTALLED_KIND = "skill06_current"  # F25's record of what is installed on a page
+APP_ORIGIN = "https://app.gohighlevel.com"
+SEO_FIELDS = ("title", "description", "keywords", "author", "canonical")
 RETRIES = ("never", "same_request", "after_fresh_diff", "after_reconcile", "after_owner")
 ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BLOCK_BYTES = 256 * 1024
 SETUP_STEP = "Connect a domain in Convert & Flow: Settings > Domains > Add domain, then run split.start again."
-READ_BY_HAND = (
-    "Open Convert & Flow, open Funnels, open the funnel of this page, open the split step and its Stats tab, "
-    "read the visits and sign-ups shown for version A and version B, and send both lines to the agent with today's date."
-)
-FINISH_BY_HAND = (
-    "Open Convert & Flow, open Funnels, open the funnel of this page, open the split step overview, "
-    "click the control that ends the split test, choose the version to keep, confirm, then reload the step "
-    "and check its Edit page id is the kept version's page id; send the result to the agent with today's date."
-)
+
+
+def _find_step(place):
+    return f"Open Convert & Flow, open Funnels, and open the funnel that holds {place}."
+
+
+def read_by_hand(place, page_ids):
+    return [_find_step(place),
+            f"Open the funnel's Stats tab and read the visits and sign-ups shown for version A (page id {page_ids['A']}) "
+            f"and for version B (page id {page_ids['B']}).",
+            "Send both lines to the agent with today's date; they are kept as given by the owner."]
+
+
+def finish_by_hand(place, page_ids, keep):
+    return [_find_step(place),
+            f"Open that page's step, end its split test, and keep version {keep} (page id {page_ids[keep]}).",
+            f"Reload the step, press Edit on the page that is left, and check that its address holds the page id {page_ids[keep]}.",
+            "Send the result to the agent with today's date; the agent itself has changed nothing."]
 
 
 def _named(client_id):
@@ -163,6 +182,37 @@ class Split:
         found = {v["version"]: v.get("page_id") for v in page.get("versions", [])}
         return found.get("A"), found.get("B")
 
+    def _body(self, command, kind, record_id):
+        record = self.store.get(command["client_id"], kind, record_id)
+        return (record.get("body") or {}) if isinstance(record, dict) else {}
+
+    def _step_facts(self, command, exp, destination):
+        """What Skill 6 needs to open this page's own step, read from the store: (facts, names of what is missing)."""
+        page_key = exp["route"]["page_key"]
+        installed = self._body(command, INSTALLED_KIND, f"{command['run_id']}:{page_key}:A")
+        step = self._body(command, STEP_KIND, f"{command['run_id']}:{page_key}")
+        page = (self._page_entry(destination, page_key) if destination else None) or {}
+        facts = {"funnel_id": installed.get("funnel_id"), "funnel_name": installed.get("funnel_name"),
+                 "step_id": step.get("step_id"), "page_name": step.get("page_name"), "step_url": page.get("address")}
+        missing = sorted(name for name, value in facts.items() if not isinstance(value, str) or not value.strip())
+        facts["start_url"] = (f"{APP_ORIGIN}/v2/location/{command['location_id']}/funnels-websites/funnels/"
+                              f"{facts['funnel_id']}/steps/{facts['step_id']}/overview")
+        return facts, missing
+
+    def _no_step(self, command, proven_live, missing):
+        return self._answer(command, "refused", "This page's own funnel step is not fully known, so nothing was changed.",
+                            proven_live=proven_live, failure_code="missing_prerequisite", retry="after_reconcile",
+                            recovery_action="Install version A through Skill 6 and store what is missing: " + ", ".join(missing) + ".")
+
+    def _capture_file(self, command):
+        found = self.store.find(command["client_id"], CAPTURE_KIND) or []
+        paths = [(row.get("body") or {}).get("capture_file") for row in found]
+        return next((path for path in reversed(paths) if isinstance(path, str) and path.strip()), None)
+
+    def _place(self, exp, destination):
+        page = (self._page_entry(destination, exp["route"]["page_key"]) if destination else None) or {}
+        return f"the page '{exp['route']['page_key']}'" + (f" ({page['address']})" if page.get("address") else "")
+
     def _stored_revision(self, command, exp, which):
         part = exp.get(which) or {}
         version, revision = part.get("version"), part.get("revision")
@@ -220,12 +270,11 @@ class Split:
     def _call(self, child):
         return records.check("result", self.skill06.handle(child))
 
-    def _failed_child(self, command, result, proven_live, what):
+    def _failed_child(self, command, result, proven_live, what, by_hand=()):
         state = result["state"]
         if state == "done":
             return None
-        child_details = result.get("details") if isinstance(result.get("details"), dict) else {}
-        by_hand = child_details.get("by_hand") if isinstance(child_details.get("by_hand"), list) else []
+        by_hand = [_line(s) for s in by_hand]
         if state == "unknown":
             return self._answer(command, "unknown", f"{what}: {result['message']}", proven_live=proven_live,
                                 recovery_action=result.get("recovery_action") or "Read Convert & Flow before anything is sent again.")
@@ -240,8 +289,13 @@ class Split:
                             recovery_action=result.get("recovery_action") or "Check the split in Convert & Flow before retrying.",
                             details={"child_state": state, "by_hand": by_hand})
 
-    def _by_hand(self, command, proven_live, what, by_hand, default_steps):
-        steps = [_line(s) for s in (by_hand or default_steps) if isinstance(s, str) and s.strip()][:12] or [_line(default_steps[0])]
+    def _record(self, command, kind, record_id, body, revision=1):
+        return records.new("stored_record", client_id=command["client_id"], workspace_id=command["workspace_id"],
+                           location_id=command["location_id"], run_id=command["run_id"], kind=kind,
+                           record_id=record_id, revision=revision, body=body)
+
+    def _by_hand(self, command, proven_live, what, by_hand):
+        steps = [_line(s) for s in by_hand]
         return self._answer(command, "refused", f"{what} needs the by-hand step until its capture is approved.", proven_live=proven_live,
                             failure_code="missing_prerequisite", retry="after_owner",
                             recovery_action=_line(" ".join(steps)), details={"by_hand": steps})
@@ -294,7 +348,7 @@ class Split:
                                     failure_code="check_failed", retry="after_fresh_diff",
                                     recovery_action="Install the chooser first in both stored revisions, then run split.start again.")
         page_key = exp["route"]["page_key"]
-        control_page_id, known_b = self._page_ids(command, exp, destination)
+        control_page_id, _ = self._page_ids(command, exp, destination)
         run_id = f"{command['run_id']}:{experiment_id}"
         stored_run = self.store.get(command["client_id"], STORED_KIND, run_id)
         if exp.get("state") == "collecting" and isinstance(stored_run, dict):
@@ -318,30 +372,41 @@ class Split:
             return self._answer(command, "refused", "The page's version A page id is missing from the destination.", proven_live=proven_live,
                                 failure_code="missing_prerequisite", retry="after_fresh_diff",
                                 recovery_action="Install version A first and store its page id, then run split.start again.")
+        facts, missing = self._step_facts(command, exp, destination)
+        seo = self._body(command, INSTALLED_KIND, f"{command['run_id']}:{page_key}:A").get("seo") or {}
+        missing += [f"seo {name}" for name in SEO_FIELDS if not seo.get(name)]
+        if missing:
+            return self._no_step(command, proven_live, missing)
         approval_refs = command["approval_refs"]
-        # 1. make version B inactive through skill06's funnels.split_variant
-        create_child = self._split_step(command, exp, "create-b", "funnels.split_variant", {
-            "request": "create_variant", "page_key": page_key, "control_page_id": control_page_id,
-            "expected_variant_id": None, "allow_creation": True,
-            "expected_control_traffic": 100, "control_traffic": 100,
-            "expected_active": False, "active": False, "traffic_change_authorized": False,
-        }, approval_refs)
-        created = self._call(create_child)
-        failed = self._failed_child(command, created, proven_live, "Creating version B through Skill 6")
-        if failed:
-            return failed
-        child = created["details"]
-        if child.get("by_hand"):
-            return self._by_hand(command, proven_live, "Creating version B", child["by_hand"],
-                                 ["Create the variation by hand in Convert & Flow, then tell the agent its page id."])
-        variant_page_id = self._variant_id(child.get("objects"), control_page_id)
+        # 1. make version B inactive through skill06's funnels.split_variant; one made earlier is used again
+        draft = self._body(command, DRAFT_KIND, run_id)
+        variant_page_id = draft.get("variant_page_id") if draft.get("control_page_id") == control_page_id else None
         if variant_page_id is None:
-            return self._answer(command, "failed", "Skill 6 did not return one distinct version B page id.", proven_live=proven_live,
-                                failure_code="check_failed", retry="after_reconcile",
-                                recovery_action="Read the step overview in Convert & Flow and reconcile version B's page id.")
+            created = self._call(self._split_step(command, exp, "create-b", "funnels.split_variant", {
+                **facts, "control_page_id": control_page_id, "expected_variant_id": None, "allow_creation": True,
+                "expected_control_traffic": 100, "control_traffic": 100,
+                "expected_active": False, "active": False, "traffic_change_authorized": False,
+            }, approval_refs))
+            failed = self._failed_child(command, created, proven_live, "Creating version B through Skill 6")
+            if failed:
+                return failed
+            if created["details"].get("by_hand"):
+                return self._by_hand(command, proven_live, "Creating version B", created["details"]["by_hand"])
+            variant_page_id = self._variant_id(created["details"].get("objects"), control_page_id)
+            if variant_page_id is None:
+                return self._answer(command, "failed", "Skill 6 did not return one distinct version B page id.", proven_live=proven_live,
+                                    failure_code="check_failed", retry="after_reconcile",
+                                    recovery_action="Read the step overview in Convert & Flow and reconcile version B's page id.")
+            earlier = self.store.get(command["client_id"], DRAFT_KIND, run_id)
+            draft = {"control_page_id": control_page_id, "variant_page_id": variant_page_id,
+                     "receipt": created["details"].get("receipt")}
+            self.store.put(DRAFT_KIND, self._record(command, DRAFT_KIND, run_id, draft, (earlier or {}).get("revision", 0) + 1))
         # 2. install revision B on version B's own page id, block by block by name, through F25
-        install_child = self._child(command, "install-b", "page.put_back", {
-            "page_key": page_key, "version": "B", "revision": exp["challenger"]["revision"], "page_id": variant_page_id,
+        install_child = self._child(command, "install-b", "page.install", {
+            "page_key": page_key, "version": "B", "revision": exp["challenger"]["revision"],
+            "funnel_id": facts["funnel_id"], "funnel_name": facts["funnel_name"], "page_id": variant_page_id,
+            "page_name": facts["page_name"], "path": urlsplit(facts["step_url"]).path or "/",
+            "seo": {name: seo[name] for name in SEO_FIELDS}, "chooser_file": None,
         }, target={"kind": "page", "id": f"{command['run_id']}:{page_key}:B"},
             expected_revision=exp["challenger"]["revision"], approval_refs=[])
         installed = self._call(install_child)
@@ -349,9 +414,6 @@ class Split:
         if failed:
             return failed
         install = installed["details"]
-        if install.get("by_hand"):
-            return self._by_hand(command, proven_live, "Installing revision B", install["by_hand"],
-                                 ["Install revision B's code on version B's page by hand, then tell the agent."])
         problem = self._block_problem(install.get("blocks"), install.get("page_id"), variant_page_id)
         if problem:
             return self._answer(command, "failed", problem, proven_live=proven_live, failure_code="check_failed",
@@ -363,7 +425,7 @@ class Split:
             return self._not_authorized(command, proven_live, second_reason,
                                         "Version B was installed as a draft, unchanged; the owner's yes is needed again before traffic starts.")
         activate_child = self._split_step(command, exp, "start-split", "funnels.split_variant", {
-            "request": "start_even_split", "page_key": page_key, "control_page_id": control_page_id,
+            **facts, "control_page_id": control_page_id,
             "expected_variant_id": variant_page_id, "allow_creation": False,
             "expected_control_traffic": 100, "control_traffic": 50,
             "expected_active": False, "active": True, "traffic_change_authorized": True,
@@ -373,8 +435,7 @@ class Split:
         if failed:
             return failed
         if activated["details"].get("by_hand"):
-            return self._by_hand(command, proven_live, "Starting the even split", activated["details"]["by_hand"],
-                                 ["Start the even 50/50 split by hand in Convert & Flow, then tell the agent."])
+            return self._by_hand(command, proven_live, "Starting the even split", activated["details"]["by_hand"])
         # 4. record the assignment proof and configuration, and mark the test collecting
         body = {
             "experiment_id": experiment_id, "page_key": page_key,
@@ -383,7 +444,7 @@ class Split:
             "route": copy.deepcopy(exp["route"]), "started_at": self._at(), "source": "convert_and_flow",
             "approval_id": second_grant["approval_id"],
             "proof": {
-                "variant_receipt": child.get("receipt"), "split_receipt": activated["details"].get("receipt"),
+                "variant_receipt": draft.get("receipt"), "split_receipt": activated["details"].get("receipt"),
                 "blocks": [{"name": block["name"], "place": block["place"], "bytes": block["bytes"],
                             "sha256": block["sha256"]}
                            for block in install["blocks"]],
@@ -394,10 +455,7 @@ class Split:
             updated.update(revision=exp["revision"] + 1, state="collecting",
                            old_route=control_page_id, new_route=variant_page_id)
             self.store.put("experiment", updated)
-            self.store.put(STORED_KIND, records.new(
-                "stored_record", client_id=command["client_id"], workspace_id=command["workspace_id"],
-                location_id=command["location_id"], run_id=command["run_id"], kind=STORED_KIND,
-                record_id=run_id, revision=1, body=body))
+            self.store.put(STORED_KIND, self._record(command, STORED_KIND, run_id, body, (stored_run or {}).get("revision", 0) + 1))
         return self._answer(command, "done", "Version B is installed and the even 50/50 split is running.", proven_live=proven_live,
                             details={"experiment_id": experiment_id,
                                      "page_ids": {"A": control_page_id, "B": variant_page_id},
@@ -465,23 +523,19 @@ class Split:
             raise records.ContractError("test_numbers", [("numbers", "wrong_type", "needs one line for A and one for B")])
         if not isinstance(given_at, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", given_at):
             raise records.ContractError("split_numbers", [("given_at", "bad_form", "needs a UTC time")])
+        # The accounts come from the stored test itself; an unknown test is refused, never given a default account.
+        exp = self.store.get(client_id, "experiment", experiment_id)
+        if not isinstance(exp, dict) or exp["run_id"] != run_id:
+            raise NotAvailable("this test is not known for this campaign, so its numbers cannot be kept")
         record_id = f"{run_id}:{experiment_id}"
         old = self.store.get(client_id, NUMBERS_KIND, record_id)
         revision = (old["revision"] + 1) if isinstance(old, dict) else 1
-        record = records.new("stored_record", client_id=client_id, workspace_id=self._workspace_of(client_id),
-                             location_id=self._location_of(client_id, run_id), run_id=run_id, kind=NUMBERS_KIND,
+        record = records.new("stored_record", client_id=client_id, workspace_id=exp["workspace_id"],
+                             location_id=exp["location_id"], run_id=run_id, kind=NUMBERS_KIND,
                              record_id=record_id, revision=revision,
                              body={"experiment_id": experiment_id, "numbers": cleaned, "source": "given_by_owner",
                                    "given_at": given_at, "given_by": "owner"})
         return self.store.put(NUMBERS_KIND, record)
-
-    def _workspace_of(self, client_id):
-        known = [r for kind in ("experiment", "campaign") for r in (self.store.find(client_id, kind) or [])]
-        return known[0]["workspace_id"] if known else "workspace-a"
-
-    def _location_of(self, client_id, run_id):
-        known = [r for kind in ("experiment", "campaign") for r in (self.store.find(client_id, kind, run_id=run_id) or [])]
-        return known[0]["location_id"] if known else "location-a"
 
     def _owner_numbers(self, command, experiment_id):
         row = self.store.get(command["client_id"], NUMBERS_KIND, f"{command['run_id']}:{experiment_id}")
@@ -517,18 +571,20 @@ class Split:
             return self._answer(command, "refused", "This test's split page ids are not known yet.", proven_live=proven_live,
                                 failure_code="missing_prerequisite", retry="after_owner",
                                 recovery_action="Start the split first, or read the two numbers by hand and send them with today's date.")
-        page_key = exp["route"]["page_key"]
-        child = self._child(command, "read-numbers", "convert_flow.split_read", {
-            "operation": "funnels.split_stats",
-            "operation_inputs": {"request": "read_numbers", "page_key": page_key,
-                                 "control_page_id": control_page_id, "variant_page_id": variant_page_id},
-        }, target={"kind": "experiment", "id": experiment_id}, expected_revision=exp["revision"], approval_refs=[])
-        read = self._call(child)
-        failed = self._failed_child(command, read, proven_live, "Reading Convert & Flow's split numbers")
-        if failed:
-            return failed
-        details = read["details"]
-        by_hand = details.get("by_hand") if isinstance(details.get("by_hand"), list) else []
+        details, by_hand = {}, read_by_hand(self._place(exp, destination), {"A": control_page_id, "B": variant_page_id})
+        capture_file = self._capture_file(command)
+        facts, missing = self._step_facts(command, exp, destination)
+        if capture_file and not missing:
+            read = self._call(self._child(command, "read-numbers", "convert_flow.split_read", {
+                "operation": "funnels.split_stats",
+                "operation_inputs": {**facts, "control_page_id": control_page_id, "variant_page_id": variant_page_id,
+                                     "capture_file": capture_file},
+            }, target={"kind": "experiment", "id": experiment_id}, expected_revision=exp["revision"], approval_refs=[]))
+            failed = self._failed_child(command, read, proven_live, "Reading Convert & Flow's split numbers", by_hand)
+            if failed:
+                return failed
+            details = read["details"]
+            by_hand = details["by_hand"]
         numbers = self._clean_numbers(details.get("numbers"))
         if not by_hand and numbers is not None:
             return self._answer(command, "done", "Read what Convert & Flow counted for each version.", proven_live=proven_live,
@@ -550,13 +606,12 @@ class Split:
             return self._answer(command, "failed", "The stored owner-given numbers are unreadable.", proven_live=proven_live,
                                 failure_code="check_failed", retry="after_fresh_diff",
                                 recovery_action="Have the owner send the two lines again with the date.")
-        steps = [_line(s) for s in (by_hand or [READ_BY_HAND]) if isinstance(s, str) and s.strip()][:12]
         return self._answer(command, "done", "Convert & Flow's split numbers were not counted; the by-hand step is given.",
                             proven_live=proven_live,
                             details={"experiment_id": experiment_id,
                                      "numbers": [{"version": "A", "visits": None, "sign_ups": None},
                                                  {"version": "B", "visits": None, "sign_ups": None}],
-                                     "source": "not_counted", "read_at": self._at(), "by_hand": steps},
+                                     "source": "not_counted", "read_at": self._at(), "by_hand": [_line(s) for s in by_hand]},
                             object_refs=[{"kind": "experiment", "id": experiment_id, "revision": exp["revision"]}])
 
     # ---- split.finish -----------------------------------------------------------------------------
@@ -618,40 +673,40 @@ class Split:
             return self._answer(command, "refused", "This test's split page ids are not known yet.", proven_live=proven_live,
                                 failure_code="missing_prerequisite", retry="after_reconcile",
                                 recovery_action="Read the split in Convert & Flow and reconcile its page ids first.")
-        kept_page_id = control_page_id if keep == "A" else variant_page_id
+        page_ids = {"A": control_page_id, "B": variant_page_id}
+        kept_page_id = page_ids[keep]
         loser_sha = hashlib.sha256(loser_bytes).hexdigest()
-        child = self._split_step(command, exp, "finish-split", "funnels.split_finish", {
-            "request": "stop_and_keep", "page_key": page_key,
-            "control_page_id": control_page_id, "variant_page_id": variant_page_id,
-            "keep": keep, "kept_page_id": kept_page_id, "loser_stored_sha256": loser_sha,
-        }, command["approval_refs"])
-        stopped = self._call(child)
-        failed = self._failed_child(command, stopped, proven_live, "Stopping the split and keeping version " + keep)
-        if failed:
-            return failed
-        details = stopped["details"]
-        by_hand = details.get("by_hand") if isinstance(details.get("by_hand"), list) else []
-        if by_hand:
-            steps = [_line(s) for s in by_hand if isinstance(s, str) and s.strip()][:12] or [_line(FINISH_BY_HAND)]
-            return self._answer(command, "done", "Stopping the split and keeping a version need the by-hand step.", proven_live=proven_live,
-                                details={"experiment_id": experiment_id, "kept": keep, "stopped": False, "by_hand": steps},
-                                object_refs=[{"kind": "experiment", "id": experiment_id, "revision": exp["revision"]}])
-        if details.get("objects") is not None:
-            pages = {row.get("id") for row in details["objects"] if isinstance(row, dict) and row.get("kind") == "page"}
-            if kept_page_id not in pages:
+        by_hand = finish_by_hand(self._place(exp, destination), page_ids, keep)
+        capture_file = self._capture_file(command)
+        if capture_file:
+            facts, missing = self._step_facts(command, exp, destination)
+            if missing:
+                return self._no_step(command, proven_live, missing)
+            stopped = self._call(self._split_step(command, exp, "finish-split", "funnels.split_finish", {
+                **facts, "control_page_id": control_page_id, "variant_page_id": variant_page_id,
+                "keep": keep, "loser_stored_sha256": loser_sha, "capture_file": capture_file,
+            }, command["approval_refs"]))
+            failed = self._failed_child(command, stopped, proven_live, "Stopping the split and keeping version " + keep, by_hand)
+            if failed:
+                return failed
+            by_hand = stopped["details"]["by_hand"]
+            pages = [row["id"] for row in stopped["details"]["objects"] if row["kind"] == "page"]
+            if not by_hand and kept_page_id not in pages:
                 return self._answer(command, "failed", "Skill 6 did not confirm the kept page id after stopping the split.", proven_live=proven_live,
                                     failure_code="check_failed", retry="after_reconcile",
                                     recovery_action="Read the step overview in Convert & Flow and reconcile the kept page id.")
+        if by_hand:
+            return self._answer(command, "done", "Stopping the split and keeping a version need the by-hand step.", proven_live=proven_live,
+                                details={"experiment_id": experiment_id, "kept": keep, "stopped": False,
+                                         "by_hand": [_line(s) for s in by_hand]},
+                                object_refs=[{"kind": "experiment", "id": experiment_id, "revision": exp["revision"]}])
         with self.store.transaction(command["client_id"]):
             updated = copy.deepcopy(exp)
             updated.update(revision=exp["revision"] + 1, state="closed_to_analysis")
             self.store.put("experiment", updated)
-            self.store.put(FINISH_KIND, records.new(
-                "stored_record", client_id=command["client_id"], workspace_id=command["workspace_id"],
-                location_id=command["location_id"], run_id=command["run_id"], kind=FINISH_KIND,
-                record_id=record_id, revision=1,
-                body={"experiment_id": experiment_id, "kept": keep, "stopped": True, "stopped_at": self._at(),
-                      "page_id": kept_page_id, "loser_stored_sha256": loser_sha}))
+            self.store.put(FINISH_KIND, self._record(command, FINISH_KIND, record_id, {
+                "experiment_id": experiment_id, "kept": keep, "stopped": True, "stopped_at": self._at(),
+                "page_id": kept_page_id, "loser_stored_sha256": loser_sha}))
         return self._answer(command, "done", "The split is stopped and the kept version is the page.", proven_live=proven_live,
                             details={"experiment_id": experiment_id, "kept": keep, "stopped": True, "by_hand": []},
                             object_refs=[{"kind": "experiment", "id": experiment_id, "revision": updated["revision"]}],

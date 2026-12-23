@@ -1,4 +1,9 @@
-"""Fixtures for F42: the real split module against F01's stand-ins and a Skill 6 stand-in."""
+"""Fixtures for F42: the real split module against F01's stand-ins and a Skill 6 stand-in.
+
+The Skill 6 stand-in answers the frozen `convert_flow.split_step`, `convert_flow.split_read` and
+`page.install` actions and checks that every call carries exactly the inputs their contract and
+Skill 6's own validators accept (no extra key, no missing one).
+"""
 from __future__ import annotations
 
 import copy
@@ -7,6 +12,7 @@ import tempfile
 from types import SimpleNamespace
 
 from ufa.core.contracts import contract_tests as ct, records, stand_ins
+from ufa.core.contracts.interfaces import NotAuthorized
 
 CLIENT, RUN = "client-a", "run-a"
 EXPERIMENT = "experiment-1"
@@ -15,10 +21,24 @@ DEFAULT_NUMBERS = [{"version": "A", "visits": 700, "sign_ups": 70},
 NO_NUMBERS = [{"version": "A", "visits": None, "sign_ups": None},
               {"version": "B", "visits": None, "sign_ups": None}]
 AT = "2026-12-22T14:30:00Z"
-READ_BY_HAND = (
-    "Open Convert & Flow, open Funnels, open the funnel of this page, open the split step and its Stats tab, "
-    "read the visits and sign-ups shown for version A and version B, and send both lines to the agent with today's date."
-)
+PLACE = {"funnel_id": "funnel-1", "funnel_name": "Evening class"}
+STEP = {"step_id": "step-1", "page_name": "Solo owners"}
+SEO = {"title": "Evening class", "description": "Outline your book in one evening.",
+       "keywords": ["book class"], "author": "Example Company", "canonical": "https://www.example.com/solo"}
+
+# Skill 6's own required inputs: split_variant.validate, split_finish/stats validate_split, page.install, intake.
+# F25's adapter adds location_id, location_name and plain_names itself; a caller sends the rest,
+# start_url included (the step's own overview address, which F25 does not know).
+_FILLED = {"location_id", "location_name"}
+VARIANT = {"start_url", "funnel_id", "step_id", "funnel_name", "page_name", "step_url", "control_page_id",
+           "expected_variant_id", "allow_creation", "expected_control_traffic", "control_traffic", "expected_active",
+           "active", "traffic_change_authorized"}
+FINISH_STATS = {"start_url", "funnel_id", "step_id", "funnel_name", "page_name", "step_url", "control_page_id",
+                "variant_page_id", "capture_file"}
+FINISH = FINISH_STATS | {"keep", "loser_stored_sha256"}
+INSTALL = {"page_key", "version", "revision", "funnel_id", "funnel_name", "page_id", "page_name", "path", "seo",
+           "chooser_file"}
+READ = FINISH_STATS
 
 
 def experiment(**changes):
@@ -26,7 +46,14 @@ def experiment(**changes):
 
 
 def destination(**changes):
-    return ct.example("destination", **changes)
+    dest = ct.example("destination")
+    # A fresh split starts with version A only; version B's page id is made by Skill 6.
+    for page in dest["pages"]:
+        for version in page["versions"]:
+            if version["version"] == "B":
+                version["page_id"] = None
+    dest.update(changes)
+    return dest
 
 
 def approval_for(action, object_ref, *, approval_id="approval-1", status="approved"):
@@ -34,7 +61,6 @@ def approval_for(action, object_ref, *, approval_id="approval-1", status="approv
     return {**shape, "request": {**shape["request"], "kind": "traffic_routing", "action": action,
                                  "object": copy.deepcopy(object_ref), "amount": None,
                                  "expires_at": "2027-01-01T00:00:00Z"}}
-    # approval_refs hold this approval's id; object_ref includes the revision
 
 
 def object_ref(exp):
@@ -51,7 +77,6 @@ class GrantAll:
     def check(self, command, kind, object_ref, *, amount=None):
         self.checked.append((command["action"], kind, copy.deepcopy(object_ref)))
         if not command["approval_refs"] or "approval-1" not in command["approval_refs"]:
-            from ufa.core.contracts.interfaces import NotAuthorized
             raise NotAuthorized("the command names no approval")
         return records.check_shape("grant", {
             "grant_id": "grant:approval-1", "approval_id": "approval-1", "client_id": command["client_id"],
@@ -60,8 +85,15 @@ class GrantAll:
             "recovery": "Version A stays stored and goes back in."})
 
 
+def _exact(inputs, allowed, required):
+    given = set(inputs)
+    if not required <= given <= allowed:
+        raise AssertionError(f"inputs differ from Skill 6's: extra {sorted(given - allowed)}, "
+                             f"missing {sorted(required - given)}")
+
+
 class FakeSkill06:
-    """F25's adapter stand-in: replays the frozen convert_flow actions without a browser."""
+    """F25's adapter stand-in: replays the frozen convert_flow split actions and page.install without a browser."""
 
     module = "skill06"
 
@@ -81,12 +113,23 @@ class FakeSkill06:
         records.check("command", command)
         self.handled.append(copy.deepcopy(command))
         key = command["action"]
+        op = command["inputs"].get("operation")
+        op_inputs = command["inputs"].get("operation_inputs") or {}
         if key == "convert_flow.split_step":
-            op = command["inputs"]["operation"]
-            request = command["inputs"]["operation_inputs"].get("request")
-            key = f"{op}:{request}"
+            if op == "funnels.split_variant":
+                _exact(command["inputs"], {"operation", "operation_inputs"}, {"operation", "operation_inputs"})
+                _exact(op_inputs, VARIANT, VARIANT)
+                key = op + (":start_even_split" if op_inputs["expected_variant_id"] is not None else ":create_variant")
+            else:
+                _exact(op_inputs, FINISH, FINISH)
+                key = op + ":stop_and_keep"
         elif key == "convert_flow.split_read":
+            _exact(op_inputs, READ, READ)
             key = "funnels.split_stats"
+        elif key == "page.install":
+            _exact(command["inputs"], INSTALL, INSTALL)
+            if command["inputs"]["chooser_file"] is not None and command["inputs"]["version"] != "A":
+                raise AssertionError("a chooser belongs to version A of the main page only")
         override = self.fail_on.get(key)
         if override is not None:
             answer = override(command) if callable(override) else override
@@ -101,10 +144,9 @@ class FakeSkill06:
             return self._done(command, {"objects": [{"kind": "page", "id": self.variant_id}],
                                         "receipt": "runs/run-a/split/create.json", "by_hand": []})
         if key == "funnels.split_variant:start_even_split":
-            op = command["inputs"]["operation_inputs"]
-            return self._done(command, {"objects": [{"kind": "page", "id": op["expected_variant_id"]}],
+            return self._done(command, {"objects": [{"kind": "page", "id": op_inputs["expected_variant_id"]}],
                                         "receipt": "runs/run-a/split/start.json", "by_hand": []})
-        if key == "page.put_back":
+        if key == "page.install":
             page_id = command["inputs"]["page_id"]
             blocks = self.blocks
             if callable(blocks):
@@ -113,35 +155,48 @@ class FakeSkill06:
                 return blocks
             if blocks is None:
                 blocks = [{"name": "solo-b01", "place": 1, "bytes": 1200,
-                           "sha256": hashlib.sha256(("B:" + str(command["inputs"]["revision"])).encode()).hexdigest(),
+                           "sha256": hashlib.sha256(b"B:" + str(command["inputs"]["revision"]).encode()).hexdigest(),
                            "receipt": "runs/run-a/solo/b01-receipt.json"}]
-            return self._done(command, {"page_key": command["inputs"]["page_key"], "version": "B",
-                                        "revision": command["inputs"]["revision"], "page_id": page_id,
-                                        "blocks": copy.deepcopy(blocks)})
+            return self._done(command, {"page_key": command["inputs"]["page_key"], "version": command["inputs"]["version"],
+                                        "revision": command["inputs"]["revision"],
+                                        "funnel_id": command["inputs"]["funnel_id"], "page_id": page_id,
+                                        "preview_address": "https://www.example.com/preview/" + page_id,
+                                        "blocks": copy.deepcopy(blocks),
+                                        "pictures": [{"view": "phone", "file": "runs/run-a/solo/phone.png"},
+                                                     {"view": "desktop", "file": "runs/run-a/solo/desktop.png"}],
+                                        "published": False})
         if key == "funnels.split_finish:stop_and_keep":
             if self.finish_by_hand:
                 return self._done(command, {"objects": [], "receipt": None, "by_hand": list(self.finish_by_hand)})
-            op = command["inputs"]["operation_inputs"]
-            return self._done(command, {"objects": [{"kind": "page", "id": op["kept_page_id"]}],
+            return self._done(command, {"objects": [{"kind": "page", "id": op_inputs["control_page_id" if op_inputs["keep"] == "A" else "variant_page_id"]}],
                                         "receipt": "runs/run-a/split/finish.json", "by_hand": []})
         if key == "funnels.split_stats":
             by_hand = self.stats.get("by_hand", [])
             numbers = self.stats.get("numbers", NO_NUMBERS if by_hand else DEFAULT_NUMBERS)
             return self._done(command, {"objects": [], "receipt": "runs/run-a/split/stats.json",
                                         "by_hand": list(by_hand), "numbers": copy.deepcopy(numbers)})
-        raise AssertionError("unexpected child command " + key)
+        raise AssertionError("unexpected child command " + str(key))
 
 
 def _page_revision_body(version, html_file, page_key="solo"):
-    body = ct.shape("page_revision", page_key=page_key, version=version, html_file=html_file,
+    return ct.shape("page_revision", page_key=page_key, version=version, html_file=html_file,
                     paste_ready_file=html_file.replace(".html", "-paste.html"))
-    return body
+
+
+def stored(kind, record_id, body, revision=1):
+    return records.new("stored_record", client_id=CLIENT, workspace_id="workspace-a", location_id="location-a",
+                       run_id=RUN, kind=kind, record_id=record_id, revision=revision, body=body)
 
 
 def build(*, state="planned", html_a="<section>Version A</section>", html_b="<section>Version B</section>",
           revisions=("A", "B"), split_run=None, domain="yes", destination_overrides=None,
-          experiment_overrides=None, skill06=None, chooser=None, authorities=None, world="works"):
-    """A fresh store, host and stand-ins for one test. Returns a SimpleNamespace."""
+          experiment_overrides=None, skill06=None, chooser=None, authorities=None, world="works",
+          capture=None, place=True, step_url="https://www.example.com/solo"):
+    """A fresh store, host and stand-ins for one test. Returns a SimpleNamespace.
+
+    capture is the workspace path of a stored approved capture record (`split_capture`), or None.
+    place=False leaves the page's funnel step records out, to test what happens without them.
+    """
     now = stand_ins.Clock()
     store = stand_ins.StoreStandIn(now=now)
     folder = tempfile.mkdtemp(prefix="f42-")
@@ -157,13 +212,17 @@ def build(*, state="planned", html_a="<section>Version A</section>", html_b="<se
         path = host.keep_file(CLIENT, RUN, f"solo/{version.lower()}.html", html.encode("utf-8"))
         kept[version] = path
         body = _page_revision_body(version, path, exp["route"]["page_key"])
-        store.put("page_revision", records.new(
-            "stored_record", client_id=CLIENT, workspace_id="workspace-a", location_id="location-a", run_id=RUN,
-            kind="page_revision", record_id=f"{RUN}:{exp['route']['page_key']}:{version}", revision=1, body=body))
+        store.put("page_revision", stored("page_revision", f"{RUN}:{exp['route']['page_key']}:{version}", body))
     if split_run is not None:
-        store.put("split_run", records.new(
-            "stored_record", client_id=CLIENT, workspace_id="workspace-a", location_id="location-a", run_id=RUN,
-            kind="split_run", record_id=f"{RUN}:{EXPERIMENT}", revision=1, body=split_run))
+        store.put("split_run", stored("split_run", f"{RUN}:{EXPERIMENT}", split_run))
+    if place:
+        key = exp["route"]["page_key"]
+        store.put("funnel_step", stored("funnel_step", f"{RUN}:{key}", {**STEP, "step_url": step_url}))
+        store.put("skill06_current", stored("skill06_current", f"{RUN}:{key}:A",
+                                            {**PLACE, "page_id": "page-1", "seo": dict(SEO)}))
+    if capture is not None:
+        store.put("split_capture", stored("split_capture", f"{RUN}:approved",
+                                          {"capture_file": capture, "approved_by": "independent-reviewer"}))
     if authorities is None:
         authorities = GrantAll(exp)
     access_answers = None
@@ -200,8 +259,4 @@ def run_split(parts, action, **changes):
 
 
 EVIDENCE = "runs/run-a/split/start.json"
-
-
-def row_cases():
-    """Every state the builder's own tests share."""
-    return {"planned": build(state="planned"), "collecting": build(state="collecting")}
+CAPTURE = "runs/run-a/split/approved-capture.json"

@@ -19,8 +19,14 @@ class TestSplitContract(contract_tests.CONTRACT_TESTS["split"], unittest.TestCas
     """ModuleContract for split.start, split.read_numbers and split.finish."""
 
     def make(self, world):
-        parts = fx.build(state="collecting", world=world,
-                         split_run=fx.copy.deepcopy(SPLIT_RUN) if world == "works" else None)
+        with_b = fx.destination()
+        for page in with_b["pages"]:
+            for version in page["versions"]:
+                if version["version"] == "B":
+                    version["page_id"] = "page-2"
+        parts = fx.build(state="collecting", world=world, capture=fx.CAPTURE,
+                         split_run=fx.copy.deepcopy(SPLIT_RUN) if world == "works" else None,
+                         destination_overrides=with_b if world != "works" else None)
         return Split(parts.store, parts.host, parts.now, authority=parts.authority, access=parts.access,
                      skill06=parts.skill06, chooser=parts.chooser)
 

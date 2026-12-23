@@ -71,9 +71,9 @@ class A1DomainAndTrace(unittest.TestCase):
         result = ok(parts, "split.start")
         self.assertEqual(("refused", "not_authorized", "after_owner"),
                          (result["state"], result["failure_code"], result["retry"]))
-        self.assertEqual(["funnels.split_variant:create_variant", "page.put_back"],
-                         [c["action"] if c["action"] == "page.put_back" else
-                          f"{c['inputs']['operation']}:{c['inputs']['operation_inputs']['request']}"
+        self.assertEqual(["funnels.split_variant:create_variant", "page.install"],
+                         [c["action"] if c["action"] == "page.install" else
+                          c["inputs"]["operation"] + (":start_even_split" if c["inputs"]["operation_inputs"]["expected_variant_id"] else ":create_variant")
                           for c in parts.skill06.handled])
         # version B was only a draft; no traffic moved and nothing was recorded as collecting
         self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
@@ -86,12 +86,11 @@ class A1DomainAndTrace(unittest.TestCase):
                          routes.page_versions(parts.destination, "solo", None))
         started = ok(parts, "split.start")
         self.assertEqual("done", started["state"], started["message"])
-        sequence = [(c["action"], c["inputs"].get("operation"), c["inputs"].get("operation_inputs", {}).get("request"))
-                    for c in parts.skill06.handled]
+        sequence = [(c["action"], c["inputs"].get("operation")) for c in parts.skill06.handled]
         self.assertEqual([
-            ("convert_flow.split_step", "funnels.split_variant", "create_variant"),
-            ("page.put_back", None, None),
-            ("convert_flow.split_step", "funnels.split_variant", "start_even_split"),
+            ("convert_flow.split_step", "funnels.split_variant"),
+            ("page.install", None),
+            ("convert_flow.split_step", "funnels.split_variant"),
         ], sequence)
         create, install, activate = parts.skill06.handled
         self.assertEqual((False, False, 100, 100),
@@ -99,8 +98,14 @@ class A1DomainAndTrace(unittest.TestCase):
                           create["inputs"]["operation_inputs"]["expected_active"],
                           create["inputs"]["operation_inputs"]["control_traffic"],
                           create["inputs"]["operation_inputs"]["expected_control_traffic"]))
-        self.assertEqual(("B", 1, "page-2"), (install["inputs"]["version"], install["inputs"]["revision"],
-                                              install["inputs"]["page_id"]))
+        self.assertEqual(("B", 1, "page-2", "funnel-1", "https://www.example.com/solo"),
+                         (install["inputs"]["version"], install["inputs"]["revision"], install["inputs"]["page_id"],
+                          install["inputs"]["funnel_id"], install["inputs"]["seo"]["canonical"]))
+        # nothing in a child call is a field Skill 6's validators would refuse
+        for child in parts.skill06.handled:
+            if child["action"] == "convert_flow.split_step":
+                got = set(child["inputs"]["operation_inputs"])
+                self.assertIn(got, (fx.VARIANT, fx.FINISH))
         self.assertEqual((True, 50, "page-2", True),
                          (activate["inputs"]["operation_inputs"]["active"],
                           activate["inputs"]["operation_inputs"]["control_traffic"],
@@ -175,19 +180,40 @@ class A2ProofIsNeverClaimed(unittest.TestCase):
 
 class A3ByHandAndCapture(unittest.TestCase):
     def test_finish_without_capture_returns_the_by_hand_steps_and_stops_nothing(self):
-        steps = ["Open Convert & Flow, open the split step, end the test, keep version B, reload and send the date."]
-        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN),
-                         skill06=fx.FakeSkill06("works", finish_by_hand=steps))
+        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN))
         result = ok(parts, "split.finish")
         self.assertEqual("done", result["state"])
-        self.assertEqual({"experiment_id": fx.EXPERIMENT, "kept": "B", "stopped": False, "by_hand": steps},
-                         result["details"])
+        self.assertEqual({"experiment_id": fx.EXPERIMENT, "kept": "B", "stopped": False},
+                         {k: result["details"][k] for k in ("experiment_id", "kept", "stopped")})
+        text = " ".join(result["details"]["by_hand"])
+        for part in ("Convert & Flow", "Funnels", "end its split test", "keep version B", "page-2", "Edit", "today's date"):
+            self.assertIn(part, text)
         self.assertIn(PHRASE, result["message"])
+        self.assertEqual([], parts.skill06.handled, 'no capture means no Skill 6 call at all')
         self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
         self.assertIsNone(parts.store.get("client-a", "split_finish", "run-a:experiment-1"))
 
+    def test_finish_with_an_approved_capture_goes_to_skill6_and_a_by_hand_answer_still_stops_nothing(self):
+        steps = ["Open Convert & Flow, open the split step, end the test, keep version B, reload and send the date."]
+        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN), capture=fx.CAPTURE,
+                         skill06=fx.FakeSkill06("works", finish_by_hand=steps))
+        result = ok(parts, "split.finish")
+        self.assertEqual("done", result["state"])
+        self.assertEqual(({"A": "page-1", "B": "page-2"}, "B", fx.CAPTURE),
+                         ({k: parts.skill06.handled[0]["inputs"]["operation_inputs"][k] for k in ("control_page_id", "variant_page_id", "keep", "capture_file")} | {}, "B", fx.CAPTURE)
+                         if False else ({"A": parts.skill06.handled[0]["inputs"]["operation_inputs"]["control_page_id"],
+                                         "B": parts.skill06.handled[0]["inputs"]["operation_inputs"]["variant_page_id"]},
+                                        parts.skill06.handled[0]["inputs"]["operation_inputs"]["keep"],
+                                        parts.skill06.handled[0]["inputs"]["operation_inputs"]["capture_file"]))
+        self.assertEqual(("funnels.split_finish", "location-a", "funnel-1"),
+                         (parts.skill06.handled[0]["inputs"]["operation"], parts.skill06.handled[0]["location_id"],
+                          parts.skill06.handled[0]["inputs"]["operation_inputs"]["funnel_id"]))
+        self.assertEqual({"experiment_id": fx.EXPERIMENT, "kept": "B", "stopped": False, "by_hand": steps},
+                         result["details"])
+        self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
+
     def test_finish_with_capture_stops_keeps_and_is_recorded_once(self):
-        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN))
+        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN), capture=fx.CAPTURE)
         first = ok(parts, "split.finish")
         self.assertEqual({"experiment_id": fx.EXPERIMENT, "kept": "B", "stopped": True, "by_hand": []},
                          first["details"])
@@ -221,11 +247,20 @@ class A6VersionBAndStoredRevisions(unittest.TestCase):
         self.assertEqual({"A": "page-1", "B": "page-2"}, started["details"]["page_ids"])
         create, install, activate = parts.skill06.handled
         self.assertEqual("funnels.split_variant", create["inputs"]["operation"])
-        self.assertEqual({"page_key": "solo", "version": "B", "revision": 1, "page_id": "page-2"}, install["inputs"])
+        self.assertEqual((True, "page-1", "step-1", "https://www.example.com/solo"),
+                         (create["inputs"]["operation_inputs"]["allow_creation"],
+                          create["inputs"]["operation_inputs"]["control_page_id"],
+                          create["inputs"]["operation_inputs"]["step_id"],
+                          create["inputs"]["operation_inputs"]["step_url"]))
+        self.assertEqual({"page_key": "solo", "version": "B", "revision": 1, "funnel_id": "funnel-1",
+                          "funnel_name": "Evening class", "page_id": "page-2", "page_name": "Solo owners",
+                          "path": "/solo", "chooser_file": None},
+                         {k: v for k, v in install["inputs"].items() if k != "seo"})
+        self.assertEqual(set(fx.INSTALL), set(install["inputs"]))
         self.assertEqual("funnels.split_variant", activate["inputs"]["operation"])
-        # every child command goes through Convert & Flow only; no separate page and no outside host
+        # every child command goes through F25's Skill 6 actions only; no separate page and no outside host
         for child in parts.skill06.handled:
-            self.assertIn(child["action"], ("convert_flow.split_step", "page.put_back"))
+            self.assertIn(child["action"], ("convert_flow.split_step", "page.install"))
             if child["action"] == "convert_flow.split_step":
                 self.assertEqual("funnels.split_variant", child["inputs"]["operation"])
         self.assertNotIn("embed", repr(parts.skill06.handled).lower())
@@ -240,6 +275,32 @@ class A6VersionBAndStoredRevisions(unittest.TestCase):
                 self.assertIn("Both stored page revisions", result["message"])
                 self.assertEqual([], parts.skill06.handled)
                 self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
+
+    def test_without_the_pages_step_records_nothing_is_sent_to_skill6(self):
+        parts = fx.build(state="planned", place=False)
+        result = ok(parts, "split.start")
+        self.assertEqual(("refused", "missing_prerequisite", "after_reconcile"),
+                         (result["state"], result["failure_code"], result["retry"]))
+        for part in ("funnel_id", "step_id", "page_name", "seo title"):
+            self.assertIn(part, result["recovery_action"])
+        self.assertEqual([], parts.skill06.handled)
+        self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
+
+    def test_a_retry_after_a_failed_block_reuses_version_b_instead_of_creating_it_again(self):
+        parts = fx.build(state="planned")
+        good = parts.skill06.blocks
+        parts.skill06.blocks = records.result_for(fx.command("page.install"), "failed", "Block 02 failed.",
+                                                  fx.AT, failure_code="provider_refused", recovery_action="Fix the block.")
+        first = ok(parts, "split.start")
+        self.assertEqual("failed", first["state"])
+        draft = parts.store.get("client-a", "split_draft", "run-a:experiment-1")["body"]
+        self.assertEqual(("page-1", "page-2"), (draft["control_page_id"], draft["variant_page_id"]))
+        parts.skill06.blocks = good
+        second = ok(parts, "split.start")
+        self.assertEqual("done", second["state"], second["message"])
+        actions = [c["action"] for c in parts.skill06.handled]
+        self.assertEqual(["convert_flow.split_step", "page.install", "page.install", "convert_flow.split_step"],
+                         actions, "the retry never asks for version B again")
 
     def test_main_page_split_requires_the_chooser_on_both_versions(self):
         chooser_script = stand_ins.ChooserStandIn.MARK + "</script><section>Main</section>"
@@ -267,7 +328,7 @@ class A7Numbers(unittest.TestCase):
     def test_convert_and_flow_numbers_keep_missing_counts_as_not_counted_never_zero(self):
         stats = {"numbers": [{"version": "A", "visits": 700, "sign_ups": None},
                              {"version": "B", "visits": None, "sign_ups": 112}]}
-        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN),
+        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN), capture=fx.CAPTURE,
                          skill06=fx.FakeSkill06("works", stats=stats))
         result = ok(parts, "split.read_numbers")
         self.assertEqual("done", result["state"], result["message"])
@@ -279,18 +340,31 @@ class A7Numbers(unittest.TestCase):
         self.assertIsNone(result["details"]["numbers"][1]["visits"])
 
     def test_without_a_capture_numbers_are_not_counted_with_by_hand_steps(self):
-        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN),
-                         skill06=fx.FakeSkill06("works", stats={"by_hand": [fx.READ_BY_HAND], "numbers": fx.NO_NUMBERS}))
+        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN))
         result = ok(parts, "split.read_numbers")
         self.assertEqual("done", result["state"])
         self.assertEqual("not_counted", result["details"]["source"])
         self.assertEqual(fx.NO_NUMBERS, result["details"]["numbers"])
-        self.assertEqual([fx.READ_BY_HAND], result["details"]["by_hand"])
+        self.assertEqual([], parts.skill06.handled, 'no capture means no Skill 6 call at all')
+        text = " ".join(result["details"]["by_hand"])
+        for part in ("Convert & Flow", "Funnels", "Stats tab", "version A", "page-1", "version B", "page-2", "today's date"):
+            self.assertIn(part, text)
         self.assertTrue(all(v is None for row in result["details"]["numbers"] for k, v in row.items() if k != "version"))
 
+    def test_with_a_capture_an_unapproved_one_stops_and_is_never_treated_as_numbers(self):
+        refused = records.result_for(fx.command("convert_flow.split_read"), "refused",
+                                     "The split capture at runs/run-a/split/approved-capture.json is refused as evidence.",
+                                     fx.AT, failure_code="invalid_input", recovery_action="Capture the controls.")
+        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN), capture=fx.CAPTURE,
+                         skill06=fx.FakeSkill06(fail_on={"funnels.split_stats": refused}))
+        result = ok(parts, "split.read_numbers")
+        self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]))
+        self.assertIn("refused as evidence", result["message"])
+        self.assertIn("by_hand", result["details"])
+        self.assertNotIn("numbers", result["details"])
+
     def test_numbers_given_by_the_owner_are_labelled_with_their_date(self):
-        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN),
-                         skill06=fx.FakeSkill06("works", stats={"by_hand": [fx.READ_BY_HAND], "numbers": fx.NO_NUMBERS}))
+        parts = fx.build(state="collecting", split_run=dict(SPLIT_RUN))
         given_at = "2026-12-21T10:00:00Z"
         split = fx.split(parts)
         stored = split.owner_given_numbers("client-a", "run-a", "experiment-1",
@@ -346,8 +420,8 @@ class A8CodeBlockRuleForVersionB(unittest.TestCase):
         parts.skill06.blocks = _planted_blocks(parts)
         started = ok(parts, "split.start")
         self.assertEqual("done", started["state"], started["message"])
-        install = next(c for c in parts.skill06.handled if c["action"] == "page.put_back")
-        self.assertEqual("page-2", install["inputs"]["page_id"])
+        install = next(c for c in parts.skill06.handled if c["action"] == "page.install")
+        self.assertEqual(("page-2", "B", 1), (install["inputs"]["page_id"], install["inputs"]["version"], install["inputs"]["revision"]))
         blocks = parts.store.get("client-a", "split_run", "run-a:experiment-1")["body"]["proof"]["blocks"]
         self.assertGreaterEqual(len(blocks), 2)
         self.assertEqual(list(range(1, len(blocks) + 1)), [b["place"] for b in blocks])
@@ -355,7 +429,7 @@ class A8CodeBlockRuleForVersionB(unittest.TestCase):
         for block in blocks:
             self.assertRegex(block["sha256"], r"^[0-9a-f]{64}$")
             self.assertLess(block["bytes"], 256 * 1024)
-        self.assertEqual(["convert_flow.split_step", "page.put_back", "convert_flow.split_step"],
+        self.assertEqual(["convert_flow.split_step", "page.install", "convert_flow.split_step"],
                          [c["action"] for c in parts.skill06.handled])
         self.assertNotIn("embed", repr(parts.skill06.handled).lower())
 
@@ -371,10 +445,7 @@ class A8CodeBlockRuleForVersionB(unittest.TestCase):
         result = ok(parts, "split.start")
         self.assertIn(result["state"], ("failed", "refused"))
         self.assertTrue(result["recovery_action"])
-        self.assertEqual(["funnels.split_variant:create_variant", "page.put_back"],
-                         [c["action"] if c["action"] == "page.put_back" else
-                          f"{c['inputs']['operation']}:{c['inputs']['operation_inputs']['request']}"
-                          for c in parts.skill06.handled])
+        self.assertEqual(["convert_flow.split_step", "page.install"], [c["action"] for c in parts.skill06.handled])
         self.assertFalse(any(c["action"] == "page.publish" for c in parts.skill06.handled))
         self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
         self.assertIsNone(parts.store.get("client-a", "split_run", "run-a:experiment-1"))
@@ -393,7 +464,7 @@ class A8CodeBlockRuleForVersionB(unittest.TestCase):
                 result = ok(parts, "split.start")
                 self.assertEqual(("failed", "check_failed"), (result["state"], result["failure_code"]))
                 self.assertFalse(any(c["action"] == "convert_flow.split_step" and
-                                     c["inputs"]["operation_inputs"].get("request") == "start_even_split"
+                                     c["inputs"]["operation_inputs"].get("expected_variant_id") is not None
                                      for c in parts.skill06.handled))
                 self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
 
