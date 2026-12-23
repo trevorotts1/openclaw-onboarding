@@ -186,6 +186,32 @@ declined department stays declined: the work that needs it is reported as a name
 How these procedures reach the roles on a box that already has a workforce, without
 losing the client's own steps, is `docs/role-library-import-plan.md`.
 
+## Asking the engine for a job
+
+From the skill folder (`86-ultimate-funnel-ai/`, placed as above), one command asks the engine for
+any action:
+
+```bash
+python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]
+```
+
+`--inputs-file <json>` names a JSON file holding the action's inputs, `{}` when it takes none;
+`--target-file <json>` names the target when it is not the campaign; `--approval <id>` names the
+owner's yes when the action needs one. The script prints the Result as one JSON line and exits `0`
+done or waiting, `3` refused, `4` failed.
+
+For a new client, `connect` and then `prove` are the first two commands, before `campaign.start`:
+
+```bash
+python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
+python3 -m ufa.campaign.commands.run prove --client <id>
+python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+```
+
+`connect` stores the client's one Convert & Flow account as its binding; `prove` stores what each
+operation allows; `count` hands one real sign-up, payment, booking or attendance to the engine's
+counts, and the same record handed in twice is counted once.
+
 ## The schedule
 
 One command runs whatever is due for one client: health checks, the daily
@@ -199,8 +225,9 @@ Exit 0 means every job that was due ran, 1 means one failed, 2 means nothing cou
 This install does not add it to the box's own scheduler. That is done once for each
 client, with the owner's word.
 
-If the engine answers "The campaign engine is not wired on this machine yet, so nothing
-was run.", that is the honest state of this release on this box. Stop there and say so.
+The engine is wired through `ufa/campaign/composition/`. If a script says the engine is missing
+its wiring on this machine, that folder is missing from the install: stop there and say so, and
+install the skill folder complete.
 
 ## What ships switched off
 

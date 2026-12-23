@@ -25,6 +25,15 @@ gets back. Examples use placeholder client and campaign names only.
   first.
 - **Action:** one call to F09's mode command, `campaign.set_mode`, with
   `working_mode: "drive_it_myself"` on that campaign.
+- **Command:** from the skill folder `86-ultimate-funnel-ai/`:
+
+  ```bash
+  python3 -m ufa.campaign.commands.run --client client-a --run run-a --action campaign.set_mode --inputs-file set-mode.json
+  ```
+
+  Inputs: `working_mode`.
+  `set-mode.json` holds `{"working_mode": "drive_it_myself"}`. Exit `0` prints the Result as one
+  JSON line; `3` refused; `4` failed.
 - **Never:** this phrase never starts a new campaign and never creates a card for a
   second one.
 - **Expected answer:** the campaign record now says `drive_it_myself`. The engine does
@@ -34,6 +43,14 @@ gets back. Examples use placeholder client and campaign names only.
 
 - **Action:** one call to F09's mode command, `campaign.set_mode`, with
   `working_mode: "do_it_for_me"` on the campaign in hand.
+- **Command:** from the skill folder `86-ultimate-funnel-ai/`:
+
+  ```bash
+  python3 -m ufa.campaign.commands.run --client client-a --run run-a --action campaign.set_mode --inputs-file set-mode.json
+  ```
+
+  Inputs: `working_mode`.
+  `set-mode.json` holds `{"working_mode": "do_it_for_me"}`.
 - **Expected answer:** the run goes on step by step until an approval is needed. Its
   schedules, alerts and reports carry on.
 

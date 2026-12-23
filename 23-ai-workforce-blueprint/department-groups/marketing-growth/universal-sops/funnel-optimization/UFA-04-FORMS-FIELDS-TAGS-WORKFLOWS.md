@@ -14,14 +14,36 @@
 ## Steps
 
 1. Ask the owner for a yes to write to the account, then settle the fields and tags with `form.prerequisites`. It reuses a field that already matches, makes only what is missing, and reads each one back. It never makes a tag. A missing tag goes back to the owner.
+
+   Run every command in this procedure from the skill folder `86-ultimate-funnel-ai/`, as `INSTALL.md` places it:
+
+   ```bash
+   python3 -m ufa.campaign.commands.run --client <id> --run <id> --action form.prerequisites --inputs-file form-prerequisites.json --approval <id>
+   ```
+
+   Inputs: `page_key`, `fields`, `tags`.
+
+   The command prints the Result as one JSON line and exits `0` done or waiting, `3` refused, `4`
+   failed. Every later step names its own action and inputs; run it with the same line and that
+   step's `--action` and `--inputs-file`, and add `--approval <id>` where a yes is named.
 2. Read the plan file. Every field on the form must have an id in it. The visit reference is hidden on the form.
 3. Build each page version its own copy of the form with `form.build`, so a sign-up shows which version it came from.
+
+   Inputs for `form.build`: `page_key`, `version`, `plan_file`.
 4. Send one test sign-up in the approved test location. Confirm that the fields, the tag and the version mark arrived.
 5. Write the follow-up with `follow_up.write`. The words come from Skill 50. The owner approves them.
+
+   Inputs for `follow_up.write`: `offer_revision`, `emails`, `audience`.
 6. Build the workflow with `follow_up.draft`, on the owner's yes. It is refused until the follow-up words are approved and the installed page is verified. It is built switched off, and its export is read back.
+
+   Inputs for `follow_up.draft`: `page_key`, `form_id`, `start_tag`, `emails`, `re_entry`. Add `--approval <id>` for each yes it needs: `automation_write` and `plan_build`.
 7. Have the workflow reviewed by someone who did not build it, on another model (hand-off 04-B). The review uses `universal-sops/funnel-automation-build-quality-rubric.md`.
 8. Ask the owner for a yes, then turn it on with `follow_up.turn_on`. It counts as on only when a fresh export shows the trigger active.
+
+   Inputs for `follow_up.turn_on`: `workflow_id`. Add `--approval <id>` for each yes it needs: `publish` and `automation_write`.
 9. If a change made it worse, put the earlier workflow back from its snapshot with `follow_up.restore`, on the owner's yes.
+
+   Inputs for `follow_up.restore`: `workflow_id`, `snapshot_file`. Add `--approval <id>` for the owner's `automation_write` yes.
 
 ## Required record
 

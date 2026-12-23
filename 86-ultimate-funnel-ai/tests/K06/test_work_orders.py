@@ -114,7 +114,9 @@ class TestWorkOrderRows(Base):
         for line in ("Work order for the next stage of this campaign.",
                      "Department: web-development", "Campaign: run-a", "Stage: pages",
                      f"Job: {jobs[0]['job_id']}",
-                     'Exact command: page.build with inputs {"page_key":"solo"}',
+                     "Exact command: python3 -m ufa.campaign.commands.run --client client-a --run run-a "
+                     "--action page.build --inputs-file inputs.json",
+                     'Inputs: {"page_key":"solo"}',
                      "What finished means: ", "Register the result file as this card's deliverable.",
                      "This work order is tucked under its stage card and covers this stage once, never once per step."):
             self.assertIn(line, description)
@@ -259,6 +261,45 @@ class TestWorkOrderRows(Base):
         self.assertEqual(1, len(self.store.find("client-b", CARD_KIND)))
         self.assertNotEqual(self.store.find("client-a", CARD_KIND)[0]["record_id"],
                             self.store.find("client-b", CARD_KIND)[0]["record_id"])
+
+
+class TestExactCommandRows(Base):
+    """INT1FU2-A4: Exact command is the run line filled with this order's own client, run and action."""
+
+    def test_a4_exact_command_is_the_run_line_with_this_orders_own_client_run_and_action(self):
+        other = example("campaign", client_id="client-b", workspace_id="workspace-b", run_id="run-b")
+        board = FakeCommandCenter()
+        board.add_stage("Ads", "stage-card-ads")
+        orders = WorkOrders(self.store, stage_reporter=self.reporter, now=self.clock, host=self.host_for(board))
+        job = orders.queue_step(other, "ads.launch", "ads.launch", {"draft_ref": "draft-1"}, doer="agent",
+                                department="paid-advertisement", origin={"door": "chat"})
+        answer = orders.post_work_order(other, job)
+        self.assertTrue(answer["posted"], answer)
+        description = board.posts[0]["body"]["description"]
+        line = ("Exact command: python3 -m ufa.campaign.commands.run --client client-b --run run-b "
+                "--action ads.launch --inputs-file inputs.json")
+        self.assertIn(line, description.splitlines())
+        self.assertIn('Inputs: {"draft_ref":"draft-1"}', description.splitlines())
+        # another campaign's job never borrows this one's client or run
+        own = self.queue()
+        self.orders.post_work_order(self.campaign, own)
+        own_line = [ln for ln in self.board.posts[0]["body"]["description"].splitlines() if ln.startswith("Exact command:")]
+        self.assertEqual(["Exact command: python3 -m ufa.campaign.commands.run --client client-a --run run-a "
+                          "--action page.build --inputs-file inputs.json"], own_line)
+
+    def test_a4_a_work_order_never_carries_a_credential(self):
+        # a job that would carry a credential is refused before it is queued
+        for inputs in ({"api_key": "not-a-real-key-123"}, {"page_key": "solo", "note": "Bearer not-a-real-token"},
+                       {"page_key": "solo", "access_token": "not-a-real-token"}):
+            with self.assertRaises(records.ContractError, msg=inputs):
+                self.queue(inputs=inputs)
+        self.assertEqual([], self.store.jobs("client-a", "run-a"))
+        job = self.queue()
+        self.assertTrue(self.orders.post_work_order(self.campaign, job)["posted"])
+        body = self.board.posts[0]["body"]
+        blob = body["description"] + json.dumps(body)
+        for forbidden in (CC_TOKEN, CC_SECRET, "Bearer ", "Authorization", "not-a-real"):
+            self.assertNotIn(forbidden, blob)
 
 
 class TestJobQueueRows(Base):

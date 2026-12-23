@@ -19,13 +19,29 @@ alone or a seasonal sale goes to its own skill (`86-ultimate-funnel-ai/INSTRUCTI
 ## Steps
 
 1. Read what is already known with `offer.read_profile`. It reads Skill 55's product bio and the owner's interview answers.
+
+   Run every command in this procedure from the skill folder `86-ultimate-funnel-ai/`, as `INSTALL.md` places it:
+
+   ```bash
+   python3 -m ufa.campaign.commands.run --client <id> --run <id> --action offer.read_profile --inputs-file read-profile.json
+   ```
+
+   Inputs: none.
+
+   The file `read-profile.json` holds `{}`. The command prints the Result as one JSON line and exits
+   `0` done or waiting, `3` refused, `4` failed. Every later step names its own action and inputs;
+   run it with the same line and that step's `--action` and `--inputs-file`.
 2. Read the offer page with `offer.scan_page`, one address at a time. The owner's own site gives facts that stay unconfirmed until the owner confirms them. Another company's page gives only the order and kind of its sections, never its words or claims.
+
+   Inputs for `offer.scan_page`: `address`, `own_site`.
 3. Ask the owner about what is missing or in conflict. Ask one question, wait for the answer, then ask the next. When a date is corrected, correct it everywhere it is mentioned.
 4. Ask the owner to confirm the offer: what it is, who it is for, the price, the dates and the proof behind each claim.
 5. Check the playbook for the offer's category. `needs_review` waits for the owner's review. `restricted_category` limits what an ad and a page may say.
 6. Propose the audiences. The owner keeps, changes or drops each one by name.
 7. Make the page plan: one promise for each ad, one page for each kept audience, and a default page for everyone else.
 8. Save each promise's route with `destination.save`: the promise, where it leads, the approved tags, the default page and the owner's approval of that default.
+
+   Inputs for `destination.save`: `destination_id`, `promise_id`, `target`, `approved_tags`, `default_page_key`, `default_approval_id`, `pages`.
 9. If the client has no connected domain in Convert & Flow, tell the owner that connecting one is the first set-up step. A person does it.
 
 ## Required record
