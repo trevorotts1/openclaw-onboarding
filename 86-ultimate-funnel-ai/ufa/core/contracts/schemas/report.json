@@ -24,24 +24,7 @@
   "cutoff": {"$ref": "common.json#/$defs/time"},
   "timezone": {"$ref": "common.json#/$defs/timezone"},
   "metrics": {"type": "array", "items": {"$ref": "shapes.json#/$defs/figure"}},
-  "freshness": {
-   "type": "array",
-   "items": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": ["source", "last_good_at", "state"],
-    "properties": {
-     "source": {"$ref": "common.json#/$defs/id"},
-     "last_good_at": {
-      "anyOf": [
-       {"$ref": "common.json#/$defs/time"},
-       {"type": "null"}
-      ]
-     },
-     "state": {"enum": ["fresh", "stale", "missing"]}
-    }
-   }
-  },
+  "freshness": {"type": "array", "items": {"$ref": "shapes.json#/$defs/freshness"}},
   "missing_counts": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
   "action": {
    "description": "The one next recommendation; null reads 'no recommendation yet'.",

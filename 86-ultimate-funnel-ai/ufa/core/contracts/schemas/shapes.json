@@ -127,15 +127,21 @@
    "type": "object",
    "additionalProperties": false,
    "required": [
-    "page_key", "version", "page_kind", "promise_id", "html_file", "paste_ready_file", "pictures", "copy_revision",
-    "creative_ids", "form_id", "scripts", "destination_id", "design_system", "design_record", "look_receipt", "version_b",
-    "undo_point", "needs_look"
+    "page_key", "version", "page_kind", "visitor_temperature", "promise_id", "html_file", "paste_ready_file", "pictures",
+    "copy_revision", "creative_ids", "form_id", "scripts", "destination_id", "design_system", "design_record", "look_receipt",
+    "version_b", "undo_point", "needs_look"
    ],
    "properties": {
     "page_key": {"$ref": "common.json#/$defs/id"},
     "version": {"$ref": "common.json#/$defs/version"},
     "page_kind": {"$ref": "common.json#/$defs/page_kind"},
-    "promise_id": {"$ref": "common.json#/$defs/id"},
+    "visitor_temperature": {
+     "anyOf": [
+      {"$ref": "common.json#/$defs/visitor_temperature"},
+      {"type": "null"}
+     ]
+    },
+    "promise_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
     "html_file": {"$ref": "common.json#/$defs/workspace_path"},
     "paste_ready_file": {"$ref": "common.json#/$defs/workspace_path"},
     "pictures": {
@@ -295,6 +301,16 @@
     "note": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
    },
    "description": "One number with what it was divided by and where it came from."
+  },
+  "freshness": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["source", "last_good_at", "state"],
+   "properties": {
+    "source": {"$ref": "common.json#/$defs/id"},
+    "last_good_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]},
+    "state": {"enum": ["fresh", "stale", "missing"]}
+   }
   },
   "model_connection": {
    "type": "object",
@@ -713,7 +729,7 @@
   "outcome_counts": {
    "type": "object",
    "additionalProperties": false,
-   "required": ["assigned", "by_kind", "unattributed"],
+   "required": ["assigned", "by_kind", "unattributed", "mature_by_kind"],
    "properties": {
     "assigned": {
      "description": "null reads 'not counted'.",
@@ -728,7 +744,20 @@
       ]
      }
     },
-    "unattributed": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+    "unattributed": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "mature_by_kind": {
+     "description": "The same, for the visitors whose first result is old enough to judge its quality; null when no age was asked for.",
+     "anyOf": [
+      {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      {"type": "null"}
+     ]
+    }
    }
   },
   "reconciliation": {
@@ -742,7 +771,9 @@
      "items": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "state", "read_at", "total"],
+      "required": [
+       "name", "state", "read_at", "total", "spend", "given_by_owner"
+      ],
       "properties": {
        "name": {"$ref": "common.json#/$defs/id"},
        "state": {"enum": ["fresh", "stale", "missing"]},
@@ -762,7 +793,16 @@
          },
          {"type": "null"}
         ]
-       }
+       },
+       "spend": {
+        "anyOf": [
+         {
+          "$ref": "common.json#/$defs/money"
+         },
+         {"type": "null"}
+        ]
+       },
+       "given_by_owner": {"type": "boolean"}
       }
      }
     },

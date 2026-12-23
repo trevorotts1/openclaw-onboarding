@@ -56,7 +56,15 @@
   "working_mode": {"enum": ["do_it_for_me", "drive_it_myself"]},
   "design_system": {"description": "Skill 71's design system. The engine always asks for 2.", "enum": [1, 2]},
   "visitor_temperature": {"enum": ["cold", "warm", "hot"]},
-  "page_kind": {"enum": ["opt_in", "sales", "webinar", "booking", "challenge"]},
+  "landing_kind": {
+   "description": "The landing pages Skill 71 is asked for.",
+   "enum": ["opt_in", "sales", "webinar", "booking", "challenge"]
+  },
+  "page_kind": {
+   "enum": [
+    "opt_in", "sales", "webinar", "booking", "challenge", "checkout", "upsell", "downsell", "thank_you", "quiz"
+   ]
+  },
   "idea": {
    "description": "The one named idea of a version B (D15's list).",
    "enum": ["B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"]

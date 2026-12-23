@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import timezone
 from typing import NamedTuple, Optional
 
 from . import tables, validate
@@ -150,7 +151,12 @@ def _stored_record(record):
     if record["kind"] in KINDS:
         yield validate.Problem("kind", "not_allowed", f"{record['kind']!r} has a contract of its own")
     elif record["kind"] in SHARED_BODIES:
-        yield from shape_problems(record["kind"], record["body"], "body")
+        body, found = record["body"], shape_problems(record["kind"], record["body"], "body")
+        yield from found
+        if record["kind"] == "page_revision" and not found:
+            wanted = f"{record['run_id']}:{body['page_key']}:{body['version']}"
+            if record["record_id"] != wanted:
+                yield validate.Problem("record_id", "not_allowed", f"a page revision is kept under {wanted!r}")
 
 
 def _command(record):
@@ -227,13 +233,18 @@ def decode(kind, text):
     return check(kind, record)
 
 
-def new(kind, **fields):
+def new(kind, /, **fields):
     """A checked record with the schema version on it, and a new campaign's starting states."""
     start = {"schema_version": SCHEMA_VERSION}
     if kind == "campaign":
         start.update(revision=1, build_state="draft", provider_delivery_state="absent", experiment_state="none",
                      working_mode="do_it_for_me")
     return check(kind, {**start, **fields})
+
+
+def time_text(moment):
+    """The one form of a time in every record: UTC, to the second. Texts compare as times do."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 SCOPE = ("client_id", "workspace_id", "location_id", "run_id")

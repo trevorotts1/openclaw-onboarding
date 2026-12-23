@@ -32,6 +32,11 @@ def no_model_actions():
     return tuple(name for name, action in actions().items() if action["no_model"])
 
 
+def examples():
+    """{"contracts": {name: record}, "shapes": {name: value}}: one valid example of each."""
+    return _read("examples.json")
+
+
 def skill_rows():
     return _read("which-skill.json")["rows"]
 

@@ -5,9 +5,9 @@
  "type": "object",
  "additionalProperties": false,
  "required": [
-  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "experiment_id", "revision", "state", "route", "owner",
-  "hypothesis", "baseline", "challenger", "version_b", "stopping_rule", "outcome", "quality", "decision", "frozen_evidence",
-  "authority", "old_route", "new_route", "recovery_status"
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "experiment_id", "revision", "state", "route",
+  "page_kind", "visitor_temperature", "owner", "hypothesis", "baseline", "challenger", "version_b", "stopping_rule", "outcome",
+  "quality", "decision", "frozen_evidence", "authority", "old_route", "new_route", "recovery_status"
  ],
  "properties": {
   "schema_version": {"enum": ["1.0"]},
@@ -31,6 +31,8 @@
    },
    "description": "The one page whose visitors the test splits."
   },
+  "page_kind": {"$ref": "common.json#/$defs/page_kind"},
+  "visitor_temperature": {"$ref": "common.json#/$defs/visitor_temperature"},
   "owner": {"$ref": "common.json#/$defs/id"},
   "hypothesis": {"$ref": "common.json#/$defs/line"},
   "baseline": {

@@ -239,6 +239,45 @@
     "outputs": {"facts": [{"name": "offer_name", "value": "Evening class", "source": "product-bio.md", "state": "confirmed"}]}
    }
   },
+  "offer.scan_page": {
+   "module": "intake",
+   "owner": "F06",
+   "words": "Read one page of a website and keep what it says, with its address",
+   "approval": null,
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["address", "own_site"],
+    "properties": {
+     "address": {"$ref": "common.json#/$defs/https_url"},
+     "own_site": {
+      "description": "false: another company's page, of which only the order and kind of sections is kept.",
+      "type": "boolean"
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["facts", "section_order", "refused"],
+    "properties": {
+     "facts": {"type": "array", "items": {"$ref": "shapes.json#/$defs/fact"}},
+     "section_order": {"type": "array", "items": {"type": "string", "minLength": 1}},
+     "refused": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "offer", "id": "run-a"},
+    "inputs": {"address": "https://www.example.com/class", "own_site": true},
+    "outputs": {
+     "facts": [{"name": "brand_colour", "value": "#112233", "source": "https://www.example.com/class", "state": "unconfirmed"}],
+     "section_order": ["hero", "form"],
+     "refused": null
+    }
+   }
+  },
   "page.build": {
    "module": "skill71",
    "owner": "F22",
@@ -250,17 +289,23 @@
     "type": "object",
     "additionalProperties": false,
     "required": [
-     "page_key", "page_kind", "promise_id", "offer_revision", "design_system", "visitor_temperature", "ad_match_brief", "form_id"
+     "page_key", "page_kind", "promise_id", "offer_revision", "design_system", "visitor_temperature", "ad_match_brief",
+     "form_id", "picture_limit", "picture_approval_id"
     ],
     "properties": {
      "page_key": {"$ref": "common.json#/$defs/id"},
-     "page_kind": {"$ref": "common.json#/$defs/page_kind"},
+     "page_kind": {"$ref": "common.json#/$defs/landing_kind"},
      "promise_id": {"$ref": "common.json#/$defs/id"},
      "offer_revision": {"type": "integer", "minimum": 1},
      "design_system": {"$ref": "common.json#/$defs/design_system"},
      "visitor_temperature": {"$ref": "common.json#/$defs/visitor_temperature"},
      "ad_match_brief": {"anyOf": [{"$ref": "shapes.json#/$defs/ad_match_brief"}, {"type": "null"}]},
-     "form_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]}
+     "form_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "picture_limit": {"description": "The most paid pictures it may order; 0 orders none.", "type": "integer", "minimum": 0},
+     "picture_approval_id": {
+      "description": "The yes that pays for them; needed when picture_limit is above 0.",
+      "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+     }
     }
    },
    "outputs": {
@@ -315,7 +360,9 @@
       "section_order": [],
       "source": "creative:creative-1"
      },
-     "form_id": null
+     "form_id": null,
+     "picture_limit": 0,
+     "picture_approval_id": null
     },
     "outputs": {
      "page_key": "solo",
@@ -614,16 +661,31 @@
    "inputs": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["page_key", "version", "revision", "funnel_id", "page_id", "page_name", "seo_title", "seo_description", "chooser_file"],
+    "required": ["page_key", "version", "revision", "funnel_id", "funnel_name", "page_id", "page_name", "path", "seo", "chooser_file"],
     "properties": {
      "page_key": {"$ref": "common.json#/$defs/id"},
      "version": {"$ref": "common.json#/$defs/version"},
      "revision": {"type": "integer", "minimum": 1},
      "funnel_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "funnel_name": {
+      "description": "The name of a new funnel; null when funnel_id names one.",
+      "anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]
+     },
      "page_id": {"description": "null makes a new page.", "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
      "page_name": {"$ref": "common.json#/$defs/line"},
-     "seo_title": {"$ref": "common.json#/$defs/line"},
-     "seo_description": {"$ref": "common.json#/$defs/line"},
+     "path": {"type": "string", "minLength": 1},
+     "seo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "description", "keywords", "author", "canonical"],
+      "properties": {
+       "title": {"$ref": "common.json#/$defs/line"},
+       "description": {"$ref": "common.json#/$defs/line"},
+       "keywords": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+       "author": {"$ref": "common.json#/$defs/line"},
+       "canonical": {"$ref": "common.json#/$defs/https_url"}
+      }
+     },
      "chooser_file": {
       "description": "The main page only: the script that goes first in the first block (F43).",
       "anyOf": [{"$ref": "common.json#/$defs/workspace_path"}, {"type": "null"}]
@@ -679,10 +741,17 @@
      "version": "A",
      "revision": 1,
      "funnel_id": null,
+     "funnel_name": "Evening class",
      "page_id": null,
      "page_name": "Solo owners",
-     "seo_title": "Evening class",
-     "seo_description": "Outline your book in one evening.",
+     "path": "/solo",
+     "seo": {
+      "title": "Evening class",
+      "description": "Outline your book in one evening.",
+      "keywords": ["book class"],
+      "author": "Example Company",
+      "canonical": "https://www.example.com/solo"
+     },
      "chooser_file": null
     },
     "outputs": {
@@ -1169,9 +1238,9 @@
    "module": "forms",
    "owner": "F24",
    "words": "Settle the fields and tags a form needs",
-   "approval": null,
+   "approval": "automation_write",
    "no_model": false,
-   "jobs": [],
+   "jobs": ["records"],
    "inputs": {
     "type": "object",
     "additionalProperties": false,
@@ -1239,6 +1308,123 @@
     }
    }
   },
+  "destination.save": {
+   "module": "routes",
+   "owner": "F21",
+   "words": "Set where one ad promise leads, and which page fits which click",
+   "approval": null,
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["destination_id", "promise_id", "target", "approved_tags", "default_page_key", "default_approval_id", "pages"],
+    "properties": {
+     "destination_id": {
+      "description": "null makes a new one.",
+      "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+     },
+     "promise_id": {"$ref": "common.json#/$defs/id"},
+     "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref"],
+      "properties": {
+       "kind": {"enum": ["page", "form", "chat", "booking"]},
+       "ref": {"type": "string", "minLength": 1}
+      }
+     },
+     "approved_tags": {"type": "array", "items": {"$ref": "common.json#/$defs/tag"}, "uniqueItems": true},
+     "default_page_key": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "default_approval_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "pages": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["page_key", "address", "rules", "state", "versions"],
+       "properties": {
+        "page_key": {"$ref": "common.json#/$defs/id"},
+        "address": {"anyOf": [{"$ref": "common.json#/$defs/https_url"}, {"type": "null"}]},
+        "rules": {
+         "description": "A rule section that is not one, such as place, is refused with the reason.",
+         "type": "object"
+        },
+        "state": {"enum": ["draft", "published", "retired"]},
+        "versions": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "revision", "page_id"],
+          "properties": {
+           "version": {
+            "$ref": "common.json#/$defs/version"
+           },
+           "revision": {"type": "integer", "minimum": 1},
+           "page_id": {
+            "anyOf": [
+             {
+              "$ref": "common.json#/$defs/id"
+             },
+             {"type": "null"}
+            ]
+           }
+          }
+         },
+         "minItems": 1,
+         "maxItems": 2
+        }
+       }
+      }
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["destination_id", "revision", "links"],
+    "properties": {
+     "destination_id": {"$ref": "common.json#/$defs/id"},
+     "revision": {"type": "integer", "minimum": 1},
+     "links": {"type": "array", "items": {"$ref": "shapes.json#/$defs/link"}}
+    }
+   },
+   "example": {
+    "target": {"kind": "destination", "id": "destination-1"},
+    "inputs": {
+     "destination_id": null,
+     "promise_id": "promise-1",
+     "target": {"kind": "page", "ref": "page-0"},
+     "approved_tags": ["solo"],
+     "default_page_key": "main",
+     "default_approval_id": null,
+     "pages": [
+      {
+       "page_key": "main",
+       "address": "https://www.example.com/class",
+       "rules": {},
+       "state": "draft",
+       "versions": [{"version": "A", "revision": 1, "page_id": null}]
+      },
+      {
+       "page_key": "solo",
+       "address": "https://www.example.com/solo",
+       "rules": {"audience_tag": "solo"},
+       "state": "draft",
+       "versions": [{"version": "A", "revision": 1, "page_id": null}]
+      }
+     ]
+    },
+    "outputs": {
+     "destination_id": "destination-1",
+     "revision": 1,
+     "links": [
+      {"page_key": "solo", "audience_tag": "solo", "place": "meta", "address": "https://www.example.com/solo?aud=solo"}
+     ]
+    }
+   }
+  },
   "form.build": {
    "module": "form_builder",
    "owner": "F27",
@@ -1274,7 +1460,7 @@
    }
   },
   "ads.propose": {
-   "module": "skill48",
+   "module": "skill48_selection",
    "owner": "F11",
    "words": "Offer ten ad ideas",
    "approval": null,
@@ -1321,7 +1507,7 @@
    }
   },
   "ads.choose": {
-   "module": "skill48",
+   "module": "skill48_selection",
    "owner": "F11",
    "words": "Keep the ads the owner picked",
    "approval": null,
@@ -1353,7 +1539,7 @@
    }
   },
   "ads.write": {
-   "module": "skill48",
+   "module": "skill48_creative",
    "owner": "F12",
    "words": "Write the chosen ads in full; each is stored as a Creative",
    "approval": null,
