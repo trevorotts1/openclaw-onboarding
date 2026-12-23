@@ -294,13 +294,26 @@ def precheck_plan(*, folder: str, workflow_key: str, workflow_name: str, start_t
                                              "templates": list(steps), "dependencies": {}}}
 
 
+def plan_mode_answers(re_entry: str) -> dict:
+    """The owner's two answers a DRAFT build is made under, in PLAN MODE's own words."""
+    return {"publish_intent": "DRAFT", "re_entry": "ONCE" if re_entry == "once" else "ALLOW-MULTIPLE"}
+
+
 def plan_mode_record(*, approval_id: str, plan_hash: str, re_entry: str, build_model: Optional[str] = None) -> dict:
     """Skill 44's PLAN MODE run file for a DRAFT build with the owner's re-entry answer."""
-    rec = {"approval_id": approval_id, "plan_hash": plan_hash, "publish_intent": "DRAFT",
-           "re_entry": "ONCE" if re_entry == "once" else "ALLOW-MULTIPLE"}
+    rec = {"approval_id": approval_id, "plan_hash": plan_hash, **plan_mode_answers(re_entry)}
     if isinstance(build_model, str) and build_model.strip():
         rec["build_model"] = build_model.strip()
     return rec
+
+
+def plan_mode_scope_missing(answers: Mapping[str, str], scope: Any) -> list:
+    """Which of the two answers this yes does not carry where PLAN MODE looks for them. Skill 44 reads a
+    scope as text or a list of texts, split at the commas (approval_record.normalize_scope)."""
+    entries = scope if isinstance(scope, list) else [scope]
+    has = {part.strip() for entry in entries if isinstance(entry, str) for part in entry.split(",")}
+    return [answer for answer in (f"publish:{answers['publish_intent']}", f"reentry:{answers['re_entry']}")
+            if answer not in has]
 
 
 def triggers_in(document: Any) -> list:

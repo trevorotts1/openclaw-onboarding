@@ -122,23 +122,41 @@ class Skill44Adapter(WiringMixin):
     def _object_ref(command: dict) -> dict:
         return {"kind": command["target"]["kind"], "id": command["target"]["id"]}
 
-    def _grant(self, command: dict):
-        kind = APPROVAL_KINDS.get(command["action"])
+    def _not_authorized(self, command, why, *, mismatch=None, retry="after_owner", recovery=None):
+        return self._refused(
+            command, why or "No owner's yes covers this action now.", failure_code="not_authorized", retry=retry,
+            recovery_action=recovery or "Ask the owner for a yes covering this follow-up, then send the request again.",
+            details={"gate_mismatch": [mismatch]} if mismatch else None)
+
+    def _grant(self, command: dict, kind: Optional[str] = None, *, needs: str = ""):
+        """The owner's yes for this action. `needs` says why Skill 44 wants a further one, of `kind`."""
+        kind = kind or APPROVAL_KINDS.get(command["action"])
         if kind is None:
             return None, None
         try:
             return records.check_shape("grant", self.authority.check(
                 command, kind, self._object_ref(command))), None
         except NotAuthorized as exc:
-            return None, self._refused(
-                command, str(exc) or "No owner's yes covers this action now.",
-                failure_code="not_authorized", retry="after_owner",
-                recovery_action="Ask the owner for a yes covering this follow-up, then send the request again.")
+            why = str(exc)
         except Refusal as exc:
-            return None, self._refused(
-                command, f"Authority refused this action: {getattr(exc, 'code', 'not_authorized')}.",
-                failure_code="not_authorized", retry="after_owner",
-                recovery_action="Ask the owner for a yes covering this follow-up, then send the request again.")
+            why = f"Authority refused this action: {getattr(exc, 'code', 'not_authorized')}."
+        if not needs:
+            return None, self._not_authorized(command, why)
+        return None, self._not_authorized(
+            command, f"{needs} {why}", mismatch="kind",
+            recovery=f"Ask the owner for a {kind} yes to {command['action']} for the same thing as well, then send "
+                     "the request again naming both.")
+
+    def _gate_yes(self, command: dict, grant: dict):
+        """The yes as Skill 44's gate will compare it, read again now. The engine keeps Command Center's
+        request id; the gate knows only the minted one, which the approvals part gives."""
+        read = getattr(getattr(self.authority, "approvals", None), "read_for_write_gate", None)
+        if read is None:
+            return None, self._not_authorized(command, "The approval cannot be read as Skill 44's gate reads it.")
+        try:
+            return read(command["client_id"], command["run_id"], grant["approval_id"]), None
+        except Refusal as exc:
+            return None, self._not_authorized(command, str(exc))
 
     def _p5_gate(self, command: dict):
         try:
@@ -178,12 +196,12 @@ class Skill44Adapter(WiringMixin):
         data = (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
         return self.host.keep_file(client_id, run_id, rel_path, data)
 
-    def _write_env(self, command: dict, grant: dict, *, plan_obj: Any, draft_only: bool = True) -> dict:
+    def _write_env(self, command: dict, gate_yes: dict, *, draft_only: bool = True) -> dict:
         return {
-            "CAF_APPROVAL_ID": grant["approval_id"],
-            "CAF_WRITE_ACTION": command["action"],
-            "CAF_OBJECT_KEY": f"{command['target']['kind']}:{command['target']['id']}",
-            "CAF_PLAN_SHA256": handoff.sha256_hex(handoff.canonical_bytes(plan_obj)),
+            "CAF_APPROVAL_ID": gate_yes["approval_id"],
+            "CAF_WRITE_ACTION": gate_yes["action"],
+            "CAF_OBJECT_KEY": gate_yes["object_key"],
+            "CAF_PLAN_SHA256": gate_yes["plan_sha256"],
             "CAF_DRAFT_ONLY": "true" if draft_only else "false",
             "CAF_DATA_DIR": os.path.join(self.host.run_folder(command["client_id"], command["run_id"]), ".caf"),
         }
@@ -288,8 +306,10 @@ class Skill44Adapter(WiringMixin):
                                  recovery_action="Send the values to write.")
         client, run = command["client_id"], command["run_id"]
         run_folder = self.host.run_folder(client, run)
-        env = self._write_env(command, grant, plan_obj={"action": command["action"],
-                                                        "object": self._object_ref(command), "values": values})
+        gate_yes, refused = self._gate_yes(command, grant)
+        if refused:
+            return refused
+        env = self._write_env(command, gate_yes)
         if what == "custom_field":
             name = values.get("name")
             if not isinstance(name, str) or not name.strip():
