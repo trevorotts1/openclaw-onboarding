@@ -45,6 +45,17 @@ re-embedding", "no agent removed" on December 8, status row B15). A ``move``
 row is therefore not a loss; the row's file must still exist AFTER at its
 ``path_after`` with every section, which is what proves nothing was lost.
 
+A generated block is not SOP prose. A marker-guarded block stamped by a
+generator (``SKILLS_YOU_OPERATE_V1``, ``DEPT_SKILLS_V1``,
+``CRAFT_INTENT_TRIGGERS_V1``) may sit at the end of a bespoke-skeleton role,
+inside the last ``### SOP`` section's body, so a restamp changes that body hash
+with no SOP text touched. A BEFORE section that does not match by exact body
+hash is also accepted when its body, with those generated blocks removed on
+BOTH sides, is byte-identical. The BEFORE text is read back from the
+consolidation start pin and trusted only when its SHA-256 equals the baseline
+record's (the proof ``sop_no_lost_lines.py`` makes); if the pin or blob is
+unavailable the section still counts as lost (fail closed).
+
 Only the repository matched by
 ``--repo-root`` is compared, so one gate run verifies one checkout.
 
@@ -59,6 +70,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+import subprocess
 import sys
 
 BASELINE_DIR = os.path.join("23-ai-workforce-blueprint", "department-groups", "_baseline")
@@ -81,6 +94,18 @@ CHANGES_FRAGMENTS_DIR = "SOP-CHANGES.d"
 # rename or an unknown word is still a loss. This is the single place the rule
 # lives so a future action word cannot be half-added in somebody's branch.
 ALLOWED_ACTIONS = frozenset({"keep", "move"})
+
+# Consolidation start pin, the same one sop_no_lost_lines.py reads BEFORE text
+# from (WFC_START_PIN overrides). BEFORE bytes are used only after their SHA-256
+# matches the frozen baseline record.
+START_PIN = (os.environ.get("WFC_START_PIN", "").strip()
+             or "1fdaa68d041a60f8f70a622094ab4a7921d4cfbf")
+GENERATED_BLOCKS = (b"SKILLS_YOU_OPERATE_V1", b"DEPT_SKILLS_V1",
+                    b"CRAFT_INTENT_TRIGGERS_V1")
+_GENERATED_BLOCK_RE = re.compile(
+    rb"<!-- (" + rb"|".join(GENERATED_BLOCKS) + rb") -->.*?<!-- END \1 -->[ \t]*\r?\n?",
+    re.DOTALL,
+)
 
 
 def open_baseline(path):
@@ -137,6 +162,77 @@ def load_inventory_module():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _section_bodies(data, mod):
+    """[(heading, body bytes)] with the exact split sop_inventory.sections uses."""
+    out = []
+    for m in mod.HEADING.finditer(data):
+        start = m.end()
+        if data[start:start + 2] == b"\r\n":
+            start += 2
+        elif data[start:start + 1] == b"\n":
+            start += 1
+        nxt = mod.BOUNDARY.search(data, start)
+        end = nxt.start() if nxt else len(data)
+        heading = data[m.start():m.end()].decode("utf-8", "replace").rstrip("\r")
+        out.append((heading, data[start:end]))
+    return out
+
+
+def _generated_block_free_sha(body):
+    """SHA-256 of a section body with marker-guarded generated blocks removed."""
+    return hashlib.sha256(_GENERATED_BLOCK_RE.sub(b"", body)).hexdigest()
+
+
+def _before_bytes(root, rec):
+    """BEFORE file text read back from the start pin, authenticated by its sha."""
+    path = rec["path"]
+    if "\n" in path:
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", root, "cat-file", "-p", "%s:%s" % (START_PIN, path)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    data = proc.stdout
+    return data if hashlib.sha256(data).hexdigest() == rec["sha256"] else None
+
+
+def _after_section_state(root, path_after, nxt, mod):
+    """[[heading, raw sha, generated-block-free sha, used]] for one AFTER file."""
+    try:
+        with open(os.path.join(root, path_after), "rb") as fh:
+            data = fh.read()
+    except OSError:
+        data = None
+    if data is not None and hashlib.sha256(data).hexdigest() == nxt["sha256"]:
+        return [[h, hashlib.sha256(body).hexdigest(),
+                 _generated_block_free_sha(body), False]
+                for h, body in _section_bodies(data, mod)]
+    # Unreadable AFTER bytes: exact matches only; normalized matching fails closed.
+    return [[s.get("heading"), s.get("body_sha256"), None, False]
+            for s in nxt["sections"]]
+
+
+def _before_section_state(root, rec, mod):
+    """{(heading, raw sha): generated-block-free sha} from authenticated pin text."""
+    data = _before_bytes(root, rec)
+    if data is None:
+        return None
+    return {(h, hashlib.sha256(body).hexdigest()): _generated_block_free_sha(body)
+            for h, body in _section_bodies(data, mod)}
+
+
+def _take_section(state, heading, digest, index):
+    for row in state:
+        if not row[3] and row[0] == heading and row[index] == digest:
+            row[3] = True
+            return True
+    return False
 
 
 def detect_repository(root):
@@ -373,6 +469,7 @@ def main(argv):
 
     checked_files = 0
     checked_sections = 0
+    generated_block_sections = 0
     for rec in before:
         path = rec["path"]
         row = map_by_path.get(path)
@@ -419,16 +516,22 @@ def main(argv):
                               "SOP-CHANGES.csv with its old/new hashes and ledger row"
                               % (repo, path_after, rec["sha256"], nxt["sha256"]))
 
-        available = collections.Counter(
-            (s.get("heading"), s.get("body_sha256")) for s in nxt["sections"])
+        after_state = _after_section_state(args.repo_root, path_after, nxt, mod)
+        before_state = False
         for sec in rec["sections"]:
-            ident = (sec.get("heading"), sec.get("body_sha256"))
+            heading = sec.get("heading")
+            raw = sec.get("body_sha256")
             checked_sections += 1
-            if available[ident] > 0:
-                available[ident] -= 1
-            else:
-                losses.append("SECTION %s:%s lost section %r (body %s)"
-                              % (repo, path_after, sec.get("heading"), sec.get("body_sha256")))
+            if _take_section(after_state, heading, raw, 1):
+                continue
+            if before_state is False:
+                before_state = _before_section_state(args.repo_root, rec, mod)
+            norm = before_state.get((heading, raw)) if before_state else None
+            if norm is not None and _take_section(after_state, heading, norm, 2):
+                generated_block_sections += 1
+                continue
+            losses.append("SECTION %s:%s lost section %r (body %s)"
+                          % (repo, path_after, heading, raw))
 
         # CC starter records live inside one TS file and are keyed by slug in the map.
         for slug in rec.get("starter_record_slugs", []):
@@ -452,6 +555,9 @@ def main(argv):
              checked_files, checked_sections, len(losses)))
     for line in losses:
         print("LOSS " + line)
+    if generated_block_sections:
+        print("sop_zero_loss: %d generated-block-only section(s) matched "
+              "(SOP prose unchanged)" % generated_block_sections)
     if losses:
         print("RESULT FAIL")
         return 1

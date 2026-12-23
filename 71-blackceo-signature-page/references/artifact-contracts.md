@@ -1388,3 +1388,11 @@ spool directory `scripts/ship_run_events.py` drains with exactly-once
 semantics). Event payloads carry identifiers, statuses, scores, costs,
 and hashes only: never prompts, page copy, image bytes, or credential
 values.
+
+## Design system 2 intake, look and repair artifacts (D16)
+
+`intake.json` gains, only when the flags are given: `design_system` (`1` or `2`; absent means design system 1), `traffic_temperature` (`cold`, `warm` or `hot`; absent means cold), and `ad_match` (the ad match brief JSON object given with `--ad-match <file>`). For design system 2 the intake also carries `brand_flags: {"layout_thresholds": {"single_cta_design": true}}`, and the run-local brand file gets `layout_thresholds.single_cta_design: true` so the one-button-treatment check passes.
+
+The look writes `private/visual-check/<stage>/packet.json`, `sight-test.json` and `result.json`; the repair loop writes one `round-<n>.json` per look round (D11's result with `round`, `lines_scored`; the third failed round reads `status: "blocked"` while `reported_status` keeps D11's `failed`), plus `private/repairs/<stage>/round-<n>-repair.json` and `private/repairs/<stage>/report.json` (status, rounds, exact failing lines, copy hashes before and after, `copy_unchanged`). Each failed round emits one `item_blocked` event and a pass emits one `item_closed`, both with `stage`, `item_id: "visual-check"` and the frozen run-events schema fields; the third failed round makes the Command Center look read blocked. A paid-picture remake is recorded only from an approved paid-picture approval under `private/approvals/` (or `intake.json`); without one it writes nothing.
+
+Stage validators added for design system 2 (each prints "not applicable" and exits 0 for design system 1): `responsive-html` adds `scripts/validate_design.py <run_dir>` (writes `responsive-html/validate-design.json`), `shared-utils/signature_launch/design/conversion/conversion_check.py <run_dir>` and `scripts/visual_check.py verify <run_dir>`; `ghl-install-test` adds `scripts/visual_check.py verify <run_dir> --live`. The D08 plan is written once after the copy stage by `shared-utils/signature_launch/design/conversion/conversion_plan.py <run_dir>` before the D13 assembler runs.

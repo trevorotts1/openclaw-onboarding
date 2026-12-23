@@ -668,6 +668,9 @@
         "python3 scripts/validate_page.py {run_dir}/responsive-html/index.html --brand {brand} --mode page --run-dir {run_dir}",
         "python3 scripts/validate_handoff.py {run_dir}",
         "python3 scripts/compare_sheet.py {run_dir}",
+        "python3 scripts/validate_design.py {run_dir}",
+        "python3 ../shared-utils/signature_launch/design/conversion/conversion_check.py {run_dir}",
+        "python3 scripts/visual_check.py verify {run_dir}",
         "python3 scripts/validate_annotation_leak.py {run_dir}/responsive-html/index.html --run-dir {run_dir}"
       ],
       "review_required": true,
@@ -719,7 +722,8 @@
       ],
       "validators": [
         "python3 scripts/validate_install.py {run_dir} install",
-        "python3 scripts/validate_funnel_completion.py {run_dir}"
+        "python3 scripts/validate_funnel_completion.py {run_dir}",
+        "python3 scripts/visual_check.py verify {run_dir} --live"
       ],
       "review_required": false,
       "min_scores": null,
