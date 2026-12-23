@@ -79,6 +79,7 @@ UNIVERSAL_CLUSTERS = {
     "fb-ad-craft": "paid-advertisement",
     "form-craft": "web-development",
     "funnel-craft": "funnels",
+    "funnel-optimization": "marketing",
     "podcast-craft": "podcast",
     "presentation-design-system": "presentations",
     "presentation-image-library": "presentations",

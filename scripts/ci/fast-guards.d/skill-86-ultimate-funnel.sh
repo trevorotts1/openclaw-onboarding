@@ -108,7 +108,7 @@ entry86 = rows86[0]
 assert entry86["slug"] == "ultimate-funnel-ai", entry86.get("slug")
 assert entry86["name"] == "ultimate-funnel-ai", entry86.get("name")
 assert entry86["client_facing"] is True, "F07-A1: skill 86 must be client_facing"
-assert entry86.get("execution_sops") == [], "F07-A1: execution_sops stays empty until F59"
+assert entry86.get("execution_sops") == ["funnel-optimization"] and all((ROOT / "universal-sops" / f).is_file() for f in ("funnel-optimization/README.md", "funnel-optimization/UFA-01-CAMPAIGN-SETUP.md", "funnel-optimization/UFA-02-ADS-AND-LAUNCH-GATE.md", "funnel-optimization/UFA-03-PAGES-IN-CONVERT-AND-FLOW.md", "funnel-optimization/UFA-04-FORMS-FIELDS-TAGS-WORKFLOWS.md", "funnel-optimization/UFA-05-TRACKING-TESTS-WEEKLY-REPORT.md", "funnel-optimization/UFA-06-ALERTS-UNDO-RECOVERY.md", "signature-page-craft/UFA-07-1-CHOOSE-THE-LOOK.md", "signature-page-craft/UFA-07-2-THE-LOOK-AND-REPAIR.md", "signature-page-craft/UFA-07-3-VERSION-B-AND-LEARNING.md")), "F07-A1: execution_sops names funnel-optimization and every procedure file UFA-01 to UFA-07 exists"
 
 EXPECTED_DEPARTMENTS = ["marketing", "paid-advertisement", "web-development", "funnels", "crm", "graphics"]
 assert sorted(entry86.get("departments", [])) == sorted(EXPECTED_DEPARTMENTS), entry86.get("departments")

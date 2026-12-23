@@ -108,16 +108,22 @@ folder. Settings, secrets and other skills' folders are never written by this sk
    ```
 
    Exit 2 means installed with missing prerequisites and is informational. The
-   prerequisites are listed by name, never by value, in `PREREQS.json`: `python3`,
-   `jsonschema`, Skills 6, 44 and 71 at minimum versions, `GOHIGHLEVEL_LOCATION_ID`,
+   prerequisites are listed by name, never by value, in `PREREQS.json`.
+   Required: `python3`, `jsonschema`, Skills 6, 44 and 71 at minimum versions,
+   `GOHIGHLEVEL_API_KEY`, `GOHIGHLEVEL_LOCATION_ID`,
    `GOHIGHLEVEL_ALLOWED_LOCATION_IDS` and `GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN`.
-   Nothing outside Convert & Flow is a prerequisite: no hosting account, no hosting
-   token and no Skill 8.
+   Optional, each with the job that needs it: the other skills in the table below,
+   `KIE_API_KEY` for ad pictures, `MISSION_CONTROL_URL` with `MC_API_TOKEN` for
+   Command Center's approvals and board cards, and `UFA_MODEL_ROLES` for the models.
+   A missing optional one switches off that job only, and the engine says so by name.
+   Hosting is never a prerequisite: no hosting account, no hosting token and no Skill 8.
 
 3. **Confirm the folder is complete.** These files must exist inside the skill folder:
    `SKILL.md`, `INSTALL.md`, `INSTRUCTIONS.md`, `EXAMPLES.md`, `CORE_UPDATES.md`,
    `QC.md`, `PREREQS.json`, `skill-version.txt`, `CHANGELOG.md`,
-   `ultimate-funnel-ai.skill`, `ufa/core/contracts/INDEX.md` and `tests/F01/`.
+   `ultimate-funnel-ai.skill`, `ufa/core/contracts/INDEX.md`, `tests/F01/`,
+   `kits/gtm/README.md`, `pages/chooser/chooser.template.html`, the eight `workflows/`
+   folders and `docs/role-library-import-plan.md`.
 4. **Check the version pair.**
 
    ```bash
@@ -129,7 +135,16 @@ folder. Settings, secrets and other skills' folders are never written by this sk
 5. **Apply the core updates.** Follow `CORE_UPDATES.md`: one pointer in `TOOLS.md`,
    an optional pointer in `AGENTS.md`, and nothing in `MEMORY.md` or the other core
    files.
-6. **Run the skill's checks.** From the repository root:
+6. **Confirm the procedures arrived.** See "The seven procedures" below. Both folders
+   must open from the skills folder:
+
+   ```bash
+   head -1 universal-sops/funnel-optimization/UFA-0*.md universal-sops/signature-page-craft/UFA-07-*.md
+   ```
+
+   Nine files must each print a title. A "No such file" line means the
+   `23-ai-workforce-blueprint/` folder beside them is missing or old.
+7. **Run the skill's checks.** From the repository root:
 
    ```bash
    bash scripts/ci/fast-guards.d/skill-86-ultimate-funnel.sh
@@ -139,20 +154,77 @@ folder. Settings, secrets and other skills' folders are never written by this sk
 
 | Skill | Folder | Minimum version this skill was written against |
 | --- | --- | --- |
-| Skill 6 | `06-ghl-install-pages` | `v27.1.121` |
+| Skill 6 | `06-ghl-install-pages` | `v27.1.122` |
 | Skill 44 | `44-convert-and-flow-operator` | `v2.1.55` |
-| Skill 71 | `71-blackceo-signature-page` | `1.3.41` |
+| Skill 71 | `71-blackceo-signature-page` | `1.3.42` |
+| Skill 23 (optional) | `23-ai-workforce-blueprint` | `28.0.28` |
+| Skill 38 (optional) | `38-conversational-ai-system` | `v2.0.229` |
+| Skill 45 (optional) | `45-design-intelligence-library` | `v2.2.16` |
+| Skill 48 (optional) | `48-facebook-ad-generator` | `v2.0.18` |
+| Skill 49 (optional) | `49-signature-funnel` | `v2.1.71` |
+| Skill 50 (optional) | `50-email-engine` | `v2.0.13` |
+| Skill 55 (optional) | `55-product-bio` | `v2.0.2` |
+| Skill 56 (optional) | `56-sales-page-assets` | `v2.1.9` |
+| Skill 66 (optional) | `66-kie-image` | `v2.2.17` |
+| Skill 74 (optional) | `74-kie-live-adapter` | `v1.1.25` |
 
 A later version of any of them is fine. A missing skill folder is reported by the
 prerequisite checker and never filled in silently.
 
+## The seven procedures
+
+UFA-01 to UFA-07 say who does each step of a campaign, what it leaves as proof and when
+to stop. They are read in two folders beside the skill folders:
+
+| Folder | Procedures | Owners |
+| --- | --- | --- |
+| `universal-sops/funnel-optimization/` | UFA-01 to UFA-06, and a `README.md` with the order of work | `marketing/funnel-strategist`, `paid-advertisement/facebook-instagram-ad-run-producer`, `web-development/landing-page-specialist`, `crm/automation-workflow-specialist`, `marketing/marketing-analytics-specialist`, `funnels/funnel-qa-conversion-verification-specialist` |
+| `universal-sops/signature-page-craft/` | UFA-07, in three pages | `web-development/conversion-rate-optimization-cro-specialist` |
+
+Every owner is a role that already exists. No department and no role is added, and a
+declined department stays declined: the work that needs it is reported as a named gap.
+How these procedures reach the roles on a box that already has a workforce, without
+losing the client's own steps, is `docs/role-library-import-plan.md`.
+
+## The schedule
+
+One command runs whatever is due for one client: health checks, the daily
+reconciliation, the weekly report and waiting steps.
+
+```bash
+python3 86-ultimate-funnel-ai/ufa/operations/scheduler/tick.py --client CLIENT_ID
+```
+
+Exit 0 means every job that was due ran, 1 means one failed, 2 means nothing could run.
+This install does not add it to the box's own scheduler. That is done once for each
+client, with the owner's word.
+
+If the engine answers "The campaign engine is not wired on this machine yet, so nothing
+was run.", that is the honest state of this release on this box. Stop there and say so.
+
+## What ships switched off
+
+| Switched off | Until |
+| --- | --- |
+| Launching ads | The client's own ad connection is proven on this box. Until then the drafts come out as an export for a person to review. |
+| Sending the weekly report by message | A sending channel is approved. The report is shown in chat. |
+| The first live publish | The owner is present for one proof run. |
+| Starting and finishing the split without a person | Skill 6's recording of those screens is approved. The engine lists the clicks. |
+
 ## Update and rollback
+
+**The numbered updater path.** `install.sh` and `update-skills.sh` find every folder whose
+name starts with a number, so `86-ultimate-funnel-ai/` is installed and updated like any
+other skill, by its `skill-version.txt` and its content. No list is edited by hand. Both
+scripts deliver `universal-sops/` as its own tree. Its procedure files are links into the
+`23-ai-workforce-blueprint/` folder beside it, so the two are always delivered together.
 
 The weekly updater replaces the installed `86-ultimate-funnel-ai/` folder from the
 repository. Nothing of this skill lives outside that folder except records the engine
 writes into the store and files under the run's workspace folder, so replacing the
-folder loses nothing. To roll back, restore the previous copy of the folder; the
-`CHANGELOG.md` inside it names what changed.
+folder loses nothing. The same update can refresh a role's `how-to.md`. When a client has
+edited one, follow `docs/role-library-import-plan.md` before the update. To roll back,
+restore the previous copy of the folder; the `CHANGELOG.md` inside it names what changed.
 
 ## Not part of this install
 
