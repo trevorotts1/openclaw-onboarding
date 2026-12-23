@@ -244,7 +244,7 @@ class TestA1Conflicts(World):
         self.assertNotIn("workflow_skeleton:W01", self.record()["body"]["assets"])
         self.assertIn("workflow_skeleton:W01", again["still_open"])
 
-    def test_a_clients_own_pipeline_that_fits_is_reused_and_two_are_the_owners_choice(self):
+    def test_a_clients_own_pipeline_that_fits_is_reused_and_stays_theirs(self):
         theirs = self.here.pipeline("Client sales", ["Inbox", *STAGES, "Archive"])
         planned = self.plan()
         self.assertEqual(("reuse", "fits"), self.reason(PIPELINE, planned))
