@@ -688,6 +688,49 @@ class RepairLoopTest(FixtureCase):
         self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "a1", command)["applied"])
         self.assertTrue(marker.exists())
 
+    def test_d16fu7_a2_a_revoked_approval_never_unlocks_a_remake(self):
+        fx = self.make()
+        good = {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
+                "expires_at": "2999-01-01T00:00:00Z"}
+        marker = self.tmp / "remake-ran.txt"
+        command = shlex.join([EXEC, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker)])
+
+        def found():
+            return [visual_repair.recorded_paid_approval(fx.run_dir, approval_id, "IMG-001")
+                    for approval_id in ("a1", None)]
+
+        for record in (good, {**good, "revoked": False}):
+            with self.subTest(valid=record):
+                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
+                self.assertEqual(found(), [record, record])
+        for label, record in (
+                ("revoked true", {**good, "revoked": True}),
+                ("revoked 1", {**good, "revoked": 1}),
+                ("status revoked", {**good, "status": "revoked"}),
+                ("status withdrawn", {**good, "status": "withdrawn"}),
+                ("status cancelled", {**good, "status": "cancelled"}),
+                ("state revoked behind approved", {**good, "state": "revoked"}),
+                ("decision withdrawn behind approved", {**good, "decision": "withdrawn"})):
+            with self.subTest(mark=label):
+                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
+                self.assertEqual(found(), [None, None])
+                with self.assertRaises(visual_repair.RepairBlocked):
+                    visual_repair.apply_remake(fx.run_dir, "1", "a1", command)
+                self.assertFalse(marker.exists())
+                repairs, _, _ = visual_repair.apply_repairs(
+                    fx.run_dir, [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}],
+                    approval_id="a1", remake_cmd=command)
+                self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
+                self.assertFalse(marker.exists())
+                self.assertFalse((fx.run_dir / "private" / "repairs").exists())
+        # a revoked yes beside a current unrevoked one refuses its own id and never blocks the good one
+        write_json(fx.run_dir / "private" / "approvals" / "a-revoked.json", {**good, "approval_id": "a2", "revoked": True})
+        write_json(fx.run_dir / "private" / "approvals" / "b-good.json", {**good, "approval_id": "a3"})
+        self.assertIsNone(visual_repair.recorded_paid_approval(fx.run_dir, "a2", "IMG-001"))
+        self.assertEqual(visual_repair.recorded_paid_approval(fx.run_dir, "a3", "IMG-001")["approval_id"], "a3")
+        self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "a3", command)["applied"])
+        self.assertTrue(marker.exists())
+
 
 class ReviewerSessionTest(FixtureCase):
     """D16FU2: the reviewer really starts, in a session of its own that the records name."""
