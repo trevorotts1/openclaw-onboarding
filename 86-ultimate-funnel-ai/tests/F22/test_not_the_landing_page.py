@@ -104,7 +104,7 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
             public += words
         for name, text in {
                 "intake.json": json.dumps({"design_system": 2, "page_kind": "opt_in", "copy_version": "long-form",
-                                           "traffic_temperature": "cold",
+                                           "traffic_temperature": "cold", "brand_file": "private/brand.json",
                                            "funnel_handoff": {"form": {"name": "Test form", "form_id": FORM}}}),
                 "copy/internal-manuscript.md": "\n\n".join(private), "copy/public-copy.md": "\n\n".join(public),
                 "copy/copy-manifest.json": json.dumps({"offer_name": "Evening class"})}.items():

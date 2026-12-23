@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assemble one design system 2 page from its run: a thin caller of the shared assembler (D13).
 
-  python3 scripts/assemble_page.py <run_dir> [--last-layout ID] [--answers FILE]
+  python3 scripts/assemble_page.py <run_dir> [--answers FILE]
 
 Writes, all from one build (shared-utils/signature_launch/design/assemble.py):
 
@@ -42,8 +42,8 @@ def load_assembler(path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Assemble a design system 2 page from one run.")
     parser.add_argument("run_dir", type=Path)
-    parser.add_argument("--last-layout", default=None,
-                        help="the layout id recorded for this client's last page (the design record holds it)")
+    # Accepted, not offered: the client's last layout belongs in intake.json, and a flag may only repeat it.
+    parser.add_argument("--last-layout", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--answers", type=Path, default=None,
                         help="the client's answers file, when intake.json does not name it")
     args = parser.parse_args(argv)

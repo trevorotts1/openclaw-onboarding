@@ -18,7 +18,7 @@
     "test_design_guard.py": "72a6c6c7ff19b8ead1dd63f754d28e42201c590c8900c19f634c43097edb9e9a",
     "test_foundation.py": "2f42f027581f02b018ac220871b8bda4f462a9cf6560b10e9eec25bd6a7833d4",
     "test_tokens.py": "757619be8a03e4053c897e13ee62e207ad9f2bd2dff88c83cf875cd84c9a056d",
-    "tokens.py": "80ab821c0318e722b6a5f3283371133df3e3c2c984ab22bbe2ab9534c0d68e39",
+    "tokens.py": "11611e30c4575fe5269c8e69b264d3534d263543f6ace604905ec0d88f893f11",
     "tokens.schema.json": "d35b4d8562a6180b714eda31d0a033ed769fe19408c287bf205eaf7d68c17ef6"
   },
   "inputs": "Parsed client brand record (Skill 71 brand file form, brand.schema.json) as a dict.",

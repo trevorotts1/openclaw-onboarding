@@ -90,10 +90,11 @@ class AssemblePageCli(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_an_unknown_last_layout_is_refused_by_name(self):
+        self.fixture.write("intake.json", dict(self.fixture.intake, last_layout="no-such-layout"))
         before = self.snapshot()
         code, said = run_cli([str(self.fixture.root), "--last-layout", "no-such-layout"])
         self.assertEqual(code, 1)
-        self.assertIn("last_layout", said)
+        self.assertIn("last_layout 'no-such-layout' is not one of", said)
         self.assertEqual(self.snapshot(), before)
 
     # ---- D14FU1: the picture prompts and the page build read the last layout from intake.json -----
@@ -132,6 +133,20 @@ class AssemblePageCli(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertEqual(said, "REFUSED: last layout: the flag says %s, intake.json says %s\n" % (flag, last))
         self.assertEqual(self.snapshot(), before)
+
+    def test_d14fu3_a3_a_last_layout_flag_with_nothing_in_intake_is_refused_naming_intake(self):
+        last = self.second_page()
+        for held in ({}, {"last_layout": ""}, {"last_layout": None}):
+            self.fixture.write("intake.json", dict(self.fixture.intake, **held,
+                                                   brand_owner=self.fixture.brand["brand_id"]))
+            before = self.snapshot()
+            for flag in (last, "no-such-layout"):  # an unknown id too: refused before a layout is chosen
+                with self.subTest(held=held, flag=flag):
+                    code, said = run_cli([str(self.fixture.root), "--last-layout", flag])
+                    self.assertEqual(code, 1, said)
+                    self.assertEqual(said, "REFUSED: last layout: write last_layout into intake.json before the "
+                                           "picture stages; the picture prompts read it there\n")
+                    self.assertEqual(self.snapshot(), before)
 
     def test_d14fu1_a2_the_layout_command_reads_the_last_layout_from_intake(self):
         self.second_page()
