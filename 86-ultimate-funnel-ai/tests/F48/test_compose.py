@@ -1,350 +1,195 @@
-"""F48-A1: report content, worked arithmetic, zero outcomes, missing baseline, stale totals and corrections."""
+"""F48-A1: worked arithmetic, zero outcomes, missing baseline, stale totals, delayed records and corrections."""
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ufa.core.contracts import contract_tests, records, stand_ins
-from ufa.core.contracts.interfaces import NoClient, Refusal
+from support import CLIENT, NY, business, campaign, figure, make_composer, reconciliation, source, temp_folder, utc
 
-from support import (CLIENT, NY, ShapeReconciliation, campaign, figure, make_composer, reconciliation,
-                     source, temp_folder, utc)
+from ufa.core.contracts import records, stand_ins
+from ufa.core.contracts.interfaces import NoClient, Refusal
 
 WEEK = {"start": "2026-12-14T05:00:00Z", "end": "2026-12-21T05:00:00Z"}
 PREV = {"start": "2026-12-07T05:00:00Z", "end": "2026-12-14T05:00:00Z"}
-LATE_CLOCK = "2026-12-22T14:30:00Z"
+SETTLED = "2026-12-22T14:30:00Z"
 RUN_AT = "2026-12-21T14:00:00Z"
+NOW_FIGURES = dict(spend=42000, registrations=42, assigned=700, attended=28, net=20000)
+BEFORE_FIGURES = dict(spend=30000, registrations=30, assigned=600, attended=18, net=15000)
+ADVICE = "I recommend: Shorten the form by one field."
 
 
-def recommendation(action, reason):
-    def answer(client_id, run_id, **more):
-        if client_id != CLIENT:
-            return None
-        body = contract_tests.shape("recommendation", action=action, reason=reason)
-        return stand_ins.stored("recommendation", body, record_id=f"recommendation:{run_id}", run_id=run_id)
-    return answer
-
-
-def worked_figures(state, previous):
+def two_weeks(now=NOW_FIGURES, before=BEFORE_FIGURES):
     def figures(client_id, run_id, period):
-        if client_id != CLIENT:
-            return None
-        if period == WEEK:
-            return [
-                figure("spend", state["spend"], currency="USD", source="Meta ad account"),
-                figure("registrations", state["registrations"], count=state["registrations"], denominator=700, source="Convert & Flow"),
-                figure("attendees", 28, count=28, source="Convert & Flow"),
-                figure("attendance_rate", 66.7, count=28, denominator=42, source="Convert & Flow"),
-                figure("net_sales", state["sales"], currency="USD", source="Payments"),
-                figure("cost_per_registration", 10.0, denominator=42, currency="USD", source="Spend and registrations"),
-                figure("cost_per_attendee", 15.0, denominator=28, currency="USD", source="Spend and attendees"),
-                figure("roas", 0.4762, denominator=420, currency="USD", source="Payments and Meta ad account"),
-            ]
-        if period == PREV:
-            return [
-                figure("spend", previous["spend"], currency="USD", source="Meta ad account"),
-                figure("registrations", previous["registrations"], count=previous["registrations"], denominator=600, source="Convert & Flow"),
-                figure("attendees", 18, count=18, source="Convert & Flow"),
-                figure("attendance_rate", 60.0, count=18, denominator=30, source="Convert & Flow"),
-                figure("net_sales", previous["sales"], currency="USD", source="Payments"),
-                figure("cost_per_registration", 10.0, denominator=prev_count(previous), currency="USD", source="Spend and registrations"),
-                figure("cost_per_attendee", 20.0, denominator=18, currency="USD", source="Spend and attendees"),
-                figure("roas", 0.5, denominator=prev_count(previous) * 10, currency="USD", source="Payments and Meta ad account"),
-            ]
-        return []
+        chosen = now if period == WEEK else before if period == PREV else None
+        return business(**chosen) if chosen else None
     return figures
 
 
-def prev_count(previous):
-    return previous["registrations"]
+class ComposeCase(unittest.TestCase):
+    def build(self, *, at=SETTLED, **more):
+        self.now = stand_ins.Clock(utc(at))
+        more.setdefault("figures", two_weeks())
+        self.composer, self.store, self.host = make_composer(temp_folder(self), now=self.now, **more)
+        return self.composer
+
+    def said(self, **more):
+        return self.build(**more).scheduled_summary(CLIENT, as_of=RUN_AT)["message"]
+
+    def by_name(self, report):
+        return {item["name"]: item for item in report["metrics"]}
 
 
-def worked_source(name, *, read_at, total=42, spend=None):
-    return source(name, read_at=read_at, total=total, spend=spend)
+class TestWorkedReport(ComposeCase):
+    def test_the_worked_report_reads_in_dollars_from_figures_kept_in_cents(self):
+        message = self.said()
+        for line in ("Last week (2026-12-14 to 2026-12-20, America/New_York):",
+                     "$420 spend, up from $300 ($120).",
+                     "42 registrations (out of 700), up from 30 (12).",
+                     "66.7% show rate (28 of 42), up from 60% (6.7 points).",
+                     "$200 recorded net sales, up from $150 ($50).",
+                     "$0.48 back per ad dollar so far, down from $0.50 ($0.02).",
+                     "$10 per registration, unchanged from $10.",
+                     "$15 per person who attended, down from $16.67 ($1.67).",
+                     ADVICE):
+            self.assertIn(line, message)
+        self.assertNotIn("42000", message)
+
+    def test_the_stored_report_keeps_cents_counts_and_denominators(self):
+        report = records.check("report", self.build().compose(CLIENT, WEEK))
+        found = self.by_name(report)
+        self.assertEqual((42000, "USD"), (found["spend"]["value"], found["spend"]["currency"]))
+        self.assertEqual((1000, 42000, 42), tuple(found["cost_per_registration"][k] for k in ("value", "count", "denominator")))
+        self.assertEqual((1500, 42000, 28), tuple(found["cost_per_attendee"][k] for k in ("value", "count", "denominator")))
+        self.assertEqual((WEEK, SETTLED, NY, [], "Shorten the form by one field."),
+                         tuple(report[k] for k in ("period", "cutoff", "timezone", "missing_counts", "action")))
+
+    def test_the_detail_view_shows_periods_sources_and_unmatched_records(self):
+        report = self.build(reconciliation_fn=lambda c, r, p: reconciliation(
+            p, sources=[source("meta", spend={"amount_minor": 42000, "currency": "USD"})], unmatched=["line-9"])).compose(CLIENT, WEEK)
+        detail = self.host.fetch_file(CLIENT, "run-a", report["text_file"]).decode("utf-8")
+        for text in ("2026-12-14T05:00:00Z to 2026-12-21T05:00:00Z", "Comparison period: 2026-12-07T05:00:00Z", f"Cutoff: {SETTLED}",
+                     "<td>$420</td>", "<td>up from $300 ($120)</td>", "meta fresh", "unmatched 1", "results with no known source",
+                     "Next scheduled run: 2026-12-28T14:00:00Z"):
+            self.assertIn(text, detail)
+
+    def test_spend_the_owner_gave_is_said_wherever_it_is_used(self):
+        message = self.said(figures=two_weeks(now={**NOW_FIGURES, "given_by_owner": True}))
+        for line in ("$420 spend (spend given by the owner)", "$10 per registration (spend given by the owner)",
+                     "back per ad dollar so far (spend given by the owner)"):
+            self.assertIn(line, message)
+
+    def test_no_currency_is_made_up_and_a_yen_has_no_cents(self):
+        plain = self.said(access=None, timezone=NY, figures=lambda c, r, p: [figure("spend", 42000)])
+        self.assertIn("420 spend", plain)
+        self.assertNotIn("$", plain)
+        self.assertIn("JPY 42000 spend", self.said(figures=lambda c, r, p: [figure("spend", 42000, currency="JPY")]))
 
 
-def worked_reconciliation(client_id, run_id, period):
-    return reconciliation(
-        period,
-        sources=[worked_source("convert_and_flow", read_at="2026-12-22T14:29:00Z",
-                               spend={"amount_minor": 42000, "currency": "USD"}),
-                 worked_source("meta", read_at="2026-12-22T14:28:00Z")],
-        unmatched=["line-9"],
-        corrections=["Revenue of $50 arrived after the cutoff and was left out of this report."],
-        trusted=True)
+class TestZeroUnknownAndMissing(ComposeCase):
+    def test_zero_outcomes_are_nought_known_and_never_divided(self):
+        message = self.said(figures=two_weeks(now=dict(spend=30000, registrations=0, assigned=500, net=0)))
+        report = self.store.find(CLIENT, "report")[0]
+        self.assertIn("0 registrations (out of 500), down from 30 (30).", message)
+        self.assertIn("Per registration: no confirmed results yet.", message)
+        self.assertEqual([], report["missing_counts"], "nought is a known total, not a missing one")
+        self.assertIn(ADVICE, message)
 
-
-class TestWorkedReport(unittest.TestCase):
-    """The worked report of REA section 12 and its visible comparison."""
-
-    def build(self):
-        folder = temp_folder(self)
-        now = stand_ins.Clock(utc(LATE_CLOCK))
-        return make_composer(
-            folder, now=now,
-            figures=worked_figures({"registrations": 42, "sales": 200, "spend": 420},
-                                   {"registrations": 30, "sales": 150, "spend": 300}),
-            reconciliation_fn=worked_reconciliation,
-            recommendation_fn=recommendation("Keep the ad and try a new reminder.", "The reminder brings more people back."))
-
-    def test_example_arithmetic_is_shown_with_denominators_and_comparison(self):
-        composer, store, host = self.build()
-        report = composer.compose(CLIENT, WEEK)
-        self.assertEqual(report, records.check("report", report))
-        self.assertEqual(("client-a", "workspace-a", "location-a", ["run-a"]),
-                         (report["client_id"], report["workspace_id"], report["location_id"], report["run_ids"]))
-        self.assertEqual(WEEK, report["period"])
-        self.assertEqual(LATE_CLOCK, report["cutoff"])
-        self.assertEqual(NY, report["timezone"])
-        self.assertEqual("Keep the ad and try a new reminder.", report["action"])
-        self.assertEqual([], report["missing_counts"])
-        self.assertEqual({"convert_and_flow": "fresh", "meta": "fresh"},
-                         {row["source"]: row["state"] for row in report["freshness"]})
-        by_name = {item["name"]: item for item in report["metrics"]}
-        self.assertEqual((42, 42, 700), (by_name["registrations"]["value"], by_name["registrations"]["count"],
-                                         by_name["registrations"]["denominator"]))
-        self.assertEqual((28, 28), (by_name["attendees"]["value"], by_name["attendees"]["count"]))
-        self.assertEqual((66.7, 28, 42), (by_name["attendance_rate"]["value"], by_name["attendance_rate"]["count"],
-                                          by_name["attendance_rate"]["denominator"]))
-        self.assertEqual(("USD", 420), (by_name["spend"]["currency"], by_name["spend"]["value"]))
-        self.assertEqual(("USD", 200), (by_name["net_sales"]["currency"], by_name["net_sales"]["value"]))
-        self.assertEqual((10.0, 15.0, 0.4762),
-                         (by_name["cost_per_registration"]["value"], by_name["cost_per_attendee"]["value"],
-                          by_name["roas"]["value"]))
-        self.assertTrue(report["text_file"].startswith("runs/client-a/run-a/reports/report-"))
-        self.assertTrue(report["text_file"].endswith(".html"))
-        self.assertTrue(host.fetch_file(CLIENT, "run-a", report["text_file"]).startswith(b"<!doctype html>"))
-        self.assertEqual(1, len(store.find(CLIENT, "report")))
-
-        sent = composer.scheduled_summary(CLIENT, as_of=RUN_AT)
-        self.assertTrue(sent["sent"])
-        message = sent["message"]
-        for expected in (
-                "Last week (2026-12-14 to 2026-12-20, America/New_York):",
-                "42 registrations (out of 700), up from 30 (12).",
-                "28 attendees, up from 18 (10).",
-                "66.7% attendance (28 of 42), up from 60% (6.7 points).",
-                "$420 spend, up from $300 ($120).",
-                "$200 recorded net sales, up from $150 ($50).",
-                "$10 per registration, unchanged from $10.",
-                "$15 per attendee, down from $20 ($5).",
-                "$0.48 back per ad dollar so far, down from $0.50 ($0.02).",
-                "I recommend: Keep the ad and try a new reminder. The reminder brings more people back."):
-            self.assertIn(expected, message)
-        self.assertIn("Next summary: 2026-12-28T14:00:00Z (Monday 9 am America/New_York).", message)
-
-    def test_detail_view_shows_periods_sources_unmatched_records_and_next_run(self):
-        composer, _, host = self.build()
-        report = composer.compose(CLIENT, WEEK)
-        detail = host.fetch_file(CLIENT, "run-a", report["text_file"]).decode("utf-8")
-        for expected in (
-                "<h1>Report</h1>",
-                "Period: 2026-12-14T05:00:00Z to 2026-12-21T05:00:00Z UTC (2026-12-14 to 2026-12-20, America/New_York). Start included, end excluded.",
-                "Comparison period: 2026-12-07T05:00:00Z to 2026-12-14T05:00:00Z UTC.",
-                "Cutoff: 2026-12-22T14:30:00Z. Event delay allowance: 6 hours. Attribution rule version: 1.0.",
-                "Campaigns: run-a.",
-                "42000 USD minor units",
-                "Sources this report relies on: convert_and_flow fresh, meta fresh.",
-                "Campaign run-a reconciliation: trusted yes; unmatched 1; gaps none; corrections Revenue of $50 arrived after the cutoff and was left out of this report.",
-                "<td>up from 30 (12)</td>",
-                "<td>down from $20 ($5)</td>",
-                "Reason: The reminder brings more people back. Affected group: Solo owners.",
-                "status not_sent (preview; not sent yet).",
-                "Next scheduled run: 2026-12-28T14:00:00Z (Monday 9 am America/New_York)."):
-            self.assertIn(expected, detail)
-        self.assertIn(f"key {report['delivery_key']};", detail)
-        self.assertIn("recipient owner-1 by email", detail)
-
-
-class TestZeroAndMissing(unittest.TestCase):
-    def test_zero_outcomes_never_divide_and_replace_the_conclusion_with_the_explanation(self):
-        folder = temp_folder(self)
-        now = stand_ins.Clock(utc(LATE_CLOCK))
-        figures = lambda client_id, run_id, period: [
-            figure("spend", 300, currency="USD"),
-            figure("registrations", 0, count=0, denominator=500),
-            figure("cost_per_registration", None, denominator=0, currency="USD", note="no outcomes yet"),
-        ] if period == WEEK else []
-        composer, _, _ = make_composer(
-            folder, now=now, figures=figures,
-            recommendation_fn=recommendation("Keep the ad and try a new reminder.", "The reminder brings more people back."))
-        report = composer.compose(CLIENT, WEEK)
-        self.assertEqual(report, records.check("report", report))
-        by_name = {item["name"]: item for item in report["metrics"]}
-        self.assertEqual((0, 0, 500), (by_name["registrations"]["value"], by_name["registrations"]["count"],
-                                       by_name["registrations"]["denominator"]))
-        self.assertIsNone(by_name["cost_per_registration"]["value"])
-        self.assertEqual(["per registration: no outcomes yet"], report["missing_counts"])
-        self.assertTrue(report["action"].startswith("Recommendation withheld:"))
-        self.assertIn("per registration: no outcomes yet", report["action"])
-        sent = composer.scheduled_summary(CLIENT, as_of=RUN_AT)
-        self.assertIn("0 registrations (out of 500)", sent["message"])
-        self.assertIn("Recommendation withheld: per registration: no outcomes yet", sent["message"])
-        self.assertNotIn("I recommend", sent["message"])
-        for bad in ("$0 per registration", "$inf", "ZeroDivisionError"):
-            self.assertNotIn(bad, sent["message"] + report["action"] + " ".join(report["missing_counts"]))
-
-    def test_missing_baseline_is_named_and_no_recommendation_reads_no_recommendation_yet(self):
-        folder = temp_folder(self)
-        now = stand_ins.Clock(utc(LATE_CLOCK))
-        figures = lambda client_id, run_id, period: [
-            figure("registrations", 42, count=42, denominator=700),
-            figure("spend", 420, currency="USD"),
-        ] if period == WEEK else []
-        composer, _, _ = make_composer(
-            folder, now=now, figures=figures,
-            recommendation_fn=recommendation("Keep the ad and try a new reminder.", "The reminder brings more people back."))
-        report = composer.compose(CLIENT, WEEK)
-        self.assertEqual("Keep the ad and try a new reminder.", report["action"])
-        self.assertEqual([], report["missing_counts"])
-        sent = composer.scheduled_summary(CLIENT, as_of=RUN_AT)
-        self.assertIn("42 registrations (out of 700), no baseline to compare.", sent["message"])
-        self.assertIn("I recommend: Keep the ad and try a new reminder.", sent["message"])
-
-        quiet, _, _ = make_composer(folder + "/quiet", now=now, figures=figures,
-                                    recommendation_fn=lambda *args, **more: None)
-        self.assertIsNone(quiet.compose(CLIENT, WEEK)["action"])
-        self.assertIn("There is no recommendation yet.", quiet.scheduled_summary(CLIENT, as_of=RUN_AT)["message"])
-
-        missing_previous = lambda client_id, run_id, period: [
-            figure("registrations", None, denominator=600, note="not counted")] if period == PREV else figures(client_id, run_id, period)
-        other, _, _ = make_composer(folder + "/other", now=now, figures=missing_previous)
-        message = other.scheduled_summary(CLIENT, as_of=RUN_AT)["message"]
-        self.assertIn("42 registrations (out of 700), no baseline to compare.", message)
-
-
-class TestStaleAndMissingTotals(unittest.TestCase):
-    def figures(self, client_id, run_id, period):
-        if period != WEEK:
-            return []
-        return [figure("registrations", 42, count=42, denominator=700), figure("spend", 420, currency="USD")]
-
-    def build(self, reconciliation_fn):
-        folder = temp_folder(self)
-        return make_composer(folder, now=stand_ins.Clock(utc(LATE_CLOCK)), figures=self.figures,
-                             reconciliation_fn=reconciliation_fn)
-
-    def test_a_stale_source_withholds_the_recommendation_and_explains(self):
-        composer, _, _ = self.build(lambda c, r, p: reconciliation(
-            p, sources=[source("meta", state="stale", read_at="2026-12-20T10:00:00Z", total=40)], trusted=True))
-        report = composer.compose(CLIENT, WEEK)
-        self.assertEqual([{"source": "meta", "last_good_at": "2026-12-20T10:00:00Z", "state": "stale"}],
-                         report["freshness"])
-        self.assertEqual([], report["missing_counts"])
-        self.assertTrue(report["action"].startswith("Recommendation withheld:"))
-        self.assertIn("source meta is stale", report["action"])
-        message = composer.scheduled_summary(CLIENT, as_of=RUN_AT)["message"]
-        self.assertIn("Recommendation withheld: source meta is stale", message)
+    def test_unknown_attendance_is_not_nobody(self):
+        message = self.said(figures=two_weeks(now={**NOW_FIGURES, "unknown_attendance": True}))
+        report = self.store.find(CLIENT, "report")[0]
+        self.assertNotIn("cost_per_attendee", self.by_name(report))
+        self.assertIn("show rate: not counted: attendance is unknown", report["missing_counts"])
+        self.assertIn("Recommendation withheld", message)
         self.assertNotIn("I recommend", message)
 
-    def test_a_missing_source_and_untrusted_reconciliation_explain_what_is_missing(self):
-        composer, _, _ = self.build(lambda c, r, p: reconciliation(
-            p, sources=[source("meta", state="missing", read_at=None, total=None)],
-            gaps=["meta: not counted"], trusted=False))
-        report = composer.compose(CLIENT, WEEK)
-        self.assertEqual([{"source": "meta", "last_good_at": None, "state": "missing"}], report["freshness"])
-        self.assertEqual(["meta: not counted"], report["missing_counts"])
-        for phrase in ("source meta is missing", "the reconciliation for run-a is not trusted", "meta: not counted"):
-            self.assertIn(phrase, report["action"])
-        self.assertTrue(report["action"].startswith("Recommendation withheld:"))
+    def test_unknown_spend_is_never_nought_and_replaces_the_conclusion(self):
+        message = self.said(figures=two_weeks(now={**NOW_FIGURES, "spend": None}))
+        self.assertIn("Spend: spend unknown.", message)
+        self.assertIn("Per registration: spend unknown.", message)
+        self.assertIn("Recommendation withheld", message)
+        self.assertNotIn("$0", message)
 
-        untrusted, _, _ = self.build(lambda c, r, p: reconciliation(
-            p, sources=[source("convert_and_flow")], gaps=[], trusted=False))
-        report = untrusted.compose(CLIENT, WEEK)
-        self.assertEqual([], report["missing_counts"])
-        self.assertIn("the reconciliation for run-a is not trusted", report["action"])
-        self.assertIn("Recommendation withheld", untrusted.scheduled_summary(CLIENT, as_of=RUN_AT)["message"])
+    def test_a_missing_baseline_is_named(self):
+        self.assertIn("42 registrations (out of 700), no baseline to compare.", self.said(figures=two_weeks(before=None)))
+
+    def test_with_no_recommendation_it_says_so(self):
+        self.assertIn("There is no recommendation yet.", self.said(recommendation_fn=lambda *a, **k: None))
+        self.assertIsNone(self.store.find(CLIENT, "report")[0]["action"])
+
+    def test_stale_missing_and_untrusted_sources_replace_the_conclusion(self):
+        for more, why in ((dict(sources=[source("meta", state="stale")]), "source meta is stale"),
+                          (dict(sources=[source("meta", state="missing", read_at=None, total=None)], gaps=["meta: not counted"]), "source meta is missing"),
+                          (dict(sources=[source("meta")], trusted=False), "is not trusted"), (dict(sources=[]), "no source reported")):
+            message = self.said(reconciliation_fn=lambda c, r, p, more=more: reconciliation(p, **more))
+            self.assertIn(why, message)
+            self.assertNotIn("I recommend", message)
 
 
-class TestDelayedRecordsAndCorrections(unittest.TestCase):
-    def test_late_records_are_labelled_as_a_correction_and_never_rewrite_the_first_snapshot(self):
-        folder = temp_folder(self)
-        now = stand_ins.Clock(utc("2026-12-21T12:00:00Z"))  # 7 hours after the week ends
-        state = {"registrations": 42, "sales": 200, "spend": 420}
-
-        def figures(client_id, run_id, period):
-            if period == WEEK:
-                return [figure("registrations", state["registrations"], count=state["registrations"], denominator=700),
-                        figure("net_sales", state["sales"], currency="USD"),
-                        figure("spend", state["spend"], currency="USD")]
-            return [figure("registrations", 30, count=30, denominator=600)] if period == PREV else []
-
-        composer, store, host = make_composer(
-            folder, now=now, figures=figures, event_delay_allowance_hours=24,
-            recommendation_fn=recommendation("Keep the ad and try a new reminder.", "The reminder brings more people back."))
+class TestSnapshots(ComposeCase):
+    def test_asking_again_returns_the_snapshot_though_every_source_was_read_again(self):
+        def read_again(client_id, run_id, period):
+            return reconciliation(period, sources=[source("meta", read_at=records.time_text(self.now()))])
+        shown = dict(NOW_FIGURES)
+        composer = self.build(figures=two_weeks(now=shown), reconciliation_fn=read_again)
         first = composer.compose(CLIENT, WEEK)
-        self.assertEqual(["records may still arrive: the event delay allowance ends 2026-12-22T05:00:00Z"],
-                         first["missing_counts"])
-        self.assertIn("event delay allowance", first["action"])
-        self.assertTrue(first["action"].startswith("Recommendation withheld:"))
-        self.assertEqual(1, len(store.find(CLIENT, "report")))
-
-        state.update(registrations=43, sales=300)
-        now.time = utc("2026-12-22T14:30:00Z")
-        with self.assertRaises(Refusal) as caught:
-            composer.compose(CLIENT, WEEK)
-        self.assertIn("correction", str(caught.exception).lower())
-        self.assertEqual(first, store.get(CLIENT, "report", first["report_id"]))
-
-        corrected = composer.compose(CLIENT, WEEK, corrects_report_id=first["report_id"])
-        self.assertEqual(corrected, records.check("report", corrected))
-        self.assertNotEqual(first["report_id"], corrected["report_id"])
-        self.assertEqual((1, first["report_id"]), (corrected["revision"], corrected["corrects_report_id"]))
-        self.assertNotEqual(first["delivery_key"], corrected["delivery_key"])
-        self.assertEqual(WEEK, corrected["period"])
-        metric = {item["name"]: item for item in corrected["metrics"]}
-        self.assertEqual(43, metric["registrations"]["value"])
-        self.assertEqual("Keep the ad and try a new reminder.", corrected["action"])
-        self.assertEqual([], corrected["missing_counts"])
-        self.assertEqual(2, len(store.find(CLIENT, "report")))
-        self.assertEqual(42, {item["name"]: item for item in first["metrics"]}["registrations"]["value"])
-        detail = host.fetch_file(CLIENT, "run-a", corrected["text_file"]).decode("utf-8")
-        self.assertIn("<h1>Correction to the report</h1>", detail)
-        self.assertIn(f"Correction to report {first['report_id']}.", detail)
-
-        for bad in ("report-made-up",):
-            with self.assertRaises(Refusal):
-                composer.compose(CLIENT, WEEK, corrects_report_id=bad)
-        with self.assertRaises(Refusal):
-            composer.compose(CLIENT, PREV, corrects_report_id=first["report_id"])
-
-
-class TestSnapshotAndScope(unittest.TestCase):
-    def test_one_snapshot_per_period_client_isolation_and_input_checks(self):
-        folder = temp_folder(self)
-        now = stand_ins.Clock(utc(LATE_CLOCK))
-        state = {"registrations": 42}
-
-        def figures(client_id, run_id, period):
-            return [figure("registrations", state["registrations"], count=state["registrations"], denominator=700)] \
-                if period == WEEK and client_id == CLIENT else []
-
-        composer, store, _ = make_composer(
-            folder, now=now, campaigns=[campaign(), campaign(client_id="client-b", run_id="run-b")], figures=figures)
-        first = composer.compose(CLIENT, WEEK)
+        self.now.forward(3600)
+        shown.update(registrations=43)
         self.assertEqual(first, composer.compose(CLIENT, WEEK))
-        self.assertEqual([first], store.find(CLIENT, "report"))
-        self.assertIsNone(composer.compose("client-b", WEEK))
-        self.assertEqual([], store.find("client-b", "report"))
-        state["registrations"] = 99
-        with self.assertRaises(Refusal):
-            composer.compose(CLIENT, WEEK)
-        self.assertEqual([first], store.find(CLIENT, "report"))
+        self.assertEqual([first], self.store.find(CLIENT, "report"))
+
+    def test_a_delivery_status_written_later_does_not_disturb_it(self):
+        first = self.build().compose(CLIENT, WEEK)
+        sent = self.store.put("report", {**first, "revision": 2, "provider_status": "sent"})
+        self.assertEqual(sent, self.composer.compose(CLIENT, WEEK))
+
+    def test_a_report_taken_before_late_records_could_arrive_is_corrected_by_itself_once(self):
+        shown = dict(NOW_FIGURES, registrations=40)
+        composer = self.build(at="2026-12-21T06:00:00Z", figures=two_weeks(now=shown))
+        early = composer.compose(CLIENT, WEEK)
+        self.assertIn("records may still arrive", early["action"])
+        self.assertEqual(early, composer.compose(CLIENT, WEEK))
+        self.now.time = utc(RUN_AT)
+        shown.update(registrations=42)
+        message = composer.scheduled_summary(CLIENT)["message"]
+        self.assertIn("42 registrations", message)
+        self.assertIn(ADVICE, message)
+        late = composer.compose(CLIENT, WEEK)
+        self.assertEqual((early["report_id"], 42), (late["corrects_report_id"], self.by_name(late)["registrations"]["value"]))
+        self.assertNotEqual(early["delivery_key"], late["delivery_key"])
+        self.assertEqual(early, self.store.get(CLIENT, "report", early["report_id"]), "the first one is never rewritten")
+        self.assertEqual(2, len(self.store.find(CLIENT, "report")))
+        self.assertIn(b"Correction to report " + early["report_id"].encode(), self.host.fetch_file(CLIENT, "run-a", late["text_file"]))
+
+    def test_a_later_change_goes_out_only_as_a_correction_that_names_it(self):
+        shown = dict(NOW_FIGURES)
+        first = self.build(figures=two_weeks(now=shown)).compose(CLIENT, WEEK)
+        shown.update(net=30000)
+        corrected = self.composer.compose(CLIENT, WEEK, corrects_report_id=first["report_id"])
+        self.assertEqual((first["report_id"], 30000), (corrected["corrects_report_id"], self.by_name(corrected)["net_sales"]["value"]))
+        self.assertEqual(corrected, self.composer.compose(CLIENT, WEEK), "the correction is now the one in force")
+        for period, named in ((WEEK, "report-made-up"), (PREV, first["report_id"])):
+            with self.assertRaises(Refusal):
+                self.composer.compose(CLIENT, period, corrects_report_id=named)
+
+    def test_the_baseline_is_the_stored_report_of_the_period_before(self):
+        before = dict(BEFORE_FIGURES)
+        composer = self.build(figures=two_weeks(before=before))
+        composer.compose(CLIENT, PREV)
+        before.update(registrations=99)
+        self.assertIn("up from 30 (12)", composer.scheduled_summary(CLIENT, as_of=RUN_AT)["message"])
+
+    def test_no_client_a_wrong_period_and_a_broken_figure_write_nothing(self):
+        composer = self.build(campaigns=[campaign(), campaign(client_id="client-b", run_id="run-b")])
         for blank in ("", None):
             with self.assertRaises(NoClient):
                 composer.compose(blank, WEEK)
         with self.assertRaises(Refusal):
-            composer.compose(CLIENT, {"start": "2026-12-21T05:00:00Z", "end": "2026-12-14T05:00:00Z"})
-
-        empty, _, host = make_composer(folder + "/empty", now=now, campaigns=[], figures=figures)
-        self.assertIsNone(empty.compose(CLIENT, WEEK))
-        self.assertIsNone(empty.scheduled_summary(CLIENT, as_of=RUN_AT))
-        self.assertEqual({}, host.messages)
-
-        bad, _, _ = make_composer(folder + "/bad", now=now, figures=lambda c, r, p: [{"name": "registrations"}])
+            composer.compose(CLIENT, {"start": WEEK["end"], "end": WEEK["start"]})
+        self.assertIsNone(composer.compose("client-b", WEEK))
         with self.assertRaises(records.ContractError):
-            bad.compose(CLIENT, WEEK)
+            self.build(figures=lambda c, r, p: [{"name": "registrations"}]).compose(CLIENT, WEEK)
+        self.assertEqual([], self.store.find(CLIENT, "report"))
 
 
 if __name__ == "__main__":

@@ -1,13 +1,12 @@
 """The weekly and monthly report composer (F48): one Report for a client's campaigns in a fixed period.
 
-Reports are immutable snapshots: a report already stored for a period is returned unchanged, and a
-later result from late records goes out as a labeled correction that names its predecessor. When a
-source is stale or missing, or a total is not counted, the recommendation is withheld and the
-explanation takes its place in `action` and in the owner's message.
+A stored report is a snapshot and is never changed: asking again returns it as it is. One taken before
+the period's late records could arrive is followed, once they have, by a labelled correction that
+names it. When a source is stale or missing, or a total is not known, the recommendation is withheld
+and the explanation takes its place, in `action` and in the owner's message.
 """
 from __future__ import annotations
 
-import copy
 import hashlib
 import html
 from datetime import datetime, timedelta, timezone
@@ -19,6 +18,9 @@ from . import figures as figlib
 from . import periods
 
 CHANNELS = ("email", "telegram", "chat", "command_center")
+WITHHELD = "Recommendation withheld: "
+MESSAGE_KIND = "report_message"  # the stored record of what one scheduled period's message says
+DETAIL_ONLY = ("cohort_verified_outcomes", "unattributed_outcomes")  # in the detail view, not in the short note
 
 
 def _named(client_id):
@@ -136,11 +138,19 @@ class ReportComposer:
         return None
 
     def _figures(self, client_id, runs, period):
-        entries = []
-        for run_id in runs:
-            for figure in self.metrics.figures(client_id, run_id, period) or ():
-                entries.append((run_id, copy.deepcopy(figure)))
-        return figlib.combine(entries)
+        return figlib.derive(figlib.combine(
+            [figure for run_id in runs for figure in self.metrics.figures(client_id, run_id, period) or ()]))
+
+    def _stored(self, client_id, location_id, period):
+        """The snapshot in force for a period: the one no correction names."""
+        found = [r for r in self.store.find(client_id, "report") if r["period"] == period and r["location_id"] == location_id
+                 and (r["recipient_ref"], r["channel"]) == (self._recipient_ref, self._channel)]
+        corrected = {r["corrects_report_id"] for r in found}
+        return next((r for r in found if r["report_id"] not in corrected), None)
+
+    def _settled(self, report):
+        """Whether it was taken after its period's late records had their time to arrive."""
+        return periods.parse_time(report["cutoff"]) >= periods.parse_time(report["period"]["end"]) + timedelta(hours=self._allowance)
 
     # ---- one report -----------------------------------------------------------------------------
     def _build(self, client_id, period, *, corrects_report_id=None):
@@ -160,20 +170,28 @@ class ReportComposer:
         if corrects_report_id is not None:
             _checked_id(corrects_report_id, "corrects_report_id")
             prior = self.store.get(client_id, "report", corrects_report_id)
-            if prior is None or prior["client_id"] != client_id:
-                raise Refusal("a correction must name a report already stored for this client")
+            if prior is None or prior["location_id"] != profile["location_id"]:
+                raise Refusal("a correction must name a report already stored for this client and location")
             if prior["period"] != normal_period:
                 raise Refusal("a correction must name a report for the same period")
 
         now = periods.as_utc(self._now())
-        cutoff_text = records.time_text(now)
-        metrics = self._figures(client_id, runs, normal_period)
-        currency = profile["currency"] or next((f["currency"] for f in metrics if f.get("currency")), None)
-        metrics = figlib.derive(metrics, currency)
-        previous_period = periods.previous_comparison(normal_period, timezone_name)
-        previous_figures = figlib.derive(self._figures(client_id, runs, previous_period), currency)
-        previous_by_name = {figure["name"]: figure for figure in previous_figures}
+        allowance_end = end + timedelta(hours=self._allowance)
+        location_id = profile["location_id"]
+        if corrects_report_id is None:
+            in_force = self._stored(client_id, location_id, normal_period)
+            if in_force is not None and now >= allowance_end and not self._settled(in_force):
+                corrects_report_id = in_force["report_id"]  # it was taken while records could still arrive
+            elif in_force is not None:
+                return self._told(client_id, in_force, profile)
+        seed = "|".join([client_id, location_id, self._recipient_ref, self._channel, normal_period["start"],
+                         normal_period["end"], timezone_name, corrects_report_id or ""])
+        report_id = "report-" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
+        existing = self.store.get(client_id, "report", report_id)
+        if existing is not None:
+            return self._told(client_id, existing, profile)
 
+        metrics = self._figures(client_id, runs, normal_period)
         diagnostics, freshness_rows = [], []
         for run_id in runs:
             result = records.check_shape("reconciliation", self.reconciliation.reconcile(client_id, run_id, normal_period))
@@ -188,8 +206,8 @@ class ReportComposer:
 
         missing = []
         for figure in metrics:
-            if figure["value"] is None:
-                missing.append(figlib.clean(f"{figlib.label(figure['name'])}: {figure.get('note') or 'not counted'}"))
+            if figure["value"] is None and not figlib.cannot_divide(figure):
+                missing.append(figlib.clean(f"{figlib.label(figure['name'])}: {figlib.why_not(figure)}"))
         for result in diagnostics:
             for gap in result["gaps"]:
                 if figlib.clean(gap) not in missing:
@@ -198,7 +216,6 @@ class ReportComposer:
             missing.append("no figures reported for this period")
         if freshness[0]["source"] == "no_source":
             missing.append("no source reported: not counted")
-        allowance_end = end + timedelta(hours=self._allowance)
         if now < allowance_end:
             missing.append(figlib.clean(
                 f"records may still arrive: the event delay allowance ends {records.time_text(allowance_end)}"))
@@ -219,64 +236,52 @@ class ReportComposer:
 
         recommendation = self._recommendation(client_id, runs)
         if reasons:
-            action = figlib.clean("Recommendation withheld: " + "; ".join(reasons))
+            action = figlib.clean(WITHHELD + "; ".join(reasons))
         elif recommendation is not None:
             action = figlib.clean(recommendation["action"])
         else:
             action = None
 
-        comparisons, sentences = {}, []
-        for figure in metrics:
-            compared = figlib.comparison_text(figure, previous_by_name.get(figure["name"]), currency)
-            comparisons[figure["name"]] = compared
-            text = figlib.figure_line(figure, currency)
-            if compared:
-                text = f"{text}, {compared}"
-            sentences.append(_sentence(text))
-        if reasons:
-            sentences.append(_sentence(action))
-        elif recommendation is not None:
-            said = f"I recommend: {figlib.clean(recommendation['action']).rstrip('.')}."
-            if recommendation.get("reason"):
-                said += f" {figlib.clean(recommendation['reason']).rstrip('.')}."
-            sentences.append(_sentence(said))
-        else:
-            sentences.append("There is no recommendation yet.")
-
-        version_token = f":correct:{corrects_report_id}" if corrects_report_id else ""
-        seed = "|".join([client_id, profile["location_id"], self._recipient_ref, self._channel,
-                         normal_period["start"], normal_period["end"], timezone_name, version_token])
-        report_id = "report-" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
         delivery_key = f"{report_id}:{self._recipient_ref}"
         if len(delivery_key) > 128:
             delivery_key = "report-" + hashlib.sha256(delivery_key.encode("utf-8")).hexdigest()[:32]
         fields = {
-            "client_id": client_id, "workspace_id": profile["workspace_id"], "location_id": profile["location_id"],
+            "client_id": client_id, "workspace_id": profile["workspace_id"], "location_id": location_id,
             "report_id": report_id, "revision": 1, "run_ids": runs, "period": normal_period,
-            "cutoff": cutoff_text, "timezone": timezone_name, "metrics": metrics, "freshness": freshness,
+            "cutoff": records.time_text(now), "timezone": timezone_name, "metrics": metrics, "freshness": freshness,
             "missing_counts": missing, "action": action, "recipient_ref": self._recipient_ref,
             "channel": self._channel, "delivery_key": delivery_key, "provider_status": "not_sent",
             "corrects_report_id": corrects_report_id,
         }
-        extras = {"comparison_period": previous_period, "previous": previous_by_name, "comparisons": comparisons,
-                  "sentences": sentences, "recommendation": recommendation, "reasons": reasons,
-                  "diagnostics": diagnostics, "currency": currency,
-                  "next_run": periods.next_monday_run(now, timezone_name)}
-        self._report(fields, f"reports/{report_id}.html")  # validate everything before a file is written
-        existing = self.store.get(client_id, "report", report_id)
-        if existing is not None:
-            candidate = self._report(fields, existing["text_file"])
-            if any(candidate[key] != existing.get(key)
-                   for key in candidate if key not in ("text_file", "provider_status", "cutoff", "revision")):
-                raise Refusal("a report for this period is already stored; compose a correction that names it")
-            report = existing
+        told = self._told(client_id, self._report(fields, f"reports/{report_id}.html"), profile)
+        content = self._render_detail(fields, {**told, "diagnostics": diagnostics, "next_run": periods.next_monday_run(now, timezone_name)})
+        kept = self.host.keep_file(client_id, runs[0], f"reports/{report_id}.html", content.encode("utf-8"))
+        return {**told, "report": self.store.put("report", self._report(fields, kept))}
+
+    def _told(self, client_id, report, profile):
+        """A report with its comparison and its sentences, both read from stored reports where there are any."""
+        before = periods.previous_comparison(report["period"], report["timezone"])
+        snapshot = self._stored(client_id, report["location_id"], before)
+        figures = snapshot["metrics"] if snapshot and self._settled(snapshot) else self._figures(client_id, report["run_ids"], before)
+        currency = profile["currency"] or next((f["currency"] for f in report["metrics"] if f["currency"]), None)
+        previous, comparisons, sentences = {figure["name"]: figure for figure in figures}, {}, []
+        for figure in report["metrics"]:
+            compared = comparisons[figure["name"]] = figlib.comparison_text(figure, previous.get(figure["name"]), currency)
+            if figure["name"] not in DETAIL_ONLY:
+                sentences.append(_sentence(", ".join(part for part in (figlib.figure_line(figure, currency), compared) if part)))
+        recommendation = self._recommendation(client_id, report["run_ids"])
+        if recommendation is not None and figlib.clean(recommendation["action"]) != report["action"]:
+            recommendation = None  # withheld, or no longer the one this report gave
+        if report["action"] is None:
+            sentences.append("There is no recommendation yet.")
+        elif report["action"].startswith(WITHHELD):
+            sentences.append(_sentence(report["action"]))
         else:
-            content = self._render_detail(fields, extras)
-            kept = self.host.keep_file(client_id, runs[0], f"reports/{report_id}.html", content.encode("utf-8"))
-            report = self._report(fields, kept)
-            with self.store.transaction(client_id):
-                self.store.put("report", report)
-        return {"report": report, **extras}
+            sentences.append(_sentence(f"I recommend: {report['action']}"))
+            if recommendation is not None:
+                sentences.append(_sentence(recommendation["reason"]))
+        return {"report": report, "comparison_period": before, "previous": previous, "comparisons": comparisons,
+                "sentences": sentences, "recommendation": recommendation, "currency": currency}
 
     def _report(self, fields, text_file):
         return records.new("report", **fields, text_file=text_file)
@@ -352,7 +357,7 @@ class ReportComposer:
             parts.append(f"<p>{esc(report['action'])}</p>")
         else:
             parts.append("<p>There is no recommendation yet.</p>")
-        if extras["recommendation"] and not extras["reasons"]:
+        if extras["recommendation"]:
             body = extras["recommendation"]
             parts.append(f"<p>Reason: {esc(body['reason'])} Affected group: {esc(body['affected_group'])}.</p>")
 
@@ -375,7 +380,7 @@ class ReportComposer:
         if windows["overlap"]:
             first, last = periods.local_range(windows["overlap"], windows["timezone"])
             notes.append(f"The week overlaps the month on {first.isoformat()} to {last.isoformat()} (local dates); "
-                         "each summary counts its own window and no record is counted twice.")
+                         "results from those days are in both summaries, so the two are not to be added together.")
         notes.append("Detailed view: " + ", ".join(built["report"]["text_file"] for _, built in parts) + ".")
         notes.append(f"Next summary: {windows['next_scheduled_for']} (Monday 9 am {windows['timezone']}).")
         return "\n\n".join([*blocks, *notes])
@@ -393,19 +398,26 @@ class ReportComposer:
             return {"sent": False, "due": False, "kind": windows["kind"], "scheduled_for": windows["scheduled_for"],
                     "next_scheduled_for": windows["next_scheduled_for"], "message_key": None, "message": None,
                     "reports": [], "answer": None, "overlap": windows["overlap"]}
-        weekly = self._build(client_id, windows["weekly"])
-        if weekly is None:
-            return None
-        parts, reports = [("Last week", weekly)], [weekly["report"]]
-        if windows["first_monday"]:
-            monthly = self._build(client_id, windows["monthly"])
-            if monthly is None:
-                return None
-            parts.append(("Last month", monthly))
-            reports.append(monthly["report"])
-        text = self._message_text(parts, windows)
         key = periods.message_key(client_id, f"monday:{windows['monday']}")
-        answer = self.host.message_owner(client_id, text, message_key=key)
-        return {"sent": True, "due": True, "kind": windows["kind"], "scheduled_for": windows["scheduled_for"],
-                "next_scheduled_for": windows["next_scheduled_for"], "message_key": key, "message": text,
-                "reports": reports, "answer": answer, "overlap": windows["overlap"]}
+        said = self.store.get(client_id, MESSAGE_KIND, key)
+        if said is None:
+            wanted = [("Last week", windows["weekly"])] + ([("Last month", windows["monthly"])] if windows["first_monday"] else [])
+            parts = [(title, self._build(client_id, period)) for title, period in wanted]
+            if any(built is None for _, built in parts):
+                return None
+            first = parts[0][1]["report"]
+            # Kept before it is said, so a run that breaks off says the same words again, under the same key.
+            said = self.store.put(MESSAGE_KIND, records.new(
+                "stored_record", client_id=client_id, workspace_id=first["workspace_id"], location_id=first["location_id"],
+                run_id=None, kind=MESSAGE_KIND, record_id=key, revision=1,
+                body={"text": self._message_text(parts, windows), "report_ids": [built["report"]["report_id"] for _, built in parts],
+                      "answer": None}))
+        answer = said["body"]["answer"]
+        if answer is None or answer["state"] != "sent":  # the host says one key once, so asking again is safe
+            answer = self.host.message_owner(client_id, said["body"]["text"], message_key=key)
+            if answer != said["body"]["answer"]:
+                said = self.store.put(MESSAGE_KIND, {**said, "revision": said["revision"] + 1, "body": {**said["body"], "answer": answer}})
+        return {"sent": answer["state"] == "sent", "due": True, "kind": windows["kind"], "scheduled_for": windows["scheduled_for"],
+                "next_scheduled_for": windows["next_scheduled_for"], "message_key": key, "message": said["body"]["text"],
+                "reports": [self.store.get(client_id, "report", report_id) for report_id in said["body"]["report_ids"]],
+                "answer": answer, "overlap": windows["overlap"]}

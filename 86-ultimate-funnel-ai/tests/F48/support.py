@@ -28,6 +28,25 @@ def figure(name, value, *, count=None, denominator=None, currency=None, source="
         "currency": currency, "source": source, "note": note})
 
 
+def business(*, spend=None, registrations=0, assigned=0, attended=0, unknown_attendance=False, net=None, given_by_owner=False):
+    """One campaign's figures exactly as the business metrics (F38) give them: money in cents, rates from 0 to 1."""
+    where = "given by the owner at 2026-12-21T12:00:00Z" if given_by_owner else "proven read: meta at 2026-12-21T12:00:00Z"
+    if spend is None:
+        where = "nobody has given the spend"
+    known = registrations and not unknown_attendance
+    return [
+        figure("spend", spend, count=spend, currency=spend is not None and "USD" or None, source=where,
+               note="integer minor units by currency" if spend is not None else "spend unknown; denominator: none"),
+        figure("registrations", registrations, count=registrations, denominator=assigned, note="confirmed registrations in period"),
+        figure("show_rate", attended / registrations if known else None, count=0 if unknown_attendance else attended, denominator=registrations,
+               note="attended divided by registrations" if known else "not counted: attendance is unknown; missing" if registrations else "not counted: no registrations"),
+        figure("net_sales", net, count=None if net is None else 1, currency=net and "USD" or None, note="net sales unknown; no value" if net is None else "settled sales less refunds"),
+        figure("return_on_ad_spend", net / spend if net and spend else None, count=net, denominator=spend, source=where,
+               note="attributed net sales divided by spend" if net and spend else "spend unknown" if spend is None else "No confirmed results yet.; denominator: spend"),
+        figure("unattributed_outcomes", 0, count=0, denominator=registrations, note="missing join"),
+    ]
+
+
 def source(name="convert_and_flow", *, state="fresh", read_at="2026-12-22T14:30:00Z", total=42,
            spend=None, given_by_owner=False):
     return {"name": name, "state": state, "read_at": read_at, "total": total,

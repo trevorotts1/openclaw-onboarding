@@ -105,6 +105,44 @@ class TestWeeklySchedule(unittest.TestCase):
         self.assertEqual(2, len(store.find(CLIENT, "report")))
 
 
+class TestSaidOnce(unittest.TestCase):
+    def setUp(self):
+        self.now, self.shown = stand_ins.Clock(utc("2026-12-21T14:00:00Z")), {"registrations": 42}
+        self.composer, self.store, self.host = make_composer(
+            temp_folder(self), now=self.now, recommendation_fn=recommendation(),
+            figures=lambda c, r, p: [figure("registrations", self.shown["registrations"], count=self.shown["registrations"], denominator=700)])
+        self.asked, self.state = [], "sent"
+
+        def message_owner(client_id, text, *, message_key):
+            self.asked.append((message_key, text))
+            return {"message_key": message_key, "state": self.state, "line": "Answered."}
+        self.host.message_owner = message_owner
+
+    def test_a_replay_with_new_numbers_does_not_even_ask_the_host_again(self):
+        first = self.composer.scheduled_summary(CLIENT)
+        self.shown["registrations"] = 99
+        self.now.forward(7200)
+        again = self.composer.scheduled_summary(CLIENT)
+        self.assertEqual((first["message"], first["reports"], True), (again["message"], again["reports"], again["sent"]))
+        self.assertEqual(1, len(self.asked))
+
+    def test_a_message_that_did_not_go_out_is_not_called_sent_and_is_tried_again_word_for_word(self):
+        for self.state in ("unavailable", "unknown"):
+            self.assertFalse(self.composer.scheduled_summary(CLIENT)["sent"], self.state)
+        self.shown["registrations"], self.state = 99, "sent"
+        self.assertTrue(self.composer.scheduled_summary(CLIENT)["sent"])
+        self.assertEqual((3, 1), (len(self.asked), len(set(self.asked))), "one key and one text, however often it is tried")
+
+    def test_a_run_that_breaks_off_while_sending_says_the_same_words_under_the_same_key(self):
+        works, self.host.message_owner = self.host.message_owner, None
+        with self.assertRaises(TypeError):
+            self.composer.scheduled_summary(CLIENT)
+        kept = self.store.find(CLIENT, "report_message")[0]["body"]
+        self.host.message_owner, self.shown["registrations"] = works, 99
+        self.composer.scheduled_summary(CLIENT)
+        self.assertEqual([("report:client-a:monday:2026-12-21", kept["text"])], self.asked)
+
+
 class TestFirstMondayCombined(unittest.TestCase):
     def test_first_monday_sends_one_combined_message_with_weekly_and_month_views(self):
         folder = temp_folder(self)
@@ -121,7 +159,7 @@ class TestFirstMondayCombined(unittest.TestCase):
                 "Last week (2026-12-28 to 2027-01-03, America/New_York): 5 registrations (out of 100), up from 4 (1).",
                 "Last month (2026-12-01 to 2026-12-31, America/New_York): 40 registrations (out of 800), up from 30 (10).",
                 "The week overlaps the month on 2026-12-28 to 2026-12-31 (local dates); "
-                "each summary counts its own window and no record is counted twice.",
+                "results from those days are in both summaries, so the two are not to be added together.",
                 "Next summary: 2027-01-11T14:00:00Z (Monday 9 am America/New_York)."):
             self.assertIn(expected, message)
         self.assertEqual(2, message.count("I recommend: Keep the ad and try a new reminder."))
