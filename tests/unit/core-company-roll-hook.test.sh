@@ -22,6 +22,8 @@
 #   u7 OC_CORE_COMPANY=off and =check change nothing
 #   u8 two departments trees: the second tree's refusal reaches the record
 #      even when the first tree printed "already" (spec WS2 item 6)
+#   u10 a box with no Command Center at all converts, records consolidated and
+#      does not trip the run's failure latch; an unreadable one still does
 #
 # Temporary paths come from TMPDIR, which the build rules pin to the lane tmp.
 set -u
@@ -630,6 +632,43 @@ PY
       bad "u8 with $TREE_COUNT trees the record has no departments warning naming the second tree (got='${SEC_WARN:-none}'; first-word='$(warn_word departments)')" ;;
   esac
 fi
+
+# ===========================================================================
+# u10 (U26): a box that TRULY has no Command Center. The updater's own call runs
+# the real converter, the record says consolidated and the latch below the call
+# site does not fail the run. The control is the same box with an unreadable
+# board file: recorded failed, latched. (Before u9, which swaps the converter.)
+# ===========================================================================
+mkdir -p "$T/nocc"; B="$T/nocc/box"; make_box "$B" true; make_ten_tree "$B/workspace/departments"
+rm -rf "$T/nocc/home" "$B/command-center"; mkdir -p "$T/nocc/home"
+python3 -I - "$B/workspace/.workforce-build-state.json" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1])); state.pop("commandCenterRoot"); json.dump(state, open(sys.argv[1], "w"))
+PY
+# Another program's repository sits where a Command Center could be: the updater's currency probe
+# records state=absent with that folder in dir=.
+OTHER="$T/nocc/home/projects/command-center"; mkdir -p "$OTHER/.git" "$B/skills"
+echo '{"name": "some-other-program"}' > "$OTHER/package.json"
+printf 'state=absent\ndir=%s\nhead=\nbranch=\nchecked_utc=x\n' "$OTHER" > "$B/skills/.command-center-state"
+LATCH="$(awk '/^  case "\$\{_OC_CC_STATUS:-\}" in$/{f=1} f{print} f && /^  esac$/{exit}' "$US")"
+nocc_run() {
+  rm -f "$T/skills/.onboarding-last-run.json"
+  OUT="$(run_step "$B" "$CALL; oc_run_record_write running \"\"; _CC_CONVERT_FATAL=no
+$LATCH
+echo LATCH=\$_CC_CONVERT_FATAL; oc_run_record_write finished 0" OC_CORE_COMPANY=full HOME="$T/nocc/home")"
+}
+nocc_run
+{ [ "$(record_status)" = consolidated ] && grep -q '^LATCH=no$' <<<"$OUT" && grep -q 'reason=no Command Center on this box' <<<"$OUT"; } \
+  && ok "u10 a box with no Command Center is recorded consolidated and does not fail the run" \
+  || bad "u10 no Command Center (record='$(record_status)' $(grep LATCH= <<<"$OUT"); tail: $(tail -3 <<<"$OUT" | tr '\n' ' '))"
+nocc_run
+{ [ "$(record_status)" = consolidated ] && grep -q '^LATCH=no$' <<<"$OUT"; } \
+  && ok "u10 the next roll says the same" || bad "u10 second roll (record='$(record_status)'; $(tail -3 <<<"$OUT" | tr '\n' ' '))"
+mkdir -p "$T/nocc/home/.openclaw/data"; echo "not a database" > "$T/nocc/home/.openclaw/data/mission-control.db"
+nocc_run
+{ [ "$(record_status)" = failed ] && grep -q '^LATCH=yes$' <<<"$OUT"; } \
+  && ok "u10 a Command Center database that cannot be read still fails the run" \
+  || bad "u10 unreadable board (record='$(record_status)' $(grep LATCH= <<<"$OUT"); tail: $(tail -3 <<<"$OUT" | tr '\n' ' '))"
 
 # ===========================================================================
 # u9: a client-chosen job name that contains `STATUS=consolidated` must never

@@ -36,6 +36,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "23-ai-workforce-blueprint" / "scripts"
@@ -686,14 +687,17 @@ class ProofControls(Consolidated):
         self.assertFalse(checks[9]["ok"])
         self.assertIn("unproven", checks[9]["detail"])
 
-    def test_no_command_center_at_all_is_unfinished_not_consolidated(self):
-        # No exemptions: with no board, prove fails 5/9 unproven and --apply /
-        # --check say unfinished (work / retire-pending), naming those
-        # conditions. Only installing a board the resolver can name clears it.
-        self.box("none")
+    def test_a_recorded_command_center_without_a_board_is_unfinished_not_consolidated(self):
+        # This box's own records say a Command Center is installed (the updater's
+        # marker, the build state) and no board is there: prove fails 5/9 unproven
+        # and --apply / --check say unfinished (work / retire-pending), naming
+        # those conditions. A box with none at all is NoCommandCenter below.
+        self.box("recorded")
         (self.data / "mission-control.db").unlink(missing_ok=True)
         _result, checks = self.prove()
-        self.assertEqual((checks[5]["detail"], checks[9]["detail"]), ("unproven: no Command Center board",) * 2)
+        for n in (5, 9):
+            self.assertIn("unproven: the updater's marker says one is installed", checks[n]["detail"])
+            self.assertIn("the build state says one is installed (commandCenterRoot)", checks[n]["detail"])
         chk = self.run_conv(self.root, "--check")
         self.assertIn("STATUS=work", self.status_line(chk.stdout), chk.stdout)
         self.assertIn("5 command center clean", chk.stdout, chk.stdout)
@@ -867,8 +871,8 @@ class StatusGateNoExceptions(Consolidated):
     """The STATUS gate has no exceptions: --apply's word and exit code are
     decided by --prove-consolidated on the same state. One test per former
     exemption (condition 3 always; 5/9 when no board was read -- covered by
-    ProofControls.test_no_command_center_at_all_is_unfinished_not_consolidated;
-    6 when settings_proof_failure was the only fact left)."""
+    ProofControls.test_a_recorded_command_center_without_a_board_is_unfinished_not_consolidated
+    and NoCommandCenter; 6 when settings_proof_failure was the only fact left)."""
 
     def test_condition3_missing_archived_folder_blocks_the_word(self):
         self.box("gate3")
@@ -973,6 +977,234 @@ class TwoWorkspaceLimit(Consolidated):
         self.assertIn("two-workspace-cards: 1 dept-creative-media:", out)
         self.assertIn("creative-media-b [client-b] card=head-b-creative active=0", out)
 
+
+FOREIGN = {"package.json": '{"name": "some-other-program"}', ".env.local": "PORT=3000\nDATABASE_PATH=./other.db\n",
+           "ecosystem.config.cjs": "module.exports = {apps: [{name: 'some-other-program'}]}"}
+
+class NoCommandCenter(Consolidated):
+    """A box that TRULY has no Command Center passes; anything short of that proof fails as before."""
+
+    install, holder = WhichDatabase.install, WhichDatabase.holder
+
+    def bare(self, name):
+        """A converted box where nothing says a Command Center is, or was, here."""
+        self.box(name)
+        self.home = self.root.parent
+        shutil.rmtree(self.data)
+        (self.root / "skills" / ".command-center-state").write_text(  # what the updater writes when it finds no checkout
+            "state=absent\ndir=\nhead=\nbranch=\nchecked_utc=2026-12-22T00:00:00Z\n")
+        self.record(commandCenterRoot=None)
+
+    def record(self, **fields):
+        path = self.root / "workspace" / ".workforce-build-state.json"
+        state = {k: v for k, v in dict(json.loads(path.read_text()), **fields).items() if v is not None}
+        path.write_text(json.dumps(state))
+
+    def put(self, rel, text=""):
+        path = self.home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def assert_none(self):
+        """Every reader says so: prove as text and JSON, --check, --apply."""
+        proc = self.run_conv(self.root, "--prove-consolidated")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        for line in (r"5\. N/A command center clean: no Command Center on this box",
+                     r"9\. N/A command center matches roster: no Command Center on this box",
+                     r"command-center: none on this box \(looked at: \d+ app folders, .*",
+                     r"two-workspace-cards: not applicable \(no Command Center on this box\)",
+                     r"PROVE-CONSOLIDATED: PASS \(7/7; 2 not applicable\)"):
+            self.assertRegex(proc.stdout, r"(?m)^%s" % line)
+        result, checks = self.prove()
+        self.assertEqual((checks[5]["ok"], checks[9]["ok"], result["ok"]), (None, None, True), "never counted as passed")
+        self.assertEqual(result["not_applicable"], [5, 9, "two_workspace_cards"])
+        self.assertEqual(result["command_center"]["case"], "none")
+        for args, name in ((("--check",), "--check"), ((), "--apply"), (("--apply", "--phase", "catchup-retired"), "catch-up")):
+            proc = self.run_conv(self.root, *args)
+            line = self.status_line(proc.stdout)
+            self.assertEqual(proc.returncode, 0, name + proc.stdout + proc.stderr)
+            self.assertIn("STATUS=consolidated", line, name)
+            self.assertIn("reason=no Command Center on this box", line, name)
+        return result
+
+    def assert_unproven(self, *reasons, board=None):
+        """No reader may say there is none: 5 and 9 fail with the reason, and no run says consolidated."""
+        result, checks = self.prove()
+        self.assertEqual((checks[5]["ok"], checks[9]["ok"], result["ok"]), (False, False, False), result["command_center"])
+        self.assertEqual((result["command_center"]["case"], result["not_applicable"]), ("unproven", []))
+        for reason in reasons:
+            self.assertIn(reason, checks[9]["detail"])
+        out = self.run_conv(self.root, "--prove-consolidated")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertRegex(out.stdout, r"(?m)^command-center: present but unproven: ")
+        self.assertIn("STATUS=work", self.status_line(self.run_conv(self.root, "--check").stdout))
+
+    def test_a_box_with_none_is_consolidated_and_looking_creates_nothing(self):
+        self.bare("none")
+        before = sorted(str(p) for p in self.home.rglob("*"))
+        self.prove()
+        self.assertEqual(sorted(str(p) for p in self.home.rglob("*")), before)
+        self.assert_none()
+
+    def test_a_foreign_app_folder_an_empty_file_and_a_failed_install_do_not_block_none(self):
+        self.bare("foreign")
+        for name, text in FOREIGN.items():
+            self.put("projects/mission-control/" + name, text)
+        self.put("projects/mission-control/other.db", "its own database")
+        self.holder(self.home / "projects" / "mission-control")
+        self.holder(self.put("site/.env.local", "PORT=3000\n").parent)  # a program with no package.json at all
+        empty = self.put(".openclaw/data/mission-control.db")
+        # interview-launch.py seeds the address with the identity; "failed" is an install that landed nothing
+        self.record(commandCenterUrl="https://client-a.example", commandCenterStatus="failed",
+                    commandCenterFailureReason="phase=1: npm install -g pm2 failed", commandCenterBranding=False)
+        self.put(".pm2/dump.pm2", json.dumps([{"name": "some-other-program", "env": {"KEY": "pm2-env-value"}}]))
+        self.put("Library/LaunchAgents/com.example.other.plist", "<plist/>")
+        result = self.assert_none()
+        self.assertEqual(result["command_center"]["empty"], [str(empty)])
+        out = self.run_conv(self.root, "--prove-consolidated").stdout
+        self.assertIn("0-byte file, not a database: %s" % empty, out)
+        self.assertNotIn("pm2-env-value", out)
+
+    def test_each_sign_of_a_command_center_fails_with_its_reason(self):
+        self.bare("signs")
+        plain = self.home.with_name("signs-plain")
+        shutil.copytree(self.home, plain, symlinks=True)
+        app = "projects/command-center/"
+        locked = os.getuid() != 0  # root reads everything
+        for name, plant, reason in (
+                ("an app folder without a database", lambda: self.put(app + "package.json", '{"name": "mission-control"}'),
+                 "an app folder is at %s (package.json)" % (self.home / app)),
+                ("a checkout known by its remote only", lambda: self.put(
+                    "command-center/.git/config", '[remote "origin"]\n\turl = https://example.test/x/blackceo-command-center.git\n'),
+                 "(git remote)"),
+                ("the app's settings in another program's folder", lambda: (
+                    self.put(app + "package.json", FOREIGN["package.json"]), self.put(app + ".env.local", "MC_API_TOKEN=token-value\n")),
+                 "(.env.local)"),
+                ("a broken package.json", lambda: self.put(app + "package.json", "{"), "command-center could not be read"),
+                ("a link to a drive that is not mounted", lambda: (
+                    (self.home / "projects").mkdir(), (self.home / app[:-1]).symlink_to("/nowhere/command-center")),
+                 "command-center could not be read (a link to something that is not there)"),
+                ("a leftover database", lambda: self.put(".openclaw/data/mission-control.db", "left over"), "board unread"),
+                ("a leftover database in the app's data folder", lambda: self.put(app + "data/mission-control.db", "left over"),
+                 "a database file is left at"),
+                ("a launchd service", lambda: self.put("Library/LaunchAgents/com.example.mission-control.plist"),
+                 "com.example.mission-control.plist is the Command Center's"),
+                ("a systemd service", lambda: self.put(".config/systemd/user/board.service", "WorkingDirectory=%h/command-center"),
+                 "board.service is the Command Center's"),
+                ("a pm2 app", lambda: self.put(".openclaw/.pm2/dump.pm2", json.dumps(
+                    [{"name": "blackceo-command-center", "env": {"KEY": "pm2-env-value"}}])),
+                 "pm2 lists the app blackceo-command-center"),
+                ("a broken pm2 list", lambda: self.put(".pm2/dump.pm2", "null"), "pm2's list in"),
+                ("the updater's marker", lambda: self.put(".openclaw/skills/.command-center-state", "state=dirty\ndir=/srv/cc\n"),
+                 "the updater's marker says one is installed (state=dirty dir=/srv/cc)"),
+                ("a broken marker", lambda: self.put(".openclaw/skills/.command-center-state", "x"), ".command-center-state could not be read"),
+                ("a finished install in the build state", lambda: self.record(commandCenterStatus="done"),
+                 "the build state says one is installed (commandCenterStatus)"),
+                ("an install cut off half way", lambda: self.record(commandCenterStatus="building"), "(commandCenterStatus)"),
+                ("one hosted on another machine", lambda: self.record(commandCenterHosting="remote"),
+                 "the build state says one is hosted on another machine (commandCenterHosting)"),
+                ("a folder without permission", lambda: self.put("projects/x").parent.chmod(0) if locked else self.record(
+                    commandCenterStatus="done"), "ermission denied" if locked else "the build state"),
+                ("a service folder without permission", lambda: self.put("Library/LaunchAgents/x").parent.chmod(0) if locked
+                    else self.record(commandCenterStatus="done"), "LaunchAgents could not be read" if locked else "the build state")):
+            with self.subTest(name):
+                for d in ("projects", "Library/LaunchAgents"):
+                    if (self.home / d).is_dir():
+                        (self.home / d).chmod(0o755)
+                shutil.rmtree(self.home)
+                shutil.copytree(plain, self.home, symlinks=True)
+                plant()
+                self.assert_unproven(reason)
+                self.assertNotIn("-value", self.run_conv(self.root, "--prove-consolidated", "--json").stdout, "a secret was printed")
+        for d in ("projects", "Library/LaunchAgents"):
+            if (self.home / d).is_dir():
+                (self.home / d).chmod(0o755)
+
+    def test_an_unreadable_database_and_two_unnamed_boards_still_fail_an_apply(self):
+        self.bare("unreadable")
+        db = self.put(".openclaw/data/mission-control.db", "SQLite format 3\0" + "\0" * 5000)
+        self.assert_unproven("board unread")
+        proc = self.run_conv(self.root)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", self.status_line(proc.stdout))
+        self.assertIn("board unreadable", self.status_line(proc.stdout))
+        db.unlink()
+        self.install()  # the app without a database: the same two conditions, and the reason
+        proc = self.run_conv(self.root)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", self.status_line(proc.stdout))
+        self.assertIn("5 command center clean; 9 command center matches roster", self.status_line(proc.stdout))
+        self.assertIn("an app folder is at", self.status_line(proc.stdout))
+        one = self.evidence_board(self.home / "projects" / "command-center" / "mission-control.db")
+        two = self.evidence_board(self.root / "workspace" / "mission-control.db")
+        self.assert_unproven("nothing says which one the app opened", str(one.path), str(two.path))
+        proc = self.run_conv(self.root)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("nothing says which one the app opened", self.status_line(proc.stdout))
+
+    def test_a_running_app_and_an_environment_setting_are_signs(self):
+        self.bare("running")
+        app = self.install("elsewhere/cc")  # a folder no list knows, found through its process
+        self.assert_none()
+        self.holder(app)
+        self.assert_unproven("works in the app folder %s (package.json)" % os.path.realpath(app))
+        self.bare("env")
+        for key in ("DATABASE_PATH", "DASHBOARD_DB_PATH", "CC_APP_DIR", "BLACKCEO_COMMAND_CENTER_ROOT"):
+            result, checks = self.prove(**{key: str(self.home / "gone")})
+            self.assertFalse(checks[9]["ok"], key)
+            self.assertIn("%s names" % key, checks[9]["detail"])
+
+    def test_a_lookup_that_cannot_run_is_unproven(self):
+        self.bare("lookups")
+        saved = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.home)
+        self.addCleanup(os.environ.__setitem__, "HOME", saved)
+
+        def case(**patch):
+            conv.repair._OPEN_BOARDS.clear()
+            old = {k: getattr(conv.repair, k) for k in patch}
+            try:
+                for k, v in patch.items():
+                    setattr(conv.repair, k, v)
+                board = conv._prove_board(conv.Box(self.root))
+            finally:
+                for k, v in old.items():
+                    setattr(conv.repair, k, v)
+            return board["case"], board["why"]
+
+        def broken():
+            raise OSError("no lsof here")
+        self.assertEqual(case(), ("none", ""), "the control: the same box reads none when every lookup runs")
+        self.assertEqual(case(_cwds=broken), ("unproven", "the process list could not be read"))
+        self.assertEqual(case(_cwds=dict), ("unproven", "the process list could not be read"))  # an empty answer is no answer
+        got = case(HERE=self.home / "a" / "b")
+        self.assertEqual(got[0], "unproven")
+        self.assertIn("resolve_db.py is missing", got[1])
+        other = self.put("app/.env.local", "PORT=3000\n").parent  # what a container's own /app can look like
+        self.assertEqual(case(CC_APP_CANDIDATES=(str(other),)), ("none", ""))
+        self.put("app/ecosystem.config.cjs", "module.exports = {apps: [{name: 'blackceo-command-center'}]}")
+        self.assertIn("(ecosystem.config.cjs)", case(CC_APP_CANDIDATES=(str(other),))[1])
+        # a machine-wide service file is this box's when it points into it, or when HOME is the account's own
+        units = self.tmp / "machine-units"
+        units.mkdir()
+        unit = units / "mission-control.service"
+        unit.write_text("WorkingDirectory=/home/someone-else/board")
+        self.assertEqual(case(_UNIT_DIRS=(str(units),))[0], "none", "a throwaway HOME saw the machine it runs on")
+        with mock.patch("pwd.getpwuid", return_value=mock.Mock(pw_dir=str(self.home))):
+            self.assertEqual(case(_UNIT_DIRS=(str(units),))[0], "unproven")
+        unit.write_text("WorkingDirectory=%s/board" % os.path.realpath(self.home))
+        self.assertEqual(case(_UNIT_DIRS=(str(units),))[0], "unproven")
+
+    def test_the_places_and_names_are_the_ones_the_updater_uses(self):
+        text = (REPO / "update-skills.sh").read_text(encoding="utf-8")
+        walked = set(re.findall(r'"((?:\$HOME|/data|/opt|\$\{OC_(?:ROOT|CONFIG):-\$HOME/\.openclaw\})?(?:/[\w.-]+)*'
+                                r'/(?:blackceo-command-center|command-center|mission-control)|/app)"', text))
+        self.assertGreaterEqual(len(walked), 9, "the updater's folder lists moved: this test no longer reads them")
+        self.assertEqual({re.sub(r"^\$(HOME|\{OC_(ROOT|CONFIG):-\$HOME)", "~", w).replace("}", "") for w in walked}
+                         - set(repair.CC_APP_CANDIDATES), set(), "the updater walks a folder cc_presence does not look at")
+        names = re.search(r'(?m)^\s*_CC_PM2_NAMES="([^"]+)"', text).group(1).split()
+        self.assertEqual(set(names), set(repair._APP_NAMES))
 
 del Consolidated  # a base class, not a test case
 if __name__ == "__main__":

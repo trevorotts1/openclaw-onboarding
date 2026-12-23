@@ -145,7 +145,8 @@ class _BoxCase(unittest.TestCase):
         env["STUB_BOX"] = str(root)
         env["STUB_JOBS"] = str(self.stub / "jobs.json")
         for key in ("STUB_DELETE_SLEEP", "STUB_MUTATE_MEMORY", "STUB_NO_DELETE",
-                    "STUB_FAIL_DELETE", "STUB_SESSIONS", "MC_COMPANY_ID", "DATABASE_PATH"):
+                    "STUB_FAIL_DELETE", "STUB_SESSIONS", "MC_COMPANY_ID", "DATABASE_PATH",
+                    "DASHBOARD_DB_PATH", "CC_APP_DIR", "BLACKCEO_COMMAND_CENTER_ROOT", "PM2_HOME"):
             env.pop(key, None)
         env.update(env_extra or {})
         argv = [sys.executable, "-I", str(CONVERTER), "--root", str(root)]
@@ -169,8 +170,9 @@ class _BoxCase(unittest.TestCase):
                     and aid != "dept-rescue-rangers":
                 make_agent_folder(root, aid)
         proc = self.run_conv(root)
-        # No Command Center yet: conditions 5/9 are unproven, so the word is
-        # retire-pending even though the conversion itself finished. A real
+        # The tree's own records name a Command Center (updater marker, build
+        # state) and no board is there yet: conditions 5/9 are unproven, so the word
+        # is retire-pending even though the conversion itself finished. A real
         # converted box carries a board matching its roster; add that clean
         # board and run once more to the consolidated word.
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)

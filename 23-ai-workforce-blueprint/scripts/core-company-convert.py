@@ -6590,14 +6590,15 @@ def do_check(box, as_json=False):
     unfinished = _receipt_unfinished(receipt)
     if not adds and not allow:
         if word == "consolidated":
-            return _emit(box, "consolidated", plan=plan)
+            return _emit(box, "consolidated", reason=_absent_note(box), plan=plan)
         if is_done and unfinished:
             # G2/3: state looks consolidated, the receipt is not finished -- the
             # proof fails condition 6 for the same reason; say work, name the fact.
             return _emit(box, "work", reason="receipt-not-finished: %s" % "; ".join(unfinished), plan=plan)
         if is_done and word == "work":
-            gap = _board_gap(box)[:300] or "prove-consolidated failed: " + "; ".join(_prove_gate(box))
-            return _emit(box, "work", reason=gap, plan=plan)
+            gap = _board_gap(box)[:300]
+            return _emit(box, "work", reason="prove-consolidated failed: " + "; ".join(
+                _prove_gate(box) + ([gap] if gap else [])), plan=plan)
     return _emit(box, "work" if word == "consolidated" else word, plan=plan)
 
 
@@ -10220,21 +10221,24 @@ def _prove_board(box):
 
     Returns {"checked": bool, "dead_bound": [...], "tasks_on_dead_cards": [...],
     "live_id_on_two_cards": [...], "board_unresolved": [...], "gaps": {...},
-    "board": "path (rule)", "why": ""}. ``checked`` False when no board could be
-    found, read or told apart (then the caller reports it as unproven, never as zero).
+    "board": "path (rule)", "why": "", "case", "looked", "empty"}. ``checked`` False when no
+    board was read: ``case`` (``cc_presence``) is then ``none`` when this box is proven to have
+    no Command Center, else ``unproven``, which the caller fails and never counts as zero.
     """
     out = {"checked": False, "dead_bound": [], "tasks_on_dead_cards": [],
-           "live_id_on_two_cards": [], "board_unresolved": [], "gaps": {}, "board": "", "why": ""}
+           "live_id_on_two_cards": [], "board_unresolved": [], "gaps": {}, "board": "", "why": "",
+           "case": "unproven", "looked": "", "empty": []}
     if repair is None:
         out["why"] = "core_ceo_repair missing"
         return out
     try:
-        choice = repair.board_choice(box.root)
-    except Exception as exc:  # noqa: BLE001
-        out["why"] = "board lookup failed: %s" % exc
+        found = repair.cc_presence(box.root)
+    except Exception as exc:  # noqa: BLE001 - a lookup that failed proves nothing
+        out["why"] = "Command Center lookup failed: %s" % exc
         return out
+    out.update({k: found[k] for k in ("case", "why", "looked", "empty")})
+    choice = found["choice"]
     if not choice:
-        out["why"] = _NO_BOARD
         return out
     db, out["board"] = choice["path"], _board_line(choice)
     cfg = box.maybe_cfg() or {}
@@ -10248,10 +10252,23 @@ def _prove_board(box):
         out["gaps"] = repair.cc_head_gaps(db, cfg)
         out["checked"] = True
     except Exception as exc:  # noqa: BLE001 - an unreadable board cannot be proven
-        out["why"] = "board unread: %s [%s]" % (exc, out["board"])
+        out["case"], out["why"] = "unproven", "board unread: %s [%s]" % (exc, out["board"])
     return out
 
-_NO_BOARD = "no Command Center board"
+_NO_CC = "no Command Center on this box"
+
+def _case_line(board):
+    """Prove's own line: which of the three cases this box is in, and what says so."""
+    if board["case"] == "none":
+        return "none on this box (looked at: %s)%s" % (board["looked"], "".join(
+            "; 0-byte file, not a database: %s" % p for p in board["empty"]))
+    return "board %s" % board["board"] if board["checked"] else "present but unproven: %s" % (board["why"] or "board unread")
+
+def _absent_note(box, reason="-"):
+    """``reason`` for a consolidated STATUS line: a box with no Command Center says so there."""
+    if _prove_board(box)["case"] != "none":
+        return reason
+    return _NO_CC + ("; " + reason if reason != "-" else "")
 
 def _board_verdict(board):
     """(condition 5 ok, condition 9 ok, condition 9 detail) for a board _prove_board read.
@@ -10274,11 +10291,11 @@ def _board_verdict(board):
     return ok5, not said, detail
 
 def _board_gap(box):
-    """Why this box's board fails the proof, or "". No board at all reads "" here; the STATUS
-    word is decided by _prove_gate, which fails conditions 5/9 unproven on such a box."""
+    """Why this box's board fails the proof, or "". A box proven to have no Command Center has no
+    board to fail; the STATUS word is decided by _prove_gate."""
     board = _prove_board(box)
     if not board["checked"]:
-        return "" if repair is None or board["why"] == _NO_BOARD else "command center unproven: %s" % board["why"]
+        return "" if repair is None or board["case"] == "none" else "command center unproven: %s" % board["why"]
     ok5, ok9, detail = _board_verdict(board)
     return "" if ok5 and ok9 else "command center does not match the roster: %s" % (
         detail if not ok9 else "stale card links, see --prove-consolidated condition 5")
@@ -10371,6 +10388,12 @@ def _prove_checks(box):
         workspace is headed by an active card bound to a live agent, each live
         agent has exactly one active card, and no active card the app itself
         would retire is left. The board's path and the rule that chose it are printed.
+
+    On a box PROVEN to have no Command Center (cc_presence "none") 5 and 9 do not apply: they
+    carry ok None, are counted as not applicable and never as passed, and are left out of the
+    returned checks, so the gate reads only conditions that can fail. An app, a service, a
+    leftover database or a record of an install without a readable board is not that case: it
+    fails both, named.
     """
     state = box.st()
     receipt = box.rc()
@@ -10388,7 +10411,7 @@ def _prove_checks(box):
     checks = []
 
     def add(num, name, ok, detail=""):
-        checks.append({"n": num, "name": name, "ok": bool(ok), "detail": str(detail)})
+        checks.append({"n": num, "name": name, "ok": None if ok is None else bool(ok), "detail": str(detail)})
         return ok
 
     # 1 live ids == expected ids
@@ -10418,8 +10441,10 @@ def _prove_checks(box):
                               if bad_refs else ""))
     # 5 Command Center
     board = _prove_board(box)
+    absent = board["case"] == "none"
     if not board["checked"]:
-        add(5, "command center clean", False, "unproven: %s" % (board["why"] or "board unread"))
+        add(5, "command center clean", None if absent else False,
+            _NO_CC if absent else "unproven: %s" % (board["why"] or "board unread"))
     else:
         ok5, ok9, matches = _board_verdict(board)
         add(5, "command center clean", ok5,
@@ -10450,14 +10475,18 @@ def _prove_checks(box):
     if board["checked"]:
         add(9, "command center matches roster", ok9, matches)
     else:
-        add(9, "command center matches roster", False, "unproven: %s" % (board["why"] or "board unread"))
-    passed = all(c["ok"] for c in checks)
+        add(9, "command center matches roster", None if absent else False,
+            _NO_CC if absent else "unproven: %s" % (board["why"] or "board unread"))
+    applicable = [c for c in checks if c["ok"] is not None]
+    passed = all(c["ok"] for c in applicable)
     result = {"mode": "prove-consolidated", "ok": passed, "checks": checks,
               "live": len(live), "expected": len(expected), "unknown": len(unknown_agents),
               "unknown_agents": unknown_agents, "extras": extras,
               "board": board["board"], "board_gaps": board["gaps"],
-              "two_workspace_cards": board["gaps"].get("two_workspace_cards") or []}
-    return passed, checks, result, board
+              "two_workspace_cards": board["gaps"].get("two_workspace_cards") or [],
+              "not_applicable": [c["n"] for c in checks if c["ok"] is None] + (["two_workspace_cards"] if absent else []),
+              "command_center": {k: board[k] for k in ("case", "board", "why", "looked", "empty")}}
+    return passed, applicable, result, board
 
 
 def prove_consolidated(box, as_json=False):
@@ -10467,23 +10496,30 @@ def prove_consolidated(box, as_json=False):
     two different cards of one agent (the app keeps one card per agent active, so
     one workspace ends with an inactive head). It changes no verdict by itself --
     condition 9 already fails on the inactive head or the duplicate -- so a roll
-    can flag the limit per box even while the count is the only signal."""
-    passed, checks, result, board = _prove_checks(box)
+    can flag the limit per box even while the count is the only signal.
+    Always prints which case applied too: no Command Center on this box, the board
+    and the rule that chose it, or present but unproven and why."""
+    passed, applicable, result, board = _prove_checks(box)
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
-        for c in checks:
-            print("%d. %s %s: %s" % (c["n"], "PASS" if c["ok"] else "FAIL", c["name"], c["detail"]))
+        for c in result["checks"]:
+            print("%d. %s %s: %s" % (c["n"], "N/A" if c["ok"] is None else "PASS" if c["ok"] else "FAIL",
+                                     c["name"], c["detail"]))
+        print("command-center: %s" % _case_line(board))
         tw = result.get("two_workspace_cards") or []
         if board["checked"]:
             print("two-workspace-cards: %d%s" % (len(tw), (" " + "; ".join(
                 "%s: %s" % (agent, ", ".join("%s [%s] card=%s active=%d" % tuple(e) for e in entries))
                 for agent, entries in tw)) if tw else ""))
+        elif board["case"] == "none":
+            print("two-workspace-cards: not applicable (%s)" % _NO_CC)
         else:
             print("two-workspace-cards: unproven (%s)" % (board["why"] or "board unread"))
-        print("PROVE-CONSOLIDATED: %s (%d/%d)" % (
-            "PASS" if passed else "FAIL",
-            sum(1 for c in checks if c["ok"]), len(checks)))
+        skipped = len(result["checks"]) - len(applicable)
+        print("PROVE-CONSOLIDATED: %s (%d/%d%s)" % (
+            "PASS" if passed else "FAIL", sum(1 for c in applicable if c["ok"]), len(applicable),
+            "; %d not applicable" % skipped if skipped else ""))
     return 0 if passed else 1
 
 
@@ -10491,10 +10527,12 @@ def _prove_gate(box):
     """Failing prove conditions as labels, [] only when prove passes outright (D1).
 
     No exemptions: condition 3 (a folded agent whose folder was never shaped),
-    conditions 5/9 on a box with no board or an unreadable/unidentifiable one,
+    conditions 5/9 on an installed, unreadable or unidentifiable Command Center,
     and condition 6 carrying only a recorded settings_proof_failure all block
     STATUS=consolidated exactly as --prove-consolidated fails them. The word
-    means the proof passed; anything else is unfinished, named in reason=."""
+    means the proof passed; anything else is unfinished, named in reason=.
+    On a box proven to have no Command Center prove itself says 5/9 do not
+    apply; nothing is skipped here."""
     import contextlib
     import io
     try:  # silent: the planner's own lines must not double in --apply/--check output
@@ -10517,7 +10555,7 @@ def _emit_consolidated(box, plan=None, reason="-"):
     if fails:
         why = "prove-consolidated failed: " + "; ".join(fails)
         return _emit(box, "retire-pending", reason=why + ("; " + reason if reason != "-" else ""), plan=plan)
-    return _emit(box, "consolidated", reason=reason, plan=plan)
+    return _emit(box, "consolidated", reason=_absent_note(box, reason), plan=plan)
 
 
 def _proof_condition_1(box, cfg):
@@ -10661,7 +10699,8 @@ def main(argv=None):
                         help="with --rollback: also take the added heads off (their files stay)")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--prove-consolidated", action="store_true",
-                        help="F4 read-only proof: exit 0 only when all nine conditions hold; "
+                        help="F4 read-only proof: exit 0 only when all nine conditions hold (5 and 9 do "
+                             "not apply on a box proven to have no Command Center); "
                              "with --selftest run the known-bad control")
     parser.add_argument("--selftest", action="store_true",
                         help="with --prove-consolidated: known-bad control (bare marketing added, one head removed)")

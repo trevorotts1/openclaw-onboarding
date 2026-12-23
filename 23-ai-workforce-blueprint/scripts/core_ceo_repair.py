@@ -680,7 +680,14 @@ _BOARD_SPOTS = ("~/.openclaw/data/mission-control.db", "~/.openclaw/data/opencla
 _BOARD_TABLES = {"workspaces", "agents", "tasks"}
 _APP_NAMES = ("mission-control", "command-center", "blackceo-command-center")  # package.json names of the app
 _APP_OF = {}        # real board path -> the install dir that opened or named it
-_OPEN_BOARDS = {}   # (home, root) -> (when, rows): one process scan serves a run's many lookups
+_OPEN_BOARDS = {}   # (home, root) -> (when, boards, working directories): one scan serves a run's many lookups
+# Where a service that starts at boot is registered: this account's folders, then the whole machine's.
+_UNIT_DIRS = ("~/Library/LaunchAgents", "~/.config/systemd/user",
+              "/Library/LaunchAgents", "/Library/LaunchDaemons", "/etc/systemd/system")
+_CC_NAMED = re.compile(r"(?<![a-z0-9])(?:%s|watchdog-cc)(?![a-z0-9])" % "|".join(_APP_NAMES), re.I)
+# commandCenter* build-state fields written BEFORE an install lands anything: the address asked for
+# (interview-launch.py seeds it with the identity), the product name, why an install failed, pm2 installed.
+_CC_NOT_YET = ("commandCenterUrl", "commandCenterName", "commandCenterFailureReason", "commandCenterPhase1Done")
 
 def _at(root, raws):
     """Each ``~/`` path under this HOME and under the root's own home (/data on a container box)."""
@@ -700,16 +707,70 @@ def _has_tables(path, want):
     except (OSError, sqlite3.Error):
         return False
 
+def _stat(path):
+    """os.stat, or None when nothing is there. A place that cannot be read raises: never "nothing"."""
+    try:
+        return os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        if os.path.islink(path):
+            raise OSError("a link to something that is not there")
+        return None
+
+def _app_sign(folder):
+    """Which file says ``folder`` is the Command Center app, or "". A file any program can have counts
+    by its content; by its name alone only in a folder called after the app that no other program's
+    package.json claims. So a container's own /app is not it."""
+    def read(name):
+        return Path(folder, name).read_text(encoding="utf-8", errors="replace") if _stat(Path(folder, name)) else None
+
+    package = json.loads(read("package.json") or "{}")
+    name = package.get("name") if isinstance(package, dict) else None
+    if name in _APP_NAMES:
+        return "package.json"
+    if re.search(r"(?m)^\s*url\s*=.*blackceo-command-center", read(".git/config") or ""):
+        return "git remote"
+    for file, own in (("ecosystem.config.cjs", _CC_NAMED), (".env.local", re.compile(r"(?m)^\s*(?:export\s+)?MC_[A-Z]"))):
+        text = read(file)
+        if text is not None and (own.search(text) or (not name and Path(folder).name in _APP_NAMES)):
+            return file
+    return ""
+
 def _app_dirs(root):
     """The Command Center install dirs on this box: a known folder holding the app's own files."""
-    return [d for d in _at(root, CC_APP_CANDIDATES)
-            if any((d / f).is_file() for f in ("package.json", "ecosystem.config.cjs", ".env.local"))]
+    def ours(d):
+        try:
+            return bool(_app_sign(d))
+        except (OSError, ValueError):  # not readable: still a candidate, the board decides
+            return any((d / f).is_file() for f in ("package.json", "ecosystem.config.cjs", ".env.local"))
+    return [d for d in _at(root, CC_APP_CANDIDATES) if ours(d)]
+
+def _lsof(*args):
+    tool = shutil.which("lsof") or "/usr/sbin/lsof"
+    out = subprocess.run([tool, "-a", "-nP", "-Fpn"] + list(args), capture_output=True, text=True, timeout=20).stdout
+    pid = ""
+    for line in out.splitlines():
+        if line[:1] == "p":
+            pid = line[1:]
+        elif line[:1] == "n":
+            yield pid, line[1:]
+
+def _cwds():
+    """{pid: working directory} of every process this account can read."""
+    if not os.path.isdir("/proc/self/fd"):
+        return dict(_lsof("-u", str(os.getuid()), "-d", "cwd"))
+    rows = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            rows[pid] = os.readlink("/proc/%s/cwd" % pid)
+        except OSError:
+            continue  # it just ended; or, shortcut: another account's, seen only by its folder, service file or record
+    return rows
 
 def _open_boards(root):
     """[(board, pid, install dir)] the RUNNING Command Center holds open. A process counts by its
     working directory (an install dir of the app under this box's home), never by its name: the
     OpenClaw gateway is another process with databases of its own. Read-only; an unreadable process
-    list is an empty answer."""
+    list is an empty answer here, and never proof that no app runs (``cc_presence``)."""
     key = (str(Path.home()), str(root))
     if key in _OPEN_BOARDS and time.monotonic() - _OPEN_BOARDS[key][0] < 20:
         return _OPEN_BOARDS[key][1]
@@ -726,31 +787,19 @@ def _open_boards(root):
         except (OSError, ValueError, AttributeError):
             return False
 
-    def lsof(*args):
-        tool = shutil.which("lsof") or "/usr/sbin/lsof"
-        out = subprocess.run([tool, "-a", "-nP", "-Fpn"] + list(args), capture_output=True, text=True, timeout=20).stdout
-        pid = ""
-        for line in out.splitlines():
-            if line[:1] == "p":
-                pid = line[1:]
-            elif line[:1] == "n":
-                yield pid, line[1:]
-
-    found = []
+    found, cwds = [], {}
     try:
+        cwds = _cwds()
+        apps = {pid: cwd for pid, cwd in cwds.items() if is_app(cwd)}
         if os.path.isdir("/proc/self/fd"):
-            for pid in filter(str.isdigit, os.listdir("/proc")):
+            for pid, cwd in apps.items():
                 try:
-                    cwd = os.readlink("/proc/%s/cwd" % pid)
-                    if is_app(cwd):
-                        found += [(pid, cwd, os.readlink("/proc/%s/fd/%s" % (pid, fd)))
-                                  for fd in os.listdir("/proc/%s/fd" % pid)]
+                    found += [(pid, cwd, os.readlink("/proc/%s/fd/%s" % (pid, fd)))
+                              for fd in os.listdir("/proc/%s/fd" % pid)]
                 except OSError:
-                    continue  # another user's process, or one that just ended
-        else:
-            apps = {pid: cwd for pid, cwd in lsof("-u", str(os.getuid()), "-d", "cwd") if is_app(cwd)}
-            if apps:
-                found = [(pid, apps.get(pid, ""), name) for pid, name in lsof("-p", ",".join(sorted(apps)))]
+                    continue  # it just ended, or its files are another user's
+        elif apps:
+            found = [(pid, apps.get(pid, ""), name) for pid, name in _lsof("-p", ",".join(sorted(apps)))]
     except (OSError, AttributeError, subprocess.SubprocessError):
         found = []
     rows = {}
@@ -758,7 +807,7 @@ def _open_boards(root):
         path = Path(name)
         if name.startswith("/") and os.path.realpath(name) not in rows and _has_tables(path, _BOARD_TABLES):
             rows[os.path.realpath(name)] = (path, pid, Path(cwd))
-    _OPEN_BOARDS[key] = (time.monotonic(), list(rows.values()))
+    _OPEN_BOARDS[key] = (time.monotonic(), list(rows.values()), cwds)
     return _OPEN_BOARDS[key][1]
 
 def board_choice(root):
@@ -813,6 +862,140 @@ def board_choice(root):
     if app is not None:
         _APP_OF[key] = app
     return {"path": path, "rule": rule, "also": sorted(str(v[0]) for k, v in everything.items() if k != key)}
+
+def cc_presence(root):
+    """Which case this box is in: {"case", "why", "choice", "looked", "empty"}.
+
+    board     ``board_choice`` identified one board (``choice``).
+    none      this box has no Command Center. That needs positive proof of ALL of these: no app folder at
+              any place this repository knows, no service (a process working in one, a launchd or systemd
+              unit, a pm2 app), no non-empty database file at any board place, and no record of an install,
+              here or outside this container. ``looked`` says what was read.
+    unproven  anything else, a place that could not be read included. ``why`` names every reason.
+
+    ``empty`` lists 0-byte database files: not databases, but named. Read-only: files only, no pm2 or
+    launchctl command, nothing created. It stays inside this box's own home and root, as ``_open_boards``
+    does. From pm2's files only app names are taken, from .env.local only which keys exist."""
+    out = {"case": "unproven", "why": "", "choice": None, "looked": "", "empty": []}
+    shared = HERE.parent.parent / "shared-utils" / "resolve_db.py"
+    if not shared.is_file():
+        out["why"] = "%s is missing, so the places a board can be in are not known" % shared
+        return out
+    try:
+        out["choice"] = board_choice(root)
+    except Exception as exc:  # noqa: BLE001 - a lookup that failed proves nothing
+        out["why"] = "board lookup failed: %s" % exc
+        return out
+    if out["choice"]:
+        out["case"] = "board"
+        return out
+    res, root, real, said = _load_path("cer_resolve_db", shared), Path(root), os.path.realpath, []
+    homes = tuple(real(h) + os.sep for h in (Path.home(), root.parent))
+    layouts = [b() for b in tuple(res._LAYOUT_CANDIDATES) + tuple(res._LATER_LAYOUTS)]
+    pins = {k: Path(os.path.expanduser(os.environ[k].strip()))
+            for k in ("CC_APP_DIR", "BLACKCEO_COMMAND_CENTER_ROOT") if os.environ.get(k, "").strip()}
+    places = list(dict.fromkeys(list(pins.values()) + _at(root, CC_APP_CANDIDATES)
+                                + [root / "command-center", root / "workspaces" / "command-center"]
+                                + [d() for d in res._CC_APP_DIRS + res._LATER_APP_DIRS] + [p.parent for p in layouts]))
+
+    def attempt(what, look):
+        """One look. A place that cannot be read is said, never taken for "nothing there"."""
+        try:
+            return look()
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            said.append("%s could not be read (%s)" % (what, exc))
+            return None
+
+    # 1. an app folder
+    signs = {d: attempt(d, lambda: _stat(d) and _app_sign(d)) for d in places}
+    said += ["an app folder is at %s (%s)" % (d, s) for d, s in signs.items() if s]
+    said += ["%s names %s and no app is there" % (k, d) for k, d in pins.items() if not signs[d]]
+
+    # 2. a database file
+    boards = layouts + _at(root, _BOARD_SPOTS) + [p for d in places for p in (
+        d / "mission-control.db", d / "data" / "mission-control.db", d.parent / "data" / "mission-control.db")]
+    boards = list(dict.fromkeys(q for p in boards for q in (p, p.with_name("openclaw.db"))))
+    for path in boards:
+        there = attempt(path, lambda: _stat(path))
+        if there and there.st_size:
+            said.append("a database file is left at %s" % path)
+        elif there:
+            out["empty"].append(str(path))
+
+    # 3. a service: a process in an app folder, a boot service file, a pm2 app
+    _open_boards(root)
+    cwds = _OPEN_BOARDS[(str(Path.home()), str(root))][2]
+    if str(os.getpid()) not in cwds:  # the control: our own process is on every list that was read
+        said.append("the process list could not be read")
+    known = {real(d) for d in places if d.name in _APP_NAMES}
+    for cwd, pid in {real(re.sub(r" \(deleted\)$", "", c)): p for p, c in cwds.items()}.items():
+        if cwd not in known and not cwd.startswith(homes):
+            continue
+        try:
+            sign = _app_sign(cwd) if os.path.isdir(cwd) else "a folder that is gone" if cwd in known else ""
+        except (OSError, ValueError) as exc:  # some other program's folder, unless its path names the app
+            sign = str(exc) if _CC_NAMED.search(cwd) else ""
+        if sign:
+            said.append("process %s works in the app folder %s (%s)" % (pid, cwd, sign))
+    import pwd
+    try:
+        login = real(pwd.getpwuid(os.getuid()).pw_dir) + os.sep
+    except KeyError:  # a container account with no entry: HOME is all there is
+        login = homes[0]
+    units = 0
+    for d in _at(root, _UNIT_DIRS):
+        mine = real(d).startswith(homes)
+        for file in attempt(d, lambda: sorted(os.listdir(d)) if _stat(d) else ()) or ():
+            if not file.endswith((".plist", ".service")):
+                continue
+            units += 1
+            try:
+                text = (d / file).read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                text = ""  # a machine-wide unit only root may read is judged by its name
+                if mine:
+                    said.append("the service file %s could not be read (%s)" % (d / file, exc))
+            # a machine-wide unit is this box's when it points into it, or when this is the account's real home
+            if _CC_NAMED.search(file + "\n" + text) and (
+                    mine or login in homes or any(h in text for h in homes)):
+                said.append("the service file %s is the Command Center's" % (d / file))
+    pm2_homes = [Path(os.environ["PM2_HOME"])] if os.environ.get("PM2_HOME") else []
+    for d in dict.fromkeys(pm2_homes + _at(root, ("~/.pm2", "~/.openclaw/.pm2")) + [root / ".pm2"]):
+        def names():  # names only: the dump also holds every app's environment
+            got = {re.sub(r"-\d+\.pid$", "", f) for f in (os.listdir(d / "pids") if _stat(d / "pids") else ())}
+            if _stat(d / "dump.pm2"):
+                got |= {app.get("name") for app in json.loads((d / "dump.pm2").read_text(encoding="utf-8"))}
+            return sorted(got & set(_APP_NAMES))
+        said += ["pm2 lists the app %s (%s)" % (n, d) for n in attempt("pm2's list in %s" % d, names) or ()]
+
+    # 4. a record of an install, here or on another machine
+    said += ["%s names a database that is not there" % k for k in ("DASHBOARD_DB_PATH", "DATABASE_PATH")
+             if os.environ.get(k, "").strip()]
+
+    def marker():  # update-skills.sh writes it: state=absent when it finds no checkout
+        path = root / "skills" / ".command-center-state"
+        row = dict(x.split("=", 1) for x in path.read_text(encoding="utf-8").splitlines() if "=" in x) \
+            if _stat(path) else {"state": "absent"}
+        if not (row.get("state") or row.get("dir")):
+            raise ValueError("neither state= nor dir=")
+        if row.get("state") != "absent":
+            said.append("the updater's marker says one is installed (state=%s dir=%s)" % (row.get("state"), row.get("dir")))
+
+    def build_state():  # run-full-install.sh writes these fields as it installs
+        path = root / "workspace" / ".workforce-build-state.json"
+        state = json.loads(path.read_text(encoding="utf-8")) if _stat(path) else {}
+        claims = sorted(k for k, v in state.items() if k.startswith("commandCenter") and v and k not in _CC_NOT_YET
+                        and (k, v) not in (("commandCenterStatus", "pending"), ("commandCenterStatus", "failed")))
+        if claims:
+            said.append("the build state says one is %s (%s)" % (
+                "hosted on another machine" if state.get("commandCenterHosting") == "remote" else "installed", ", ".join(claims)))
+
+    attempt("the updater's marker .command-center-state", marker)
+    attempt("the build state .workforce-build-state.json", build_state)
+    out["looked"] = ("%d app folders, %d database places, %d running processes, %d service files, pm2's saved list, "
+                     "the updater's marker, the build state" % (len(places), len(boards), len(cwds), units))
+    out["case"], out["why"] = ("unproven", "; ".join(dict.fromkeys(said))) if said else ("none", "")
+    return out
 
 def find_cc_db(root, state=None):
     """The board the running Command Center opens (``board_choice``), or None when there is none.

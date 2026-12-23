@@ -17733,8 +17733,19 @@ except Exception:
   _OC_ZHE_STATE="${OC_WORKSPACE_DEFAULT:-${OC_ROOT:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
   if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("zheGateStatus") or "")' "$_OC_ZHE_STATE" 2>/dev/null || true)" = "deferred-until-conversion" ]; then
     _OC_ZHE_RC=0
-    python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" >>"$LOG_FILE" 2>&1 || _OC_ZHE_RC=$?
-    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass; else
+    _OC_ZHE_OUT="$(python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" 2>&1)" || _OC_ZHE_RC=$?
+    printf '%s\n' "$_OC_ZHE_OUT" >>"$LOG_FILE"
+    # U26: the gate's board check cannot pass on a box with no Command Center. When it is the ONLY failing
+    # check and the converter's own proof says there is none on this box, it does not apply; any other
+    # failing check, and a Command Center that is there but unreadable, still fail the run.
+    _OC_ZHE_FAILS="$(printf '%s\n' "$_OC_ZHE_OUT" | sed -n 's/^ *\[FAIL\] \([^:]*\):.*/\1/p' | sort -u)"
+    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass
+    elif { [ "$_OC_ZHE_FAILS" = command_center_board ] || [ "$_OC_ZHE_FAILS" = command_center_board_join ]; } \
+       && { python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/core-company-convert.py" --root "${OC_ROOT:-$HOME/.openclaw}" --prove-consolidated 2>/dev/null || true; } \
+          | grep '^command-center: none on this box' >/dev/null; then
+      _OC_ZHE_WORD=not-applicable
+      echo "  [core-company] deferred ZHE gate: only its board check fails and this box has no Command Center -- not applicable"
+    else
       _OC_ZHE_WORD=failed
       _CC_CONVERT_FATAL="yes"
       _CC_CONVERT_DETAIL="phase 7z ZHE gate (deferred until conversion) still FAILS after core-company convert STATUS=${_OC_CC_STATUS:-not-run} (prove-zhe rc=$_OC_ZHE_RC); see $LOG_FILE"
