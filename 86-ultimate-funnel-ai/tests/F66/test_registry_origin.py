@@ -12,6 +12,7 @@ from ufa.studio.history import PageHistory  # noqa: E402
 from ufa.studio.registry import Command, declared_commands  # noqa: E402
 
 PAGE = fx.PAGE
+SAVED = Path(__file__).resolve().parent / "saved"
 
 
 class TestA1RegistryRunsFromEveryDoor(fx.World):
@@ -207,22 +208,37 @@ class TestA3OriginTag(fx.World):
         self.assertTrue(all(e.get("origin") == fx.APP for e in events), [e["event_type"] for e in events])
         self.assertEqual([fx.APP], [e["origin"] for e in events if e["event_type"] == "card"])
 
-    def test_without_an_origin_the_events_are_exactly_phase_one_bytes(self):
+    def test_without_an_origin_a_studio_command_carries_no_origin(self):
         self.ask(None)
-        first = records.canonical(self.events())
-        self.assertNotIn('"origin"', first)
-        self.assertTrue(all(e["event_type"] in ("step", "card") for e in self.events()))
-        self.assertEqual({"step_event", "card_event"}, {records.event_kind(e) for e in self.events()})
+        events = self.events()
+        self.assertNotIn('"origin"', records.canonical(events))
+        self.assertTrue(all(e["event_type"] in ("step", "card") for e in events))
+        self.assertEqual({"step_event", "card_event"}, {records.event_kind(e) for e in events})
 
-        self.setUp()  # a second identical run from the same starting state
-        self.ask(None)
-        self.assertEqual(first, records.canonical(self.events()), "the same run gives byte-for-byte the same events")
-
-        self.setUp()  # phase one's own command and dispatcher, with no studio module
-        answer = self.do("page.undo", 1, expected_revision=1)
-        self.assertEqual("done", answer["state"], answer["message"])
+    def phase_one_events(self, action, *, number=1, page=False, stop=False):
+        fx.World.setUp(self)  # phase one's own command and dispatcher, with no studio module
+        if page:
+            self.add_page()
+        if stop:
+            campaign = self.store.get("client-a", "campaign", "run-a")
+            self.orders.queue_step(campaign, "ads.write", "ads.write", {"ad_set_id": "ads-1"}, doer="agent")
+            self.store.claim_job("client-a", "agent-1", 600)
+            self.orders.queue_step(campaign, "ads.draft", "ads.write", {"ad_set_id": "ads-2"}, doer="agent")
+            self.store.begin_command(fx.command("page.undo", 7))
+            self.pending = [fx.command("page.change_text", 8, source_channel="command_center")]
+        answer = self.do(action, number, **({"expected_revision": 1} if action == "page.undo" else {}))
         self.assertNotIn('"origin"', records.canonical(self.events()))
-        self.assertEqual({"step_event"}, {records.event_kind(e) for e in self.events()})
+        return self.events()
+
+    def test_without_an_origin_the_events_are_exactly_phase_one_bytes(self):
+        saved_file = SAVED / "phase_one_events.json"
+        today = {"campaign.set_mode": self.phase_one_events("campaign.set_mode"),
+                 "page.undo": self.phase_one_events("page.undo", page=True),
+                 "campaign.stop": self.phase_one_events("campaign.stop", number=9, stop=True)}
+        self.assertEqual({"campaign.set_mode", "page.undo", "campaign.stop"}, set(today))
+        self.assertEqual(saved_file.read_text(encoding="utf-8"), records.canonical(today),
+                         "three no-origin commands give the exact bytes phase one's own code emitted")
+        self.assertTrue((SAVED / "phase_one_events.commit").read_text(encoding="utf-8").startswith("f56c3ef9daea"))
 
 
 class TestA4PhaseOneStillPasses(fx.World):
