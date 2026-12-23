@@ -77,8 +77,8 @@ class A1DomainAndTrace(unittest.TestCase):
                     self.assertEqual({"A": "page-1", "B": "page-2"},
                                      parts.store.get("client-a", "split_run", "run-a:experiment-1")["body"]["page_ids"])
                 else:
-                    self.assertEqual(("refused", "missing_prerequisite", step, [step]),
-                                     (result["state"], result["failure_code"], result["recovery_action"], result["details"]["setup_steps"]))
+                    self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]), result["message"])
+                    self.assertEqual((step, [step]), (result["recovery_action"], result["details"]["setup_steps"]))
                     self.assertEqual([], parts.skill06.handled)
                     self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
                     for kind in ("split_draft", "split_run"):
