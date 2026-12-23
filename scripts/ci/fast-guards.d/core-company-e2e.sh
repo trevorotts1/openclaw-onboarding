@@ -114,3 +114,12 @@ export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mkdir -p "$TMPDIR"
 python3 -I tests/unit/dec22-u24-converter-junk-jobs-card-headed.test.py
 )
+( # step: Dec 22 U25 a slow gateway delete is waited for, never re-issued
+echo "--- step: "'Dec 22 U25 a slow gateway delete is waited for, never re-issued'
+set -e
+fg_step='Dec 22 U25 a slow gateway delete is waited for, never re-issued'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards core-company-e2e: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+export TMPDIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPDIR"
+python3 -I tests/unit/dec22-u25-retire-slow-gateway-delete.test.py
+)
