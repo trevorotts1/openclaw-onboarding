@@ -87,7 +87,8 @@ def _content(store, client_id, kind, ref, result):
 
 
 def cards(store, command, result, at, origin):
-    """One card event for each kind of thing the Result names; none for a page."""
+    """One card event for each kind of thing the Result names; none for a page. With an origin, one picture
+    card for each picture the Result names, and one stopped card for a stop."""
     for kind, ref in named_things(result).items():
         content, pictures = _content(store, command["client_id"], kind, ref, result)
         live = result["details"].get("platform_status") == "live"
@@ -95,3 +96,79 @@ def cards(store, command, result, at, origin):
                     record=ref, title=TITLES[CARD_OF[kind]], pictures=pictures, content=content,
                     state="live" if live else {"question": "waiting_on_owner", "report": "done" if command["action"] == "report.send" else "draft"}.get(kind, "draft"),
                     next_actions=result.get("next_actions", []))
+    if origin:
+        yield from picture_cards(store, command, result, at, origin)
+        if command["action"] == "campaign.stop":
+            yield stopped_card(command, result, at, origin)
+
+
+# ---- F66: picture cards and the stopped card, only when the command carries an origin -------------------------
+def _picture_refs(result):
+    refs = list(result.get("pictures", ()))
+    named = (result.get("details") or {}).get("picture")
+    if isinstance(named, dict):
+        refs.append(named)
+    seen = set()
+    for ref in refs:
+        if isinstance(ref, dict) and ref.get("media_id") not in seen:
+            seen.add(ref.get("media_id"))
+            yield ref
+
+
+def _media_library_body(store, client_id, ref):
+    """F14's stored media library record for the Result's own picture reference."""
+    fallback = None
+    for record in store.find(client_id, "media_upload"):
+        body = record.get("body") if isinstance(record, dict) else None
+        stored = body.get("picture") if isinstance(body, dict) else None
+        if not isinstance(stored, dict):
+            continue
+        if stored == ref:
+            return body
+        if fallback is None and stored.get("media_id") == ref.get("media_id"):
+            fallback = body
+    return fallback
+
+
+def _picture_payload(store, client_id, ref):
+    """The picture-card payload from the stored file's reference, caption and size; None when not known."""
+    body = _media_library_body(store, client_id, ref)
+    if not isinstance(body, dict):
+        return None
+    liveness = body.get("liveness") if isinstance(body.get("liveness"), dict) else {}
+    qc = body.get("image_qc") if isinstance(body.get("image_qc"), dict) else {}
+    media = body.get("media") if isinstance(body.get("media"), dict) else {}
+    size = (liveness.get("width"), liveness.get("height"), liveness.get("bytes"))
+    if not all(isinstance(value, int) and not isinstance(value, bool) and value > 0 for value in size):
+        return None
+    caption = qc.get("overlay_seen") or qc.get("overlay_expected") or media.get("name") or ref.get("file") or ""
+    return {"media_ref": ref["media_id"], "caption": " ".join(str(caption).split())[:300],
+            "width": size[0], "height": size[1], "bytes": size[2]}
+
+
+def picture_cards(store, command, result, at, origin):
+    """One picture card for each picture in the Result's own references, from the media library."""
+    for ref in _picture_refs(result):
+        payload = _picture_payload(store, command["client_id"], ref)
+        if payload is None:
+            continue
+        yield build("card_event", command, at, origin, f"{command['command_id']}:picture:{payload['media_ref']}",
+                    event_type="card", card_kind="picture", record={"kind": "picture", "id": payload["media_ref"]},
+                    title=line(payload["caption"] or "Your picture"), state="done",
+                    pictures=[{"view": "creative", "file": ref["file"]}], content=payload,
+                    next_actions=result.get("next_actions", []))
+
+
+def stopped_card(command, result, at, origin):
+    """The one stopped card built from the stop's own Result."""
+    details = result.get("details") or {}
+    if not details.get("stopped") and not details.get("finished") and not details.get("could_not_stop"):
+        # A stop Result from before F66 carries ids only: make one plain line for each.
+        details = {"stopped": [*details.get("stopped_jobs", ()), *details.get("cancelled_commands", ())],
+                   "finished": list(details.get("finished_jobs", ())) + list(details.get("finished_commands", ())),
+                   "could_not_stop": [*details.get("to_reconcile", ()), *details.get("running_jobs", ())]}
+    payload = {name: [line(text) for text in details.get(name, ()) if str(text).strip()]
+               for name in ("stopped", "finished", "could_not_stop")}
+    return build("card_event", command, at, origin, f"{command['command_id']}:stopped", event_type="card",
+                 card_kind="stopped", record={"kind": "campaign", "id": command["run_id"]}, title="Stopped",
+                 state="done", pictures=[], content=payload, next_actions=[])
