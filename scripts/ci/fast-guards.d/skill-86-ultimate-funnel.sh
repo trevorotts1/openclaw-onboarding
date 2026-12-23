@@ -14,6 +14,14 @@ set -e
 cd "${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
 
 (
+echo "--- step: Install Pillow for the page look tests"
+set -e
+fg_step='Install Pillow for the page look tests'
+trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards skill-86-ultimate-funnel: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
+python3 -c 'import PIL' 2>/dev/null || python3 -m pip install --quiet pillow==10.4.0
+)
+
+(
 echo "--- step: Every test folder under 86-ultimate-funnel-ai/tests/"
 set -eo pipefail
 fg_step='Every test folder under 86-ultimate-funnel-ai/tests/'
