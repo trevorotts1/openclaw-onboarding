@@ -126,7 +126,7 @@ class TestARealClientsWalk(unittest.TestCase):
             support = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(support)
             fixture = support.Fixture(self.run_dir)
-        fixture.write("intake.json", {**fixture.intake, "brand_owner": OWNER})  # the one answer the fixture leaves out
+        fixture.write("intake.json", {**fixture.intake, "brand_owner": OWNER})  # a client's intake names its business; the fixture's does not
         photo = self.run_dir / fixture.brand["founder_photos"]
         photo.parent.mkdir(parents=True, exist_ok=True)
         photo.write_bytes(b"\x89PNG\r\n\x1a\nphoto")
