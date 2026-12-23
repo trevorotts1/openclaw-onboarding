@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "id": "W07",
+  "name": "Recovery and suppression",
+  "build_route": "caf",
+  "channels": ["payment_complete"],
+  "trigger": {
+    "type": "contact_tag",
+    "title": "Tag Added",
+    "field": "tagsAdded",
+    "source": "payment_complete_tag",
+    "source_field": "Tags",
+    "value": "ufa-payment-complete"
+  },
+  "restrictions": {
+    "by_page": "Every page of the run: a payment belongs to the contact, not to one audience page.",
+    "by_form": "Only the completion tag of a reconciled live payment of this client and location.",
+    "by_channel": ["payment_complete"]
+  },
+  "steps": [
+    {
+      "id": "stop-follow-up",
+      "type": "add_contact_tag",
+      "name": "Mark the contact so the follow-up stops",
+      "attributes": {"tag": "ufa-followup-stop"}
+    }
+  ],
+  "stops": [
+    "An opt-out outranks a completed payment: a contact who opted out stays suppressed and is never messaged.",
+    "Never add a tag to a synthetic or test contact, and never send a customer message to one.",
+    "The recovery half: an unreconciled payment writes no completion tag, so the follow-up is untouched while the engine reconciles the failed receipt in bounded attempts.",
+    "Never add the trigger tag again from this workflow (loop prevention)."
+  ]
+}
