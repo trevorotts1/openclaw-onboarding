@@ -28,13 +28,13 @@
     {
       "id": "skill-06-ghl-install-pages",
       "type": "skill",
-      "label": "Skill 6 - GHL Install Pages, at least v27.1.121 (puts every page, code block, form and split test into Convert & Flow; the browser and publish gate)",
+      "label": "Skill 6 - GHL Install Pages, at least v27.1.122 (puts every page, code block, form and split test into Convert & Flow; the browser and publish gate)",
       "check": {
         "skill": "06-ghl-install-pages",
-        "minVersion": "27.1.121"
+        "minVersion": "27.1.122"
       },
       "severity": "required",
-      "satisfy": "Install Skill 6 (06-ghl-install-pages) from the same onboarding package. Check its skill-version.txt is at least 27.1.121. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+      "satisfy": "Install Skill 6 (06-ghl-install-pages) from the same onboarding package. Check its skill-version.txt is at least 27.1.122. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
     },
     {
       "id": "skill-44-convert-and-flow-operator",
@@ -50,13 +50,13 @@
     {
       "id": "skill-71-blackceo-signature-page",
       "type": "skill",
-      "label": "Skill 71 - BlackCEO Signature Page, at least 1.3.41 (one landing page with design system 2, the look and Version B)",
+      "label": "Skill 71 - BlackCEO Signature Page, at least 1.3.42 (one landing page with design system 2, the look and Version B)",
       "check": {
         "skill": "71-blackceo-signature-page",
-        "minVersion": "1.3.41"
+        "minVersion": "1.3.42"
       },
       "severity": "required",
-      "satisfy": "Install Skill 71 (71-blackceo-signature-page) from the same onboarding package. Check its skill-version.txt is at least 1.3.41. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+      "satisfy": "Install Skill 71 (71-blackceo-signature-page) from the same onboarding package. Check its skill-version.txt is at least 1.3.42. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
     },
     {
       "id": "cred-ghl-location-id",
@@ -87,6 +87,156 @@
       },
       "severity": "required",
       "satisfy": "Add GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN=<token> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Aliases GHL_FIREBASE_REFRESH_TOKEN and FIREBASE_REFRESH_TOKEN resolve to the same value. Skill 44 needs it for workflow writes."
+    },
+    {
+      "id": "skill-23-ai-workforce-blueprint",
+      "type": "skill",
+      "label": "Skill 23 - AI Workforce Blueprint, at least 28.0.28 (the nine roles, and SOP-07 when the request is a whole funnel). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "23-ai-workforce-blueprint",
+        "minVersion": "28.0.28"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 23 (23-ai-workforce-blueprint) from the same onboarding package and check its skill-version.txt is at least 28.0.28."
+    },
+    {
+      "id": "skill-38-conversational-ai-system",
+      "type": "skill",
+      "label": "Skill 38 - Conversational AI System, at least 2.0.229 (conversation journeys with one responder). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "38-conversational-ai-system",
+        "minVersion": "2.0.229"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 38 (38-conversational-ai-system) from the same onboarding package and check its skill-version.txt is at least 2.0.229."
+    },
+    {
+      "id": "skill-45-design-intelligence-library",
+      "type": "skill",
+      "label": "Skill 45 - Design Intelligence Library, at least 2.2.16 (how an ad picture should look). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "45-design-intelligence-library",
+        "minVersion": "2.2.16"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 45 (45-design-intelligence-library) from the same onboarding package and check its skill-version.txt is at least 2.2.16."
+    },
+    {
+      "id": "skill-48-facebook-ad-generator",
+      "type": "skill",
+      "label": "Skill 48 - Facebook & Instagram Ad Generator, at least 2.0.18 (the ten ad ideas, the texts and the brief). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "48-facebook-ad-generator",
+        "minVersion": "2.0.18"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 48 (48-facebook-ad-generator) from the same onboarding package and check its skill-version.txt is at least 2.0.18."
+    },
+    {
+      "id": "skill-49-signature-funnel",
+      "type": "skill",
+      "label": "Skill 49 - Signature Funnel, at least 2.1.71 (a funnel of several steps). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "49-signature-funnel",
+        "minVersion": "2.1.71"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 49 (49-signature-funnel) from the same onboarding package and check its skill-version.txt is at least 2.1.71."
+    },
+    {
+      "id": "skill-50-email-engine",
+      "type": "skill",
+      "label": "Skill 50 - Email Engine, at least 2.0.13 (the words of the follow-up emails). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "50-email-engine",
+        "minVersion": "2.0.13"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 50 (50-email-engine) from the same onboarding package and check its skill-version.txt is at least 2.0.13."
+    },
+    {
+      "id": "skill-55-product-bio",
+      "type": "skill",
+      "label": "Skill 55 - Product Bio, at least 2.0.2 (the offer's facts, read before anything is asked). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "55-product-bio",
+        "minVersion": "2.0.2"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 55 (55-product-bio) from the same onboarding package and check its skill-version.txt is at least 2.0.2."
+    },
+    {
+      "id": "skill-56-sales-page-assets",
+      "type": "skill",
+      "label": "Skill 56 - Sales Page Assets, at least 2.1.9 (the direct-response style, when the client picks it). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "56-sales-page-assets",
+        "minVersion": "2.1.9"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 56 (56-sales-page-assets) from the same onboarding package and check its skill-version.txt is at least 2.1.9."
+    },
+    {
+      "id": "skill-66-kie-image",
+      "type": "skill",
+      "label": "Skill 66 - KIE Image, at least 2.2.17 (which picture model fits). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "66-kie-image",
+        "minVersion": "2.2.17"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 66 (66-kie-image) from the same onboarding package and check its skill-version.txt is at least 2.2.17."
+    },
+    {
+      "id": "skill-74-kie-live-adapter",
+      "type": "skill",
+      "label": "Skill 74 - KIE Live Adapter, at least 1.1.25 (the one paid picture job, and fetching what it made). Without it that part of a campaign stops and says so; the rest still works",
+      "check": {
+        "skill": "74-kie-live-adapter",
+        "minVersion": "1.1.25"
+      },
+      "severity": "optional",
+      "satisfy": "Install Skill 74 (74-kie-live-adapter) from the same onboarding package and check its skill-version.txt is at least 1.1.25."
+    },
+    {
+      "id": "cred-ghl-api-key",
+      "type": "credential",
+      "label": "Convert & Flow private integration token of this client's location (GOHIGHLEVEL_API_KEY), for the media library and for reading and writing records",
+      "check": {
+        "envVar": "GOHIGHLEVEL_API_KEY"
+      },
+      "severity": "optional",
+      "satisfy": "Add GOHIGHLEVEL_API_KEY=<the location's private integration token> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Without it pictures are not stored in the media library and the records step reports the missing name."
+    },
+    {
+      "id": "cred-kie-api-key",
+      "type": "credential",
+      "label": "KIE key of this client (KIE_API_KEY), for paid pictures only",
+      "check": {
+        "envVar": "KIE_API_KEY"
+      },
+      "severity": "optional",
+      "satisfy": "Add KIE_API_KEY=<the client's own key> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. A picture is still ordered only with a recorded budget approval."
+    },
+    {
+      "id": "cred-mission-control-url",
+      "type": "credential",
+      "label": "Address of this box's Command Center (MISSION_CONTROL_URL), for stage cards and work orders",
+      "check": {
+        "envVar": "MISSION_CONTROL_URL"
+      },
+      "severity": "optional",
+      "satisfy": "Add MISSION_CONTROL_URL=<the address> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Without it the campaign runs in chat and no card is posted."
+    },
+    {
+      "id": "cred-mc-api-token",
+      "type": "credential",
+      "label": "Command Center token of this box (MC_API_TOKEN), for stage cards and work orders",
+      "check": {
+        "envVar": "MC_API_TOKEN"
+      },
+      "severity": "optional",
+      "satisfy": "Add MC_API_TOKEN=<token> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Without it the campaign runs in chat and no card is posted."
     }
   ]
 }
