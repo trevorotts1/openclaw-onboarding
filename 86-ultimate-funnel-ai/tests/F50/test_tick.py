@@ -22,11 +22,18 @@ class TestTickScript(unittest.TestCase):
             code = tick.main(list(argv), **more)
         return code, out.getvalue(), err.getvalue()
 
-    def test_started_as_a_file_from_anywhere_it_says_why_it_cannot_run(self):
-        done = subprocess.run([sys.executable, str(SCRIPT), "--client", "client-a"], cwd="/", env={}, capture_output=True, text=True, timeout=60)
-        self.assertEqual((2, ""), (done.returncode, done.stdout))
-        self.assertTrue(done.stderr.startswith("Nothing was run: the engine is not wired on this machine"), done.stderr)
+    def test_started_as_a_file_from_anywhere_its_paths_resolve(self):
+        done = subprocess.run([sys.executable, str(SCRIPT), "--help"], cwd="/", env={}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("--client", done.stdout)
         self.assertNotIn("Traceback", done.stderr)
+
+    def test_not_wired_says_so_plainly_and_exits_two(self):
+        with mock.patch.dict(sys.modules, {"ufa.campaign.composition": None}):
+            code, out, err = self.run_main("--client", "client-a")
+        self.assertEqual((2, ""), (code, out))
+        self.assertTrue(err.startswith("Nothing was run: the engine is not wired on this machine"), err)
+        self.assertNotIn("Traceback", err)
 
     def test_it_ticks_the_scheduler_the_composition_gives_it(self):
         world = fx.World(self)

@@ -156,6 +156,15 @@ class TestOptOuts(RowCase):
         world.tick(*MONDAY, 15)
         self.assertEqual([], world.delivery.sent)
 
+    def test_an_opt_out_after_the_yes_stops_the_report_even_in_the_same_tick(self):
+        world = self.world()
+        world.tick()
+        world.tick(*MONDAY)
+        world.decide()
+        world.recovery.answer = lambda *_: world.scheduler.configure(CLIENT, opt_outs=[REPORT]) and []
+        world.tick(*MONDAY, 15)
+        self.assertEqual(([], []), (world.delivery.sent, world.body["awaiting_yes"]))
+
 
 class TestOneWorker(RowCase):
     """F50-A1: takeover and stale worker attempts."""
@@ -185,11 +194,12 @@ class TestOneWorker(RowCase):
         self.assertEqual([new[0].worker], [event["body"]["worker"] for event in world.events("check_in")])
 
     def test_a_slow_check_with_no_other_worker_loses_nothing(self):
-        world = self.world()
-        world.tick()
-        world.recovery.answer = lambda *_: world.clock.forward(1000) or []
-        world.tick(2026, 12, 23, 12)
-        self.assertEqual((1, "ok"), (len(world.reconciliation.calls), world.body["jobs"][HEALTH]["last_result"]))
+        for only, imports in ((None, 1), (HEALTH, 0)):  # slow in the middle of a tick, and slow at its end
+            world = self.world(only)
+            world.tick()
+            world.recovery.answer = lambda *_: world.clock.forward(1000) or []
+            self.assertTrue(world.tick(2026, 12, 23, 12)["ran"])
+            self.assertEqual((imports, "ok"), (len(world.reconciliation.calls), world.body["jobs"][HEALTH]["last_result"]))
 
     def test_a_worker_that_died_is_replaced_when_its_lease_runs_out(self):
         world = self.world(HEALTH)
