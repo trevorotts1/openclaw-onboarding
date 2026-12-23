@@ -313,6 +313,29 @@ class TestNoSelfAuthorizedPublishOrAutoMode(Base):
         self.assertNotIn("page.publish", [call["action"] for call in world.skill06.calls])
         self.assertEqual(1, len(world.ledger.added))
 
+    def test_auto_mode_stays_off_when_the_proof_expiry_is_missing_or_malformed(self):
+        cases = [("missing", True, None), ("null", False, None), ("number", False, 1798761600),
+                 ("garbage", False, "not-a-time"), ("bad-format", False, "2027-01-01"),
+                 ("expired", False, "2026-12-22T14:30:00Z")]
+        for label, drop, expires in cases:
+            with self.subTest(label=label):
+                world = World(self)
+                world.ready()
+                proof = method_proof(world.latest("experiment", "experiment-1"))
+                if drop:
+                    del proof["body"]["expires_at"]
+                else:
+                    proof["body"]["expires_at"] = expires
+                world.store.put("finish_method_proof", proof)
+                before = world.raw_state()
+                answer = self.result(world.promote(mode="auto"))
+                self.assertEqual(("waiting_on_owner", "after_owner"), (answer["state"], answer["retry"]))
+                self.assertEqual(PATH_OPERATOR_REQUIRED, answer["details"]["path"])
+                self.assertTrue(answer["details"]["auto_disabled"])
+                self.assertEqual(before, world.raw_state())
+                self.assertEqual([], world.skill06.calls)
+                self.assertEqual([], world.ledger.added)
+
 # =====================================================================================================
 # F45-A2 — an unknown outcome is stored and reconciled by reading the live page before any retry
 # =====================================================================================================
