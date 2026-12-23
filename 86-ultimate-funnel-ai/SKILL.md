@@ -118,6 +118,23 @@ python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --
 - The script goes to the same dispatcher chat and Command Center use, with no model call and no
   network of its own.
 
+### What only the owner may decide
+
+The engine speaks for the agent, so three actions are decided by the owner alone: `offer.answer`,
+`audiences.decide` and `recipe.keep`. Send the action first with no approval. Nothing is saved: the
+Result is `waiting_on_owner`, and its `details` hold the `approval_id` and, in `plan`, the exact words.
+
+1. Show the owner the words in `plan`, unchanged, and the code: the first 6 characters of the `approval_id`.
+2. The owner says yes in Telegram or the OpenClaw chat ("yes" and the code), or on the approval in
+   Command Center. For a yes in chat, hand over the owner's real message:
+   `python3 ../shared-utils/owner_approval/owner_approval.py chat-decision --request-id <approval_id> --decision approve --channel telegram|webchat --source-message-ref <channel>:<chat>:<message>`.
+   A yes on another channel does not open these three; ask for it in Command Center.
+3. Send the same action with the same inputs again, with `--approval <approval_id>`.
+
+Never write the yes yourself. A yes is for those words, that campaign and that version, and it is used
+once: when the words, the offer or the proposed audiences changed, send the action with no approval and
+ask again. One decision at a time, because each saved answer makes a new version of the offer.
+
 Three other forms of the same command:
 
 ```bash
