@@ -751,8 +751,8 @@ class Skill71Adapter:
         (responsive-html/index.html) so validate_page.py and validate_design.py read that revision, and
         nothing newer. A page the run's stored records say is not the landing page (a step page, a quiz)
         is not compared with what the landing page must carry: conversion_check.py is left out, and no plan,
-        offer or ad match brief is handed to the promise check. The Result says so in plain words
-        (F22FU3-A1, F22FU4-A1)."""
+        offer or ad match brief is handed to the promise check, which is told only whether the run holds
+        confirmed proof. The Result says so in plain words (F22FU3-A1, F22FU4-A1, F22FU5-A1)."""
         inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
         page_key, version, revision = inputs["page_key"], inputs["version"], inputs["revision"]
         with_look, look_only = inputs["with_look"], inputs["look_only"]
@@ -775,10 +775,12 @@ class Skill71Adapter:
         failing = self._check_children(folder, client_id, run_id, run_dir, against_plan=not_landing is None)
         html_text = html_raw.decode("utf-8", errors="replace")
         brief = self._ad_match_from_run(client_id, run_id, page_key)
+        offer = self._latest_body(client_id, run_id, "offer")
         failing += promise.check(html_text, body, None if not_landing else brief,
-                                 None if not_landing else self._latest_body(client_id, run_id, "offer"),
+                                 None if not_landing else offer,
                                  self._destination(client_id, run_id, page_key),
-                                 None if not_landing else self._run_plan(client_id, run_id))
+                                 None if not_landing else self._run_plan(client_id, run_id),
+                                 proof_confirmed=bool(not_landing and promise.confirmed_proof(offer)))
         receipt = None
         if with_look:
             if look_only:

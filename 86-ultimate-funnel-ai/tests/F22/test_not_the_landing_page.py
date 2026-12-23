@@ -1,5 +1,5 @@
-"""F22FU3 and F22FU4: page.check compares a page with the landing page's plan, with the stored offer and with the ad's
-brief only when that page is a landing page.
+"""F22FU3, F22FU4 and F22FU5: page.check compares a page with the landing page's plan, with the stored offer and with
+the ad's brief only when that page is a landing page.
 
 Real here: D08's conversion_plan.py and conversion_check.py, started as child processes, and F63's Quiz, which draws
 the quiz page and asks for its check itself. The stand-ins are the browser (a package named playwright that reads the
@@ -285,6 +285,39 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
                 said = [each for each in details["failing_lines"] if not each.startswith("conversion_check.py:")]
                 self.assertEqual((False, 1), (details["passed"], len(said)), details["failing_lines"])
                 self.assertIn(line, said[0])
+
+    # ---- F22FU5 ---------------------------------------------------------------------------------------
+
+    def strip_page(self, page_key, proof_text):
+        """A step page whose proof strip shows proof_text."""
+        self.step_page(page_key, "upsell",
+                       html=f'<h1>Thank you.</h1><a class="sl-cta" href="#next">Go on</a>\n'
+                            f'<section data-block="proof-strip"><p>{proof_text}</p></section>')
+
+    def test_fu5_a_step_page_whose_strip_shows_confirmed_proof_passes_as_it_did_before(self):
+        self.hold_an_offer_and_an_ad_brief()
+        self.strip_page("class-upsell", PROOF)
+        for look_only in (True, False):
+            with self.subTest(look_only=look_only):
+                details = self.check("class-upsell", look_only=look_only)["details"]
+                self.assertEqual((True, []), (details["passed"], details["failing_lines"]))
+
+    def test_fu5_a_step_page_whose_strip_claims_unconfirmed_proof_is_refused_by_name(self):
+        for name, extra_facts in (
+                ("no proof fact held", []),
+                ("a proof fact not confirmed", [{"name": "proof", "value": PROOF, "source": "https://www.example.com/class",
+                                                  "state": "unconfirmed"}])):
+            with self.subTest(name):
+                self.setUp()
+                self.hold_an_offer_and_an_ad_brief()
+                replaced = rig.offer_record(terms=TERMS, extra_facts=extra_facts)
+                replaced["revision"] = 2  # replaces the confirmed offer hold_an_offer_and_an_ad_brief stored
+                self.r.store.put("offer", replaced)
+                self.strip_page("class-upsell", PROOF)
+                details = self.check("class-upsell")["details"]
+                self.assertFalse(details["passed"])
+                self.assertEqual(["proof: the page shows a proof strip with no supplied proof record"],
+                                 details["failing_lines"])
 
 
 if __name__ == "__main__":
