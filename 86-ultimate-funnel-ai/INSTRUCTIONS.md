@@ -135,3 +135,17 @@ What finished means: <what must be true when this stage's work is finished>
 Register the result file as this card's deliverable.
 This work order is tucked under its stage card and covers this stage once, never once per step.
 <!-- END WORK-ORDER-TEXT -->
+
+## 7. Messages from the app, and the cloud door
+
+Every message the app hands over begins with one fixed first line, the header line; it is hidden from the
+owner and never part of their words: `origin=<origin tag> | campaign=<run id or no campaign yet> | mode=<working mode> | Use Skill 86 for this campaign.`
+Read that line before anything else. The `origin` value is the tag (`studio:<chat id>`); pass the origin
+unchanged on every command you run for that turn, as `{"door": "app", "ref": "<origin tag>"}`. The `campaign` value
+names the campaign in hand; when it says `no campaign yet`, start the campaign with phase one's own commands
+first, then do what the owner asked. The `mode` value is the stored way of working. A section is written
+only when the owner asks for one.
+
+When Command Center reports that this company's app is on, hand every campaign command to the cloud door and
+say the app's answer. Do not run the same campaign job here beside it; the app's keeper is the one clock for
+that company, and the box's engine is read-only for its campaigns.

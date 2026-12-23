@@ -70,3 +70,13 @@ is the fixed block in `INSTRUCTIONS.md` section 6, filled only from stored field
 with no clock time and no requester address. Its key is the run plus the stage, so a
 repeat returns the same card. When Command Center cannot be reached the job stays in
 the store and the engine says "Say go and I will do the next step."
+
+## Example 8: A message from the app
+
+- **Header line:** `origin=studio:chat_demo_1 | campaign=run_demo_1 | mode=drive_it_myself | Use Skill 86 for this campaign.`
+- **What Skill 86 does:** reads that first line before anything else, passes its origin
+  `{"door": "app", "ref": "studio:chat_demo_1"}` unchanged on every command, and works on campaign `run_demo_1`
+  in the stored mode.
+- **First campaign:** when the header line says `campaign=no campaign yet`, Skill 86 starts the campaign with
+  phase one's own commands first, passing the same origin on every command.
+- **A section:** written only when the owner asks for one.
