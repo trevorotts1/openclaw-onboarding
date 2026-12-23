@@ -261,7 +261,7 @@ class PageCheck:
             if node.tag != "a" and shells.intersection(node.up()):
                 continue  # the form's own send and close controls
             if self.does_main_action(node):
-                if looks_like_one:
+                if looks_like_one and not any(n.hidden() for n in node.up()):
                     self.main_buttons.append(node)
             elif not self.is_legal(node, text) and (looks_like_one or not self.stays_here(node)):
                 self.others.append((node, text))
@@ -298,7 +298,7 @@ class PageCheck:
         for at, item in enumerate(items):
             if not isinstance(item, Node) or self.part_of(item) == "sticky_button":
                 continue
-            under = [i for i in items[at + 1:at + 3]]
+            under = items[at + 1:at + 3]
             if not under or under[0] not in lines:
                 self.fail(f"the main button {label(item)!r} in section {self.place[item]} has no "
                           "approved reassurance line under it")

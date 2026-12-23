@@ -4,6 +4,7 @@ Every company, word and address here is fictional and TEST-ONLY. No test opens a
 screen comes from a stand-in, and the script that measures it runs in Node on a small stand-in page."""
 import contextlib
 import copy
+import importlib.util
 import io
 import itertools
 import json
@@ -438,6 +439,8 @@ class Page(RunCase):
         html = self.page(plan)
         second = self.button("Get step 2")
         self.assertFails(self.failures(html.replace(second, ""), plan), "section 2 has 0 main buttons")
+        self.assertFails(self.failures(html.replace(second, f"<div hidden>{second}</div>"), plan),
+                         "section 2 has 0 main buttons")
         self.assertFails(self.failures(html.replace(second, second * 2), plan), "section 2 has 2 main buttons")
         moved = html.replace("<h2>Words of section 7.</h2>", "<h2>Words of section 7.</h2>" + second)
         self.assertFails(self.failures(moved, plan), "section 7 has 1 main buttons")
@@ -504,9 +507,10 @@ class Page(RunCase):
         self.assertFails(with_embed("another-form")[0], "a form that is not the page's own")
 
     def test_the_page_with_the_popup_component_passes(self):
-        sys.path.insert(0, str(Path(cp.HERE).parent / "interest_popup"))
-        self.addCleanup(sys.path.remove, str(Path(cp.HERE).parent / "interest_popup"))
-        import interest_popup
+        spec = importlib.util.spec_from_file_location(
+            "sl_interest_popup", cp.HERE.parent / "interest_popup" / "interest_popup.py")
+        interest_popup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(interest_popup)
         self.make_run("opt_in", "long-form")
         plan = self.plan()
         html = self.page(plan)
@@ -619,7 +623,7 @@ class Rules(unittest.TestCase):
             self.assertLessEqual(set(table[kind][temperature]), set(cp.RULES["part_blocks"]))
 
     def test_every_block_name_is_one_of_the_design_systems_own(self):
-        ids = Path(cp.HERE).parent / "blocks" / "BLOCK-IDS.json"
+        ids = cp.HERE.parent / "blocks" / "BLOCK-IDS.json"
         if not ids.is_file():
             self.skipTest("the list of block ids (D01) is not in this tree yet")
         known = {block["id"] for block in cp.read_json(ids)["blocks"]}
