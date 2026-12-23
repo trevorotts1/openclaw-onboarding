@@ -35,6 +35,9 @@ build_tree) with the fake openclaw gateway, unchanged. Nothing live is read.
   A1x a moved-file digest mismatch on the consolidated early exit keeps the
       legacy failed exit (4, "moved file digest mismatch: ..."), never
       retire-pending (3); a heads-proof gap stays retire-pending (3).
+  U35 an agent retired earlier that somebody put back, with an entry and a folder
+      made fresh, is the client's: --apply leaves both, marks the row restored,
+      proof check 3 passes, and a second --apply changes nothing.
 """
 import importlib.util
 import json
@@ -451,6 +454,56 @@ class VerifiedFinish(unittest.TestCase):
         self.assertTrue(row.get("restored"))
         self.assertNotIn("archived_to", row)
         self.assertTrue(row.get("archived_history"))
+
+    def put_live(self, root, agent_id, name, copies=False):
+        workspace = Path(root) / "workspace" / agent_id
+        shutil.rmtree(workspace, ignore_errors=True)
+        workspace.mkdir()
+        for shared in ("AGENTS.md", "TOOLS.md", "USER.md") if copies else ():
+            shutil.copy(Path(root) / "agents" / "main" / shared, workspace / shared)
+        entry = {"name": name, "workspace": str(workspace),
+                 "agentDir": str(Path(root) / "agents" / agent_id / "agent")}
+        cfg = json.loads((Path(root) / "openclaw.json").read_text())
+        cfg["agents"]["entries"][agent_id] = entry
+        write_json(Path(root) / "openclaw.json", cfg)
+        make_agent_folder(root, agent_id)
+        return entry
+
+    def test_u35_put_back_agent_stays_on_the_verified_finish(self):
+        self.put_back_agent_stays("u35-putback-verified", True, "verified finish")
+
+    def test_u35_put_back_agent_without_shared_copies_stays_on_the_full_pass(self):
+        self.put_back_agent_stays("u35-putback-full", False, "converted: added 0 head(s), folded 0")
+
+    def put_back_agent_stays(self, name, copies, path_taken):
+        root, aid = self.converted(name), "client-helper"
+        self.put_live(root, aid, "Client Helper")
+        box = self.conv.Box(root)
+        rc = box.rc()
+        self.assertEqual(self.conv._fold_one(box, rc, aid, "dept-marketing-growth")[0], "ok")
+        self.conv.flush_receipt(box, rc)
+        row = next(r for r in self.receipt(root)["retired"] if r["id"] == aid)
+        archive = Path(row["archived_to"])
+        self.assertTrue(row["done"] and archive.is_dir(), row)
+        entry = self.put_live(root, aid, "Client Helper, Again", copies)
+        self.assertTrue(self.conv._prove_retired_rows(box)[0], "control: check 3 fails before --apply")
+
+        proc = self.run_conv(root)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=consolidated", proc.stdout)
+        self.assertIn(path_taken, proc.stdout)
+        self.assertEqual(json.loads((Path(root) / "openclaw.json").read_text())["agents"]["entries"][aid], entry)
+        self.assertTrue((Path(root) / "agents" / aid / "agent").is_dir())
+        self.assertTrue(archive.is_dir(), "the first retirement's archive is gone")
+        row = next(r for r in self.receipt(root)["retired"] if r["id"] == aid)
+        self.assertEqual((row["done"], row["restored"]), (False, True), row)
+        self.assertEqual(self.conv._prove_retired_rows(box)[0], [])
+
+        files = [Path(root) / "openclaw.json", Path(root) / "workspace" / ".core-company-convert.receipt.json",
+                 Path(root) / "workspace" / ".workforce-build-state.json"]
+        before = [f.read_bytes() for f in files]
+        self.assertIn("STATUS=consolidated", self.run_conv(root).stdout)
+        self.assertEqual([f.read_bytes() for f in files], before)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

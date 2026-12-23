@@ -43,6 +43,9 @@ PYEOF
 set -e -o pipefail
 set -euo pipefail
 bash scripts/test-updater-traps-1-and-3.sh
+# U35: a failed refresh still reaches the converter; a finished catch-up is followed by the convert.
+bash tests/unit/i45-convert-before-cc-gate.test.sh
+bash tests/unit/core-company-updater-contract.test.sh
 echo "updater-traps-1-and-3-guard: PASS"
 )
 ( # step: Prove the complete root update path

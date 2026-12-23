@@ -7,7 +7,7 @@
 # _c8_convert_before_gate_exit only fires in the full pass. A
 # stamp-current box with pending receipt-retired shaped folders
 # therefore never archived them. Fix: _oc_catchup_before_ghl_exit
-# (catch-up ONLY, never a full convert) runs first inside
+# (catch-up first, then the one convert step once nothing is pending -- U35) runs first inside
 # _content_current_exit; its failure is recorded loud via _OC_CC_STATUS
 # + oc_run_warn and never masks the GHL verdict (exit 2 iff
 # GHL_MCP_RUNTIME_FATAL, else frontdoor/0) -- mirroring the full pass,
@@ -35,7 +35,7 @@
 #  (d) half-converted (marker NOT retired) => existing convert path
 #      unchanged (plan+convert, never catchup-retired).
 #  (e) oc_convert_core_company dead zone: completed=False + retired
-#      marker + pending => catchup-retired branch, no plan run.
+#      marker + pending => catchup-retired branch first (U35: the plan follows once nothing is pending).
 #  (f) oc_dec8_core_company_step dead zone => catchup-retired branch.
 # Base 937c58a20 FAIL / head PASS (verbatim in PR body).
 set -uo pipefail

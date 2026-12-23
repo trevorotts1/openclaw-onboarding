@@ -488,6 +488,95 @@ class LiveBoardDec23(Consolidated):
         self.assert_settled(b)
 
 
+# ids as the writers mint them: uuid4 by the app's own doors and seed.ts, token_hex(8) by our scripts
+UUID = "00000000-0000-4000-8000-%012d"
+HEX = "00000000000000%02d"
+ORCHESTRATOR = {"role": "Team Lead & Orchestrator",
+                "description": "The master orchestrator who coordinates all agents and manages the mission queue"}
+
+class CardOrigin(Consolidated):
+    """U35: a card is switched off only when it is provably ours. One of unknown origin stays on, keeps the
+    agent it names and its open tasks, and the proof prints it as a warning."""
+
+    def our_cards(self, b):
+        """Leftovers of every writer of ours inside shipped departments, none with a live agent."""
+        trio = _load("u35_trio", REPO / "32-command-center-setup" / "scripts" / "lib-trio-quad-rows.py")
+        con = sqlite3.connect(str(b.path))
+        with con:  # the real writer: qc, deep research, devil's advocate, healer
+            trio.ensure_trio_quad_rows(con, "video", "Video", "video", "")
+        con.close()
+        folded = next(r["id"] for r in self.receipt(self.root)["retired"] if r.get("done") and not r.get("restored"))
+        b.card("research-agent-video", "video", None, 1, role="Research Specialist", role_type="research")
+        b.card(HEX % 1, "video", None, 1, role="Video Department Head")             # add-department.sh's head
+        b.card("legacy-agent-dept-video", "video", None, 1, role="Specialist")      # release_group's
+        b.card(UUID % 1, "video", folded, 1, role="Specialist")                     # stands for an agent the converter retired
+        b.card(UUID % 2, "ceo", None, 1, specialist_type="permanent", **ORCHESTRATOR)  # seed.ts
+        ids = ["research-agent-video", HEX % 1, "legacy-agent-dept-video", UUID % 1, UUID % 2] + [
+            r[0] for r in b.run("SELECT id FROM agents WHERE name LIKE '% -- Video'")]
+        self.assertEqual(len(ids), 9)
+        return sorted(ids)
+
+    def client_cards(self, b):
+        """What the app's create-an-agent door and its subagent door write (a uuid, no role_type), and
+        add-role.sh's card for a role the client asked for. Returns the ids the proof warns about."""
+        for n, fields in ((11, {"name": "Grant Writer", "role": "Grant Writer"}),
+                          (12, {"name": "Healer -- Video", "role": "QC Specialist"}),            # only looks like ours
+                          (13, {"name": "Helper", "role": "Helper", "bound": "client-helper"}),  # its agent is gone
+                          (14, {"name": "Bot", "role": "Bot", "bound": "dept-garden-bot"})):     # a client's own dept- id
+            b.put("agents", id=UUID % n, name=fields["name"], role=fields["role"], workspace_id="video",
+                  specialist_type="permanent", openclaw_agent_id=fields.get("bound"))
+        b.put("agents", id=UUID % 15, name="spawned", role="Sub-Agent", description="Automatically created sub-agent",
+              status="working", workspace_id="general-task", specialist_type="on-call")
+        b.put("agents", id=HEX % 16, name="Grant Reader", role="Grant Reader", workspace_id="video")
+        b.ws("garden-club", name="Garden Club", head="head-agent-dept-customer-success")  # a client's own team
+        b.put("agents", id=UUID % 17, name="Gardener", role="Gardener", workspace_id="garden-club", specialist_type="permanent")
+        for n in (11, 13):
+            b.task("t-client-%d" % n, UUID % n, "video")
+        return sorted([UUID % n for n in range(11, 16)] + [HEX % 16])
+
+    def test_a_client_card_in_a_shipped_department_stays_on_and_our_leftovers_go_off(self):
+        self.box("origin")
+        b = self.evidence_board()
+        ours, unknown = self.our_cards(b), self.client_cards(b)
+        b.task("t-ours", UUID % 1, "video")
+        everyone = unknown + [UUID % 17]
+        before = b.dump()
+        result, checks = self.prove()
+        for card in ours:
+            self.assertIn("active card with no live agent: " + card, checks[9]["detail"])
+        self.assertEqual((sorted(result["board_gaps"]["retire"]), result["board_gaps"]["unknown_cards"]),
+                         (ours, unknown))
+        for run in (1, 2):
+            self.apply()
+            after = b.dump()
+            self.assertEqual({c: after["agents"][c] for c in everyone}, {c: before["agents"][c] for c in everyone}, run)
+            for tid in ("t-client-11", "t-client-13"):
+                self.assertEqual(after["tasks"][tid], before["tasks"][tid], run)
+            self.assertEqual({after["agents"][c][11] for c in ours}, {0}, "a card of ours is still on")
+            self.assertEqual(b.open_tasks()["t-ours"], "head-agent-dept-creative-media")
+            result, checks = self.prove()
+            self.assertTrue(result["ok"], result["checks"])
+            self.assertEqual((result["board_gaps"]["retire"], result["board_gaps"]["unknown_cards"]), ([], unknown))
+        self.assertLessEqual(set(before["agents"]), set(after["agents"]), "a card was deleted")
+        out = self.run_conv(self.root, "--prove-consolidated").stdout
+        self.assertRegex(out, r"(?m)^unknown-cards: 6 WARNING: .*: %s$" % ", ".join(unknown))
+        self.assertIn("PROVE-CONSOLIDATED: PASS (9/9)", out)
+        self.assertIn("STATUS=consolidated", self.status_line(self.run_conv(self.root, "--check").stdout))
+        # a leftover of ours that comes back on fails condition 9 as before; the warning does not hide it
+        for card in ours:
+            b.run("UPDATE agents SET is_active=1 WHERE id=?", (card,))
+            result, checks = self.prove()
+            self.assertEqual([n for n, c in checks.items() if not c["ok"]], [9], card)
+            self.assertIn("active card with no live agent: " + card, checks[9]["detail"])
+            self.assertEqual(result["board_gaps"]["unknown_cards"], unknown)
+            b.run("UPDATE agents SET is_active=0 WHERE id=?", (card,))
+
+    def test_no_unknown_card_prints_zero(self):
+        self.box("origin-none")
+        self.evidence_board()
+        self.apply()
+        self.assertRegex(self.run_conv(self.root, "--prove-consolidated").stdout, r"(?m)^unknown-cards: 0$")
+
 class OtherShapes(Consolidated):
     def test_shape_a_every_head_null(self):
         self.box("null-heads")
@@ -628,7 +717,7 @@ class NeverTouched(unittest.TestCase):
             b.ws("creative-media-" + co, co, wid="ws-" + co, group="creative-media")
             b.ws("video-" + co, co, head="head-video-" + co, group="creative-media")
             b.card("head-video-" + co, "video-" + co, "dept-creative-media", 1)
-            b.card("dead-" + co, "video-" + co, "dept-retired", 1)
+            b.card("dead-" + co, "video-" + co, "dept-graphics", 1)
             b.task("t-" + co, "dead-" + co, "video-" + co)
         b.ws("creative-media", "default", wid="dept-creative-media", group="creative-media")
         theirs = [r for t in b.dump().values() for r in t.values() if "client-b" in str(r)]
@@ -695,6 +784,158 @@ class NeverTouched(unittest.TestCase):
                          "reconcile wrote a kept card after the app pass")
         gaps = repair.cc_head_gaps(b.path, CFG)
         self.assertEqual([g for g in gaps["heads"] if g[0] in ("frontdoor-a", "custom-a", "podcast")], [])
+
+    def test_an_unclaimed_seed_duplicate_in_a_kept_workspace_is_retired(self):
+        # U35: an old seed card left active beside a kept agent's own card failed condition 9 on every
+        # run: settle skipped the whole workspace while the proof counted the card.
+        b = self.b
+        b.ws("podcast", head="dept-podcast")
+        b.card("dept-podcast", "podcast", "dept-podcast", 1, role="Specialist")
+        b.card("head-agent-podcast", "podcast", None, 1)
+        b.card("qc-agent-podcast", "podcast", "dept-podcast", 1, role="QC")  # bound: unbound first, then retired
+        b.ws("custom-a", head="dept-custom-a")
+        b.card("dept-custom-a", "custom-a", "dept-custom-a", 1, role="Specialist")
+        b.card("client-writer", "custom-a", None, 1, role="Writer")          # a client's own team member
+        b.task("t-own", "dept-podcast", "podcast")
+        b.task("t-old", "head-agent-podcast", "podcast", status="done")
+        before = b.dump()
+        self.assertEqual(repair.cc_head_gaps(b.path, CFG)["retire"], ["head-agent-podcast"])
+        self.reconcile()
+        after = b.dump()
+        self.assertEqual(b.run("SELECT id, is_active FROM agents WHERE id IN ('head-agent-podcast','qc-agent-podcast') "
+                               "ORDER BY id"), [("head-agent-podcast", 0), ("qc-agent-podcast", 0)])
+        for card in ("dept-podcast", "dept-custom-a", "client-writer"):
+            self.assertEqual(after["agents"][card], before["agents"][card], "%s was written" % card)
+        self.assertEqual(after["tasks"], before["tasks"], "a task moved")
+        self.assertLessEqual(set(before["agents"]), set(after["agents"]), "a card was deleted")
+        gaps = repair.cc_head_gaps(b.path, CFG)
+        self.assertEqual((gaps["retire"], gaps["two_cards"], gaps["heads"]), ([], [], []))
+
+    # U35: (id, columns, ours) - every shape settle and proof must judge alike, all in a shipped department
+    ORIGINS = (
+        ("head-agent-audio", {}, True), ("da-agent-audio", {"role_type": "devils-advocate"}, True),
+        ("dept-audio", {}, True), ("dept-garden-club", {}, True), ("podcast-editor", {}, True),
+        ("remote-rescue", {}, True), ("legacy-agent-dept-audio", {}, True),
+        (HEX % 1, {"role": "Audio Department Head"}, True),
+        (HEX % 2, {"role": "QC Specialist", "role_type": "qc", "name": "QC Specialist -- Audio"}, True),
+        (HEX % 3, {"role": "Renamed", "role_type": "devils-advocate"}, True),
+        (HEX % 4, {"role": "Healer", "name": "Healer -- Audio"}, True),
+        (UUID % 1, {"bound": "dept-graphics"}, True), (UUID % 2, {"bound": "old-helper"}, True),  # shipped; folded
+        (UUID % 3, {}, True),                                            # unbound from old-helper by an earlier run
+        (UUID % 4, ORCHESTRATOR, True), ("client-bot", {}, True),        # seed.ts; the converter made this one
+        (UUID % 11, {"role": "Grant Writer"}, False), (UUID % 12, {"role": "Healer", "name": "Healer -- Audio"}, False),
+        (UUID % 13, {"bound": "client-helper"}, False), (UUID % 14, {"bound": "dept-garden-bot"}, False),
+        (UUID % 15, {"role": "Team Lead & Orchestrator", "description": "Runs my launch"}, False),
+        (UUID % 16, {"bound": "was-restored"}, False),
+        (HEX % 17, {"role": "Grant Writer"}, False), (HEX % 18, {"role": "QC Specialist", "name": "QC Specialist"}, False),
+        (HEX % 19, {"bound": "dept-garden-bot"}, False), ("client-helper", {"role_type": "specialist"}, False),
+        ("a-card", {}, False))
+    RECEIPT = {"retired": [{"id": "old-helper", "done": True}, {"id": "was-restored", "done": True, "restored": True},
+                           {"id": "client-helper", "done": False}],
+               "cc_rebound": {UUID % 3: "old-helper"}, "cc_board": {"agents": {"client-bot": {"made": True}}}}
+
+    def origin_board(self, schema=SCHEMA):
+        b = self.b = Board(self.b.path, schema)
+        b.ws("ceo")
+        b.ws("audio", group="creative-media")
+        columns = {r[1] for r in b.run("PRAGMA table_info(agents)", ())}
+        for cid, fields, _ours in self.ORIGINS:
+            row = dict({"name": cid, "role": "Specialist", "description": None, "role_type": None}, **fields)
+            row.update(id=cid, workspace_id="audio", openclaw_agent_id=row.pop("bound", None))
+            b.put("agents", **{k: v for k, v in row.items() if k in columns})
+            b.task("t-" + cid, cid, "audio")
+        return b
+
+    def assert_settle_and_proof_agree(self, b, ours, theirs):
+        """The proof names the same cards before and after, and the settle changes exactly those."""
+        receipt = json.loads(json.dumps(self.RECEIPT))
+        before = b.dump()
+        gaps = repair.cc_head_gaps(b.path, CFG, receipt=receipt)
+        self.assertEqual((gaps["retire"], gaps["unknown_cards"]), (sorted(ours), sorted(theirs)))
+        res = repair.reconcile_cc(b.path, CFG, STATE, receipt=receipt)
+        for card, old in res["was"].items():
+            receipt["cc_rebound"].setdefault(card, old)
+        after = b.dump()
+        active = dict(b.run("SELECT id, is_active FROM agents"))
+        self.assertEqual({c for c in ours + theirs if not active[c]}, set(ours))
+        self.assertEqual({c: after["agents"][c] for c in theirs}, {c: before["agents"][c] for c in theirs})
+        self.assertEqual({t for t, r in after["tasks"].items() if r == before["tasks"][t]}, {"t-" + c for c in theirs})
+        gaps = repair.cc_head_gaps(b.path, CFG, receipt=receipt)
+        self.assertEqual((gaps["retire"], gaps["unknown_cards"]), ([], sorted(theirs)))
+        stale = repair.cc_stale_refs(b.path, CFG, state=STATE, receipt=receipt)
+        self.assertEqual((stale["dead_bound"], stale["tasks_on_dead_cards"]), ([], []))
+        repair.reconcile_cc(b.path, CFG, STATE, receipt=receipt)
+        again = b.dump()
+        self.assertEqual(({c: again["agents"][c] for c in ours + theirs}, again["tasks"]),
+                         ({c: after["agents"][c] for c in ours + theirs}, after["tasks"]), "a second pass changed a card")
+
+    def test_settle_and_proof_agree_on_every_kind_of_card(self):
+        self.assert_settle_and_proof_agree(self.origin_board(), [c for c, _f, o in self.ORIGINS if o],
+                                           [c for c, _f, o in self.ORIGINS if not o])
+
+    def test_the_repair_step_asks_the_same_question_with_the_receipt(self):
+        # repair.finish settles the board first in a run: without the receipt it judged by a weaker test than the proof
+        b = self.origin_board()
+        others = ("carry_memories", "regenerate_files", "routing_text", "shared_drift", "unify_shared",
+                  "guard_accepts_links", "persona_context")
+        with mock.patch.multiple(repair, find_cc_db=lambda *_a: b.path, **{n: lambda *_a, **_k: None for n in others}):
+            repair.finish(b.path.parent, CFG, STATE, json.loads(json.dumps(self.RECEIPT)))
+        active = dict(b.run("SELECT id, is_active FROM agents"))
+        self.assertEqual({c for c, _f, _o in self.ORIGINS if not active[c]}, {c for c, _f, o in self.ORIGINS if o})
+
+    def test_a_board_without_the_evidence_columns_leaves_the_card_on(self):
+        # no role_type and no description: what only those columns could prove is unknown, never ours
+        b = self.origin_board(SCHEMA.replace(" role_type TEXT,\n", "\n").replace(" description TEXT,", ""))
+        self.assertFalse({"role_type", "description"} & {r[1] for r in b.run("PRAGMA table_info(agents)", ())})
+        lost = {HEX % 3, UUID % 4}
+        self.assert_settle_and_proof_agree(b, [c for c, _f, o in self.ORIGINS if o and c not in lost],
+                                           [c for c, _f, o in self.ORIGINS if not o or c in lost])
+
+    def test_a_card_in_a_clients_own_team_is_as_before_and_keeps_its_work(self):
+        b = self.b
+        b.ws("custom-a", head="dept-custom-a")
+        b.card("dept-custom-a", "custom-a", "dept-custom-a", 1, role="Specialist")
+        b.card(UUID % 1, "custom-a", None, 1, role="Writer")
+        b.card(HEX % 2, "custom-a", None, 1, role="QC Specialist", role_type="qc")
+        b.card(HEX % 3, "custom-a", None, 1, role="Healer", role_type="healer")  # the app retires this one in a team too
+        b.card(UUID % 4, "custom-a", "client-helper", 1, role="Helper")          # its agent is gone
+        b.task("t-writer", UUID % 1, "custom-a")
+        self.assertEqual(repair.cc_head_gaps(b.path, CFG)["unknown_cards"], [UUID % 1, UUID % 4], "each failed the proof")
+        self.reconcile()
+        self.assertEqual(b.run("SELECT openclaw_agent_id, is_active FROM agents WHERE id=?", (UUID % 4,)), [("client-helper", 1)])
+        active = dict(b.run("SELECT id, is_active FROM agents"))
+        self.assertEqual([active[c] for c in ("dept-custom-a", UUID % 1, HEX % 2, HEX % 3)], [1, 1, 1, 0])
+        self.assertEqual(b.open_tasks()["t-writer"], UUID % 1)
+        stale = repair.cc_stale_refs(b.path, CFG)
+        self.assertEqual((stale["tasks_on_dead_cards"], stale["dead_bound"]), ([], []))
+        b.run("UPDATE tasks SET status='done'", ())
+        self.assertEqual(repair.cc_head_gaps(b.path, CFG)["unknown_cards"], [UUID % 4], "an idle team member is no finding")
+
+    def test_a_clients_second_card_for_a_live_agent_is_unbound_but_stays_on(self):
+        # one card per live agent is unchanged: the work follows the agent; only switching the card off needs proof
+        b = self.b
+        b.ws("custom-a", head="dept-custom-a")
+        b.card("dept-custom-a", "custom-a", "dept-custom-a", 1, role="Specialist")
+        b.ws("video", group="creative-media")
+        b.card(UUID % 1, "video", "dept-custom-a", 1, role="Writer")
+        b.task("t-1", UUID % 1, "video")
+        res = self.reconcile()
+        self.assertEqual(b.run("SELECT openclaw_agent_id, is_active FROM agents WHERE id=?", (UUID % 1,)), [("", 1)])
+        self.assertEqual(b.open_tasks()["t-1"], "head-agent-dept-creative-media")
+        gaps = repair.cc_head_gaps(b.path, CFG, receipt={"cc_rebound": res["was"]})
+        self.assertEqual((gaps["retire"], gaps["two_cards"], gaps["unknown_cards"]), ([], [], [UUID % 1]))
+
+    def test_a_clients_master_card_is_never_taken_for_the_ceo(self):
+        for cid, fields, taken in ((UUID % 1, ORCHESTRATOR, True), ("a-ceo", {"role": "CEO"}, True),
+                                   (UUID % 1, {"role": "Coach"}, False)):
+            with self.subTest(card=cid, taken=taken):
+                b = self.b = Board(self.b.path)
+                b.ws("ceo")
+                b.card(cid, "ceo", None, 1, is_master=1, **fields)
+                self.reconcile()
+                self.assertEqual(b.run("SELECT openclaw_agent_id, is_active FROM agents WHERE id=?", (cid,)),
+                                 [("main" if taken else None, 1)])
+                self.assertEqual(b.run("SELECT id FROM agents WHERE openclaw_agent_id='main'"), [(cid if taken else "main",)])
 
     def test_release_group_never_makes_a_second_card_for_a_live_agent(self):
         b = self.b
