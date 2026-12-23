@@ -327,6 +327,83 @@ def declared_treatments(page):
     return out
 
 
+OVERLAY_TREATMENTS = {"overlay-light", "overlay-dark-scrim", "band-over-texture"}
+
+
+def _rect(left, top, right, bottom):
+    return {"left": left, "top": top, "right": right, "bottom": bottom,
+            "x": left, "y": top, "width": right - left, "height": bottom - top}
+
+
+def layout_model(page_html):
+    """A LAYOUT_JS-shaped read of the markup: real structure and treatments, stand-in geometry.
+
+    The browser measurement stands in (no browser runs in these tests); every treatment, shape
+    and picture slot comes from the built page itself, so composition.page_failures and
+    compare_sheet.compare_section_structures run on both pages of the one build."""
+    body = page_html.split("<body>", 1)[1].rsplit("</body>", 1)[0] if "<body>" in page_html else page_html
+    tree = assemble._Tree()
+    tree.feed(body)
+    tree.close()
+    sections = []
+    for idx, section in enumerate(tree.sections):
+        top = idx * 1000
+        kids = [kid for kid in section.descendants() if kid.tag == "img"]
+        first = kids[0].treatment() if kids else None
+        treatment = first or section.attrs.get("data-treatment")
+        images = []
+        for kid in kids:
+            t = kid.treatment()
+            left, width, height = 100, 600, 400
+            if t == "split":
+                width = 600
+            if t == "mask-circle":
+                width, height = 400, 400
+            elif t == "mask-pill":
+                width, height = 600, 300
+            clip = "none"
+            if t == "mask-diagonal":
+                clip = "polygon(0 0, 100% 0, 85% 100%, 0 100%)"
+            image_rect = _rect(left, top + 80, left + width, top + 80 + height)
+            half = min(width, height) / 2
+            radii = [0, 0, 0, 0]
+            if t == "mask-circle" or t == "mask-pill":
+                radii = [half, half, half, half]
+            elif t == "mask-arch":
+                radii = [half, half, 0, 0]
+            images.append({"selector": "img", "rect": image_rect, "width": width, "height": height,
+                           "slot": kid.attrs.get("data-image-slot"), "treatment": t,
+                           "subjectZone": None, "clipPath": clip, "radii": radii,
+                           "section": idx})
+        has_head = section.attrs.get("data-block") != "proof-strip"
+        head_rects = []
+        if has_head:
+            if treatment in OVERLAY_TREATMENTS and images:
+                box = images[0]["rect"]
+                head_rects.append(_rect(box["left"] + 40, box["top"] + 40,
+                                        box["left"] + 440, box["top"] + 160))
+            elif treatment == "split" and images:
+                box = images[0]["rect"]
+                head_rects.append(_rect(box["right"] + 80, box["top"] + 40,
+                                        box["right"] + 480, box["top"] + 160))
+            elif images:
+                head_rects.append(_rect(760, top + 40, 1160, top + 160))
+            else:
+                head_rects.append(_rect(100, top + 40, 500, top + 160))
+        sections.append({
+            "index": idx, "selector": "section", "id": None,
+            "rect": _rect(0, top, 1440, top + 900),
+            "children": [], "display": "block", "gridColumns": "none", "flexDirection": "row",
+            "images": images, "texts": [], "bgImages": [], "headRects": head_rects,
+            "treatment": section.attrs.get("data-treatment"),
+            "background": "rgb(250, 246, 237)",
+            "headingFontSize": 32 if has_head else None,
+            "bodyFontSize": 18 if has_head else None,
+            "contentRects": [],
+        })
+    return {"sections": sections, "siblingGroups": [], "ctas": [], "contentImages": []}
+
+
 def phone_for(plan, headline, offer_strip=False, sticky=False, top_extra=0):
     """A stand-in for the phone measurement: the opening headline and button are on screen."""
     def item(tag, text, top, block=None, stays=False, action=None):
@@ -421,6 +498,7 @@ class PassesThePageCheck(CleanBuild):
         rows = assemble.page_rows(page)
         cues = composition.composition_cues(brand, style)
         self.assertEqual(composition.budget_failures(rows, cues), [])
+        self.assertEqual(composition.page_failures(layout_model(page), cues), [])
         expected = [(row["section"], [row["treatment"]] if row["treatment"] else [])
                     for row in fixture.rows]
         self.assertEqual(declared_treatments(page), expected)
@@ -495,44 +573,14 @@ class PassesThePageCheck(CleanBuild):
 
 # ---- D13-A3 --------------------------------------------------------------------------------------
 class ParityDriftTable(CleanBuild):
-    def sections_model(self, page_html):
-        """A LAYOUT_JS-shaped section list read from the markup (the browser measurement stands in)."""
-        body = page_html.split("<body>", 1)[1].rsplit("</body>", 1)[0]
-        tree = assemble._Tree()
-        tree.feed(body)
-        tree.close()
-        out = []
-        for idx, section in enumerate(tree.sections):
-            images = [kid for kid in section.descendants() if kid.tag == "img"]
-            headings = [kid for kid in section.descendants() if kid.tag in ("h1", "h2", "h3", "h4", "h5", "h6")]
-            out.append({
-                "index": idx, "selector": "section", "id": None,
-                "rect": {"left": 0, "top": idx * 1000, "right": 1440, "bottom": idx * 1000 + 900,
-                         "width": 1440, "height": 900},
-                "children": [], "display": "block", "gridColumns": "none", "flexDirection": "row",
-                "images": [{"selector": "img", "rect": {"left": 100, "top": idx * 1000 + 100,
-                                                       "right": 700, "bottom": idx * 1000 + 500,
-                                                       "width": 600, "height": 400},
-                            "width": 600, "height": 400,
-                            "slot": kid.attrs.get("data-image-slot"),
-                            "treatment": kid.treatment(), "subjectZone": None, "clipPath": "none",
-                            "radii": [0, 0, 0, 0]} for kid in images],
-                "texts": [], "bgImages": [], "headRects": [],
-                "treatment": section.attrs.get("data-treatment"),
-                "background": "rgb(250, 246, 237)",
-                "headingFontSize": 32 if headings else None, "bodyFontSize": 18 if headings else None,
-                "contentRects": [],
-            })
-        return out
-
     def test_a3_mockup_and_responsive_page_are_one_build_and_drift_reports_pass(self):
         fixture = self.make()
         fixture.build_and_write()
         page = (fixture.root / "responsive-html/index.html").read_bytes()
         mockup = (fixture.root / "final-mockups/mockup.html").read_bytes()
         self.assertEqual(mockup, page)
-        mockup_sections = self.sections_model(mockup.decode("utf-8"))
-        page_sections = self.sections_model(page.decode("utf-8"))
+        mockup_sections = layout_model(mockup.decode("utf-8"))["sections"]
+        page_sections = layout_model(page.decode("utf-8"))["sections"]
         self.assertEqual(len(page_sections), len(fixture.rows) + 1)  # the closing band is a section too
         failures, table = compare_sheet.compare_section_structures(mockup_sections, page_sections)
         self.assertEqual(failures, [])
