@@ -157,6 +157,20 @@ class SnapshotBindings:
             raise _Stop(self._refused(command, "not_authorized", f"This needs the owner's yes for exactly this: {why}",
                                       "Ask the owner for a yes, then send the request again.", retry="after_owner", **more)) from None
 
+    def _gate_yes(self, command, grant):
+        """The yes as Skill 44's gate compares it, read again now, just before the write child starts.
+        The engine keeps Command Center's request id; the gate knows only the minted one."""
+        read = getattr(getattr(self.authority, "approvals", None), "read_for_write_gate", None)
+        if read is None:
+            raise _Stop(self._refused(command, "not_authorized",
+                                      "The owner's yes cannot be read as Skill 44's gate reads it; nothing was made.",
+                                      "Ask the owner for a yes, then send the request again.", retry="after_owner"))
+        try:
+            return read(command["client_id"], command["run_id"], grant["approval_id"])
+        except Refusal as exc:
+            raise _Stop(self._refused(command, "not_authorized", " ".join(str(exc).split()),
+                                      "Ask the owner for a yes, then send the request again.", retry="after_owner")) from None
+
     def _request(self, action, object_id, plan, undo):
         return records.check_shape("approval_request", {
             "kind": "automation_write", "action": action, "object": {"kind": "binding", "id": object_id}, "plan": safe_line(plan),
@@ -299,13 +313,13 @@ class SnapshotBindings:
     def _make(self, command, lease, request, record, state, row):
         """One write by program: written down first (it is pending already), then made, then bound."""
         grant = self._yes(command, command["target"]["id"])  # asked again as it acts
+        gate_yes = self._gate_yes(command, grant)  # read again, just before the write starts
         name, logical_id = row["name"], row["logical_id"]
         stages = [part for stage in row["definition"]["stages"] for part in ("--stage", stage)]
-        bound = {**{key: command[key] for key in ("client_id", "location_id", "run_id")}, "request": request}
         outcome = self.caf.run_caf(
             ["--location-id", command["location_id"], "pipelines", "create", "--name", name, *stages], settings=WRITE_SETTINGS,
-            environment={"CAF_APPROVAL_ID": grant["approval_id"], "CAF_WRITE_ACTION": command["action"], "CAF_DRAFT_ONLY": "true",
-                         "CAF_OBJECT_KEY": command["target"]["id"], "CAF_PLAN_SHA256": snapshot.digest(bound)})
+            environment={"CAF_APPROVAL_ID": gate_yes["approval_id"], "CAF_WRITE_ACTION": gate_yes["action"], "CAF_DRAFT_ONLY": "true",
+                         "CAF_OBJECT_KEY": gate_yes["object_key"], "CAF_PLAN_SHA256": gate_yes["plan_sha256"]})
         state, looked = copy.deepcopy(state), True
         answer = outcome.data if outcome.ok and isinstance(outcome.data, dict) else {}
         if _is_id(answer.get("id")) and answer.get("verified") is True:
