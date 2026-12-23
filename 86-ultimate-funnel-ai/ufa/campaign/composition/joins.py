@@ -1,0 +1,245 @@
+"""Where one feature's answer becomes the next one's question: counting, sources, reports and learning."""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from datetime import timedelta
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+
+from ufa.core.contracts import records
+from ufa.core.contracts.interfaces import Conflict, NoClient, NotAvailable, Refusal
+from ufa.experiments.backlog import Recommendations
+from ufa.journeys.events.ledger import APPOINTMENT
+from ufa.journeys.forms import intake as form_intake
+from ufa.journeys.payments import ledger as payment_ledger
+from ufa.measurement.metrics import BusinessMetrics
+from ufa.measurement.reconcile import Reconciler
+from ufa.reports.compose import ReportComposer, previous_week
+
+LEDGER_FILE = ("shared-utils", "signature_launch", "design", "learning", "learning_ledger.py")
+CONFIRMED = ("confirmed", "attended")
+
+
+class Counting:
+    """What a journey takes in becomes one line of F36's ledger, in the same transaction. The ledger drops a
+    repeat by its business result, so a callback that comes twice is counted once.
+
+    A line names the version whose form was filled and no experiment: Convert & Flow splits the visitors and
+    keeps the visits, so the engine holds no assignment to join a page test's sign-up to."""
+
+    def __init__(self, store, outcomes, experiments, payments, events, now):
+        self.store, self.outcomes, self.experiments = store, outcomes, experiments
+        self.payments, self.events, self.now = payments, events, now
+
+    def _line(self, scope, kind, key, unit, *, at, status="confirmed", source="convert_and_flow", delivery=None,
+              value=None, environment="live", **about):
+        first = next((line for line in self.outcomes.lines(scope["client_id"], scope["location_id"], scope["run_id"]) or ()
+                      if line["unit_id"] == unit and line["outcome_kind"] == "registration"), {})
+        known = {name: first.get(name) for name in ("page_key", "arm", "audience_tag")}
+        return self.outcomes.record(records.new(
+            "assignment_outcome", **{name: scope[name] for name in records.SCOPE}, record_id=f"{kind}:{key}:{status}", record_type="outcome",
+            unit_id=unit, experiment_id=None, assigned_at=None, consent=about.pop("consent", None) or first.get("consent") or "unknown", release_id=None,
+            event_source=source, first_source=None, latest_source=None, provider_key=delivery, outcome_key=key, outcome_kind=kind,
+            event_at=at, arrived_at=records.time_text(self.now()), status=status, value=value, environment=environment,
+            **{**known, **about}))
+
+    def sign_up(self, submission, *, entries):
+        """Take in one start, abandonment or finished form (F27) and count a finished one once."""
+        with self.store.transaction(submission["client_id"]):
+            taken = form_intake.accept(self.store, submission, entries=entries, now=self.now)
+            if taken["state"] == "registered":
+                kept = self.store.get(submission["client_id"], form_intake.REGISTRATION, taken["registration_id"])["body"]
+                self._line(submission, "registration", taken["registration_id"], kept["contact_id"], at=kept["registered_at"],
+                           delivery=kept["source_record_id"], page_key=kept["page_key"], arm=kept["version"],
+                           audience_tag=kept["audience_tag"], consent=submission.get("consent"))
+        return taken
+
+    def sign_ups(self, client_id, run_id):
+        """Sign-ups for each version (F27); not counted until the owner has proven that the version mark arrives."""
+        return form_intake.report_signups(self.store, client_id, run_id)
+
+    def payment(self, event, **more):
+        """Take in one payment, refund or opt-out webhook (F30) and count a verified sale or refund once."""
+        taken = self.payments.accept_webhook(event, **more)
+        change = taken.get("change")
+        if change and not taken.get("synthetic"):
+            sale = change["type"] == "sale"
+            self._line(event, change["type"], taken["transaction_ref"] if sale else change["source_event_id"], taken["contact_ref"],
+                       at=change["occurred_at"], status="confirmed" if sale else "refunded", source=event["source"], delivery=event["event_id"],
+                       value={"amount_minor": change["amount_minor"], "currency": change["currency"]}, environment=event.get("environment", "live"))
+        return taken
+
+    def booking(self, booking):
+        """Book one appointment (F29) and count it once."""
+        with self.store.transaction(booking["client_id"]):
+            taken = self.events.book(booking)
+            if taken["state"] in ("confirmed", "re_entry"):
+                self._appointment(booking["client_id"], taken["appointment_id"], "booking", "confirmed", booking["booking_source"])
+        return taken
+
+    def attendance(self, mark):
+        """Record who came (F29), from a source that is not the booking, and count it once."""
+        with self.store.transaction(mark["client_id"]):
+            taken = self.events.record_attendance(mark)
+            if not taken["duplicate"]:
+                self._appointment(mark["client_id"], taken["appointment_id"], "attendance", taken["state"], mark["attendance_source"])
+        return taken
+
+    def _appointment(self, client_id, appointment_id, kind, status, source):
+        record = self.store.get(client_id, APPOINTMENT, appointment_id)
+        body = record["body"]
+        self._line(record, kind, appointment_id if kind == "booking" else f"{appointment_id}:attendance", body["contact_id"], status=status,
+                   at=body["booked_at"] if kind == "booking" else body["attended_at"] or records.time_text(self.now()),
+                   source=source, delivery=None, environment=body["environment"])
+
+    def arms(self, experiment, numbers, *, mature_before):
+        """The `outcome_counts` of A and B for F44: visits and sign-ups as Convert & Flow counted them (F42),
+        and the results old enough to judge from the ledger."""
+        page_key, metric = experiment["route"]["page_key"], experiment["outcome"]["metric"]
+        lines = self.outcomes.lines(experiment["client_id"], experiment["location_id"], experiment["run_id"])
+        counts = {}
+        for row in numbers:
+            mine = [line for line in lines or () if line["environment"] == "live" and (line["page_key"], line["arm"]) == (page_key, row["version"])]
+            old = {line["unit_id"] for line in mine if line["event_at"] < mature_before}
+            last = {line["outcome_key"]: line for line in sorted(mine, key=lambda line: line["event_at"])}
+            mature = {}
+            for line in last.values():
+                if line["unit_id"] in old:
+                    mature[line["outcome_kind"]] = mature.get(line["outcome_kind"], 0) + (line["status"] in CONFIRMED)
+            counts[row["version"]] = records.check_shape("outcome_counts", {
+                "assigned": row["visits"], "by_kind": {metric: row["sign_ups"]}, "unattributed": 0,
+                "mature_by_kind": mature if lines is not None else None})
+        return counts["A"], counts["B"]
+
+
+class Sources:
+    """F37's daily check, with the sources a campaign really uses: the engine's own sign-ups always, payments
+    once it has taken one, and Meta when an ad channel of its binding is Meta. A source it does not use
+    would stay missing and hold back every decision."""
+
+    def __init__(self, store, outcomes, meta, now):
+        self.store, self.outcomes, self.meta, self.now = store, outcomes, meta, now
+        self._more, self._made = {}, {}
+
+    def register_source(self, name, read, **kind):
+        """One more source for every campaign, such as a channel the owner has connected (F35)."""
+        if name in self._more or name in ("convert_and_flow", "payments", "meta"):
+            raise Conflict(f"the source {name!r} is already registered")
+        self._more[name] = (read, kind)
+        self._made.clear()
+
+    def reconcile(self, client_id, run_id, period):
+        if not isinstance(client_id, str) or not client_id.strip():
+            raise NoClient("no client is named")
+        campaign = self.store.get(client_id, "campaign", run_id)
+        channels = {b["channel"] for b in self.store.find(client_id, "binding") if campaign and b["location_id"] == campaign["location_id"]}
+        used = (bool(self.store.find(client_id, payment_ledger.KIND_TRANSACTION, run_id=run_id)), "meta" in channels)
+        if used not in self._made:
+            self._made[used] = self._reconciler(*used)
+        return self._made[used].reconcile(client_id, run_id, period)
+
+    def _reconciler(self, payments, meta):
+        made = Reconciler(now=self.now, store=self.store)
+        made.register_source("convert_and_flow", self._sign_ups, authoritative=True)
+        if payments:  # the payment processor is the system of record for sales, as Convert & Flow is for sign-ups
+            payment_ledger.register_source(SimpleNamespace(register_source=partial(made.register_source, authoritative=True)),
+                                           self.store, now=self.now)
+        if meta:
+            self.meta.register_source(made)
+        for name, (read, kind) in self._more.items():
+            made.register_source(name, read, **kind)
+        return made
+
+    def _sign_ups(self, client_id, run_id, period):
+        """What the engine's own ledger holds for the period. Nothing ever recorded is missing, never nought."""
+        campaign = self.store.get(client_id, "campaign", run_id)
+        lines = campaign and self.outcomes.lines(client_id, campaign["location_id"], run_id, period=period)
+        if lines is None:
+            return None
+        results = [line for line in lines if line["environment"] == "live" and line["outcome_key"]]
+        return {"read_at": records.time_text(self.now()), "total": len({line["outcome_key"] for line in results}), "spend": None,
+                "ids": sorted({line[name] for line in results for name in ("outcome_key", "provider_key") if line[name]}), "given_by_owner": False}
+
+
+class AudienceMetrics(BusinessMetrics):
+    """F38's figures, and one more for each audience of the campaign's pages, so a report has a line for each."""
+
+    def figures(self, client_id, run_id, period):
+        found = super().figures(client_id, run_id, period)
+        if found is None:
+            return None
+        pages = {page["page_key"]: page["rules"]["audience_tag"] for destination in self.store.find(client_id, "destination", run_id=run_id)
+                 for page in destination["pages"] if (page["rules"] or {}).get("audience_tag")}
+        campaign = self.store.get(client_id, "campaign", run_id)
+        lines = [line for line in self.outcomes.lines(client_id, campaign["location_id"], run_id, period=period) or ()
+                 if line["environment"] == "live" and line["outcome_kind"] == "registration" and line["status"] in CONFIRMED] if campaign else []
+        for page_key, tag in pages.items():
+            mine = [line["arm"] for line in lines if line["page_key"] == page_key]
+            found.append(records.check_shape("figure", {
+                "name": f"sign_ups_from_{tag}", "value": len(mine), "count": len(mine), "denominator": None, "currency": None,
+                "source": "outcome ledger (F36)", "note": f"version A: {mine.count('A')}, version B: {mine.count('B')}"}))
+        return found
+
+
+class LiveRecommendations(Recommendations):
+    """F41 with the week that has just ended; on its own it reads one fixed example week."""
+
+    def next_change(self, client_id, run_id):
+        bindings = self.store.find(client_id, "binding")
+        self.period = previous_week(self.now(), bindings[0]["timezone"] if len(bindings) == 1 else "UTC")
+        return super().next_change(client_id, run_id)
+
+
+class Reports:
+    """F48's composer for whichever client is asked for, in that client's own time zone and currency."""
+
+    def __init__(self, store, metrics, reconciliation, recommendations, host, now):
+        self.store, self.now = store, now
+        self._make = partial(ReportComposer, store, metrics, reconciliation, recommendations, host, now=now)
+
+    def _of(self, client_id):
+        bindings = self.store.find(client_id, "binding")
+        schedule = self.store.get(client_id, "schedule", "schedule")
+        named = schedule and schedule["body"]["binding_id"]
+        mine = [b for b in bindings if named in (None, b["binding_id"])]
+        if len(mine) > 1:
+            raise Refusal(f"this client has {len(mine)} bindings; name the one its schedule is for")
+        return self._make(binding=mine[0] if mine else None)
+
+    def compose(self, client_id, period, **more):
+        return self._of(client_id).compose(client_id, period, **more)
+
+    def scheduled_summary(self, client_id, **more):
+        return self._of(client_id).scheduled_summary(client_id, **more)
+
+
+class Learning:
+    """D15's learning ledger, one file for each client in that client's own folder of the workspace."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def _of(self, client_id):
+        path = Path(__file__).resolve().parents[4].joinpath(*LEDGER_FILE)
+        module = sys.modules.get("ufa_learning_ledger")
+        if module is None:
+            if not path.is_file():
+                raise NotAvailable("the shared learning ledger is not on this machine")
+            spec = importlib.util.spec_from_file_location("ufa_learning_ledger", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            sys.modules["ufa_learning_ledger"] = module
+        return module.LearningLedger(self.host.run_folder(client_id, "learning-ledger"))
+
+    def next_idea(self, client_id, page_kind, visitor_temperature, *, not_possible=()):
+        return self._of(client_id).next_idea(client_id, page_kind, visitor_temperature, not_possible=not_possible)
+
+    def add(self, decision):
+        return self._of(decision["client_id"]).add(decision)
+
+
+def quality_cutoff(experiment, now):
+    """A first result earlier than this is old enough to judge its quality."""
+    return records.time_text(now - timedelta(days=experiment["quality"]["window_days"]))
