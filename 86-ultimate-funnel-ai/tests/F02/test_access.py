@@ -268,10 +268,10 @@ class TestTheDefaultReaders(unittest.TestCase):
         self.folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
 
-    def access(self, child, *, skills=None, store=None):
+    def access(self, child, *, skills=None):
         self.host = stand_ins.OpenClawHostStandIn(self.folder, child=child, skills={6: "skills/06"} if skills is None else skills)
         binding = binding_record(permitted_operations=["page.install", "page.publish", "records.read"])
-        return access_module.Access(store or store_of(binding), host=self.host, now=stand_ins.Clock())
+        return access_module.Access(store_of(binding), host=self.host, now=stand_ins.Clock())
 
     def states(self, access):
         report = records.check_shape("access_report", access.report("client-a", "binding-a"))
