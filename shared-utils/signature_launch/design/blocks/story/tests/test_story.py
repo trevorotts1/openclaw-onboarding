@@ -323,6 +323,14 @@ class WordsOnAPhoto(unittest.TestCase):
         self.assertIn("background", base)
         self.assertEqual(base["color"], "var(--sl-color-on-ground-dark)")
 
+    def test_a6_the_lightest_scrim_keeps_body_words_readable_on_a_white_photo(self):
+        lightest = min(int(one) for one in re.findall(r"ground-dark\) (\d+)%, transparent", CSS)) / 100
+        for name in ("test_alpha", "test_beta"):
+            palette = _json(DESIGN, "tests", "fixtures", "brand_%s.json" % name)["palette"]
+            behind = "#" + "".join("%02X" % round(int(palette["navy"][i:i + 2], 16) * lightest + 255 * (1 - lightest))
+                                   for i in (1, 3, 5))
+            self.assertGreaterEqual(tokens.contrast(palette["cream"], behind), 4.5, name)
+
     def test_a6_words_on_a_card_or_a_light_field_are_never_bare_body_words(self):
         card = dict(dict(rules(CSS))[".sl-story-card"])
         self.assertEqual((card["background"], card["color"]),

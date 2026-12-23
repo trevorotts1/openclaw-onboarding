@@ -142,7 +142,8 @@
 }
 
 /* Words on a photo: the photo and the scrim share one grid cell, so the frame grows with the words
-   and the words can only sit inside the scrim. */
+   and the words can only sit inside the scrim. No scrim is under 70 percent anywhere: that keeps
+   body words readable (4.5 to 1) on a white photo too. */
 .sl-story-stage {
   position: relative;
   margin: 0;
@@ -218,7 +219,7 @@
 
 /* The photo fades down into the dark panel. */
 .sl-pain-dark-panel .sl-story-scrim {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--sl-color-ground-dark) 60%, transparent), var(--sl-color-ground-dark));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sl-color-ground-dark) 70%, transparent), var(--sl-color-ground-dark));
 }
 
 .sl-pain-dark-panel .sl-story-beneath {
@@ -236,7 +237,7 @@
 }
 
 .sl-why-dark-photo .sl-story-scrim {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--sl-color-ground-dark) 60%, transparent), color-mix(in srgb, var(--sl-color-ground-dark) 90%, transparent));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sl-color-ground-dark) 70%, transparent), color-mix(in srgb, var(--sl-color-ground-dark) 90%, transparent));
 }
 
 .sl-why-texture-band .sl-story-scrim,
@@ -370,7 +371,7 @@
 
   .sl-why-dark-photo .sl-story-scrim {
     align-content: center;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--sl-color-ground-dark) 90%, transparent), color-mix(in srgb, var(--sl-color-ground-dark) 60%, transparent));
+    background: linear-gradient(90deg, color-mix(in srgb, var(--sl-color-ground-dark) 90%, transparent), color-mix(in srgb, var(--sl-color-ground-dark) 70%, transparent));
   }
 
   .sl-pain-dark-panel .sl-story-scrim .sl-story-words,
