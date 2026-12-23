@@ -17,11 +17,15 @@ A move runs in three steps, so two writers never meet:
 A cut after step 1 leaves the source locked and the only holder of the
 campaigns; a cut after step 2 leaves the destination the one side that may
 write. Running the same three steps again finishes the move, and the reverse
-move is the same three steps with the sides swapped.
+move is the same three steps with the sides swapped. A move that is still
+`moving` on both sides may be cancelled with `cancel_move` while the other
+side has not imported it.
 
 A side that a campaign left still reads it but refuses every write through
 this module with the plain reason, for example: "This campaign moved to the
-app. The box no longer writes it."
+app. The box no longer writes it." The dispatcher and the scheduler take the
+same guard as `move=Move(store, side=...)` so no other engine writer can write
+a campaign that has left.
 """
 from __future__ import annotations
 
@@ -236,17 +240,17 @@ class Move:
         return None
 
     def _lock_source(self, client_id, to, move_file, campaigns):
+        """Write the moving stamps; the caller holds the one transaction."""
         exported_at, digest = move_file["exported_at"], move_file["digest"]
-        with self.store.transaction(client_id):
-            for campaign in campaigns:
-                record = self.store.get(client_id, STAMP_KIND, campaign["run_id"])
-                body = record["body"] if record else None
-                if (body and body.get("state") == "moving" and body.get("from") == self.side
-                        and body.get("to") == to and body.get("digest") == digest
-                        and body.get("exported_at") == exported_at):
-                    continue
-                new_body = self._stamp_body("moving", self.side, to, digest, exported_at, self._at())
-                self._put_stamp(campaign, new_body, record)
+        for campaign in campaigns:
+            record = self.store.get(client_id, STAMP_KIND, campaign["run_id"])
+            body = record["body"] if record else None
+            if (body and body.get("state") == "moving" and body.get("from") == self.side
+                    and body.get("to") == to and body.get("digest") == digest
+                    and body.get("exported_at") == exported_at):
+                continue
+            new_body = self._stamp_body("moving", self.side, to, digest, exported_at, self._at())
+            self._put_stamp(campaign, new_body, record)
 
     # ---- the three steps ------------------------------------------------------------------------------
     def export_move(self, client_id, to):
@@ -254,51 +258,99 @@ class Move:
         _named(client_id)
         if to not in SIDES or to == self.side:
             raise Refusal("A campaign moves to the other side, box or app.")
-        campaigns = self.campaigns(client_id)
-        bodies = [self._read_stamp(client_id, campaign["run_id"])[1] for campaign in campaigns]
-        for campaign, body in zip(campaigns, bodies):
-            if body is None:
-                continue
-            if body["state"] == "moving" and (body["from"] != self.side or body["to"] != to):
-                raise Refusal(f"Campaign {campaign['run_id']} is already moving from {_side_words(body['from'])} "
-                              f"to {_side_words(body['to'])}. Finish that move first.")
-            if body["state"] == "moved" and body["to"] != self.side and body["to"] != to:
-                raise Refusal(f"Campaign {campaign['run_id']} moved to {_side_words(body['to'])}; "
-                              "this side cannot move it.")
-        moving = [body for body in bodies if body and body["state"] == "moving"]
-        if moving:
-            exported = {body["exported_at"] for body in moving}
-            digests = {body["digest"] for body in moving}
-            if len(exported) != 1 or len(digests) != 1:
-                raise Refusal("The move stamps of these campaigns disagree. Nothing was changed.")
-            exported_at, stored_digest = next(iter(exported)), next(iter(digests))
-            move_file = self._build_file(client_id, to, campaigns, exported_at)
-            if move_file["digest"] != stored_digest:
-                raise Refusal("The campaigns changed while the move was in progress. Nothing was changed; "
-                              "run the move again.")
+        with self.store.transaction(client_id):
+            campaigns = self.campaigns(client_id)
+            bodies = [self._read_stamp(client_id, campaign["run_id"])[1] for campaign in campaigns]
+            for campaign, body in zip(campaigns, bodies):
+                if body is None:
+                    continue
+                if body["state"] == "moving" and (body["from"] != self.side or body["to"] != to):
+                    raise Refusal(f"Campaign {campaign['run_id']} is already moving from {_side_words(body['from'])} "
+                                  f"to {_side_words(body['to'])}. Finish that move first.")
+                if body["state"] == "moved" and body["to"] != self.side and body["to"] != to:
+                    raise Refusal(f"Campaign {campaign['run_id']} moved to {_side_words(body['to'])}; "
+                                  "this side cannot move it.")
+            moving = [body for body in bodies if body and body["state"] == "moving"]
+            if moving:
+                exported = {body["exported_at"] for body in moving}
+                digests = {body["digest"] for body in moving}
+                if len(exported) != 1 or len(digests) != 1:
+                    raise Refusal("The move stamps of these campaigns disagree. Nothing was changed.")
+                exported_at, stored_digest = next(iter(exported)), next(iter(digests))
+                move_file = self._build_file(client_id, to, campaigns, exported_at)
+                if move_file["digest"] != stored_digest:
+                    raise Refusal("The campaigns changed while the move was in progress. Nothing was changed; "
+                                  "run the move again.")
+                self._lock_source(client_id, to, move_file, campaigns)
+                return move_file
+            completed = bool(campaigns) and all(body and body["state"] == "moved" and body["to"] == to
+                                                for body in bodies)
+            if completed:
+                exported = {body["exported_at"] for body in bodies}
+                digests = {body["digest"] for body in bodies}
+                if len(exported) != 1 or len(digests) != 1:
+                    raise Refusal("The move stamps of these campaigns disagree. Nothing was changed.")
+                exported_at, stored_digest = next(iter(exported)), next(iter(digests))
+                move_file = self._build_file(client_id, to, campaigns, exported_at)
+                if move_file["digest"] != stored_digest:
+                    raise Refusal(f"These campaigns moved to {_side_words(to)}. "
+                                  f"{_here_words(self.side)} no longer writes them.")
+                return move_file
+            busy = self._busy_jobs(client_id, campaigns)
+            if busy is not None:
+                run_id, job = busy
+                raise Refusal(f"Campaign {run_id} has a job running ({job['job_id']}, {job['state']}). "
+                              "Wait for the job to end or stop it before moving.")
+            move_file = self._build_file(client_id, to, campaigns, self._at())
             self._lock_source(client_id, to, move_file, campaigns)
             return move_file
-        completed = bool(campaigns) and all(body and body["state"] == "moved" and body["to"] == to
-                                            for body in bodies)
-        if completed:
-            exported = {body["exported_at"] for body in bodies}
-            digests = {body["digest"] for body in bodies}
-            if len(exported) != 1 or len(digests) != 1:
+
+    def cancel_move(self, client_id, to, other_imported=None):
+        """Release this side's `moving` stamps when the other side has not imported the move.
+
+        `other_imported(client_id, run_ids, digest)` is the caller-supplied function that gives the other
+        side's answer: True when it has already imported this move. Every campaign must carry a `moving`
+        stamp from this side to `to`; a stamp already `moved` to another side refuses the cancel. After a
+        cancel this side writes again and a fresh export starts a new move.
+        """
+        _named(client_id)
+        if to not in SIDES or to == self.side:
+            raise Refusal("A campaign moves to the other side, box or app.")
+        if not callable(other_imported):
+            raise Refusal("Cancelling a move needs the other side's answer first.")
+        with self.store.transaction(client_id):
+            campaigns = self.campaigns(client_id)
+            if not campaigns:
+                raise Refusal("There is no campaign to cancel a move for.")
+            stamps = []
+            for campaign in campaigns:
+                record, body = self._read_stamp(client_id, campaign["run_id"])
+                if record is None:
+                    raise Refusal(f"Campaign {campaign['run_id']} is not moving.")
+                if body["state"] == "moved" and body["to"] != self.side:
+                    raise Refusal(f"Campaign {campaign['run_id']} moved to {_side_words(body['to'])}; "
+                                  "its move cannot be cancelled.")
+                if body["state"] != "moving" or body["from"] != self.side or body["to"] != to:
+                    raise Refusal(f"Campaign {campaign['run_id']} is not moving from {_side_words(self.side)} "
+                                  f"to {_side_words(to)}; there is nothing to cancel.")
+                stamps.append((campaign, record, body))
+            digests = {body["digest"] for _, _, body in stamps}
+            exported = {body["exported_at"] for _, _, body in stamps}
+            if len(digests) != 1 or len(exported) != 1:
                 raise Refusal("The move stamps of these campaigns disagree. Nothing was changed.")
-            exported_at, stored_digest = next(iter(exported)), next(iter(digests))
-            move_file = self._build_file(client_id, to, campaigns, exported_at)
-            if move_file["digest"] != stored_digest:
-                raise Refusal(f"These campaigns moved to {_side_words(to)}. "
-                              f"{_here_words(self.side)} no longer writes them.")
-            return move_file
-        busy = self._busy_jobs(client_id, campaigns)
-        if busy is not None:
-            run_id, job = busy
-            raise Refusal(f"Campaign {run_id} has a job running ({job['job_id']}, {job['state']}). "
-                          "Wait for the job to end or stop it before moving.")
-        move_file = self._build_file(client_id, to, campaigns, self._at())
-        self._lock_source(client_id, to, move_file, campaigns)
-        return move_file
+            digest = next(iter(digests))
+            run_ids = [campaign["run_id"] for campaign in campaigns]
+            if other_imported(client_id, run_ids, digest):
+                raise Refusal(f"{_here_words(to)} already imported this move. Finish it there; "
+                              f"the {self.side} cannot cancel it.")
+            at = self._at()
+            for campaign, record, body in stamps:
+                new_body = self._stamp_body("moved", body["from"], self.side, body["digest"], body["exported_at"], at)
+                self._put_stamp(campaign, new_body, record)
+        return {"state": "cancelled", "from": self.side, "to": to, "company_id": client_id, "digest": digest,
+                "run_ids": run_ids, "cancelled": len(stamps),
+                "message": f"Cancelled the move of {len(stamps)} campaign(s) to the {to}; "
+                           f"the {self.side} writes them again."}
 
     def _store_campaign(self, client_id, campaign):
         """Store a carried campaign unchanged, filling F04's missing earlier revisions when it has none."""

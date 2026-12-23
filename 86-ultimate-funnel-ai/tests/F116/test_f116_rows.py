@@ -2,14 +2,19 @@
 import copy
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import move_fixtures as fx  # noqa: E402
+from ufa.campaign.commands import Dispatcher  # noqa: E402
+from ufa.campaign.commands.pending import run_pending  # noqa: E402
 from ufa.campaign.move import check_move_file, move_digest  # noqa: E402
+from ufa.core.contracts import stand_ins, tables  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
+from ufa.operations.scheduler import Scheduler  # noqa: E402
 
 BOX_MOVED_TO_APP = "This campaign moved to the app. The box no longer writes it."
 BOX_MOVING_TO_APP = "This campaign is moving to the app. The box no longer writes it."
@@ -446,6 +451,184 @@ class TestF116A4JobHold(MoveCase):
         world.box.move.import_move(back)
         world.app.move.finish_move(back)
         self.assertOnlyWritable(world, "box")
+
+
+class PendingAccess:
+    """Just enough of the access module for the pending-commands script to list queued commands."""
+
+    def __init__(self, pending):
+        self.pending = pending
+
+    def run_view(self, client_id, run_id):
+        return {"pending_actions": list(self.pending)}
+
+
+class TestF116A2EngineGuard(MoveCase):
+    """F116-A2: the dispatcher and the scheduler honour the move guard, not only Move's own five writes."""
+
+    def ordered(self, side):
+        return Dispatcher(side.store, side.clock, move=side.move)
+
+    def test_a_moved_campaign_refuses_commands_at_the_door_and_the_new_owner_runs_them(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        world.move_to_app()
+        cmd = fx.command()
+        refused = self.ordered(world.box).submit(cmd)
+        self.assertEqual(("refused", "conflict"), (refused["state"], refused["failure_code"]))
+        self.assertEqual(BOX_MOVED_TO_APP, refused["message"])
+        self.assertEqual("Open this campaign on the side it moved to.", refused["recovery_action"])
+        self.assertEqual(1, world.box.store.get("client-a", "campaign", "run-a")["revision"])
+        self.assertIsNone(world.box.store.result_of("client-a", cmd["request_key"]), "no command was begun")
+        self.assertEqual([], world.box.store.open_commands("client-a", "run-a"))
+        self.assertEqual([], world.box.store.events("client-a", "run-a"), "no event was written on the side it left")
+        self.assertEqual([], world.box.store.jobs("client-a", "run-a"))
+
+        done = self.ordered(world.app).submit(cmd)
+        self.assertEqual("done", done["state"], done["message"])
+        kept = world.app.store.get("client-a", "campaign", "run-a")
+        self.assertEqual(("drive_it_myself", 2), (kept["working_mode"], kept["revision"]))
+        self.assertEqual(1, world.box.store.get("client-a", "campaign", "run-a")["revision"], "the box copy never moved")
+
+    def test_a_campaign_moving_out_refuses_commands_at_the_door(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        world.box.move.export_move("client-a", to="app")
+        cmd = fx.command()
+        refused = self.ordered(world.box).submit(cmd)
+        self.assertEqual(("refused", "conflict"), (refused["state"], refused["failure_code"]))
+        self.assertEqual(BOX_MOVING_TO_APP, refused["message"])
+        self.assertEqual(1, world.box.store.get("client-a", "campaign", "run-a")["revision"])
+        self.assertIsNone(world.box.store.result_of("client-a", cmd["request_key"]))
+        self.assertEqual([], world.box.store.events("client-a", "run-a"))
+
+    def test_the_pending_commands_script_also_refuses_a_moved_campaign_and_writes_nothing(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        world.move_to_app()
+        cmd = dict(fx.command(), source_channel="command_center")
+        dispatcher = Dispatcher(world.box.store, world.clock, move=world.box.move, access=PendingAccess([cmd]))
+        results = run_pending(dispatcher, "client-a")
+        self.assertEqual([("refused", "conflict")], [(r["state"], r["failure_code"]) for r in results])
+        self.assertEqual(BOX_MOVED_TO_APP, results[0]["message"])
+        self.assertIsNone(world.box.store.result_of("client-a", cmd["request_key"]))
+        self.assertEqual([], world.box.store.events("client-a", "run-a"))
+        self.assertEqual(1, world.box.store.get("client-a", "campaign", "run-a")["revision"])
+
+    def test_a_dispatcher_built_with_no_move_behaves_as_before(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        plain = Dispatcher(world.box.store, world.clock)
+        self.assertIsNone(plain.move)
+        result = plain.submit(fx.command())
+        self.assertEqual("done", result["state"], result["message"])
+        kept = world.box.store.get("client-a", "campaign", "run-a")
+        self.assertEqual(("drive_it_myself", 2), (kept["working_mode"], kept["revision"]))
+        self.assertEqual(["step", "mode", "step"], [e["event_type"] for e in world.box.store.events("client-a", "run-a")])
+
+
+def _app_imported(world):
+    def answer(client_id, run_ids, digest):
+        for run_id in run_ids:
+            stamp = world.app.move.stamp(client_id, run_id)
+            if not (stamp and stamp["state"] == "moved" and stamp["to"] == "app" and stamp["digest"] == digest):
+                return False
+        return True
+    return answer
+
+
+class TestF116ExportTransactionAndCancel(MoveCase):
+    """F116 defect 2: export reads and locks in one transaction; a stuck moving lock can be cancelled."""
+
+    def test_a_campaign_changed_after_export_is_cancelled_and_the_next_export_succeeds(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        first = world.box.move.export_move("client-a", to="app")
+        changed = dict(copy.deepcopy(fx.FIXTURE_CAMPAIGN), revision=2, goal="Changed after export")
+        world.box.store.put("campaign", changed)  # what slipped in between the read and the lock before the fix
+        self.assertRefused("The campaigns changed while the move was in progress. Nothing was changed; run the move again.",
+                           lambda: world.box.move.export_move("client-a", to="app"))
+        self.assertRefused(BOX_MOVING_TO_APP, lambda: world.box.move.save_campaign(dict(changed, revision=3)))
+
+        cancelled = world.box.move.cancel_move("client-a", "app", _app_imported(world))
+        self.assertEqual(("cancelled", "box", "app", 1), (cancelled["state"], cancelled["from"], cancelled["to"], cancelled["cancelled"]))
+        self.assertEqual({"state": "moved", "from": "box", "to": "box", "digest": first["digest"],
+                          "exported_at": first["exported_at"], "at": "2026-12-22T14:30:00Z"},
+                         world.box.move.stamp("client-a", "run-a"))
+        self.assertEqual(changed, world.box.move.get_campaign("client-a", "run-a"))
+        self.assertTrue(world.box.move.is_writable("client-a", "run-a"))
+        self.assertFalse(world.app.move.is_writable("client-a", "run-a"))
+
+        written = dict(changed, revision=3, goal="Written again on the box")
+        world.box.move.save_campaign(written)
+        world.clock.forward(60)
+        second = world.box.move.export_move("client-a", to="app")
+        self.assertEqual([written], second["campaigns"])
+        self.assertEqual("2026-12-22T14:31:00Z", second["exported_at"])
+        self.assertNotEqual(first["digest"], second["digest"])
+        self.assertEqual(("moving", "box", 3), (world.box.move.stamp("client-a", "run-a")["state"],
+                                                 world.box.move.stamp("client-a", "run-a")["from"],
+                                                 world.box.store.get("client-a", "campaign_move", "run-a")["revision"]))
+        world.app.move.import_move(second)
+        world.box.move.finish_move(second)
+        self.assertOnlyWritable(world, "app")
+        self.assertEqual([written], world.app.move.campaigns("client-a"))
+
+    def test_cancel_move_after_the_app_imported_is_refused(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        move_file = world.box.move.export_move("client-a", to="app")
+        world.app.move.import_move(move_file)
+        self.assertRefused("The app already imported this move. Finish it there; the box cannot cancel it.",
+                           lambda: world.box.move.cancel_move("client-a", "app", _app_imported(world)))
+        self.assertEqual("moving", world.box.move.stamp("client-a", "run-a")["state"])
+        self.assertFalse(world.box.move.is_writable("client-a", "run-a"))
+        self.assertOnlyWritable(world, "app")
+        world.box.move.finish_move(move_file)
+        self.assertEqual("moved", world.box.move.stamp("client-a", "run-a")["state"])
+
+    def test_cancel_move_needs_the_other_sides_answer_and_a_moving_source_stamp(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        move_file = world.box.move.export_move("client-a", to="app")
+        self.assertRefused("Cancelling a move needs the other side's answer first.",
+                           lambda: world.box.move.cancel_move("client-a", "app"))
+        self.assertRefused("There is no campaign to cancel a move for.",
+                           lambda: world.app.move.cancel_move("client-a", "box", _app_imported(world)))
+        self.assertEqual("moving", world.box.move.stamp("client-a", "run-a")["state"])
+        self.assertEqual(move_file, world.box.move.export_move("client-a", to="app"))
+
+
+class TestF116SchedulerGuard(MoveCase):
+    """F116-A2: timed work skips a campaign that has left and still runs one that stayed."""
+
+    def test_the_scheduler_tick_skips_a_moved_run_and_runs_one_that_stayed(self):
+        world = fx.World(self).seed(copy.deepcopy(fx.FIXTURE_CAMPAIGN))
+        world.move_to_app()
+        world.box.move.save_campaign(fx.campaign("run-b"))
+        world.box.store.put("binding", copy.deepcopy(tables.examples()["contracts"]["binding"]))
+        calls = {"recovery": [], "reconcile": []}
+
+        class Recovery:
+            def run_checks(self, client_id, run_id):
+                calls["recovery"].append((client_id, run_id))
+                return []
+
+        class Reconciler(stand_ins.ReconciliationStandIn):
+            def reconcile(self, client_id, run_id, period):
+                calls["reconcile"].append((client_id, run_id, period))
+                return super().reconcile(client_id, run_id, period)
+
+        scheduler = Scheduler(host=world.box.host, store=world.box.store, recovery=Recovery(),
+                              reconciliation=Reconciler(), reports=None, approvals=None, report_delivery=None,
+                              now=world.clock, move=world.box.move)
+        self.assertIs(scheduler.move, world.box.move)
+        scheduler.configure("client-a", opt_outs=["weekly_report"])
+        world.clock.time = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+        summary = scheduler.tick("client-a")
+
+        self.assertEqual([("client-a", "run-b")], calls["recovery"])
+        self.assertEqual([("client-a", "run-b", {"start": "2026-12-22T05:00:00Z", "end": "2026-12-23T05:00:00Z"})],
+                         calls["reconcile"])
+        self.assertEqual(["health_check run-b: 0 alerts changed.",
+                          "daily_import run-b 2026-12-22: not trusted yet, 0 gaps, 0 unmatched."], summary["ran"])
+        self.assertEqual(["2026-12-22:run-b"],
+                         [record["record_id"] for record in world.box.store.find("client-a", "daily_reconciliation")])
+        self.assertEqual([], world.box.store.events("client-a", "run-a"), "timed work wrote nothing for the moved run")
+        self.assertEqual(1, len([e for e in world.box.store.events("client-a", "run-b") if e["event_type"] == "check_in"]))
 
 
 if __name__ == "__main__":

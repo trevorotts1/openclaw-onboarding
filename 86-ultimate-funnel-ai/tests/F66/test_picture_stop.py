@@ -142,6 +142,7 @@ class TestA6Stop(fx.World):
         result = self.dispatcher.submit(stop)
 
         self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual("Stopped. 2 not started and cancelled, 2 already finished, 2 could not be stopped.", result["message"])
         self.assertEqual(1, self.authority.interrupts, "phase one's interrupt was called once")
         details = result["details"]
         self.assertEqual([waiting_job["job_id"]], details["stopped_jobs"])
@@ -200,6 +201,7 @@ class TestA6Stop(fx.World):
 
         stopped = self.dispatcher.submit(fx.command("campaign.stop", 9))
         self.assertEqual("done", stopped["state"], stopped["message"])
+        self.assertEqual("Stopped. 2 not started and cancelled, 1 already sent and still being checked.", stopped["message"])
         self.assertEqual(1, self.authority.interrupts)
         self.assertEqual({"stopped_jobs": [waiting["job_id"]], "cancelled_commands": ["command-8"],
                           "to_reconcile": ["command-7"]}, stopped["details"])

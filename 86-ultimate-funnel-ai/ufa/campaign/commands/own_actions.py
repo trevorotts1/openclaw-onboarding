@@ -129,10 +129,12 @@ class OwnActions:
                 [f"Could not stop {action_words(command_id)}; already sent and the answer is not known ({command_id})"
                  for command_id in waiting]
                 + [f"Could not stop {step_words(job_id)}; already running ({job_id})" for job_id in running_jobs])]
-        return self._done(command,
-                          f"Stopped. {len(stopped_jobs) + len(cancelled)} not started and cancelled, "
-                          f"{len(finished_jobs) + len(finished_commands)} already finished, "
-                          f"{len(waiting) + len(running_jobs)} could not be stopped.", details)
+        message = (f"Stopped. {len(stopped_jobs) + len(cancelled)} not started and cancelled, "
+                   f"{len(finished_jobs) + len(finished_commands)} already finished, "
+                   f"{len(waiting) + len(running_jobs)} could not be stopped." if origin else
+                   f"Stopped. {len(stopped_jobs) + len(cancelled)} not started and cancelled, "
+                   f"{len(waiting)} already sent and still being checked.")
+        return self._done(command, message, details)
 
     def _queued(self, client_id, run_id):
         """The commands Command Center holds for this run and no other."""
