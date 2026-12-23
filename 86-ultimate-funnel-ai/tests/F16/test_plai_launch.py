@@ -12,6 +12,7 @@ from fixtures import (WORKSPACE, FakeMcp, binding, brief_missing, brief_of, buil
                       paid_launch_approval)
 from ufa.adapters.plai.draft import Plai  # noqa: E402
 from ufa.core.contracts import records, stand_ins  # noqa: E402
+from ufa.core.contracts.interfaces import NotAvailable, Refusal  # noqa: E402
 
 _DEFAULT = object()
 
@@ -317,12 +318,43 @@ class TestDraftPaths(unittest.TestCase):
 class TestLaunchOutcomes(unittest.TestCase):
 
     def test_a_launch_refused_by_plai_is_failed_and_not_stored(self):
-        mcp = FakeMcp(drafts={"draft-1": draft_fields_for()}, launch_answer={"refused": True})
+        """Not stored as a launch: the one record says rejected, so the draft can be launched again."""
+        cases = (
+            ({"refused": True}, "provider_refused"),
+            (Refusal("PLAi says no"), "provider_refused"),
+            (NotAvailable("the connection is off"), "unavailable"),
+            ({"platform_status": "rejected", "provider_ref": "campaign-3"}, "provider_refused"),
+        )
+        for answer, code in cases:
+            mcp = FakeMcp(drafts={"draft-1": draft_fields_for()}, launch_answer=answer)
+            plai = build(self, mcp=mcp)
+            result = records.check("result", plai.handle(launch_command()))
+            self.assertEqual(("failed", code), (result["state"], result["failure_code"]), answer)
+            self.assertTrue(result["recovery_action"], answer)
+            stored = self.store.find("client-a", "plai_launch")
+            self.assertEqual(["rejected"], [r["body"]["platform_status"] for r in stored], answer)
+            mcp.launch_answer = {"platform_status": "submitted", "provider_ref": "campaign-4"}
+            again = records.check("result", plai.handle(launch_command(command_id="command-2", request_key="request-2")))
+            self.assertEqual("done", again["state"], again["message"])
+            self.assertEqual(2, mcp.calls.count("launch"), "a launch PLAi did not take can be tried again")
+            stored = self.store.find("client-a", "plai_launch")
+            self.assertEqual(["submitted"], [r["body"]["platform_status"] for r in stored], answer)
+
+    def test_a_launch_is_recorded_before_it_is_sent(self):
+        mcp = FakeMcp(drafts={"draft-1": draft_fields_for()}, launch_answer=TimeoutError("no answer"))
         plai = build(self, mcp=mcp)
+        put = self.store.put
+
+        def put_without_launches(kind, record):
+            if kind == "plai_launch":
+                raise Refusal("the launch record cannot be stored")
+            return put(kind, record)
+
+        self.store.put = put_without_launches
         result = records.check("result", plai.handle(launch_command()))
-        self.assertEqual(("failed", "provider_refused"), (result["state"], result["failure_code"]))
+        self.assertEqual(("failed", "unavailable"), (result["state"], result["failure_code"]))
         self.assertTrue(result["recovery_action"])
-        self.assertEqual([], self.store.find("client-a", "plai_launch"))
+        self.assertEqual(0, mcp.calls.count("launch"), "a launch that cannot be recorded is never sent")
 
     def test_a_launch_whose_answer_never_came_is_unknown_and_is_not_sent_again(self):
         mcp = FakeMcp(drafts={"draft-1": draft_fields_for()}, launch_answer=TimeoutError("no answer"))

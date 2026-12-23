@@ -674,11 +674,12 @@ class Plai:
         problem = self._workspace(command, at, transport, binding)
         if problem:
             return problem
-        # 7. one launch per draft; an unknown earlier answer is reconciled before anything is sent again
+        # 7. one launch per draft; an unknown earlier answer is reconciled before anything is sent again.
+        #    A rejected one was never taken by PLAi, so it counts as no launch.
         launch_id = _launch_id(draft_ref)
         prior = self.store.get(command["client_id"], LAUNCH_KIND, launch_id)
-        if prior:
-            prior_body = prior.get("body") or {}
+        prior_body = (prior or {}).get("body") or {}
+        if prior and prior_body.get("platform_status") != "rejected":
             if prior_body.get("platform_status") == "unknown":
                 return self._unknown(command, at,
                                      "A previous launch of this draft has no known answer; read PLAi before launching again.",
@@ -704,17 +705,22 @@ class Plai:
                                 "The reopened PLAi draft does not match the approved fields; nothing was launched.",
                                 "Reconcile the draft in PLAi and draft it again before launching.",
                                 details={"draft_ref": draft_ref, "differences": found})
-        # 9. launch through the proven connection
+        # 9. launch through the proven connection; recorded first, so a later request always sees it
         problem = self._screen_problem(command, at, transport, "launch")
         if problem:
             return problem
         payload = {"draft_ref": draft_ref, "budget": budget, "channel": channel, "ad_set_id": target["id"],
                    "ad_workspace_id": binding["ad_workspace_id"], "ad_account_id": binding["ad_account_id"]}
+        if not self._record_launch(command, at, draft_ref, channel, target["id"], budget, "unknown", None):
+            return self._failed(command, at, "unavailable", "The launch could not be recorded before sending, so nothing was sent.",
+                                "Check the store and try again.")
         kind, answer = _call(transport.launch, payload)
         if kind == "unavailable":
+            self._record_launch(command, at, draft_ref, channel, target["id"], budget, "rejected", None)
             return self._failed(command, at, "unavailable", "PLAi's connection is not available to launch the ad; nothing was sent.",
                                 "Check the proven PLAi connection and try again.")
         if kind == "refused":
+            self._record_launch(command, at, draft_ref, channel, target["id"], budget, "rejected", None)
             return self._failed(command, at, "provider_refused", "PLAi refused the launch; nothing is running.",
                                 "Read what PLAi says before trying again.")
         if kind == "no_answer" or answer is None or (
@@ -724,6 +730,7 @@ class Plai:
                                  "Read the campaign in PLAi before sending anything again; never launch it twice.")
         if not isinstance(answer, dict) or answer.get("state") == "refused" or answer.get("refused") is True:
             if isinstance(answer, dict) and answer.get("refused") is True:
+                self._record_launch(command, at, draft_ref, channel, target["id"], budget, "rejected", None)
                 return self._failed(command, at, "provider_refused", "PLAi refused the launch; nothing is running.",
                                     "Read what PLAi says before trying again.")
             self._record_launch(command, at, draft_ref, channel, target["id"], budget, "unknown", None)
@@ -735,6 +742,7 @@ class Plai:
             return self._unknown(command, at, "PLAi's launch status was not one it may report; the ad may or may not be running.",
                                  "Read the campaign in PLAi before sending anything again; never launch it twice.")
         if status == "rejected":
+            self._record_launch(command, at, draft_ref, channel, target["id"], budget, "rejected", None)
             return self._failed(command, at, "provider_refused", "PLAi rejected the launch; nothing is running.",
                                 "Read what PLAi says and repair the ad before drafting it again.")
         if status == "unknown":
