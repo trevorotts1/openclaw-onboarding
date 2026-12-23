@@ -400,6 +400,14 @@ class TestA2FailurePaths(MediaCase):
                          (result["state"], result["failure_code"], result["retry"]))
         self.assertEqual([], self.child.calls)
 
+    def test_a_zero_digest_on_the_creative_is_not_a_pass(self):
+        image = {**contract_tests.example("creative")["image"], "sha256": "0" * 64}
+        self.store.put("creative", contract_tests.example("creative", creative_id="creative-1", image=image))
+        result = self.media.handle(command_for(target={"kind": "creative", "id": "creative-1"}))
+        self.assertEqual(("refused", "check_failed"), (result["state"], result["failure_code"]))
+        self.assertIn("digest stored on the creative", result["message"])
+        self.assertEqual([], self.child.calls)
+
     def test_a_provider_refusal_is_told_with_a_recovery_step(self):
         media, host, store, clock, child = build(child=ScriptedChild(upload_world="refuses"))
         result = media.handle(command_for())

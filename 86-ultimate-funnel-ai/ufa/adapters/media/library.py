@@ -195,7 +195,7 @@ class Media:
             if not creative:
                 raise _stop("missing_prerequisite", "The creative this picture belongs to is not stored for this client.")
             image = creative.get("image")
-            if isinstance(image, dict) and image.get("sha256") not in (actual, quality.PLACEHOLDER_SHA256):
+            if isinstance(image, dict) and image.get("sha256") != actual:
                 raise _stop("check_failed", "This picture does not match the digest stored on the creative.",
                             retry="after_fresh_diff", recovery="Use the picture made for this creative.")
             return creative["overlay"]

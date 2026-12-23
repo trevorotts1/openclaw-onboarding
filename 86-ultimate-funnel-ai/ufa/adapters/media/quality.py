@@ -11,8 +11,6 @@ import math
 import re
 
 PASS_AVERAGE = 8.5
-# The frozen contract examples use 64 zeros until a real file is hashed.
-PLACEHOLDER_SHA256 = "0" * 64
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
 
