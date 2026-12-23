@@ -1350,6 +1350,28 @@ class UpdaterSkip(Consolidated):
         self.assertIn("already consolidated", out, out)
         self.assertIn("STATUS=consolidated", out, out)
 
+
+class CronStoreEmpty(unittest.TestCase):
+    """An empty cron_jobs table is not a readable store (Linux e2e shape B
+    second pass: every CLI job read as 'only in the CLI list')."""
+
+    def test_empty_cron_table_reads_as_no_store(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "state" / "openclaw.sqlite"
+            db.parent.mkdir(parents=True)
+            con = sqlite3.connect(str(db))
+            con.execute("CREATE TABLE cron_jobs (job_json TEXT, sort_order INTEGER)")
+            con.commit(); con.close()
+            self.assertEqual(conv._cron_jobs_from_db(root), ([], False))
+            con = sqlite3.connect(str(db))
+            con.execute("INSERT INTO cron_jobs VALUES (?, 0)", ('{"id": "j1"}',))
+            con.commit(); con.close()
+            jobs, ok = conv._cron_jobs_from_db(root)
+            self.assertTrue(ok)
+            self.assertEqual([j["id"] for j in jobs], ["j1"])
+
+
 del Consolidated  # a base class, not a test case
 if __name__ == "__main__":
     unittest.main(verbosity=2)

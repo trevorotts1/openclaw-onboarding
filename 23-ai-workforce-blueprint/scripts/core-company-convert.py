@@ -2106,7 +2106,9 @@ def _cron_jobs_from_db(root):
                 jobs.append(job)
             else:
                 skipped += 1
-        if rows and not jobs:
+        if not rows:
+            continue  # an empty table vouches for nothing: keep looking
+        if not jobs:
             return [], False  # every selected row failed: unreadable, never zero
         return jobs, True
     return [], False
@@ -10540,7 +10542,7 @@ def _prove_gate(box):
             _passed, checks, _result, _board = _prove_checks(box)
     except Exception as exc:  # noqa: BLE001 - an unreadable proof is unproven, never consolidated
         return ["prove unreadable: %s" % exc]
-    return ["%d %s: %s" % (c["n"], c["name"], " ".join(str(c["detail"]).split())[:220])
+    return ["%d %s: %s" % (c["n"], c["name"], " ".join(str(c["detail"]).split())[:400])
             for c in checks if not c["ok"]]
 
 

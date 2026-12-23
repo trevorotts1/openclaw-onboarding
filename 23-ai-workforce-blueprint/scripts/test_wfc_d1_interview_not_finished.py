@@ -80,6 +80,11 @@ class InterviewNotFinished(unittest.TestCase):
 
     def _norm(self, value, root):
         text = json.dumps(value, sort_keys=True)
+        # Wall-clock stamps differ between the two runs by seconds; they are
+        # not part of "converts exactly like".
+        import re as _re
+        text = _re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^\"]*", "<TS>", text)
+        text = _re.sub(r"(?<=\D)1[67]\d{8}(?=\D)", "0", text)
         for prefix in sorted({str(Path(root).resolve()), str(Path(root).parent.resolve()),
                               str(root), str(Path(root).parent)},
                              key=len, reverse=True):
