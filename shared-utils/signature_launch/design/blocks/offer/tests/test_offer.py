@@ -144,7 +144,7 @@ def rules(css):
     return found
 
 
-KEYWORDS = set("""grid block none auto calc minmax repeat relative absolute start center solid thin round cover pointer
+KEYWORDS = set("""grid block none auto calc minmax repeat relative absolute start end center solid thin round cover pointer
 border-box break-word polygon currentColor inherit""".split())
 LENGTHS = re.compile(r"(font-size|line-height|letter-spacing|gap|(padding|margin|inset|border)\b.*|(max-|min-)?(width|height)"
                      r"|box-shadow)$")
@@ -237,6 +237,19 @@ class Marks(unittest.TestCase):
             found = tokens.resolve_tokens(brand, foundation=True)
             for ground, text in found["foundation"]["readable_text"].items():
                 self.assertGreaterEqual(tokens.contrast(text, found["colors"][ground]), 4.5)
+
+
+    def test_a1_each_shape_is_drawn_as_the_treatment_says(self):
+        drawn = {}
+        for media, selector, declared in rules(CSS):
+            for one in re.findall(r'data-treatment="([\w-]+)"\]$', selector) if not media else []:
+                drawn[one] = declared
+        self.assertEqual((drawn["mask-circle"]["border-radius"], drawn["mask-circle"]["aspect-ratio"]), ("50%", "1"))
+        self.assertEqual(drawn["mask-pill"]["border-radius"], "var(--sl-radius-pill)")
+        self.assertEqual(drawn["mask-arch"]["border-radius"], "var(--sl-radius-pill) var(--sl-radius-pill) 0 0")
+        self.assertRegex(drawn["mask-diagonal"]["clip-path"], r"^polygon\(")
+        self.assertLessEqual({p["treatment"] for s in offer.BLOCKS.values() for p in s["pictures"].values()
+                              if p["treatment"].startswith("mask-")}, set(drawn))
 
 
 class Stylesheet(unittest.TestCase):

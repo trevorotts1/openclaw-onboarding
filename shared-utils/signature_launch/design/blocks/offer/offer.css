@@ -3,8 +3,9 @@
  * (owner: S71, design system 2). Include it after tokens.page_css().
  *
  * The rules outside a media query are the phone: one column. Wider screens
- * add to them. Every color, size and gap is a --sl- token of the client's
- * brand, and every selector starts at .sl-offer, so nothing outside a section
+ * add to them (a media query cannot read a token, so its width is the one
+ * number written out). Every color, size and gap is a --sl- token of the
+ * client's brand, and every selector starts at .sl-offer, so nothing outside a section
  * changes. --sl-offer-rule is the one variable set here: the line between
  * entries, the brand's hairline on the light ground and the text color on the
  * dark one, where the hairline would not show.
@@ -203,7 +204,9 @@
   font-size: var(--sl-text-subheading);
 }
 
-/* ---------- Pictures: each one drawn with the treatment it is marked with */
+/* ---------- Pictures: each one drawn with the treatment it is marked with.
+   Style A's corner tokens are all 0; Skill 71 forbids that style the shaped
+   treatments, so no arch or pill is asked of it. */
 
 .sl-offer .sl-offer-photo,
 .sl-offer .sl-offer-portrait {
@@ -218,6 +221,7 @@
 
 .sl-offer .sl-offer-portrait {
   width: calc(var(--sl-space-10) * 1.5);
+  max-width: 100%;
 }
 
 .sl-offer .sl-offer-beside > .sl-offer-portrait {
@@ -327,7 +331,8 @@
     padding: var(--sl-space-7);
   }
 
-  .sl-offer .sl-offer-inner:not(.sl-offer-beside) > .sl-offer-list[data-columns] {
+  .sl-offer .sl-offer-inner:not(.sl-offer-beside) > .sl-offer-list[data-columns],
+  .sl-offer[data-block="what-icon-rows"] .sl-offer-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--sl-space-8);
   }
@@ -339,7 +344,11 @@
     align-items: center;
   }
 
-  .sl-offer .sl-offer-beside > .sl-offer-portrait {
+  .sl-offer .sl-offer-portrait[data-treatment="mask-pill"] {
+    width: calc(var(--sl-space-10) * 3);
+  }
+
+  .sl-offer .sl-offer-beside > .sl-offer-portrait[data-treatment] {
     width: 100%;
   }
 
@@ -348,8 +357,8 @@
     gap: var(--sl-space-8);
   }
 
-  .sl-offer[data-block="what-rule-rows"] .sl-offer-text {
-    grid-column: 2;
+  .sl-offer[data-block="what-rule-rows"] .sl-offer-text:first-child {
+    grid-column: 1 / -1;
   }
 
   .sl-offer .sl-offer-groups,
@@ -366,6 +375,10 @@
   .sl-offer[data-block="benefit-angled-cut"] .sl-offer-photo {
     grid-column: 2;
     grid-row: 1;
+  }
+
+  .sl-offer[data-block="what-grouped-panels"] .sl-offer-photo {
+    align-self: end;
   }
 
   .sl-offer[data-block="benefit-angled-cut"] .sl-offer-words {

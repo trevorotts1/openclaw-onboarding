@@ -51,7 +51,7 @@
     },
     {
       "id": "what-icon-rows",
-      "drawing": "Under a headline on a very light full-width line-art field, every inclusion is a row with one simple drawn line icon on a small solid accent tile and its full name and explanation beside it, two or three columns of rows (on a phone one column), with the button after the last row.",
+      "drawing": "Under a headline on a very light full-width line-art field, every inclusion is a row with one simple drawn line icon on a small solid accent tile and its full name and explanation beside it, in two columns (on a phone one), with the button after the last row.",
       "grounds": ["ground_light", "ground_dark"],
       "copy": {
         "headline": {"kind": "text", "required": false},

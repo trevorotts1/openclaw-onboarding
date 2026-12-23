@@ -24,8 +24,10 @@ refuses, by name, with SectionError (or image_slots.ImageSlotError for a picture
 the map does not hold), and then nothing is returned or written.
 
 The page needs tokens.page_css(resolve_tokens(brand, foundation=True, ...)) and
-then offer.css. Entries are siblings of one shape: name ul.sl-offer-list and
-ol.sl-offer-list in the brand file's layout_thresholds.card_grid_allowlist.
+then offer.css. Entries and paragraphs are siblings of one shape: name
+ul.sl-offer-list, ol.sl-offer-list, div.sl-offer-words and
+div.sl-offer-panel.sl-offer-words in the brand file's
+layout_thresholds.card_grid_allowlist.
 
 Deterministic, standard library only.
 """
