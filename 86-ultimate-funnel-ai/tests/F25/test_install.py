@@ -97,6 +97,29 @@ class TestNamesAndPlainNames(unittest.TestCase):
             self.assertEqual([], [r for r in w.fake.requests if r["op"] == "run_recipe"])
 
 
+class TestProbeLaneConversion(unittest.TestCase):
+    def test_a_raw_child_probe_is_converted_before_run_recipe_and_selects_the_playwright_lane(self):
+        with World(probes=None) as w:
+            w.seed_page_revision(SMALL)
+            res = w.module.handle(w.install_ask())
+            self.assertEqual("done", res["state"], res["message"])
+            calls = w.recipe_calls("funnels.create")
+            self.assertEqual(1, len(calls))
+            received = calls[0]["probes"]
+            self.assertEqual({"playwright": {"available": True},
+                              "openclaw_extension": {"available": False, "current": False},
+                              "agent_browser": {"available": False},
+                              "computer_use": {"available": False, "enabled": False}}, received["lanes"])
+            self.assertNotIn("playwright_direct", received["lanes"], "raw lane names are converted before run_recipe")
+            self.assertEqual(1, len([r for r in w.fake.requests if r["op"] == "probe"]), "the probe is asked once")
+            route = w.module.bridge._skill6_route()
+            self.assertEqual("playwright", route.decide("pages.install_code", "location-a", received)["lane"])
+            raw_only = {"api_capabilities": {}, "recorded_profiles": [],
+                        "lanes": {"playwright_direct": {"available": True}}}
+            self.assertEqual("STOP_NO_LANE", route.decide("pages.install_code", "location-a", raw_only)["lane"],
+                             "Skill 6's lane order recognises no raw lane name")
+
+
 class TestFailureBranches(unittest.TestCase):
     CASES = [("STOP_AUTH", "not_authorized", "after_owner"),
              ("STOP_AUTH_CONTEXT", "not_authorized", "after_owner"),

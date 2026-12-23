@@ -25,7 +25,7 @@ PROBES = {"api_capabilities": {}, "recorded_profiles": [],
 
 
 class World:
-    def __init__(self, *, world="works", skills_folder=None, skill71=None):
+    def __init__(self, *, world="works", skills_folder=None, skill71=None, probes=PROBES):
         self._tmp = tempfile.TemporaryDirectory()
         self.folder = Path(self._tmp.name)
         self.now = stand_ins.Clock()
@@ -37,7 +37,7 @@ class World:
         self.authority = stand_ins.AuthorityStandIn(self.approvals, store=self.store, now=self.now)
         self.skill71 = skill71 if skill71 is not None else stand_ins.ModuleStandIn("skill71", now=self.now)
         self.module = Skill06(self.host, self.store, self.approvals, self.authority, self.skill71,
-                              probes=PROBES, now=self.now)
+                              probes=probes, now=self.now)
         self.store.put("binding", contract_tests.example("binding"))
         self.store.put("campaign", contract_tests.example("campaign"))
         self.host.keep_file("client-a", "run-a", "image-map-upload/image-map.json", b'{"images": []}\n')

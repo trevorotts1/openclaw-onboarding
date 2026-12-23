@@ -33,6 +33,19 @@ class FakeSkill6:
         self.publish_proof_run_required = False
         self.publish_returns = {"address": "https://www.example.com/solo", "read_back_at": "2026-12-22T14:30:00Z"}
         self.upload_error = None
+        # The shape capability_probe.run_probe() returns: raw lane names plus operationCapabilities.
+        self.raw_probe = {
+            "probedAt": "2026-12-22T00:00:00Z", "platform": "mac", "blockers": [], "warnings": [],
+            "selectedLane": "playwright_direct",
+            "lanes": {"agent_browser": {"available": False},
+                      "openclaw_managed_browser": {"pluginEnabled": False, "cliWorks": False,
+                                                   "playwrightAvailable": False, "extension": {"installed": False}},
+                      "existing_session": {"userProfileConfigured": False},
+                      "playwright_direct": {"available": True},
+                      "cua": {"driverPresent": False},
+                      "computer_peekaboo": {"likely": False}},
+            "operationCapabilities": {"schema": "skill6-operation-capabilities/1",
+                                      "transports": {"browser": {"routes": ["playwright_direct"]}}}}
         self._pages = 0
 
     def child(self, argv, environment, folder, input_text, timeout_seconds):
@@ -45,9 +58,7 @@ class FakeSkill6:
         op, args = payload["op"], payload["args"]
         try:
             if op == "probe":
-                value = {"api_capabilities": {}, "recorded_profiles": [],
-                         "lanes": {"playwright": {"available": True}, "openclaw_extension": {"available": False},
-                                   "agent_browser": {"available": False}, "computer_use": {"available": False}}}
+                value = json.loads(json.dumps(self.raw_probe))
             elif op == "run_recipe":
                 value = self._recipe(args, folder)
             elif op == "readback":

@@ -6,6 +6,8 @@ approval gate and its media upload. No browser is started here and no file of Sk
 """
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -150,12 +152,55 @@ def clip(text, limit=300):
     return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
 
 
+def _raw_probe(report):
+    """Skill 6's probe report uses raw lane names; route.decide reads only the converted lanes."""
+    if not isinstance(report, dict):
+        return False
+    lanes = report.get("lanes")
+    return isinstance(report.get("operationCapabilities"), dict) or (isinstance(lanes, dict) and "playwright_direct" in lanes)
+
+
 class Skill6Bridge:
     """Calls Skill 6 through the host's child runner only."""
 
     def __init__(self, host):
         self.host = host
         self._probes = None
+
+    def _skill6_route(self):
+        """Skill 6's own lane chooser, loaded the way guards loads its classifier."""
+        folder = self.host.skill_folder(6)
+        if not folder:
+            raise Skill6CallError("failed", "Skill 6 is not on this machine.", failure_code="unavailable",
+                                  retry="never", recovery="Install Skill 6 on this machine and try again.")
+        recipes = Path(folder) / "tools" / "playwright_recipes"
+        path = recipes / "route.py"
+        if not path.is_file():
+            raise Skill6CallError("failed", "Skill 6's lane chooser is missing on this machine.", failure_code="unavailable",
+                                  retry="never", recovery="Install Skill 6 on this machine and try again.")
+        name = "ufa_skill6_route_" + hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:12]
+        module = sys.modules.get(name)
+        if module is None:
+            spec = importlib.util.spec_from_file_location(name, str(path))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            added = str(recipes) not in sys.path
+            if added:
+                sys.path.insert(0, str(recipes))
+            try:
+                spec.loader.exec_module(module)
+            except Exception as exc:  # noqa: BLE001 - Skill 6's lane chooser stopped
+                sys.modules.pop(name, None)
+                raise Skill6CallError("failed", clip("Skill 6's lane chooser stopped: " + str(exc)),
+                                      failure_code="check_failed", retry="never",
+                                      recovery="Repair Skill 6 on this machine and try again.") from None
+            finally:
+                if added:
+                    try:
+                        sys.path.remove(str(recipes))
+                    except ValueError:
+                        pass
+        return module
 
     def probes(self):
         if self._probes is None:
@@ -165,6 +210,8 @@ class Skill6Bridge:
                                       failure_code="check_failed", retry="never",
                                       recovery="Run Skill 6's capability probe on this machine and try again.")
             self._probes = value
+        if _raw_probe(self._probes):
+            self._probes = self._skill6_route().from_capability_probe(self._probes)
         return self._probes
 
     def _call(self, client_id, run_id, op, args, *, timeout=600, optional_settings=(), environment=None, folder=None):
