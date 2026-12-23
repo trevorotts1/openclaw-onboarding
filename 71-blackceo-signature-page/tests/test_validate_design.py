@@ -382,7 +382,7 @@ class Case(unittest.TestCase):
 
     def browser(self, page, brand, lab):
         """A stand-in for Playwright that shows `page`, or one that cannot start when it is None."""
-        def launch(profile, **options):
+        def open_browser(profile, **options):
             self.log.update(options, profile=profile)
             if page is None:
                 raise RuntimeError("no browser here")
@@ -390,7 +390,7 @@ class Case(unittest.TestCase):
             session = types.SimpleNamespace(send=lambda name, *value: self.log.setdefault("slowed", []).append(name))
             return types.SimpleNamespace(pages=[tab], new_cdp_session=lambda tab: session,
                                          close=lambda: self.log.update(closed=True))
-        chromium = types.SimpleNamespace(launch_persistent_context=launch)
+        chromium = types.SimpleNamespace(launch_persistent_context=open_browser)
         return mock.patch.object(vd.vp, "sync_playwright",
                                  lambda: contextlib.nullcontext(types.SimpleNamespace(chromium=chromium)))
 

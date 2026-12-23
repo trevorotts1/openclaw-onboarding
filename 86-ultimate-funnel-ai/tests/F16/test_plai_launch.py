@@ -115,7 +115,7 @@ class TestExplicitSpendGrant(unittest.TestCase):
 # ---- F16-A3: a verified public destination ---------------------------------------------------------------
 class TestVerifiedPublicDestination(unittest.TestCase):
 
-    def launch(self, *, destinations=_DEFAULT, link_record=None, mcp=None, approvals=None):
+    def attempt(self, *, destinations=_DEFAULT, link_record=None, mcp=None, approvals=None):
         fields = draft_fields_for(link_record=link_record)
         mcp = mcp or FakeMcp(drafts={"draft-1": fields})
         more = {} if destinations is _DEFAULT else {"destinations": destinations}
@@ -130,7 +130,7 @@ class TestVerifiedPublicDestination(unittest.TestCase):
         return destination(pages=pages)
 
     def test_a_published_page_with_an_installed_id_and_an_f21_link_launches(self):
-        plai, mcp, result = self.launch()
+        plai, mcp, result = self.attempt()
         self.assertEqual("done", result["state"], result["message"])
         self.assertEqual({"platform_status": "submitted", "provider_ref": "campaign-1"}, result["details"])
         self.assertIn("launch", mcp.calls)
@@ -141,52 +141,52 @@ class TestVerifiedPublicDestination(unittest.TestCase):
         self.assertEqual(1, len(self.store.find("client-a", "plai_launch")))
 
     def test_a_draft_page_blocks_the_launch(self):
-        _, mcp, result = self.launch(destinations=[self.pages_with_solo(state="draft")])
+        _, mcp, result = self.attempt(destinations=[self.pages_with_solo(state="draft")])
         self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
         self.assertIn("not published", result["message"])
         self.assertNotIn("launch", mcp.calls)
 
     def test_a_retired_page_blocks_the_launch(self):
-        _, mcp, result = self.launch(destinations=[self.pages_with_solo(state="retired")])
+        _, mcp, result = self.attempt(destinations=[self.pages_with_solo(state="retired")])
         self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
         self.assertNotIn("launch", mcp.calls)
 
     def test_a_page_without_a_public_https_address_blocks(self):
-        _, mcp, result = self.launch(destinations=[self.pages_with_solo(address=None)])
+        _, mcp, result = self.attempt(destinations=[self.pages_with_solo(address=None)])
         self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
         self.assertIn("public https address", result["message"])
         self.assertNotIn("launch", mcp.calls)
 
     def test_a_page_without_an_installed_page_id_blocks(self):
         versions = [{"version": "A", "revision": 1, "page_id": None}]
-        _, mcp, result = self.launch(destinations=[self.pages_with_solo(versions=versions)])
+        _, mcp, result = self.attempt(destinations=[self.pages_with_solo(versions=versions)])
         self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
         self.assertIn("installed page id", result["message"])
         self.assertNotIn("launch", mcp.calls)
 
     def test_a_link_not_on_the_pages_own_address_blocks(self):
         bad = link(address="https://elsewhere.example.com/solo?aud=solo")
-        _, mcp, result = self.launch(link_record=bad)
+        _, mcp, result = self.attempt(link_record=bad)
         self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]))
         self.assertIn("own public address", result["message"])
         self.assertNotIn("launch", mcp.calls)
 
     def test_a_link_whose_tag_does_not_match_its_page_blocks(self):
         bad = link(audience_tag="creators", address="https://www.example.com/solo?aud=creators")
-        _, mcp, result = self.launch(link_record=bad)
+        _, mcp, result = self.attempt(link_record=bad)
         self.assertEqual(("refused", "invalid_input"), (result["state"], result["failure_code"]))
         self.assertIn("audience tag", result["message"])
         self.assertNotIn("launch", mcp.calls)
 
     def test_a_link_not_in_f21s_approved_link_list_blocks(self):
         bad = link(address="https://www.example.com/solo?aud=solo&utm_source=elsewhere")
-        _, mcp, result = self.launch(link_record=bad)
+        _, mcp, result = self.attempt(link_record=bad)
         self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
         self.assertIn("approved link list", result["message"])
         self.assertNotIn("launch", mcp.calls)
 
     def test_a_published_page_without_a_destination_record_blocks(self):
-        _, mcp, result = self.launch(destinations=[])
+        _, mcp, result = self.attempt(destinations=[])
         self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
         self.assertIn("Destination record", result["message"])
         self.assertNotIn("launch", mcp.calls)

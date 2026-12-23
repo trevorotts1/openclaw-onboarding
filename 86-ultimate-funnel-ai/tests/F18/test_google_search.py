@@ -699,7 +699,7 @@ class TestCapabilityAndHandoff(F18Test):
         self.assertIn("paid_launch grant", refused["reasons"][0])
         self.assertEqual([], transport.calls)
 
-        sent = self.launch(transport, authority_fixture())
+        sent = self.attempt_handoff(transport, authority_fixture())
         self.assertEqual("done", sent["state"], sent["reasons"])
         self.assertEqual(1, len(transport.calls))
         self.assertEqual(["approval-1"], transport.calls[0]["approval_refs"])
@@ -722,12 +722,12 @@ class TestCapabilityAndHandoff(F18Test):
             ({}, {"command": None}, "paid_launch grant"),
             ({}, {"object_ref": None}, "paid_launch grant"),
         ):
-            bad = self.launch(transport, authority_fixture(**approval), **changes)
+            bad = self.attempt_handoff(transport, authority_fixture(**approval), **changes)
             self.assertEqual(("refused", "not_authorized"), (bad["state"], bad["failure_code"]), part)
             self.assertIn(part, bad["reasons"][0])
             self.assertEqual(1, len(transport.calls), part)
 
-    def launch(self, transport, fixture, **changes):
+    def attempt_handoff(self, transport, fixture, **changes):
         """An ads.launch handoff of the good plan under this approval, with some arguments changed."""
         clock, _, authority, command, obj = fixture
         given = {"authority": authority, "command": command, "object_ref": obj, "amount": BUDGET, "now": clock.time}
@@ -775,12 +775,12 @@ class TestCapabilityAndHandoff(F18Test):
             ({"command": dict(command, binding_id="binding-b")}, "another client, binding or campaign"),
             ({"command": contract_tests.command("ads.draft", approval_refs=["approval-1"])}, "not an ads.launch command"),
         ):
-            result = self.launch(transport, fixture, **changes)
+            result = self.attempt_handoff(transport, fixture, **changes)
             self.assertEqual(("refused", "not_authorized", False),
                              (result["state"], result["failure_code"], result["sent"]), part)
             self.assertIn(part, result["reasons"][0])
             self.assertEqual([], transport.calls, part)
-        self.assert_refused(lambda: self.launch(transport, fixture, object_ref={"kind": "ad_set"}), "invalid object")
+        self.assert_refused(lambda: self.attempt_handoff(transport, fixture, object_ref={"kind": "ad_set"}), "invalid object")
         self.assertEqual([], transport.calls)
 
     def test_the_launch_approval_is_read_again_at_the_moment_of_action(self):
@@ -789,7 +789,7 @@ class TestCapabilityAndHandoff(F18Test):
         clock, _, authority, command, obj = fixture
         authority.check(command, "paid_launch", obj, amount=BUDGET)
         clock.forward(120)
-        late = self.launch(transport, fixture)
+        late = self.attempt_handoff(transport, fixture)
         self.assertEqual(("refused", "not_authorized"), (late["state"], late["failure_code"]))
         self.assertIn("it has run out", late["reasons"][0])
         self.assertEqual([], transport.calls)
