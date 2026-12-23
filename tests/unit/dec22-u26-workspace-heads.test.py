@@ -433,6 +433,61 @@ class EvidenceShape(Consolidated):
         self.assertEqual((b.heads()["video"], b.open_tasks()["t1"]), ("operator-choice", "old"))
 
 
+class LiveBoardDec23(Consolidated):
+    """Two shapes measured on a live board Dec 23: '' bindings, and one live id
+    held by an old active card in the placeholder company."""
+
+    def test_empty_string_unbound_cards_on_a_settled_box_stay_consolidated(self):
+        self.box("empty-str-settled")
+        b = self.evidence_board()
+        self.apply()
+        b.run("UPDATE agents SET openclaw_agent_id='' WHERE openclaw_agent_id IS NULL", ())
+        self.assertGreater(b.run("SELECT COUNT(*) FROM agents WHERE openclaw_agent_id=''", ())[0][0], 0)
+        result, checks = self.prove()
+        self.assertTrue(checks[9]["ok"], checks[9]["detail"])
+        self.assertIn("two_cards=0", checks[9]["detail"])
+        self.assertTrue(result["ok"], result["checks"])
+        self.assertIn("STATUS=consolidated", self.status_line(self.run_conv(self.root, "--check").stdout))
+        settled = b.dump()
+        self.apply()
+        self.assertEqual(b.dump(), settled, "a second --apply changed the board")
+        self.assert_settled(b)
+
+    def test_duplicated_live_id_old_active_card_in_default_loses_to_consolidated_card(self):
+        self.box("dup-live-id")
+        b = self.evidence_board()
+        # the live arrangement for dept-marketing-growth: the consolidated row
+        # sits in the client company with its own INACTIVE head card bound to
+        # the agent; an old specialty row in the placeholder 'default' company
+        # holds the ACTIVE card bound to the same live id.
+        b.run("UPDATE workspaces SET company_id='client-a' WHERE id='dept-marketing-growth'", ())
+        b.run("UPDATE agents SET openclaw_agent_id='dept-marketing-growth', is_active=1 "
+              "WHERE id='head-agent-anthology'", ())
+        b.run("UPDATE agents SET openclaw_agent_id='dept-marketing-growth', is_active=0 "
+              "WHERE id='head-agent-dept-marketing-growth'", ())
+        b.run("UPDATE agents SET openclaw_agent_id='', is_active=0 WHERE id='head-agent-marketing'", ())
+        self.assertEqual(b.run("SELECT company_id FROM workspaces WHERE slug='anthology'"), [("default",)])
+        _result, checks = self.prove()
+        self.assertFalse(checks[9]["ok"], checks[9]["detail"])
+        self.assertIn("dept-marketing-growth on two cards: head-agent-anthology, head-agent-dept-marketing-growth",
+                      checks[9]["detail"])
+        self.apply()
+        self.assertEqual(b.heads()["marketing-growth"], "head-agent-dept-marketing-growth")
+        self.assertEqual(b.run("SELECT workspace_id, openclaw_agent_id, is_active FROM agents "
+                               "WHERE id='head-agent-dept-marketing-growth'"),
+                         [("dept-marketing-growth", "dept-marketing-growth", 1)])
+        self.assertEqual(b.run("SELECT id FROM agents WHERE openclaw_agent_id='dept-marketing-growth'"),
+                         [("head-agent-dept-marketing-growth",)])
+        # the old card is unbound and inactive, never deleted; its workspace is re-headed
+        self.assertEqual(b.run("SELECT workspace_id, COALESCE(openclaw_agent_id,''), is_active FROM agents "
+                               "WHERE id='head-agent-anthology'"), [("anthology", "", 0)])
+        self.assertEqual(b.heads()["anthology"], "head-agent-dept-marketing-growth")
+        result, checks = self.prove()
+        self.assertTrue(checks[9]["ok"], checks[9]["detail"])
+        self.assertIn("STATUS=consolidated", self.status_line(self.run_conv(self.root, "--check").stdout))
+        self.assert_settled(b)
+
+
 class OtherShapes(Consolidated):
     def test_shape_a_every_head_null(self):
         self.box("null-heads")
@@ -648,6 +703,22 @@ class NeverTouched(unittest.TestCase):
         b.card("old", "video", "", 0)
         repair.release_group(b.path, CFG, "creative-media", "dept-creative-media", {"old": "main"})
         self.assertEqual(b.run("SELECT id FROM agents WHERE openclaw_agent_id='main'"), [("k",)])
+
+    def test_empty_string_ids_are_unbound_not_a_binding(self):
+        # Live boards carry openclaw_agent_id = '' (empty string, not NULL) on
+        # unbound cards: '' must read exactly like NULL everywhere.
+        b = self.b
+        b.ws("video", head="head-agent-video", group="creative-media")
+        b.card("head-agent-video", "video", "", 1)
+        b.card("spare-video", "video", "", 1, role="Specialist")  # a second '' card: still no binding
+        b.ws("podcast", head="head-agent-podcast")
+        b.card("head-agent-podcast", "podcast", "", 1)  # dept-podcast's ONLY card carries ''
+        gaps = repair.cc_head_gaps(b.path, CFG)
+        self.assertEqual(gaps["two_cards"], [], gaps)
+        self.assertIn(["dept-creative-media", "no card"], gaps["no_card"], gaps)
+        self.assertIn(["dept-podcast", "no card"], gaps["no_card"], gaps)
+        self.assertIn(["video", "client-a", "head head-agent-video is bound to no live agent"], gaps["heads"], gaps)
+        self.assertIn(["podcast", "client-a", "head head-agent-podcast is bound to no live agent"], gaps["heads"], gaps)
 
 
 class ProofControls(Consolidated):
