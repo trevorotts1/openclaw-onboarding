@@ -366,10 +366,16 @@ class Experiments:
                           f"The learning ledger picks idea {next_idea} next for this page kind and visitor temperature, not {version_b['idea']}.",
                           recovery=f"Build version B with idea {next_idea}, or finish the earlier tests first.")
 
-        if baseline is not None and baseline + gain / 100.0 > 1.0:
-            raise _Refuse("invalid_input",
-                          f"A {_show(gain)}-point gain over a {_show(baseline * 100)}% baseline goes past 100%.",
-                          recovery="Lower the useful gain or use a baseline where the gain can happen.")
+        if baseline is not None:
+            target_rate = round(baseline + gain / 100.0, 10)
+            if target_rate > 1.0:
+                raise _Refuse("invalid_input",
+                              f"A {_show(gain)}-point gain over a {_show(baseline * 100)}% baseline goes past 100%.",
+                              recovery="Lower the useful gain or use a baseline where the gain can happen.")
+            if target_rate <= baseline:
+                raise _Refuse("invalid_input",
+                              "A useful gain that small rounds away; it cannot set a measurable threshold.",
+                              recovery="Give min_gain_points as a real percentage-point gain.")
         forecast = sample_forecast(baseline, gain, args["target_total"])
         if forecast["feasible"] is False:
             raise _Refuse("invalid_input",

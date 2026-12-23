@@ -227,6 +227,7 @@ class TestPlanImmutabilityAndThresholds(PlanCase):
             ({"min_gain_points": 0}, "above zero"),
             ({"min_gain_points": -5}, "above zero"),
             ({"min_gain_points": 101}, "more than 100"),
+            ({"min_gain_points": 1e-12}, "rounds away"),
             ({"target_total": 1}, "at least two"),
             ({"min_days": 50}, "minimum days cannot be longer"),
             ({"baseline_rate": 1.0}, "not including, 1"),
