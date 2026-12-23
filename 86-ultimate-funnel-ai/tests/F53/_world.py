@@ -149,7 +149,7 @@ class FakeCommandCenter:
         if parse_time(row["expires_at"]) <= now:
             return 409, {"error": "request_expired"}
         source = (f"approval-request:{request_id}" if via == "page"
-                  else f"approval-request:{request_id}:chat:telegram:555001234:9001")
+                  else f"approval-request:{request_id}:chat:telegram:chat-a:msg-9001")
         if source_suffix:
             source += source_suffix
         decided_at = cc_time(now)
