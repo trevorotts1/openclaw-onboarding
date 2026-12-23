@@ -44,6 +44,23 @@ nothing changed; ``--force`` overrides that one check loudly: it
 proceeds, prints a restart instruction, and records
 ``gatewayDrop: "skipped-force"`` in the receipt.
 
+Slow delete (U28): the CLI gives up on ``agents.delete`` after about 18s
+while the gateway may need minutes. A reply that means "still being
+processed" (shared-utils/gateway_delete_reply.py, the converter's list too)
+is waited for up to 300s (OC_CONVERT_DELETE_POLL_SECONDS); a delete the
+gateway refused keeps 60s. Still listed after that is PENDING, never
+"unreachable": no scrub, no folder move, no undo, no second delete in that
+run, exit 2. ``--force`` does not override a pending delete. Run the same
+command again: once the agent is off the gateway list it finishes the retire
+without a new delete; if the agent is still listed it sends at most one.
+By then the gateway has taken the entry, the bindings, the allow-list
+mentions and maybe the cron jobs out of its own stores, so everything the
+retire and --undo need is saved BEFORE the delete is sent, in
+agents-retired/.retire-pending-<id>.json (mode 0600: it holds full channel
+account rows like the archived export; its content is never printed). It is
+removed when the retire completes, or at once when the gateway refuses the
+delete.
+
 Stub sweep: after a confirmed drop (or under ``--force``), an
 ``agents/<id>/`` folder that is still present is removed ONLY when its
 agent store proves empty. ``--cleanup-stubs`` runs the same drop+sweep
@@ -51,8 +68,9 @@ for an already-retired id (receipt-driven): no config entry, no folder
 move -- the originals in agents-retired/ are never touched.
 
 --undo is the exact reverse: folder back, entry + bindings + channel
-accounts back (at their original positions), cron jobs back with their
-exported enabled state, journal row back when it existed, then a printed
+accounts back (at their original positions), allow-list mentions the gateway
+pruned back, cron jobs back as the exact rows exported, journal row back
+when it existed, then a printed
 note that the gateway must re-register the agent (config
 reload/restart, or ``openclaw agents add``); it never calls the gateway.
 --cleanup-stubs is receipt-driven and one-way by design.
@@ -76,7 +94,9 @@ no DB store exists, and is edited in the same step. When both exist the DB
 wins and the config list is left alone (the gateway's own store is the DB).
 
 Exit codes: 0 done, 2 refused (unknown / already-retired / not-retired /
-unreadable / gateway unreachable without --force / non-empty stub),
+unreadable / gateway unreachable without --force / non-empty stub) or
+pending (2, not 4: config and folder are untouched and the same command
+finishes it, where 4 tells the operator to run --undo),
 3 blocked by a binding, an enabled cron job, a removable channel account
 (needs --force), or a shared channel account or a defaultAccount
 candidate (blocks even --force), 4 failed mid-retire (receipt + journal
@@ -100,6 +120,21 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+# The converter's own decision, so the two can never drift: the repo layout,
+# then a box (<root>/scripts beside <root>/skills/shared-utils).
+_HERE = Path(__file__).resolve().parent
+for _su in (_HERE.parent / "shared-utils", _HERE.parent / "skills" / "shared-utils",
+            Path.home() / ".openclaw" / "skills" / "shared-utils",
+            Path("/data/.openclaw/skills/shared-utils")):
+    if (_su / "gateway_delete_reply.py").is_file():
+        sys.path.insert(0, str(_su))
+        break
+try:
+    from gateway_delete_reply import delete_in_flight
+except ImportError:  # not rolled yet: a failed delete is unknown, never refused
+    def delete_in_flight(_out):
+        return True
 
 RECEIPT_NAME = "retire-receipt.json"
 EXPORT_NAME = "cron-jobs-export.json"
@@ -128,11 +163,11 @@ def _env_seconds(name, default, floor=0.05):
 
 
 GW_DELETE_TIMEOUT = _env_seconds("OC_CONVERT_DELETE_TIMEOUT", 120)
-GW_POLL_SECONDS = _env_seconds("OC_CONVERT_DELETE_POLL_SECONDS", 60)
+GW_POLL_SECONDS = _env_seconds("OC_CONVERT_DELETE_POLL_SECONDS", 300)
+GW_REFUSED_POLL_SECONDS = min(GW_POLL_SECONDS, 60.0)
 GW_POLL_INTERVAL = _env_seconds("OC_CONVERT_DELETE_POLL_INTERVAL", 2)
 GW_WAIT_SECONDS = _env_seconds("OC_CONVERT_GATEWAY_WAIT_SECONDS", 300)
 GW_WAIT_INTERVAL = _env_seconds("OC_CONVERT_GATEWAY_WAIT_INTERVAL", 5)
-CRON_READ_COLS = ("store_key", "job_id", "job_json", "agent_id", "sort_order")
 CRON_INSERT_COLS = ("store_key", "job_id", "name", "enabled", "agent_id",
                     "payload_kind", "job_json", "sort_order", "updated_at")
 
@@ -336,6 +371,11 @@ def account_disposition(cfg, agent_id):
     return candidates, shared
 
 
+def _row_agent(row):
+    row = row if isinstance(row, dict) else {}
+    return str(row.get("agentId") or row.get("agent_id") or row.get("agent") or "").lower()
+
+
 def drop_channel_accounts(cfg, items):
     """Remove classified account rows from one parsed config. Returns count."""
     removed = 0
@@ -361,7 +401,8 @@ def drop_channel_accounts(cfg, items):
                     row.get("accountId") or row.get("id"))
                 rk = str(row.get("accountId") or row.get("id") or "") \
                     if isinstance(row, dict) else ""
-                hit = (i == idx and not has_id) or \
+                hit = (i == idx and not has_id
+                       and _row_agent(row) == _row_agent(item.get("row"))) or \
                     (has_id and rk.lower() == str(item["accountId"]).lower())
                 if hit:
                     removed += 1
@@ -411,10 +452,10 @@ def _present(cols, needed):
 def read_db(root):
     """(db, cron_rows, journal_rows) or (None, [], []) when no store exists.
 
-    Rows are dicts keyed by the REAL columns present (cron: store_key,
-    job_id, job_json, agent_id, sort_order; journal: the live journal
-    columns). The old code selected a `status` column the live table never
-    had and crashed before writing anything.
+    Rows are dicts keyed by the REAL columns present (cron: every column, so
+    undo puts back the exact row; journal: the live journal columns). The old
+    code selected a `status` column the live table never had and crashed
+    before writing anything.
     """
     db = db_path(root)
     if db is None:
@@ -425,7 +466,7 @@ def read_db(root):
             "SELECT name FROM sqlite_master WHERE type='table'")}
         cron, journal = [], []
         if "cron_jobs" in tables:
-            cols = _present(_table_cols(con, "cron_jobs"), CRON_READ_COLS)
+            cols = _table_cols(con, "cron_jobs")
             if "job_id" in cols and "job_json" in cols:
                 sql = "SELECT %s FROM cron_jobs" % ", ".join(cols)
                 if "sort_order" in cols:
@@ -449,7 +490,7 @@ def _cron_insert_sql(cols):
 def _cron_row_values(con, row, fallback=None):
     """(cols, values) for one full cron row dict, real-cols intersected."""
     present = _table_cols(con, "cron_jobs")
-    cols = [c for c in CRON_INSERT_COLS if c in present]
+    cols = [c for c in present if c in CRON_INSERT_COLS or c in row]
     if "job_id" not in cols or "job_json" not in cols:
         raise ValueError("cron_jobs lacks job_id/job_json; refusing to guess")
     vals = []
@@ -457,7 +498,7 @@ def _cron_row_values(con, row, fallback=None):
         val = row.get(col) if isinstance(row, dict) else None
         if val is None and fallback is not None:
             val = fallback.get(col)
-        if val is None:
+        if val is None and col not in row:
             if col == "store_key":
                 val = "main"
             elif col == "name":
@@ -561,12 +602,12 @@ def config_files(root):
 def scrub_configs(root, agent_id, account_items=()):
     """Drop the entry + bindings from every restorable config copy.
 
-    Returns (file_results, entry, bindings, was_list) for the LIVE config;
-    twins are scrubbed the same way and their own removed rows recorded.
+    Returns one result row per file, the live config first. The gateway may
+    already have removed the entry itself, so the caller keeps its own snapshot.
     Copies that do not parse are left alone and reported, never guessed.
     All writes are tmp+rename; a failure raises and the caller reverses.
     """
-    results, live_entry, live_bindings, was_list = [], None, [], False
+    results = []
     for path in config_files(root):
         if not path.is_file():
             results.append({"file": path.name, "status": "absent"})
@@ -576,11 +617,9 @@ def scrub_configs(root, agent_id, account_items=()):
         except (OSError, ValueError) as exc:
             results.append({"file": path.name, "status": "unparsable: %s" % exc})
             continue
-        key, entry = entry_of(cfg, agent_id)
         bindings = cfg.get("bindings") if isinstance(cfg.get("bindings"), list) else []
-        mine = [json.loads(json.dumps(b)) for b in bindings
+        mine = [b for b in bindings
                 if isinstance(b, dict) and str(b.get("agentId") or "").lower() == agent_id.lower()]
-        is_list_entry = key is not None and key not in entries_of(cfg)
         # Gateway drop order (P2c): channel accounts leave before the agent.
         acct_removed = drop_channel_accounts(cfg, account_items) if account_items else 0
         removed = drop_entry(cfg, agent_id)
@@ -593,10 +632,60 @@ def scrub_configs(root, agent_id, account_items=()):
                         "status": "scrubbed" if (removed or mine or acct_removed) else "clean",
                         "entryRemoved": bool(removed), "bindingsRemoved": len(mine),
                         "accountsRemoved": acct_removed})
-        if path.name == "openclaw.json":
-            live_entry, live_bindings = entry, mine
-            was_list = bool(is_list_entry and entry is not None)
-    return results, live_entry, live_bindings, was_list
+    return results
+
+
+def agent_refs(cfg, agent_id):
+    """Every other place the config names the agent (allow lists, hook rows,
+    owner pointers). agents.delete prunes them; undo puts them back.
+    Entry, bindings, channel accounts and cron jobs have their own export.
+    shortcut: rows inside a list are not searched deeper (a legacy
+    agents.list row's own allow list); extend when such a box appears."""
+    want, refs = agent_id.lower(), []
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if (not path and key in ("bindings", "channels", "cron")) or \
+                        (path == ["agents", "entries"] and key.lower() == want):
+                    continue
+                if path and key == "agentId" and str(value).lower() == want:
+                    refs.append({"path": path, "key": key, "value": value})
+                else:
+                    walk(value, path + [key])
+        elif isinstance(node, list) and path != ["agents", "list"]:
+            for i, item in enumerate(node):
+                named = item.get("agentId") if isinstance(item, dict) else item
+                if isinstance(named, str) and named.lower() == want:
+                    refs.append({"path": path, "index": i, "value": item})
+    walk(cfg, [])
+    return refs
+
+
+def put_refs(cfg, refs):
+    """Reverse of the gateway's prune. A parent that is gone stays gone."""
+    changed = False
+    for ref in refs:
+        node, (*parents, last) = cfg, ref["path"]
+        for key in parents:
+            node = node.get(key) if isinstance(node, dict) else None
+        if not isinstance(node, dict):
+            continue
+        if "key" in ref:
+            holder = node.get(last)
+            if holder is None:
+                holder = node[last] = {}
+            if isinstance(holder, dict) and ref["key"] not in holder:
+                holder[ref["key"]] = ref["value"]
+                changed = True
+        else:
+            rows = node.get(last)
+            if rows is None:
+                rows = node[last] = []
+            if isinstance(rows, list) and ref["value"] not in rows:
+                rows.insert(ref["index"], ref["value"])
+                changed = True
+    return changed
 
 
 def _insert_at(mapping, index, key, value):
@@ -665,7 +754,7 @@ def restore_channel_accounts(root, items):
     return restored
 
 
-def restore_configs(root, agent_id, entry, bindings, was_list, positions=None):
+def restore_configs(root, agent_id, entry, bindings, was_list, positions=None, refs=()):
     for path in config_files(root):
         if not path.is_file():
             continue
@@ -687,24 +776,15 @@ def restore_configs(root, agent_id, entry, bindings, was_list, positions=None):
             changed = True
         if bindings:
             current = cfg.get("bindings") if isinstance(cfg.get("bindings"), list) else []
-            present = {json.dumps(b, sort_keys=True) for b in current if isinstance(b, dict)}
-            placed = []
-            for binding in bindings:
-                if json.dumps(binding, sort_keys=True) not in present:
-                    placed.append(json.loads(json.dumps(binding)))
-                    present.add(json.dumps(binding, sort_keys=True))
-            for binding in reversed(placed):
-                current.append(binding)
-            for rec in sorted((positions or {}).get("bindings") or [],
-                              key=lambda r: r.get("index", 0), reverse=True):
-                binding = rec.get("binding") if isinstance(rec, dict) else None
-                idx = rec.get("index") if isinstance(rec, dict) else None
-                if isinstance(binding, dict) and isinstance(idx, int) and 0 <= idx <= len(current):
-                    bumped = current.pop()
-                    current.insert(idx, bumped)
+            # Lowest index first: each row lands where it was, whatever sat between.
+            placed = sorted(((r["index"], r["binding"])
+                             for r in (positions or {}).get("bindings") or []), key=lambda r: r[0])
+            for idx, binding in placed + [(len(current) + len(bindings), b) for b in bindings]:
+                if binding not in current:
+                    current.insert(idx, binding)
             cfg["bindings"] = current
             changed = True
-        if changed:
+        if put_refs(cfg, refs) or changed:
             write_json(path, cfg)
 
 
@@ -749,15 +829,17 @@ def _gw_agents(exe, env=None):
     return found
 
 
-def gateway_drop(root, agent_id):
+def gateway_drop(root, agent_id, before_delete=None):
     """Forget one agent in the running gateway, files kept (P2C).
 
     Same client/path as the converter's gateway_delete: ``gateway call
     agents.delete`` with deleteFiles:false, then poll ``agents list``
     until the id is gone or the poll budget ends. Returns
-    (status, detail) with status in {"dropped", "absent", "unreachable"}:
-    "absent" when the gateway never listed the id (already forgotten --
-    the goal state, nothing to drop). The CLI env names the box root so a
+    (status, detail) with status in {"dropped", "absent", "pending",
+    "unreachable"}: "absent" when the gateway does not list the id (already
+    forgotten -- the goal state, nothing to drop), "pending" when the delete
+    is still being processed after the full budget. ``before_delete`` runs
+    right before the one delete is sent. The CLI env names the box root so a
     Docker /data box resolves its own gateway (converter _cron_env).
     """
     exe = shutil.which("openclaw")
@@ -780,6 +862,8 @@ def gateway_drop(root, agent_id):
             return "unreachable", "gateway list unreadable after %ds wait" % int(GW_WAIT_SECONDS)
     if agent_id not in agents:
         return "absent", "%s not on the gateway list" % agent_id
+    if before_delete:
+        before_delete()
     code, out = _gw_run([exe, "gateway", "call", "agents.delete", "--params",
                          json.dumps({"agentId": agent_id, "deleteFiles": False})],
                         timeout=GW_DELETE_TIMEOUT, env=env)
@@ -787,8 +871,13 @@ def gateway_drop(root, agent_id):
         return "dropped", (out or "agents.delete")[-300:]
     detail = (out or "agents.delete")[-300:]
     # A timed-out call may still have landed server-side (converter
-    # lesson): poll the list for the id to prove it either way.
-    deadline = time.monotonic() + GW_POLL_SECONDS
+    # lesson): poll the list for the id to prove it either way. Only a real
+    # refusal keeps the short budget (U25/U28).
+    in_flight = delete_in_flight(out)
+    if in_flight:
+        print("retire-agent: the gateway is still processing the delete of %s;"
+              " waiting up to %ds" % (agent_id, int(GW_POLL_SECONDS)), flush=True)
+    deadline = time.monotonic() + (GW_POLL_SECONDS if in_flight else GW_REFUSED_POLL_SECONDS)
     last = "still on the gateway list; last error: %s" % detail
     while True:
         agents = _gw_agents(exe, env)
@@ -799,7 +888,7 @@ def gateway_drop(root, agent_id):
         else:
             last = "gateway list unreadable; last error: %s" % detail
         if time.monotonic() >= deadline:
-            return "unreachable", last
+            return ("pending" if in_flight else "unreachable"), last
         time.sleep(min(GW_POLL_INTERVAL, max(deadline - time.monotonic(), 0.0)))
 
 
@@ -905,8 +994,76 @@ def collect(root, agent_id):
     acct_candidates, acct_shared = account_disposition(cfg, agent_id)
     return {"cfg": cfg, "entry": entry, "was_list": was_list, "positions": positions, "bindings": bindings,
             "db": db, "db_jobs": db_jobs, "cfg_jobs": cfg_jobs,
-            "journal": journal_mine,
+            "journal": journal_mine, "refs": agent_refs(cfg, agent_id),
+            "store_job_ids": ({r.get("job_id") for r in cron_rows} if db is not None
+                              else {job_key(j) for j in cfg_cron_jobs(cfg) if isinstance(j, dict)}),
             "account_candidates": acct_candidates, "account_shared": acct_shared}
+
+
+FORCE_PENDING = " (--force does not override a pending delete)"
+# What a retire needs to finish, and --undo to reverse, once the gateway has
+# removed the agent from its own stores.
+PENDING_KEYS = ("entry", "was_list", "positions", "bindings", "refs", "db_jobs",
+                "cfg_jobs", "journal", "account_candidates")
+
+
+def pending_path(root, agent_id):
+    return Path(root) / "agents-retired" / (".retire-pending-%s.json" % agent_id)
+
+
+def load_pending(root, agent_id):
+    """The snapshot an earlier run saved before its delete, or None."""
+    path = pending_path(root, agent_id)
+    if not path.is_file():
+        return None
+    try:
+        saved = load_json(path)
+    except ValueError as exc:
+        raise ValueError("%s: %s" % (path, exc))
+    if not isinstance(saved.get("entry"), dict) or any(k not in saved for k in PENDING_KEYS):
+        raise ValueError("%s is not a complete saved retire" % path)
+    return saved
+
+
+def merge_pending(snap, saved):
+    """Fill a fresh snapshot with what the gateway's delete removed since.
+
+    The gateway drops entry, bindings and allow-list mentions in one config
+    write, so the config part comes from the saved copy only once the entry is
+    gone. Its cron and journal writes are separate: a saved job no longer in the
+    store is ours to export, one now under another agent is not, and a journal
+    row that appeared since is the gateway's own.
+    """
+    if snap["entry"] is None:
+        late = [b for b in snap["bindings"] if b not in saved["bindings"]]
+        for key in ("entry", "was_list", "positions", "bindings", "refs"):
+            snap[key] = saved[key]
+        snap["bindings"] = snap["bindings"] + late
+    snap["journal"] = saved["journal"]
+    snap["db_jobs"] += [j for j in saved["db_jobs"]
+                        if j["row"].get("job_id") not in snap["store_job_ids"]]
+    snap["cfg_jobs"] += [j for j in saved["cfg_jobs"]
+                         if job_key(j) not in snap["store_job_ids"]]
+    cfg = snap["cfg"]
+    live = {k.lower() for k in entries_of(cfg)}
+    known = snap["account_candidates"] + snap["account_shared"]
+
+    def named(is_list, row):  # a list row without an id is keyed by position only
+        return not is_list or bool(row.get("accountId") or row.get("id"))
+    now = {(ch, key.lower()): row for ch, key, row, is_list, _ in channel_accounts(cfg)
+           if named(is_list, row)}
+    for item in saved["account_candidates"]:
+        ch, key, row = item["channel"], item["accountId"], item["row"]
+        if any((k["channel"], k["accountId"].lower()) == (ch, key.lower())
+               or (k["row"] == row and not named(item["isList"], row)) for k in known):
+            continue
+        if named(item["isList"], row) and (ch, key.lower()) in now:
+            row = now[(ch, key.lower())]
+            if any(o.lower() in live for o in _account_agents(cfg, ch, key, row)):
+                continue  # given to a live agent since: no longer this agent's
+        snap["account_candidates"].append(dict(item, row=row))
+    # Undo reinserts by index, lowest first.
+    snap["account_candidates"].sort(key=lambda c: (c["channel"], c["index"]))
 
 
 def cleanup_stubs(root, agent_id, force):
@@ -924,6 +1081,11 @@ def cleanup_stubs(root, agent_id, force):
         print("retire-agent: refused: unreadable receipt: %s" % exc)
         return 2
     status, detail = gateway_drop(root, agent_id)
+    if status == "pending":
+        print("retire-agent: pending (rc2): the gateway is still processing the"
+              " delete of %s (%s); no stub was touched. Run the same command"
+              " again later%s." % (agent_id, detail, FORCE_PENDING if force else ""))
+        return 2
     drop_record = {"status": status, "detail": detail, "forced": bool(force)}
     if status == "unreachable" and not force:
         print("retire-agent: refused (rc2): gateway unreachable (%s);"
@@ -1091,7 +1253,11 @@ def retire(root, agent_id, force):
     root = Path(root)
     archived = root / "agents-retired" / agent_id
     folder = root / "agents" / agent_id
-    if archived.is_dir() and folder.is_dir():
+    # A saved retire with no receipt yet is unfinished even when the folder is
+    # already archived: the converter moves the folder of any id the gateway
+    # dropped from the config.
+    unfinished = pending_path(root, agent_id).is_file() and not (archived / RECEIPT_NAME).is_file()
+    if archived.is_dir() and folder.is_dir() and not unfinished:
         # Copy-era duplicate: merge newest-wins, record in the receipt.
         try:
             section = dedupe_pair(root, agent_id)
@@ -1108,7 +1274,7 @@ def retire(root, agent_id, force):
         write_json(receipt_path, receipt)
         print("deduped: %s (source removed; receipt updated)" % agent_id)
         return 0
-    if archived.is_dir():
+    if archived.is_dir() and not unfinished:
         print("retire-agent: refused: %s already retired (%s); undo first"
               " (python3 retire-agent.py --agent %s --root %s --undo)"
               % (agent_id, archived, agent_id, root))
@@ -1118,6 +1284,9 @@ def retire(root, agent_id, force):
         return 2
     try:
         snap = collect(root, agent_id)
+        saved = load_pending(root, agent_id)
+        if saved:
+            merge_pending(snap, saved)
     except (OSError, ValueError) as exc:
         print("retire-agent: refused: unreadable config: %s" % exc)
         return 2
@@ -1165,19 +1334,47 @@ def retire(root, agent_id, force):
         blockers.append("%d channel account(s) serving only %s: %s" % (
             len(candidates), agent_id,
             ", ".join("%s/%s" % (c["channel"], c["accountId"]) for c in candidates)))
-    if blockers and not force:
+    # An earlier run's --force already accepted these; its delete is on its way.
+    accepted = bool(force or (saved or {}).get("forced"))
+    if blockers and not accepted:
         print("retire-agent: refused (rc3): %s has %s; nothing changed."
               " Rerun with --force to retire anyway." % (agent_id, "; ".join(blockers)))
         return 3
-    if archived.exists():
+    if archived.exists() and not archived.is_dir():
         print("retire-agent: refused: %s exists but is not a folder" % archived)
         return 2
     # Gateway drop BEFORE any config/folder change (P2C): a gateway that
     # still knows the id recreates an empty stub after the move. Unreachable
     # refuses rc2 with nothing changed; --force proceeds loudly (above).
-    drop_status, drop_detail = gateway_drop(root, agent_id)
+    save_path = pending_path(root, agent_id)
+    had_retired_dir = save_path.parent.is_dir()
+    try:
+        drop_status, drop_detail = gateway_drop(root, agent_id, lambda: write_json(
+            save_path, dict({k: snap[k] for k in PENDING_KEYS}, agentId=agent_id, forced=accepted)))
+    except (OSError, TypeError, ValueError) as exc:
+        print("retire-agent: refused (rc2): cannot save what the retire needs"
+              " to finish (%s); no delete was sent, nothing changed." % exc)
+        return 2
+    if drop_status == "pending":
+        print("retire-agent: pending (rc2): the gateway is still processing the"
+              " delete of %s (%s). This run changed no config, folder, cron job"
+              " or channel account%s. Run the same command again later to finish:"
+              % (agent_id, drop_detail, FORCE_PENDING if force else ""))
+        print("python3 retire-agent.py --agent %s --root %s%s"
+              % (agent_id, root, " --force" if force else ""))
+        return 2
+    if drop_status == "absent" and saved:
+        drop_status, drop_detail = "dropped", "an earlier run's delete landed: %s" % drop_detail
     gateway_drop_record = {"status": drop_status, "detail": drop_detail,
                            "forced": bool(force)}
+    if drop_status == "unreachable" and not force and not saved:
+        # Refused, so nothing is on its way: leave no saved copy behind.
+        save_path.unlink(missing_ok=True)
+        if not had_retired_dir:
+            try:
+                save_path.parent.rmdir()
+            except OSError:  # never made, or no longer empty
+                pass
     if drop_status == "unreachable" and not force:
         print("retire-agent: refused (rc2): gateway unreachable (%s);"
               " nothing changed. Retry when the gateway is up, or rerun"
@@ -1197,13 +1394,13 @@ def retire(root, agent_id, force):
     db_done = False
     try:
         exported = []
-        order_by_key = {job_key(j["job"]): (j["row"].get("sort_order") if isinstance(j["row"], dict) else None)
-                        for j in snap["db_jobs"]}
-        for job in owned:
+        for job, row in [(j["job"], j["row"]) for j in snap["db_jobs"]] \
+                + [(j, None) for j in snap["cfg_jobs"]]:
             kept = json.loads(json.dumps(job))
             exported.append({"job": kept, "enabledAsFound": job_enabled(job),
-                             "sortOrder": order_by_key.get(job_key(job)),
-                             "id": job_key(job), "name": str(job.get("name") or job_key(job))})
+                             "sortOrder": (row or {}).get("sort_order"),
+                             "id": job_key(job), "name": str(job.get("name") or job_key(job)),
+                             "row": row})
         write_json(staging / EXPORT_NAME, {"agentId": agent_id, "jobs": exported})
         # Full account rows live ONLY in this archived export (undo source).
         # The receipt and stdout carry redacted shapes, never token values.
@@ -1234,9 +1431,9 @@ def retire(root, agent_id, force):
                 cfg["cron"] = before
             write_json(root / "openclaw.json", cfg)
             db_done = True
-        file_results, live_entry, _, was_list = scrub_configs(root, agent_id, candidates)
-        if not isinstance(live_entry, dict):
-            raise ValueError("live entry vanished mid-retire: %s" % agent_id)
+        file_results = scrub_configs(root, agent_id, candidates)
+        if file_results[0]["status"] not in ("scrubbed", "clean"):
+            raise ValueError("live openclaw.json %s mid-retire" % file_results[0]["status"])
         moved_from = None
         dedupe_section = None
         if folder.is_dir() and archived.is_dir():
@@ -1256,7 +1453,9 @@ def retire(root, agent_id, force):
                 if name:
                     shutil.move(str(staging / name), str(archived / name))
         else:
-            archived.mkdir(parents=True)
+            if archived.is_dir():  # moved there since the delete was sent
+                moved_from = str(folder)
+            archived.mkdir(parents=True, exist_ok=True)
             for name in (EXPORT_NAME, ACCOUNTS_EXPORT_NAME, db_backup.name if db_backup else None):
                 if name:
                     shutil.move(str(staging / name), str(archived / name))
@@ -1265,10 +1464,11 @@ def retire(root, agent_id, force):
         receipt = {
             "agentId": agent_id,
             "root": str(root),
-            "entry": live_entry,
-            "entryWasList": was_list,
+            "entry": snap["entry"],
+            "entryWasList": snap["was_list"],
             "bindingsRemoved": [json.loads(json.dumps(b)) for b in snap["bindings"]],
             "positions": snap.get("positions"),
+            "references": snap["refs"],
             "cronJobsExported": [{"id": e["id"], "name": e["name"],
                                   "enabledAsFound": e["enabledAsFound"]} for e in exported],
             "cronExportFile": EXPORT_NAME,
@@ -1280,7 +1480,7 @@ def retire(root, agent_id, force):
             "folderFrom": moved_from,
             "folderTo": str(archived) if moved_from else None,
             "dedupe": dedupe_section,
-            "forced": bool(force),
+            "forced": accepted,
             "channelAccountsRemoved": [
                 {"channel": c["channel"], "accountId": c["accountId"],
                  "isList": bool(c["isList"]), "index": c.get("index"),
@@ -1297,11 +1497,13 @@ def retire(root, agent_id, force):
         stub_status, stub_detail = sweep_stub(root, agent_id)
         receipt["stubSweep"] = {"status": stub_status, "detail": stub_detail}
         write_json(archived / RECEIPT_NAME, receipt)
+        save_path.unlink(missing_ok=True)  # everything in it is archived now
     except (OSError, ValueError, sqlite3.Error) as exc:
         _reverse_partial(root, agent_id, db_done, db_backup, staging)
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-        print("retire-agent: failed (rc4): %s; partial work reversed where safe" % exc)
+        print("retire-agent: failed (rc4): %s; partial work reversed where safe%s"
+              % (exc, "; run the same command again to finish" if save_path.is_file() else ""))
         return 4
     print("retired: %s (folder: %s; cron exported: %d; bindings removed: %d;"
           " channel accounts removed: %d; gateway drop: %s; stub: %s)"
@@ -1363,6 +1565,10 @@ def undo(root, agent_id):
     receipt_path = archived / RECEIPT_NAME
     folder = root / "agents" / agent_id
     if not receipt_path.is_file():
+        if pending_path(root, agent_id).is_file():
+            print("retire-agent: refused: the retire of %s is not finished; run the"
+                  " retire command again to finish it, then --undo" % agent_id)
+            return 2
         print("retire-agent: refused: %s is not retired (no %s)" % (agent_id, receipt_path))
         return 2
     if folder.exists():
@@ -1405,9 +1611,11 @@ def undo(root, agent_id):
                     if row["sort_order"] is None:
                         top += 1
                         row["sort_order"] = top
-                    rows.append(row)
+                    rows.append(e["row"] if isinstance(e.get("row"), dict) else row)
             journal_back = [r for r in receipt.get("journalRowsRemoved") or []]
-            db_apply(root, cron_insert=rows, journal_insert=journal_back)
+            # A slow delete can write its own journal row after the retire cleared it.
+            db_apply(root, cron_insert=rows, journal_delete=[agent_id],
+                     journal_insert=journal_back)
         else:
             cfg = load_json(root / "openclaw.json")
             raw = cfg.get("cron")
@@ -1427,7 +1635,7 @@ def undo(root, agent_id):
         restore_configs(root, agent_id, receipt.get("entry"),
                         receipt.get("bindingsRemoved") or [],
                         bool(receipt.get("entryWasList")),
-                        receipt.get("positions"))
+                        receipt.get("positions"), receipt.get("references") or [])
     except (OSError, ValueError, sqlite3.Error) as exc:
         print("retire-agent: failed (rc4): undo stopped: %s" % exc)
         return 4
@@ -1435,7 +1643,7 @@ def undo(root, agent_id):
     # archived under agents-retired/<id>/ as artifacts, never in agents/<id>/.
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        keep = {RECEIPT_NAME, EXPORT_NAME, ACCOUNTS_EXPORT_NAME,
+        keep = {RECEIPT_NAME, EXPORT_NAME, ACCOUNTS_EXPORT_NAME, ".moved-at",
                 receipt.get("cronDbBackup") or ""}
         for child in sorted(archived.iterdir()):
             if child.name in keep:
