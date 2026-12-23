@@ -17,6 +17,7 @@ import re
 
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
+from ufa.releases.history.history import NOTE_KIND, _maker
 
 from . import document
 
@@ -180,6 +181,14 @@ class Blocks:
                             next_actions=[], **origin)
         return self.store.emit(event)
 
+    def _write_note(self, command, record_id, body, revision, description):
+        note = records.new("stored_record", **{k: command[k] for k in records.SCOPE}, kind=NOTE_KIND,
+                           record_id=f"{record_id}:r{revision}", revision=1,
+                           body={"page_key": body["page_key"], "version": body["version"], "revision": revision,
+                                 "at": self._at(), "by": _maker(command), "change_kind": "change",
+                                 "description": _one_line(description)})
+        return self.store.put(NOTE_KIND, note)
+
     def _write_release(self, command, before_body, after_body, component, prior_revision, new_revision, state):
         def refs(body):
             return {"page": body["html_file"], "component": component, "form": body["form_id"],
@@ -249,6 +258,7 @@ class Blocks:
         try:
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", record)
+                self._write_note(command, record_id, candidate, new_revision, change["line"])
                 check = self._page_check(command, record_id, candidate, new_revision)
                 if not check["passed"]:
                     raise _FailedCheck(check)
@@ -265,6 +275,7 @@ class Blocks:
                       ["Page check failed: Skill 71's page check did not pass."]
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", failed_record)
+                self._write_note(command, record_id, failed_body, new_revision, change["line"])
                 self._emit_card(command, failed_body, record_id, new_revision, "blocked", lines + failing)
                 self._write_release(command, prior_body, failed_body, change["component"], wanted, new_revision, "applied")
                 return self._applied(command, record_id, failed_body, wanted, new_revision, block_id, change, failed=True)

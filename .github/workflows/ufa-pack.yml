@@ -1,0 +1,96 @@
+name: ufa-pack
+
+# F114: builds the Ultimate Funnel AI engine pack from 86-ultimate-funnel-ai/pack/manifest.json
+# and checks it with the F114 tests (F114-A1 to F114-A4). On a pull request or a push to main it
+# only checks and uploads the archive as a workflow artifact. It publishes the archive and its
+# digest files as a release only on a ufa-pack-v* tag or a manual run with publish_release set.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+    tags: ['ufa-pack-v*']
+    paths:
+      - '.github/workflows/ufa-pack.yml'
+      - '86-ultimate-funnel-ai/**'
+      - '06-ghl-install-pages/**'
+      - '44-convert-and-flow-operator/**'
+      - '71-blackceo-signature-page/**'
+      - '48-facebook-ad-generator/scripts/**'
+      - 'shared-utils/**'
+      - 'platform/common.sh'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Attach the built archive and its digest files to a GitHub release
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: F114 pack tests (empty home, standard library)
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/empty-home"
+          mkdir -p "$HOME"
+          cd 86-ultimate-funnel-ai
+          python3 -B -m unittest discover -s tests/F114 -p 'test_*.py' -v
+      - name: Build the pack archive
+        run: python3 -I 86-ultimate-funnel-ai/scripts/build_pack.py --out dist/pack --commit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ufa-pack-${{ github.sha }}
+          path: dist/pack/*
+          if-no-files-found: error
+
+  publish:
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ufa-pack-v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ufa-pack-${{ github.sha }}
+          path: dist/pack
+      - name: Publish the archive and its digest files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            tag="$GITHUB_REF_NAME"
+            target_args=(--verify-tag)
+          else
+            tag="ufa-pack-${GITHUB_SHA::12}"
+            target_args=(--target "$GITHUB_SHA")
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/pack/* --clobber
+          else
+            gh release create "$tag" dist/pack/* "${target_args[@]}" --title "Ultimate Funnel AI pack $tag" \
+              --notes "Ultimate Funnel AI engine pack built from $GITHUB_SHA. Archive, file digests and archive digest."
+          fi

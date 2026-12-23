@@ -2,40 +2,19 @@
 
 The block map follows F64's `block-map` shape and F67's rules (top-level sections, headings, text,
 list_item, picture, button, form; ids `block_<kind>_<n>`; offsets cutting the stored file exactly).
-When F67's `ufa.studio.blocks.document` is present beside this module it is used as it stands; the
-same reader here keeps this piece working on its own branch. An edit touches only bytes inside the
-named block's opening tag or its inner text, never a byte before `start` or after `end`. Standard
-library only; no browser and no DOM.
+It reads the stored page through F67's one reader in `ufa.studio.blocks.document`. An edit touches
+only bytes inside the named block's opening tag or its inner text, never a byte before `start` or
+after `end`. Standard library only; no browser and no DOM.
 """
 from __future__ import annotations
 
 import re
 
-try:  # F67's block map when it is in the build branch beside this module.
-    from ufa.studio.blocks.document import Document as _F67Document
-except ImportError:  # F68's own branch: the same rules below.
-    _F67Document = None
+from ufa.studio.blocks.document import Document
 
 ID_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$"
 ID_RE = re.compile(ID_PATTERN)
-VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
-        "source", "track", "wbr"}
-RAW = {"script", "style", "textarea", "title", "template"}
-SKIP_TAGS = {"script", "style", "textarea", "title", "template", "noscript", "svg", "math", "head"}
-HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
-BUTTON_INPUT_TYPES = {"submit", "button", "reset", "image"}
 TAG_START = re.compile(r"</?\s*([A-Za-z][A-Za-z0-9:-]*)")
-ATTR = re.compile(r"""([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?""")
-
-
-def _attributes(raw):
-    found = {}
-    for match in ATTR.finditer(raw):
-        value = match.group(2)
-        if value is None:
-            value = match.group(3) if match.group(3) is not None else match.group(4)
-        found[match.group(1).lower()] = value if value is not None else ""
-    return found
 
 
 def tag_end(html, start):
@@ -52,117 +31,6 @@ def tag_end(html, start):
             return i + 1
         i += 1
     return len(html)
-
-
-def _looks_like_button(attrs):
-    if attrs.get("role", "").strip().lower() == "button":
-        return True
-    for token in attrs.get("class", "").lower().split():
-        if token in ("btn", "cta") or "button" in token or token.endswith("-btn") or token.endswith("-cta"):
-            return True
-    return False
-
-
-def _kind(tag, attrs, has_section):
-    if tag == "section":
-        return None if has_section else "section"
-    if tag in HEADINGS:
-        return "heading"
-    if tag == "p":
-        return "text"
-    if tag == "li":
-        return "list_item"
-    if tag == "img":
-        return "picture"
-    if tag == "form":
-        return "form"
-    if tag == "button":
-        return "button"
-    if tag == "input" and attrs.get("type", "").strip().lower() in BUTTON_INPUT_TYPES:
-        return "button"
-    if tag == "a" and _looks_like_button(attrs):
-        return "button"
-    return None
-
-
-def scan(html):
-    """Every block of one HTML source in document order, with exact offsets and tag details."""
-    lower = html.lower()
-    has_body = re.search(r"<body\b", lower) is not None
-    in_body, skip_depth = not has_body, 0
-    blocks, stack, counters, seen = [], [], {}, set()
-    pos = 0
-    while pos < len(html):
-        lt = html.find("<", pos)
-        if lt < 0:
-            break
-        pos = lt
-        if html.startswith("<!--", pos):
-            end = html.find("-->", pos + 4)
-            pos = len(html) if end < 0 else end + 3
-            continue
-        if html.startswith("<![CDATA[", pos):
-            end = html.find("]]>", pos + 9)
-            pos = len(html) if end < 0 else end + 3
-            continue
-        if html.startswith("<!", pos) or html.startswith("<?", pos):
-            end = html.find(">", pos + 2)
-            pos = len(html) if end < 0 else end + 1
-            continue
-        match = TAG_START.match(html, pos)
-        if not match:
-            pos += 1
-            continue
-        tag = match.group(1).lower()
-        closing = html[pos + 1:pos + 2] == "/"
-        open_end = tag_end(html, match.end())
-        raw = html[match.end():max(match.end(), open_end - 1)]
-        if closing:
-            index = next((n for n in range(len(stack) - 1, -1, -1) if stack[n]["tag"] == tag), None)
-            if index is not None:
-                for entry in reversed(stack[index:]):
-                    if entry["skip"]:
-                        skip_depth -= 1
-                    if entry["block"] is not None and blocks[entry["block"]]["end"] is None:
-                        blocks[entry["block"]]["end"] = open_end
-                del stack[index:]
-            if tag == "body" and has_body:
-                in_body = False
-            pos = open_end
-            continue
-        self_closing = raw.rstrip().endswith("/")
-        attrs = _attributes(raw.rstrip().rstrip("/"))
-        if tag == "body" and has_body:
-            in_body = True
-        skip = skip_depth > 0 or tag in SKIP_TAGS
-        has_section = any(entry["tag"] == "section" for entry in stack)
-        kind = _kind(tag, attrs, has_section) if in_body and not skip else None
-        parent = next((entry["block_id"] for entry in reversed(stack) if entry["block_id"]), None)
-        block_index, block_id = None, None
-        if kind:
-            counters[kind] = counters.get(kind, 0) + 1
-            block_id = f"block_{kind}_{counters[kind]}"
-            if block_id in seen:
-                raise ValueError(f"the block id {block_id!r} appears twice in the page")
-            seen.add(block_id)
-            blocks.append({"block_id": block_id, "kind": kind, "parent_id": parent, "start": pos,
-                           "end": None, "tag": tag, "open_end": open_end, "attrs": attrs})
-            block_index = len(blocks) - 1
-        is_void = tag in VOID or self_closing
-        if kind and is_void:
-            blocks[block_index]["end"] = open_end
-        if not is_void:
-            stack.append({"tag": tag, "block_id": block_id, "block": block_index, "skip": skip})
-            if skip:
-                skip_depth += 1
-        pos = open_end
-        if tag in RAW and not self_closing:
-            close = lower.find("</" + tag, pos)
-            pos = len(html) if close < 0 else close
-    for entry in stack:
-        if entry["block"] is not None and blocks[entry["block"]]["end"] is None:
-            blocks[entry["block"]]["end"] = len(html)
-    return blocks
 
 
 def check_map(blocks):
@@ -187,27 +55,20 @@ def check_map(blocks):
 
 def block_map(html, page, revision):
     """The F64 `block-map` shape for one stored HTML source."""
-    if _F67Document is not None:
-        mapping = _F67Document(html).block_map(page, revision)
-        return {"page": page, "revision": revision,
-                "blocks": check_map([dict(block) for block in mapping["blocks"]])}
-    blocks = [{"block_id": b["block_id"], "kind": b["kind"], "parent_id": b["parent_id"],
-               "start": b["start"], "end": b["end"]} for b in scan(html)]
-    return {"page": page, "revision": revision, "blocks": check_map(blocks)}
+    mapping = Document(html).block_map(page, revision)
+    return {"page": page, "revision": revision,
+            "blocks": check_map([dict(block) for block in mapping["blocks"]])}
 
 
 def locate(html, block_id):
     """The one block named by `block_id`, or None when it is not there."""
-    if _F67Document is not None:
-        doc = _F67Document(html)
-        block = doc.block(block_id)
-        if block is None:
-            return None
-        element = doc.element_for(block_id)
-        return {**dict(block), "tag": element["tag"], "open_end": element["open_end"],
-                "attrs": dict(element["attrs"])}
-    exact = [block for block in scan(html) if block["block_id"] == block_id]
-    return exact[0] if len(exact) == 1 else None
+    doc = Document(html)
+    block = doc.block(block_id)
+    if block is None:
+        return None
+    element = doc.element_for(block_id)
+    return {**dict(block), "tag": element["tag"], "open_end": element["open_end"],
+            "attrs": dict(element["attrs"])}
 
 
 # ---- opening tag attributes, kept byte for byte where untouched ------------------------------------

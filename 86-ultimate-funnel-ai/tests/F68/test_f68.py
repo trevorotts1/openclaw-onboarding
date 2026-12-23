@@ -1,5 +1,6 @@
 """F68-A1 to F68-A4: restyle text, sections and pictures over F39's revision rules."""
 import copy
+import importlib.util
 import json
 import sys
 import unittest
@@ -9,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import style_fixtures as fx  # noqa: E402
 from ufa.core.contracts import records, stand_ins  # noqa: E402
 from ufa.releases.history import markup as page_markup  # noqa: E402
+from ufa.studio.blocks.document import block_map as document_block_map  # noqa: E402
 from ufa.studio.style import INPUT_SCHEMAS, STYLE_PROPERTIES, PageStyler, block_map  # noqa: E402
 from ufa.studio.style import blocks  # noqa: E402
 
@@ -30,7 +32,7 @@ class RowCase(unittest.TestCase):
         self.assertIsNotNone(new, block_id)
         self.assertEqual(before[:old["start"]], after[:new["start"]], "bytes before the named block changed")
         self.assertEqual(before[old["end"]:], after[new["end"]:], "bytes after the named block changed")
-        for other in blocks.scan(before):
+        for other in blocks.block_map(before, "p", 1)["blocks"]:
             if other["block_id"] == block_id:
                 continue
             if other["start"] <= old["start"] and other["end"] >= old["end"]:
@@ -111,6 +113,49 @@ class TestBlockMap(unittest.TestCase):
         mapping = block_map(html, "run-a:solo:A", 1)
         self.assertEqual(["section", "text", "text"], [block["kind"] for block in mapping["blocks"]])
         self.assertEqual("block_section_1", mapping["blocks"][2]["parent_id"])
+
+
+class TestOneBlockReader(unittest.TestCase):
+    """F68 carries no second reader: block ids match F67's reader on every fixture page."""
+
+    def test_style_block_map_uses_f67s_reader_only(self):
+        self.assertFalse(hasattr(blocks, "scan"))
+        path = Path(__file__).resolve().parent.parent / "F67" / "fixtures.py"
+        spec = importlib.util.spec_from_file_location("f67_fixtures_for_f68", path)
+        f67 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(f67)
+        for name, html in (("saved", f67.SAVED_PAGE), ("section", f67.SECTION_PAGE),
+                           ("design_system", f67.DESIGN_SYSTEM_PAGE), ("page", fx.PAGE),
+                           ("simple", fx.SIMPLE_PAGE)):
+            ours = blocks.block_map(html, "run-a:solo:A", 1)
+            theirs = document_block_map(html, "run-a:solo:A", 1)
+            self.assertEqual([block["block_id"] for block in theirs["blocks"]],
+                             [block["block_id"] for block in ours["blocks"]], name)
+            self.assertEqual(theirs, ours, name)
+
+
+class TestHistoryNotes(RowCase):
+    """F68's two changes keep the maker and one-line summary beside the new revision."""
+
+    def test_page_set_style_stores_the_maker_and_summary_line_note(self):
+        world = fx.World(self)
+        fx.add_revision(world, fx.PAGE, revision=1)
+        first = world.handle(fx.style_command(block_id="block_text_1", prop="bold", value=True,
+                                              principal={"kind": "agent", "id": "agent-1"}))
+        self.assertEqual("done", first["state"], first["message"])
+        note = world.store.get("client-a", "page_history", "run-a:solo:A:r2")
+        self.assertIsNotNone(note)
+        self.assertEqual(("agent", "Set bold on block_text_1 to True", "change", 2),
+                         (note["body"]["by"], note["body"]["description"], note["body"]["change_kind"],
+                          note["body"]["revision"]))
+        second = world.handle(fx.style_command(revision=2, block_id="block_heading_1", prop="italic", value=True,
+                                               origin={"door": "app", "ref": "studio:chat-1"},
+                                               command_id="command-2", request_key="request-2"))
+        self.assertEqual("done", second["state"], second["message"])
+        note2 = world.store.get("client-a", "page_history", "run-a:solo:A:r3")
+        self.assertIsNotNone(note2)
+        self.assertEqual(("owner_app", "Set italic on block_heading_1 to True"),
+                         (note2["body"]["by"], note2["body"]["description"]))
 
 
 class TestA1ListedProperties(RowCase):

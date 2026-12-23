@@ -176,10 +176,12 @@ def add_revision(world, html, *, page_key="solo", version="A", revision=1, clien
 
 
 def make_command(action, inputs, *, page="run-a:solo:A", expected_revision=None, client_id="client-a", run_id="run-a",
-                 command_id="command-1", request_key="request-1", source_channel="chat", origin=None, target=None):
+                 command_id="command-1", request_key="request-1", source_channel="chat", origin=None, target=None,
+                 principal=None):
     fields = dict(client_id=client_id, workspace_id="workspace-a", location_id="location-a", run_id=run_id,
                   command_id=command_id, request_key=request_key, source_channel=source_channel,
-                  principal={"kind": "owner", "id": "owner-1"}, binding_id="binding-a", action=action,
+                  principal=copy.deepcopy(principal) if principal is not None else {"kind": "owner", "id": "owner-1"},
+                  binding_id="binding-a", action=action,
                   target=target or {"kind": "page", "id": page},
                   expected_revision=inputs.get("revision", 1) if expected_revision is None else expected_revision,
                   inputs=inputs, approval_refs=[])
