@@ -186,20 +186,28 @@ def _generated_block_free_sha(body):
 
 
 def _before_bytes(root, rec):
-    """BEFORE file text read back from the start pin, authenticated by its sha."""
+    """BEFORE file text read back from the start pin, authenticated by its sha.
+
+    The guard-mutation test runs on a ``git archive`` export with no ``.git``,
+    so when the root has no pin, try the workspace and the current directory
+    (the checkout the test runs in); the sha check still authenticates any bytes.
+    """
     path = rec["path"]
     if "\n" in path:
         return None
-    try:
-        proc = subprocess.run(
-            ["git", "-C", root, "cat-file", "-p", "%s:%s" % (START_PIN, path)],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return None
-    if proc.returncode != 0:
-        return None
-    data = proc.stdout
-    return data if hashlib.sha256(data).hexdigest() == rec["sha256"] else None
+    for repo in (root, os.environ.get("GITHUB_WORKSPACE"), os.getcwd()):
+        if not repo:
+            continue
+        try:
+            proc = subprocess.run(
+                ["git", "-C", repo, "cat-file", "-p", "%s:%s" % (START_PIN, path)],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return None
+        data = proc.stdout
+        if proc.returncode == 0 and hashlib.sha256(data).hexdigest() == rec["sha256"]:
+            return data
+    return None
 
 
 def _after_section_state(root, path_after, nxt, mod):
