@@ -10,7 +10,11 @@ from ufa.core.contracts import contract_tests  # noqa: E402
 
 class TestSkill71Module(contract_tests.CONTRACT_TESTS["skill71"], unittest.TestCase):
     def make(self, world):
-        return rig.Rig(self, world=world).adapter
+        r = rig.Rig(self, world=world)
+        r.host.keep_file(rig.CLIENT, rig.RUN, "page/solo/version-b-changes.json",
+                         b'{"form_headline": "Save your place."}')
+        r.host.keep_file(rig.CLIENT, rig.RUN, "page/solo/version-b-approved-copy.md", b"Save your place.\n")
+        return r.adapter
 
 
 if __name__ == "__main__":

@@ -26,6 +26,13 @@ move). Every new word is checked against the run's approved copy (`copy/public-c
 approved copy. `B2` is refused without `picture_approval_id` (and `allow_paid` false); `B8` is
 refused without substantiated proof and `proof_allowed`.
 
+Beside the run-wide files (`copy/public-copy.md`, `copy/version-b-approved-copy.md` and
+`version-b-request.json`), one run may hold several audience pages. Each page keeps its approved
+words in `page/<page_key>/version-b-changes.json` (a changes object: the request change keys of
+the table above, such as `copy` and `form_headline`) and its approved lines in
+`page/<page_key>/version-b-approved-copy.md`. Skill 71's page adapter passes them to this builder
+as `--changes` and `--approved-copy`.
+
 ## Building
 
 ```python

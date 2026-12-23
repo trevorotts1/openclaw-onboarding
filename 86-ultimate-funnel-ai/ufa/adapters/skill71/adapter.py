@@ -364,6 +364,17 @@ class Skill71Adapter:
         argv = [sys.executable, skill71.script(folder, "scripts", "build_version_b.py"), str(run_dir),
                 "--page-key", page_key, "--from-revision", str(inputs["from_revision"]), "--idea", idea,
                 "--reason", inputs["reason"], "--number-to-move", inputs["number_to_move"], "--design-system", "2"]
+        words = f"page/{page_key}/version-b-changes.json"
+        approved = f"page/{page_key}/version-b-approved-copy.md"
+        if self._fetch(client_id, run_id, words) is not None:
+            argv += ["--changes", str(run_dir / words)]
+        elif idea in ("B0", "B3", "B4"):
+            return self._refused(
+                command, f"Idea {idea} changes words, and the approved words for this page are not written yet ({words}).",
+                "missing_prerequisite",
+                "Have the words written and reviewed under the page copy rules, save them as that file, then ask again.")
+        if self._fetch(client_id, run_id, approved) is not None:
+            argv += ["--approved-copy", str(run_dir / approved)]
         if idea == "B2" and approval:  # only idea B2 (one paid picture) may spend, and only with its approval
             argv += ["--allow-paid", "--picture-approval-id", approval]
         answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)

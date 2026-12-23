@@ -309,6 +309,8 @@ class TestTheOtherLooksStayAsTheyWere(unittest.TestCase):
     def test_a4_the_look_at_a_page_skill_71_built_is_asked_for_as_before(self):
         r = rig.Rig(self)
         run_dir = r.host.run_folder(rig.CLIENT, rig.RUN)
+        r.host.keep_file(rig.CLIENT, rig.RUN, "page/solo/version-b-changes.json",
+                         b'{"form_headline": "Save your place."}')
         for action in ("page.build", "page.build_version_b", "page.check"):
             self.assertEqual("done", r.adapter.handle(rig.fresh_command(action))["state"])
         script = str(r.skill_dir / "scripts" / "visual_repair.py")
