@@ -6,9 +6,12 @@ Cases:
   A  _oc_already_converted: marker core-v1/retired + receipt completed=true
      -> "yes"; any piece missing -> "no". (Existing converter marker only;
      no new marker invented.)
-  B  oc_convert_core_company on a converted box never invokes the
-     converter (scripted-converter log stays empty) and records
-     STATUS=consolidated; on a non-converted box it invokes as before.
+  B  oc_convert_core_company on a converted box proves first
+     (--prove-consolidated only; no plan, no apply) and records
+     STATUS=consolidated only on a PASS; a failing prove falls through
+     to plan/apply and never records consolidated. On a non-converted
+     box it invokes as before. (U26: the marker alone never earns the
+     skip -- every already-converted box still runs U26's re-head.)
   C  Grown IDENTITY fixture: head text + THREE legacy PRESERVED appends
      (real blocks= hashes, blocks in NO shared file and NO .bak-unify
      sibling -- the pruned case the old rules cannot cut). One --apply:
@@ -117,9 +120,9 @@ class AlreadyConverted(unittest.TestCase):
 
 
 class ConvertSkip(unittest.TestCase):
-    """B: converted box -> converter never invoked; else invoked."""
+    """B: converted box -> prove only, skip on PASS; else invoked."""
 
-    def _drive(self, td: Path, converted: bool):
+    def _drive(self, td: Path, converted: bool, prove_ok: bool = True):
         src = UPDATER.read_text(encoding="utf-8")
         home = td / "home"
         root = td / "box"
@@ -137,6 +140,12 @@ class ConvertSkip(unittest.TestCase):
             "import os, sys\n"
             "open(os.environ['FAKE_LOG'], 'a').write(' '.join(sys.argv[1:])"
             " + '\\n')\n"
+            "if '--prove-consolidated' in sys.argv:\n"
+            "    if os.environ.get('FAKE_PROVE_OK') == '1':\n"
+            "        print('PROVE-CONSOLIDATED: PASS (9/9)')\n"
+            "        raise SystemExit(0)\n"
+            "    print('PROVE-CONSOLIDATED: FAIL (8/9)')\n"
+            "    raise SystemExit(1)\n"
             "print('core-convert: STATUS=work live=3 expected=3 "
             "added=0 retired=0 kept=0 reason=-')\n"
             "raise SystemExit(0 if '--help' in sys.argv else 1)\n")
@@ -160,6 +169,7 @@ class ConvertSkip(unittest.TestCase):
             + "printf 'STATUS=%s\\n' \"$_OC_CC_STATUS\"\n")
         (home / ".openclaw").mkdir(parents=True)
         env = {
+            "FAKE_PROVE_OK": "1" if prove_ok else "0",
             "HOME": str(home), "PATH": str(td / "bin") + ":" + os.environ["PATH"],
             "SKILLS_DIR": str(skills), "OC_CONFIG": str(root),
             "LOG_FILE": str(td / "roll.log"), "FAKE_LOG": str(td / "fake.log"),
@@ -171,11 +181,21 @@ class ConvertSkip(unittest.TestCase):
         invoked = log.read_text() if log.exists() else ""
         return r.stdout, r.stderr, invoked
 
-    def test_converted_box_never_invokes_converter(self):
+    def test_converted_box_proves_then_skips_apply(self):
         with tempfile.TemporaryDirectory() as td:
             out, err, invoked = self._drive(Path(td), converted=True)
-            self.assertEqual(invoked, "", "converter must not run: " + err)
+            lines = [ln for ln in invoked.splitlines() if ln]
+            self.assertTrue(any("--prove-consolidated" in ln for ln in lines), invoked + err)
+            self.assertFalse(any("--apply" in ln for ln in lines), invoked + err)
             self.assertIn("STATUS=consolidated", out)
+
+    def test_converted_box_with_failing_prove_applies_and_never_records_consolidated(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, err, invoked = self._drive(Path(td), converted=True, prove_ok=False)
+            self.assertIn("--prove-consolidated", invoked, invoked + err)
+            self.assertIn("--apply", invoked, invoked + err)
+            self.assertNotIn("STATUS=consolidated", out, out + err)
+            self.assertIn("STATUS=failed", out, out + err)
 
     def test_unconverted_box_still_invokes_converter(self):
         with tempfile.TemporaryDirectory() as td:

@@ -7,14 +7,15 @@ tests/unit/fable-f2-updater-skip.test.py) into a temp include and runs
 them against fixture roots. Cases:
   due      converted box + 3-day .moved-at + a resolved Z01 obligation ->
            gate answers "yes" (sweep due) and oc_convert_core_company
-           INVOKES the converter (scripted-converter log non-empty).
+           INVOKES the converter beyond the prove pass (U26).
   held     converted box + 3-day .moved-at + an unresolved obligation ->
-           "no", converter never invoked (bytes are held, not work).
+           "no", only --prove-consolidated invoked (bytes held, not work;
+           U26: the skip is earned by a passing prove, never the marker).
   archive  converted box + 3-day .moved-at + state 'archive' (unclassified)
-           -> "yes", converter invoked (D1: classify before holding).
-  fresh    converted box + 1h stamp -> gate "no", converter never invoked.
-  nostamp  converted box + folder without stamp -> "no", never invoked.
-  malformed converted box + garbage stamp -> "no", never invoked.
+           -> "yes", converter invoked beyond prove (D1: classify first).
+  fresh    converted box + 1h stamp -> gate "no", prove only.
+  nostamp  converted box + folder without stamp -> "no", prove only.
+  malformed converted box + garbage stamp -> "no", prove only.
   symlink  stamp via symlinked folder in agents-retired -> "no".
 Run: python3 -I tests/unit/r1-retention-updater-skip.test.py
 """
@@ -136,8 +137,9 @@ class SweepDueGate(unittest.TestCase):
                 log = td / "conv.log"
                 conv.write_text(
                     "#!/usr/bin/env python3\nimport os, sys\n"
-                    "open(os.environ['OC_CONV_LOG'], 'a').write('ran\\n')\n"
-                    "print('core-convert: STATUS=consolidated live=1 expected=1 added=0 retired=0 kept=0 reason=-')\n")
+                    "open(os.environ['OC_CONV_LOG'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                    "print('PROVE-CONSOLIDATED: PASS (9/9)' if '--prove-consolidated' in sys.argv else "
+                    "'core-convert: STATUS=consolidated live=1 expected=1 added=0 retired=0 kept=0 reason=-')\n")
                 src = UPDATER.read_text(encoding="utf-8")
                 inc = td / "gate.sh"
                 body = ("_oc_root_dir() { printf '%s'; }\n"
@@ -186,9 +188,14 @@ class SweepDueGate(unittest.TestCase):
                 (td / "home").mkdir(exist_ok=True)
                 r = subprocess.run(["bash", str(inc)], capture_output=True,
                                    text=True, env=env)
-                ran = log.exists()
+                lines = log.read_text().splitlines() if log.exists() else []
+                # U26: every already-converted box proves first; the sweep
+                # gate decides whether anything beyond prove runs.
+                self.assertTrue(any("--prove-consolidated" in ln for ln in lines),
+                                "%s never proved: %s err=%s" % (kind, lines, r.stderr[-300:]))
+                ran = any("--prove-consolidated" not in ln for ln in lines)
                 self.assertEqual(ran, invoked,
-                                 "%s out=%s err=%s" % (kind, r.stdout[-500:], r.stderr[-500:]))
+                                 "%s lines=%s out=%s err=%s" % (kind, lines, r.stdout[-500:], r.stderr[-500:]))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

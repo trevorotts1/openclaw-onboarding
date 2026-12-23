@@ -264,7 +264,7 @@ class G4aHeadLink(unittest.TestCase):
         got = c.execute("SELECT a.openclaw_agent_id, w.head_agent_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id "
                         "WHERE a.id='legacy-card'").fetchone()
         c.close()
-        self.assertEqual(got, ("", None))
+        self.assertEqual(got, ("", "head-agent-dept-creative-media"))  # U26: the link then goes to the live head
         self.assertEqual(repair.board_unresolved(db, CFG, state={"companyId": "co"}), [])
 
 
