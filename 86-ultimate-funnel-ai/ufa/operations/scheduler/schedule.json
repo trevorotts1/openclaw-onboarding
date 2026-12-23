@@ -1,0 +1,7 @@
+{
+  "description": "The schedule a client starts with. Local times are in the time zone of the client's Binding.",
+  "health_check_minutes": 15,
+  "import_time": "07:00",
+  "report_weekday": "mon",
+  "report_time": "09:00"
+}
