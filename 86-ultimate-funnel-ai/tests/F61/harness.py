@@ -16,7 +16,7 @@ SKILL_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILL_ROOT))
 
 from ufa.campaign.personas import Personas  # noqa: E402
-from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
+from ufa.core.contracts import records, stand_ins, tables  # noqa: E402
 from ufa.core.contracts.interfaces import NoClient  # noqa: E402
 
 CLIENT, RUN, WORKSPACE, LOCATION = "client-a", "run-a", "workspace-a", "location-a"

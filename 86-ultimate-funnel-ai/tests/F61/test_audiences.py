@@ -1,6 +1,5 @@
 """F61-A1, F61-A3 and F61-A4: audiences proposed from confirmed intake facts, the owner's decision,
 no visitor ever worked out, and restricted offers."""
-import copy
 import sys
 import unittest
 from pathlib import Path

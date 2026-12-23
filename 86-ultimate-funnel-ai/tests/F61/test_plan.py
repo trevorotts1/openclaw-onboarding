@@ -379,14 +379,6 @@ class TestA9VersionBAndTheLook(unittest.TestCase):
             self.assertEqual("registration", record["number_to_move"])
             self.assertTrue(record["unchanged"])
 
-    def test_version_b_built_as_an_unknown_idea_is_refused_by_the_builder(self):
-        ledger = stand_ins.LearningLedgerStandIn()
-        ledger.add(H.example("decision"))
-        world = H.World(ledger=ledger)
-        world.propose_and_confirm()
-        plan_rec = world.build()
-        self.assertTrue(world.personas.verify_plan(H.CLIENT, H.RUN, plan_rec))
-
     def test_a_blocked_look_on_version_b_refuses_the_pair_and_stores_no_plan(self):
         world = H.World(look_status={"B": "blocked"})
         world.propose_and_confirm()

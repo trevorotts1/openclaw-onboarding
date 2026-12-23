@@ -223,8 +223,9 @@ class Personas:
 
     # ---- 2. the owner keeps, changes or drops each audience ---------------------------------------------
     def decide(self, client_id, run_id, decisions):
-        """The owner's decision on each proposed audience: keep, change or drop. A confirmed set is stored
-        and returned; nothing is planned or built until then."""
+        """The owner's decision on each proposed audience. `decisions` is one entry per proposed audience:
+        {"tag": <proposed tag>, "decision": "keep" | "drop"}, or "change" with at least one of new_tag, name,
+        angle or button. A confirmed set is stored and returned; nothing is planned or built until then."""
         client_id = _named(client_id)
         campaign, scope = self._scope(client_id, run_id)
         existing = self.store.get(client_id, AUDIENCE_SET_KIND, self._set_id(run_id))
@@ -345,7 +346,8 @@ class Personas:
         return hashlib.sha256(records.canonical(payload).encode("utf-8")).hexdigest()
 
     def _addresses(self, client_id, binding_id, host):
-        """(host, connected, say, report_says). Reads F02's report and binding for the domain."""
+        """(host, connected, say): the bound domain name, whether F02's report says it is connected, and its own
+        next-step wording for a domain that is not connected."""
         connected, say = "unknown", None
         if self.access is not None and binding_id:
             binding = self.access.binding(client_id, binding_id)

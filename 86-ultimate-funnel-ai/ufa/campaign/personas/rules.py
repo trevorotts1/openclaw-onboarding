@@ -69,7 +69,6 @@ GENDER_WORDS = (
 )
 
 AUDIENCE_FACT = re.compile(r"^audience[_.](?P<tag>[A-Za-z0-9][A-Za-z0-9_.-]{0,39})$", re.I)
-AUDIENCE_KEYS = ("tag", "name", "angle", "button")
 
 
 class RuleError(ValueError):
