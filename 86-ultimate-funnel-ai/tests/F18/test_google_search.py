@@ -457,7 +457,6 @@ class TestKeywordResolutionAndLinks(F18Test):
             spec["objective"] = objective
             self.assert_refused(lambda spec=spec: build_campaign(spec), part)
         self.assertEqual("search_leads", check_objective(" search_leads "))
-        self.assertNotIn("traffic", ("search_leads", "search_sales"))
 
         for locations, part in ((None, "at least one Google geo target"), ([], "at least one"),
                                 ([""], "empty"), (["worldwide"], "default 'worldwide'"),
@@ -695,6 +694,19 @@ class TestCapabilityAndHandoff(F18Test):
         self.assertEqual(["ads.draft"], [call["action"] for call in transport.calls])
         self.assertNotIn(LIVE_REWRITE_ACTION, [call["action"] for call in transport.calls])
         self.assertNotIn("ads.optimize_for_me", [call["action"] for call in transport.calls])
+
+    def test_handoff_refuses_a_broken_plan_before_it_touches_the_transport(self):
+        plan = self.plan()
+        plan["intent_groups"][0]["final_url"] = plan["intent_groups"][0]["final_url"].replace(
+            "www.example.com", "evil.example.com")
+        transport = FakeTransport()
+        self.assert_refused(lambda: handoff(plan, binding_fixture(), report_fixture(), transport),
+                            "does not match its page address")
+        self.assertEqual([], transport.calls)
+        self.assert_refused(lambda: route_request("ads.draft", [], binding=binding_fixture(),
+                                                 access_report=report_fixture(), transport=transport),
+                            "object payload")
+        self.assertEqual([], transport.calls)
 
 
 class TestLiveRewriteGuard(F18Test):

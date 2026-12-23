@@ -218,6 +218,8 @@ def route_request(action: str, payload: Mapping[str, Any], *, binding: Mapping[s
                   grant: Optional[Mapping[str, Any]] = None, amount: Optional[Mapping[str, Any]] = None,
                   now: Optional[datetime] = None, export: Optional[Mapping[str, Any]] = None) -> dict:
     """Route one checked action through the common authorized PLAi transport, or say why not."""
+    if not isinstance(payload, Mapping):
+        raise SearchRefusal("a routed request must carry an object payload")
     records.check("binding", binding)
     records.check_shape("access_report", access_report)
     statuses = action_statuses(binding, access_report, transport)

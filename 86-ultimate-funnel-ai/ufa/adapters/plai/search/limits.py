@@ -215,7 +215,7 @@ def validate_google_search(ad: Any) -> dict:
 
 def normalise_keyword(text: str) -> str:
     """Lower-case word tokens with punctuation and extra spaces gone, for matching only."""
-    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    return " ".join(re.findall(r"[^\W_]+", text.lower(), re.UNICODE))
 
 
 def keyword_matches(query: str, keyword: str, match: str) -> bool:
