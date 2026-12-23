@@ -1,0 +1,397 @@
+{
+  "schema": "signature-launch-layouts/v1",
+  "rule": "A layout only says how each of Trevor's sections is drawn. It never reorders, drops, merges or adds a section: each list holds the copy form's own sections, in the copy spec's own order.",
+  "page_kinds": {"sales": ["standard", "long-form"], "opt_in": ["long-form"]},
+  "layouts": [
+    {
+      "id": "cover-story",
+      "name": "Cover Story",
+      "suits_styles": ["A"],
+      "art_directions": ["editorial-luxe", "bold-stage", "quiet-wellness", "faith-and-purpose", "heritage-classic"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-bright-photo", "treatment": "overlay-light", "ground": "ground_light"},
+          {"section": "2", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "3", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "4", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "7", "block": "what-rule-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "8", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "10", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-two-groups", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-bright-photo", "treatment": "overlay-light", "ground": "ground_light"},
+          {"section": "2", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "3", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "4", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "7", "block": "what-rule-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "8", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "10", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-two-groups", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"}
+        ]
+      }
+    },
+    {
+      "id": "spotlight",
+      "name": "Spotlight",
+      "suits_styles": ["A"],
+      "art_directions": ["bold-stage", "modern-authority", "faith-and-purpose", "street-energy"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "2", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "3", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "4", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "7", "block": "what-grouped-panels", "treatment": "section-intersect", "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-rail", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "2", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "3", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "4", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "7", "block": "what-grouped-panels", "treatment": "section-intersect", "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-rail", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"}
+        ]
+      }
+    },
+    {
+      "id": "gallery-walk",
+      "name": "Gallery Walk",
+      "suits_styles": ["B", "C"],
+      "art_directions": ["editorial-luxe", "warm-community", "quiet-wellness", "street-energy", "heritage-classic"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-type-led", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "2", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "3", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "4", "block": "pain-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-circles", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "7", "block": "what-grouped-panels", "treatment": "section-intersect", "ground": "ground_light"},
+          {"section": "8", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_dark"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "10", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-rail", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-type-led", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "2", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "3", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "4", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-circles", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "7", "block": "what-grouped-panels", "treatment": "section-intersect", "ground": "ground_light"},
+          {"section": "8", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_dark"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "10", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-rail", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"}
+        ]
+      }
+    },
+    {
+      "id": "circle-of-trust",
+      "name": "Circle of Trust",
+      "suits_styles": ["B", "C"],
+      "art_directions": ["warm-community", "modern-authority", "quiet-wellness", "faith-and-purpose", "heritage-classic"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-circle", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "2", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "3", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "4", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-circles", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "7", "block": "what-icon-rows", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "8", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "9", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "10", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "11", "block": "steps-numbered-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "12", "block": "letter-bright-photo", "treatment": "overlay-light", "ground": "ground_light"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-circle", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "2", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "3", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "4", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-circles", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "7", "block": "what-icon-rows", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "8", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "9", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "10", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "11", "block": "steps-numbered-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "12", "block": "letter-bright-photo", "treatment": "overlay-light", "ground": "ground_light"}
+        ]
+      }
+    },
+    {
+      "id": "bold-bands",
+      "name": "Bold Bands",
+      "suits_styles": ["A"],
+      "art_directions": ["bold-stage", "modern-authority", "quiet-wellness", "street-energy"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-type-led", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "2", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "3", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "4", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "5", "block": "why-texture-band", "treatment": "band-over-texture", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "7", "block": "what-grouped-panels", "treatment": "section-intersect", "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "11", "block": "steps-numbered-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "12", "block": "letter-bright-photo", "treatment": "overlay-light", "ground": "ground_light"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-type-led", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "2", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "3", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "4", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "5", "block": "why-texture-band", "treatment": "band-over-texture", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "7", "block": "what-grouped-panels", "treatment": "section-intersect", "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "11", "block": "steps-numbered-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "12", "block": "letter-bright-photo", "treatment": "overlay-light", "ground": "ground_light"}
+        ]
+      }
+    },
+    {
+      "id": "portrait-frame",
+      "name": "Portrait Frame",
+      "suits_styles": ["B", "C"],
+      "art_directions": ["editorial-luxe", "bold-stage", "modern-authority", "faith-and-purpose", "street-energy"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-portrait-break", "treatment": "break-the-frame", "ground": "ground_dark"},
+          {"section": "2", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "3", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "4", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-circles", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "7", "block": "what-rule-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-angled-cut", "treatment": "mask-diagonal", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-angled-cut", "treatment": "mask-diagonal", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-two-groups", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-portrait-break", "treatment": "break-the-frame", "ground": "ground_dark"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-portrait-break", "treatment": "break-the-frame", "ground": "ground_light"},
+          {"section": "2", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "3", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "4", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-circles", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "7", "block": "what-rule-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-angled-cut", "treatment": "mask-diagonal", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-angled-cut", "treatment": "mask-diagonal", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-two-groups", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-portrait-break", "treatment": "break-the-frame", "ground": "ground_dark"}
+        ]
+      }
+    },
+    {
+      "id": "front-row",
+      "name": "Front Row",
+      "suits_styles": ["B", "C"],
+      "art_directions": ["bold-stage", "modern-authority", "street-energy"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-circle", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "2", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "3", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "4", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "5", "block": "why-texture-band", "treatment": "band-over-texture", "ground": "ground_dark"},
+          {"section": "6", "block": "who-pills", "treatment": "mask-pill", "ground": "ground_light"},
+          {"section": "7", "block": "what-grouped-panels", "treatment": "section-intersect", "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-angled-cut", "treatment": "mask-diagonal", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-rail", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-circle", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "2", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "3", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "4", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "5", "block": "why-texture-band", "treatment": "band-over-texture", "ground": "ground_dark"},
+          {"section": "6", "block": "who-pills", "treatment": "mask-pill", "ground": "ground_light"},
+          {"section": "7", "block": "what-grouped-panels", "treatment": "section-intersect", "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-angled-cut", "treatment": "mask-diagonal", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-rail", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"}
+        ]
+      }
+    },
+    {
+      "id": "blueprint",
+      "name": "Blueprint",
+      "suits_styles": ["A"],
+      "art_directions": ["editorial-luxe", "modern-authority", "quiet-wellness", "street-energy", "heritage-classic"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-split-offset", "treatment": "split", "ground": "ground_dark"},
+          {"section": "2", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "3", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "4", "block": "pain-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "7", "block": "what-icon-rows", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "8", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "10", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-rail", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-portrait-break", "treatment": "break-the-frame", "ground": "ground_dark"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-split-offset", "treatment": "split", "ground": "ground_light"},
+          {"section": "2", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "3", "block": "pain-dark-panel", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "4", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "5", "block": "why-dark-photo", "treatment": "overlay-dark-scrim", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "7", "block": "what-icon-rows", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "8", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "9", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "10", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "11", "block": "steps-rail", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "12", "block": "letter-portrait-break", "treatment": "break-the-frame", "ground": "ground_dark"}
+        ]
+      }
+    },
+    {
+      "id": "heirloom",
+      "name": "Heirloom",
+      "suits_styles": ["A"],
+      "art_directions": ["editorial-luxe", "quiet-wellness", "faith-and-purpose", "heritage-classic"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-portrait-break", "treatment": "break-the-frame", "ground": "ground_dark"},
+          {"section": "2", "block": "pain-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "3", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "4", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "5", "block": "why-texture-band", "treatment": "band-over-texture", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "7", "block": "what-rule-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "11", "block": "steps-numbered-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "12", "block": "letter-bright-photo", "treatment": "overlay-light", "ground": "ground_light"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-portrait-break", "treatment": "break-the-frame", "ground": "ground_light"},
+          {"section": "2", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "3", "block": "pain-photo-caption", "treatment": "caption-over-photo", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-light-field", "treatment": "band-light-field", "ground": "ground_light"},
+          {"section": "4", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "5", "block": "why-texture-band", "treatment": "band-over-texture", "ground": "ground_dark"},
+          {"section": "6", "block": "who-editorial-rows", "treatment": null, "ground": "ground_light"},
+          {"section": "7", "block": "what-rule-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-caption", "treatment": "caption-over-photo", "ground": "ground_light"},
+          {"section": "11", "block": "steps-numbered-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "12", "block": "letter-bright-photo", "treatment": "overlay-light", "ground": "ground_light"}
+        ]
+      }
+    },
+    {
+      "id": "open-air",
+      "name": "Open Air",
+      "suits_styles": ["B", "C"],
+      "art_directions": ["editorial-luxe", "bold-stage", "warm-community", "modern-authority", "quiet-wellness", "faith-and-purpose", "street-energy", "heritage-classic"],
+      "forms": {
+        "standard": [
+          {"section": "1", "block": "hero-bright-photo", "treatment": "overlay-light", "ground": "ground_light"},
+          {"section": "2", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "3", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "4", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_light"},
+          {"section": "5", "block": "why-texture-band", "treatment": "band-over-texture", "ground": "ground_dark"},
+          {"section": "6", "block": "who-circles", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "7", "block": "what-rule-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_light"},
+          {"section": "11", "block": "steps-numbered-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "12", "block": "letter-portrait-break", "treatment": "break-the-frame", "ground": "ground_light"}
+        ],
+        "long-form": [
+          {"section": "1", "block": "hero-bright-photo", "treatment": "overlay-light", "ground": "ground_light"},
+          {"section": "2", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "2A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "3", "block": "pain-split", "treatment": "split", "ground": "ground_dark"},
+          {"section": "3A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "4", "block": "pain-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "4A", "block": "solution-split", "treatment": "split", "ground": "ground_light"},
+          {"section": "5", "block": "why-texture-band", "treatment": "band-over-texture", "ground": "ground_dark"},
+          {"section": "6", "block": "who-circles", "treatment": "mask-circle", "ground": "ground_light"},
+          {"section": "7", "block": "what-rule-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "8", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_light"},
+          {"section": "9", "block": "benefit-overlap-card", "treatment": "card-overlaps-photo", "ground": "ground_dark"},
+          {"section": "10", "block": "benefit-arch", "treatment": "mask-arch", "ground": "ground_light"},
+          {"section": "11", "block": "steps-numbered-rows", "treatment": null, "ground": "ground_dark"},
+          {"section": "12", "block": "letter-portrait-break", "treatment": "break-the-frame", "ground": "ground_light"}
+        ]
+      }
+    }
+  ]
+}
