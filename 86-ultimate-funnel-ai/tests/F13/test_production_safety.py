@@ -127,6 +127,18 @@ class TestOneOrderAndNoReplay(unittest.TestCase):
         self.assertEqual(2, len(support.calls(fake, 74, "wait")))
         self.assertEqual(1, len(support.calls(fake, 74, "save")), "a saved picture is never fetched or ordered again")
 
+    def test_a_changed_prompt_is_a_new_job_key_and_a_new_order(self):
+        built = support.World("works", seed=False)
+        self.addCleanup(built.close)
+        first = built.module.handle(make())
+        self.assertEqual("task-1", first["details"]["task_id"])
+        built.store.put("picture_brief", support.World._brief(revision=2, prompt=support.compliant_prompt(19300)))
+        second = built.module.handle(make(command_id="command-2", request_key="request-2"))
+        self.assertEqual("done", second["state"], second["message"])
+        self.assertEqual("task-2", second["details"]["task_id"])
+        self.assertEqual(2, len(support.calls(built.fake, 74, "submit")))
+        self.assertEqual(2, len({j["record_id"] for j in jobs(built)}))
+
     def test_a_failed_save_is_retried_only_by_a_later_collect_never_by_an_order(self):
         fake = support.FakeChild("works", save_fail=True)
         built = support.World("works", fake=fake)

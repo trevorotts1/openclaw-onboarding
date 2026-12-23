@@ -104,6 +104,7 @@ class FakeChild:
         self.max_chars, self.force_status = max_chars, force_status
         self.render_size, self.price_data, self.model_answer = render_size, price_data, model_answer
         self.validator_exit, self.save_fail = validator_exit, save_fail
+        self._submits = 0
         self._home = tempfile.TemporaryDirectory(prefix="f13-home-")
         self.home = self._home.name
 
@@ -165,7 +166,8 @@ class FakeChild:
                               "error": {"code": "validation_failed", "msg": "the provider refused the payload"}})
             if self.world == "no_answer":
                 return _child(exit_code=-1, timed_out=True)
-            return _json({"state": "queued", "task_id": "task-1", "model_id": "gpt-image-2-6/sunburst-text-to-image",
+            self._submits += 1
+            return _json({"state": "queued", "task_id": f"task-{self._submits}", "model_id": "gpt-image-2-6/sunburst-text-to-image",
                           "data": {"callback_sent": False}, "error": None, "warnings": []})
         if command == "wait":
             if self.wait_plan:
@@ -274,12 +276,12 @@ class World:
         return approval
 
     @staticmethod
-    def _brief(**changes):
+    def _brief(revision=1, **changes):
         body = {"creative_id": "creative-1", "creative_revision": 1, "band": "text_bearing_long",
                 "prompt": compliant_prompt(), "copy": [COPY], "placements": ["facebook_feed"]}
         body.update(changes)
         return records.new("stored_record", client_id="client-a", workspace_id="workspace-a", location_id="location-a",
-                           run_id="run-a", kind="picture_brief", record_id="brief-creative-1", revision=1, body=body)
+                           run_id="run-a", kind="picture_brief", record_id="brief-creative-1", revision=revision, body=body)
 
     @staticmethod
     def _seed_job(**changes):

@@ -109,7 +109,9 @@ def select_model(host, request, folder):
     model_id = found.get("selected_model_id")
     if found.get("valid") is not True or not isinstance(model_id, str) or not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", model_id):
-        raise SkillError("no_model", error_line(found) or "no model can serve this request")
+        reason = found.get("reason")
+        message = " ".join(reason.split())[:240] if isinstance(reason, str) and reason.strip() else "no model can serve this request"
+        raise SkillError("no_model", message)
     return model_id, found
 
 
