@@ -2,8 +2,8 @@
 
 The catalogue is fixed (docs/CONTRACT.md section 2, "Numbers"): measures visitors, sign_ups, sign_up_rate,
 bookings, attendance, sales and cost_per_result; groupings funnel, audience, page_version, source,
-ad_network, ad and day; filters campaign_id, source and ad_network; a period of 1, 7 or 30 days, or two
-dates.
+ad_network, ad and day; filters campaign_id, source and ad_network; a period of the last 1, 7 or 30 full
+UTC days, or two dates.
 
 `tile.data` reads phase one's outcome ledger (F36), reconciliation (F37) and business metrics (F38) and
 returns a checked `tile-data` payload; it calls no model and writes nothing except its read card.
@@ -41,7 +41,7 @@ from ufa.measurement.records import OutcomeLedger
 MEASURES = ("visitors", "sign_ups", "sign_up_rate", "bookings", "attendance", "sales", "cost_per_result")
 GROUPINGS = ("funnel", "audience", "page_version", "source", "ad_network", "ad", "day")
 FILTERS = ("campaign_id", "source", "ad_network")
-PERIOD_WORDS = "1, 7 or 30 days, or two dates YYYY-MM-DD"
+PERIOD_WORDS = "1, 7 or 30 full days before today (UTC), or two dates YYYY-MM-DD"
 NOT_COUNTED = "not counted"
 
 CATALOGUE = {
@@ -199,7 +199,8 @@ def _date(text, where="period"):
 def _resolve_period(period, now):
     """(the UTC {start, end} the period covers (start included, end excluded))."""
     if period["kind"] == "days":
-        end = now
+        # The last N full UTC days, as the daily import and weekly report count: today is not included.
+        end = now.replace(hour=0, minute=0, second=0, microsecond=0)
         start = end - timedelta(days=period["days"])
         return {"start": records.time_text(start), "end": records.time_text(end)}
     start_day, end_day = _date(period["start"]), _date(period["end"])
@@ -330,8 +331,9 @@ def _stale_reason(reconciliation):
     return f"the ledger is stale ({names})"
 
 
-def _latest_read_at(reconciliations):
+def _latest_read_at(reconciliations, more=()):
     times = [row["read_at"] for recon in reconciliations if recon for row in recon.get("sources", []) if row["read_at"]]
+    times.extend(more)
     return max(times) if times else None
 
 
@@ -467,8 +469,9 @@ class DashboardTiles:
                    "filters": copy.deepcopy(filters)}
         source = CATALOGUE["measures"][measure]["source"]
         runs = self._runs(client_id, run_id, grouping, filters["campaign_id"])
+        stored_reads = {run: self._stored_reads(client_id, run) for run in runs}
         cons = {run: self._reconcile(client_id, run, utc_period) for run in runs}
-        last_reconciled_at = _latest_read_at(cons.values())
+        last_reconciled_at = _latest_read_at(cons.values(), [t for times in stored_reads.values() for t in times])
 
         def done(rows, reason, partial):
             payload = {"request": request, "comparison_period": comparison_shape, "rows": rows, "source": source,
@@ -523,6 +526,7 @@ class DashboardTiles:
             for row in (cons.get(run) or {}).get("sources", []):
                 if row["read_at"]:
                     ends.append(row["read_at"])
+            ends.extend(stored_reads.get(run, []))
         mismatch = any(cons.get(run) and not _same_window(cons[run]["period"], utc_period) for run in fresh)
         partial = bool(stale) or utc_period["start"] < min(starts) or utc_period["end"] > max(ends) or mismatch
 
@@ -642,6 +646,22 @@ class DashboardTiles:
         found = self.reconciliation.reconcile(client_id, run_id, dict(period))
         return None if found is None else records.check_shape("reconciliation", found)
 
+    def _stored_reads(self, client_id, run_id):
+        """The read_at of every source in this run's stored daily reconciliations (the scheduler's import)."""
+        if self.store is None:
+            return []
+        try:
+            stored = self.store.find(client_id, "daily_reconciliation", run_id=run_id) or []
+        except NotAvailable:
+            return []
+        times = []
+        for record in stored:
+            body = record.get("body") if isinstance(record, dict) else None
+            for row in (body or {}).get("sources", []) if isinstance(body, dict) else []:
+                if isinstance(row, dict) and row.get("read_at"):
+                    times.append(row["read_at"])
+        return times
+
     # ---- the app's read cards (docs/CONTRACT.md section 4) -------------------------------------------------
     def _emit_app_card(self, command, card_kind, payload, title):
         event = {
@@ -658,16 +678,7 @@ class DashboardTiles:
             raise ValueError(f"{card_kind}: " + "; ".join(map(str, problems)))
         if self.store is None:
             return None
-        try:
-            return self.store.emit(event)
-        except records.ContractError as exc:
-            # F66 owns ufa/core/contracts and adds F64's app card kinds to card_event.json. Before that
-            # contract change lands the read command still answers with the payload and writes no card.
-            frozen = validate.load("card_event.json")["properties"]["card_kind"]["enum"]
-            gaps = [p for p in exc.problems if p.where != "card_kind" and not p.where.startswith("content")]
-            if card_kind not in frozen and not gaps:
-                return None
-            raise
+        return self.store.emit(event)
 
     # ---- the clock ------------------------------------------------------------------------------------------
     def _now(self):
