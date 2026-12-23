@@ -15,6 +15,10 @@ from ufa.core.contracts import records  # noqa: E402
 
 AGENT = {"kind": "agent", "id": "run-script"}
 NAME = {"name": "offer_name", "value": "The room where owners grow"}
+TERMS = {"name": "terms", "value": (
+    "The class is free and there is no card needed to register. The program is $1,500, or three payments of $550. You can cancel in the first "
+    "14 days and get your money back, as long as you came to the first two calls. After that there are no refunds, but you can move to a later "
+    "group one time. Seats are for one person and cannot be shared.")}
 
 
 class TestOwnerDoor(World):
@@ -166,9 +170,61 @@ class TestOwnerDoor(World):
         self.assertIn("other words", self.refused("offer.answer", NAME, own["request_id"]))
 
     def test_the_words_are_shown_whole_or_not_asked_and_nothing_in_them_is_hidden(self):
-        self.assertIn("too long", self.refused("offer.answer", {"name": "terms", "value": "a" * 300}))
+        self.assertIn("too long", self.refused("offer.answer", {"name": "terms", "value": "a" * 2500}))
         self.assertEqual([], list(self.host.inbox.requests))
         self.assertEqual('"Free\\u202e to join\\n\\"now\\" \\u200bé"', quoted('Free\u202e to join\n"now" \u200bé'))
+
+    # ---- long words: an ordinary answer, many groups, many things found ---------------------------------------------------
+    def shown_whole(self, action, inputs):
+        """Asked for with words longer than one message, and the owner reads every one of them: the plan and the approval id."""
+        said = self.send(action, inputs, state="waiting_on_owner")
+        plan, approval_id = said["details"]["plan"], said["details"]["approval_id"]
+        self.assertGreater(len(plan), 300)
+        self.assertIn("details.plan", said["message"])
+        summary = self.host.inbox.requests[approval_id]["summary"]
+        self.assertIn(f"Plan: {plan}\nAudience: ", summary)
+        self.assertLessEqual(len(summary), 4000, "Command Center takes no longer summary")
+        return plan, approval_id
+
+    def test_a_long_answer_is_shown_whole_and_one_changed_word_at_its_end_needs_a_new_yes(self):
+        plan, yes = self.shown_whole("offer.answer", TERMS)
+        self.assertEqual(f"The offer's terms is {quoted(TERMS['value'])}", plan)
+        self.host.inbox.owner_decides(yes, via="chat")
+        changed = {**TERMS, "value": TERMS["value"].replace("cannot be shared", "can be shared")}
+        self.assertEqual(plan[:300], self.shown_whole("offer.answer", changed)[0][:300], "only the end is different")
+        self.assertIn("other words", self.refused("offer.answer", changed, yes))
+        self.send("offer.answer", TERMS, yes)
+        self.assertEqual([TERMS["value"]], self.fact("terms"))
+        self.refused("offer.answer", TERMS, yes)
+
+    def test_many_things_found_are_confirmed_as_they_stand(self):
+        """Nobody can say these shorter: they are what the client's own website says."""
+        self.ask("offer.answer", NAME)
+        products = [f"The owner's course number {n}" for n in range(1, 6)]
+        self.engine.intake._save(CLIENT, RUN, [f for f in self.offer()["body"]["facts"] if f["name"] != "product_or_offer"] + [
+            {"name": "product_or_offer", "value": one, "source": "https://www.example.com/services/programs", "state": "unconfirmed"} for one in products])
+        found = {"name": "product_or_offer"}
+        plan, yes = self.shown_whole("offer.answer", found)
+        self.assertEqual([], [one for one in products if quoted(one) not in plan])
+        self.host.inbox.owner_decides(yes)
+        self.send("offer.answer", found, yes)
+        self.assertEqual(products, self.fact("product_or_offer"))
+
+    def test_six_groups_are_renamed_with_one_yes_and_not_with_a_yes_for_another_angle(self):
+        self.start_answers()
+        names = ("Owners", "Bidders", "Creators", "Coaches", "Agencies", "Nonprofits")
+        self.ask("offer.answer", {"name": "audience_profile", "value": "; ".join(f"{name} \u2014 The angle for {name}" for name in names)})
+        tags = [a["tag"] for a in self.send("audiences.propose", {})["details"]["audiences"]]
+        self.assertEqual(6, len(tags))
+        decisions = [{"tag": tag, "decision": "change", "new_tag": f"group-{n}", "name": f"The {tag} in Maryland", "angle": f"A better spring for {tag}, even if you tried before",
+                      "button": f"I am one of the {tag}"} for n, tag in enumerate(tags)]
+        _, yes = self.shown_whole("audiences.decide", {"decisions": decisions})
+        self.host.inbox.owner_decides(yes, via="chat")
+        other = [*decisions[:-1], {**decisions[-1], "angle": "Another angle"}]
+        self.assertIn("other words", self.refused("audiences.decide", {"decisions": other}, yes))
+        self.send("audiences.decide", {"decisions": decisions}, yes)
+        kept = self.engine.personas.audience_set(CLIENT, RUN)["body"]["audiences"]
+        self.assertEqual([(d["new_tag"], d["name"], d["angle"]) for d in decisions], [(a["tag"], a["name"], a["angle"]) for a in kept])
 
 
 if __name__ == "__main__":

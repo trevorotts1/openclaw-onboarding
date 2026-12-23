@@ -174,7 +174,7 @@ class OwnActions:
         if command["principal"]["kind"] == "owner":
             return act(command["principal"])
         thing, words = now = read()
-        if len(words) > 300:  # shortcut: one line of the approval contract, a longer decision needs a field of its own there
+        if len(words) > 2500:  # what the plan of an approval holds, so Command Center shows the owner every word
             raise Refusal("These words are too long to be shown to the owner whole, so no yes can be asked. Say it shorter.")
         ends = (self.now() + timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)  # a whole day: asked twice is one request
         request = {"kind": "plan_build", "action": command["action"], "object": thing, "plan": words, "audience": "Only the owner of this campaign",

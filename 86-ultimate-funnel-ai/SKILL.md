@@ -124,7 +124,8 @@ The engine speaks for the agent, so three actions are decided by the owner alone
 `audiences.decide` and `recipe.keep`. Send the action first with no approval. Nothing is saved: the
 Result is `waiting_on_owner`, and its `details` hold the `approval_id` and, in `plan`, the exact words.
 
-1. Show the owner the words in `plan`, unchanged, and the code: the first 6 characters of the `approval_id`.
+1. Show the owner the words in `plan`, all of them and unchanged, also when they are long (up to 2,500
+   characters), and the code: the first 6 characters of the `approval_id`.
 2. The owner says yes in Telegram or the OpenClaw chat ("yes" and the code), or on the approval in
    Command Center. For a yes in chat, hand over the owner's real message:
    `python3 ../shared-utils/owner_approval/owner_approval.py chat-decision --request-id <approval_id> --decision approve --channel telegram|webchat --source-message-ref <channel>:<chat>:<message>`.
