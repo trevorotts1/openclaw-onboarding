@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
+import subprocess
 import sys
 import unittest
 from functools import partial
@@ -24,6 +26,40 @@ COMPOSITION = ENGINE / "ufa" / "campaign" / "composition"
 HOST_IMPLEMENTATION = ENGINE / "ufa" / "adapters" / "access" / "host.py"
 NAMES_OUTSIDE_THE_HOST = ("~/.openclaw", ".openclaw", "settings.json", "openclaw.json", "Path.home(", "expanduser(",
                           'environ["HOME"]', 'environ.get("HOME"', "Library/Application Support")
+# INT1FU8-A3: a fresh interpreter where the host module is unimportable, as in 999's standalone pack (pack.py leaves it out).
+HOST_BLOCKED = r'''
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.modules["ufa.adapters.access.host"] = None
+
+from ufa.campaign.composition.engine import Engine, compose
+from ufa.core.contracts import records, stand_ins
+from ufa.core.store import StoreConnector
+
+folder = tempfile.TemporaryDirectory(prefix="ufa-lazy-host-")
+try:
+    host = stand_ins.OpenClawHostStandIn(folder.name, connect=lambda: StoreConnector().connect(str(Path(folder.name) / "store.db")))
+    engine = Engine(host, now=stand_ins.Clock())
+    answer = engine.dispatcher.submit(records.new(
+        "command", client_id="client-a", workspace_id="workspace-a", location_id="location-a", run_id="run-a",
+        command_id="command-1", request_key="request-1", source_channel="chat",
+        principal={"kind": "owner", "id": "owner-1"}, binding_id="binding-a", action="campaign.set_mode",
+        target={"kind": "campaign", "id": "run-a"}, expected_revision=0,
+        inputs={"working_mode": "drive_it_myself"}, approval_refs=[], origin={"door": "chat"}))
+    try:
+        compose()
+        compose_error_type, compose_error = None, None
+    except Exception as exc:  # noqa: BLE001 - reported to the parent test as text
+        compose_error_type, compose_error = type(exc).__name__, str(exc)
+finally:
+    folder.cleanup()
+print(json.dumps({"engine": type(engine).__name__, "dispatcher": type(engine.dispatcher).__name__,
+                  "answer_state": answer["state"], "answer_code": answer.get("failure_code"),
+                  "compose_error_type": compose_error_type, "compose_error": compose_error}))
+'''
 
 
 def held_by(thing, seen):
@@ -170,6 +206,19 @@ class TestTheCompositionRoot(World):
         self.assertEqual(["ufa/adapters/access/host.py"], named)  # F02's one host implementation
         host_text = HOST_IMPLEMENTATION.read_text(encoding="utf-8")
         self.assertIn(".openclaw", host_text)
+
+
+class TestTheLazyHostImport(unittest.TestCase):
+    """INT1FU8-A3: 999's standalone pack leaves ufa/adapters/access/host.py out on purpose (pack.py)."""
+
+    def test_int1fu8_a3_engine_imports_and_answers_without_the_openclaw_host_module_and_compose_asks_for_it(self):
+        done = subprocess.run([sys.executable, "-c", HOST_BLOCKED], cwd=str(ENGINE), capture_output=True, text=True, timeout=120)
+        self.assertEqual(0, done.returncode, done.stderr)
+        found = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual(("Engine", "Dispatcher"), (found["engine"], found["dispatcher"]))
+        self.assertEqual(("refused", "invalid_input"), (found["answer_state"], found["answer_code"]))  # the dispatcher answered
+        self.assertEqual("ModuleNotFoundError", found["compose_error_type"])
+        self.assertIn("ufa.adapters.access.host", found["compose_error"])  # compose() asks for it, after import
 
 
 if __name__ == "__main__":
