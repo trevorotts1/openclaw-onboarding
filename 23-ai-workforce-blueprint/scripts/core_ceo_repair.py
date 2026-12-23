@@ -1626,6 +1626,10 @@ def cc_head_gaps(db_path, cfg, tbl=None):
       inactive card, or a card bound to no live agent;
     - no_card: [[agent, why]] - a live agent with no active card;
     - two_cards: [[agent, [card ids]]] - one live agent on two cards, anywhere in the table;
+    - two_workspace_cards: [[agent, [[slug, company, card id, is_active]]]] - two or more live
+      workspaces naming DIFFERENT cards of one live agent (the app keeps one active card per
+      agent, so one of those workspaces ends headed by an inactive card; read from what the
+      workspaces name, so it is still found after the app switched one card off);
     - retire: [card id] - an active card no live agent answers that the app itself would retire."""
     tbl = tbl or table()
     live = {k.lower(): k for k in _rows(cfg)}
@@ -1640,7 +1644,8 @@ def cc_head_gaps(db_path, cfg, tbl=None):
     by_card = {c["id"]: c for c in cards}
     rows = [w for w in ws if w["archived_at"] is None]
     out = {"workspaces": len(rows), "agents": len(live), "cards": sum(c["is_active"] for c in cards),
-           "companies": len({w["company_id"] for w in rows}), "heads": [], "no_card": [], "two_cards": [], "retire": [],
+           "companies": len({w["company_id"] for w in rows}), "heads": [], "no_card": [], "two_cards": [],
+           "two_workspace_cards": [], "retire": [],
            "note": "" if "head_agent_id" in ws_cols else "this board has no head_agent_id column: heads not checked"}
     for w in (rows if "head_agent_id" in ws_cols else ()):
         card = by_card.get(w["head_agent_id"])
@@ -1649,6 +1654,15 @@ def cc_head_gaps(db_path, cfg, tbl=None):
             "head %s is bound to no live agent" % card["id"] if not _claim(card, live) else ""
         if why:
             out["heads"].append([w["slug"] or w["id"], w["company_id"], why])
+    named = {}
+    for w in rows if "head_agent_id" in ws_cols else ():
+        card = by_card.get(w["head_agent_id"])
+        agent = _claim(card, live) if card else None
+        if agent:
+            named.setdefault(agent, []).append(
+                [w["slug"] or w["id"], w["company_id"], card["id"], 1 if card["is_active"] else 0])
+    out["two_workspace_cards"] = [[agent, entries] for agent, entries in sorted(named.items())
+                                  if len({e[2] for e in entries}) > 1]
     for low, agent in sorted(live.items()):
         answers = [c["id"] for c in cards if _claim(c, live) == agent]
         active = [i for i in answers if by_card[i]["is_active"]]

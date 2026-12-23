@@ -6607,7 +6607,8 @@ def do_check(box, as_json=False):
             # proof fails condition 6 for the same reason; say work, name the fact.
             return _emit(box, "work", reason="receipt-not-finished: %s" % "; ".join(unfinished), plan=plan)
         if is_done and word == "work":
-            return _emit(box, "work", reason=_board_gap(box)[:300], plan=plan)
+            gap = _board_gap(box)[:300] or "prove-consolidated failed: " + "; ".join(_prove_gate(box))
+            return _emit(box, "work", reason=gap, plan=plan)
     return _emit(box, "work" if word == "consolidated" else word, plan=plan)
 
 
@@ -10096,7 +10097,7 @@ def do_rollback(box, remove_heads=False, only=None):
         return _emit(box, "failed", reason=why)
     plan = _plan_for(box)
     if consolidated_now(box, plan):
-        return _emit(box, "consolidated", plan=plan)
+        return _emit_consolidated(box, plan=plan)  # D1: prove decides the word, here too
     return _emit(box, "work", reason="rolled-back", plan=plan)
 
 
@@ -10273,15 +10274,19 @@ def _board_verdict(board):
     said = ["%s [%s]: %s" % tuple(g) for g in gaps["heads"]] + ["%s: %s" % tuple(g) for g in gaps["no_card"]] \
         + ["%s on two cards: %s" % (a, ", ".join(ids)) for a, ids in gaps["two_cards"]] \
         + ["active card with no live agent: %s" % c for c in gaps["retire"]]
-    detail = "workspaces=%d cards=%d agents=%d companies=%d wrong_heads=%d no_card=%d two_cards=%d stale_cards=%d board=%s%s%s" % (
+    tw = gaps.get("two_workspace_cards") or []
+    tw_said = ["%s headed by two workspaces: %s" % (agent, ", ".join(
+        "%s [%s] card=%s active=%d" % tuple(e) for e in entries)) for agent, entries in tw]
+    detail = "workspaces=%d cards=%d agents=%d companies=%d wrong_heads=%d no_card=%d two_cards=%d two_workspace_cards=%d stale_cards=%d board=%s%s%s%s" % (
         gaps["workspaces"], gaps["cards"], gaps["agents"], gaps["companies"], len(gaps["heads"]), len(gaps["no_card"]),
-        len(gaps["two_cards"]), len(gaps["retire"]), board["board"],
-        " note=" + gaps["note"] if gaps["note"] else "", " | " + "; ".join(said) if said else "")
+        len(gaps["two_cards"]), len(tw), len(gaps["retire"]), board["board"],
+        " note=" + gaps["note"] if gaps["note"] else "", " | " + "; ".join(said) if said else "",
+        " | " + "; ".join(tw_said) if tw_said else "")
     return ok5, not said, detail
 
 def _board_gap(box):
-    """Why this box's board fails the proof, or "". A box with no Command Center at all keeps its
-    word: only the proof itself reports that one, as before."""
+    """Why this box's board fails the proof, or "". No board at all reads "" here; the STATUS
+    word is decided by _prove_gate, which fails conditions 5/9 unproven on such a box."""
     board = _prove_board(box)
     if not board["checked"]:
         return "" if repair is None or board["why"] == _NO_BOARD else "command center unproven: %s" % board["why"]
@@ -10461,18 +10466,32 @@ def _prove_checks(box):
     result = {"mode": "prove-consolidated", "ok": passed, "checks": checks,
               "live": len(live), "expected": len(expected), "unknown": len(unknown_agents),
               "unknown_agents": unknown_agents, "extras": extras,
-              "board": board["board"], "board_gaps": board["gaps"]}
+              "board": board["board"], "board_gaps": board["gaps"],
+              "two_workspace_cards": board["gaps"].get("two_workspace_cards") or []}
     return passed, checks, result, board
 
 
 def prove_consolidated(box, as_json=False):
-    """Print _prove_checks; exit 0 only when every condition passes."""
-    passed, checks, result, _board = _prove_checks(box)
+    """Print _prove_checks; exit 0 only when every condition passes.
+
+    Always prints the two-workspace-cards line of its own: live workspaces naming
+    two different cards of one agent (the app keeps one card per agent active, so
+    one workspace ends with an inactive head). It changes no verdict by itself --
+    condition 9 already fails on the inactive head or the duplicate -- so a roll
+    can flag the limit per box even while the count is the only signal."""
+    passed, checks, result, board = _prove_checks(box)
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
         for c in checks:
             print("%d. %s %s: %s" % (c["n"], "PASS" if c["ok"] else "FAIL", c["name"], c["detail"]))
+        tw = result.get("two_workspace_cards") or []
+        if board["checked"]:
+            print("two-workspace-cards: %d%s" % (len(tw), (" " + "; ".join(
+                "%s: %s" % (agent, ", ".join("%s [%s] card=%s active=%d" % tuple(e) for e in entries))
+                for agent, entries in tw)) if tw else ""))
+        else:
+            print("two-workspace-cards: unproven (%s)" % (board["why"] or "board unread"))
         print("PROVE-CONSOLIDATED: %s (%d/%d)" % (
             "PASS" if passed else "FAIL",
             sum(1 for c in checks if c["ok"]), len(checks)))
@@ -10480,34 +10499,21 @@ def prove_consolidated(box, as_json=False):
 
 
 def _prove_gate(box):
-    """Failing prove conditions as labels, [] when prove passes (D1).
+    """Failing prove conditions as labels, [] only when prove passes outright (D1).
 
-    Conditions 5/9 fail here only when a board was actually read: a box with
-    no board, or an unreadable/unidentifiable one, keeps today's STATUS word
-    (section 8 of the U26 brief; the proof itself still reports 5/9 unproven).
-    Condition 3 never fails here: a folded agent whose folder was never shaped
-    has no folder to archive and the converter must not invent one
-    (_archive_agent_folder returns None by design); the proof still fails it."""
+    No exemptions: condition 3 (a folded agent whose folder was never shaped),
+    conditions 5/9 on a box with no board or an unreadable/unidentifiable one,
+    and condition 6 carrying only a recorded settings_proof_failure all block
+    STATUS=consolidated exactly as --prove-consolidated fails them. The word
+    means the proof passed; anything else is unfinished, named in reason=."""
     import contextlib
     import io
     try:  # silent: the planner's own lines must not double in --apply/--check output
         with contextlib.redirect_stdout(io.StringIO()):
-            _passed, checks, _result, board = _prove_checks(box)
+            _passed, checks, _result, _board = _prove_checks(box)
     except Exception as exc:  # noqa: BLE001 - an unreadable proof is unproven, never consolidated
         return ["prove unreadable: %s" % exc]
-    fails = ["%d %s" % (c["n"], c["name"]) for c in checks if not c["ok"]]
-    fails = [f for f in fails if not f.startswith("3 ")]  # see docstring
-    if not board["checked"]:
-        fails = [f for f in fails if not f.startswith(("5 ", "9 "))]
-    # Condition 6's settings_proof_failure alone does not block: the full run
-    # records it and finishes by design (see _prove_settings caller), so a
-    # box carrying only that recorded failure is finished, not pending. Every
-    # other cond-6 fact (completed/finished_phase/pending/…) still fails here.
-    if any(f.startswith("6 ") for f in fails):
-        rest = [r for r in _receipt_unfinished(box.rc()) if r != "settings_proof_failure"]
-        if not rest:
-            fails = [f for f in fails if not f.startswith("6 ")]
-    return fails
+    return ["%d %s" % (c["n"], c["name"]) for c in checks if not c["ok"]]
 
 
 def _emit_consolidated(box, plan=None, reason="-"):

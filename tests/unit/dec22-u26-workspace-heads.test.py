@@ -80,6 +80,7 @@ class Board:
     def __init__(self, path, schema=SCHEMA):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.unlink(missing_ok=True)  # a fixture board always starts fresh
         self.run(schema)
 
     def run(self, sql, args=None):
@@ -685,11 +686,22 @@ class ProofControls(Consolidated):
         self.assertFalse(checks[9]["ok"])
         self.assertIn("unproven", checks[9]["detail"])
 
-    def test_no_command_center_at_all_keeps_condition_5s_answer(self):
+    def test_no_command_center_at_all_is_unfinished_not_consolidated(self):
+        # No exemptions: with no board, prove fails 5/9 unproven and --apply /
+        # --check say unfinished (work / retire-pending), naming those
+        # conditions. Only installing a board the resolver can name clears it.
         self.box("none")
+        (self.data / "mission-control.db").unlink(missing_ok=True)
         _result, checks = self.prove()
         self.assertEqual((checks[5]["detail"], checks[9]["detail"]), ("unproven: no Command Center board",) * 2)
-        self.assertIn("STATUS=consolidated", self.status_line(self.run_conv(self.root, "--check").stdout))
+        chk = self.run_conv(self.root, "--check")
+        self.assertIn("STATUS=work", self.status_line(chk.stdout), chk.stdout)
+        self.assertIn("5 command center clean", chk.stdout, chk.stdout)
+        proc = self.run_conv(self.root)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", proc.stdout, proc.stdout + proc.stderr)
+        self.assertIn("5 command center clean", proc.stdout, proc.stdout + proc.stderr)
+        self.assertIn("9 command center matches roster", proc.stdout, proc.stdout + proc.stderr)
 
 
 class WhichDatabase(Consolidated):
@@ -765,6 +777,7 @@ class WhichDatabase(Consolidated):
 
     def test_two_boards_nothing_names_are_both_left_alone(self):
         self.box("two")
+        (self.data / "mission-control.db").unlink(missing_ok=True)  # only the two boards below exist
         home = self.root.parent
         self.install()
         one, raw1 = self.stale(home / "projects" / "command-center" / "mission-control.db")
@@ -848,6 +861,117 @@ class ApplyProveGate(Consolidated):
         # the client's own side was still repaired; only the word is honest
         self.assertEqual(b.heads()["creative-media"], "head-agent-dept-creative-media")
         self.assertEqual(b.run("SELECT is_active FROM agents WHERE id='head-agent-dept-creative-media'"), [(1,)])
+
+
+class StatusGateNoExceptions(Consolidated):
+    """The STATUS gate has no exceptions: --apply's word and exit code are
+    decided by --prove-consolidated on the same state. One test per former
+    exemption (condition 3 always; 5/9 when no board was read -- covered by
+    ProofControls.test_no_command_center_at_all_is_unfinished_not_consolidated;
+    6 when settings_proof_failure was the only fact left)."""
+
+    def test_condition3_missing_archived_folder_blocks_the_word(self):
+        self.box("gate3")
+        self.evidence_board()
+        self.apply()
+        rc = json.loads((self.root / "workspace" / ".core-company-convert.receipt.json").read_text())
+        row = next(r for r in rc["retired"] if r.get("done") and not r.get("restored") and r.get("archived_to"))
+        folder = Path(row["archived_to"])
+        self.assertTrue(folder.is_dir(), row)
+        shutil.move(str(folder), str(self.root / "gone" / folder.name))  # outside agents-retired: no glob matches
+        _result, checks = self.prove()
+        self.assertFalse(checks[3]["ok"], checks[3]["detail"])
+        proc = self.run_conv(self.root)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("STATUS=consolidated", proc.stdout + proc.stderr)
+        line = self.status_line(proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", line)
+        self.assertIn("3 retired rows archived", line)
+        _result, checks = self.prove()  # same state: prove still fails it
+        self.assertFalse(checks[3]["ok"], checks[3]["detail"])
+
+    def test_condition6_settings_proof_failure_alone_blocks_check_and_word(self):
+        self.box("gate6")
+        self.evidence_board()
+        self.apply()
+        rc_path = self.root / "workspace" / ".core-company-convert.receipt.json"
+        rc = json.loads(rc_path.read_text())
+        rc["settings_proof_failure"] = "settings changed an agent outside the plan: dept-podcast"
+        rc_path.write_text(json.dumps(rc))
+        _result, checks = self.prove()
+        self.assertFalse(checks[6]["ok"], checks[6]["detail"])
+        chk = self.run_conv(self.root, "--check")
+        self.assertIn("STATUS=work", self.status_line(chk.stdout), chk.stdout)
+        proc = self.run_conv(self.root)
+        # --apply may clear the recorded failure into history and finish; then
+        # prove on the final state must pass. What it may never do is print
+        # consolidated while prove still fails condition 6 on that state.
+        result, checks = self.prove()
+        if "STATUS=consolidated" in proc.stdout:
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue(result["ok"], result["checks"])
+            self.assertNotIn("settings_proof_failure", json.loads(rc_path.read_text()))
+        else:
+            self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse(checks[6]["ok"], checks[6]["detail"])
+            self.assertIn("6 receipt finished", self.status_line(proc.stdout + proc.stderr))
+
+
+class TwoWorkspaceLimit(Consolidated):
+    """Two live workspaces naming two different cards of one agent: the app
+    keeps one card per agent active, so one workspace ends inactive-headed.
+    Prove always prints the count and the cases (read from what live
+    workspaces name, so it survives the app switching one card off); the
+    field changes no verdict by itself."""
+
+    def _settled(self, name):
+        self.box(name)
+        b = self.evidence_board()
+        self.apply()
+        return b
+
+    def test_none_prints_zero_in_text_and_json(self):
+        self._settled("tw-none")
+        result, checks = self.prove()
+        self.assertTrue(result["ok"], result["checks"])
+        self.assertEqual(result["two_workspace_cards"], [])
+        self.assertEqual(result["board_gaps"]["two_workspace_cards"], [])
+        out = self.run_conv(self.root, "--prove-consolidated").stdout
+        self.assertIn("two-workspace-cards: 0", out)
+
+    def test_two_cards_both_active_are_listed(self):
+        b = self._settled("tw-both")
+        b.put("companies", id="client-b", name="Client B", slug="client-b")
+        b.ws("creative-media-b", "client-b", head="head-b-creative", group="creative-media", wid="ws-b-creative")
+        b.card("head-b-creative", "ws-b-creative", "dept-creative-media", 1)
+        result, checks = self.prove()
+        self.assertFalse(checks[9]["ok"], checks[9]["detail"])  # duplicate already fails 9
+        self.assertIn("two_workspace_cards=1", checks[9]["detail"])
+        tw = result["two_workspace_cards"]
+        self.assertEqual([a for a, _e in tw], ["dept-creative-media"])
+        self.assertIn(["creative-media-b", "client-b", "head-b-creative", 1], tw[0][1])
+        self.assertIn(["creative-media", "client-a", "head-agent-dept-creative-media", 1], tw[0][1])
+        out = self.run_conv(self.root, "--prove-consolidated").stdout
+        self.assertIn("two-workspace-cards: 1 dept-creative-media:", out)
+        self.assertIn("creative-media-b [client-b] card=head-b-creative active=1", out)
+        self.assertIn("creative-media [client-a] card=head-agent-dept-creative-media active=1", out)
+
+    def test_one_card_already_switched_off_by_the_app_is_still_listed(self):
+        b = self._settled("tw-off")
+        b.put("companies", id="client-b", name="Client B", slug="client-b")
+        b.ws("creative-media-b", "client-b", head="head-b-creative", group="creative-media", wid="ws-b-creative")
+        b.card("head-b-creative", "ws-b-creative", "dept-creative-media", 1)
+        app_roster_pass(b, self.live)  # the app keeps the first claiming card, switches this one off
+        self.assertEqual(b.run("SELECT is_active FROM agents WHERE id='head-b-creative'"), [(0,)])
+        result, checks = self.prove()
+        self.assertFalse(checks[9]["ok"], checks[9]["detail"])  # inactive head already fails 9
+        tw = result["two_workspace_cards"]
+        self.assertEqual([a for a, _e in tw], ["dept-creative-media"])
+        self.assertIn(["creative-media-b", "client-b", "head-b-creative", 0], tw[0][1])
+        self.assertIn(["creative-media", "client-a", "head-agent-dept-creative-media", 1], tw[0][1])
+        out = self.run_conv(self.root, "--prove-consolidated").stdout
+        self.assertIn("two-workspace-cards: 1 dept-creative-media:", out)
+        self.assertIn("creative-media-b [client-b] card=head-b-creative active=0", out)
 
 
 del Consolidated  # a base class, not a test case

@@ -78,9 +78,9 @@ def _rows(db, sql, args=()):
         con.close()
 
 
-def _clean_board(root, live_ids, company="co"):
+def _clean_board(root, live_ids, company="co", path=None):
     """A clean Command Center board: one active card per live agent, every row headed by one."""
-    db = _make_board(Path(root).parent / "mission-control.db", company)
+    db = _make_board(Path(path) if path else Path(root).parent / "mission-control.db", company)
     con = sqlite3.connect(str(db))
     for aid in sorted(live_ids):
         ws = "ws-" + aid[5:] if aid.startswith("dept-") else "default"
@@ -168,6 +168,18 @@ class _BoxCase(unittest.TestCase):
             if aid.startswith("dept-") and aid not in _roster().KEPT_THREE \
                     and aid != "dept-rescue-rangers":
                 make_agent_folder(root, aid)
+        proc = self.run_conv(root)
+        # No Command Center yet: conditions 5/9 are unproven, so the word is
+        # retire-pending even though the conversion itself finished. A real
+        # converted box carries a board matching its roster; add that clean
+        # board and run once more to the consolidated word.
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", proc.stdout, proc.stdout + proc.stderr)
+        self.assertIn("5 command center clean", proc.stdout, proc.stdout + proc.stderr)
+        self.assertIn("9 command center matches roster", proc.stdout, proc.stdout + proc.stderr)
+        live = sorted(json.loads((root / "openclaw.json").read_text())["agents"]["entries"])
+        (root / "data").mkdir(parents=True, exist_ok=True)
+        _clean_board(root, live, "co", root / "data" / "mission-control.db")
         proc = self.run_conv(root)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("STATUS=consolidated", proc.stdout, proc.stdout + proc.stderr)

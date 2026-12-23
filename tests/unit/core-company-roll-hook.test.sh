@@ -174,6 +174,36 @@ PY
   for name in AGENTS.md TOOLS.md USER.md; do
     printf 'shared %s\n' "$name" > "$box/agents/main/$name"
   done
+  # Shaped folders for every shipped specialty (a real agent always has one;
+  # a folderless fold can never archive, prove condition 3).
+  for name in $SHIPPED; do
+    mkdir -p "$box/agents/$name/agent" "$box/agents/$name/sessions"
+    printf 'db-%s\n' "$name" > "$box/agents/$name/agent/openclaw-agent.sqlite"
+    printf 'sess-%s\n' "$name" > "$box/agents/$name/sessions/sessions.jsonl"
+    printf 'mem-%s\n' "$name" > "$box/agents/$name/MEMORY.md"
+  done
+  # The board a delivered box carries, at the HOME data spot the resolver
+  # scans (~/.openclaw/data): without it prove conditions 5/9 are unproven
+  # and no run may say consolidated. One board per test run (same box shape).
+  local board="$(dirname "$box")/home/.openclaw/data/mission-control.db"
+  mkdir -p "$(dirname "$board")"
+  if [ ! -f "$board" ]; then
+  python3 -I - "$board" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.executescript("""
+CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, slug TEXT, company_id TEXT,
+  head_agent_id TEXT, department_group TEXT, archived_at TEXT);
+CREATE TABLE agents (id TEXT PRIMARY KEY, workspace_id TEXT DEFAULT 'default', name TEXT,
+  role TEXT, is_master INTEGER DEFAULT 0, openclaw_agent_id TEXT, is_active INTEGER DEFAULT 1);
+CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT, title TEXT, status TEXT,
+  assigned_agent_id TEXT, assignment_version INTEGER DEFAULT 0, archived_at TEXT, updated_at TEXT);
+INSERT INTO workspaces VALUES ('default','Default','default','default','','',NULL);
+""")
+con.commit()
+con.close()
+PY
+  fi
   mkdir -p "$box/command-center/src/lib/routing"
   printf "export const DEPARTMENT_HEAD_FALLBACK = 'core-v1';\n" \
     > "$box/command-center/src/lib/routing/executor-runtime.ts"

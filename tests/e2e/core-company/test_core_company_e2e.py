@@ -195,6 +195,16 @@ def complete_fixture(home, facts):
         sentinel = agent_dir / ".ws7-sentinel"
         if not sentinel.is_file():
             sentinel.write_text("kept\n", encoding="utf-8")
+        # The agent/ + sessions/ shape a real folder carries: without it the
+        # archive precondition refuses and prove condition 3 fails.
+        (agent_dir / "agent").mkdir(parents=True, exist_ok=True)
+        db_file = agent_dir / "agent" / "openclaw-agent.sqlite"
+        if not db_file.is_file():
+            db_file.write_text("db-%s\n" % agent_id, encoding="utf-8")
+        (agent_dir / "sessions").mkdir(parents=True, exist_ok=True)
+        sess = agent_dir / "sessions" / "sessions.jsonl"
+        if not sess.is_file():
+            sess.write_text("sess-%s\n" % agent_id, encoding="utf-8")
     for name in SHARED_FILES:
         target = canonical / name
         if not target.is_file():
@@ -574,7 +584,12 @@ def scenario_1(base, report):
         agent_dir = Path(str(entry.get("agentDir") or (root / "agents" / agent_id)))
         if str(workspace) and not workspace.is_dir():
             missing_dirs.append(str(workspace))
-        if not agent_dir.is_dir() or not (agent_dir / ".ws7-sentinel").is_file():
+        # A folded agent's folder is archived to agents-retired/<id>/ (the
+        # archive is real now that every folder is shaped); either home with
+        # its sentinel proves the bytes survived.
+        archived = root / "agents-retired" / agent_id
+        if not ((agent_dir.is_dir() and (agent_dir / ".ws7-sentinel").is_file())
+                or (archived.is_dir() and (archived / ".ws7-sentinel").is_file())):
             missing_dirs.append(str(agent_dir))
     report.check("every folded agent's workspace and agent folder still exist",
                  not missing_dirs, "(missing=%s)" % missing_dirs[:5])
