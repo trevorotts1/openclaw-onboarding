@@ -2,12 +2,13 @@
 
 - D10 `scripts/web_images.py`, `references/image-web-rules.md`: small, fast web copies of the approved pictures, recorded as derivatives of the source picture.
 - D11 `references/visual-standard.json`, `references/visual-standard.md`, `scripts/visual_check.py`, `assets/visual-standards/sight-test/`: written visual standard, sight test and scoring packet for the look; a look whose sight-test picture was changed or removed is refused.
-- D12 `scripts/validate_design.py`: measured design checks (tokens, layout, contrast, focus and the hero read by its headline).
-- D13 `scripts/assemble_page.py`: builds the page, paste-ready text and mockup from one run.
+- D12 `scripts/validate_design.py`: measured design checks, no model asked: heading order, alternative text and size on every picture and code size per section from the source; the page measured at 390 and 1440 wide against the client's own design foundation.
+- D13 `scripts/assemble_page.py`: builds the responsive page, the paste-ready text, the mockup page and the design record from one run; design system 2 only.
 - D14 `scripts/wireframe_spec.py`: layout named in the design system 2 wireframe and mockup prompts.
 - D15 `scripts/build_version_b.py`, `shared-utils/signature_launch/design/version_b/` and `learning/`: Version B builder, diff receipt and Skill 71 caller.
 - D16 `scripts/visual_repair.py`, `references/design-system-2.md`, `scripts/write_intake.py`, `references/stage-contract.json`, `SKILL.md`: look and repair loop with written rules, repair bounds, paid picture approval, and Skill 71 wiring (`--design-system`, `--traffic-temperature`, `--ad-match`).
-- Version markers rolled together to 1.3.42 (`VERSION`, `skill-version.txt`, `SKILL.md` frontmatter, this entry).
+- `scripts/launch_context.py`: the recorded `design.css` hash follows the shared file.
+- `VERSION`, `skill-version.txt` and the `SKILL.md` frontmatter already carry 1.3.42; this entry brings the changelog in step with them.
 
 ## [1.3.40] - 2026-12-13 - the preflight dry run follows the spec CTA map (B20)
 
