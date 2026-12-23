@@ -9,17 +9,24 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ufa.core.contracts import records
-from ufa.core.contracts.interfaces import Conflict, NoClient, NotAvailable, Refusal
+from ufa.core.contracts.interfaces import Conflict, LostLease, NoClient, NotAvailable, Refusal
 from ufa.experiments.backlog import Recommendations
 from ufa.journeys.events.ledger import APPOINTMENT
-from ufa.journeys.forms import intake as form_intake
+from ufa.journeys.forms import intake as form_intake, restrictions
 from ufa.journeys.payments import ledger as payment_ledger
 from ufa.measurement.metrics import BusinessMetrics
 from ufa.measurement.reconcile import Reconciler
+from ufa.measurement.reconcile.reconciler import NotConnected
+from ufa.operations.scheduler import Scheduler
+from ufa.operations.scheduler.scheduler import IMPORT
 from ufa.reports.compose import ReportComposer, previous_week
 
 LEDGER_FILE = ("shared-utils", "signature_launch", "design", "learning", "learning_ledger.py")
 CONFIRMED = ("confirmed", "attended")
+KINDS = ("sign_up", "payment", "booking", "attendance")
+# The id each record carries from the account it came from: the same id twice is the same record.
+OWN_ID = {"sign_up": "source_record_id", "payment": "event_id", "booking": "booking_record_id", "attendance": "source_record_id"}
+HANDED_OVER = "convert_and_flow_records"  # the host's own reader of what Convert & Flow hands over, when it has one
 
 
 class Counting:
@@ -114,10 +121,39 @@ class Counting:
         return counts["A"], counts["B"]
 
 
+def count_record(counting, store, kind, record, *, scope=None):
+    """Count one record a live account handed over, once, by the record's own id.
+
+    `scope` fills what the record leaves out (the command's client and campaign); a record that names
+    another client, campaign, location or workspace is refused and nothing of it is counted. A record
+    with no id of its own is refused by that field's name and nothing of it is counted. Returns the
+    counting module's own outcome for the record."""
+    if kind not in KINDS:
+        raise Refusal(f"{kind!r} is not a kind of record that is counted")
+    if not isinstance(record, dict):
+        raise Refusal("a handed-over record must be a JSON object")
+    own = record.get(OWN_ID[kind])
+    if not isinstance(own, str) or not own.strip():
+        raise Refusal(f"this {kind} record has no {OWN_ID[kind]}, so nothing of it was counted")
+    for name, value in (scope or {}).items():
+        if name in record and record[name] != value:
+            raise Refusal(f"the record is for another {name}, so nothing of it was counted")
+    record = {**(scope or {}), **record}
+    if kind == "sign_up":
+        copies = store.find(record["client_id"], "form_copy", run_id=record["run_id"])
+        return counting.sign_up(record, entries=restrictions.entries(copies))
+    if kind == "payment":
+        return counting.payment(record)
+    if kind == "booking":
+        return counting.booking(record)
+    return counting.attendance(record)
+
+
 class Sources:
-    """F37's daily check, with the sources a campaign really uses: the engine's own sign-ups always, payments
-    once it has taken one, and Meta when an ad channel of its binding is Meta. A source it does not use
-    would stay missing and hold back every decision."""
+    """F37's daily check, with the sources a campaign really uses: Convert & Flow until a live reader
+    exists (not connected: no count from it, and never the engine's own ledger read back as its answer),
+    payments once it has taken one, and Meta when an ad channel of its binding is Meta. A source it does
+    not use would stay missing and hold back every decision."""
 
     def __init__(self, store, outcomes, meta, now):
         self.store, self.outcomes, self.meta, self.now = store, outcomes, meta, now
@@ -142,7 +178,7 @@ class Sources:
 
     def _reconciler(self, payments, meta):
         made = Reconciler(now=self.now, store=self.store)
-        made.register_source("convert_and_flow", self._sign_ups, authoritative=True)
+        made.register_source("convert_and_flow", self._not_connected, authoritative=True)
         if payments:  # the payment processor is the system of record for sales, as Convert & Flow is for sign-ups
             payment_ledger.register_source(SimpleNamespace(register_source=partial(made.register_source, authoritative=True)),
                                            self.store, now=self.now)
@@ -152,15 +188,80 @@ class Sources:
             made.register_source(name, read, **kind)
         return made
 
-    def _sign_ups(self, client_id, run_id, period):
-        """What the engine's own ledger holds for the period. Nothing ever recorded is missing, never nought."""
-        campaign = self.store.get(client_id, "campaign", run_id)
-        lines = campaign and self.outcomes.lines(client_id, campaign["location_id"], run_id, period=period)
-        if lines is None:
-            return None
-        results = [line for line in lines if line["environment"] == "live" and line["outcome_key"]]
-        return {"read_at": records.time_text(self.now()), "total": len({line["outcome_key"] for line in results}), "spend": None,
-                "ids": sorted({line[name] for line in results for name in ("outcome_key", "provider_key") if line[name]}), "given_by_owner": False}
+    @staticmethod
+    def _not_connected(client_id, run_id, period):
+        """No live Convert & Flow reader exists yet: the source is not connected and has no count."""
+        raise NotConnected("convert_and_flow is not connected")
+
+
+class DailyImport(Scheduler):
+    """F50's scheduler, whose daily import first counts what Convert & Flow handed over for the day.
+
+    The host hands records over with `convert_and_flow_records(client_id, run_id, period)`, a list of
+    `{"kind": sign_up|payment|booking|attendance, "record": {...}}`; a host without that method has
+    handed over nothing. Each record is counted once by its own id through the one `Counting`, then the
+    day is reconciled as F50 does. When nothing is handed over the job says so and counts nothing."""
+
+    def __init__(self, *, counting, **more):
+        super().__init__(**more)
+        self.counting = counting
+
+    def _import_day(self, run, campaign, day, period):
+        self._count_handed_over(run, campaign, day, period)
+        super()._import_day(run, campaign, day, period)
+
+    def _say(self, run, text):
+        run.ran.append(" ".join(str(text).split())[:300])
+
+    def _count_handed_over(self, run, campaign, day, period):
+        client_id, run_id = campaign["client_id"], campaign["run_id"]
+        reader = getattr(self.host, HANDED_OVER, None)
+        try:
+            held = reader(client_id, run_id, dict(period)) if callable(reader) else None
+            if held is not None and not isinstance(held, (list, tuple)):
+                raise TypeError("the handed-over records are a list")
+            items = list(held or ())
+        except LostLease:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the day is still reconciled; an exception's text may hold a secret
+            self._say(run, f"{IMPORT} {run_id} {day}: the handed-over records could not be read ({type(exc).__name__}); nothing was counted.")
+            return
+        scope = {name: campaign[name] for name in records.SCOPE}
+        counted = repeated = 0
+        refused = []
+        for item in items:
+            kind = item.get("kind") if isinstance(item, dict) else None
+            if kind not in KINDS:
+                refused.append("a handed-over record names no kind of sign_up, payment, booking or attendance")
+                continue
+            before = len(self.store.find(client_id, "assignment_outcome", run_id=run_id))
+            try:
+                count_record(self.counting, self.store, kind, item.get("record"), scope=scope)
+            except (Refusal, ValueError) as why:
+                refused.append(" ".join(str(why).split())[:200])
+                continue
+            if len(self.store.find(client_id, "assignment_outcome", run_id=run_id)) > before:
+                counted += 1
+            else:
+                repeated += 1
+        said = (f"{IMPORT} {run_id} {day}: the host handed over no Convert & Flow records; nothing was counted."
+                if not items else
+                f"{IMPORT} {run_id} {day}: {len(items)} handed over, {counted} counted, {repeated} already counted"
+                + (f", {len(refused)} refused." if refused else "."))
+        try:
+            sentence = self._sign_ups_sentence(client_id, run_id)
+        except Exception as exc:  # noqa: BLE001 - the day is still reconciled; only its kind is said
+            sentence = f"Sign-ups by version were not read ({type(exc).__name__})."
+        self._say(run, f"{said} {sentence}")
+        for why in refused:
+            self._say(run, f"{IMPORT} {run_id} {day}: refused: {why}")
+
+    def _sign_ups_sentence(self, client_id, run_id):
+        found = self.counting.sign_ups(client_id, run_id)
+        by_version = found.get("by_version")
+        if by_version is None:
+            return "Sign-ups by version: not counted (the version mark has not been proven)."
+        return "Sign-ups by version: " + ", ".join(f"{version} {by_version[version]}" for version in sorted(by_version)) + "."
 
 
 class AudienceMetrics(BusinessMetrics):

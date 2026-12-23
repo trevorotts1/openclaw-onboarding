@@ -1,14 +1,18 @@
 """F60-W1, F60-W2, F60-W3 and F60-J3: the store and the clock the composition hands to F20, F37 and F44."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
+import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from world import BINDING, CLIENT, LOCATION, RUN, SCOPE, SENTENCE, VERSION_B, World, neighbour, rig  # noqa: E402
+from world import BINDING, CLIENT, LOCATION, RUN, SCOPE, SENTENCE, VERSION_B, WORKSPACE, World, neighbour, rig  # noqa: E402
 
 from ufa.adapters.access import access as access_module, providers  # noqa: E402
 from ufa.adapters.skill06 import blocks  # noqa: E402
@@ -55,20 +59,29 @@ class TestTheWirings(World):
 
     def test_w2_a_late_correction_is_seen_through_the_store(self):
         self.ask("campaign.start", {"goal": SENTENCE})
-        self.sign_up("solo", "A", "contact-a", "sub-a-1")
+        state = {"total": 1, "ids": ["sub-a-1"]}
+
+        def live(client_id, run_id, period):
+            return {"read_at": records.time_text(self.now()), "total": state["total"], "spend": None,
+                    "ids": list(state["ids"]), "given_by_owner": False}
+
+        self.engine.reconciliation.register_source("submissions_export", live, authoritative=True)
         first = self.engine.reconciliation.reconcile(CLIENT, RUN, WEEK)
-        self.assertTrue(first["trusted"], first)
+        self.assertEqual(["convert_and_flow: not connected"], first["gaps"])
+        self.assertEqual([], first["corrections"])
         used = next(iter(self.engine.reconciliation._made.values()))
         self.assertIsInstance(used, Reconciler)
         self.assertIs(used.store, self.engine.store)
         # the daily import keeps the day's reconciliation, as the scheduler does
         self.store.put("daily_reconciliation", records.new("stored_record", **SCOPE, kind="daily_reconciliation",
                                                            record_id=f"{RUN}:{WEEK['start'][:10]}", revision=1, body=first))
-        self.sign_up("solo", "B", "contact-b", "sub-b-1")
-        # a fresh reconciliation, built by the composition on the same store (as after a restart), sees the correction
-        again = Sources(self.store, self.engine.outcomes, self.engine.meta, self.now).reconcile(CLIENT, RUN, WEEK)
-        self.assertIn("convert_and_flow: total corrected from 1 to 2", again["corrections"])
-        self.assertTrue(again["trusted"], again)
+        state.update(total=2, ids=["sub-a-1", "sub-b-1"])
+        # a fresh reconciliation, built on the same store (as after a restart), sees the correction
+        fresh = Sources(self.store, self.engine.outcomes, self.engine.meta, self.now)
+        fresh.register_source("submissions_export", live, authoritative=True)
+        again = fresh.reconcile(CLIENT, RUN, WEEK)
+        self.assertIn("submissions_export: total corrected from 1 to 2", again["corrections"])
+        self.assertFalse(again["trusted"], "Convert & Flow is not connected, so a day is never trusted yet")
 
     def seed_split(self):
         """A planned test for the page solo: both stored revisions, the installed step and the owner's yes."""
@@ -196,6 +209,195 @@ class TestTheWirings(World):
                     self.assertEqual([], [r for r in self.host.skill6.requests if r["op"] == "run_recipe"])
                 domain = access.cached_report(CLIENT, LOCATION, BINDING)["domain"]
                 self.assertEqual((connected, step), (domain["connected"], domain["next_step"]), domain["how_read"])
+
+
+VISIT_DAY = {"start": "2027-02-04T00:00:00Z", "end": "2027-02-05T00:00:00Z"}
+EVENT_START = "2027-02-04T18:00:00Z"
+
+
+class TestCountingRealRecords(World):
+    """INT1FU4: real sign-ups, payments, bookings and attendance reach the engine's counts; the ledger is not reconciled with itself."""
+
+    def at(self, *moment):
+        here = self.now()
+        there = datetime(*moment, tzinfo=timezone.utc)
+        self.now.forward(int((there - here).total_seconds()))
+        self.assertEqual(records.time_text(self.now()), records.time_text(there))
+
+    def form_copy(self, page_key="solo", version="A"):
+        from ufa.journeys.forms import marks
+        return self.store.put("form_copy", records.new(
+            "stored_record", client_id=CLIENT, workspace_id=WORKSPACE, location_id=LOCATION, run_id=RUN, kind="form_copy",
+            record_id=f"{RUN}:{page_key}:{version}:copy", revision=1,
+            body={"page_key": page_key, "version": version, "form_id": f"form-{page_key}-{version}",
+                  "version_tag": marks.version_tag(page_key, version)}))
+
+    def submission(self, page_key="solo", version="A", contact="contact-a", source="sub-a-1", at="2027-02-04T09:00:00Z"):
+        return {"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN,
+                "form_id": f"form-{page_key}-{version}", "source_record_id": source, "channel": "web_form",
+                "state": "completed", "environment": "live", "page_key": page_key, "version": version,
+                "contact_id": contact, "audience_tag": "solo", "occurred_at": at}
+
+    def count(self, kind, given):
+        """The real count script on the real composed engine and store; (exit code, the one JSON line)."""
+        from ufa.campaign import composition
+        from ufa.campaign.commands import count as count_script
+        folder = tempfile.TemporaryDirectory(prefix="ufa-f60-count-")
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "records.json"
+        path.write_text(json.dumps(given), encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch.object(composition, "compose", return_value=self.engine), contextlib.redirect_stdout(out):
+            code = count_script.main(["count", "--client", CLIENT, "--run", RUN, "--kind", kind, "--file", str(path)])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(1, len(lines), out.getvalue())
+        return code, json.loads(lines[0])
+
+    def daily_tick(self):
+        """The real scheduler job: the daily import alone for this client, its due time reached, one tick."""
+        from ufa.operations.scheduler import times
+        self.engine.scheduler.configure(CLIENT, opt_outs=["health_check", "weekly_report"])
+        due = times.parse(self.engine.scheduler.schedule(CLIENT)["body"]["jobs"]["daily_import"]["next_due_at"])
+        self.now.forward(int((due - self.now()).total_seconds()) + 1)
+        return self.engine.scheduler.tick(CLIENT)
+
+    def test_a5_a_sign_up_handed_in_twice_through_count_is_counted_once(self):
+        self.ask("campaign.start", {"goal": SENTENCE})
+        self.form_copy("solo", "A")
+        sub = self.submission("solo", "A", "contact-a", "sub-a-1")
+        code, first = self.count("sign_up", [sub])
+        self.assertEqual((0, "done", 1, 1, 0), (code, first["state"], first["records"], first["counted"], first["repeated"]), first)
+        code, again = self.count("sign_up", [sub])
+        self.assertEqual((0, 0, 1), (code, again["counted"], again["repeated"]), again)
+        self.assertEqual(1, len(self.engine.outcomes.lines(CLIENT, LOCATION, RUN)))
+        # the same contact's second form record is the same registration: still one sign-up
+        code, other = self.count("sign_up", [self.submission("solo", "A", "contact-a", "sub-a-2")])
+        self.assertEqual((0, "duplicate", 0), (code, other["results"][0]["outcome"], other["counted"]), other)
+        self.assertEqual(1, len(self.engine.outcomes.lines(CLIENT, LOCATION, RUN)))
+        self.assertEqual(("A", "solo", "confirmed"), tuple(self.engine.outcomes.lines(CLIENT, LOCATION, RUN)[0][name]
+                                                           for name in ("arm", "page_key", "status")))
+
+    def test_a5_a_record_with_no_id_is_refused_by_name_and_nothing_of_it_is_counted(self):
+        self.ask("campaign.start", {"goal": SENTENCE})
+        self.form_copy("solo", "A")
+        good = self.submission("solo", "A", "contact-a", "sub-a-1")
+        no_id = {name: value for name, value in good.items() if name != "source_record_id"}
+        code, said = self.count("sign_up", [no_id])
+        self.assertEqual((3, "refused"), (code, said["state"]), said)
+        self.assertIn("source_record_id", said["refused"][0]["why"])
+        self.assertIsNone(self.engine.outcomes.lines(CLIENT, LOCATION, RUN))
+        # the good record beside it is counted; the refused one never is
+        code, said = self.count("sign_up", [no_id, good])
+        self.assertEqual((3, 1, 1), (code, said["counted"], len(said["refused"])), said)
+        self.assertEqual(1, len(self.engine.outcomes.lines(CLIENT, LOCATION, RUN)))
+        # each kind names the field that is its record's own id
+        payment = {"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN, "source": "stripe",
+                   "event_type": "payment", "occurred_at": "2027-02-04T09:10:00Z", "environment": "live", "transaction_id": "txn-1",
+                   "contact_id": "contact-a", "status": "succeeded", "amount": {"amount_minor": 5000, "currency": "USD"}}
+        code, said = self.count("payment", [payment])
+        self.assertEqual((3, "refused"), (code, said["state"]), said)
+        self.assertIn("event_id", said["refused"][0]["why"])
+        self.assertEqual(1, len(self.engine.outcomes.lines(CLIENT, LOCATION, RUN)))
+
+    def test_a5_a_sign_up_handed_in_twice_through_the_daily_import_is_counted_once(self):
+        self.ask("campaign.start", {"goal": SENTENCE})
+        self.form_copy("solo", "A")
+        sub = self.submission("solo", "A", "contact-a", "sub-a-1")
+        self.host.convert_and_flow_records = lambda client_id, run_id, period: [{"kind": "sign_up", "record": dict(sub)}]
+        first = self.daily_tick()
+        self.assertEqual(1, len(self.engine.outcomes.lines(CLIENT, LOCATION, RUN)))
+        self.assertTrue(any("1 handed over, 1 counted, 0 already counted" in line for line in first["ran"]), first["ran"])
+        self.now.forward(24 * 3600)
+        second = self.engine.scheduler.tick(CLIENT)
+        self.assertEqual(1, len(self.engine.outcomes.lines(CLIENT, LOCATION, RUN)))
+        self.assertTrue(any("1 handed over, 0 counted, 1 already counted" in line for line in second["ran"]), second["ran"])
+
+    def test_a5_the_daily_import_says_when_the_host_hands_over_nothing_and_counts_nothing(self):
+        self.ask("campaign.start", {"goal": SENTENCE})
+        self.form_copy("solo", "A")
+        summary = self.daily_tick()
+        self.assertIsNone(self.engine.outcomes.lines(CLIENT, LOCATION, RUN))
+        self.assertTrue(any("the host handed over no Convert & Flow records; nothing was counted" in line for line in summary["ran"]), summary["ran"])
+        self.assertTrue(any("Sign-ups by version: not counted" in line for line in summary["ran"]), summary["ran"])
+
+    def test_a5_a_payment_a_booking_and_an_attendance_reach_the_split_and_the_weekly_report_counts(self):
+        from ufa.journeys.events import ledger as event_ledger
+        self.at(2027, 2, 4, 9, 0)
+        self.ask("campaign.start", {"goal": SENTENCE})
+        self.form_copy("solo", "A")
+        code, done = self.count("sign_up", [self.submission("solo", "A", "contact-a", "sub-a-1")])
+        self.assertEqual((0, 1), (code, done["counted"]), done)
+        payment = {"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN,
+                   "event_id": "evt-pay-1", "source": "stripe", "event_type": "payment", "occurred_at": "2027-02-04T09:10:00Z",
+                   "environment": "live", "transaction_id": "txn-1", "order_id": "order-1", "contact_id": "contact-a",
+                   "status": "succeeded", "amount": {"amount_minor": 5000, "currency": "USD"}}
+        code, paid = self.count("payment", [payment])
+        self.assertEqual((0, 1, "paid"), (code, paid["counted"], paid["results"][0]["outcome"]), paid)
+        code, again = self.count("payment", [payment])
+        self.assertEqual((0, 0, 1), (code, again["counted"], again["repeated"]), again)
+        self.engine.events.create_event({"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN,
+                                          "event_id": "event-1", "owner_id": "owner-1", "title": "Evening class",
+                                          "starts_at": EVENT_START, "zone": "America/New_York"})
+        booking = {"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN,
+                   "event_id": "event-1", "contact_id": "contact-a", "calendar_id": "calendar-1", "booking_source": "gcal",
+                   "booking_record_id": "booking-1", "occurred_at": "2027-02-04T09:20:00Z"}
+        code, booked = self.count("booking", [booking])
+        self.assertEqual((0, 1, "confirmed"), (code, booked["counted"], booked["results"][0]["outcome"]), booked)
+        code, again = self.count("booking", [booking])
+        self.assertEqual((0, 0, 1, "duplicate"), (code, again["counted"], again["repeated"], again["results"][0]["outcome"]), again)
+        appointment_id = "appt-" + event_ledger.key(CLIENT, LOCATION, RUN, "calendar-1", "gcal", "booking-1")
+        self.at(2027, 2, 4, 19, 0)
+        mark = {"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN,
+                "appointment_id": appointment_id, "attendance_source": "check_in", "source_record_id": "att-1",
+                "status": "attended", "occurred_at": "2027-02-04T19:00:00Z"}
+        code, came = self.count("attendance", [mark])
+        self.assertEqual((0, 1, "attended"), (code, came["counted"], came["results"][0]["outcome"]), came)
+        code, again = self.count("attendance", [mark])
+        self.assertEqual((0, 0, 1), (code, again["counted"], again["repeated"]), again)
+        # all four are lines of the one ledger for this contact, on the sign-up's page and arm
+        lines = self.engine.outcomes.lines(CLIENT, LOCATION, RUN)
+        self.assertEqual(sorted([("attendance", "attended"), ("booking", "confirmed"), ("registration", "confirmed"), ("sale", "confirmed")]),
+                         sorted((line["outcome_kind"], line["status"]) for line in lines))
+        self.assertEqual({("solo", "A")}, {(line["page_key"], line["arm"]) for line in lines})
+        self.assertEqual({"attendance": 1, "booking": 1, "registration": 1, "sale": 1},
+                         self.engine.outcomes.counts(CLIENT, LOCATION, RUN)["by_kind"])
+        # the split test reads them: the arm's old-enough counts carry each result
+        experiment = neighbour("F42", "split_fixtures").experiment(state="planned")
+        numbers = [{"version": "A", "visits": 700, "sign_ups": 1}, {"version": "B", "visits": 700, "sign_ups": 0}]
+        a, b = self.engine.counting.arms(experiment, numbers, mature_before="2027-02-05T00:00:00Z")
+        self.assertEqual({"registration": 1, "sale": 1, "booking": 1, "attendance": 1}, a["mature_by_kind"])
+        self.assertEqual({}, b["mature_by_kind"])
+        # the weekly report reads them too: registrations, a qualified booking, attendance and net sales
+        report = self.engine.reports.compose(CLIENT, VISIT_DAY)
+        figures = {figure["name"]: figure for figure in report["metrics"]}
+        self.assertEqual((1, 1), (figures["registrations"]["count"], figures["registrations"]["value"]))
+        self.assertEqual((1, 1), (figures["qualified_bookings"]["count"], figures["qualified_bookings"]["value"]))
+        self.assertEqual((1, 1, 1.0), (figures["show_rate"]["count"], figures["show_rate"]["denominator"], figures["show_rate"]["value"]))
+        self.assertEqual((1, 5000, "USD"), (figures["net_sales"]["count"], figures["net_sales"]["value"], figures["net_sales"]["currency"]))
+
+    def test_a5_the_unconnected_source_has_no_total_and_the_report_says_so_in_plain_words(self):
+        self.ask("campaign.start", {"goal": SENTENCE})
+        reconciled = self.engine.reconciliation.reconcile(CLIENT, RUN, WEEK)
+        self.assertEqual({"convert_and_flow": ("missing", None, None, None, False)},
+                         {row["name"]: (row["state"], row["read_at"], row["total"], row["spend"], row["given_by_owner"])
+                          for row in reconciled["sources"]})
+        self.assertEqual(["convert_and_flow: not connected"], reconciled["gaps"])
+        self.assertEqual(([], False), (reconciled["unmatched"], reconciled["trusted"]))
+        self.assertIsNone(reconciled["sources"][0]["total"])
+        # a decision on an unreconciled day gets no verdict: it waits for repair
+        experiment = neighbour("F42", "split_fixtures").experiment(state="collecting")
+        decided = self.engine.decisions.decide(experiment, counts(700, 70, 50), counts(700, 112, 55), reconciled,
+                                               started_at="2026-11-01T00:00:00Z")
+        self.assertEqual(("repair", None), (decided["verdict"], decided["number_verdict"]))
+        self.assertIn("convert_and_flow: not connected", decided["reason"])
+        # the weekly report repeats the sentence in plain words and recommends nothing
+        report = self.engine.reports.compose(CLIENT, WEEK)
+        self.assertTrue(report["action"].startswith("Recommendation withheld: "), report["action"])
+        self.assertIn("convert_and_flow: not connected", report["action"])
+        self.assertIn("convert_and_flow: not connected", report["missing_counts"])
+        self.assertEqual([("convert_and_flow", "missing")], [(row["source"], row["state"]) for row in report["freshness"]])
+        text = self.host.fetch_file(CLIENT, RUN, report["text_file"]).decode("utf-8")
+        self.assertIn("convert_and_flow: not connected", text)
 
 
 if __name__ == "__main__":

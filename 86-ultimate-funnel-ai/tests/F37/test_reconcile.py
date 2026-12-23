@@ -469,5 +469,29 @@ class TestInputChecks(unittest.TestCase):
             reconciler.reconcile("client-a", "run-a", PERIOD)
 
 
+class TestNotConnected(unittest.TestCase):
+    """A source with no live reader yet is reported as not connected: no total, no verdict, never nought."""
+
+    def test_a_source_that_is_not_connected_says_so_and_gives_no_total_verdict_or_match(self):
+        from ufa.measurement.reconcile.reconciler import NotConnected
+
+        def no_reader(client_id, run_id, period):
+            raise NotConnected("convert_and_flow is not connected")
+
+        reconciler = Reconciler(now=Clock())
+        reconciler.register_source("convert_and_flow", no_reader, authoritative=True)
+        reconciler.register_source("meta", Scripted(reading(total=2, ids=["claim-1", "claim-2"])), claims=True)
+        found = records.check_shape("reconciliation", reconciler.reconcile("client-a", "run-a", PERIOD))
+        row = {r["name"]: r for r in found["sources"]}["convert_and_flow"]
+        self.assertEqual(("missing", None, None, None), (row["state"], row["read_at"], row["total"], row["spend"]))
+        self.assertIn("convert_and_flow: not connected", found["gaps"])
+        self.assertNotIn("could not be read", " ".join(found["gaps"]))
+        self.assertEqual(["claim-1", "claim-2"], found["unmatched"])
+        self.assertIn("meta: ids cannot be checked, no authoritative reading for this period", found["gaps"])
+        self.assertFalse(found["trusted"])
+        decision = downstream_decision(found)
+        self.assertEqual(("repair", None), (decision["verdict"], decision["number_verdict"]))
+
+
 if __name__ == "__main__":
     unittest.main()
