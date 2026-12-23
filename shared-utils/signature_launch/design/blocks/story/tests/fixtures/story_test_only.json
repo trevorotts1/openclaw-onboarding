@@ -1,0 +1,28 @@
+{
+  "source": "TEST-ONLY fixture for the story section group. Fictional copy and pictures; never a client's page.",
+  "image_map": [
+    {"id": "IMG-002", "ghl_media_url": "https://storage.googleapis.com/msgsndr/test-only/dinner.png", "alt_text": "An owner looks at a phone at a full dinner table"},
+    {"id": "IMG-003", "ghl_media_url": "https://storage.googleapis.com/msgsndr/test-only/lines.png", "alt_text": "Fine line pattern of calendars"}
+  ],
+  "short": {
+    "body": ["Dinner is on the table, but your phone keeps lighting up with decisions only you can make.", "Another conversation slips past."],
+    "cta": {"label": "Build a Different Workday", "popup": "sl-interest"}
+  },
+  "long": {
+    "headline": "You Are Home. Your Attention Is Still at Work.",
+    "body": [
+      "The plates are on the table when the first message arrives. Someone needs an approval. Someone cannot find the file. A small decision has become urgent because the person who usually makes it is you.",
+      "You tell the people beside you that you will be one minute. Then another message opens, and the R&D \"question\" costs $40 & a whole evening.",
+      "You care enough to feel the distance while you are sitting in the same room."
+    ],
+    "closing": ["Give the hours outside work something stronger than a promise."],
+    "cta": {"label": "Build More Room for My Life", "microcopy": "Reserve your place in the live owner lab.", "href": "https://example.com/checkout?plan=a&step=1"}
+  },
+  "beats": {
+    "5A": ["That is why I created this lab: the business you built should have room for the life you built it for.", "You had a vision. Work you were proud of. People you wanted to be present with."],
+    "5B": ["We put the work back where it belongs and give leadership a place in your week.", "Your vision needs more than your last exhausted hour."],
+    "5C": ["Think about closing your laptop because the day has a stopping place.", "Bring the work that keeps finding its way back to you."],
+    "closing": ["Put the freedom you started this business for back into your next decision."],
+    "cta": {"label": "Build My Business Around My Life", "microcopy": "Reserve your place in the live owner lab.", "href": "#join"}
+  }
+}
