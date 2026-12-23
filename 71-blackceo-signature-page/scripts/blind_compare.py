@@ -11,7 +11,8 @@ prepare  takes the two finished runs of each frozen brief (tests/fixtures/blind_
          checks on all six pages, pictures them at phone and desktop width, and writes a new
          <proof_dir>: pairs/pair-1 to pair-6 (left.png, right.png), look/page-1 to page-6 (one
          visual_check.py --look-only packet each), the sealed answer key and record.json, which holds
-         the key's fingerprint. It writes nothing when it refuses.
+         the key's fingerprint. When it refuses there is no <proof_dir>; validate_page.py still leaves its
+         own report in the run it checked.
 vote     records one pair: which page the voter would put their name on, and which they would click.
 report   says what is still open. When every vote and every look is in, and not before, it opens the
          key, judges the four conditions and writes report.md and outcome.json, once.
