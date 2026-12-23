@@ -265,17 +265,23 @@ def visible_text(code):
     return re.sub(r"\s+", " ", " ".join(pieces)).strip()
 
 
-def _marker_for(block_code, used):
-    """A visible words string that appears literally in `block_code`, or None when there is none."""
+def _marker_for(block_code, page_text):
+    """Words that stand literally in `block_code` and are seen only once on the whole page, or None."""
+    own_text = visible_text(block_code)
+
+    def only_here(words):
+        return words in own_text and page_text.find(words) == page_text.rfind(words)
+
     for chunk in _raw_text_chunks(block_code):
         raw = chunk.strip()
         if not raw or not re.search(r"[A-Za-z0-9]{2,}", raw):
             continue
         collapsed = re.sub(r"\s+", " ", raw)
-        if unescape(collapsed) == collapsed and collapsed in block_code and collapsed not in used and len(collapsed) >= 2:
-            return collapsed[:120].rstrip() if len(collapsed) > 120 and collapsed[:120].rstrip() in block_code else collapsed
+        marker = collapsed[:120].rstrip()
+        if unescape(collapsed) == collapsed and collapsed in block_code and only_here(marker):
+            return marker
         for word in re.findall(r"[A-Za-z0-9][A-Za-z0-9'’_-]{2,}", raw):
-            if word in block_code and unescape(word) == word and word not in used:
+            if word in block_code and unescape(word) == word and only_here(word):
                 return word
     return None
 
@@ -350,17 +356,16 @@ def plan_blocks(code, page_key, existing_blocks=0):
         raw_blocks.append(current)
 
     # parts that trail the last section stay with it; leading parts cannot be left without a block
-    blocks, used = [], set()
+    blocks, page_text = [], visible_text(code)
     for place, items in enumerate(raw_blocks, 1):
         text = "".join(p["text"] for p in items)
         size = len(text.encode("utf-8"))
         if size > MAX_BLOCK_BYTES:
             where = ", ".join(_part_label(p, i + 1) for i, p in enumerate(items) if len(p["text"].encode("utf-8")) > TARGET_BYTES) or "the block together"
             raise BlockPlanError(f"block {place} would be {size} bytes, over 256 KB ({where}); a section cannot be split")
-        marker = _marker_for(text, used)
+        marker = _marker_for(text, page_text)
         if marker is None:
-            raise BlockPlanError(f"block {place} holds no words a visitor can see, or no marker different from the earlier blocks")
-        used.add(marker)
+            raise BlockPlanError(f"block {place} has no words that appear only once on the page")
         blocks.append({"name": f"{page_key}-b{place:02d}", "place": place, "bytes": size,
                        "sha256": _sha256(text), "marker": marker, "code": text})
 
