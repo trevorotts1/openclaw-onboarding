@@ -2605,7 +2605,7 @@ def finish(root, cfg, state, receipt=None, tbl=None, depts_root=None):
         report["dangling_links"] = [d for r in (depts_root if isinstance(depts_root, (list, tuple)) else [depts_root]) for d in dangling_department_links(r)]
     try:
         db = find_cc_db(root, state)
-        report["cc"] = reconcile_cc(db, cfg, state, tbl) if db else {"skipped": "no Command Center database"}
+        report["cc"] = reconcile_cc(db, cfg, state, tbl, receipt) if db else {"skipped": "no Command Center database"}
     except BoardUnproven as exc:
         db, report["cc"] = None, {"skipped": str(exc)}
     if db:

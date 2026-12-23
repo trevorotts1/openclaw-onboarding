@@ -873,6 +873,16 @@ class NeverTouched(unittest.TestCase):
         self.assert_settle_and_proof_agree(self.origin_board(), [c for c, _f, o in self.ORIGINS if o],
                                            [c for c, _f, o in self.ORIGINS if not o])
 
+    def test_the_repair_step_asks_the_same_question_with_the_receipt(self):
+        # repair.finish settles the board first in a run: without the receipt it judged by a weaker test than the proof
+        b = self.origin_board()
+        others = ("carry_memories", "regenerate_files", "routing_text", "shared_drift", "unify_shared",
+                  "guard_accepts_links", "persona_context")
+        with mock.patch.multiple(repair, find_cc_db=lambda *_a: b.path, **{n: lambda *_a, **_k: None for n in others}):
+            repair.finish(b.path.parent, CFG, STATE, json.loads(json.dumps(self.RECEIPT)))
+        active = dict(b.run("SELECT id, is_active FROM agents"))
+        self.assertEqual({c for c, _f, _o in self.ORIGINS if not active[c]}, {c for c, _f, o in self.ORIGINS if o})
+
     def test_a_board_without_the_evidence_columns_leaves_the_card_on(self):
         # no role_type and no description: what only those columns could prove is unknown, never ours
         b = self.origin_board(SCHEMA.replace(" role_type TEXT,\n", "\n").replace(" description TEXT,", ""))
