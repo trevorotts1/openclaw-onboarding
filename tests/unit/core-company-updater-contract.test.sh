@@ -267,4 +267,117 @@ ok = cc.get("status") == "consolidated" and isinstance(cc.get("live"), int) \
 sys.exit(0 if ok else 1)
 PY
 
+# ---- U35: a due retired-folder catch-up is not the end of the convert ------
+# $1 = what the pending-folder probe says once the catch-up ran (yes|no)
+run_catchup() {
+  { echo 'set -u'; echo 'oc_run_warn() { :; }'
+    echo '_oc_already_converted() { printf no; }; _oc_catchup_pending_with_retired_marker() { printf yes; }'
+    echo "_oc_retired_catchup_due() { printf $1; }"
+    extract_fn _oc_cc_field; extract_fn _oc_run_retired_catchup; extract_fn oc_convert_core_company
+    echo 'oc_convert_core_company convert; echo "FINAL=$_OC_CC_STATUS"'
+  } > "$T/step.sh"
+  : > "$T/fake.log"
+  env -i HOME="$T/home" TMPDIR="$T/tmp" PATH="$T/bin:$PATH" SKILLS_DIR="$T/skills" LOG_FILE="$T/roll.log" \
+    FAKE_LOG="$T/fake.log" FAKE_WORD=work FAKE_RC=1 FAKE_APPLY_WORD="$2" bash "$T/step.sh" 2>&1
+}
+OUT="$(run_catchup no consolidated)"
+{ grep -q -- '--phase catchup-retired' "$T/fake.log" && grep -q -- '--phase convert' "$T/fake.log" && grep -q 'FINAL=consolidated' <<<"$OUT"; } \
+  && ok "catch-up left nothing pending: the convert runs in the same pass and decides the word" \
+  || bad "catch-up ended the convert (calls: $(tr '\n' ';' < "$T/fake.log")): $OUT"
+OUT="$(run_catchup yes retire-pending)"
+{ [ "$(wc -l < "$T/fake.log" | tr -d ' ')" = 1 ] && grep -q -- '--phase catchup-retired' "$T/fake.log" && grep -q 'FINAL=failed' <<<"$OUT"; } \
+  && ok "folders still pending: catch-up only, no convert, recorded failed" \
+  || bad "a still-pending catch-up went on (calls: $(tr '\n' ';' < "$T/fake.log")): $OUT"
+
+# ---- U35: a convert that stopped only on the heads proof runs once more after unification ----------------
+# Real main() lines, in their order: the convert call with its latch and the deferred ZHE gate, the shared-file
+# unification with what follows it, and the exit-2 verdicts. The scripted converter reads two real files: while
+# a department copy differs from the CEO's its apply stops on the heads proof, exactly as the real one does.
+SK2="$T/skills2/23-ai-workforce-blueprint/scripts"; mkdir -p "$SK2"
+cat > "$SK2/core-company-convert.py" <<'EOS'
+import os, sys
+if "--prove-consolidated" in sys.argv:
+    print("command-center: present"); raise SystemExit(1)
+def say(word, rc, reason="-"):
+    print("core-convert: STATUS=%s live=10 expected=10 added=0 retired=0 kept=0 reason=%s" % (word, reason))
+    raise SystemExit(rc)
+equal = open(os.environ["CEO"]).read() == open(os.environ["DEPT"]).read()
+if "--apply" not in sys.argv:
+    say("work", 1)
+open(os.environ["FAKE_LOG"], "a").write("apply\n")
+if os.environ.get("OTHER"):
+    say(os.environ["OTHER"].split("|")[0], int(os.environ["OTHER"].split("|")[1]), os.environ["OTHER"].split("|")[2])
+if not equal or os.environ.get("STUCK"):
+    say("retire-pending", 3, "heads proof: shared copy differs from the CEO's: dept-x/AGENTS.md; a note")
+say("consolidated", 0)
+EOS
+# the gate behind the deferral: it passes once the department copy is the CEO's, unless ZHE_BAD is set
+printf 'import os, sys\nok = open(os.environ["CEO"]).read() == open(os.environ["DEPT"]).read() and not os.environ.get("ZHE_BAD")\nprint("OVERALL: PASS" if ok else "  [FAIL] agents_md_doctrine: x")\nsys.exit(0 if ok else 1)\n' > "$SK2/prove-zhe.py"
+{ echo 'set -euo pipefail'
+  extract_block '#=== BEGIN ONB-RUNRECORD ===' '#=== END ONB-RUNRECORD ==='
+  extract_block '#=== BEGIN DEC8-UPDATE-ORDER-V1' '#=== END DEC8-UPDATE-ORDER-V1'
+  extract_fn _oc_cc_field; extract_fn oc_convert_core_company; extract_fn _oc_convert_again_after_unify
+  extract_fn _oc_prove_deferred_zhe; extract_fn _oc_guard_before_registration
+  cat <<'EOS'
+_oc_journal_deleted_ids() { :; }; _oc_strip_journal_deleted() { :; }; _oc_half_converted() { printf yes; }
+_oc_copy_mode() { return 1; }; oc_core_files() { :; }
+link_shared_core_files() { [ "${UNIFY_RC:-0}" = 0 ] && cp "$CEO" "$DEPT"; return "${UNIFY_RC:-0}"; }
+_CC_CONVERT_FATAL=no; _CC_CONVERT_DETAIL=""; _CC_REFRESH_FATAL="${REFRESH_FATAL:-no}"; _SHAREDCORE_STATUS=ok
+_OC_RUN_RECORD_ARMED=1
+upd() {
+if [ -n "${GUARD_REFUSED:-}" ]; then
+  _oc_guard_before_registration "$CEO" || true   # main() skips the whole convert section after this refusal
+else
+EOS
+  awk '/^  oc_convert_core_company convert$/{f=1} f{print} f && /^  oc_dec8_record_cc_from_call$/{exit}' "$US"
+  echo 'fi'
+  awk '/^  if link_shared_core_files; then$/{f=1} /^  # v17\.0\.21: make roll-time activation/{exit} f{print}' "$US"
+  awk '/^  # ONB-UNIFYORDER: unification failed after the stamp/{f=1} /_REASONING_GUARD_RC:-0/{exit} f{print}' "$US"
+  echo 'return 0; }'
+  echo 'rc=0; upd || rc=$?; oc_run_record_write finished "$rc"; echo "RC=$rc"'
+} > "$T/timing.sh"
+bash -n "$T/timing.sh" || bad "U35 the extracted updater lines do not parse"
+# timing <zheGateStatus> [KEY=VAL ...] -> sets OUT, RC, N (applies) and REC (word, core-company warnings, first-pass rows)
+timing() {
+  local zhe="$1"; shift
+  rm -rf "$T/box2"; mkdir -p "$T/box2/logs" "$T/box2/ws"; : > "$T/fake.log"
+  rm -f "$T/skills2/.onboarding-last-run.json"
+  printf 'rules of this run\n' > "$T/box2/ceo.md"; printf 'rules of the last run\n' > "$T/box2/dept.md"
+  printf '{"zheGateStatus":"%s","commandCenterStatus":"done"}' "$zhe" > "$T/box2/ws/.workforce-build-state.json"
+  OUT="$(env -i HOME="$T/home" TMPDIR="$T/tmp" PATH="$T/bin:$PATH" SKILLS_DIR="$T/skills2" OC_CONFIG="$T/box2" \
+    OC_ROOT="$T/box2" OC_WORKSPACE_DEFAULT="$T/box2/ws" LOG_FILE="$T/box2/roll.log" FAKE_LOG="$T/fake.log" \
+    CEO="$T/box2/ceo.md" DEPT="$T/box2/dept.md" "$@" bash "$T/timing.sh" 2>&1)"
+  RC="$(sed -n 's/^RC=//p' <<<"$OUT")"; N="$(grep -c apply "$T/fake.log")"
+  REC="$(python3 -I -c 'import json,sys
+r = json.load(open(sys.argv[1])); s = [w["step"] for w in r["warnings"]]
+print(r["coreCompany"]["status"], s.count("core-company"), s.count("core-company-first-pass"), json.load(open(sys.argv[2]))["zheGateStatus"])' \
+    "$T/skills2/.onboarding-last-run.json" "$T/box2/ws/.workforce-build-state.json" 2>&1)"
+}
+want() {  # want <rc> <applies> <label>
+  { [ "$RC" = "$1" ] && [ "$N" = "$2" ]; } && ok "U35 $3 (rc $RC, $N applies, record: $REC)" \
+    || bad "U35 $3: rc=$RC want $1, applies=$N want $2, record: $REC; $OUT"
+}
+HEADS_LINE="retire-pending|3|scheduled job not moved: heads proof: weekly"
+timing pass; want 0 2 "heads proof only, copies made equal later in the run: the second pass clears the latch"
+[ "$REC" = "consolidated 0 2 pass" ] && ok "U35 the record ends consolidated and still names the first pass" || bad "U35 record after a cleared first pass: $REC"
+timing pass OTHER="retire-pending|3|scheduled jobs unread"; want 2 1 "another reason: no second pass"
+timing pass OTHER="$HEADS_LINE"; want 2 1 "a job named after the heads proof is not the heads proof"
+timing pass OTHER="failed|4|heads proof: x"; want 2 1 "another word: no second pass"
+timing pass STUCK=1; want 2 2 "the heads proof fails again: exactly two passes, still latched"
+grep -q 'after its second pass' <<<"$OUT" && ok "U35 the verdict names the second pass" || bad "U35 verdict after two failures: $OUT"
+timing pass OTHER="consolidated|0|-"; want 0 1 "consolidated at once: one pass"
+timing pass UNIFY_RC=1; want 1 1 "unification failed: no second pass"
+timing pass REFRESH_FATAL=yes; want 2 2 "a refresh failure keeps its own latch when the second pass is consolidated"
+{ grep -q 'COMMAND CENTER REFRESH FAILED' <<<"$OUT" && ! grep -q 'CONVERSION DID NOT FINISH' <<<"$OUT"; } \
+  && ok "U35 only the refresh is named" || bad "U35 verdict with a refresh failure: $OUT"
+timing pass OC_CORE_COMPANY=off; want 0 0 "off: neither pass runs"
+timing pass GUARD_REFUSED=1; want 0 2 "the registration guard stopped on the heads proof: the second pass still finishes the box"
+timing pass GUARD_REFUSED=1 STUCK=1; want 2 2 "the registration guard stopped on the heads proof twice: the run is no success"
+timing deferred-until-conversion; want 0 2 "deferred ZHE gate: judged after the second pass, and it passes"
+[ "$REC" = "consolidated 0 2 pass" ] || bad "U35 deferred gate after the second pass: $REC"
+timing deferred-until-conversion ZHE_BAD=1; want 2 2 "deferred ZHE gate still failing after the second pass keeps the run latched"
+[ "$REC" = "consolidated 0 2 failed" ] || bad "U35 failed deferred gate: $REC"
+timing deferred-until-conversion UNIFY_RC=1; want 1 1 "unification failed: the deferred gate is still judged"
+case "$REC" in *" failed") ;; *) bad "U35 the gate was left deferred: $REC" ;; esac
+
 exit $fail

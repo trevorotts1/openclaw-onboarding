@@ -60,6 +60,7 @@ PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-tea
 # Converter kept-by-name reasons, core_roster.py:70-71 (KEPT_REASONS): the desk's
 # "operator rescue desk" counts as kept by name (converter receipt, core-company-convert.py:3174).
 KEPT_REASONS = {"kept by name", "operator rescue desk", "client-owned"}
+CONSOLIDATED_CEO = "dept-master-orchestrator"  # core_roster CEO_CAPABLE_DEPT_IDS: the CEO of a converted box without `main`
 KEPT_FALLBACK = {"dept-presentations", "dept-podcast", "dept-master-orchestrator", "dept-rescue-rangers"}  # core_roster KEPT_THREE + DESK_AGENT
 
 def sha_file(p):
@@ -124,6 +125,14 @@ def kept_of(root):
     try: d = load(root / "workspace" / ".core-company-convert.receipt.json")
     except (OSError, ValueError): return {}, "converter receipt unread"
     return ({str(r["id"]): str(r.get("reason") or "") for r in d.get("kept") or [] if isinstance(r, dict) and r.get("id") and r.get("kind") != "job"} if isinstance(d, dict) else {}), None
+def consolidated_of(root):
+    # The converter's own finish evidence, the same test as update-skills.sh _oc_already_converted: build-state
+    # marker core-v1/retired AND receipt completed. Anything unread or unfinished is not consolidated.
+    p = Path(os.environ["WORKFORCE_BUILD_STATE_FILE"]) if os.environ.get("WORKFORCE_BUILD_STATE_FILE") else root / "workspace" / ".workforce-build-state.json"
+    try: st, rc = load(p), load(root / "workspace" / ".core-company-convert.receipt.json")
+    except (OSError, ValueError): return False
+    return (isinstance(st, dict) and isinstance(rc, dict) and st.get("rosterModel") == "core-v1"
+            and st.get("coreCompanyPhase") == "retired" and rc.get("completed") is True)
 def r2_retired_of(root):
     # R2 retire-agent.py evidence: agents-retired/<id>/retire-receipt.json.
     # R1 folder-move evidence: workspace/.agents-retired-folders.receipt.json
@@ -1738,8 +1747,13 @@ def verify(a):
     # Z07/B2: the expected CEO is mandatory evidence. The old gate only walked
     # dept heads, so a box with no `main` agent read READY (false green #1).
     # Identity is the converter's own constant, core_roster.py:63 CEO_ID="main".
-    if "main" not in live_low:
+    # U35: on a converted box the CEO can be dept-master-orchestrator, and the converter's kept list leaves
+    # the CEO out, so there it is neither a missing CEO nor a leftover. A `main` live before still fails.
+    ceo_desk = CONSOLIDATED_CEO in live_low and consolidated_of(root)
+    had_main = "main" in {str(a).lower() for a in before.get("live_agents") or []}
+    if "main" not in live_low and (had_main or not ceo_desk):
         fails.append("3 counts: expected CEO agent missing (main)")
+    if ceo_desk: kept = kept | {CONSOLIDATED_CEO}
     # Z07/B2: every retained-by-name identity must still be live. The old gate
     # used `kept` only to EXEMPT an agent from the gone/specialty tests, so a
     # deleted retained Presentations head read READY (false green #2).

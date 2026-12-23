@@ -59,7 +59,7 @@ extract_block() {
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-for m in TRAP1-PRECLEAR TRAP3-CC-GUARD-HELPERS TRAP3-CC-BOOTSTRAP-BRANCH; do
+for m in TRAP1-PRECLEAR TRAP3-CC-GUARD-HELPERS TRAP3-CC-BOOTSTRAP-BRANCH U35-CC-REFRESH-VERDICT; do
   extract_block "$m" > "$WORK/$m.inc"
   if [ ! -s "$WORK/$m.inc" ]; then
     echo "FATAL: marker block '$m' not found in update-skills.sh (marker drift?)"
@@ -73,6 +73,8 @@ done
   echo 'cc_guard_block() {'
   cat "$WORK/TRAP3-CC-GUARD-HELPERS.inc"
   cat "$WORK/TRAP3-CC-BOOTSTRAP-BRANCH.inc"
+  # U35: a failed refresh/bootstrap is latched and exits 2 at the final verdict, after the converter.
+  cat "$WORK/U35-CC-REFRESH-VERDICT.inc"
   echo '}'
 } > "$WORK/cc-guard.sh"
 
