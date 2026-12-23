@@ -476,6 +476,11 @@ class PassesThePageCheck(CleanBuild):
         tokens = validate_page.authored_css_tokens(full, fixture.root / "responsive-html/index.html")
         self.assertEqual(validate_page.check_authored_tokens(tokens, palette, logo_only), [])
         self.assertEqual(validate_page.find_lazy_images(full), [])
+        # page_css() with the foundation on: its own :root variables and its own rules
+        self.assertIn("--sl-text-body:", page)
+        self.assertIn("--sl-color-on-accent:", page)
+        self.assertIn(".sl-cta, button.sl-cta", page)
+        self.assertIn(".sl-popup .sl-popup-submit { color: var(--sl-color-on-accent); }", page)
         # copy parity: every public copy line is on the page (validate_page's copy_candidates)
         visible = assemble.visible_text(page)
         missing = [c for c in validate_page.copy_candidates(
@@ -837,6 +842,27 @@ class Wave(CleanBuild):
         self.assertEqual(built["design_record"]["layout"], fixture.layout["id"])
         self.assertEqual(built["design_record"]["direction"], fixture.direction["id"])
         self.assertEqual(len(built["design_record"]["sections"]), len(fixture.rows))
+
+    def test_the_layout_is_checked_against_the_section_library(self):
+        fixture = self.make()
+        layout = copy.deepcopy(fixture.layout)
+        layout["forms"]["standard"][0]["treatment"] = "mask-circle"
+        with self.assertRaises(assemble.BuildError) as caught:
+            fixture.built(layout=layout)
+        self.assertIn("hero-portrait-break", str(caught.exception))
+        self.assertIn("mask-circle", str(caught.exception))
+
+    def test_answers_file_is_merged_under_intake_for_the_art_direction(self):
+        fixture = self.make(style="B")
+        brand = copy.deepcopy(fixture.brand)
+        brand["page_design_rules"] = []
+        fixture.write("private/brand.json", brand)
+        fixture.write("client-answers.json", {"creative_direction": "a warm community circle for neighbours"})
+        intake = dict(fixture.intake, answers_file="client-answers.json")
+        fixture.write("intake.json", intake)
+        built = fixture.built(layout=None)
+        self.assertEqual(built["direction"]["id"], "warm-community")
+        self.assertEqual(built["layout"]["id"], fixture.layout["id"])
 
     def test_layout_entry_with_a_swapped_block_builds_from_one_build(self):
         fixture = self.make()
