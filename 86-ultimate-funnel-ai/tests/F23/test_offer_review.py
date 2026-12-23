@@ -95,6 +95,30 @@ class OfferReviewUnitTest(unittest.TestCase):
                                          location_id=rig.LOCATION)
         self.assertTrue(any("another location" in p or "not this campaign's" in p for p in problems), problems)
 
+    def test_a_launch_that_names_no_location_is_not_this_campaigns(self):
+        removed = rig.launch_record()
+        del removed["location_id"]
+        for launch in (removed, rig.launch_record(location_id=""), rig.launch_record(location_id=None)):
+            with self.subTest(location=launch.get("location_id", "removed")):
+                problems = checks.offer_problems(launch, STEPS_7, location_id=rig.LOCATION)
+                self.assertTrue(any("not this campaign's" in p for p in problems), problems)
+
+    def test_a_price_that_does_not_say_how_it_is_billed_is_named(self):
+        launch = rig.launch_record()
+        price = offer_in(launch, "U1")["prices"][0]
+        del price["billing_type"]
+        price["recurring_interval"] = "month"
+        problems = checks.offer_problems(launch, STEPS_7, location_id=rig.LOCATION)
+        self.assertTrue(any("offer U1 has billing_type None" in p for p in problems), problems)
+
+    def test_an_installment_part_with_no_amount_is_named(self):
+        launch = rig.launch_record()
+        price = offer_in(launch, "D1")["prices"][0]
+        price["billing_type"] = "installment"
+        price["schedule"] = [{"amount_minor": 3700, "due": "today"}, {"due": "in 30 days"}]
+        problems = checks.offer_problems(launch, STEPS_7, location_id=rig.LOCATION)
+        self.assertTrue(any("offer D1 is paid in parts and a part names no amount" in p for p in problems), problems)
+
     def test_an_unrequested_offer_is_not_pitched_or_judged(self):
         launch = rig.launch_record()
         offer_in(launch, "U2")["prices"][0]["approval_status"] = "recommended_unapproved"
@@ -174,6 +198,52 @@ class OfferReviewThroughActionTest(unittest.TestCase):
         result = case.handle()
         self.assertEqual(("failed", "check_failed"), (result["state"], result["failure_code"]))
         self.assertIn("does not include", result["message"])
+
+
+class PaidLineReviewTest(unittest.TestCase):
+    """The paid lines of a verified order view, reviewed through the action."""
+
+    def build(self, launch, **line):
+        item = {"offer_id": "MAIN-A", "slot": "main", "amount_minor": 9700, "currency": "USD",
+                "display_status": "paid", "entitlement_ids": ["base-a"], **line}
+        case = rig.Rig(self, steps=["main", "thank_you"], launch=launch)
+        case.write_json("order-view.json", {
+            "schema_version": "1.0", "confirmation": {"status": "confirmed", "all_set": True},
+            "provenance": {"source": "verified_normalized_purchase_snapshot", "built_from_verified_snapshot": True},
+            "items": [item]})
+        return case, case.handle()
+
+    def refused_before_building(self, launch, wanted, **line):
+        case, result = self.build(launch, **line)
+        self.assertEqual(("failed", "check_failed"), (result["state"], result["failure_code"]), result["message"])
+        self.assertIn(wanted, result["message"])
+        self.assertEqual(case.host.children, [], "the review runs before any builder or look child")
+        self.assertEqual(case.page_sets(), [], "no sale is counted from a refused line")
+
+    def test_a_line_paid_at_an_unapproved_price_is_refused_and_at_the_approved_price_holds(self):
+        launch = rig.launch_record()
+        prices = offer_in(launch, "MAIN-A")["prices"]
+        prices.append({**prices[0], "price_choice_id": "MAIN-A-LOW", "amount_minor": 4900,
+                       "approval_status": "recommended_unapproved"})
+        self.refused_before_building(launch, "not an approved price of slot 'main'", amount_minor=4900)
+        case, result = self.build(launch, amount_minor=9700)
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual(1, case.page_sets()[-1]["body"]["sale_evidence"]["confirmed_sales"])
+
+    def test_a_line_is_compared_with_its_own_offer_not_with_another_of_the_same_slot(self):
+        launch = rig.launch_record()
+        launch["offers"].append({**copy.deepcopy(offer_in(launch, "MAIN-A")), "offer_id": "MAIN-B",
+                                 "entitlement_ids": ["base-b"]})
+        offer_in(launch, "MAIN-B")["prices"][0]["amount_minor"] = 19700
+        self.refused_before_building(launch, "not an approved price of slot 'main'",
+                                     offer_id="MAIN-B", amount_minor=9700, entitlement_ids=["base-b"])
+        self.refused_before_building(launch, "does not include", entitlement_ids=["base-b"])
+        self.refused_before_building(launch, "does not price", offer_id="MAIN-C")
+        _, result = self.build(launch, offer_id="MAIN-B", amount_minor=19700, entitlement_ids=["base-b"])
+        self.assertEqual("done", result["state"], result["message"])
+
+    def test_a_paid_line_that_grants_nothing_is_refused(self):
+        self.refused_before_building(rig.launch_record(), "grants no entitlement", entitlement_ids=[])
 
 
 if __name__ == "__main__":

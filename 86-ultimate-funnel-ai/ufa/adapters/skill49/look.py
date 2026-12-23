@@ -100,8 +100,11 @@ def _draft_from_result(doc, looks_written):
         mapped = status
     else:
         mapped = "refused"
-    if mapped == "passed" and (not _number(average) or average < 8.5):
+    scores = [averages.get(str(c), averages.get(c)) for c in counted]
+    if mapped == "passed" and not (scores and all(_number(s) and s >= 8.5 for s in scores)):
         mapped, failing, average = "refused", ["the look reported a pass without a passing average"], None
+    elif mapped == "passed" and (failing or autos):
+        mapped, failing = "refused", ["the look reported a pass with a failing line or an automatic fail", *failing]
     if mapped != "passed" and not failing:
         failing = reasons or [f"the look is {mapped}"]
     return _draft(mapped, round_no, average, failing, autos)

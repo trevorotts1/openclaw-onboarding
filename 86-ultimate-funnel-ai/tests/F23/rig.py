@@ -125,7 +125,8 @@ class ScriptedHost(stand_ins.OpenClawHostStandIn):
 
     world: "works", "refuses" (a wrapper exits 1) or "no_answer" (a wrapper times out).
     look_plan: page_key (or "*") -> passed | failed | no_sight | refused | render_fails |
-               third_look_then_passed | third_look_then_failed.
+               third_look_then_passed | third_look_then_failed, or a dict: the fields to change in
+               a result file that claims a pass.
     help_design_system: wrapper script names whose --help offers --design-system.
     """
 
@@ -224,6 +225,8 @@ class ScriptedHost(stand_ins.OpenClawHostStandIn):
                     doc, code = (_third_doc(), 1) if count == 1 else (_passed_doc(), 0)
                 elif plan == "third_look_then_failed":
                     doc, code = (_third_doc(), 1) if count == 1 else (_failed_doc(three=True), 1)
+                elif isinstance(plan, dict):
+                    doc, code = {**_passed_doc(), **plan}, 0
                 else:
                     doc, code = _passed_doc(), 0
                 folder_res = look_dir / "private" / "visual-check" / "look-only"

@@ -34,6 +34,12 @@ def _is_currency(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[A-Z]{3}", value))
 
 
+def _is_approved_price(price):
+    """The one test of an approved price, for the offer review and for the paid lines of an order."""
+    return price.get("approval_status") == "approved" and _is_amount(price.get("amount_minor")) \
+        and _is_currency(price.get("currency")) and price.get("billing_type") in BILLING_TYPES
+
+
 def offer_problems(launch, steps, *, location_id=None):
     """Every price and fulfillment inconsistency of the launch record across this step set; [] when it holds."""
     problems = []
@@ -44,7 +50,7 @@ def offer_problems(launch, steps, *, location_id=None):
         problems.append(f"the launch record is {status!r}; a page set is built only from an approved launch "
                         "(approved or building)")
     loc = launch.get("location_id")
-    if location_id and loc and loc != location_id:
+    if location_id and loc != location_id:
         problems.append(f"the launch record is for location {loc!r}, not this campaign's {location_id!r}")
     by_slot = {}
     for offer in launch.get("offers") or []:
@@ -80,7 +86,6 @@ def offer_problems(launch, steps, *, location_id=None):
             if not prices:
                 problems.append(f"offer {oid} has no price")
                 continue
-            approved = False
             for price in prices:
                 currency, amount = price.get("currency"), price.get("amount_minor")
                 if _is_currency(currency):
@@ -89,7 +94,7 @@ def offer_problems(launch, steps, *, location_id=None):
                     problems.append(f"offer {oid} names currency {currency!r}; a price needs a 3-letter currency code")
                 if not _is_amount(amount):
                     problems.append(f"offer {oid} has price amount_minor {amount!r}")
-                billing = price.get("billing_type", "one_time")
+                billing = price.get("billing_type")
                 if billing not in BILLING_TYPES:
                     problems.append(f"offer {oid} has billing_type {billing!r}, not one of {list(BILLING_TYPES)}")
                 elif billing == "recurring":
@@ -98,15 +103,14 @@ def offer_problems(launch, steps, *, location_id=None):
                         problems.append(f"offer {oid} is billed on a repeating price and names recurring_interval "
                                         f"{interval!r}; it must be one of {list(RECURRING_INTERVALS)}")
                 elif billing == "installment":
-                    schedule = [s for s in (price.get("schedule") or []) if isinstance(s, dict)]
-                    total = sum(s["amount_minor"] for s in schedule if _is_amount(s.get("amount_minor")))
-                    if not schedule or not (_is_amount(amount) and total == amount):
+                    parts = [s.get("amount_minor") if isinstance(s, dict) else None for s in (price.get("schedule") or [])]
+                    total = sum(p for p in parts if _is_amount(p))
+                    if not all(_is_amount(p) for p in parts):
+                        problems.append(f"offer {oid} is paid in parts and a part names no amount")
+                    elif not parts or not (_is_amount(amount) and total == amount):
                         problems.append(f"offer {oid} is paid in parts whose schedule adds up to {total}, "
                                         f"not the price {amount!r}")
-                if price.get("approval_status") == "approved" and _is_amount(amount) and _is_currency(currency) \
-                        and billing in BILLING_TYPES:
-                    approved = True
-            if not approved:
+            if not any(_is_approved_price(p) for p in prices):
                 problems.append(f"offer {oid} has no approved price (approval_status approved)")
     if len(currencies) > 1:
         problems.append("the set mixes currencies (" + ", ".join(sorted(currencies)) + "); one cart uses one currency")
@@ -142,7 +146,7 @@ _ASK = re.compile(r"(?:^|[.!?]\s+)(?:please\s+)?(?:enter|type|provide|input|fill
                   r"\b(?:card[\s_\-]*(?:number|no)|cvc|cvv|csc|security[\s_\-]*code|expir\w*|expiry|mm/yy)", re.I)
 _INPUT_TAG = re.compile(r"<\s*(?:input|select|textarea)\b[^>]*>", re.I)
 _BLANK = re.compile(r"[\s_•*xX#0-9\-\[\]()/.]*")
-_ATTRS = ("name", "id", "placeholder", "aria-label", "title")
+_ATTRS = ("name", "id", "placeholder", "aria-label", "title", "autocomplete")
 
 
 def _squeeze(text):
@@ -164,15 +168,13 @@ def card_field_hits(text):
     for match in _INPUT_TAG.finditer(text):
         tag = match.group(0)
         for attr in _ATTRS:
-            found = re.search(rf"\b{attr}\s*=\s*[\"']([^\"']*)[\"']", tag, re.I)
-            if not found:
-                continue
-            value = found.group(1)
-            if attr == "autocomplete":
-                if _CC_TOKEN.search(value):
-                    hits.append(f"autocomplete={value!r}")
-            elif _ATTR_WORD.search(_squeeze(value)):
-                hits.append(f"{attr}={value!r}")
+            for found in re.finditer(rf"\b{attr}\s*=\s*(?:[\"']([^\"']*)[\"']|([^\s\"'>]+))", tag, re.I):
+                value = found.group(1) or found.group(2) or ""
+                if attr == "autocomplete":
+                    if _CC_TOKEN.search(value):
+                        hits.append(f"autocomplete={value!r}")
+                elif _ATTR_WORD.search(_squeeze(value)):
+                    hits.append(f"{attr}={value!r}")
     plain = re.sub(r"<[^>]*>", " ", text)
     for raw in plain.splitlines() + [""]:
         line = " ".join(raw.split())
@@ -251,16 +253,19 @@ def order_problems(evidence, launch):
     offers = [o for o in (launch.get("offers") or []) if isinstance(o, dict)]
     for item in evidence.get("paid_items") or []:
         slot = item.get("slot")
-        group = [o for o in offers if o.get("slot") == slot]
+        group = [o for o in offers if o.get("slot") == slot and o.get("offer_id") == item.get("offer_id")]
         if not group:
-            problems.append(f"a paid line is for slot {slot!r}, which the launch record does not price")
+            problems.append(f"a paid line is for {item.get('offer_id')!r} in slot {slot!r}, "
+                            "which the launch record does not price")
             continue
-        price_ok = any(isinstance(p, dict) and p.get("currency") == item.get("currency")
+        price_ok = any(isinstance(p, dict) and _is_approved_price(p) and p.get("currency") == item.get("currency")
                        and p.get("amount_minor") == item.get("amount_minor")
                        for o in group for p in (o.get("prices") or []))
         if not price_ok:
             problems.append(f"paid line {item.get('offer_id')!r} is {item.get('amount_minor')!r} "
                             f"{item.get('currency')!r}, which is not an approved price of slot {slot!r}")
+        if not item.get("entitlement_ids"):
+            problems.append(f"paid line {item.get('offer_id')!r} grants no entitlement: the buyer paid for nothing")
         granted = {e for o in group for e in (o.get("entitlement_ids") or []) if isinstance(e, str)}
         unknown = sorted(e for e in (item.get("entitlement_ids") or []) if isinstance(e, str) and e not in granted)
         if unknown:

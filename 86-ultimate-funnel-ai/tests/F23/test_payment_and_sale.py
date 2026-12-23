@@ -15,6 +15,7 @@ class PaymentInputUnitTest(unittest.TestCase):
             '<input name="card_number" type="text">',
             '<input id="cc-number" autocomplete="cc-number">',
             '<input placeholder="Card number">',
+            '<input data-next="/a?id=5" id="cc-number">',
             '<input name="expiry_date" placeholder="MM/YY">',
             '<input aria-label="CVC">',
             '<textarea name="cardholder"></textarea>',
@@ -28,11 +29,19 @@ class PaymentInputUnitTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(checks.card_field_hits(text), text)
 
+    def test_an_input_whose_only_payment_signal_is_its_autocomplete_is_found(self):
+        for value in ('"cc-number"', "'cc-csc'", '"billing cc-exp"', "cc-number"):
+            text = f'<input type="text" name="field-3" id="f3" placeholder="Type here" autocomplete={value}>'
+            with self.subTest(text=text):
+                self.assertTrue(checks.card_field_hits(text), text)
+
     def test_ordinary_fields_and_reassurance_prose_are_not_payment_inputs(self):
         clean = [
             '<input name="first_name" placeholder="Your first name">',
             '<input type="email" name="email">',
             '<input name="phone" placeholder="Phone">',
+            '<input name="first_name" autocomplete="given-name">',
+            "<input name=email autocomplete=email>",
             "<p>We never store your credit card on this page.</p>",
             "<p>Payments are handled on our secure order form.</p>",
             '<button type="submit">Save my seat</button>',
@@ -54,6 +63,16 @@ class PaymentInputThroughActionTest(unittest.TestCase):
         self.assertIn("checkout", result["message"])
         self.assertIn("imitation payment input", result["message"])
         self.assertNotIn("checkout", [r["body"]["page_key"] for r in case.page_revisions()])
+        self.assertFalse(case.page_sets()[-1]["body"]["finished"])
+
+    def test_a_page_whose_only_payment_signal_is_an_autocomplete_is_refused(self):
+        html = rig.page_html("checkout").replace(
+            "</main>", '<form><input name="field-3" placeholder="Type here" autocomplete="cc-number"></form></main>')
+        case = rig.Rig(self, steps=["main", "checkout", "thank_you"],
+                       host_kw={"html_overrides": {"checkout": html}})
+        result = case.handle()
+        self.assertEqual(("failed", "check_failed"), (result["state"], result["failure_code"]))
+        self.assertIn("The checkout page carries an imitation payment input", result["message"])
         self.assertFalse(case.page_sets()[-1]["body"]["finished"])
 
     def test_every_step_page_is_scanned_not_only_checkout(self):

@@ -94,6 +94,37 @@ class LookOnlyTest(unittest.TestCase):
         self.assertFalse(result["details"]["finished"])
         self.assertIn("main", result["message"])
 
+    def test_a_claimed_pass_the_result_file_itself_contradicts_is_refused_and_named(self):
+        claims = {
+            "a failing line": {"failing_lines": [{"look": 1, "line": "polish", "score": 7, "reason": "section 2 is cramped"}]},
+            "an automatic fail": {"automatic_fails": [{"look": 2, "fail": "text runs off the page"}]},
+            "a counted look below the pass mark": {"averages": {"1": 8.0, "2": 9.0}, "counted": [1, 2]},
+            "a counted look with no average": {"averages": {"2": 8.8}, "counted": [1, 2]},
+            "a counted look average that is no number": {"averages": {"1": True, "2": 9.0}, "counted": [1, 2]},
+        }
+        for name, claim in claims.items():
+            with self.subTest(claim=name):
+                case = rig.Rig(self, steps=["main", "thank_you"], look_plan={"class-main": claim})
+                result = case.handle()
+                self.assertEqual(("failed", "check_failed"), (result["state"], result["failure_code"]))
+                self.assertFalse(result["details"]["finished"])
+                self.assertIn("did not pass for main (refused", result["message"])
+                by_step = {item["step"]: item["look_receipt"] for item in result["details"]["steps"]}
+                self.assertEqual(("refused", "passed"), (by_step["main"]["status"], by_step["thank_you"]["status"]))
+                self.assertTrue(case.paper_revision("class-main")["body"]["needs_look"])
+                self.assertFalse(case.page_sets()[-1]["body"]["finished"])
+                if "failing_lines" in claim:
+                    self.assertTrue(any("polish is 7" in line for line in by_step["main"]["failing_lines"]))
+                if "automatic_fails" in claim:
+                    self.assertEqual(["look 2: text runs off the page"], by_step["main"]["automatic_fails"])
+
+    def test_a_pass_in_which_both_looks_count_is_a_pass(self):
+        case = rig.Rig(self, steps=["main", "thank_you"], look_plan={"class-main": {"counted": [1, 2]}})
+        result = case.handle()
+        self.assertEqual("done", result["state"], result["message"])
+        receipt = result["details"]["steps"][0]["look_receipt"]
+        self.assertEqual(("passed", 2, 8.6), (receipt["status"], receipt["round"], receipt["average"]))
+
     def test_a_third_look_is_asked_for_when_the_two_looks_disagree_and_the_middle_one_counts(self):
         case = rig.Rig(self, steps=["main", "thank_you"], look_plan={"class-main": "third_look_then_passed"})
         result = case.handle()
