@@ -2,9 +2,11 @@
 
 visual_check.py, render_page.py and write_review.py are the real scripts, started as child processes, and the popup
 form is the real shared one. The stand-ins are the browser (a package named playwright that draws one flat picture,
-its colour taken from the page's bytes and its height 100 more than the screen's) and the reviewer (a script that
-reads the sight-test word and writes real receipts: 9 for every line, but 5 for the form line when the page has a
-form and no picture shows it open, as the written standard says). The pages come from the rig's scripted builders.
+its colour taken from the page's bytes and its height 100 more than the screen's, and that looks for the page's own
+stylesheets and images where a browser looks: from the first <base href>, else from the page) and the reviewer (a
+script that reads the sight-test word and writes real receipts: 9 for every line, but 5 for the form line when the
+page has a form and no picture shows it open, as the written standard says). The pages come from the rig's scripted
+builders.
 """
 import hashlib
 import importlib.util
@@ -32,9 +34,11 @@ BROWSER = '''"""TEST-ONLY browser: no browser is started, one flat picture is dr
 import contextlib
 import hashlib
 import os
+import time
+from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from PIL import Image
 
@@ -43,9 +47,27 @@ if MODE == "missing":
     raise ImportError("TEST-ONLY: there is no browser on this machine")
 
 
+class Named(HTMLParser):
+    """The first <base href> of a page, and the stylesheets and images it names."""
+    base, files = "", ()
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "base":
+            self.base = self.base or attrs["href"]
+        elif tag == "img" or attrs.get("rel") == "stylesheet":
+            self.files += ((tag, attrs["src" if tag == "img" else "href"]),)
+
+
 class Page:
     def goto(self, address, **_):
-        self.html = Path(unquote(urlsplit(address).path))
+        self.html, self.never_loaded, named = Path(unquote(urlsplit(address).path)), [], Named()
+        named.feed(self.html.read_text(encoding="utf-8"))
+        for tag, name in named.files:
+            there = Path(unquote(urlsplit(urljoin(urljoin(address, named.base), name)).path)).is_file()
+            print("NOTE", self.html.name, "has" if there else "lacks", name)
+            if tag == "img" and not there:
+                self.never_loaded.append({"src": name, "alt": ""})
 
     def set_viewport_size(self, size):
         self.size = size
@@ -54,7 +76,11 @@ class Page:
         pass
 
     def evaluate(self, script, *_):
-        return 400 if "scrollHeight" in script else []
+        if "naturalWidth" not in script:
+            return 400 if "scrollHeight" in script else []
+        if self.never_loaded:
+            time.monotonic = lambda: float("inf")  # render_page.py's 30 seconds of waiting are over at once
+        return self.never_loaded
 
     def screenshot(self, path, **_):
         if MODE == f"cannot picture {self.html.name} at {self.size['width']}":
@@ -226,6 +252,33 @@ class TheLookSeesWhatSkill71SeesTest(unittest.TestCase):
                               for p in packet["pictures"]]
         self.assertEqual(theirs["seen"], mine["seen"])
         self.assertEqual(theirs["open_form"], mine["open_form"])
+
+    # ---- F23FU2: a page with files of its own beside it, as a wrapper leaves it ---------------------------
+
+    def give_the_page_files(self, *there):
+        self.host.html_overrides["landing"] = self.page.replace(
+            "</head>", '<link rel="stylesheet" href="assets/page.css"></head>').replace(
+            "<h1>", '<img src="assets/hero.png" alt="TEST-ONLY"><h1>')
+        for name in there:
+            (self.case.work_dir / name).parent.mkdir(exist_ok=True)
+            (self.case.work_dir / name).write_bytes(b"TEST-ONLY")
+
+    def test_fu2_a2_a_page_with_its_own_stylesheet_and_image_is_pictured_with_its_form_open(self):
+        self.give_the_page_files("assets/page.css", "assets/hero.png")
+        self.passes(self.build())
+        self.assertEqual({"full-390", "full-1440", "form-390", "form-1440"}, set(self.shown()))
+        said = self.host.said[0]  # what the browser found for the page and for its open form, at both widths
+        for html in ("landing.html", "open-form.html"):
+            for name in ("assets/page.css", "assets/hero.png"):
+                self.assertEqual(2, said.count(f"NOTE {html} has {name}"), said)
+        self.assertNotIn(" lacks ", said)
+        self.assertEqual([], list(self.case.work_dir.rglob("open-form.html")))
+
+    def test_fu2_a3_a_page_whose_own_image_is_missing_is_said_and_is_never_a_pass(self):
+        self.give_the_page_files("assets/page.css")
+        self.not_passed(self.build(), "IMG NEVER LOADED: assets/hero.png")
+        self.assertNotIn("class-main", [page_key for page_key, _ in self.host.reviewer_calls])
+        self.assertEqual([], list(self.case.run_dir.rglob("open-form.html")))
 
     # ---- F23FU1-A3 -----------------------------------------------------------------------------------
 
