@@ -9,9 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from world import CLIENT, LOCATION, RUN, SENTENCE, World, neighbour  # noqa: E402
 
 support = neighbour("F43", "support")
-from ufa.core.contracts import records  # noqa: E402
 from ufa.experiments.assignment import chooser  # noqa: E402
-from ufa.journeys.forms import marks, restrictions  # noqa: E402
 
 REPORT_WEEK = {"start": "2026-12-14T00:00:00Z", "end": "2026-12-21T00:00:00Z"}
 PLACES = ("meta", "google_search", "youtube", "tiktok", "email", "text")
@@ -26,19 +24,6 @@ class TestTheExample(World):
         self.assertIsNone(out["thrown"], out["thrown"])
         self.assertEqual(expected["page_key"], out["result"]["chosen_page_key"], href)
         return expected, out
-
-    def sign_up(self, page_key, version, contact, source):
-        """One web form submission for one page version, through F27's intake and F36's ledger (F60's Counting)."""
-        copy = records.new("stored_record", client_id=CLIENT, workspace_id="workspace-a", location_id=LOCATION, run_id=RUN,
-                           kind="form_copy", record_id=f"{RUN}:{page_key}:{version}:copy", revision=1,
-                           body={"page_key": page_key, "version": version, "form_id": f"form-{page_key}-{version}",
-                                 "version_tag": marks.version_tag(page_key, version)})
-        self.store.put("form_copy", copy)
-        submission = {"client_id": CLIENT, "workspace_id": "workspace-a", "location_id": LOCATION, "run_id": RUN,
-                      "form_id": f"form-{page_key}-{version}", "source_record_id": source, "channel": restrictions.WEB_CHANNEL,
-                      "state": "completed", "environment": "live", "page_key": page_key, "version": version,
-                      "contact_id": contact, "audience_tag": "solo", "occurred_at": "2026-12-17T12:00:00Z"}
-        return self.engine.counting.sign_up(submission, entries=restrictions.entries(self.store.find(CLIENT, "form_copy", run_id=RUN)))
 
     def test_the_whole_promise_once(self):
         planned = self.plan_pages()

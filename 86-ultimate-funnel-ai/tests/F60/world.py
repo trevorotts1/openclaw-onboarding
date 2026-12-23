@@ -21,6 +21,7 @@ from ufa.campaign.commands.pending import run_pending  # noqa: E402
 from ufa.campaign.composition import Engine  # noqa: E402
 from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
 from ufa.core.store import StoreConnector  # noqa: E402
+from ufa.journeys.forms import marks, restrictions  # noqa: E402
 
 CLIENT, RUN, WORKSPACE, LOCATION, BINDING = "client-a", "run-a", "workspace-a", "location-a", "binding-a"
 SCOPE = {"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN}
@@ -171,6 +172,21 @@ class World(unittest.TestCase):
     def look_at(self, page_key, version="A", *, door="chat"):
         return self.ask("page.check", {"page_key": page_key, "version": version, "revision": self.page(page_key, version)["revision"],
                                        "with_look": True, "look_only": False}, target=self.page_target(page_key, version), door=door)
+
+    # ---- a stand-in sign-up, through F27's intake and F36's ledger -------------------------------------------------------------------
+    def sign_up(self, page_key, version, contact, source, *, audience_tag="solo", at="2026-12-17T12:00:00Z"):
+        """One web form submission for one page version, counted through F60's Counting."""
+        copy = records.new("stored_record", client_id=CLIENT, workspace_id=WORKSPACE, location_id=LOCATION, run_id=RUN,
+                           kind="form_copy", record_id=f"{RUN}:{page_key}:{version}:copy", revision=1,
+                           body={"page_key": page_key, "version": version, "form_id": f"form-{page_key}-{version}",
+                                 "version_tag": marks.version_tag(page_key, version)})
+        self.store.put("form_copy", copy)
+        submission = {"client_id": CLIENT, "workspace_id": WORKSPACE, "location_id": LOCATION, "run_id": RUN,
+                      "form_id": f"form-{page_key}-{version}", "source_record_id": source, "channel": restrictions.WEB_CHANNEL,
+                      "state": "completed", "environment": "live", "page_key": page_key, "version": version,
+                      "contact_id": contact, "audience_tag": audience_tag, "occurred_at": at}
+        return self.engine.counting.sign_up(submission, entries=restrictions.entries(
+            self.store.find(CLIENT, "form_copy", run_id=RUN)))
 
     # ---- what is in the store ------------------------------------------------------------------------------------------
     @staticmethod

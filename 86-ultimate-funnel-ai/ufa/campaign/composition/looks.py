@@ -40,8 +40,9 @@ class Skill71WithStoredLook:
         if current is None or current["revision"] != revision:
             return
         body = current["body"]
-        if body.get("look_receipt") == receipt and not body.get("needs_look"):
-            return
+        held = body.get("look_receipt") if isinstance(body.get("look_receipt"), dict) else {}
+        if not body.get("needs_look") and held.get("status") == "passed":
+            return  # the revision already holds a passing look receipt
         kept = self.store.put("page_revision", {
             "schema_version": current["schema_version"],
             **{name: current[name] for name in ("client_id", "workspace_id", "location_id", "run_id")},
