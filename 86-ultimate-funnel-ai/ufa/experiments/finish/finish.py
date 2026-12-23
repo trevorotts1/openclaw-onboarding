@@ -433,7 +433,7 @@ class Finish:
                     and body.get("restore_verified") is True):
                 continue
             expires = body.get("expires_at")
-            if isinstance(expires, str) and _is_time(expires) and expires <= now:
+            if not (_is_time(expires) and expires > now):
                 continue
             return True
         return False
