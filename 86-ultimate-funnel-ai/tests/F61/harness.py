@@ -17,7 +17,7 @@ sys.path.insert(0, str(SKILL_ROOT))
 
 from ufa.campaign.personas import Personas  # noqa: E402
 from ufa.core.contracts import records, stand_ins, tables  # noqa: E402
-from ufa.core.contracts.interfaces import NoClient  # noqa: E402
+from ufa.core.contracts.interfaces import NoClient, NotAvailable  # noqa: E402
 
 CLIENT, RUN, WORKSPACE, LOCATION = "client-a", "run-a", "workspace-a", "location-a"
 BINDING, PROMISE = "binding-a", "promise-1"
@@ -95,6 +95,85 @@ def label_row(platform="meta", rule_section="campaign", confirmed=False, label=N
             "source": source or LABEL_SOURCES[platform], "confirmed_on": confirmed_on, "confirmed": confirmed}
 
 
+class HostDouble:
+    """The host's file part only, in memory: where page revisions keep their stored HTML."""
+
+    def __init__(self):
+        self.files = {}
+
+    def keep_file(self, client_id, run_id, path, content):
+        self.files[(client_id, run_id, path)] = bytes(content)
+        return path
+
+    def fetch_file(self, client_id, run_id, path):
+        try:
+            return self.files[(client_id, run_id, path)]
+        except KeyError:
+            raise NotAvailable(f"{path!r} is not a file of this run") from None
+
+
+PAGE_PARTS = {
+    "eyebrow": "Free evening class",
+    "headline": "Outline your book in one evening.",
+    "support": "Start today",
+    "button": "Register",
+    "offer": "Free class on Thursday.",
+    "phone_button": "Register now",
+    "why": "Writing a book is hard.",
+    "solution": "Plan one chapter at a time.",
+    "form_headline": "Save your seat",
+    "form_label": "First name",
+    "form_button": "Save my seat",
+    "proof": "Trusted by careful writers.",
+    "footer": "Evening class. All rights reserved.",
+}
+B0_CHANGES = {"headline": "Outline your book tonight.", "support": "Begin today",
+              "why": "Writing a first draft is easier.", "form_headline": "Reserve your seat"}
+B_CHANGES = {
+    "B0": B0_CHANGES,
+    "B1": {},
+    "B2": {},
+    "B3": {"headline": "Outline your whole book tonight."},
+    "B4": {"button": "Join tonight", "form_button": "Reserve my seat"},
+    "B5": {"offer": "Free class on Friday."},
+    "B6": {"phone_button": "Save my seat now"},
+    "B7": {},
+    "B8": {"proof": "Trusted by 200 careful writers."},
+}
+WORD_SCOPE_BREAKS = {
+    "footer": {"footer": "Copyright somebody else."},
+    "second_band": {"solution": "A second section changed out of turn."},
+    "form_body": {"form_label": "Your email address"},
+    "hero": {"headline": "A hero headline no later idea names."},
+}
+
+
+def page_html(**changes):
+    """One stored design system 2 page with named sections; `changes` swaps visible words only."""
+    p = {**PAGE_PARTS, **changes}
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Evening class</title>'
+        '<style>.sl-cta{color:#112233}</style></head><body>'
+        f'<section class="sl-opening" data-block="hero-type-led" data-section="1">'
+        f'<p class="sl-opening-eyebrow">{p["eyebrow"]}</p>'
+        f'<h1 class="sl-opening-headline">{p["headline"]}</h1>'
+        f'<p class="sl-opening-support">{p["support"]}</p>'
+        f'<a class="sl-cta sl-opening-button" href="#signup">{p["button"]}</a></section>'
+        f'<section class="sl-offer" data-block="offer-strip" data-section="2"><p>{p["offer"]}</p></section>'
+        f'<section class="sl-phone" data-block="sticky-phone-button" data-section="3">'
+        f'<a class="sl-cta">{p["phone_button"]}</a></section>'
+        f'<section class="sl-story" data-block="why-texture-band" data-section="4"><h2>{p["why"]}</h2></section>'
+        f'<section class="sl-offer" data-block="solution-light-field" data-section="5"><p>{p["solution"]}</p></section>'
+        f'<section class="sl-opening" data-block="closing-registration-strip" data-section="6">'
+        f'<h2 class="sl-opening-headline">{p["form_headline"]}</h2>'
+        f'<form id="signup" action="#"><label>{p["form_label"]}</label>'
+        f'<input type="text" name="first_name">'
+        f'<button class="sl-cta" type="submit">{p["form_button"]}</button></form></section>'
+        f'<section class="sl-proof" data-block="proof-strip" data-section="7"><p>{p["proof"]}</p></section>'
+        f'<section class="sl-footer" data-block="footer" data-section="8"><p>{p["footer"]}</p></section>'
+        '</body></html>')
+
+
 class Skill71Double:
     """F22's three actions F61 sends, storing checked page_revision records in the store.
 
@@ -106,13 +185,15 @@ class Skill71Double:
     module = "skill71"
 
     def __init__(self, store, *, now=None, world="works", look_status=None, store_a=True, store_b=True,
-                 question_added=True, question_why=None, lie_about_look=False, b_differs=None):
+                 question_added=True, question_why=None, lie_about_look=False, b_differs=None, host=None,
+                 word_scope_break=None):
         self.store, self.now = store, now or stand_ins.Clock()
         self.world = world
         self.look_status = dict(look_status or {})
         self.store_a, self.store_b = store_a, store_b
         self.question_added, self.question_why = question_added, question_why
         self.lie_about_look, self.b_differs = lie_about_look, dict(b_differs or {})
+        self.host, self.word_scope_break = host, word_scope_break
         self.calls = []
 
     def _at(self):
@@ -151,6 +232,10 @@ class Skill71Double:
         pictures = [{"view": "phone", "file": f"runs/{run_id}/{page_key}/{version}/r{rev}-390.png"},
                     {"view": "desktop", "file": f"runs/{run_id}/{page_key}/{version}/r{rev}-1440.png"}]
         html_file = f"runs/{run_id}/{page_key}/{version}/r{rev}.html"
+        if self.host is not None:
+            changes = dict(B_CHANGES.get((version_b or {}).get("idea"), {})) if version == "B" else {}
+            changes.update(WORD_SCOPE_BREAKS.get(self.word_scope_break, {}) if version == "B" else {})
+            self.host.keep_file(client_id, run_id, html_file, page_html(**changes).encode("utf-8"))
         body = records.check_shape("page_revision", {
             "page_key": page_key, "version": version, "page_kind": page_kind or "opt_in",
             "visitor_temperature": temperature or "cold", "promise_id": promise_id,
@@ -431,6 +516,7 @@ class HistoryDouble:
 
     def __init__(self, store):
         self.store, self.calls = store, []
+        self.host = getattr(store, "host", None)
 
     def page_revision(self, client_id, run_id, record_id, *, revision=None):
         if not isinstance(client_id, str) or not client_id.strip():
@@ -456,11 +542,12 @@ class World:
                  connected="yes", domain=HOSTED, labels=None, look_status=None, store_b=True, store_a=True,
                  experiment_strict=True, ledger=None, playbook_rules=None, question_added=True,
                  question_why=None, skill_world="works", experiments_world="works", routes_world="works",
-                 lie_about_look=False, b_differs=None):
+                 lie_about_look=False, b_differs=None, word_scope_break=None):
         self.client_id, self.run_id = client_id, run_id
         self.binding_id = BINDING if client_id == CLIENT else f"binding-{client_id}"
         self.clock = stand_ins.Clock()
-        self.store = stand_ins.StoreStandIn(now=self.clock)
+        self.host = HostDouble()
+        self.store = stand_ins.StoreStandIn(host=self.host, now=self.clock)
         self.store.put("campaign", campaign_record(client_id=client_id, run_id=run_id))
         self.offer = offer_record(client_id=client_id, run_id=run_id, facts=facts, confirmed=offer_confirmed,
                                   restricted_category=restricted_category)
@@ -479,7 +566,7 @@ class World:
         self.skill71 = Skill71Double(self.store, now=self.clock, world=skill_world, look_status=look_status,
                                      store_a=store_a, store_b=store_b, question_added=question_added,
                                      question_why=question_why, lie_about_look=lie_about_look,
-                                     b_differs=b_differs)
+                                     b_differs=b_differs, host=self.host, word_scope_break=word_scope_break)
         self.experiments = ExperimentsDouble(self.store, now=self.clock, world=experiments_world,
                                              strict_revisions=experiment_strict)
         self.routes = RoutesDouble(self.store, now=self.clock, world=routes_world)

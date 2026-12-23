@@ -270,6 +270,62 @@ class TestA6TwoStoredRevisionsAndOneTest(unittest.TestCase):
                 self.assertTrue(str(caught.exception).endswith(f"version B also changes: {words}"), str(caught.exception))
                 self.assertIsNone(world.personas.plan(H.CLIENT, H.RUN))
 
+    def test_a_first_test_whose_words_change_outside_the_three_places_is_refused(self):
+        for break_name in ("footer", "second_band", "form_body"):
+            with self.subTest(break_name=break_name):
+                world = H.World(word_scope_break=break_name)
+                world.propose_and_confirm()
+                with self.assertRaises(Refusal) as caught:
+                    world.build()
+                self.assertIn("may change only the words", str(caught.exception))
+                self.assertIsNone(world.personas.plan(H.CLIENT, H.RUN))
+                a = world.history.page_revision(H.CLIENT, H.RUN, "run-a:solo:A", revision=1)["body"]
+                b = world.history.page_revision(H.CLIENT, H.RUN, "run-a:solo:B", revision=1)["body"]
+                self.assertEqual({k: v for k, v in a["design_record"].items() if k != "file"},
+                                 {k: v for k, v in b["design_record"].items() if k != "file"})
+                for field in ("form_id", "creative_ids", "scripts", "page_kind", "promise_id", "copy_revision"):
+                    self.assertEqual(a[field], b[field])
+
+    def test_verify_plan_refuses_stored_words_changed_out_of_scope_after_the_build(self):
+        world = H.World()
+        world.propose_and_confirm()
+        plan_rec = world.build()
+        path = world.history.page_revision(H.CLIENT, H.RUN, "run-a:solo:B", revision=1)["body"]["html_file"]
+        content = world.host.fetch_file(H.CLIENT, H.RUN, path).decode("utf-8")
+        world.host.keep_file(H.CLIENT, H.RUN, path,
+                             content.replace("Evening class. All rights reserved.", "Another footer entirely.").encode("utf-8"))
+        with self.assertRaises(Refusal) as caught:
+            world.personas.verify_plan(H.CLIENT, H.RUN, plan_rec)
+        self.assertIn("may change only the words", str(caught.exception))
+
+    def test_a_later_test_changes_words_only_in_the_part_its_idea_names(self):
+        ledger = stand_ins.LearningLedgerStandIn()
+        ledger.add(H.example("decision"))
+        same_words = H.World(ledger=ledger)
+        same_words.propose_and_confirm()
+        plan = same_words.build()["body"]
+        self.assertEqual("B1", plan["audiences"][0]["page_revisions"]["B"]["version_b"]["idea"])
+        refused = H.World(ledger=ledger, word_scope_break="hero")
+        refused.propose_and_confirm()
+        with self.assertRaises(Refusal) as caught:
+            refused.build()
+        self.assertIn("idea B1", str(caught.exception))
+        self.assertIsNone(refused.personas.plan(H.CLIENT, H.RUN))
+
+    def test_later_idea_b4_allows_button_words_and_refuses_outside_words(self):
+        ledger = stand_ins.LearningLedgerStandIn()
+        for idea in ("B0", "B1", "B2", "B3"):
+            ledger.add(H.example("decision", idea=idea))
+        allowed = H.World(ledger=ledger)
+        allowed.propose_and_confirm()
+        plan = allowed.build()["body"]
+        self.assertEqual("B4", plan["audiences"][0]["page_revisions"]["B"]["version_b"]["idea"])
+        refused = H.World(ledger=ledger, word_scope_break="footer")
+        refused.propose_and_confirm()
+        with self.assertRaises(Refusal) as caught:
+            refused.build()
+        self.assertIn("idea B4", str(caught.exception))
+
     def test_a_later_test_uses_the_one_idea_the_learning_ledger_picks(self):
         ledger = stand_ins.LearningLedgerStandIn()
         ledger.add(H.example("decision"))
@@ -345,6 +401,28 @@ class TestA6TwoStoredRevisionsAndOneTest(unittest.TestCase):
         self.assertEqual([], plan["links"])
         destination = world.store.get(H.CLIENT, "destination", plan["destination"]["destination_id"])
         self.assertTrue(all(page["address"] is None for page in destination["pages"]))
+
+
+class TestWordScopeTable(unittest.TestCase):
+    def test_each_idea_allows_only_the_words_it_names(self):
+        a = H.page_html()
+        allowed = {
+            "B0": {"headline": "New hero words.", "why": "A new band sentence.", "form_headline": "A new form headline."},
+            "B1": {}, "B2": {},
+            "B3": {"headline": "A new opening claim."},
+            "B4": {"button": "Join now", "form_button": "Reserve now"},
+            "B5": {"offer": "A new offer line."},
+            "B6": {"phone_button": "A new phone button."},
+            "B7": {},
+            "B8": {"proof": "A new proof line."},
+        }
+        for idea, changes in allowed.items():
+            with self.subTest(idea=idea):
+                self.assertEqual([], rules.words_beyond_the_idea(idea, a, H.page_html(**changes)))
+                self.assertTrue(rules.words_beyond_the_idea(idea, a, H.page_html(footer="Changed footer.")))
+        self.assertTrue(rules.words_beyond_the_idea("B0", a, H.page_html(why="One band.", solution="A second band.")))
+        self.assertTrue(rules.words_beyond_the_idea("B0", a, H.page_html(form_label="Changed label.")))
+        self.assertTrue(rules.words_beyond_the_idea("B0", a, H.page_html(form_button="Changed button.")))
 
 
 class TestA7TheOneQuestion(unittest.TestCase):

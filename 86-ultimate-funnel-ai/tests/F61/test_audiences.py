@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness as H  # noqa: E402
 from ufa.campaign.personas import Personas  # noqa: E402
+from ufa.campaign.personas import rules  # noqa: E402
 from ufa.core.contracts import records  # noqa: E402
 from ufa.core.contracts.interfaces import NoClient, Refusal  # noqa: E402
 
@@ -65,6 +66,25 @@ class TestA1ProposeFromConfirmedFacts(unittest.TestCase):
         self.assertEqual(["solo-founders", "people-chasing-contracts", "creators"], tags)
         self.assertEqual("The confirmed audience profile names Solo founders (from workforce interview).",
                          proposal["body"]["audiences"][0]["reason"])
+
+    def test_plain_audience_names_get_their_own_name_as_the_angle(self):
+        facts = [H.fact("offer_name", "Evening class"),
+                 H.fact("audience_profile", "Solo founders, creators"),
+                 H.fact("audience_bidders", "Contract bidders")]
+        world = H.World(facts=facts)
+        proposal, confirmed = world.propose_and_confirm()
+        for record in (proposal, confirmed):
+            for audience in record["body"]["audiences"]:
+                self.assertEqual(audience["name"], audience["angle"])
+        bidders = next(a for a in confirmed["body"]["audiences"] if a["tag"] == "bidders")
+        self.assertEqual("Contract bidders", bidders["angle"])
+        plan = world.build()["body"]
+        for audience in plan["audiences"]:
+            self.assertEqual(audience["name"], audience["angle"])
+            self.assertNotEqual("None", audience["angle"])
+            self.assertEqual(f"visit:{audience['tag']}:{rules.slug_angle(audience['name'])}",
+                             audience["visit_reference"]["value"])
+            self.assertIn(audience["angle"], audience["page_revisions"]["B"]["version_b"]["reason"])
 
     def test_more_than_six_are_cut_to_a_small_set_and_the_rest_named(self):
         groups = "Growers, Builders, Sellers, Coaches, Writers, Makers, Founders, Bidders"
@@ -314,23 +334,53 @@ class TestA4RestrictedCategory(unittest.TestCase):
                 {"tag": "contracts", "decision": "keep"}, {"tag": "creators", "decision": "keep"}], principal=H.OWNER)
         self.assertIn("no age or gender split", str(caught.exception))
 
+    def test_a_confirmed_fact_named_with_a_protected_tag_is_refused_at_propose(self):
+        for name, value in (("audience_women", "Buyers"), ("audience_under_40", "Young buyers")):
+            with self.subTest(name=name):
+                facts = [H.fact("offer_name", "Mortgage review"), H.fact(name, value)]
+                world = H.World(facts=facts, restricted_category="financial")
+                with self.assertRaises(Refusal) as caught:
+                    world.personas.propose(H.CLIENT, H.RUN)
+                self.assertIn("no age or gender split", str(caught.exception))
+                self.assertIsNone(world.personas.audience_set(H.CLIENT, H.RUN))
+
+    def test_an_owner_change_of_new_tag_alone_is_refused_at_decide(self):
+        for new_tag in ("women", "moms", "under-40"):
+            with self.subTest(new_tag=new_tag):
+                world = H.World(restricted_category="employment")
+                world.personas.propose(H.CLIENT, H.RUN)
+                with self.assertRaises(Refusal) as caught:
+                    world.personas.decide(H.CLIENT, H.RUN, [
+                        {"tag": "solo", "decision": "change", "new_tag": new_tag},
+                        {"tag": "contracts", "decision": "keep"}, {"tag": "creators", "decision": "keep"}],
+                        principal=H.OWNER)
+                self.assertIn("no age or gender split", str(caught.exception))
+                self.assertEqual("proposed", world.personas.audience_set(H.CLIENT, H.RUN)["body"]["status"])
+                self.assertEqual([], world.skill71.calls)
+
     def test_a_planted_restricted_confirmed_set_is_refused_before_anything_is_built(self):
-        world = H.World(restricted_category="housing")
-        planted = {"tag": "moms", "name": "Moms aged 30-45", "angle": "Buy a home", "button": "Moms aged 30-45",
-                   "for_whom": "For Moms aged 30-45.", "reason": "planted for the test", "sources": []}
-        world.store.put("audience_set", records.new(
-            "stored_record", client_id=H.CLIENT, workspace_id=H.WORKSPACE, location_id=H.LOCATION, run_id=H.RUN,
-            kind="audience_set", record_id=world.personas._set_id(H.RUN), revision=1,
-            body={"schema_version": "1.0", "status": "confirmed", "request": None, "audiences": [planted],
-                  "dropped": [], "left_out": [], "restricted_category": "housing", "proposed_at": H.NOW,
-                  "confirmed_at": H.NOW}))
-        with self.assertRaises(Refusal) as caught:
-            world.build()
-        self.assertIn("no age or gender split", str(caught.exception))
-        self.assertEqual([], world.skill71.calls)
-        self.assertEqual([], world.routes.calls)
-        self.assertEqual([], world.experiments.calls)
-        self.assertIsNone(world.personas.plan(H.CLIENT, H.RUN))
+        for planted in (
+                {"tag": "moms", "name": "Moms aged 30-45", "angle": "Buy a home", "button": "Moms aged 30-45",
+                 "for_whom": "For Moms aged 30-45.", "reason": "planted for the test", "sources": []},
+                {"tag": "women", "name": "Buyers", "angle": "Buy a home", "button": "Buyers",
+                 "for_whom": "For Buyers.", "reason": "planted for the test", "sources": []},
+                {"tag": "under-40", "name": "Buyers", "angle": "Buy a home", "button": "Buyers",
+                 "for_whom": "For Buyers.", "reason": "planted for the test", "sources": []}):
+            with self.subTest(tag=planted["tag"]):
+                world = H.World(restricted_category="housing")
+                world.store.put("audience_set", records.new(
+                    "stored_record", client_id=H.CLIENT, workspace_id=H.WORKSPACE, location_id=H.LOCATION,
+                    run_id=H.RUN, kind="audience_set", record_id=world.personas._set_id(H.RUN), revision=1,
+                    body={"schema_version": "1.0", "status": "confirmed", "request": None, "audiences": [planted],
+                          "dropped": [], "left_out": [], "restricted_category": "housing", "proposed_at": H.NOW,
+                          "confirmed_at": H.NOW}))
+                with self.assertRaises(Refusal) as caught:
+                    world.build()
+                self.assertIn("no age or gender split", str(caught.exception))
+                self.assertEqual([], world.skill71.calls)
+                self.assertEqual([], world.routes.calls)
+                self.assertEqual([], world.experiments.calls)
+                self.assertIsNone(world.personas.plan(H.CLIENT, H.RUN))
 
     def test_the_playbook_rules_can_mark_the_offer_restricted(self):
         world = H.World(playbook_rules=H.shape("playbook_rules", path="coaching", primary_record="inquiry",

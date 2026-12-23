@@ -639,9 +639,33 @@ class Personas:
         return kept
 
     # ---- 4. the plan is offered only when it holds up ------------------------------------------------
+    def _host(self):
+        """The workspace file access the store (F04) or the history module (F39) was given."""
+        host = getattr(self.history, "host", None) or getattr(self.store, "host", None)
+        if host is None or not callable(getattr(host, "fetch_file", None)):
+            raise Refusal("the stored page words cannot be read: no workspace file access is connected to "
+                          "this feature, so the pair's word scope cannot be checked")
+        return host
+
+    def _page_words(self, host, client_id, run_id, body, page_key, version):
+        """The stored HTML of one page revision as text; a refusal when it cannot be read."""
+        path = body.get("html_file")
+        if not isinstance(path, str) or not path:
+            raise Refusal(f"page {page_key} version {version} names no stored page file, so its words cannot be read")
+        try:
+            raw = host.fetch_file(client_id, run_id, path)
+        except (Refusal, OSError, ValueError, KeyError) as exc:
+            raise Refusal(f"the stored page words of page {page_key} version {version} cannot be read: {exc}") from None
+        if isinstance(raw, (bytes, bytearray)):
+            return bytes(raw).decode("utf-8", errors="replace")
+        if isinstance(raw, str):
+            return raw
+        raise Refusal(f"the stored page words of page {page_key} version {version} cannot be read")
+
     def verify_plan(self, client_id, run_id, plan):
-        """Refuse a plan whose tests do not name two stored revisions, or whose pair lacks both passing look
-        receipts. Returns True when the plan holds; raises Refusal with the reason otherwise."""
+        """Refuse a plan whose tests do not name two stored revisions, whose pair lacks both passing look
+        receipts, or whose two stored pages differ in words outside the part the one named idea names.
+        Returns True when the plan holds; raises Refusal with the reason otherwise."""
         client_id = _named(client_id)
         body = plan.get("body") if isinstance(plan, dict) and plan.get("kind") == PLAN_KIND else plan
         if not isinstance(body, dict):
@@ -690,12 +714,29 @@ class Personas:
                               f"{revisions['B']['revision']}")
             if not b_body.get("version_b") or experiment.get("version_b") != b_body.get("version_b"):
                 raise Refusal(f"version B of page {page_key} carries no Version B record that the test names")
-            if test.get("idea") is not None and test["idea"] != b_body["version_b"].get("idea"):
+            idea = b_body["version_b"].get("idea")
+            if test.get("idea") is not None and test["idea"] != idea:
                 raise Refusal(f"the test on page {page_key} names idea {test['idea']!r}, not the idea version B was built from")
-            changed = rules.changed_beyond_the_words(a_body, b_body) if b_body["version_b"].get("idea") == "B0" else []
-            if changed:
-                raise Refusal(f"the first test on page {page_key} may change only the words of the hero, one "
-                              f"statement band and the form headline; version B also changes: {', '.join(changed)}")
+            if idea == "B0":
+                changed = rules.changed_beyond_the_words(a_body, b_body)
+                if changed:
+                    raise Refusal(f"the first test on page {page_key} may change only the words of the hero, one "
+                                  f"statement band and the form headline; version B also changes: {', '.join(changed)}")
+            host = self._host()
+            a_html = self._page_words(host, client_id, run_id, a_body, page_key, "A")
+            b_html = self._page_words(host, client_id, run_id, b_body, page_key, "B")
+            if not rules.page_word_parts(a_html) or not rules.page_word_parts(b_html):
+                raise Refusal(f"the stored page words of page {page_key} cannot be read, so version B's word "
+                              f"scope cannot be checked")
+            beyond = rules.words_beyond_the_idea(idea, a_html, b_html)
+            if beyond:
+                if idea == "B0":
+                    raise Refusal(f"the first test on page {page_key} may change only the words of the hero, one "
+                                  f"statement band and the form headline; version B also changes the words in: "
+                                  f"{', '.join(beyond)}")
+                raise Refusal(f"version B on page {page_key} is idea {idea}, which allows only "
+                              f"{rules.IDEA_WORD_SCOPES.get(idea, 'the part it names')}; it also changes the words in: "
+                              f"{', '.join(beyond)}")
             for version, part in (("A", a_body), ("B", b_body)):
                 receipt = part.get("look_receipt")
                 if not isinstance(receipt, dict) or receipt.get("status") != "passed" or part.get("needs_look"):

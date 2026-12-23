@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
@@ -144,6 +145,8 @@ def question_address(base, tag):
 
 # ---- confirmed intake facts -> proposed audiences ------------------------------------------------------
 def _clean(text):
+    if text is None:
+        return ""
     return " ".join(str(text).split()).strip()
 
 
@@ -251,9 +254,15 @@ def audience_problems(audience, restricted_category=None):
                 break
     if restricted_category:
         for field in ("name", "angle", "button", "for_whom"):
-            text = audience.get(field) or ""
-            if any(p.search(text) for p in AGE_WORDS + GENDER_WORDS):
+            text = audience.get(field)
+            if isinstance(text, str) and any(p.search(text) for p in AGE_WORDS + GENDER_WORDS):
                 problems.append(f"{field} names age or gender, and an offer marked {restricted_category} gets no age or gender split")
+        tag = audience.get("tag")
+        if isinstance(tag, str):
+            for text in (tag, page_key_for(tag)):
+                if any(p.search(text.replace("_", " ")) for p in AGE_WORDS + GENDER_WORDS):
+                    problems.append(f"tag names age or gender, and an offer marked {restricted_category} gets no age or gender split")
+                    break
     return problems
 
 
@@ -342,7 +351,7 @@ def link_labels(rows, place):
 def changed_beyond_the_words(a_body, b_body):
     """What the two stored revisions of a first test (idea B0) differ in although they may not, read from
     the records: the look, the section list, the form, the scripts, the ads behind it and the offer.
-    Which words changed is compared by Skill 71's Version B builder itself (D15-A2)."""
+    Which words changed is compared by words_beyond_the_idea on the stored pages."""
     def parts(body):
         design = body.get("design_record") or {}
         return {"the layout": design.get("layout"), "the art direction": design.get("direction"),
@@ -352,3 +361,144 @@ def changed_beyond_the_words(a_body, b_body):
                 "the promise": body.get("promise_id"), "the offer revision": body.get("copy_revision")}
     a, b = parts(a_body), parts(b_body)
     return [name for name in a if a[name] != b[name]]
+
+
+# ---- the visible words of a stored page, and which parts a version B idea may change (F61-A6) ----------
+# D15's one idea fixes the part of the page whose words may differ between version A and version B.
+IDEA_WORD_SCOPES = {
+    "B0": "the words of the hero, one statement band and the form headline",
+    "B1": "no words (a different hero section)",
+    "B2": "no words (a different hero picture)",
+    "B3": "the opening claim's words",
+    "B4": "button words",
+    "B5": "the offer strip's words",
+    "B6": "the stay-on-screen phone button's words",
+    "B7": "no words (a different layout)",
+    "B8": "the proof strip's words and place",
+}
+
+
+class _WordScope(HTMLParser):
+    """The visible words of one stored page, grouped by the part of the page each word sits in."""
+
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+            "track", "wbr"}
+    SILENT = {"script", "style", "template", "noscript", "head", "title", "textarea", "option", "select", "svg"}
+    HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+    EMPTY = {"hidden": False, "section": None, "block": "", "classes": "", "in_form": False,
+             "in_heading": False, "in_button": False}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.parts, self.count = [], {}, 0
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        attrs = {name.lower(): (value or "") for name, value in attrs}
+        parent = self.stack[-1] if self.stack else self.EMPTY
+        style = attrs.get("style", "").replace(" ", "").lower()
+        hidden = (parent["hidden"] or tag in self.SILENT or "hidden" in attrs or "inert" in attrs
+                  or attrs.get("aria-hidden", "").strip().lower() == "true"
+                  or "display:none" in style or "visibility:hidden" in style)
+        section, block = parent["section"], parent["block"]
+        classes = attrs.get("class", "")
+        if tag == "section" or "data-section" in attrs:
+            self.count += 1
+            section = attrs.get("data-section") or attrs.get("id") or f"section {self.count}"
+            block = attrs.get("data-block", "")
+        elif attrs.get("data-block"):
+            block = attrs["data-block"]
+        entry = {"tag": tag, "hidden": hidden, "section": section, "block": block, "classes": classes,
+                 "in_form": parent["in_form"] or tag == "form",
+                 "in_heading": parent["in_heading"] or tag in self.HEADINGS,
+                 "in_button": parent["in_button"] or tag == "button" or attrs.get("role", "").lower() == "button"
+                 or (tag == "a" and ("cta" in classes.lower() or "button" in classes.lower()))}
+        if tag not in self.VOID:
+            self.stack.append(entry)
+
+    def handle_startendtag(self, tag, attrs):
+        return
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        for number in range(len(self.stack) - 1, -1, -1):
+            if self.stack[number]["tag"] == tag:
+                del self.stack[number:]
+                break
+
+    def handle_data(self, data):
+        if not self.stack or self.stack[-1]["hidden"] or not data.strip():
+            return
+        part = _part_key(self.stack[-1])
+        if part:
+            self.parts.setdefault(part, []).append(data)
+
+
+def _part_key(entry):
+    """The page part a visible word sits in: hero, form headline, form body, a band, a support strip or a
+    button of one of them."""
+    section = entry["section"]
+    marker = " ".join((entry["block"], entry["classes"], section or "")).lower()
+    suffix = ":button" if entry["in_button"] else ""
+    if "hero" in marker:
+        return "hero" + suffix
+    if "offer-strip" in marker or "offer_strip" in marker:
+        return "offer_strip" + suffix
+    if "sticky-phone-button" in marker or "phone-button" in marker or "phone_button" in marker:
+        return "phone_button"
+    if "proof-strip" in marker or "proof_strip" in marker:
+        return "proof_strip" + suffix
+    if any(word in marker for word in ("footer", "logo-bar", "logo_bar", "logo")):
+        return "footer" + suffix
+    if any(word in marker for word in ("closing", "close", "form", "registration", "checkout", "levels",
+                                       "signup", "sign-up")):
+        if entry["in_heading"]:
+            return "form_headline"
+        return "form_button" if entry["in_button"] else "form_body"
+    if section is None:
+        return "outside" + suffix
+    role = _clean(entry["block"]).lower().split("-", 1)[0]
+    return f"band:{role or _clean(section)}" + suffix
+
+
+def page_word_parts(html):
+    """{part: its visible words} for one stored page HTML. Standard library only; no browser and no DOM."""
+    reader = _WordScope()
+    reader.feed(str(html if html is not None else ""))
+    reader.close()
+    return {key: " ".join(" ".join(chunks).split()) for key, chunks in reader.parts.items()}
+
+
+def _part_name(key):
+    name = key
+    if name.startswith("band:"):
+        name = "section " + name[5:]
+    if name.endswith(":button"):
+        name = name[:-7] + " button"
+    return name.replace("form_body", "form fields and labels").replace("_", " ").replace(":", " ")
+
+
+def words_beyond_the_idea(idea, a_html, b_html):
+    """The page parts whose visible words differ between the stored A and B pages beyond the part the one
+    named idea may change; empty when the pair stays inside that part."""
+    if idea not in IDEA_WORD_SCOPES:
+        return [f"idea {idea!r}"]
+    a, b = page_word_parts(a_html), page_word_parts(b_html)
+    changed = sorted(key for key in set(a) | set(b) if a.get(key, "") != b.get(key, ""))
+    beyond, bands = [], 0
+    for key in changed:
+        if idea == "B0" and key in ("hero", "hero:button", "form_headline"):
+            continue
+        if idea == "B0" and key.startswith("band:"):
+            bands += 1
+            if bands <= 1:
+                continue
+        if idea == "B3" and key == "hero":
+            continue
+        if idea == "B4" and (key == "form_button" or key.endswith(":button")):
+            continue
+        prefix = {"B5": "offer_strip", "B6": "phone_button", "B8": "proof_strip"}.get(idea)
+        if prefix and key.startswith(prefix):
+            continue
+        beyond.append(_part_name(key))
+    return beyond
