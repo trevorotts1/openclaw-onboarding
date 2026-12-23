@@ -701,6 +701,11 @@ def _approval_records(run_dir):
 def _approval_is_current(record, approval_id, slot):
     if not isinstance(record, dict):
         return False
+    if record.get("revoked"):
+        return False
+    marks = {str(record.get(key) or "").strip().lower() for key in ("status", "decision", "state")}
+    if marks & {"revoked", "revoke", "withdrawn", "withdraw", "cancelled", "canceled"}:
+        return False
     decision = None
     for key in ("status", "decision", "state"):
         if isinstance(record.get(key), str) and record[key].strip():
