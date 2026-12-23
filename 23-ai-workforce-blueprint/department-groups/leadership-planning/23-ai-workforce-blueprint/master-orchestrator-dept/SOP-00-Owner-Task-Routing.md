@@ -132,6 +132,8 @@ Before applying the single-department routing table below, check whether the req
 
 **If intent is ambiguous:** apply single-department routing below. When in doubt, single-route.
 
+**If ad-to-result intent is detected:** route the request to Skill 86 `ultimate-funnel-ai` (home department `marketing`, primary role `funnel-strategist`) rather than the single-department table or SOP-07. Skill 86 covers matching ads to pages, showing which ads brought people who showed up or booked, and improving ad-to-booking results. A request for ads alone stays with Skill 48, a simple page-only request cannot start advertising and goes to Skill 71 (one focused page) or Skill 49 (multi-step funnel), a full funnel goes to SOP-07, and a seasonal sale launch stays with Skill 83 `black-friday-launcher`.
+
 ---
 
 Do NOT classify the request and do NOT choose a department. Run `mc-route.sh task` for every actionable request; Command Center creates the card and picks the department through its own picker. The table below is Command Center's picker reference — NOT an orchestrator classification step:
@@ -153,6 +155,7 @@ Do NOT classify the request and do NOT choose a department. Run `mc-route.sh tas
 | Legal, compliance, contracts | `legal-compliance` |
 | Website, web app (multi-page sites) | `web-development` |
 | Single focused BlackCEO page — landing, opt-in, squeeze, webinar/event registration, 5-day challenge, booking, lead-generation ("build me a landing page", "build a squeeze page", "build a 5-day challenge page") | `web-development` |
+| Ad-to-result campaign: matching ads to pages, showing which ads brought people who showed up or booked, and improving ad-to-booking results (Skill 86 `ultimate-funnel-ai`) | `marketing` |
 | Billing, invoices, financial reports | `billing` |
 | Personal assistant tasks | `personal-assistant` |
 | Anything that crosses multiple depts | CEO workspace + cc routing note |

@@ -103,6 +103,7 @@ This file is your fallback identity. It governs only when no persona is assigned
 | **81** signature-downsell | "build my downsell page" · "add a downsell to my launch" · "build the downsell flow for my launch" | `~/.openclaw/skills/81-signature-downsell/` | `universal-sops/funnel-craft/` |
 | **82** signature-thank-you | "build a thank you page" · "order confirmation page" · "page customers see after buying" | `~/.openclaw/skills/82-signature-thank-you/` | `universal-sops/funnel-craft/` |
 | **83** black-friday-launcher | "build my black friday launch" · "run the launcher for my launch" · "compose my upsell and downsell pages" | `~/.openclaw/skills/83-black-friday-launcher/` | `universal-sops/funnel-craft/` |
+| **86** ultimate-funnel-ai | "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" | `~/.openclaw/skills/86-ultimate-funnel-ai/` | — |
 <!-- END SKILLS_YOU_OPERATE_V1 -->
 
 ## 9. Standard Operating Procedures

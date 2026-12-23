@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.0",
+  "id": "W08",
+  "name": "Results and errors",
+  "build_route": "external_integration",
+  "channels": ["result", "error"],
+  "trigger": {
+    "type": "verified_result",
+    "title": "Verified payment result",
+    "source": "ufa-payments",
+    "once_per_event_id": true
+  },
+  "restrictions": {
+    "by_page": "Not a page trigger: only a verified payment or refund result of this client and location.",
+    "by_form": "One minimal verified event for each verified change; no personal detail and no unverified claim.",
+    "by_channel": ["result", "error"]
+  },
+  "steps": [
+    {
+      "id": "deliver-result",
+      "type": "webhook",
+      "name": "Deliver the one minimal verified event",
+      "attributes": {
+        "method": "POST",
+        "url": "{results_webhook}",
+        "customData": ["event_id", "event_type", "transaction_ref", "amount_minor", "currency", "status", "loop_key"],
+        "headers": []
+      }
+    }
+  ],
+  "stops": [
+    "Only one minimal verified event per verified change, stored once per event id.",
+    "No customer message is sent to a synthetic or test record.",
+    "Errors stay persisted for bounded reconciliation and are never hidden or retried without limit.",
+    "The result path never posts back into the payments intake or this workflow's own trigger (loop prevention)."
+  ]
+}

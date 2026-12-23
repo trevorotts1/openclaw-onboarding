@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "id": "W03",
+  "name": "Conversation entry",
+  "channels": ["messenger", "instagram"],
+  "trigger": {
+    "type": "customer_reply",
+    "title": "Customer Replied",
+    "filters": [
+      {"channel": "messenger", "reply_channel": "FB"},
+      {"channel": "instagram", "reply_channel": "IG"}
+    ]
+  },
+  "steps": [
+    {
+      "id": "hand-to-conversation",
+      "type": "webhook",
+      "name": "Hand the inbound message to the conversation entry",
+      "attributes": {"method": "POST", "url": "{conversation_webhook}", "customData": [], "headers": []}
+    }
+  ],
+  "rules": {
+    "one_responder": "One conversation has exactly one responder; a competing responder never starts.",
+    "ignore": ["bot echo", "delivery notice", "read receipt or simple open"],
+    "response_window_hours": 24,
+    "opt_out": "An opt-out is honoured: no responder is assigned and nothing is sent.",
+    "handoff": "A handoff or manual takeover stops the AI: a person owns the conversation."
+  },
+  "stops": [
+    "Ignore bot echoes, delivery notices, read receipts and simple opens.",
+    "A conversation open alone is no lead.",
+    "Honour opt-outs and the 24 hour reply window.",
+    "Stop the AI on a handoff or manual takeover; one responder only."
+  ]
+}

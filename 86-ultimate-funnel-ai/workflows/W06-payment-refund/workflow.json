@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "id": "W06",
+  "name": "Payment and refund",
+  "build_route": "managed_browser",
+  "channels": ["payment_received", "refund_update"],
+  "trigger": {
+    "type": "payment_received",
+    "title": "Payment Received",
+    "successful_only": true,
+    "same_transaction_for_refunds": true,
+    "fields": ["transactionId", "orderId", "productId", "amount", "currency", "paymentStatus", "contactId"]
+  },
+  "restrictions": {
+    "by_page": "Not a page trigger: a Payment Received event for the selected product or order of this location.",
+    "by_form": "Only a successful payment for the selected product or order; a thank-you page view or a form submission is never a payment.",
+    "by_channel": ["payment_received", "refund_update"]
+  },
+  "steps": [
+    {
+      "id": "hand-to-payments",
+      "type": "webhook",
+      "name": "Hand the payment or refund to the payments intake",
+      "attributes": {
+        "method": "POST",
+        "url": "{payments_webhook}",
+        "customData": ["event_id", "transaction_id", "order_id", "amount_minor", "currency", "event_type"],
+        "headers": []
+      }
+    }
+  ],
+  "stops": [
+    "Only a successful payment for the selected product or order is taken; a thank-you page view is never a payment.",
+    "A duplicate payment is held and counted once; it is never a second sale.",
+    "A refund is its own update on the same transaction, never a second sale, and it never exceeds what was paid.",
+    "Amount and currency are confirmed against the transaction before anything is handed on.",
+    "Never route a test or synthetic contact into real outreach: no customer message goes to a synthetic record.",
+    "One authorized integration per source; this workflow never posts back into its own intake (loop prevention)."
+  ]
+}
