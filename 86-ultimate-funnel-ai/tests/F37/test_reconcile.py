@@ -15,6 +15,7 @@ from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
 from ufa.core.contracts.interfaces import PERIOD, Conflict, NoClient, Refusal  # noqa: E402
 from ufa.core.contracts.stand_ins import Clock  # noqa: E402
 from ufa.measurement.reconcile import Reconciler  # noqa: E402
+from ufa.operations.scheduler import Scheduler  # noqa: E402
 
 def usd(minor):
     return {"amount_minor": minor, "currency": "USD"}
@@ -368,6 +369,57 @@ class TestCorrections(unittest.TestCase):
         other = reconciler.reconcile("client-a", "run-a", other_period)
         self.assertEqual(10, other["sources"][0]["total"])
         self.assertEqual([], other["corrections"])
+
+
+class TestCorrectionsAfterARestart(unittest.TestCase):
+    """Each scheduled check is a new process, so the earlier reading comes from the day the scheduler stored."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.store = stand_ins.StoreStandIn(now=self.clock)
+        self.store.put("campaign", contract_tests.example("campaign"))
+        self.store.put("binding", contract_tests.example("binding"))
+
+    @staticmethod
+    def started(store, **answers):
+        """A reconciler as a new process has it: it remembers nothing itself."""
+        reconciler = Reconciler(store=store)
+        for name, answer in answers.items():
+            reconciler.register_source(name, Scripted(answer))
+        return reconciler
+
+    def store_a_day(self, **answers):
+        """Reconcile one day and store it with the scheduler's own tick. Returns the day's period."""
+        scheduler = Scheduler(host=None, store=self.store, recovery=None, reconciliation=self.started(self.store, **answers),
+                              reports=None, approvals=None, report_delivery=None, now=self.clock)
+        scheduler.configure("client-a", opt_outs=["health_check", "weekly_report"])
+        self.clock.forward(24 * 3600)
+        scheduler.tick("client-a")
+        (kept,) = self.store.find("client-a", "daily_reconciliation")
+        self.assertEqual([], kept["body"]["corrections"])
+        return kept["body"]["period"]
+
+    def test_a_late_correction_is_seen_after_a_restart(self):
+        forms = reading(total=7, ids=["id-1"])
+        period = self.store_a_day(forms=forms, meta=reading(total=42, spend=usd(30000), ids=["id-2"]))
+        restarted = self.started(self.store, forms=forms, meta=reading(total=44, spend=usd(30000), ids=["id-2"]))
+        self.assertEqual(["meta: total corrected from 42 to 44"],
+                         restarted.reconcile("client-a", "run-a", period)["corrections"])
+        self.assertEqual([], restarted.reconcile("client-a", "run-a", period)["corrections"],
+                         "its own later reading comes before the stored one")
+
+    def test_a_source_that_was_missing_in_the_stored_day_and_a_new_one(self):
+        period = self.store_a_day(meta=None)
+        restarted = self.started(self.store, meta=reading(total=5), forms=reading(total=7))
+        self.assertEqual(["meta: was missing at the last check and is now reported"],
+                         restarted.reconcile("client-a", "run-a", period)["corrections"])
+
+    def test_only_the_same_clients_run_and_period_is_read_and_no_store_reads_nothing(self):
+        period = self.store_a_day(meta=reading(total=42))
+        for store, client_id, run_id, asked in ((self.store, "client-b", "run-a", period), (self.store, "client-a", "run-b", period),
+                                                (self.store, "client-a", "run-a", PERIOD), (None, "client-a", "run-a", period)):
+            found = self.started(store, meta=reading(total=44)).reconcile(client_id, run_id, asked)
+            self.assertEqual([], found["corrections"], (client_id, run_id, asked))
 
 
 class TestInputChecks(unittest.TestCase):
