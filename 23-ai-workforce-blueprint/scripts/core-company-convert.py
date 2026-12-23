@@ -6202,8 +6202,8 @@ def _check_word(box, state, plan, receipt):
     if not consolidated_now(box, plan):
         return "not-applicable" if preconditions(box, state) == "departments tree missing" \
             else ("refused" if plan is None else "work")
-    if _receipt_unfinished(receipt) or _board_gap(box):
-        return "work"
+    if _receipt_unfinished(receipt) or _board_gap(box) or _prove_gate(box):
+        return "work"  # D1: the same prove --apply is gated on decides here too
     return "consolidated"
 
 
@@ -7064,7 +7064,7 @@ def do_add(box):
             return _emit(box, "failed",
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan)
-        return _emit(box, "consolidated", plan=plan)
+        return _emit_consolidated(box, plan=plan)
     adds, info = plan_add(box, state, plan)
     _linked_custom = _ensure_custom_workspace_tree(box, state, plan=plan)
     if _linked_custom:
@@ -9160,7 +9160,7 @@ def _do_convert(box):
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan)
         _archive_stale_parity_marker(box, consolidated=True)  # N5: stale marker never blocks proof forever
-        return _emit(box, "consolidated", plan=plan)
+        return _emit_consolidated(box, plan=plan)
     if not jobs_ok:
         # Item 6: an unreadable job list folds NOBODY; heads may still go in.
         print("%s retire-pending: scheduled jobs unread" % P)
@@ -9671,7 +9671,7 @@ def _do_convert(box):
               % (P, added, folded, peak))
         _archive_stale_parity_marker(box, consolidated=True)  # N5
         _note_board_gap(box)
-        return _emit(box, "consolidated", plan=plan2)
+        return _emit_consolidated(box, plan=plan2)  # D1: prove decides the word
     receipt["completed"] = False
     _note_step_failures(receipt, step_failed)
     if _routing_ok and pending:
@@ -9917,7 +9917,7 @@ def do_retire(box, only=None):
         if _is_cons:
             ok_fin, word_fin, why_fin = _finish_verified(box, receipt, _plan_for(box, state), jobs_ok)
             if ok_fin:
-                return _emit(box, "consolidated")
+                return _emit_consolidated(box)  # D1: prove decides the word
             if word_fin == "retire-pending":
                 receipt = box.rc()
                 receipt["completed"] = False
@@ -10355,8 +10355,11 @@ def _prove_bindings_and_jobs(box):
     return bad, len(jobs or [])
 
 
-def prove_consolidated(box, as_json=False):
+def _prove_checks(box):
     """F4: read-only proof that a box is consolidated; exit 0 only when ALL hold.
+
+    Returns (passed, checks, result, board). --prove-consolidated prints this;
+    --apply's STATUS word is gated on it too (D1), so one function decides.
 
     Nine conditions (Fable Dec 21-22 F4, U26), each printed with its number:
       1 live ids == expected ids (F2), with live and target counts;
@@ -10459,6 +10462,12 @@ def prove_consolidated(box, as_json=False):
               "live": len(live), "expected": len(expected), "unknown": len(unknown_agents),
               "unknown_agents": unknown_agents, "extras": extras,
               "board": board["board"], "board_gaps": board["gaps"]}
+    return passed, checks, result, board
+
+
+def prove_consolidated(box, as_json=False):
+    """Print _prove_checks; exit 0 only when every condition passes."""
+    passed, checks, result, _board = _prove_checks(box)
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
@@ -10468,6 +10477,52 @@ def prove_consolidated(box, as_json=False):
             "PASS" if passed else "FAIL",
             sum(1 for c in checks if c["ok"]), len(checks)))
     return 0 if passed else 1
+
+
+def _prove_gate(box):
+    """Failing prove conditions as labels, [] when prove passes (D1).
+
+    Conditions 5/9 fail here only when a board was actually read: a box with
+    no board, or an unreadable/unidentifiable one, keeps today's STATUS word
+    (section 8 of the U26 brief; the proof itself still reports 5/9 unproven).
+    Condition 3 never fails here: a folded agent whose folder was never shaped
+    has no folder to archive and the converter must not invent one
+    (_archive_agent_folder returns None by design); the proof still fails it."""
+    import contextlib
+    import io
+    try:  # silent: the planner's own lines must not double in --apply/--check output
+        with contextlib.redirect_stdout(io.StringIO()):
+            _passed, checks, _result, board = _prove_checks(box)
+    except Exception as exc:  # noqa: BLE001 - an unreadable proof is unproven, never consolidated
+        return ["prove unreadable: %s" % exc]
+    fails = ["%d %s" % (c["n"], c["name"]) for c in checks if not c["ok"]]
+    fails = [f for f in fails if not f.startswith("3 ")]  # see docstring
+    if not board["checked"]:
+        fails = [f for f in fails if not f.startswith(("5 ", "9 "))]
+    # Condition 6's settings_proof_failure alone does not block: the full run
+    # records it and finishes by design (see _prove_settings caller), so a
+    # box carrying only that recorded failure is finished, not pending. Every
+    # other cond-6 fact (completed/finished_phase/pending/…) still fails here.
+    if any(f.startswith("6 ") for f in fails):
+        rest = [r for r in _receipt_unfinished(box.rc()) if r != "settings_proof_failure"]
+        if not rest:
+            fails = [f for f in fails if not f.startswith("6 ")]
+    return fails
+
+
+def _emit_consolidated(box, plan=None, reason="-"):
+    """D1: STATUS=consolidated only when _prove_gate passes on the final state.
+
+    A failing or unproven condition downgrades to retire-pending (exit 3):
+    update-skills.sh records that as failed for this run and the roll
+    continues; the next run re-proves from scratch, so an unrepairable gap
+    (a second real client company) reports unfinished every run without
+    latching state. --check's _check_word vetoes on the same gate (work)."""
+    fails = _prove_gate(box)
+    if fails:
+        why = "prove-consolidated failed: " + "; ".join(fails)
+        return _emit(box, "retire-pending", reason=why + ("; " + reason if reason != "-" else ""), plan=plan)
+    return _emit(box, "consolidated", reason=reason, plan=plan)
 
 
 def _proof_condition_1(box, cfg):
@@ -10534,8 +10589,10 @@ def do_catchup_retired(box):
     _mig = (_json(Path(box.retired_receipt)).get("migrated_carry_this_run") or [])
     if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box):
         _archive_stale_parity_marker(box, consolidated=True)  # N5 catch-up success
-    return _emit(box, "consolidated" if not _pending_retired_folders(box, receipt) and not _carry_migration_pending(box) else "work",
-                 reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
+    if _pending_retired_folders(box, receipt) or _carry_migration_pending(box):
+        return _emit(box, "work",
+                     reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
+    return _emit_consolidated(box, reason="retired folders archived: %d, carry migrated: %d" % (len(moved), len(_mig)))
 
 
 def _outside_blocks(text):

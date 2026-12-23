@@ -604,6 +604,41 @@ class NeverTouched(unittest.TestCase):
                                  ("account-management-dept", "x", None)):
             self.assertEqual(repair._app_group({"slug": slug, "id": slug, "name": name}, TABLE), want, slug)
 
+    def test_a_kept_agents_own_card_is_never_written_and_the_app_reactivates_it(self):
+        # D2: a front door / kept department / custom department whose own card
+        # is inactive: reconcile_cc leaves the card byte-identical (its open
+        # tasks stay put) and the proof names it; the app's own roster pass
+        # (roster-reconcile.ts:268-286, first claiming row wins) switches it
+        # back on, after which the proof is clean for those workspaces.
+        b = self.b
+        for slug, agent in (("frontdoor-a", "dept-frontdoor-a"), ("custom-a", "dept-custom-a"),
+                            ("podcast", "dept-podcast")):
+            b.ws(slug, head=agent)
+            b.card(agent, slug, agent, 0, role="Specialist")
+            b.task("t-" + slug, agent, slug)
+        before = b.dump()
+        tasks_before = b.open_tasks()
+        self.reconcile()
+        kept = ("dept-frontdoor-a", "dept-custom-a", "dept-podcast")
+        self.assertEqual({k: b.dump()["agents"].get(k) for k in kept},
+                         {k: before["agents"].get(k) for k in kept}, "a kept agent's card was written")
+        self.assertEqual(b.open_tasks(), tasks_before, "a kept agent's open task moved")
+        for slug, agent in (("frontdoor-a", "dept-frontdoor-a"), ("custom-a", "dept-custom-a"),
+                            ("podcast", "dept-podcast")):
+            self.assertEqual(b.run("SELECT assigned_agent_id FROM tasks WHERE id=?", ("t-" + slug,)), [(agent,)])
+        gaps = repair.cc_head_gaps(b.path, CFG)
+        self.assertEqual({g[0] for g in gaps["heads"]}, {"frontdoor-a", "custom-a", "podcast"})
+        app_roster_pass(b, CFG_IDS)
+        for agent in ("dept-frontdoor-a", "dept-custom-a", "dept-podcast"):
+            self.assertEqual(b.run("SELECT is_active FROM agents WHERE id=?", (agent,)), [(1,)], agent)
+        settled = b.dump()
+        self.reconcile()
+        self.assertEqual({k: b.dump()["agents"].get(k) for k in kept},
+                         {k: settled["agents"].get(k) for k in kept},
+                         "reconcile wrote a kept card after the app pass")
+        gaps = repair.cc_head_gaps(b.path, CFG)
+        self.assertEqual([g for g in gaps["heads"] if g[0] in ("frontdoor-a", "custom-a", "podcast")], [])
+
     def test_release_group_never_makes_a_second_card_for_a_live_agent(self):
         b = self.b
         b.ws("video", group="creative-media")
@@ -776,6 +811,43 @@ class WhichDatabase(Consolidated):
         self.assertEqual(path(), str(live.path))
         first = self.evidence_board(home / "projects" / "command-center" / "mission-control.db")
         self.assertEqual(path(), str(first.path), "a box that resolved before keeps its answer")
+
+
+class ApplyProveGate(Consolidated):
+    """D1: --apply never prints STATUS=consolidated (exit 0) unless its own
+    prove passes. A named-tenant board with a second real client company is
+    the case the converter may not repair: apply must say unfinished."""
+
+    def test_named_tenant_two_company_apply_fails_like_check_and_prove(self):
+        self.box("d1")
+        b = self.evidence_board()
+        b.run("UPDATE workspaces SET company_id='client-a' WHERE id LIKE 'dept-%'", ())  # group rows in the client's company, as the probe fixture had them
+        b.put("companies", id="client-b", name="Client B", slug="client-b")
+        b.ws("creative-media-b", "client-b", head="head-b-creative", group="creative-media", wid="ws-b-creative")
+        b.card("head-b-creative", "ws-b-creative", "dept-creative-media", 1)
+        b.ws("video-b", "client-b", head="head-b-video", group="creative-media", wid="ws-b-video")
+        b.card("head-b-video", "ws-b-video", "dept-creative-media", 1)
+        b.task("t-b1", "head-b-creative", "ws-b-video")
+        stp = self.root / "workspace" / ".workforce-build-state.json"
+        st = json.loads(stp.read_text())
+        st["companyId"] = "client-a"
+        stp.write_text(json.dumps(st))
+        keep = ("ws-b-creative", "ws-b-video", "head-b-creative", "head-b-video", "t-b1")
+        theirs = {t: {k: r for k, r in b.dump()[t].items() if "client-b" in str(r) or k in keep} for t in b.dump()}
+        proc = self.run_conv(self.root)
+        line = self.status_line(proc.stdout + proc.stderr)
+        self.assertNotIn("STATUS=consolidated", proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", line)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("prove-consolidated failed", line)
+        self.assertIn("9 command center matches roster", line)
+        self.assertIn("STATUS=work", self.status_line(self.run_conv(self.root, "--check").stdout))
+        _result, checks = self.prove()
+        self.assertFalse(checks[9]["ok"], checks[9]["detail"])
+        self.assertEqual({t: {k: r for k, r in b.dump()[t].items() if "client-b" in str(r) or k in keep} for t in b.dump()}, theirs)
+        # the client's own side was still repaired; only the word is honest
+        self.assertEqual(b.heads()["creative-media"], "head-agent-dept-creative-media")
+        self.assertEqual(b.run("SELECT is_active FROM agents WHERE id='head-agent-dept-creative-media'"), [(1,)])
 
 
 del Consolidated  # a base class, not a test case

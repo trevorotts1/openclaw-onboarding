@@ -873,8 +873,12 @@ def _head_card_for(db, group, company, live, ws_cols, ag_cols=None):
     return _card_for_head(db, _head_agent(group), group, company, live, ws_cols, ag_cols)
 
 
-def _card_for_head(db, head_id, hint, company, live, ws_cols, ag_cols=None):
-    """Active card bound to live ``head_id`` in one company (reactivated if inactive)."""
+def _card_for_head(db, head_id, hint, company, live, ws_cols, ag_cols=None, protect=()):
+    """Active card bound to live ``head_id`` in one company (reactivated if inactive).
+
+    ``protect`` (D2): lower-cased kept/front-door/custom agent ids whose own
+    card is never reactivated here; an inactive protected card yields "" (the
+    caller leaves the task and the proof names the card)."""
     if not head_id or head_id.lower() not in {x.lower() for x in live}:
         return ""
     ag = set(ag_cols) if ag_cols is not None else set(_cols(db, "agents"))
@@ -895,6 +899,8 @@ def _card_for_head(db, head_id, hint, company, live, ws_cols, ag_cols=None):
     if not row:
         return ""
     card = row[0]
+    if has_active and int(row[2] or 0) == 0 and head_id.lower() in protect:
+        return ""  # D2: leave a kept agent's inactive card alone; the proof names it
     if has_active and int(row[2] or 0) == 0:
         # the live head runs; reactivate its card the way the Command Center's
         # own roster reconciliation does (is_active = 1), never a new row
@@ -919,6 +925,11 @@ def _no_group_card_for(db, card_id, slug, company, state, tbl, live, ws_cols, ag
     shipped group lands on that group's head card. "" when nothing resolves."""
     live_by = {str(x).lower(): str(x) for x in live}
     st = _state_dict(state)
+    try:
+        _labels = roster._custom_departments(st, tbl or table())
+    except Exception:  # noqa: BLE001 - a broken state never blocks the board
+        _labels = {}
+    protect = _kept_ids(state) | {k.lower() for k in KEPT_IDS} | set(_labels) | {"dept-%s" % k for k in _labels}
     card = str(card_id or "").strip().lower()
     card_slug = re.sub(r"^(?:da-agent-|head-agent-|dept-)", "", card)
     for kept_id in sorted(roster._kept_agent_ids(st)):
@@ -926,7 +937,7 @@ def _no_group_card_for(db, card_id, slug, company, state, tbl, live, ws_cols, ag
         k_slug = k[5:] if k.startswith("dept-") else k
         if card == k or card_slug == k_slug:
             head = live_by.get(k) or live_by.get("dept-" + k_slug) or live_by.get(k_slug)
-            return _card_for_head(db, head or kept_id, k_slug, company, live, ws_cols, ag_cols)
+            return _card_for_head(db, head or kept_id, k_slug, company, live, ws_cols, ag_cols, protect)
     slug_l = str(slug or "").lower()
     # U24: a live head (kept or custom) whose slug matches the card's workspace
     # answers for it; the alias map's group head is only the fallback.
@@ -935,7 +946,7 @@ def _no_group_card_for(db, card_id, slug, company, state, tbl, live, ws_cols, ag
         head = live_by.get("dept-" + cand) or live_by.get(cand)
         if head:
             live_head = live_head or head
-            card = _card_for_head(db, head, cand, company, live, ws_cols, ag_cols)
+            card = _card_for_head(db, head, cand, company, live, ws_cols, ag_cols, protect)
             if card:
                 return card
     if live_head:
@@ -1293,6 +1304,12 @@ def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, cli
     was = result["was"]
     ws, cards = _read_board(db)
     by_ws, by_card = {w["id"]: w for w in ws}, {c["id"]: c for c in cards}
+    # D2: a named keep, a shipped kept department (podcast/presentations/…) or a
+    # declared custom department's own card is never written. The app's roster
+    # pass (roster-reconcile.ts) reactivates the first card claiming a live id,
+    # so an inactive kept card is left for it and named by the proof instead.
+    protected = _kept_ids(state) | {k.lower() for k in KEPT_IDS} | set(custom) | {"dept-%s" % c for c in custom}
+    protected.discard(ceo.lower())  # the CEO's own card is the converter's to settle, never a keep
     heads = {str(d.get("agent") or "dept-%s" % k): k for k, d in (tbl.get("departments") or {}).items()}
     claimed = {c["id"]: _claim(c, live) for c in cards}  # before anything is settled
 
@@ -1374,6 +1391,8 @@ def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, cli
                     place["company_id"]) or _placeholder_company(company_of(card)))):
             new["workspace_id"] = spot["id"]  # never out of the client's company into a placeholder row
         for c in [card] + [c for c in my_cards if c is not card and _claim(c, live) == agent]:
+            if agent.lower() in protected and (_claim(c, live) == agent and (c is card or c["id"].lower() == agent.lower())):
+                continue  # D2: never write a kept/front-door/custom agent's own card
             old = str(c["openclaw_agent_id"] or "")
             if old and (c is not card or old.lower() != agent.lower()):
                 was.setdefault(c["id"], old)
@@ -1442,6 +1461,8 @@ def _settle_board(db, ws_cols, ag_cols, cfg, state, tbl, custom, held, ours, cli
         teams = _client_teams(ws, cards, tbl)
         for c in my_cards:
             w = by_ws.get(c["workspace_id"])
+            if w and (own_agent(w) or "").lower() in protected:
+                continue  # D2: a kept/front-door/custom workspace's cards are not ours to retire
             if c["is_active"] and not _claim(c, live) and _app_retires(c, teams) and not (w and group_head(w) in held):
                 put(c, is_active=0)
                 result["cards_retired"] += 1
