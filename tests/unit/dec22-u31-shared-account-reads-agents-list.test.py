@@ -10,7 +10,9 @@ and a run finishing a slow delete did the same with an account given away meanwh
   refused    list box, and a file with both shapes: exit 3 with and without --force,
              the gateway never called, every byte under the root as before.
   finishing  an account a live list agent uses by then stays, the rest is finished.
-  rule       rows that name no agent, and an agents.entries row with nothing in it.
+  rule       rows that name no agent, and an agents.entries row with nothing in it;
+             retiring an agent literally named none leaves id-less rows alone and
+             --undo puts it back after them, at its own position.
   Control*   passes before the fix too: the same boxes in agents.entries form, and
              an account only the retired agent uses.
 """
@@ -197,6 +199,24 @@ class Rule(Box):
             mine, shared = mod.account_disposition(cfg, A)
             self.assertEqual(([c["accountId"] for c in mine], shared), (["desk-a"], []), owner)
 
+    def test_drop_entry_skips_a_row_that_names_nobody(self):
+        mod = u30.load_script()
+        cfg = {"agents": {"list": [{"id": None, "name": "ghost"}, {"id": 0, "name": "zero"},
+                                    {"id": "None", "name": "Real"}, {"id": "main", "name": "main"}]}}
+        self.assertTrue(mod.drop_entry(cfg, "none"))
+        self.assertEqual([r.get("name") for r in cfg["agents"]["list"]], ["ghost", "zero", "main"])
+        self.assertFalse(mod.drop_entry(cfg, "none"))
+        self.assertFalse(mod.drop_entry(cfg, "0"))
+        self.assertEqual(len(cfg["agents"]["list"]), 3)
+
+    def test_agent_facts_index_points_at_the_real_row(self):
+        mod = u30.load_script()
+        for ghost in ({"id": None, "name": "ghost"}, {"id": 0, "name": "zero"}, {"name": "no id"}):
+            cfg = {"agents": {"list": [ghost, {"id": "None", "name": "Real"}]}}
+            facts = mod.agent_facts(cfg, "none")
+            self.assertEqual(facts["positions"]["entryIndex"], 1, ghost)
+            self.assertTrue(facts["was_list"], ghost)
+
     def test_an_agent_with_an_empty_row_is_live_for_undo_too(self):
         """--undo leaves a dropped allow list alone when it named an agent that is still
         live; agents.entries.<id> = {} is one."""
@@ -206,6 +226,57 @@ class Rule(Box):
         del cfg["agents"]["entries"]["main"]["subagents"]["allowAgents"]
         self.assertFalse(mod.put_refs(cfg, refs))
         self.assertEqual(cfg["agents"]["entries"]["main"]["subagents"], {})
+
+
+class NoneAgent(Box):
+    """An agent literally named none (spelled None in the roster), with an id-less
+    ghost row ahead of it in every config copy."""
+
+    GHOST = {"id": None, "name": "ghost"}
+
+    def make_none(self):
+        self.build("list", db=False)
+
+        def rename(cfg):
+            def swap(value):
+                if isinstance(value, str) and value.strip().lower() == A:
+                    return "None"
+                if isinstance(value, list):
+                    return [swap(v) for v in value]
+                if isinstance(value, dict):
+                    return {k: swap(v) for k, v in value.items()}
+                return value
+            cfg.update(swap(cfg))
+            cfg["agents"]["list"].insert(0, dict(self.GHOST))
+
+        for suffix in COPIES:
+            self.edit(rename, suffix)
+        (self.root / "agents" / A).rename(self.root / "agents" / "none")
+        self.before = self.dump()
+
+    def test_retiring_none_leaves_the_ghost_and_undo_restores_exactly(self):
+        class Forgets:  # a gateway that only forgets the id
+            clock, listed = 0, True
+
+            def run(self, args, timeout=120, env=None):
+                if args[1:3] == ["agents", "list"]:
+                    return 0, json.dumps({"agents": ["none"] if self.listed else []})
+                self.listed = False
+                return 0, "ok"
+
+        self.make_none()
+        gateway = Forgets()
+        code, out = self.run_script(gateway, "--agent", "none", "--force")
+        self.assertEqual(code, 0, out)
+        for suffix in COPIES:
+            rows = self.cfg(suffix)["agents"]["list"]
+            self.assertEqual(rows[0], self.GHOST, suffix)
+            self.assertFalse(any(isinstance(r, dict) and r.get("id")
+                                 and str(r["id"]).lower() == "none" for r in rows), suffix)
+            self.assertIsNone(telegram(self.cfg(suffix))["accounts"].get("desk-a"), suffix)
+        code, out = self.run_script(gateway, "--agent", "none", "--undo")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.dump(), self.before)
 
 
 class ControlsPassBeforeTheFixToo(Box):

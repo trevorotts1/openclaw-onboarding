@@ -280,7 +280,7 @@ def drop_entry(cfg, agent_id):
             return True
     lst = (cfg.get("agents") or {}).get("list")
     for i, row in enumerate(lst or []):
-        if isinstance(row, dict) and str(row.get("id", "")).lower() == agent_id.lower():
+        if isinstance(row, dict) and row.get("id") and str(row["id"]).lower() == agent_id.lower():
             del lst[i]
             return True
     return False
@@ -1051,7 +1051,7 @@ def agent_facts(cfg, agent_id):
     ids = [k.lower() for k in entries_of(cfg)]
     was_list = entry is not None and low not in ids
     if was_list:
-        ids = [str(r.get("id", "")).lower() if isinstance(r, dict) else "" for r in cfg["agents"]["list"]]
+        ids = [str(r["id"]).lower() if isinstance(r, dict) and r.get("id") else "" for r in cfg["agents"]["list"]]
     rows = cfg.get("bindings") if isinstance(cfg.get("bindings"), list) else []
     mine = [{"index": i, "binding": b} for i, b in enumerate(rows)
             if isinstance(b, dict) and str(b.get("agentId") or "").lower() == low]
