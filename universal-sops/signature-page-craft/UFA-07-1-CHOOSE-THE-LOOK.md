@@ -1,0 +1,1 @@
+../../23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/signature-page-craft/UFA-07-1-CHOOSE-THE-LOOK.md
