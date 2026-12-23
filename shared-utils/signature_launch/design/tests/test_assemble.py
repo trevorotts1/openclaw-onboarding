@@ -706,6 +706,40 @@ class FragmentSkill6Accepts(CleanBuild):
         self.assertIn("Convert & Flow media address", str(caught.exception))
         self.assertIn("IMG-001", str(caught.exception))
 
+    # D13FU1-A2 / D13FU1-A3: the media-address rule starts at /msgsndr/ and requires https.
+    MEDIA_ADDRESSES = {
+        "https://storage.googleapis.com/msgsndr/fixture-location/media/IMG-001.png": True,
+        "//storage.googleapis.com/msgsndr/loc123/media/hero.png": True,
+        "https://storage.googleapis.com/other-bucket/msgsndr/a.png": False,
+        "https://storage.googleapis.com/other/x.png": False,
+        "http://storage.googleapis.com/msgsndr/loc123/media/hero.png": False,
+        "https://storage.googleapis.com/msgsndr": False,
+        "https://images.leadconnectorhq.com/media/hero.png": True,
+        "//images.leadconnectorhq.com/x.png": True,
+        "https://media.example.test/fixture/IMG-001.png": False,
+        "https://evil.example/msgsndr/a.png": False,
+        "data:image/png;base64,AAAA": False,
+        "": False,
+    }
+
+    def test_d13fu1_a2_the_assembler_and_skill_6_apply_one_media_address_rule(self):
+        for address, expected in self.MEDIA_ADDRESSES.items():
+            self.assertEqual(assemble._is_ghl_media_url(address),
+                             ghl_rest_canvas.is_ghl_media_url(address), address)
+            self.assertEqual(assemble._is_ghl_media_url(address), expected, address)
+
+    def test_d13fu1_a3_a_msgsndr_path_below_another_gcs_bucket_stops_the_build_by_name(self):
+        fixture = self.make()
+        map_path = fixture.root / "image-map-upload" / "image-map.json"
+        data = json.loads(map_path.read_text(encoding="utf-8"))
+        entry = data["images"][0]
+        entry["ghl_media_url"] = "https://storage.googleapis.com/other-bucket/msgsndr/a.png"
+        map_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(assemble.BuildError) as caught:
+            fixture.built()
+        self.assertIn("Convert & Flow media address", str(caught.exception))
+        self.assertIn(entry["id"], str(caught.exception))
+
 
 # ---- D13-A6 --------------------------------------------------------------------------------------
 class DesignSystemOneRefuses(CleanBuild):
