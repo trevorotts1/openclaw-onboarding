@@ -55,7 +55,7 @@
    "type": "object",
    "properties": {
     "text": {"type": "string", "minLength": 1},
-    "lines": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "lines": {"type": "array", "items": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"$ref": "#/$defs/links_payload/properties/lines/items"}]}},
     "audiences": {
      "type": "array",
      "items": {
