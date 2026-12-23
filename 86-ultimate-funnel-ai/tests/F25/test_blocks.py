@@ -21,6 +21,11 @@ def section(name, words, chars):
     return f'<section id="{name}"><h2>Section {name} heading</h2><p>{body[:chars]}</p></section>\n'
 
 
+def twin(name, words):
+    """A section big enough to be a block of its own; its filler is the same in every one."""
+    return f'<section id="{name}">{words}<p>{"lorem ipsum dolor sit amet " * 4500}</p></section>\n'
+
+
 class TestBlockPlan(unittest.TestCase):
     def plan(self, code, key="solo", existing=0):
         return blocks.plan_blocks(code, key, existing)
@@ -156,6 +161,36 @@ class TestBlockPlan(unittest.TestCase):
     def test_an_unclosed_top_level_tag_is_refused(self):
         with self.assertRaises(blocks.BlockPlanError):
             self.plan("<section id=\"a\"><p>Never closed</p>")
+
+    def test_sections_opening_with_the_same_heading_get_markers_found_once_on_the_whole_page(self):
+        code = STYLE + twin("one", "<h2>Save your seat</h2><p>Tuesday evening class</p><p>Save this page.</p>") \
+            + twin("two", "<h2>Save your seat</h2><p>Questions before you join</p>")
+        plan = self.plan(code)
+        page = blocks.visible_text(code)
+        self.assertEqual(2, len(plan["blocks"]))
+        for block in plan["blocks"]:
+            self.assertEqual(1, page.count(block["marker"]), block["marker"])
+            self.assertIn(block["marker"], blocks.visible_text(block["code"]))
+        self.assertEqual(["Tuesday evening class", "Questions before you join"], [b["marker"] for b in plan["blocks"]])
+        self.assertEqual(code, "".join(b["code"] for b in plan["blocks"]))
+
+    def test_a_block_with_no_words_of_its_own_is_refused_by_number(self):
+        code = STYLE + twin("one", "<h2>Save your seat</h2><p>Tuesday evening class</p>") + twin("two", "<h2>Save your seat</h2>")
+        with self.assertRaises(blocks.BlockPlanError) as caught:
+            self.plan(code)
+        self.assertEqual("block 2 has no words that appear only once on the page", str(caught.exception))
+
+    def test_the_name_of_a_character_code_is_never_a_marker(self):
+        # A visitor sees "Q&A", never "amp"; the only "amp" a visitor can see is inside block 1's "example".
+        code = STYLE + twin("one", "<h2>One example</h2>") + twin("two", "<h2>Q&amp;A</h2><p>Ask before you join</p>")
+        self.assertEqual(["One example", "Ask before you join"], [b["marker"] for b in self.plan(code)["blocks"]])
+
+    def test_markers_that_were_already_unique_stay_the_same(self):
+        long_words = "This paragraph is the first thing in its block and " + "runs on well past the marker's own length, " * 4
+        code = STYLE + twin("one", "<h2>Section one heading</h2>") + twin("two", f"<p>{long_words}</p>") \
+            + twin("three", "<h2>Tomas &amp; Ana teach</h2>")
+        self.assertEqual(["Section one heading", long_words[:120].rstrip(), "Tomas"],
+                         [b["marker"] for b in self.plan(code)["blocks"]])
 
     def test_public_plan_leaves_the_code_out(self):
         plan = self.plan(STYLE + section("hero", "a", 100))
