@@ -130,8 +130,8 @@ grep -q 'A3 CONTENT-GATE FAILED' "$US" && grep -q 'A2.5 EARLY CONTENT-GATE FAILE
   && ok "all three gate failure reports preserved verbatim" \
   || bad "a gate failure report was altered or removed"
 n_conv="$(grep -cE '^[[:space:]]*oc_convert_core_company convert( |$)' "$US")"
-[ "$n_conv" = "3" ] && ok "convert call sites: guard + helper + WS20 step-6 (n=$n_conv)" \
-  || bad "convert call-site count changed (n=$n_conv, want 3)"
+[ "$n_conv" = "4" ] && ok "convert call sites: guard + helper + WS20 step-6 + U35 second pass (n=$n_conv)" \
+  || bad "convert call-site count changed (n=$n_conv, want 4)"
 bash -n "$US" && ok "update-skills.sh syntax clean" || bad "update-skills.sh syntax broken"
 
 exit $fail

@@ -460,6 +460,45 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out); self.assertIn("expected CEO agent missing", out)
         self.assertIn("READY-CHECK: NOT READY", out)
 
+    # U35: the shape every converted box in the Dec 23 roll showed: build-state marker core-v1/retired, receipt
+    # completed, live == expected, and a kept list without dept-master-orchestrator because it IS the CEO there.
+    def consolidate(self, phase="retired", completed=True, drop_main=True):
+        cfgp = self.root / "openclaw.json"; cfg = json.loads(cfgp.read_text())
+        if drop_main:
+            del cfg["agents"]["entries"]["main"]
+            cfg["agents"]["list"] = [r for r in cfg["agents"]["list"] if r["id"] != "main"]
+            cfgp.write_text(json.dumps(cfg))
+        sp = self.root / "workspace" / ".workforce-build-state.json"
+        sp.write_text(json.dumps(dict(json.loads(sp.read_text()), rosterModel="core-v1", coreCompanyPhase=phase)))
+        rp = self.root / "workspace" / ".core-company-convert.receipt.json"; rec = json.loads(rp.read_text())
+        rec["kept"] = [k for k in rec["kept"] if k["id"] != "dept-master-orchestrator"]
+        rp.write_text(json.dumps(dict(rec, completed=completed)))
+    def test_u35_consolidated_box_ceo_is_the_master_orchestrator(self):
+        self.consolidate()
+        rc, out = self.verify(self.snap("before.json"))
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
+    def test_u35_consolidated_box_with_main_beside_the_ceo_is_ready(self):
+        self.consolidate(drop_main=False)
+        rc, out = self.verify(self.snap("before.json"))
+        self.assertEqual(rc, 0, out); self.assertNotIn("shipped specialty agents still live", out)
+    def test_u35_unfinished_conversion_still_needs_main(self):
+        for phase, completed in (("retired", False), ("added", True)):
+            with self.subTest(phase=phase, completed=completed):
+                self.tearDown(); self.setUp()
+                self.consolidate(phase, completed)
+                rc, out = self.verify(self.snap("before.json"))
+                self.assertEqual(rc, 1, out); self.assertIn("expected CEO agent missing (main)", out)
+                self.assertIn("shipped specialty agents still live: dept-master-orchestrator", out)
+    def test_u35_consolidated_box_that_lost_main_or_kept_a_stray_is_not_ready(self):
+        self.consolidate(drop_main=False)
+        before = self.snap("before.json")
+        self.consolidate()                       # `main` was live before the roll and is gone after it
+        cfgp = self.root / "openclaw.json"; cfg = json.loads(cfgp.read_text())
+        cfg["agents"]["entries"]["dept-graphics"] = {"name": "Graphics"}; cfgp.write_text(json.dumps(cfg))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out); self.assertIn("expected CEO agent missing (main)", out)
+        self.assertRegex(out, r"shipped specialty agents still live: dept-graphics(\n|$)")
+
     def test_z07_retained_presentations_missing_is_not_ready(self):
         # False green 2: retained Presentations gone. The old gate used `kept`
         # only to EXEMPT, never to require.
