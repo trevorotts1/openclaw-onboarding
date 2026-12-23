@@ -14,7 +14,8 @@ scheduler (F50) stored for that same client, run and period.
 
 Anything unresolved (a missing, uncounted or stale source, a failed read, an unmatched claim id, or
 two currencies across sources) leaves `trusted` false, which freezes downstream decisions until the
-measurements are verified.
+measurements are verified. A source with no live reader yet raises `NotConnected`; the report says
+"<name>: not connected" and gives it no total, verdict or match, and nought is never read in its place.
 """
 from __future__ import annotations
 
@@ -29,6 +30,11 @@ ID_SCHEMA, ID_FILE = validate.resolve("#/$defs/id", "common.json")
 PERIOD_SCHEMA, PERIOD_FILE = validate.resolve("#/$defs/period", "common.json")
 DEFAULT_STALE_AFTER = timedelta(hours=24)
 _MISSING = object()
+NOT_CONNECTED = "not connected"
+
+class NotConnected(Refusal):
+    """A source no live reader is connected to yet: it has no count, and its absence is not zero."""
+    code = "not_connected"
 
 
 def _plain(text):
@@ -104,7 +110,8 @@ class Reconciler:
             reading, error = self._read(source["read"], client_id, run_id, asked)
             readings[name] = reading
             if reading is None:
-                why = f"could not be read ({error})" if error else "not reported for this period"
+                why = (NOT_CONNECTED if error == NOT_CONNECTED else
+                       f"could not be read ({error})" if error else "not reported for this period")
                 gaps.append(f"{name}: {why}")
             else:
                 if self._is_stale(reading["read_at"]):
@@ -178,6 +185,8 @@ class Reconciler:
     def _read(self, read, client_id, run_id, period):
         try:
             reading = read(client_id, run_id, dict(period))
+        except NotConnected:  # no live reader yet: said in plain words, never a count
+            return None, NOT_CONNECTED
         except Exception as exc:  # a source that is down is missing; its count is never zero
             return None, type(exc).__name__
         if reading is None:

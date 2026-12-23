@@ -1,6 +1,7 @@
 """F60-A1, A2, A3 and A7: the composition root itself: every handler wired, nothing started, nothing outside the host."""
 from __future__ import annotations
 
+import ast
 import inspect
 import sys
 import unittest
@@ -98,6 +99,35 @@ class TestTheCompositionRoot(World):
                 if line.startswith(("from ", "import ")) and "ufa" not in line:
                     self.assertNotIn("requests", line, name)
                     self.assertNotIn("subprocess", line, name)
+
+    def test_a5_every_public_method_of_counting_is_reached_from_a_registered_command_the_count_script_or_a_scheduled_job(self):
+        """INT1FU4-A5: no join of joins.Counting is left with no real caller: each has a registered command, the count script or the daily import job."""
+        from ufa.campaign.composition import joins
+        public = sorted(name for name, member in vars(joins.Counting).items() if not name.startswith("_") and callable(member))
+        self.assertEqual(["arms", "attendance", "booking", "payment", "sign_up", "sign_ups"], public)
+        my = ENGINE / "ufa" / "campaign"
+        sources = {"a registered command": my / "composition" / "own_actions.py",
+                   "the count script or a scheduled job": my / "composition" / "joins.py",
+                   "the count script": my / "commands" / "count.py"}
+        reached = {}
+        for channel, path in sources.items():
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in public:
+                    base = node.func.value
+                    owner = base.id if isinstance(base, ast.Name) else getattr(base, "attr", "")
+                    if "counting" in owner.lower():
+                        reached.setdefault(node.func.attr, set()).add(channel)
+        self.assertEqual(public, sorted(reached), "every public method of joins.Counting has a caller outside tests")
+        self.assertIn("a registered command", reached["arms"])  # test.decide reads the split's counts through arms
+        self.assertIn("the count script or a scheduled job", reached["sign_ups"])  # the daily import job says the sign-ups by version
+        for kind in ("sign_up", "payment", "booking", "attendance"):
+            self.assertIn("the count script or a scheduled job", reached[kind], kind)  # count_record, for the count script and the daily import
+        count_text = sources["the count script"].read_text(encoding="utf-8")
+        self.assertIn("count_record", count_text)
+        joins_text = sources["the count script or a scheduled job"].read_text(encoding="utf-8")
+        self.assertIn("class DailyImport(Scheduler)", joins_text)
+        self.assertIn('HANDED_OVER = "convert_and_flow_records"', joins_text)  # the host's own handed-over method
+        self.assertIs(joins.DailyImport, type(self.engine.scheduler))
 
     def test_a3_putting_the_engine_together_runs_nothing(self):
         self.assertEqual([], self.host.children)
