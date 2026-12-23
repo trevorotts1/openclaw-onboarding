@@ -13,6 +13,7 @@ visitor sees lives in the client's own Convert & Flow account.
 - 01-B: the page plan is saved.
 - 04-A: the form copy for this page version exists.
 - 07-1-A: the look is chosen and the client approved the Design Board.
+- Skill 71's intake for this run is answered: the client chose design style A, B or C and the client's brand file is in the run folder.
 - 07-2-A, for a repair: the exact lines that failed the look. Start at step 3.
 - 07-2-B, before a draft goes in: the look passed.
 - 07-3-A, for a test: one idea for Version B, with its reason. Build it with `page.build_version_b`, then go to step 2.

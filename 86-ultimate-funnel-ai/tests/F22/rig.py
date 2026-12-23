@@ -29,6 +29,7 @@ PNG_1440 = b"\x89PNG\r\n\x1a\ndesktop-preview"
 DESIGN_RECORD = {"layout": "cover-story", "direction": "bold-stage", "token_version": "1.0.0",
                  "sections": ["hero", "close"]}
 FONT_MAP = b'{"fonts": {"display": "Test Serif", "body": "Test Sans", "accent": "Test Script"}}\n'
+INTAKE = b'{"design_style": "A", "design_style_source": "client_choice", "brand_file": "private/brand.json"}\n'
 
 FIXTURE_HTML = """<!doctype html>
 <html lang="en">
@@ -159,7 +160,7 @@ class ScriptedSkill71Host(stand_ins.OpenClawHostStandIn):
         html = self.html if self.html is not None else FIXTURE_HTML
         (run_dir / "responsive-html").mkdir(parents=True, exist_ok=True)
         (run_dir / "responsive-html" / "index.html").write_text(html, encoding="utf-8")
-        (run_dir / "responsive-html" / "paste-ready.html").write_text(self.paste if self.paste is not None else html, encoding="utf-8")
+        (run_dir / "responsive-html" / "page.txt").write_text(self.paste if self.paste is not None else html, encoding="utf-8")
         (run_dir / "design-record.json").write_text(json.dumps(self.design_record), encoding="utf-8")
         self._write_run_events(run_dir)
 
@@ -201,7 +202,13 @@ class ScriptedSkill71Host(stand_ins.OpenClawHostStandIn):
             intake = {"page_version": flag("--page-version"), "copy_version": flag("--copy-version"),
                       "page_kind": flag("--page-kind"), "design_system": int(flag("--design-system") or 0),
                       "traffic_temperature": flag("--traffic-temperature"),
-                      "brand_file": "assets/brand/blackceo-brand.json", "image_cap": int(flag("--image-cap") or 0)}
+                      "brand_file": flag("--brand-file") or ("brand/client-brand.json" if flag("--answers-file")
+                                                             else "assets/brand/blackceo-brand.json"),
+                      "image_cap": int(flag("--image-cap") or 0)}
+            if flag("--design-style"):
+                intake.update(design_style=flag("--design-style"), design_style_source=flag("--design-style-source"))
+            if flag("--answers-file"):
+                intake["answers_file"] = flag("--answers-file")
             if flag("--ad-match"):
                 intake["ad_match"] = json.loads(Path(flag("--ad-match")).read_text(encoding="utf-8"))
             if flag("--handoff-form-id"):
@@ -325,7 +332,7 @@ def seed_page(case, host, store, *, html=None, paste=None, page_key="solo", vers
 
 class Rig:
     def __init__(self, case, *, world="works", seed=True, skills=True, store_seed=True, reporter=None,
-                 host_class=None, html=None, look_plan=None, font_map=True, **host_kw):
+                 host_class=None, html=None, look_plan=None, font_map=True, intake=True, **host_kw):
         self.workspace = tempfile.mkdtemp(prefix="ufa-f22-")
         case.addCleanup(lambda: shutil.rmtree(self.workspace, ignore_errors=True))
         skill_dir = Path(self.workspace) / "skill71"
@@ -341,6 +348,8 @@ class Rig:
         self.host = (host_class or ScriptedSkill71Host)(self.workspace, world=world, **host_kw)
         if font_map:  # what Skill 71's font-action-plan stage leaves in the run before a page is assembled
             self.host.keep_file(CLIENT, RUN, "font-action-plan/font-map.json", FONT_MAP)
+        if intake:  # what the client chose at Skill 71's intake
+            self.host.keep_file(CLIENT, RUN, "intake.json", INTAKE)
         self.reporter = reporter if reporter is not None else stand_ins.StageReporterStandIn()
         self.store = stand_ins.StoreStandIn(host=self.host, now=self.clock, stage_reporter=self.reporter)
         self.adapter = Skill71Adapter(self.host, self.store, now=self.clock)

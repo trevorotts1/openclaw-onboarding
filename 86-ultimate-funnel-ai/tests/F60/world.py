@@ -104,6 +104,7 @@ class World(unittest.TestCase):
         self.host.keep_file(CLIENT, RUN, "profile/workforce-interview-answers.md", PROFILE.encode("utf-8"))
         self.host.keep_file(CLIENT, RUN, "image-map-upload/image-map.json", b'{"images": []}\n')
         self.host.keep_file(CLIENT, RUN, "font-action-plan/font-map.json", rig.FONT_MAP)  # what Skill 71's font stage leaves
+        self.host.keep_file(CLIENT, RUN, "intake.json", rig.INTAKE)  # what the client chose at Skill 71's intake
         for page_key in ("solo", "contracts", "creators"):  # the approved words idea B0 needs (F22FU6)
             self.host.keep_file(CLIENT, RUN, f"page/{page_key}/version-b-changes.json",
                                 b'{"form_headline": "Save your place."}\n')
