@@ -32,7 +32,8 @@
     "scripts/retire-agent.py",
     "scripts/test_retire_agent.py",
     "shared-utils/gateway_delete_reply.py",
-    "tests/unit/dec22-u28-retire-agent-slow-gateway-delete.test.py"
+    "tests/unit/dec22-u28-retire-agent-slow-gateway-delete.test.py",
+    "tests/unit/dec22-u30-retire-undo-retire.test.py"
    ]
   },
   "pull_request": {
@@ -62,7 +63,8 @@
     "scripts/retire-agent.py",
     "scripts/test_retire_agent.py",
     "shared-utils/gateway_delete_reply.py",
-    "tests/unit/dec22-u28-retire-agent-slow-gateway-delete.test.py"
+    "tests/unit/dec22-u28-retire-agent-slow-gateway-delete.test.py",
+    "tests/unit/dec22-u30-retire-undo-retire.test.py"
    ]
   }
  }

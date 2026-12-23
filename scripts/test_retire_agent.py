@@ -478,11 +478,17 @@ sys.exit(1)
     def _duplicate(self, root, agent_id, newer):
         """Copy-era duplicate: agents/<id> survives beside agents-retired/<id>.
 
+        The config no longer names the agent: one it still names is live, and
+        U30 never merges a live agent away.
         MEMORY.md diverges (set mtime by `newer`); sessions/s1.json identical;
         extra.txt source-only; destonly.txt dest-only. Returns both folders.
         """
         src = root / "agents" / agent_id
         dest = root / "agents-retired" / agent_id
+        for suffix in ("", ".bak", ".last-good"):
+            cfg = json.loads(Path(str(root / "openclaw.json") + suffix).read_text())
+            del cfg["agents"]["entries"][agent_id]
+            write_json(str(root / "openclaw.json") + suffix, cfg)
         shutil.copytree(src, dest)
         (src / "extra.txt").write_text("source only\n", encoding="utf-8")
         (dest / "destonly.txt").write_text("dest only\n", encoding="utf-8")
