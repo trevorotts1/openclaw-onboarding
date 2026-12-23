@@ -109,7 +109,9 @@ folder. Settings, secrets and other skills' folders are never written by this sk
 
    Exit 2 means installed with missing prerequisites and is informational. The
    prerequisites are listed by name, never by value, in `PREREQS.json`: `python3`,
-   `jsonschema`, Skills 6, 44 and 71 at minimum versions, `GOHIGHLEVEL_LOCATION_ID`,
+   `jsonschema`, Skills 6, 44 and 71 at minimum versions (required), the job skills the
+   engine calls when a campaign needs them (Skills 5, 23, 29, 36, 38, 45, 48, 49, 50, 55,
+   56, 66, 74 and 83, optional), `GOHIGHLEVEL_LOCATION_ID`,
    `GOHIGHLEVEL_ALLOWED_LOCATION_IDS` and `GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN`.
    Nothing outside Convert & Flow is a prerequisite: no hosting account, no hosting
    token and no Skill 8.
@@ -117,7 +119,8 @@ folder. Settings, secrets and other skills' folders are never written by this sk
 3. **Confirm the folder is complete.** These files must exist inside the skill folder:
    `SKILL.md`, `INSTALL.md`, `INSTRUCTIONS.md`, `EXAMPLES.md`, `CORE_UPDATES.md`,
    `QC.md`, `PREREQS.json`, `skill-version.txt`, `CHANGELOG.md`,
-   `ultimate-funnel-ai.skill`, `ufa/core/contracts/INDEX.md` and `tests/F01/`.
+   `ultimate-funnel-ai.skill`, `docs/role-library-import-plan.md`,
+   `ufa/core/contracts/INDEX.md` and `tests/F01/`.
 4. **Check the version pair.**
 
    ```bash
@@ -139,20 +142,45 @@ folder. Settings, secrets and other skills' folders are never written by this sk
 
 | Skill | Folder | Minimum version this skill was written against |
 | --- | --- | --- |
-| Skill 6 | `06-ghl-install-pages` | `v27.1.121` |
+| Skill 6 | `06-ghl-install-pages` | `v27.1.122` |
 | Skill 44 | `44-convert-and-flow-operator` | `v2.1.55` |
-| Skill 71 | `71-blackceo-signature-page` | `1.3.41` |
+| Skill 71 | `71-blackceo-signature-page` | `1.3.42` |
+
+The optional job skills (their minimum versions are in `PREREQS.json`) are called only when
+a campaign asks for their job: Skill 48 for ad batches, Skill 49 and Skill 56 for multi-step
+and direct-response funnels, Skill 23 for the whole-funnel order of work, Skill 55 for offer
+facts, Skills 45, 66 and 74 for ad pictures, Skill 50 for follow-up words, Skill 38 for
+conversations, and Skill 83 for a seasonal launch. Skills 5, 29 and 36 are reported access
+doors and list readers; they are prerequisites that are reported on, never called to do work.
 
 A later version of any of them is fine. A missing skill folder is reported by the
 prerequisite checker and never filled in silently.
 
+## Operating procedures and the role-library import
+
+Seven operating procedures govern the handoffs between specialists. They live outside this
+skill folder and arrive with the updater's `universal-sops/` refresh:
+
+| Procedure | Installed path |
+| --- | --- |
+| UFA-01 to UFA-06 | `universal-sops/funnel-optimization/` |
+| UFA-07 (three pages) | `universal-sops/signature-page-craft/`, with part 3 also linked from `universal-sops/funnel-optimization/` |
+
+The skill-department map points Skill 86 at the `funnel-optimization` cluster
+(`execution_sops`), and each procedure names one owner role that already exists: no new
+department and no new role. To bring the role library into Command Center without losing
+client-authored work, follow `docs/role-library-import-plan.md`: update first, preview the
+import path, then import with pruning off.
+
 ## Update and rollback
 
-The weekly updater replaces the installed `86-ultimate-funnel-ai/` folder from the
-repository. Nothing of this skill lives outside that folder except records the engine
-writes into the store and files under the run's workspace folder, so replacing the
-folder loses nothing. To roll back, restore the previous copy of the folder; the
-`CHANGELOG.md` inside it names what changed.
+The weekly updater (`update-skills.sh`, the numbered-folder path) replaces the installed
+`86-ultimate-funnel-ai/` folder from the repository and refreshes the `universal-sops/`
+tree in the same run, so the procedures above land with the skill. Nothing of this skill
+lives outside that folder except records the engine writes into the store, files under the
+run's workspace folder, and the procedures in `universal-sops/`, so replacing the folder
+and the tree loses nothing. To roll back, restore the previous copy of the folder and of
+`universal-sops/`; the `CHANGELOG.md` inside the skill folder names what changed.
 
 ## Not part of this install
 

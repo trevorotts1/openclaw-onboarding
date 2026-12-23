@@ -28,13 +28,13 @@
     {
       "id": "skill-06-ghl-install-pages",
       "type": "skill",
-      "label": "Skill 6 - GHL Install Pages, at least v27.1.121 (puts every page, code block, form and split test into Convert & Flow; the browser and publish gate)",
+      "label": "Skill 6 - GHL Install Pages, at least v27.1.122 (puts every page, code block, form and split test into Convert & Flow; the browser and publish gate)",
       "check": {
         "skill": "06-ghl-install-pages",
-        "minVersion": "27.1.121"
+        "minVersion": "27.1.122"
       },
       "severity": "required",
-      "satisfy": "Install Skill 6 (06-ghl-install-pages) from the same onboarding package. Check its skill-version.txt is at least 27.1.121. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+      "satisfy": "Install Skill 6 (06-ghl-install-pages) from the same onboarding package. Check its skill-version.txt is at least 27.1.122. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
     },
     {
       "id": "skill-44-convert-and-flow-operator",
@@ -50,13 +50,13 @@
     {
       "id": "skill-71-blackceo-signature-page",
       "type": "skill",
-      "label": "Skill 71 - BlackCEO Signature Page, at least 1.3.41 (one landing page with design system 2, the look and Version B)",
+      "label": "Skill 71 - BlackCEO Signature Page, at least 1.3.42 (one landing page with design system 2, the look and Version B)",
       "check": {
         "skill": "71-blackceo-signature-page",
-        "minVersion": "1.3.41"
+        "minVersion": "1.3.42"
       },
       "severity": "required",
-      "satisfy": "Install Skill 71 (71-blackceo-signature-page) from the same onboarding package. Check its skill-version.txt is at least 1.3.41. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+      "satisfy": "Install Skill 71 (71-blackceo-signature-page) from the same onboarding package. Check its skill-version.txt is at least 1.3.42. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
     },
     {
       "id": "cred-ghl-location-id",
@@ -87,6 +87,160 @@
       },
       "severity": "required",
       "satisfy": "Add GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN=<token> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Aliases GHL_FIREBASE_REFRESH_TOKEN and FIREBASE_REFRESH_TOKEN resolve to the same value. Skill 44 needs it for workflow writes."
+    },
+    {
+      "id": "skill-48-facebook-ad-generator",
+      "type": "skill",
+      "label": "Skill 48 - Facebook Ad Generator, at least v2.0.18 (the batch of ten, the ad texts and the brief)",
+      "check": {
+        "skill": "48-facebook-ad-generator",
+        "minVersion": "2.0.18"
+      },
+      "severity": "optional",
+      "satisfy": "Install 48-facebook-ad-generator from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.0.18. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-49-signature-funnel",
+      "type": "skill",
+      "label": "Skill 49 - Signature Funnel, at least v2.1.71 (a funnel of several steps)",
+      "check": {
+        "skill": "49-signature-funnel",
+        "minVersion": "2.1.71"
+      },
+      "severity": "optional",
+      "satisfy": "Install 49-signature-funnel from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.1.71. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-23-ai-workforce-blueprint",
+      "type": "skill",
+      "label": "Skill 23 - AI Workforce Blueprint, at least 28.0.28 (the whole-funnel order of work)",
+      "check": {
+        "skill": "23-ai-workforce-blueprint",
+        "minVersion": "28.0.28"
+      },
+      "severity": "optional",
+      "satisfy": "Install 23-ai-workforce-blueprint from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 28.0.28. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-38-conversational-ai-system",
+      "type": "skill",
+      "label": "Skill 38 - Conversational AI System, at least v2.0.229 (conversation journeys)",
+      "check": {
+        "skill": "38-conversational-ai-system",
+        "minVersion": "2.0.229"
+      },
+      "severity": "optional",
+      "satisfy": "Install 38-conversational-ai-system from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.0.229. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-45-design-intelligence-library",
+      "type": "skill",
+      "label": "Skill 45 - Design Intelligence Library, at least v2.2.16 (ad picture direction)",
+      "check": {
+        "skill": "45-design-intelligence-library",
+        "minVersion": "2.2.16"
+      },
+      "severity": "optional",
+      "satisfy": "Install 45-design-intelligence-library from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.2.16. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-50-email-engine",
+      "type": "skill",
+      "label": "Skill 50 - Email Engine, at least v2.0.13 (follow-up email words, handed on as a draft)",
+      "check": {
+        "skill": "50-email-engine",
+        "minVersion": "2.0.13"
+      },
+      "severity": "optional",
+      "satisfy": "Install 50-email-engine from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.0.13. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-55-product-bio",
+      "type": "skill",
+      "label": "Skill 55 - Product Bio, at least v2.0.2 (offer facts, read before anything is asked)",
+      "check": {
+        "skill": "55-product-bio",
+        "minVersion": "2.0.2"
+      },
+      "severity": "optional",
+      "satisfy": "Install 55-product-bio from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.0.2. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-56-sales-page-assets",
+      "type": "skill",
+      "label": "Skill 56 - Sales Page Assets, at least v2.1.9 (a direct-response sales-page stack, when the owner picks that style)",
+      "check": {
+        "skill": "56-sales-page-assets",
+        "minVersion": "2.1.9"
+      },
+      "severity": "optional",
+      "satisfy": "Install 56-sales-page-assets from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.1.9. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-66-kie-image",
+      "type": "skill",
+      "label": "Skill 66 - Kie Image, at least v2.2.17 (which picture model fits)",
+      "check": {
+        "skill": "66-kie-image",
+        "minVersion": "2.2.17"
+      },
+      "severity": "optional",
+      "satisfy": "Install 66-kie-image from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.2.17. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-74-kie-live-adapter",
+      "type": "skill",
+      "label": "Skill 74 - Kie Live Adapter, at least v1.1.25 (the one paid picture job, and fetching what it made)",
+      "check": {
+        "skill": "74-kie-live-adapter",
+        "minVersion": "1.1.25"
+      },
+      "severity": "optional",
+      "satisfy": "Install 74-kie-live-adapter from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 1.1.25. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-83-black-friday-launcher",
+      "type": "skill",
+      "label": "Skill 83 - Black Friday Launcher, at least 0.2.46 (a seasonal launch sale; the request stays with that skill)",
+      "check": {
+        "skill": "83-black-friday-launcher",
+        "minVersion": "0.2.46"
+      },
+      "severity": "optional",
+      "satisfy": "Install 83-black-friday-launcher from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 0.2.46. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-05-ghl-setup",
+      "type": "skill",
+      "label": "Skill 5 - GHL Setup, at least v7.0.4 (access connection: a prerequisite reported on, never called to do work)",
+      "check": {
+        "skill": "05-ghl-setup",
+        "minVersion": "7.0.4"
+      },
+      "severity": "optional",
+      "satisfy": "Install 05-ghl-setup from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 7.0.4. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-29-ghl-convert-and-flow",
+      "type": "skill",
+      "label": "Skill 29 - GHL Convert and Flow, at least v7.0.2 (funnel and page lists a read that Skill 44 does not have; reported, never called for work)",
+      "check": {
+        "skill": "29-ghl-convert-and-flow",
+        "minVersion": "7.0.2"
+      },
+      "severity": "optional",
+      "satisfy": "Install 29-ghl-convert-and-flow from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 7.0.2. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
+    },
+    {
+      "id": "skill-36-ghl-mcp-setup",
+      "type": "skill",
+      "label": "Skill 36 - GHL MCP Setup, at least v2.0.13 (access doors: which door to try first; reported, never called for work)",
+      "check": {
+        "skill": "36-ghl-mcp-setup",
+        "minVersion": "2.0.13"
+      },
+      "severity": "optional",
+      "satisfy": "Install 36-ghl-mcp-setup from the same onboarding package when a campaign asks for its job. Check its skill-version.txt is at least 2.0.13. Verify with: bash shared-utils/check-skill-prereqs.sh <skills-dir>/86-ultimate-funnel-ai."
     }
   ]
 }
