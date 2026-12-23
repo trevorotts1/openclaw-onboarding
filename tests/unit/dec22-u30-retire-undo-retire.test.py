@@ -270,6 +270,12 @@ class Box(unittest.TestCase):
         if exact:
             self.assertEqual(self.dump(), self.before)
 
+    def merge_away(self):
+        """What the false "deduped" left: folder merged away, all else live."""
+        for child in list(self.home.iterdir()):
+            shutil.move(str(child), str(self.retired / child.name))
+        self.home.rmdir()
+
     def records(self):
         """Content of every retire record, wherever it is filed under the id."""
         return sorted((p.name, p.read_bytes(), stat.S_IMODE(p.stat().st_mode))
@@ -333,14 +339,11 @@ class RetireUndoRetire(Box):
         self.assertEqual((self.dump()["cron"], self.dump()["files"]), (self.before["cron"], self.before["files"]))
 
     def half_retire(self):
-        """What the false "deduped" left: folder merged away, all else live."""
         gateway = Gateway(self.root)
         self.retire(gateway)
         self.undo(gateway)
         self.age_records()
-        for child in list(self.home.iterdir()):
-            shutil.move(str(child), str(self.retired / child.name))
-        self.home.rmdir()
+        self.merge_away()
         return gateway
 
     def test_an_agent_the_false_dedupe_half_retired_is_finished_or_restored(self):
@@ -468,10 +471,9 @@ class SecondRetireAndTheGateway(Box):
                     self.undo(gateway)
 
     def test_a_refused_second_retire_changes_nothing(self):
-        for name, gateway_args, args, want in (
-                ("down", {"down": True}, (), 2),
-                ("refused", {"lands_after": NEVER, "reply": "Gateway call failed: refused"}, (), 2)):
-            with self.subTest(name):
+        down, refused = {"down": True}, {"lands_after": NEVER, "reply": "Gateway call failed: refused"}
+        for gateway_args, half in ((down, False), (refused, False), (down, True), (refused, True)):
+            with self.subTest(gateway=gateway_args, half=half):
                 self.build("entries")
                 for suffix in COPIES:  # nothing left that needs --force
                     self.edit(lambda cfg: (cfg.update(bindings=[b for b in cfg["bindings"] if b["agentId"] != A]),
@@ -483,9 +485,11 @@ class SecondRetireAndTheGateway(Box):
                 for step in ((), ("--undo",)):
                     code, out = self.run_script(Gateway(self.root), "--agent", A, *step)
                     self.assertEqual(code, 0, out)
+                if half:
+                    self.merge_away()
                 before = sha_tree(self.root)
-                code, out = self.run_script(Gateway(self.root, **gateway_args), "--agent", A, *args)
-                self.assertEqual(code, want, out)
+                code, out = self.run_script(Gateway(self.root, **gateway_args), "--agent", A)
+                self.assertEqual(code, 2, out)
                 self.assertEqual(sha_tree(self.root), before)
                 self.assertEqual([p.name for p in self.retired.parent.iterdir()], [A])
 
