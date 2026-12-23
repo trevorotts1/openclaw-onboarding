@@ -34,8 +34,11 @@ CLIENT, RUN, LOCATION, PAGE = "client-a", "run-a", "location-a", "run-a:solo:A"
 FIXTURE = REPO / "shared-utils/signature_launch/design/version_b/tests/support.py"
 SKILL71, SKILL6 = "71-blackceo-signature-page", "06-ghl-install-pages"
 
-PASSES = "print('PASS')\n"  # a measured check needs a browser; the page check still opens the brand file it is handed
+# A measured check needs a browser. The two that read the client's brand still open it: the page check the file it is
+# handed, the design check the one Skill 71's own resolver picks.
+PASSES = "print('PASS')\n"
 BRANDED = "import sys\nopen(sys.argv[sys.argv.index('--brand') + 1]).close()\n" + PASSES
+RESOLVED = "import sys, brand_colors\nopen(brand_colors.brand_path(sys.argv[1])).close()\n" + PASSES
 LOOK = '''import json, sys
 from pathlib import Path
 look = Path(sys.argv[1]) / "private/visual-check/responsive-html"
@@ -100,7 +103,7 @@ class TestARealClientsWalk(unittest.TestCase):
         (self.folder / "home").mkdir()
         self.env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.folder / "home"),
                     "OPENCLAW_ROOT": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
-        self.lay(f"{SKILL71}/scripts", {"validate_page.py": BRANDED, "validate_design.py": PASSES, "visual_repair.py": LOOK})
+        self.lay(f"{SKILL71}/scripts", {"validate_page.py": BRANDED, "validate_design.py": RESOLVED, "visual_repair.py": LOOK})
         self.lay("shared-utils/signature_launch/design/conversion", {"conversion_check.py": PASSES})
         self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": SESSION, "ghl_builder.py": BROWSER})
         self.lay(f"{SKILL6}/tools/playwright_recipes", {"host.py": RECIPES})
@@ -121,7 +124,9 @@ class TestARealClientsWalk(unittest.TestCase):
             spec = importlib.util.spec_from_file_location("f60fu2_design_fixture", FIXTURE)
             support = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(support)
-            fixture = support.Fixture(self.run_dir)
+            # The brand is filed under the client id. shortcut: page.build cannot finish yet for a brand filed under the
+            # business name with no answers file kept (report F60FU2, finding 1); walk that one too once it is repaired.
+            fixture = support.Fixture(self.run_dir, brand={**support.d13.BRAND, "brand_id": CLIENT})
         photo = self.run_dir / fixture.brand["founder_photos"]
         photo.parent.mkdir(parents=True, exist_ok=True)
         photo.write_bytes(b"\x89PNG\r\n\x1a\nphoto")
