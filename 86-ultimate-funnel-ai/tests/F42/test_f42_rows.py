@@ -161,6 +161,22 @@ class A2ProofIsNeverClaimed(unittest.TestCase):
         self.assertEqual("unknown", unknown["state"])
         self.assertIn(PHRASE, unknown["message"])
 
+    def test_a_long_child_failure_message_still_carries_the_proof_phrase(self):
+        for length in (244, 253, 290, 300):
+            with self.subTest(child_message_length=length):
+                parts = fx.build(state="planned")
+
+                def long_fail(command, n=length):
+                    return records.result_for(command, "failed", "x" * n, fx.AT,
+                                              failure_code="provider_refused",
+                                              recovery_action="Read what the provider says.")
+
+                parts.skill06.fail_on = {"funnels.split_variant:create_variant": long_fail}
+                result = ok(parts, "split.start")
+                self.assertEqual("failed", result["state"])
+                self.assertIn(PHRASE, result["message"])
+                self.assertLessEqual(len(result["message"]), 300)
+
     def test_recipe_success_is_not_functional_proof_until_owner_proof_is_stored(self):
         parts = fx.build(state="planned")
         started = ok(parts, "split.start")

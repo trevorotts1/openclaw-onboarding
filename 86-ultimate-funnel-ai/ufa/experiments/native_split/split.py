@@ -119,9 +119,9 @@ class Split:
                    for row in found)
 
     def _answer(self, command, state, message, *, proven_live, **more):
-        text = _line(message)
+        text, proof = _line(message), " " + PROVEN_PHRASE + "."
         if not proven_live and PROVEN_PHRASE not in text:
-            text = _line(text + " " + PROVEN_PHRASE + ".") if len(text) + 20 > LINE else text + " " + PROVEN_PHRASE + "."
+            text = text[:LINE - len(proof)].rstrip() + proof
         return records.result_for(command, state, text, self._at(), **more)
 
     def _not_authorized(self, command, proven_live, reason, message="This needs the owner's current yes for traffic routing."):
