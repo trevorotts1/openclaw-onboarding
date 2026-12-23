@@ -27,9 +27,11 @@ class GateDeadline(unittest.TestCase):
         self.skill.mkdir(parents=True)
         (self.skill / 'SKILL.md').write_text('---\nname: fixture\n---\n')
         self.write_executable(self.bin / 'openclaw', 'printf "Name: fixture\\nReady\\n"')
+        # Live-box layout: $HOME/.openclaw as the root keeps the workspace pin
+        # inside the bound home, so K3 pin containment honours it.
         self.env = dict(os.environ, HOME=str(self.root),
                         PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
-                        OPENCLAW_ROOT=str(self.root / 'openclaw'),
+                        OPENCLAW_ROOT=str(self.root / '.openclaw'),
                         OPENCLAW_WORKSPACE_ROOT=str(self.workspace),
                         OBS_SKILLS_INFO_TIMEOUT_SECONDS='1', OBS_QC_TIMEOUT_SECONDS='1')
 
