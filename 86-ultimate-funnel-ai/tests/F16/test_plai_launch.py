@@ -356,6 +356,51 @@ class TestLaunchOutcomes(unittest.TestCase):
         self.assertTrue(result["recovery_action"])
         self.assertEqual(0, mcp.calls.count("launch"), "a launch that cannot be recorded is never sent")
 
+    def test_two_launch_requests_that_overlap_send_one_launch(self):
+        """The second request is handled whole while the first is still reopening the draft."""
+        for label, sent_before in (("never launched", 0), ("rejected before", 1)):
+            mcp = FakeMcp(drafts={"draft-1": draft_fields_for()}, launch_answer={"refused": True})
+            plai = build(self, mcp=mcp)
+            if sent_before:
+                plai.handle(launch_command(command_id="command-0", request_key="request-0"))
+            mcp.launch_answer = {"platform_status": "submitted", "provider_ref": "campaign-4"}
+            read_draft, inner = mcp.read_draft, []
+
+            def read_while_another_launches(draft_ref):
+                mcp.read_draft = read_draft
+                inner.append(plai.handle(launch_command(command_id="command-2", request_key="request-2")))
+                return read_draft(draft_ref)
+
+            mcp.read_draft = read_while_another_launches
+            first = records.check("result", plai.handle(launch_command()))
+            second = records.check("result", inner[0])
+            self.assertEqual(sent_before + 1, mcp.calls.count("launch"), f"{label}: one draft is launched once")
+            self.assertEqual("done", second["state"], label)
+            self.assertEqual(("failed", "unavailable"), (first["state"], first["failure_code"]), label)
+            self.assertIn("nothing was sent", first["message"], label)
+            self.assertTrue(first["recovery_action"], label)
+            stored = self.store.find("client-a", "plai_launch")
+            self.assertEqual([("submitted", "request-2")],
+                             [(r["body"]["platform_status"], r["body"]["request_key"]) for r in stored], label)
+
+    def test_an_overlapping_request_with_the_same_key_is_not_sent_either(self):
+        """The other request has the same key and second, and still waits for PLAi's answer."""
+        mcp = FakeMcp(drafts={"draft-1": draft_fields_for()}, launch_answer=RuntimeError("no answer yet"))
+        plai = build(self, mcp=mcp)
+        read_draft = mcp.read_draft
+
+        def read_while_another_waits(draft_ref):
+            mcp.read_draft = read_draft
+            with self.assertRaises(RuntimeError):
+                plai.handle(launch_command(command_id="command-2"))
+            mcp.launch_answer = {"platform_status": "submitted", "provider_ref": "campaign-4"}
+            return read_draft(draft_ref)
+
+        mcp.read_draft = read_while_another_waits
+        result = records.check("result", plai.handle(launch_command()))
+        self.assertEqual(1, mcp.calls.count("launch"), "one draft is launched once")
+        self.assertEqual(("failed", "unavailable"), (result["state"], result["failure_code"]))
+
     def test_a_launch_whose_answer_never_came_is_unknown_and_is_not_sent_again(self):
         mcp = FakeMcp(drafts={"draft-1": draft_fields_for()}, launch_answer=TimeoutError("no answer"))
         plai = build(self, mcp=mcp)
