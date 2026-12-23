@@ -144,8 +144,8 @@ class ClientNameScanner:
 
     The guard's list holds sha256 hashes of full names, separator compounds, box slugs/hostnames
     (phrases), non-dictionary first names (tokens_ci) and first names inside identifiers
-    (tokens_ident). Dictionary-word title-case tokens are skipped: on a whole corpus they match
-    ordinary words such as Story or Wall. A distinctive first name that is part of a two-word
+    (tokens_ident). Dictionary-word title-case tokens are skipped: over a whole corpus they hit
+    common English words in titles and prose. A distinctive first name that is part of a two-word
     proper name is left to the phrase set, so a cited public figure in Skill 71's reference
     notes is not mistaken for a client; a standalone first name, a full name or a slug fails.
     """
@@ -405,37 +405,40 @@ class PackBuilderTests(unittest.TestCase):
                 dirs.add(parent)
                 parent = posixpath.dirname(parent)
         sources = {}
+        with tarfile.open(self.archive_a, "r:gz") as tar:
+            for member in tar:
+                if member.isfile() and member.name.endswith((".py", ".sh")):
+                    data = tar.extractfile(member).read()
+                    if b"\x00" not in data[:4096]:
+                        sources[member.name] = data.decode("utf-8", errors="ignore")
+        entry_points = self.manifest["entry_points"]
+        self.assertTrue({ep["skill"] for ep in entry_points} >=
+                        {"06-ghl-install-pages", "44-convert-and-flow-operator", "71-blackceo-signature-page"})
         needed_by_entry = []
+        needed_all: set[str] = set()
+        for ep in entry_points:
+            cwd = ep["cwd"]
+            argv = list(ep["argv"])
+            script = next((t for t in argv if isinstance(t, str) and t.endswith((".py", ".sh"))), None)
+            self.assertIsNotNone(script, f"entry point has no script: {ep}")
+            entry_rel = f"{cwd}/{script}"
+            self.assertIn(entry_rel, member_names, f"entry point missing from archive: {entry_rel}")
+            needed = {entry_rel}
+            for extra in ep.get("support") or []:
+                self.assertIn(extra, member_names, f"entry point support file missing from archive: {extra}")
+                needed.add(extra)
+            if script.endswith(".py"):
+                closure, missing = entry_import_closure(entry_rel, sources, member_names, dirs)
+                self.assertEqual(missing, [], f"{entry_rel} imports modules missing from the archive: {missing}")
+                self.assertTrue(closure <= member_names)
+                needed |= closure
+            needed_by_entry.append((ep, entry_rel, needed))
+            needed_all |= needed
         needed_bytes: dict[str, bytes] = {}
         with tarfile.open(self.archive_a, "r:gz") as tar:
-            for name in member_names:
-                if name.endswith(".py") or name.endswith(".sh"):
-                    data = tar.extractfile(name).read()
-                    if b"\x00" not in data[:4096]:
-                        sources[name] = data.decode("utf-8", errors="ignore")
-            entry_points = self.manifest["entry_points"]
-            self.assertTrue({ep["skill"] for ep in entry_points} >=
-                            {"06-ghl-install-pages", "44-convert-and-flow-operator", "71-blackceo-signature-page"})
-            for ep in entry_points:
-                cwd = ep["cwd"]
-                argv = list(ep["argv"])
-                script = next((t for t in argv if isinstance(t, str) and t.endswith((".py", ".sh"))), None)
-                self.assertIsNotNone(script, f"entry point has no script: {ep}")
-                entry_rel = f"{cwd}/{script}"
-                self.assertIn(entry_rel, member_names, f"entry point missing from archive: {entry_rel}")
-                needed = {entry_rel}
-                for extra in ep.get("support") or []:
-                    self.assertIn(extra, member_names, f"entry point support file missing from archive: {extra}")
-                    needed.add(extra)
-                if script.endswith(".py"):
-                    closure, missing = entry_import_closure(entry_rel, sources, member_names, dirs)
-                    self.assertEqual(missing, [], f"{entry_rel} imports modules missing from the archive: {missing}")
-                    self.assertTrue(closure <= member_names)
-                    needed |= closure
-                needed_by_entry.append((ep, entry_rel, needed))
-                for rel in needed:
-                    if rel not in needed_bytes:
-                        needed_bytes[rel] = tar.extractfile(rel).read()
+            for member in tar:
+                if member.isfile() and member.name in needed_all:
+                    needed_bytes[member.name] = tar.extractfile(member).read()
 
         unpacked = self.tmp / "unpacked"
         if unpacked.exists():
@@ -527,7 +530,7 @@ class PackBuilderTests(unittest.TestCase):
         included = {skill: 0 for skill in SKILL_PREFIXES}
         mismatches = []
         with tarfile.open(self.archive_a, "r:gz") as tar:
-            for member in tar.getmembers():
+            for member in tar:
                 if not member.isfile():
                     continue
                 prefix = next((p for p in SKILL_PREFIXES if member.name.startswith(p)), None)

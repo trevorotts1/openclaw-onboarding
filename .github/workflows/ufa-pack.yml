@@ -83,12 +83,14 @@ jobs:
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             tag="$GITHUB_REF_NAME"
+            target_args=(--verify-tag)
           else
             tag="ufa-pack-${GITHUB_SHA::12}"
+            target_args=(--target "$GITHUB_SHA")
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/pack/* --clobber
           else
-            gh release create "$tag" dist/pack/* --target "$GITHUB_SHA" --title "Ultimate Funnel AI pack $tag" \
+            gh release create "$tag" dist/pack/* "${target_args[@]}" --title "Ultimate Funnel AI pack $tag" \
               --notes "Ultimate Funnel AI engine pack built from $GITHUB_SHA. Archive, file digests and archive digest."
           fi
