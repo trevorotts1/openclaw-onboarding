@@ -19,6 +19,7 @@ ROOT = next(parent for parent in Path(__file__).resolve().parents
             if (parent / "shared-utils" / "signature_launch" / "design" / "assemble.py").is_file())
 sys.path.insert(0, str(SCRIPTS))
 import assemble_page  # noqa: E402
+import wireframe_spec  # noqa: E402
 
 
 def _load(name, path):
@@ -93,6 +94,52 @@ class AssemblePageCli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("last_layout", said)
         self.assertEqual(self.snapshot(), before)
+
+    # ---- D14FU1: the picture prompts and the page build read the last layout from intake.json -----
+    def second_page(self):
+        """Swap in the run of the client's next page: intake.json holds the last page's layout id."""
+        last = self.fixture.layout["id"]
+        following = FIXTURES.assemble.recipes.choose(self.fixture.brand, self.fixture.intake,
+                                                     self.fixture.direction, last)[0]
+        self.fixture = FIXTURES.Fixture(Path(self.tmp.name) / "second", layout_id=following["id"])
+        self.fixture.write("intake.json", dict(self.fixture.intake, last_layout=last,
+                                               brand_owner=self.fixture.brand["brand_id"]))
+        return last
+
+    def drawn_layouts(self):
+        """The ids of the layouts whose drawings are the ones layout_lines() gives the picture prompts."""
+        lines = wireframe_spec.layout_lines(self.fixture.root, {})
+        drawings = wireframe_spec.block_drawings()
+        return [one["id"] for one in FIXTURES.assemble.recipes.load()["layouts"]
+                if {row["section"]: drawings[row["block"]] for row in one["forms"][self.fixture.form]} == lines]
+
+    def test_d14fu1_a1_the_page_is_built_in_the_layout_the_picture_prompts_name_not_the_last_one(self):
+        last = self.second_page()
+        for flag in ([], ["--last-layout", last]):
+            with self.subTest(flag=flag):
+                code, said = run_cli([str(self.fixture.root), *flag])
+                self.assertEqual(code, 0, said)
+                record = json.loads((self.fixture.root / "responsive-html" / "design-record.json")
+                                    .read_text(encoding="utf-8"))
+                self.assertEqual([record["layout"]], self.drawn_layouts())
+                self.assertNotEqual(record["layout"], last)
+
+    def test_d14fu1_a1_a_last_layout_flag_that_disagrees_with_intake_is_refused_by_name(self):
+        last, flag = self.second_page(), self.fixture.layout["id"]
+        before = self.snapshot()
+        code, said = run_cli([str(self.fixture.root), "--last-layout", flag])
+        self.assertEqual(code, 1, said)
+        self.assertEqual(said, "REFUSED: last layout: the flag says %s, intake.json says %s\n" % (flag, last))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_d14fu1_a2_the_layout_command_reads_the_last_layout_from_intake(self):
+        self.second_page()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = FIXTURES.assemble.recipes.main(["--brand", str(self.fixture.root / "private" / "brand.json"),
+                                                   "--intake", str(self.fixture.root / "intake.json")])
+        self.assertEqual(code, 0)
+        self.assertIn("layout: %s" % self.drawn_layouts()[0], out.getvalue().splitlines())
 
     def test_a_missing_copy_block_refuses_the_command_line_by_name(self):
         manifest = copy.deepcopy(self.fixture.manifest)

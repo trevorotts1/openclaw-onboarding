@@ -19,7 +19,7 @@
      --brand brand.json --intake intake.json --answers client-answers.json --last-layout LAST_LAYOUT_ID
    ```
 
-   It picks one of eight art directions, then one of ten layouts that suit it, and gives one sentence of reason for each. The same inputs always give the same answer. Leave out `--last-layout` for a client's first page.
+   It picks one of eight art directions, then one of ten layouts that suit it, and gives one sentence of reason for each. The same inputs always give the same answer. Leave out `--last-layout` for a client's first page. Write the client's last layout id into intake.json as last_layout before the picture stages start; the picture prompts and the page build both read it there.
 2. Read both reasons against the brand file. The client's style answers decide first. The client's last layout is not used again unless it is the only one left. An art direction never changes the client's colours or a font the client supplied.
 3. If the command prints `REFUSED:`, fix what it names, or ask the client. Do not pick a layout by hand.
 4. When the page's pictures exist, make the Design Board as `71-blackceo-signature-page/references/design-board.md` says.

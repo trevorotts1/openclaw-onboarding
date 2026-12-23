@@ -14,7 +14,9 @@ What it reads, all under the run folder:
 
     intake.json                       design_system, page_kind, copy_version, design_style,
                                       brand_file (or --brand), answers_file (optional),
-                                      traffic_temperature, ad_match, funnel_handoff / checkout_url
+                                      traffic_temperature, ad_match, funnel_handoff / checkout_url,
+                                      last_layout (the client's last layout id; the picture
+                                      prompts read it here too, so a flag may not disagree)
     brand file                        the client's brand file (brand_file in intake.json)
     copy/public-copy.md               the approved words (copy parity is checked against it)
     copy/copy-manifest.json           the copy stage's manifest, plus the keys D13 reads:
@@ -859,8 +861,11 @@ def assemble(run_dir, *, last_layout=None, layout=None, answers=None):
         raise BuildError("art direction: %s" % exc)
     inputs["direction"] = direction
     if layout is None:
+        recorded = merged.get("last_layout")
+        if last_layout and recorded and last_layout != recorded:
+            raise BuildError("last layout: the flag says %s, intake.json says %s" % (last_layout, recorded))
         try:
-            layout, _why = recipes.choose(brand, merged, direction, last_layout)
+            layout, _why = recipes.choose(brand, merged, direction, last_layout or recorded)
         except (TypeError, ValueError) as exc:
             raise BuildError("layout: %s" % exc)
     elif isinstance(layout, str):
