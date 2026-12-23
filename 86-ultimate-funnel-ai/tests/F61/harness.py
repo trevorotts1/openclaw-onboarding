@@ -21,6 +21,7 @@ from ufa.core.contracts.interfaces import NoClient  # noqa: E402
 
 CLIENT, RUN, WORKSPACE, LOCATION = "client-a", "run-a", "workspace-a", "location-a"
 BINDING, PROMISE = "binding-a", "promise-1"
+OWNER = {"kind": "owner", "id": "owner-a"}
 HOSTED = "www.example.com"
 NOW = "2026-12-22T14:30:00Z"
 ACTIVE_STATES = ("planned", "collecting", "holding", "closed_to_analysis", "awaiting_outcome_maturity",
@@ -99,18 +100,19 @@ class Skill71Double:
 
     look_status: {"A": "passed"|"blocked"|..., "B": ...}; store_a/store_b: whether the revision is
     really stored (False plays a builder that answers done and stores nothing); question_added False
-    plays F22 leaving the question block out."""
+    plays F22 leaving the question block out. b_differs is written over version B's stored record, to play
+    a builder that changed more than its one idea allows."""
 
     module = "skill71"
 
     def __init__(self, store, *, now=None, world="works", look_status=None, store_a=True, store_b=True,
-                 question_added=True, question_why=None, lie_about_look=False):
+                 question_added=True, question_why=None, lie_about_look=False, b_differs=None):
         self.store, self.now = store, now or stand_ins.Clock()
         self.world = world
         self.look_status = dict(look_status or {})
         self.store_a, self.store_b = store_a, store_b
         self.question_added, self.question_why = question_added, question_why
-        self.lie_about_look = lie_about_look
+        self.lie_about_look, self.b_differs = lie_about_look, dict(b_differs or {})
         self.calls = []
 
     def _at(self):
@@ -156,7 +158,8 @@ class Skill71Double:
             "pictures": pictures, "copy_revision": offer_revision, "creative_ids": [], "form_id": form_id,
             "scripts": [], "destination_id": self._destination_id(client_id, run_id, page_key),
             "design_system": 2, "design_record": design, "look_receipt": look, "version_b": version_b,
-            "undo_point": None, "needs_look": look["status"] != "passed"})
+            "undo_point": None, "needs_look": look["status"] != "passed",
+            **(self.b_differs if version == "B" else {})})
         record = records.new("stored_record", client_id=client_id, workspace_id=command["workspace_id"],
                              location_id=command["location_id"], run_id=run_id, kind="page_revision",
                              record_id=record_id, revision=rev, body=body)
@@ -245,7 +248,8 @@ class Skill71Double:
         while self.store.get(client_id, "page_revision", record_id, revision=new_rev) is not None:
             new_rev += 1
         new_body = copy.deepcopy(body)
-        new_body.update(html_file=f"runs/{run_id}/{page_key}/{version}/r{new_rev}.html", undo_point=revision)
+        new_body.update(html_file=f"runs/{run_id}/{page_key}/{version}/r{new_rev}.html", undo_point=revision,
+                        look_receipt=None, needs_look=True)  # F22 does not look at the page again by itself
         new_record = records.new("stored_record", client_id=client_id, workspace_id=command["workspace_id"],
                                  location_id=command["location_id"], run_id=run_id, kind="page_revision",
                                  record_id=record_id, revision=new_rev, body=new_body)
@@ -452,7 +456,7 @@ class World:
                  connected="yes", domain=HOSTED, labels=None, look_status=None, store_b=True, store_a=True,
                  experiment_strict=True, ledger=None, playbook_rules=None, question_added=True,
                  question_why=None, skill_world="works", experiments_world="works", routes_world="works",
-                 lie_about_look=False):
+                 lie_about_look=False, b_differs=None):
         self.client_id, self.run_id = client_id, run_id
         self.binding_id = BINDING if client_id == CLIENT else f"binding-{client_id}"
         self.clock = stand_ins.Clock()
@@ -474,7 +478,8 @@ class World:
         self.ledger = ledger if ledger is not None else stand_ins.LearningLedgerStandIn()
         self.skill71 = Skill71Double(self.store, now=self.clock, world=skill_world, look_status=look_status,
                                      store_a=store_a, store_b=store_b, question_added=question_added,
-                                     question_why=question_why, lie_about_look=lie_about_look)
+                                     question_why=question_why, lie_about_look=lie_about_look,
+                                     b_differs=b_differs)
         self.experiments = ExperimentsDouble(self.store, now=self.clock, world=experiments_world,
                                              strict_revisions=experiment_strict)
         self.routes = RoutesDouble(self.store, now=self.clock, world=routes_world)
@@ -487,7 +492,7 @@ class World:
         proposal = self.personas.propose(self.client_id, self.run_id, request=request)
         if decisions is None:
             decisions = [{"tag": a["tag"], "decision": "keep"} for a in proposal["body"]["audiences"]]
-        confirmed = self.personas.decide(self.client_id, self.run_id, decisions)
+        confirmed = self.personas.decide(self.client_id, self.run_id, decisions, principal=OWNER)
         return proposal, confirmed
 
     def build(self, **more):

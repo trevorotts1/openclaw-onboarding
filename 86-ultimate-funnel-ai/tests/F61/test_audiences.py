@@ -148,31 +148,45 @@ class TestA1ProposeFromConfirmedFacts(unittest.TestCase):
         for decisions, words in bad_sets:
             with self.subTest(words=words):
                 with self.assertRaises(Refusal) as caught:
-                    world.personas.decide(H.CLIENT, H.RUN, decisions)
+                    world.personas.decide(H.CLIENT, H.RUN, decisions, principal=H.OWNER)
                 self.assertIn(words, str(caught.exception))
         stored = world.personas.audience_set(H.CLIENT, H.RUN)
         self.assertEqual(("proposed", 1), (stored["body"]["status"], stored["revision"]))
         self.assertEqual([], world.skill71.calls)
 
+    def test_only_the_owner_decides_and_the_decision_names_them(self):
+        world = H.World()
+        world.personas.propose(H.CLIENT, H.RUN)
+        keep = [{"tag": t, "decision": "keep"} for t in ("solo", "contracts", "creators")]
+        for principal in (None, {}, {"kind": "agent", "id": "agent-1"}, {"kind": "engine", "id": "ufa.personas"},
+                          {"kind": "owner", "id": ""}):
+            with self.subTest(principal=principal):
+                with self.assertRaises(Refusal) as caught:
+                    world.personas.decide(H.CLIENT, H.RUN, keep, principal=principal)
+                self.assertIn("only the owner", str(caught.exception))
+        self.assertEqual("proposed", world.personas.audience_set(H.CLIENT, H.RUN)["body"]["status"])
+        confirmed = world.personas.decide(H.CLIENT, H.RUN, keep, principal=H.OWNER)
+        self.assertEqual(H.OWNER, confirmed["body"]["confirmed_by"])
+
     def test_a_repeat_decision_returns_the_same_record_and_a_change_is_refused(self):
         world = H.World()
         proposal, confirmed = world.propose_and_confirm()
-        again = world.personas.decide(H.CLIENT, H.RUN, [{"tag": t, "decision": "keep"} for t in ("solo", "contracts", "creators")])
+        again = world.personas.decide(H.CLIENT, H.RUN, [{"tag": t, "decision": "keep"} for t in ("solo", "contracts", "creators")], principal=H.OWNER)
         self.assertEqual(confirmed, again)
         self.assertEqual(confirmed, world.personas.decide(
-            H.CLIENT, H.RUN, [{"tag": t, "decision": "keep"} for t in ("creators", "solo", "contracts")]))
+            H.CLIENT, H.RUN, [{"tag": t, "decision": "keep"} for t in ("creators", "solo", "contracts")], principal=H.OWNER))
         with self.assertRaises(Refusal):
             world.personas.decide(H.CLIENT, H.RUN, [{"tag": "solo", "decision": "drop"},
                                                     {"tag": "contracts", "decision": "keep"},
-                                                    {"tag": "creators", "decision": "keep"}])
+                                                    {"tag": "creators", "decision": "keep"}], principal=H.OWNER)
         self.assertEqual(confirmed, world.personas.audience_set(H.CLIENT, H.RUN))
         self.assertEqual([confirmed], world.store.find(H.CLIENT, "audience_set", run_id=H.RUN))
 
     def test_a_blank_client_is_refused_on_every_call(self):
         world = H.World()
         for call in (lambda: world.personas.propose("", H.RUN),
-                     lambda: world.personas.decide("  ", H.RUN, []),
-                     lambda: world.personas.build_plan("", H.RUN, promise_id=H.PROMISE),
+                     lambda: world.personas.decide("  ", H.RUN, [], principal=H.OWNER),
+                     lambda: world.personas.build_plan("", H.RUN, promise_id=H.PROMISE, binding_id=H.BINDING),
                      lambda: world.personas.plan("", H.RUN),
                      lambda: world.personas.verify_plan("", H.RUN, {})):
             with self.assertRaises(NoClient):
@@ -227,7 +241,8 @@ class TestA3NoVisitorAndCopyGuard(unittest.TestCase):
             with self.subTest(change=change):
                 with self.assertRaises(Refusal):
                     world2.personas.decide(H.CLIENT, H.RUN, [decision, {"tag": "contracts", "decision": "keep"},
-                                                             {"tag": "creators", "decision": "keep"}])
+                                                             {"tag": "creators", "decision": "keep"}],
+                                           principal=H.OWNER)
         self.assertEqual("proposed", world2.personas.audience_set(H.CLIENT, H.RUN)["body"]["status"])
 
     def test_every_audience_traces_to_a_confirmed_intake_fact(self):
@@ -296,7 +311,7 @@ class TestA4RestrictedCategory(unittest.TestCase):
         with self.assertRaises(Refusal) as caught:
             world2.personas.decide(H.CLIENT, H.RUN, [
                 {"tag": "solo", "decision": "change", "name": "Men under 40"},
-                {"tag": "contracts", "decision": "keep"}, {"tag": "creators", "decision": "keep"}])
+                {"tag": "contracts", "decision": "keep"}, {"tag": "creators", "decision": "keep"}], principal=H.OWNER)
         self.assertIn("no age or gender split", str(caught.exception))
 
     def test_a_planted_restricted_confirmed_set_is_refused_before_anything_is_built(self):

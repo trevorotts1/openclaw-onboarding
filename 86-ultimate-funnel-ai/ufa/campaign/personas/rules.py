@@ -102,7 +102,7 @@ def slug_tag(text, limit=40):
 
 
 def page_key_for(tag):
-    """The page key of an audience page: the tag made id-safe (ids carry no hyphen)."""
+    """The page key of an audience page: its tag with underscores for hyphens."""
     return str(tag).replace("-", "_")
 
 
@@ -336,3 +336,19 @@ def link_labels(rows, place):
              "confirmed_on": r["confirmed_on"], "why": "unconfirmed label left off the link"}
             for r in label_rows_for(rows, place) if not r["confirmed"]]
     return carried, left
+
+
+# ---- the first test changes words only (F61-A6) ---------------------------------------------------------
+def changed_beyond_the_words(a_body, b_body):
+    """What the two stored revisions of a first test (idea B0) differ in although they may not, read from
+    the records: the look, the section list, the form, the scripts, the ads behind it and the offer.
+    Which words changed is compared by Skill 71's Version B builder itself (D15-A2)."""
+    def parts(body):
+        design = body.get("design_record") or {}
+        return {"the layout": design.get("layout"), "the art direction": design.get("direction"),
+                "the design tokens": design.get("token_version"), "the sections": design.get("sections"),
+                "the form": body.get("form_id"), "the scripts": body.get("scripts"),
+                "the ads behind it": body.get("creative_ids"), "the kind of page": body.get("page_kind"),
+                "the promise": body.get("promise_id"), "the offer revision": body.get("copy_revision")}
+    a, b = parts(a_body), parts(b_body)
+    return [name for name in a if a[name] != b[name]]

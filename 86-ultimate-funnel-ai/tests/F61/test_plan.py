@@ -38,7 +38,8 @@ class TestA2ThePlan(unittest.TestCase):
         self.assertEqual(["solo", "contracts", "creators"], [a["tag"] for a in plan["audiences"]])
         destination_id = plan["destination"]["destination_id"]
         destination = world.store.get(H.CLIENT, "destination", destination_id)
-        self.assertEqual(1, destination["revision"])
+        self.assertEqual(2, destination["revision"])  # saved again when the question made a new default page revision
+        self.assertEqual(2, plan["destination"]["revision"])
         self.assertEqual(["solo", "contracts", "creators"], destination["approved_tags"])
         self.assertEqual("main", destination["default_page_key"])
         pages = {page["page_key"]: page for page in destination["pages"]}
@@ -105,7 +106,8 @@ class TestA2ThePlan(unittest.TestCase):
         self.assertEqual(["page.add_question"], [a for a in skill_actions if a == "page.add_question"])
         self.assertEqual("page.build", skill_actions[0])
         self.assertEqual("page.add_question", skill_actions[-1])
-        self.assertEqual(["destination.save"], [c["action"] for c in world.routes.calls])
+        self.assertEqual(["destination.save"] * 2, [c["action"] for c in world.routes.calls])
+        self.assertEqual([0, 1], [c["expected_revision"] for c in world.routes.calls])
         self.assertEqual(["test.register"] * 3, [c["action"] for c in world.experiments.calls])
         for command in world.skill71.calls + world.routes.calls + world.experiments.calls:
             self.assertEqual((H.CLIENT, H.RUN), (command["client_id"], command["run_id"]))
@@ -155,12 +157,43 @@ class TestA2ThePlan(unittest.TestCase):
         self.assertIn("default page", str(caught.exception))
         self.assertIsNone(world4.personas.plan(H.CLIENT, H.RUN))
 
+    def test_a_retry_after_a_refused_step_repeats_only_that_step(self):
+        for which, ask in (("experiments", "test.register"), ("routes", "destination.save")):
+            with self.subTest(which=which):
+                world = H.World(**{f"{which}_world": "refuses"})
+                world.propose_and_confirm()
+                with self.assertRaises(Refusal):
+                    world.build()
+                built = len(world.skill71.calls)
+                getattr(world, which).world = "works"
+                plan_rec = world.build()
+                self.assertEqual(["page.add_question"], [c["action"] for c in world.skill71.calls[built:]])
+                self.assertEqual(3, len(world.experiments_stored()))
+                for audience in plan_rec["body"]["audiences"]:
+                    self.assertEqual([1, 1], [audience["page_revisions"][v]["revision"] for v in ("A", "B")])
+                keys = [c["request_key"] for c in getattr(world, which).calls if c["action"] == ask]
+                self.assertEqual(len(keys), len(set(keys)))
+
+    def test_a_step_whose_answer_never_came_is_not_sent_again(self):
+        world = H.World(experiments_world="no_answer")
+        world.propose_and_confirm()
+        with self.assertRaises(Refusal):
+            world.build()
+        world.experiments.world = "works"
+        with self.assertRaises(Refusal) as caught:
+            world.build()
+        self.assertIn("unknown", str(caught.exception))
+        self.assertEqual(1, len(world.experiments.calls))
+        self.assertIsNone(world.personas.plan(H.CLIENT, H.RUN))
+
     def test_bad_inputs_are_refused_before_anything_is_sent(self):
         world = H.World()
         world.propose_and_confirm()
         for more, words in (({"promise_id": ""}, "promise"),
                             ({"page_kind": "poster"}, "page_kind"),
                             ({"binding_id": "bad id"}, "binding"),
+                            ({"binding_id": None}, "binding"),
+                            ({"binding_id": "binding-of-another-client"}, "not stored for this client"),
                             ({"principal": {"kind": "robot", "id": "r-1"}}, "principal"),
                             ({"ad_match_brief": {"promise": "x"}}, "ad_match_brief")):
             with self.subTest(words=words):
@@ -221,6 +254,21 @@ class TestA6TwoStoredRevisionsAndOneTest(unittest.TestCase):
             self.assertEqual("B0", stored_b["body"]["version_b"]["idea"])
             self.assertEqual(audience["page_revisions"]["B"]["version_b"], stored_b["body"]["version_b"])
             self.assertEqual("B0", audience["test"]["idea"])
+
+    def test_a_first_test_whose_version_b_changes_more_than_the_words_is_refused(self):
+        design = {"layout": "split", "direction": "bold-stage", "token_version": "1", "sections": ["hero", "close"],
+                  "file": "runs/run-a/x/B/r1-design-record.json", "sha256": "0" * 64}
+        for differs, words in (({"form_id": "form-9"}, "the form"), ({"creative_ids": ["ad-9"]}, "the ads behind it"),
+                               ({"design_record": design}, "the layout"),
+                               ({"design_record": dict(design, layout="cover-story", sections=["hero", "extra", "close"])},
+                                "the sections")):
+            with self.subTest(words=words):
+                world = H.World(b_differs=differs)
+                world.propose_and_confirm()
+                with self.assertRaises(Refusal) as caught:
+                    world.build()
+                self.assertTrue(str(caught.exception).endswith(f"version B also changes: {words}"), str(caught.exception))
+                self.assertIsNone(world.personas.plan(H.CLIENT, H.RUN))
 
     def test_a_later_test_uses_the_one_idea_the_learning_ledger_picks(self):
         ledger = stand_ins.LearningLedgerStandIn()
@@ -327,9 +375,11 @@ class TestA7TheOneQuestion(unittest.TestCase):
         self.assertEqual([{"label": c["label"], "address": c["address"]} for c in question["choices"]],
                          command["inputs"]["choices"])
         self.assertEqual(2, question["revision"])
-        self.assertEqual({"record_id": "run-a:main:A", "revision": 1, "html_file": "runs/run-a/main/A/r1.html",
-                          "look_receipt": plan["default_page"]["page_revision"]["look_receipt"]},
-                         plan["default_page"]["page_revision"])
+        # The plan and the destination name the revision that carries the question, and say it needs the look.
+        self.assertEqual({"record_id": "run-a:main:A", "revision": 2, "html_file": "runs/run-a/main/A/r2.html",
+                          "look_receipt": None, "needs_look": True}, plan["default_page"]["page_revision"])
+        destination = world.store.get(H.CLIENT, "destination", plan["destination"]["destination_id"])
+        self.assertEqual([{"version": "A", "revision": 2, "page_id": None}], destination["pages"][0]["versions"])
         for audience in plan["audiences"]:
             self.assertNotIn(audience["page_key"], [command["inputs"]["page_key"]])
             self.assertNotIn("question", audience)

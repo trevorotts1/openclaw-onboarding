@@ -6,7 +6,7 @@ interest. From one request this module:
     propose(client_id, run_id, request=None)   a small set of audiences from the confirmed intake facts,
                                                each with its reason, stored as a stored_record of kind
                                                `audience_set` with status `proposed`; nothing is planned
-    decide(client_id, run_id, decisions)       the owner keeps, changes or drops each proposed audience;
+    decide(client_id, run_id, decisions, ...)  the owner keeps, changes or drops each proposed audience;
                                                stores the `audience_set` as `confirmed`; nothing is built
     build_plan(client_id, run_id, ...)         for every kept audience: asks F22 for version A of its page,
                                                asks Skill 71's Version B builder (D15) for version B as one
@@ -33,7 +33,7 @@ import copy
 import hashlib
 from datetime import datetime, timezone
 
-from ufa.core.contracts import records, tables, validate
+from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import Conflict, NoClient, NotAvailable, Refusal
 
 from . import rules
@@ -50,6 +50,8 @@ QUALITY_POLICY = {"window_days": 7, "max_loss_points": 5, "min_mature_per_arm": 
 CONNECT_DOMAIN_SAY = ("Set-up step: connect a domain in Convert & Flow's settings. No program here can connect "
                       "one; add the domain and its DNS record yourself.")
 CONNECT_DOMAIN_WHY = "A split test needs your own web address connected in Convert & Flow."
+ADDRESS_NOTE = ("These are the planned addresses of draft pages. Each one is proven only when its page is installed "
+                "at that path and read back.")
 NO_RESULT_NOTE = "This plan states no result: it claims no visits, sign-ups, winners or lift."
 
 
@@ -154,19 +156,30 @@ class Personas:
     def _restricted(self, client_id, run_id, offer_body, rules_record=None):
         return rules.restricted_category(offer_body, rules_record)
 
-    @staticmethod
-    def _command(action, scope, *, client_id, binding_id, principal, target_kind, target_id, inputs,
-                 expected_revision=0, digest):
-        spec = tables.actions().get(action)
-        if spec is None or spec["module"] not in ("skill71", "experiments", "routes"):
-            raise Refusal(f"{action!r} is not an action this feature sends")
-        seed = "|".join([digest, action, target_kind, target_id])
-        tail = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:40]
-        return records.new(
-            "command", **scope, command_id=f"cmd:p61:{tail}", request_key=f"req:p61:{tail}",
-            source_channel="chat", principal=dict(principal), binding_id=binding_id or f"{client_id}:binding",
-            action=action, target={"kind": target_kind, "id": target_id}, expected_revision=expected_revision,
-            inputs=inputs, approval_refs=[])
+    def _run(self, module, action, target_kind, target_id, inputs, what, *, scope, binding_id, principal, digest):
+        """Carry out one action once, through F04's command log, and return its details.
+
+        A retry of the same plan gets the earlier Result of every step already done, so a page is never built
+        twice and a registered test keeps the revisions it names. A step that failed or was refused is asked
+        again under a new key. A step whose answer never came is not sent again."""
+        client_id = scope["client_id"]
+        seed = hashlib.sha256(records.canonical([digest, action, target_kind, target_id, inputs]).encode("utf-8")).hexdigest()[:40]
+        attempt, known = 1, None
+        while True:
+            key = f"p61:{seed}:{attempt}"
+            known = self.store.result_of(client_id, key)
+            if known is None or known["state"] not in ("failed", "refused", "cancelled"):
+                break
+            attempt += 1
+        if known is None:
+            current = self.store.get(client_id, records.TARGET_RECORDS[target_kind], target_id)
+            command = records.new(
+                "command", **scope, command_id=f"cmd:{key}", request_key=key, source_channel="chat",
+                principal=dict(principal), binding_id=binding_id, action=action,
+                target={"kind": target_kind, "id": target_id},
+                expected_revision=current["revision"] if current else 0, inputs=inputs, approval_refs=[])
+            known = self.store.begin_command(command) or self.store.finish_command(module.handle(command))
+        return _done(known, what)["details"]
 
     # ---- readers ---------------------------------------------------------------------------------------
     def audience_set(self, client_id, run_id):
@@ -222,11 +235,14 @@ class Personas:
         return kept
 
     # ---- 2. the owner keeps, changes or drops each audience ---------------------------------------------
-    def decide(self, client_id, run_id, decisions):
+    def decide(self, client_id, run_id, decisions, *, principal):
         """The owner's decision on each proposed audience. `decisions` is one entry per proposed audience:
         {"tag": <proposed tag>, "decision": "keep" | "drop"}, or "change" with at least one of new_tag, name,
-        angle or button. A confirmed set is stored and returned; nothing is planned or built until then."""
+        angle or button. `principal` is who decided and must be the owner; it is kept with the set. A confirmed
+        set is stored and returned; nothing is planned or built until then."""
         client_id = _named(client_id)
+        if not isinstance(principal, dict) or principal.get("kind") != "owner" or _id_problem(principal.get("id"), "principal"):
+            raise Refusal("only the owner keeps, changes or drops an audience")
         campaign, scope = self._scope(client_id, run_id)
         existing = self.store.get(client_id, AUDIENCE_SET_KIND, self._set_id(run_id))
         if existing is None:
@@ -315,7 +331,7 @@ class Personas:
                 "audiences": kept, "dropped": dropped, "changed": changed,
                 "left_out": prior.get("left_out") or [], "restricted_category": category,
                 "proposed_at": prior.get("proposed_at"), "confirmed_at": self._at(),
-                "proposal_revision": existing["revision"]}
+                "confirmed_by": {"kind": "owner", "id": principal["id"]}, "proposal_revision": existing["revision"]}
         record = records.new("stored_record", **scope, kind=AUDIENCE_SET_KIND, record_id=self._set_id(run_id),
                              revision=existing["revision"] + 1, body=body)
         with self.store.transaction(client_id):
@@ -345,15 +361,16 @@ class Personas:
         }
         return hashlib.sha256(records.canonical(payload).encode("utf-8")).hexdigest()
 
-    def _addresses(self, client_id, binding_id, host):
+    def _addresses(self, client_id, binding_id):
         """(host, connected, say): the bound domain name, whether F02's report says it is connected, and its own
         next-step wording for a domain that is not connected."""
-        connected, say = "unknown", None
-        if self.access is not None and binding_id:
+        host, connected, say = None, "unknown", None
+        if self.access is not None:
             binding = self.access.binding(client_id, binding_id)
             report = self.access.report(client_id, binding_id)
-            if not host and isinstance(binding, dict):
-                host = binding.get("domain")
+            if not isinstance(binding, dict):
+                raise Refusal(f"the binding {binding_id!r} is not stored for this client")
+            host = binding.get("domain")
             if isinstance(report, dict) and isinstance(report.get("domain"), dict):
                 connected = report["domain"].get("connected") or "unknown"
                 say = report["domain"].get("next_step")
@@ -361,8 +378,8 @@ class Personas:
             raise Refusal(f"the bound domain {host!r} is not a plain domain name")
         return host, connected, say
 
-    def build_plan(self, client_id, run_id, *, promise_id, binding_id=None, page_kind="opt_in", principal=None,
-                   picture_approval_id=None, host=None, ad_match_brief=None, form_id=None):
+    def build_plan(self, client_id, run_id, *, promise_id, binding_id, page_kind="opt_in", principal=None,
+                   picture_approval_id=None, ad_match_brief=None, form_id=None):
         """Build the plan for every kept audience and store it as the `page_plan` stored record.
 
         The same request returns the plan already stored (nothing is built twice). A plan that names a
@@ -373,7 +390,7 @@ class Personas:
         campaign, scope = self._scope(client_id, run_id)
         for value, what in ((promise_id, "promise"), (binding_id, "binding"), (picture_approval_id, "approval"),
                             (form_id, "form")):
-            if value is not None:
+            if value is not None or what in ("promise", "binding"):
                 bad = _id_problem(value, what)
                 if bad:
                     raise Refusal(bad)
@@ -396,7 +413,7 @@ class Personas:
         metric, quality_metric = rules_record["primary_record"], rules_record["quality_event"]
         temperature = campaign.get("visitor_temperature") or "cold"
         offer_revision = campaign["offer_revision"]
-        host_value, connected, domain_say = self._addresses(client_id, binding_id, host)
+        host_value, connected, domain_say = self._addresses(client_id, binding_id)
         digest = self._request_digest(client_id, run_id, campaign, set_record, audiences, promise_id=promise_id,
                                       page_kind=page_kind, binding_id=binding_id, principal=principal,
                                       picture_approval_id=picture_approval_id, host=host_value,
@@ -421,10 +438,9 @@ class Personas:
 
         at = self._at()
 
-        def send(action, target_kind, target_id, inputs, expected_revision=0):
-            return self._command(action, scope, client_id=client_id, binding_id=binding_id,
-                                 principal=principal, target_kind=target_kind, target_id=target_id,
-                                 inputs=inputs, expected_revision=expected_revision, digest=digest)
+        def run(module, action, target_kind, target_id, inputs, what):
+            return self._run(module, action, target_kind, target_id, inputs, what, scope=scope,
+                             binding_id=binding_id, principal=principal, digest=digest)
 
         # 1. The default page: version A only, the page that carries the one question.
         main_key = rules.DEFAULT_PAGE_KEY
@@ -433,8 +449,7 @@ class Personas:
                        "offer_revision": offer_revision, "design_system": 2, "visitor_temperature": temperature,
                        "ad_match_brief": ad_match_brief, "form_id": form_id, "picture_limit": 0,
                        "picture_approval_id": None}
-        main_cmd = send("page.build", "page", f"{run_id}:{main_key}:A", main_inputs)
-        main_details = _done(skill71.handle(main_cmd), "building the default page")["details"]
+        main_details = run(skill71, "page.build", "page", f"{run_id}:{main_key}:A", main_inputs, "building the default page")
         main_rev = main_details["revision"]
 
         # 2. Each kept audience: version A, then version B as one named idea (D15).
@@ -446,16 +461,16 @@ class Personas:
             page_key = rules.page_key_for(tag)
             address = rules.page_address(host_value, page_key)
             a_inputs = dict(main_inputs, page_key=page_key)
-            a_cmd = send("page.build", "page", f"{run_id}:{page_key}:A", a_inputs)
-            a_details = _done(skill71.handle(a_cmd), f"building version A of the page for {audience['name']}")["details"]
+            a_details = run(skill71, "page.build", "page", f"{run_id}:{page_key}:A", a_inputs,
+                            f"building version A of the page for {audience['name']}")
             rev_a = a_details["revision"]
             reason = _clean(f"Second angle for {audience['name']}: {audience['angle']}." if idea == "B0"
                             else f"Idea {idea} for {audience['name']}: {audience['angle']}.")
             b_inputs = {"page_key": page_key, "from_revision": rev_a, "idea": idea, "reason": reason,
                         "number_to_move": metric,
                         "picture_approval_id": picture_approval_id if idea == "B2" else None}
-            b_cmd = send("page.build_version_b", "page", f"{run_id}:{page_key}:B", b_inputs)
-            b_details = _done(skill71.handle(b_cmd), f"building version B of the page for {audience['name']}")["details"]
+            b_details = run(skill71, "page.build_version_b", "page", f"{run_id}:{page_key}:B", b_inputs,
+                            f"building version B of the page for {audience['name']}")
             rev_b = b_details["revision"]
             version_b = b_details.get("version_b")
             if not isinstance(version_b, dict):
@@ -472,17 +487,14 @@ class Personas:
 
         # 3. The Destination (F21 owns it and is its only writer).
         destination_id = _bounded_id(run_id, "destination", prefix="dest")
-        existing_destination = self.store.get(client_id, "destination", destination_id)
         main_ref = main_address or main_key
         destination_inputs = {
             "destination_id": None, "promise_id": promise_id,
             "target": {"kind": "page", "ref": main_ref},
             "approved_tags": [a["tag"] for a in audiences], "default_page_key": main_key,
             "default_approval_id": None, "pages": destination_pages}
-        destination_cmd = send("destination.save", "destination", destination_id, destination_inputs,
-                               expected_revision=(existing_destination["revision"] if existing_destination else 0))
-        destination_details = _done(routes.handle(destination_cmd), "saving the campaign destination")["details"]
-        destination_rev = destination_details["revision"]
+        destination_rev = run(routes, "destination.save", "destination", destination_id, destination_inputs,
+                              "saving the campaign destination")["revision"]
 
         # 4. One registered test per kept audience (F40).
         for audience in audiences:
@@ -499,8 +511,8 @@ class Personas:
                 "max_enrollment_days": STOPPING_RULE["max_enrollment_days"],
                 "outcome_window_days": OUTCOME_WINDOW_DAYS, "baseline_rate": None, "spend_limit": None,
                 "quality": quality}
-            test_cmd = send("test.register", "experiment", experiment_id, test_inputs)
-            test_details = _done(experiments.handle(test_cmd), f"registering the test on the page for {audience['name']}")["details"]
+            test_details = run(experiments, "test.register", "experiment", experiment_id, test_inputs,
+                               f"registering the test on the page for {audience['name']}")
             info["experiment_id"] = test_details["experiment_id"]
             info["test_inputs"] = copy.deepcopy(test_inputs)
 
@@ -517,15 +529,19 @@ class Personas:
             question_inputs = {"page_key": main_key, "version": "A", "revision": main_rev,
                                "question": rules.QUESTION_TEXT,
                                "choices": [{"label": c["label"], "address": c["address"]} for c in choices]}
-            question_cmd = send("page.add_question", "page", f"{run_id}:{main_key}:A", question_inputs,
-                                expected_revision=main_rev)
-            answer = skill71.handle(question_cmd)
-            q_details = _done(answer, "adding the one question to the default page")["details"]
+            q_details = run(skill71, "page.add_question", "page", f"{run_id}:{main_key}:A", question_inputs,
+                            "adding the one question to the default page")
             question["added"] = bool(q_details.get("added"))
             question["why_not"] = q_details.get("why_not")
             question["revision"] = q_details.get("revision") if question["added"] else None
             question["quiz_offered"] = not question["added"]
-        elif len(choices) < 2:
+            if question["added"]:  # the destination names the revision that carries the question
+                main_rev = question["revision"]
+                destination_pages[0]["versions"][0]["revision"] = main_rev
+                destination_rev = run(routes, "destination.save", "destination", destination_id,
+                                      dict(destination_inputs, destination_id=destination_id, pages=destination_pages),
+                                      "saving the default page's revision with the question")["revision"]
+        elif len(audiences) < 2:
             question["why_not"] = "A question needs at least two audience pages; only one audience is kept."
         else:
             question["why_not"] = "Each audience page needs its own address first: connect a domain in Convert & Flow settings."
@@ -586,6 +602,10 @@ class Personas:
             "marked": bool(category), "category": category, "age_gender_split": False,
             "why": rules.RESTRICTED_WHY.format(category=category) if category else None,
         }
+        main_record = self._need(self.history, "history").page_revision(client_id, run_id, f"{run_id}:{main_key}:A", revision=main_rev)
+        if main_record is None:
+            raise Refusal(f"the default page's revision {main_rev} is not stored, so the plan is refused")
+        main_body = main_record["body"]
         plan_body = {
             "schema_version": "1.0", "run_id": run_id, "promise_id": promise_id, "offer_revision": offer_revision,
             "page_kind": page_kind, "visitor_temperature": temperature, "request_digest": digest,
@@ -595,12 +615,14 @@ class Personas:
             "default_page": {
                 "page_key": main_key, "address": main_address,
                 "page_revision": {"record_id": f"{run_id}:{main_key}:A", "revision": main_rev,
-                                  "html_file": main_details["html_file"],
-                                  "look_receipt": copy.deepcopy(main_details["look_receipt"])},
+                                  "html_file": main_body["html_file"],
+                                  "look_receipt": copy.deepcopy(main_body["look_receipt"]),
+                                  "needs_look": main_body["needs_look"]},
             },
             "audiences": plan_audiences,
             "destination": {"destination_id": destination_id, "revision": destination_rev,
                             "approved_tags": [a["tag"] for a in audiences], "default_page_key": main_key},
+            "address_note": ADDRESS_NOTE if host_value else None,
             "links": links,
             "tagged_links": tagged_links,
             "question": question,
@@ -670,6 +692,10 @@ class Personas:
                 raise Refusal(f"version B of page {page_key} carries no Version B record that the test names")
             if test.get("idea") is not None and test["idea"] != b_body["version_b"].get("idea"):
                 raise Refusal(f"the test on page {page_key} names idea {test['idea']!r}, not the idea version B was built from")
+            changed = rules.changed_beyond_the_words(a_body, b_body) if b_body["version_b"].get("idea") == "B0" else []
+            if changed:
+                raise Refusal(f"the first test on page {page_key} may change only the words of the hero, one "
+                              f"statement band and the form headline; version B also changes: {', '.join(changed)}")
             for version, part in (("A", a_body), ("B", b_body)):
                 receipt = part.get("look_receipt")
                 if not isinstance(receipt, dict) or receipt.get("status") != "passed" or part.get("needs_look"):
