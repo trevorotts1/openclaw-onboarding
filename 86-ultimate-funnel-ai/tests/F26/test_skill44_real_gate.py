@@ -120,15 +120,18 @@ class GateWorld(f53.World):
         return io.BytesIO(json.dumps(answer).encode("utf-8"))
 
     # ---- the owner, and the command that carries the owner's yes ----------------------------------------
-    def ask(self, kind, action, thing, **scope):
+    def ask(self, kind, action, thing, *, plan_answers=None, **scope):
         """Ask through the engine's one door; the id that comes back is the one the engine keeps."""
         self.asks += 1
         ask = contract_tests.command("approval.ask", command_id=f"ask-{self.asks}", request_key=f"ask-key-{self.asks}",
                                      **scope)
-        ask["inputs"] = {"request": {
+        request = {
             "kind": kind, "action": action, "object": dict(thing), "plan": f"Do {action} for this campaign.",
             "audience": "Solo owners", "amount": None, "undo": "Put it back as it was.",
-            "expires_at": records.time_text(self.now() + timedelta(days=2))}}
+            "expires_at": records.time_text(self.now() + timedelta(days=2))}
+        if plan_answers is not None:
+            request["plan_answers"] = dict(plan_answers)
+        ask["inputs"] = {"request": request}
         result = self.adapter.handle(ask)
         assert result["state"] == "done", result
         return result["details"]["approval_id"]
@@ -315,28 +318,44 @@ class TestAYesSkill44WouldNotTakeIsNamedBeforeTheChild(unittest.TestCase):
         """Command Center repeats an agent's relayed words in the text scope, and PLAN MODE splits text at commas."""
         w = GateWorld(self)
         write = w.yes("automation_write", "follow_up.draft", FLOW)
-        plan = w.yes("plan_build", "follow_up.draft", FLOW)
-        launch = w.cc.launch[w.minted(plan)]
-        w.cc.corrupt_launch(w.minted(plan), scope=json.dumps(
-            {**json.loads(launch["scope"]), "verbatim_text": "yes, publish:DRAFT, reentry:ONCE, please"}))
+        plan = w.yes("plan_build", "follow_up.draft", FLOW,
+                     plan_answers={"publish": "DRAFT", "reentry": "ONCE"})
+        w.cc.corrupt_launch(w.minted(plan), scope="yes, publish:DRAFT, reentry:ONCE, please")
         self.assertNotIn("PLAN MODE", self.plan_mode(w, plan), "Skill 44 alone takes these words for the owner's")
         w.fetched.clear()
         self.names(w, self.draft(w, write, plan), "scope", "publish:DRAFT", "reentry:ONCE")
 
-    def test_a_draft_passes_both_real_gates_once_command_center_answers_with_the_two_answers(self):
-        """The change outside this package the report asks for, planted: the scope of a plan_build record."""
-        w = GateWorld(self)
-        write = w.yes("automation_write", "follow_up.draft", FLOW)
-        plan = w.yes("plan_build", "follow_up.draft", FLOW)
-        w.cc.corrupt_launch(w.minted(plan), scope=["publish:DRAFT", "reentry:ONCE"])
-        result = self.draft(w, write, plan)
-        self.assertEqual("done", result["state"], (result["message"], w.fetched))
-        self.assertEqual([(w.minted(plan), 200), (w.minted(write), 200)], w.fetched)
-        again = GateWorld(self)
-        write = again.yes("automation_write", "follow_up.draft", FLOW)
-        plan = again.yes("plan_build", "follow_up.draft", FLOW)
-        again.cc.corrupt_launch(again.minted(plan), scope=["publish:DRAFT", "reentry:ALLOW-MULTIPLE"])
-        self.names(again, self.draft(again, write, plan), "scope", "reentry:ONCE")
+    def test_a_draft_passes_both_real_gates_with_the_owners_answers_on_the_request(self):
+        """F26FU4-A4: the plan_build yes carries plan_answers; Command Center answers them as the record's scope list."""
+        for reentry, inputs in (("ONCE", f26_kit.DRAFT_INPUTS),
+                                ("ALLOW-MULTIPLE", {**f26_kit.DRAFT_INPUTS, "re_entry": "multiple"})):
+            with self.subTest(reentry):
+                w = GateWorld(self)
+                write = w.yes("automation_write", "follow_up.draft", FLOW)
+                plan = w.yes("plan_build", "follow_up.draft", FLOW,
+                             plan_answers={"publish": "DRAFT", "reentry": reentry})
+                self.assertEqual({"publish": "DRAFT", "reentry": reentry}, w.cc.requests[plan]["plan_answers"])
+                self.assertEqual(["publish:DRAFT", f"reentry:{reentry}"],
+                                 w.cc.launch[w.minted(plan)]["scope"])
+                result = w.send("follow_up.draft", [write, plan], FLOW, inputs=inputs)
+                self.assertEqual("done", result["state"], (result["message"], w.fetched))
+                self.assertEqual([(w.minted(plan), 200), (w.minted(write), 200)], w.fetched)
+                body = w.store.find(CLIENT, "automation_wiring")[0]["body"]
+                self.assertEqual((inputs["re_entry"], "draft"), (body["re_entry"], body["publish_intent"]))
+
+    def test_the_built_reentry_must_be_the_reentry_the_owner_answered(self):
+        """F26FU4-A4: when the owner's answer and the draft differ, nothing is built and the Result says so."""
+        for answered, asked in (("ALLOW-MULTIPLE", "once"), ("ONCE", "multiple")):
+            with self.subTest(answered=answered, asked=asked):
+                w = GateWorld(self)
+                write = w.yes("automation_write", "follow_up.draft", FLOW)
+                plan = w.yes("plan_build", "follow_up.draft", FLOW,
+                             plan_answers={"publish": "DRAFT", "reentry": answered})
+                wanted = "ONCE" if asked == "once" else "ALLOW-MULTIPLE"
+                result = w.send("follow_up.draft", [write, plan], FLOW,
+                                inputs={**f26_kit.DRAFT_INPUTS, "re_entry": asked})
+                self.names(w, result, "scope", f"reentry:{wanted}")
+                self.assertNotIn(answered, result["message"].replace(f"reentry:{wanted}", ""))
 
 
 if __name__ == "__main__":
