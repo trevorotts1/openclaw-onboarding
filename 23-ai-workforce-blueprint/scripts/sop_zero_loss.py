@@ -58,13 +58,14 @@ hash is therefore tried against two more proofs, in this order:
      and every old row are byte for byte the same and only generated rows were
      added. SHA-256 equality is the proof, so nothing else is trusted. Never
      more than two rows.
-  2. Reworded rows, from git history. The body with those generated blocks
-     removed on BOTH sides is byte-identical. The BEFORE text is read back from
-     the consolidation start pin and trusted only when its SHA-256 equals the
-     baseline record's (the proof ``sop_no_lost_lines.py`` makes).
+  2. Reworded or removed rows, from git history. The body with those generated
+     blocks removed on BOTH sides is byte-identical. The BEFORE text is read
+     back from the consolidation start pin and trusted only when its SHA-256
+     equals the baseline record's (the proof ``sop_no_lost_lines.py`` makes).
+     Without the pin or the blob (an unpacked archive has no ``.git``) this
+     proof is not available and only proof 1 can hold.
 
-If neither proof holds, or the pin or blob is unavailable (an unpacked archive
-has no ``.git``), the section still counts as lost (fail closed).
+If neither proof holds, the section still counts as lost (fail closed).
 
 Only the repository matched by
 ``--repo-root`` is compared, so one gate run verifies one checkout.
