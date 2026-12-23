@@ -108,7 +108,24 @@ entry86 = rows86[0]
 assert entry86["slug"] == "ultimate-funnel-ai", entry86.get("slug")
 assert entry86["name"] == "ultimate-funnel-ai", entry86.get("name")
 assert entry86["client_facing"] is True, "F07-A1: skill 86 must be client_facing"
-assert entry86.get("execution_sops") == [], "F07-A1: execution_sops stays empty until F59"
+# F59: the map names the one cluster of the UFA procedures; every page is there and names its one owner.
+UFA_PAGES = {
+    "funnel-optimization/SOP-UFA-01-CAMPAIGN-SETUP.md": "marketing/funnel-strategist",
+    "funnel-optimization/SOP-UFA-02-ADS-AND-PAID-LAUNCH.md": "paid-advertisement/facebook-instagram-ad-run-producer",
+    "funnel-optimization/SOP-UFA-03-PAGES-IN-CONVERT-AND-FLOW.md": "web-development/landing-page-specialist",
+    "funnel-optimization/SOP-UFA-04-FORMS-TAGS-AND-WORKFLOWS.md": "crm/automation-workflow-specialist",
+    "funnel-optimization/SOP-UFA-05-TRACKING-TESTS-AND-WEEKLY-REPORT.md": "marketing/marketing-analytics-specialist",
+    "funnel-optimization/SOP-UFA-06-ALERTS-UNDO-AND-RECOVERY.md": "funnels/funnel-qa-conversion-verification-specialist",
+    "signature-page-craft/SOP-UFA-07-1-CHOOSE-THE-LOOK.md": "web-development/conversion-rate-optimization-cro-specialist",
+    "signature-page-craft/SOP-UFA-07-2-THE-LOOK-AND-REPAIR.md": "web-development/conversion-rate-optimization-cro-specialist",
+    "signature-page-craft/SOP-UFA-07-3-VERSION-B-AND-LEARNING.md": "web-development/conversion-rate-optimization-cro-specialist",
+    "funnel-optimization/SOP-UFA-07-3-VERSION-B-AND-LEARNING.md": "web-development/conversion-rate-optimization-cro-specialist",
+}
+bad_pages = [page for page, owner in UFA_PAGES.items()
+             if not (ROOT / "universal-sops" / page).is_file()
+             or f"**Owner:** {owner}\n" not in (ROOT / "universal-sops" / page).read_text(encoding="utf-8")]
+assert entry86.get("execution_sops") == ["funnel-optimization"] and not bad_pages, (
+    f"F07-A1: execution_sops {entry86.get('execution_sops')}, UFA pages missing or without their owner: {bad_pages}")
 
 EXPECTED_DEPARTMENTS = ["marketing", "paid-advertisement", "web-development", "funnels", "crm", "graphics"]
 assert sorted(entry86.get("departments", [])) == sorted(EXPECTED_DEPARTMENTS), entry86.get("departments")
