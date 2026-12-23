@@ -6,6 +6,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parents[1]
@@ -15,6 +16,7 @@ for entry in (str(ENGINE), str(HERE)):
 
 from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
 from ufa.adapters.skill06 import blocks, bridge  # noqa: E402
+from ufa.adapters.skill06.guards import SUCCESS  # noqa: E402
 from _world import PROBES, SEO, SKILL6_FOLDER, World  # noqa: E402
 
 STYLE = "<style>.hero{color:#112233}</style>\n"
@@ -142,6 +144,21 @@ class TestFailureBranches(unittest.TestCase):
                 self.assertTrue(res["recovery_action"])
                 self.assertNotIn("done", res["state"])
                 self.assertEqual([], [r for r in w.fake.requests if r["op"] == "publish_page"])
+
+    def test_an_ok_wrapper_around_a_failed_inner_result_is_a_failure(self):
+        # A plain "ok" already stops at the wrapper check; only Skill 6's own SUCCESS words reach the inner check.
+        for wrapper, detail in [("ok", "(ok)")] + [(word, "(failed: x)") for word in SUCCESS]:
+            answer = {"status": wrapper, "result": {"status": "failed", "reason": "x"}}
+            with self.subTest(wrapper=wrapper), World() as w, \
+                    mock.patch.object(w.module.bridge, "run_recipe", return_value=answer) as sent:
+                w.seed_page_revision(SMALL)
+                with self.assertRaises(bridge.Skill6CallError) as caught:
+                    w.module._install(w.install_ask(), records.time_text(w.now()))
+                self.assertEqual(("failed", "provider_refused"), (caught.exception.state, caught.exception.failure_code))
+                self.assertIn(detail, caught.exception.message)
+                sent.assert_called_once()
+                for kind in ("skill06_install", "skill06_current"):
+                    self.assertEqual([], w.store.find("client-a", kind, run_id="run-a"), kind)
 
     def test_a_child_that_never_answers_is_unknown_and_is_never_called_done(self):
         with World(world="no_answer") as w:
