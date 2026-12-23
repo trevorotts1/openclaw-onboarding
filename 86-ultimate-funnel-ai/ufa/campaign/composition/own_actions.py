@@ -9,6 +9,7 @@ from datetime import timedelta
 
 from ufa.campaign.admatch import build_brief
 from ufa.campaign.commands import events
+from ufa.campaign.commands.connect import CONNECT_COMMAND
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import Refusal
 
@@ -106,7 +107,7 @@ class OwnActions:
         binding = self.engine.access.binding(client_id, command["binding_id"])
         if not binding or any(binding[name] != command[name] for name in ("workspace_id", "location_id")):
             return self._refused(command, "missing_prerequisite", "This client's one account is not connected yet, so nothing was started.",
-                                 "Connect this client's account first.")
+                                 f"Connect this client's account first: {CONNECT_COMMAND}")
         with self.store.transaction(client_id):
             self.store.put("campaign", records.new(
                 "campaign", **{name: command[name] for name in records.SCOPE}, revision=1, offer_revision=1, build_state="draft",
