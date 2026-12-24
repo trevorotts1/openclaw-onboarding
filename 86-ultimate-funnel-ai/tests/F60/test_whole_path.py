@@ -117,7 +117,8 @@ class TestFromTheOwnersYesToAPromotedWinner(Walk):
         (self.folder / "clock").mkdir()
         (self.folder / "clock/sitecustomize.py").write_text(DAYS, encoding="utf-8")
         self.live = self.folder / "live.html"
-        self.env.update(PYTHONPATH=str(self.folder / "clock"), WALK_LIVE_PAGE=str(self.live), CAF_ALLOWED_LOCATION_IDS=LOCATION)
+        self.env.update(PYTHONPATH=str(self.folder / "clock"), WALK_LIVE_PAGE=str(self.live),
+                        GOHIGHLEVEL_API_KEY="made-up-access-value", GOHIGHLEVEL_LOCATION_ID=LOCATION)
         self.pass_days(0)
 
     # ---- the days, the owner and the client's account ------------------------------------------------------------
