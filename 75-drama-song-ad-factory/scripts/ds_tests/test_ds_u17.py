@@ -5,6 +5,11 @@ Covers R-INT-1 to R-INT-5, R-INT-10, R-INT-11 and T04-01 to T04-04, T04-09 to
 T04-11. Every check runs on a clean install: a fresh scratch folder holding a
 copy of the skill's one questions file and the card reader that reads it.
 
+The last part runs a client's chat the way QUICKSTART.md shows it, through
+``factory.py card`` and ``factory.py answer``, on a copy of the whole skill: with
+``engine_enabled`` on the chat is asked from questions.json, and with it off
+(today's state) it keeps today's card, whose answers today's flow reads.
+
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u17.py
 No network, no key, no spend; writes only in pytest's own temp folder.
 """
@@ -22,8 +27,10 @@ if _s75o.path.isfile(_s75f):
 del _s75u, _s75o
 # --- end s75 test isolation ---
 import copy
+import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -711,6 +718,374 @@ def test_u17_a14_t04_11_logo_upload_on_question_7_for_all_three_choices(install)
     _choice_data(planted, "who_stars")["upload"]["shows_for_options"] = [1]
     found = q7_upload_problems(planted)
     assert found and any("limited" in line or "all three" in line for line in found)
+
+
+# ── the live chat: factory.py card, then factory.py answer (QUICKSTART.md) ───
+LOCKED = "Locked in. I am starting now."
+MONEY = ("This one is about money, so only you can say. Type the most we may spend, "
+         "like $25.")
+SAY = {"offer": "Sweet Details Class, https://example.com/class",
+       "audience": "Moms who want to start a small business from home.",
+       "permission": "yes", "deliverables": "$25"}
+TODAY = [("PURPOSE", "3"), ("OFFER", SAY["offer"]), ("AUDIENCE", SAY["audience"]),
+         ("CHARACTER", "Tasha, 34, a braider in a denim apron."), ("LENGTH", "recommended"),
+         ("MUSIC STYLE", "recommended"), ("VIDEO STYLE", "recommended"), ("AGNES", "2"),
+         ("CHECKPOINTS", "recommended"), ("BUDGET", "$25")]
+#: The ten screens of today's card for TODAY, as commit 2f1dc6b0 printed them before the
+#: chat could be asked from the file. Prices are left out: the price list owns them.
+#: This branch printed the same hash, run alone and against the base tree.
+TODAY_SHA256 = "14728df8306951368f96655d5243d7b48d7aed6b98484e796cd8ffff42c5e7c0"
+
+
+class Chat:
+    """One client's chat on a clean install; every turn is a fresh process."""
+
+    def __init__(self, skill, run):
+        self.skill, self.run, self.sent = skill, Path(run), 0
+        self.home = skill.parent / "home"
+        self.home.mkdir(exist_ok=True)
+
+    def factory(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("OPEN", "DS_"))}
+        env.update(HOME=str(self.home), TMPDIR=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+        return subprocess.run(
+            [sys.executable, str(self.skill / "scripts/core/intake_preflight/factory.py"),
+             *map(str, args)], capture_output=True, text=True, timeout=180,
+            cwd=str(self.skill), env=env)
+
+    def card(self, *more):
+        out = self.factory("card", "--step", "--run-dir", self.run, *more)
+        assert out.returncode == 0, (out.returncode, out.stdout, out.stderr)
+        return out.stdout.strip()
+
+    def answer(self, words, code=0):
+        self.sent += 1
+        out = self.factory("answer", "--run-dir", self.run, "--reply", words,
+                           "--from", "u17-message-%d" % self.sent)
+        assert out.returncode == code, (words, out.returncode, out.stdout, out.stderr)
+        return out.stdout.strip()
+
+    def saved(self):
+        return json.loads((self.run / "control/intake-session.json").read_text(encoding="utf-8"))
+
+    def order(self):
+        return json.loads((self.run / "control/order.json").read_text(encoding="utf-8"))
+
+    def walk(self, say):
+        """Answer until the recap: [(question id, what the client was shown)] and the recap."""
+        shown, screens = self.card(), []
+        while self.saved()["pending"]["id"] != "recap":
+            qid = self.saved()["pending"]["id"]
+            screens.append((qid, shown))
+            assert len(screens) < 25, [q for q, _ in screens]
+            shown = self.answer({**SAY, **say}.get(qid, "recommended"))
+        return screens, shown
+
+
+def _switch(skill, on):
+    (skill / "references" / "engine-settings.json").write_text(
+        json.dumps({"engine_enabled": on}), encoding="utf-8")
+
+
+def _whole_install(root):
+    """The whole skill, freshly copied, with the two model lists beside it."""
+    skills = root / "skills"
+    shutil.copytree(SKILL, skills / SKILL.name,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "node_modules"))
+    (skills / SKILL.name / "references/engine-settings.json").unlink(missing_ok=True)
+    for rel in ("67-kie-video/models.json",
+                "74-kie-live-adapter/references/kie-model-registry.json"):
+        (skills / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(SKILLS / rel, skills / rel)
+    return skills / SKILL.name
+
+
+@pytest.fixture(scope="module")
+def live(tmp_path_factory):
+    """The clean install with the switch on, and its two whole chats."""
+    root = tmp_path_factory.mktemp("u17-live")
+    skill = _whole_install(root)
+    _switch(skill, True)
+    chats = {}
+    for name, say in (("shortest", {"shape": "2"}), ("longest", {"who_stars": "3", "shape": "1"})):
+        chat = Chat(skill, root / name)
+        chats[name] = (chat, *chat.walk(say))
+    return skill, chats
+
+
+def _again(live, name, tmp_path):
+    """The same chat at its recap, in its own copy of the run folder."""
+    chat = live[1][name][0]
+    shutil.copytree(chat.run, tmp_path / "run")
+    return Chat(chat.skill, tmp_path / "run")
+
+
+def _said(chat):
+    """What today's card holds for each question, in the order the answers came: the
+    client's words, their message and the question they answered."""
+    records = sorted(chat.saved()["answer_records"].items(), key=lambda row: row[1]["sequence"])
+    return {qid: (rec["raw_answer"], rec["source_ref"], rec["question_digest"])
+            for qid, rec in records}
+
+
+def _count(screen):
+    found = re.match(r"Question (\d+) of (\d+) - ", screen)
+    return found and (int(found.group(1)), int(found.group(2)))
+
+
+def chat_against_file(doc, screens):
+    """R-INT-5: what a client was shown that is not the file's own words ([] = pass)."""
+    bad = []
+    for qid, shown in screens:
+        q = next((q for q in doc["questions"] if q["id"] == qid), None)
+        if q is None:
+            bad.append("%s is not a question of the file" % qid)
+            continue
+        for words in [q["title"], q["why"], q["question"]] + [o["text"] for o in q["options"]
+                                                              if not o.get("requires_price")]:
+            if words not in shown:
+                bad.append("%s: the chat does not say %r" % (qid, words))
+    return bad
+
+
+def second_lists(skill, doc):
+    """R-INT-5: product code that carries a question of the file ([] = pass)."""
+    asks = [q["question"] for q in doc["questions"]] + [
+        v["question"] for q in doc["questions"] for v in (q.get("variants") or {}).values()]
+    found = []
+    for path in sorted(skill.rglob("*")):
+        rel = path.relative_to(skill)
+        if (path.suffix not in (".py", ".js", ".mjs", ".sh", ".json") or not path.is_file()
+                or path.name.startswith("test_") or {"test", "checks"} & set(rel.parts)
+                or rel.as_posix() == "mini-app/ui/questions.json"):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        found += ["%s carries %r" % (rel, ask) for ask in asks if ask in text]
+    return found
+
+
+def test_u17_a1_r_int_1_the_live_chat_asks_16_on_the_shortest_path_and_18_on_the_longest(live):
+    skill, chats = live
+    doc = _doc(skill)
+    main = [q["id"] for q in doc["questions"] if not q.get("extra")]
+    longest = list(main)
+    longest.insert(longest.index("who_stars") + 1, "permission")
+    longest.insert(longest.index("shape") + 1, "where")
+    for name, want in (("shortest", main), ("longest", longest)):
+        chat, screens, recap = chats[name]
+        assert [qid for qid, _ in screens] == want, name
+        assert [_count(shown)[0] for _, shown in screens] == list(range(1, len(want) + 1))
+        assert _count(screens[-1][1]) == (len(want), len(want)) and len(want) in (16, 18)
+        assert screens[0][1].splitlines()[2] == doc["questions"][0]["question"]
+        assert recap.startswith("Here is what you picked:")
+        state = chat.saved()
+        assert sorted(state["answers"]) == sorted(want)
+        assert [e["source_ref"] for e in state["events"]] == [
+            "u17-message-%d" % n for n in range(1, len(want) + 1)]
+
+
+def test_u17_a4_r_int_4_the_live_count_never_goes_down(live, tmp_path):
+    totals = {name: [_count(shown)[1] for _, shown in screens]
+              for name, (_, screens, _) in live[1].items()}
+    assert set(totals["shortest"]) == {16}
+    long = totals["longest"]
+    assert long[0] == 16 and long[-1] == 18 and long == sorted(long)
+    assert sum(a != b for a, b in zip(long, long[1:])) == 2
+    # a line changed from the recap takes the extra question away again: no count is shown
+    chat = _again(live, "longest", tmp_path)
+    shown = chat.answer("7")
+    assert shown.startswith("Who stars in it?\n") and _count(shown) is None
+    recap = chat.answer("1")
+    assert recap.startswith("Here is what you picked:") and "Permission" not in recap
+    shown = chat.answer("17")
+    assert shown.startswith("What you get and your spending limit\n") and _count(shown) is None
+    # a changed first answer asks again only what no longer fits, and keeps the rest
+    chat.answer("$30")
+    chat.answer("1")
+    shown = chat.answer("2")
+    assert shown.startswith("The sound\n") and "Hopeful" in shown and _count(shown) is None
+    before = chat.saved()["answers"]
+    assert before["offer"]["text"] == SAY["offer"] and "sound" not in before
+
+
+def test_u17_a5_r_int_5_the_live_chat_and_the_mini_app_read_one_file(live, tmp_path):
+    skill, chats = live
+    doc = _doc(skill)
+    for name in chats:
+        assert chat_against_file(doc, chats[name][1]) == [], name
+    assert second_lists(skill, doc) == []
+
+    # change one question in the file: the chat and the mini app's export both say it
+    skill = _whole_install(tmp_path)
+    _switch(skill, True)
+    path = skill / "mini-app/ui/questions.json"
+    started = Chat(skill, tmp_path / "started")
+    first = started.card()
+    new = json.loads(path.read_text(encoding="utf-8"))
+    new["questions"][0]["question"] = "What kind of video should we make for your event?"
+    path.write_text(json.dumps(new, indent=2, ensure_ascii=False), encoding="utf-8")
+    fresh = Chat(skill, tmp_path / "fresh")
+    shown = fresh.card()
+    assert "What kind of video should we make for your event?" in shown
+    assert chat_against_file(new, [("video_kind", shown)]) == []
+    assert json.loads(fresh.factory("card", "--format", "studio-json").stdout) == new
+    # a chat that is already running keeps the words it was shown
+    assert started.card() == first and "for your event" not in first
+
+    # the mini app's own drift check agrees, and goes red on a file that differs
+    if shutil.which("node"):
+        drift = [shutil.which("node"), str(skill / "mini-app/ui/checks/questions-drift.mjs")]
+        env = dict(os.environ, PATH="%s%s%s" % (Path(sys.executable).parent, os.pathsep,
+                                                os.environ.get("PATH", "")))
+        assert subprocess.run(drift, capture_output=True, env=env, timeout=120).returncode == 0
+        assert subprocess.run(drift, capture_output=True, timeout=120, env=dict(
+            env, QUESTIONS_FILE=str(QUESTIONS))).returncode == 1
+
+    # planted: a second list in code, and a chat that reads it, both turn the checks red
+    second = skill / "scripts/core/choice_card/intake_card/second.json"
+    second.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    reader = second.with_name("questionnaire.py")
+    code = reader.read_text(encoding="utf-8")
+    where = '_SKILL / "mini-app" / "ui" / "questions.json"'
+    assert code.count(where) == 1
+    reader.write_text(code.replace(where, 'Path(__file__).with_name("second.json")'),
+                      encoding="utf-8")
+    assert any("second.json" in line for line in second_lists(skill, new))
+    assert chat_against_file(new, [("video_kind", Chat(skill, tmp_path / "other").card())])
+
+
+def test_u17_the_live_money_question_is_never_answered_for_the_client(live, tmp_path):
+    chat, screens, recap = live[1]["shortest"]
+    qid, shown = screens[-1]
+    money = [line for line in shown.splitlines() if line.startswith("The most we may spend")]
+    assert qid == "deliverables" and len(money) == 1
+    assert "Only you can set it" in money[0] and "recommended" not in shown.lower()
+    assert "25 percent" not in shown
+    assert chat.saved()["answers"]["deliverables"]["value"]["spend"] == 25
+    assert "The most we may spend: $25.00" in recap
+
+    chat = _again(live, "shortest", tmp_path)
+    shown = chat.answer("16")                         # open it again from the recap
+    for words in ("you pick", "whatever you think", "$0", "no"):
+        said = chat.answer(words, code=2)
+        assert said == MONEY + "\n\n" + shown, words
+        assert "deliverables" not in chat.saved()["answers"]
+    # "recommended" keeps the ticks as shown and stores no amount for the client
+    recap = chat.answer("recommended")
+    value = chat.saved()["answers"]["deliverables"]["value"]
+    assert value["spend"] is None and value["items"][0] == "The video"
+    assert "We will ask you before we spend." in recap
+
+
+def test_u17_the_live_chat_locks_in_and_help_and_not_yet_lose_nothing(live, tmp_path):
+    skill, chats = live
+    chat = _again(live, "longest", tmp_path)
+    said = chat.answer("banana", code=2)
+    assert said.startswith("Sorry, I did not catch that. Say lock it in to start")
+    assert not (chat.run / "control/order.json").exists()
+    assert chat.answer("lock it in") == LOCKED
+    order = chat.order()
+    assert order["status"] == "started"
+    assert order["reply_ids"] == [qid for qid, _ in chats["longest"][1]]
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    assert by_id["video_kind"] == "1. Music-video drama. A song tells the story."
+    assert by_id["offer"] == SAY["offer"] and by_id["permission"] == "1. Yes"
+    assert json.loads(by_id["deliverables"].split("\n", 1)[1])["spend"] == 25
+    assert chat.card() == LOCKED and chat.answer("yes", code=2) == LOCKED
+    turn = json.loads(chat.factory("card", "--step", "--run-dir", chat.run,
+                                   "--format", "session-json").stdout)
+    assert turn["done"] is True and turn["answered_count"] == turn["total_count"] == 18
+    # today's flow never starts from these answers
+    nxt = chat.factory("next", "--run-dir", chat.run)
+    assert nxt.returncode == 1 and json.loads(nxt.stdout)["data"]["command"] is None
+
+    # nothing is saved before the first question was shown; help lists the choices again
+    late = Chat(skill, tmp_path / "late")
+    first = late.answer("2", code=2)
+    assert _count(first) == (1, 16) and late.saved()["answers"] == {}
+    assert late.answer("banana", code=2) == (
+        "Sorry, I did not catch that. Tap one, or say recommended.\n\n" + first)
+    # "Not yet" saves the order and waits; a later "yes" goes on
+    shown = first
+    while late.saved()["pending"]["id"] != "permission":
+        qid = late.saved()["pending"]["id"]
+        shown = late.answer({**SAY, "story_source": "3"}.get(qid, "recommended"))
+    held = late.answer("not yet")
+    assert held.startswith("Your order is saved. Nothing starts")
+    assert late.order()["status"] == "waiting_permission"
+    assert late.card() == shown
+    assert late.answer("lock it in", code=2).endswith(shown)
+    assert _count(late.answer("yes")) == (9, 17)
+
+    # the one-time hello counts the questions this chat really asks
+    hello = Chat(skill, tmp_path / "hello")
+    launch = ("--run-state-file", hello.run / "control/run-state.json")
+    assert "I'll ask about 16 short questions" in hello.card(*launch)
+    assert _count(hello.card(*launch)) == (1, 16)
+    # SKILL.md's call names the run state and no run folder: the same questions
+    call = ("card", "--step", "--run-state-file", tmp_path / "state-only" / "run-state.json")
+    assert "I'll ask about 16 short questions" in chat.factory(*call).stdout
+    assert chat.factory(*call).stdout.strip() == first
+
+
+def _todays_chat(chat, after=None, then=None):
+    """The TODAY chat from its first screen to the engine; then() runs after that many answers."""
+    screens = [chat.card()]
+    for n, (label, words) in enumerate(TODAY, 1):
+        assert screens[-1].splitlines()[0].endswith("- " + label), screens[-1].splitlines()[0]
+        if label == "BUDGET":                         # no recommended amount, no pick for you
+            assert "recommended" not in screens[-1].lower()
+            for refused in ("recommended", "you pick"):
+                assert "Type a dollar amount" in chat.answer(refused, code=2)
+        screens.append(chat.answer(words))
+        if n == after:
+            kept = _said(chat)
+            then()
+            assert chat.card() == screens[-1]         # the same question, word for word
+    recap = screens.pop()
+    said = _said(chat)
+    assert [rec[0] for rec in said.values()] == [words for _, words in TODAY]
+    if after:
+        assert len(kept) == after and {qid: said[qid] for qid in kept} == kept
+    assert recap.startswith("Here is what you picked:")
+    assert chat.answer("yes") == LOCKED
+    nxt = chat.factory("next", "--run-dir", chat.run)
+    assert nxt.returncode == 0 and json.loads(nxt.stdout)["reason_code"] == "next-stage"
+    assert not (chat.run / "control/order.json").exists()
+    words = re.sub(r"\$\d[\d.,]*", "$", "\n\n".join(screens))
+    return hashlib.sha256(words.encode("utf-8")).hexdigest()
+
+
+def test_u17_with_the_switch_off_a_chat_is_todays_card_word_for_word_and_reaches_todays_flow(
+        tmp_path):
+    skill = _whole_install(tmp_path)                  # no settings file at all: off
+    assert _todays_chat(Chat(skill, tmp_path / "off")) == TODAY_SHA256
+    # the switch turns on in the middle of a chat: it goes on with its card, nothing is lost
+    assert _todays_chat(Chat(skill, tmp_path / "middle"), 3,
+                        lambda: _switch(skill, True)) == TODAY_SHA256
+
+    # begun by an older version, only the answers or only the hello saved: today's card too
+    older = Chat(skill, tmp_path / "older")
+    older.run.mkdir()
+    (older.run / "card-answers.json").write_text(json.dumps(
+        {"schema_version": 2, "answers": [{"id": "purpose", "n": 1, "text": "Grow my business"}]}))
+    assert "- PURPOSE" in older.card().splitlines()[0]
+    greeted = Chat(skill, tmp_path / "greeted")
+    (greeted.run / "control").mkdir(parents=True)
+    state = greeted.run / "control/run-state.json"
+    state.write_text(json.dumps({"intro_shown": True, "intake_purpose_flow": True}))
+    assert "- PURPOSE" in greeted.card("--run-state-file", state).splitlines()[0]
+
+    # a new chat is asked from the file, and keeps it when the switch goes off again
+    new = Chat(skill, tmp_path / "new")
+    first = new.card()
+    assert _count(first) == (1, 16)
+    _switch(skill, False)
+    assert new.card() == first and _count(new.answer("recommended")) == (2, 16)
+    # anything but a plain true is off
+    for text in ('{"engine_enabled": "yes"}', '{"engine_enabled": 1}', "[]", "{broken"):
+        (skill / "references/engine-settings.json").write_text(text)
+        assert "- PURPOSE" in Chat(skill, tmp_path / ("x%d" % len(text))).card().splitlines()[0]
 
 
 if __name__ == "__main__":

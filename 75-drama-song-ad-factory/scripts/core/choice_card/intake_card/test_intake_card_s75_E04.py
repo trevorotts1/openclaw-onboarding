@@ -86,8 +86,7 @@ def test_a_bare_yes_answers_only_an_approval_question():
     storyboard = next(q for q in IC._gate_questions() if q["id"] == "storyboard")
     assert IC._parse("ok", storyboard)["n"] == 1       # its first option is a yes
 
-    permission = next(q for q in IC._conditional_questions()
-                      if q["id"] == "permission")
+    permission = IC._permission_q()
     assert IC._parse("yes", permission) is None        # nothing recommended here
 
 
