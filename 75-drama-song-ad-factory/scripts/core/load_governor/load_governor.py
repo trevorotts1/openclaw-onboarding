@@ -16,11 +16,10 @@ advice a builder can skip.
                        consumed them and its output is verified; never deliverables;
                        every deletion logged, a failed one prints WARNING.
 4. kie_request(fn)     KIE pacing, two separate limiters (references/kie-rate-limit.md):
-                       generation=True  NEW generation requests (submit/create) draw from one
-                         20-per-rolling-15-s file-lock token bucket, shared across processes,
-                         one bucket per KIE key. One number everywhere (plan S-13,
-                         Trevor November 23): 20 requests per 15 seconds, a little
-                         under KIE's documented 20 per 10 s.
+                       generation=True  NEW generation requests (submit/create) take a slot from
+                         the one counter every skill on this KIE key shares,
+                         shared-utils/kie_counter.py. The pace is written only in
+                         references/speed-limits.json.
                        generation=False status polls, health, record-info, preflight, save use
                          a gentler per-process limiter (default 1 request/s,
                          DSAF_KIE_POLL_INTERVAL_S) and never touch the generation bucket.
@@ -37,7 +36,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -55,7 +53,6 @@ POLL_S = 15.0
 MAX_WAIT_S = 20 * 60
 NICE = 10
 MAX_THREADS = 4
-KIE_MAX, KIE_WINDOW_S = 20, 15.0    # KIE: 20 NEW generation requests / 15 s per account (S-13)
 POLL_ENV = "DSAF_KIE_POLL_INTERVAL_S"   # gentle limiter for polls/health; default 1 s
 POLL_DEFAULT_S = 1.0
 
@@ -314,39 +311,43 @@ class KieRateLimitError(LoadGovernorError):
     pass
 
 
+def _counter():
+    """shared-utils/kie_counter.py (repo checkout or installed skills tree). Missing: refuse, never send uncounted."""
+    skills = os.environ.get("OPENCLAW_SKILLS_DIR")
+    dirs = [p / "shared-utils" for p in Path(__file__).resolve().parents]
+    dirs += ([Path(skills) / "shared-utils"] if skills else []) + [
+        Path.home() / ".openclaw" / "skills" / "shared-utils", Path("/data/.openclaw/skills/shared-utils")]
+    for d in dirs:
+        if (d / "kie_counter.py").is_file():
+            if str(d) not in sys.path:
+                sys.path.append(str(d))
+            import kie_counter
+            return kie_counter
+    raise KieRateLimitError("KIE_COUNTER_MISSING", "shared-utils/kie_counter.py was not found, so a KIE job cannot "
+                            "be counted. No KIE job was sent. Install or update the onboarding skills, then resubmit it")
+
+
 def key_tag():
-    """Bucket name per KIE key (hash only; the key itself is never written)."""
-    k = os.environ.get("KIE_API_KEY", "")
-    return hashlib.sha256(k.encode()).hexdigest()[:12] if k else "nokey"
+    """Counter folder name for this KIE key (hash only; the key itself is never written)."""
+    return _counter().key_tag()
 
 
-def kie_acquire(max_req=KIE_MAX, window_s=KIE_WINDOW_S, sleep=time.sleep, clock=time.time):
-    """Block until this process may send one NEW generation request (rolling
-    window; all processes sharing this KIE key share stamps.json under flock)."""
-    d = shared_dir() / "kie-rate" / key_tag()
-    d.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(d / "bucket.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+def kie_pace():
+    """(new jobs, seconds) from references/speed-limits.json."""
+    counter = _counter()
     try:
-        while True:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            try:
-                st = d / "stamps.json"
-                try:
-                    stamps = json.loads(st.read_text())
-                except (OSError, ValueError):
-                    stamps = []
-                now = clock()
-                stamps = [t for t in stamps if now - t < window_s]
-                if len(stamps) < max_req:
-                    stamps.append(now)
-                    st.write_text(json.dumps(stamps))
-                    return
-                wait = stamps[0] + window_s - now
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            sleep(max(0.05, wait))
-    finally:
-        os.close(fd)
+        return counter.pace()
+    except counter.KieCounterError as e:
+        raise KieRateLimitError("KIE_PACE_UNREADABLE", str(e)) from e
+
+
+def kie_acquire(sleep=time.sleep, clock=time.time):
+    """Wait for the shared counter to give this process one NEW generation slot; return the slot's time."""
+    counter = _counter()
+    try:
+        return counter.kie_acquire(sleep=sleep, clock=clock)
+    except (counter.KieCounterError, OSError) as e:
+        raise KieRateLimitError("KIE_COUNTER_UNUSABLE", "%s (the job did NOT run, resubmit it)" % e) from e
 
 
 _poll_last = [0.0]
@@ -383,20 +384,30 @@ def is_rate_limited(result):
 
 def kie_request(fn, label="kie", *, generation=False, retries=6, backoff_s=2.0,
                 is_limited=is_rate_limited, sleep=time.sleep, acquire=None):
-    """Run one KIE request. generation=True (submit/create task) draws from the
-    20-per-10-s bucket; anything else uses the gentle poll limiter.
+    """Run one KIE request. generation=True (submit/create task) takes a slot from the
+    shared counter; anything else uses the gentle poll limiter. One job is one slot: a
+    generation request inside another one, and the Skill 74 command it starts, use the same slot.
     429 / rate-limit reply: the request did NOT run and is not queued. Back off
     2,4,8.. s and resubmit; after `retries` raise KieRateLimitError naming the
     job. A 429 is never counted as submitted and a job is never dropped silently."""
     acquire = acquire or (kie_acquire if generation else kie_poll_acquire)
     for n in range(retries + 1):
-        acquire()
+        slot = _tl.__dict__.pop("kie_slot", None) if generation else None
+        slot = slot or acquire()
         try:
-            res = fn()
+            if generation and slot:
+                _tl.kie_slot = slot
+                with _counter().handed_over(slot):
+                    res = fn()
+            else:
+                res = fn()
         except Exception as e:                      # noqa: BLE001
             if not is_limited(e):
                 raise
             res = e
+        finally:
+            if generation:
+                _tl.__dict__.pop("kie_slot", None)
         if not is_limited(res):
             return res
         if n == retries:

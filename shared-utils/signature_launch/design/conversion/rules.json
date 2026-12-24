@@ -42,7 +42,6 @@
     "sticky_button": "sticky-phone-button",
     "proof_strip": "proof-strip"
   },
-  "question_block": "question-block",
   "unnumbered_blocks": [
     "logo-bar",
     "offer-strip",

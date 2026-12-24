@@ -436,10 +436,12 @@
   }
 
   .sl-offer[data-block="who-editorial-rows"] .sl-offer-item:nth-child(even) {
-    margin-inline-start: calc(var(--sl-space-10) * 3);
+    justify-self: end;
+    width: calc(100% - var(--sl-space-10) * 3);
   }
 
   .sl-offer[data-block="steps-rail"] .sl-offer-list {
-    margin-inline-start: calc(var(--sl-space-10) * 2);
+    justify-self: end;
+    width: calc(100% - var(--sl-space-10) * 2);
   }
 }

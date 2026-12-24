@@ -394,7 +394,7 @@ class World:
         kept = {"skill06_current": (f"{run_id}:solo:A", {"funnel_id": "funnel-1", "funnel_name": "Evening class"}),
                 "funnel_step": (f"{run_id}:solo", {"step_id": "step-1", "page_name": "Solo owners"})}
         if capture:
-            kept["split_capture"] = (f"{run_id}:approved", {"capture_file": f"runs/{run_id}/split/approved-capture.json"})
+            self.host.keep_file(experiment["client_id"], run_id, f"split/{experiment['experiment_id']}/split-finish-capture.json", b"{}")
         for kind, (record_id, body) in kept.items():
             self.store.put(kind, records.new("stored_record", **{key: experiment[key] for key in records.SCOPE}, kind=kind,
                                              record_id=record_id, revision=1, body=body))

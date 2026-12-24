@@ -1,3 +1,11 @@
+## [1.3.45] - 2026-12-23 - the changelog names 1.3.44
+
+- `VERSION`, `skill-version.txt` and the `SKILL.md` version line had moved to 1.3.44 without an entry here. No page rule or script changes.
+
+## [1.3.44] - 2026-12-23 - Skill 66 model registry fingerprint
+
+- `references/external-authorities.json`: the recorded fingerprint of Skill 66's image model registry follows the registry's new picture models.
+
 ## [1.3.43] - 2026-12-23 - blind comparison kit (claim not yet proven), claude sessions that start, and an earlier look that no longer counts
 
 - D19 `scripts/blind_compare.py` (`prepare`, `vote`, `report`): takes one finished run of each design system for each of three frozen briefs, refuses them unless both were built from the same frozen copy, brand file and pictures, runs the measured checks on all six pages, pictures them at phone and desktop width, shuffles them into six pairs and six look packets, and seals the answer key with its fingerprint recorded before the first vote. The key is opened only when every vote and every look is in.

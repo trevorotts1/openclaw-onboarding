@@ -1,7 +1,7 @@
 ---
 name: ultimate-funnel-ai
 description: "Plan, connect, measure and improve a client's ad-to-outcome campaign as one campaign record: confirm the offer and audiences, match every ad promise to its page, give each audience page two versions, count what visitors saw and did once, keep undo points, run Convert & Flow's own split tests, send named alerts, reconcile the numbers daily, write the weekly report and give one plain next recommendation. Use when the owner asks for ads matched to pages, wants to know which ads brought people who showed up or booked, or wants an ad-to-result campaign improved step by step. A request for ads alone stays with Skill 48, a focused page with Skill 71, a multi-step funnel with Skill 49, and a seasonal sale launch with Skill 83."
-version: 1.0.0
+version: 1.0.1
 ---
 
 # Ultimate Funnel AI (Skill 86)
@@ -202,9 +202,11 @@ Result:
   reading handed in (`Engine(page_read=...)` is left out).
 - **No report channel.** With no approved sending channel, `report.send` reports that nothing was
   sent.
-- **No live publish yet.** `page.publish` answers "owner proof run required": the first live
-  publish is an owner-gated proof run, so through the engine a page reaches Convert & Flow as a
-  draft.
+- **No live publish yet.** The engine does not press Publish ("owner proof run required"). With the
+  yes given and both gates passed, `page.publish` gives the owner the exact clicks. Give the owner
+  those lines word for word. Once the owner has clicked, send `page.publish` again with the same
+  yes: the engine reads the live address itself and records the page as published only if it finds
+  this version there.
 
 ## Nothing live on its own
 

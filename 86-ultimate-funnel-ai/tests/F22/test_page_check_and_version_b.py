@@ -24,7 +24,7 @@ def out_of_date(run_dir):
     with mock.patch.object(sys, "path", [str(CONVERSION), *sys.path]):
         import conversion_check
     plan, intake = (json.loads((Path(run_dir) / name).read_text(encoding="utf-8")) for name in ("conversion-plan.json", "intake.json"))
-    return conversion_check.stale(plan, intake)
+    return conversion_check.stale(plan, Path(run_dir), intake)
 
 
 def words_in(folder):
@@ -114,6 +114,15 @@ class TestPageCheck(unittest.TestCase):
         self.assertFalse(result["details"]["passed"])
         self.assertEqual("blocked", result["details"]["look_receipt"]["status"])
         self.assertIn("type is 7: headline is too small", result["details"]["failing_lines"])
+
+    def test_every_look_names_the_session_that_built_the_page(self):
+        for ask in (page_check, version_b):  # Skill 71's real look refuses a page whose builder session is not known
+            with self.subTest(ask.__name__):
+                r = rig.Rig(self)
+                write_words(r, changes={"form_headline": "Save your place."})
+                self.assertEqual("done", ask(r)["state"])
+                argv = r.called("visual_repair.py")[0]
+                self.assertTrue(argv[argv.index("--builder-session") + 1].startswith("ufa-skill71-"))
 
     def test_look_only_uses_the_look_only_flag_and_stage(self):
         r = rig.Rig(self)

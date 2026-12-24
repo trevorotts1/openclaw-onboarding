@@ -153,7 +153,6 @@
   ],
   "prompt_floor_chars": 5000,
   "schema": "blackceo.time-budgets/v1",
-  "sending_pace_requests_per_15s": 20,
   "source": "plan sections 10B and 10D",
   "stage_table_note": "Agent counts are for 90 s / 3 min / 5 min / 10 min of video. Minutes are the section 10B averages on the operator Mac.",
   "stages": [
