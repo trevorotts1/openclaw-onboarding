@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The engine's keep-alive on a Mac. install-keep-alive.sh fills in the names between underscores.
+     RunAtLoad covers a restart or a login, StartInterval everything else. launchd never starts a
+     second copy while one is running. No KeepAlive key: an idle tick ends at once and would be
+     started again without a pause. No Background ProcessType: this job is the engine, and joining
+     a video would be slowed down. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.blackceo.drama-studio.engine</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>__TICK__</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>__HOME__</string>
+    <key>OPENCLAW_HOME</key>
+    <string>__OPENCLAW_HOME__</string>
+    <key>PATH</key>
+    <string>__PATH__</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>60</integer>
+</dict>
+</plist>
