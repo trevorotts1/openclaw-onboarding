@@ -280,9 +280,9 @@ class Skill06:
                    "element_id": inner.get("element_id"), "section_id": inner.get("section_id")}
         return self._write_receipt(ctx, receipt_rel, receipt), inner["preview_url"]
 
-    def _read_back(self, command, ctx, preview_url, markers, evidence_rel, receipt_step):
+    def _read_back(self, command, ctx, preview_url, markers, evidence_rel, receipt_step, page_id):
         value = self.bridge.readback(ctx.client_id, ctx.run_id, preview_url, markers,
-                                     self._run_folder(ctx) / evidence_rel, receipt_step)
+                                     self._run_folder(ctx) / evidence_rel, receipt_step, page_id)
         problems = []
         if not isinstance(value, dict):
             problems.append("Skill 6 gave no read-back answer")
@@ -436,7 +436,7 @@ class Skill06:
                                   evidence_rel=f"{evidence_base}/putback-{tag}/{b['name']}",
                                   receipt_rel=f"skill06/receipts/{safe_name(tag)}-putback-{b['name']}.json")
             self._read_back(command, ctx, prior_body["preview_address"], [b["marker"] for b in prior_body["blocks"]],
-                            f"{evidence_base}/putback-{tag}/readback", safe_name(tag))
+                            f"{evidence_base}/putback-{tag}/readback", safe_name(tag), prior_body["page_id"])
             return True, f"the earlier revision's {len(prior_body['blocks'])} blocks were put back in the draft by name"
         except Skill6CallError as exc:
             notes.append(exc.message)
@@ -535,7 +535,7 @@ class Skill06:
                                       recovery="Read the page through Skill 6 before trying again.")
             readback_rel = f"{evidence_base}/readback"
             rb = self._read_back(command, ctx, preview_address, [b["marker"] for b in out_blocks],
-                                 readback_rel, f"{safe_name(page_key)}-{version}-r{revision}")
+                                 readback_rel, f"{safe_name(page_key)}-{version}-r{revision}", page_id)
             pictures = self._store_live_pictures(command, ctx, rb, page_key, version, revision)
             if body.get("design_system") == 2:
                 self._look(command, ctx, page_key, version, revision, look_only=False)
@@ -591,10 +591,13 @@ class Skill06:
         grant = self.authority.check(command, "publish", object_ref)
         approval_ref = grant["approval_id"]
         gate = self.approvals.copy_for_publish_gate(ctx.client_id, ctx.run_id, approval_ref, [page_id])
-        evidence_root = self._run_folder(ctx) / str(body.get("readback_evidence_dir") or "skill06/evidence/publish")
+        # Skill 6's gate takes only proof made on this machine, and the yes may come long after the install.
+        evidence_rel = f"skill06/evidence/{safe_name(command['command_id'])}/readback"
+        self._read_back(command, ctx, body["preview_address"], [b["marker"] for b in plan_blocks], evidence_rel,
+                        f"{safe_name(page_key)}-{version}-r{revision}", page_id)
         try:
             self.bridge.require_publish(ctx.client_id, ctx.run_id, gate["approval_ref"], command["location_id"], page_id,
-                                        evidence_root, gate["store_folder"])
+                                        self._run_folder(ctx) / evidence_rel, gate["store_folder"])
         except Skill6CallError as exc:
             if exc.state == "unknown":
                 raise
@@ -659,7 +662,7 @@ class Skill06:
                                "marker": b["marker"], "receipt": receipt_ws, "file": b["file"]})
         readback_rel = f"{evidence_base}/readback"
         self._read_back(command, ctx, preview, [b["marker"] for b in out_blocks], readback_rel,
-                        f"{safe_name(page_key)}-{version}-r{revision}-putback")
+                        f"{safe_name(page_key)}-{version}-r{revision}-putback", page_id)
         updated = dict(target, blocks=out_blocks, readback_evidence_dir=readback_rel, order_ok=True,
                        page_revision=revision, page_id=page_id)
         self._save_current(ctx, command, page_key, version, updated)
