@@ -358,3 +358,60 @@ test("a failed or late helpers answer never overwrites typed words or counts an 
   blankTap.answers.title_tap = JSON.stringify({ ...t, shown: "", at: "" });
   assert.equal(prove(blankTap).passed, false, "a confirmed tap with nothing shown still fails the prover");
 });
+
+test("a helpers call that never answers cannot stall the next question, the look screen or the plan screen", async () => {
+  const env = makeEnv(), h = new WorkerHarness(worker, env);
+  const minted = await mint(h, "u45-never-helpers");
+  const opts = { token: minted.token, h, helpers: {} }; // fast at boot, so the walk below reaches pain_points
+  const p = bootPage(opts);
+  await walk(p, SIG_STEPS, "pain_points");
+  opts.helpers = new Promise(() => {}); // from here the helpers call never answers
+  const tapWithin2s = async (label, ready) => {
+    const btn = p.primaryBtn();
+    assert.equal(btn.disabled, false, "no one-tap answer before " + label + ": " + p.txt().slice(0, 300));
+    const t0 = Date.now();
+    btn.click();
+    await until(ready, label);
+    const ms = Date.now() - t0;
+    assert.ok(ms < 2000, label + " took " + ms + "ms with a helpers call that never answers: " + p.txt().slice(0, 200));
+  };
+  p.typeInto("My own worries, typed by me");
+  await tapWithin2s("the next question", () => p.curQ() && p.curQ().id === "story");
+  p.typeInto("I was broke and scared. I learned to plan. Now my house is calm.");
+  await tapWithin2s("the question after that", () => p.curQ() && p.curQ().id === "teaching_steps");
+  p.typeInto("1. My own step one\n2. My own step two");
+  await tapWithin2s("the frame question", () => p.curQ() && p.curQ().id === "signature_frame");
+  await tapWithin2s("the look screen", () => p.curQ() && p.curQ().id === "look");
+  await tapWithin2s("the plan screen", () => p.isPlan());
+});
+
+test("a helpers answer landing after the draw changes nothing on that screen and shows on the next draw", async () => {
+  const env = makeEnv(), h = new WorkerHarness(worker, env);
+  const minted = await mint(h, "u45-late-after-draw");
+  const opts = { token: minted.token, h, helpers: {} }; // fast at boot, so the walk below reaches pain_points
+  const p = bootPage(opts);
+  await walk(p, SIG_STEPS, "pain_points");
+  let resolveHelpers;
+  opts.helpers = new Promise((res) => { resolveHelpers = res; }); // the next helpers call hangs until we say so
+  const typedWorries = "My own worries, typed by me";
+  p.typeInto(typedWorries);
+  p.primaryBtn().click();
+  await until(() => p.curQ() && p.curQ().id === "story", "the story screen drawn without the helpers answer");
+  // the person types on the story screen, then the late helpers answer lands
+  const storyWords = "I was broke and scared. I learned to plan. Now my house is calm.";
+  const ta = p.typeInto(storyWords);
+  resolveHelpers({ drafts: { pain_points: "SHOULD NOT BE SAVED",
+    teaching_steps: "1. Late step one\n2. Late step two" } });
+  await new Promise((res) => setTimeout(res, 300));
+  assert.equal(p.curQ().id, "story", "the late answer does not redraw the screen the person is on");
+  assert.equal(ta.value, storyWords, "the late answer does not overwrite typed words");
+  assert.equal(p.txt().includes("SHOULD NOT BE SAVED"), false, "the unseen draft is not put on the screen under the typed words");
+  p.primaryBtn().click();
+  await until(() => p.curQ() && p.curQ().id === "teaching_steps", "the teaching steps screen");
+  assert.ok(p.txt().includes("Late step one"), "the late draft shows on the next draw: " + p.txt());
+  const saved = await answersAt(h, minted.token);
+  assert.equal(saved.pain_points, typedWorries, "the unseen draft was never saved as the answer");
+  const tap = JSON.parse(saved.pain_points_tap);
+  assert.equal(tap.origin, "client", "the typed answer is the person's own, not a confirmed draft");
+  assert.equal(tap.shown, typedWorries, "no unseen draft is marked as shown");
+});

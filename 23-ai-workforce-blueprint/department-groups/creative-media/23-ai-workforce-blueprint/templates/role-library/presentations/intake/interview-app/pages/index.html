@@ -826,6 +826,7 @@
        timeout. Every POST now races an abort timer (20 s) and retries twice
        with backoff before surfacing a retryable error message. */
     var FETCH_TIMEOUT_MS = 20000;
+    var HELPERS_WAIT_MS = 1000;
     var FETCH_RETRIES = 2;
 
     function fetchWithTimeout(url, opts, retriesLeft) {
@@ -979,7 +980,7 @@
         }
         OLD_MODE = !QUESTIONS.some(function (q) { return q.screen || q.with || q.hidden; });
         if (!OLD_MODE) {
-          loadHelpers().then(function () {
+          afterHelpers(function () {
             if (res.requires_confirm_code) { SESSION.needsCode = true; renderConfirm(""); return; }
             resumeSession();
           });
@@ -1045,7 +1046,7 @@
           return;
         }
         SESSION.confirmCode = code;
-        loadHelpers().then(resumeSession);
+        afterHelpers(resumeSession);
       };
       input.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); go.click(); } };
       stage.appendChild(el("div", { class: "row" }, [go]));
@@ -1326,14 +1327,17 @@
        then show the next screen: a question, the plan, or the done screen.
        Helpers refresh first, before the screen is drawn and never after, so a
        draft made since the last screen shows here and a late answer can only
-       set what the next screen shows. The load never rejects. */
+       set what the next screen shows. The draw waits HELPERS_WAIT_MS at most
+       for the load, then draws with what the page already has; a late answer
+       is kept (loadHelpers still stores it) for the next draw and never
+       redraws the screen in front of the person. The load never rejects. */
     function pump() {
       var q = expected();
-      if (!q) { NEW.editing = null; return loadHelpers().then(renderPlan); }
+      if (!q) { NEW.editing = null; return afterHelpers(renderPlan); }
       if (q.hidden) return postRow(q, autoValue(q)).then(pump).catch(function () { saveFailed(currentMsg, currentNext); });
-      if (q.screen === "plan") { NEW.editing = null; return loadHelpers().then(renderPlan); }
+      if (q.screen === "plan") { NEW.editing = null; return afterHelpers(renderPlan); }
       var root = q.with ? rowById(q.with) : q;
-      return loadHelpers().then(function () { renderQuestion(root); });
+      return afterHelpers(function () { renderQuestion(root); });
     }
 
     /* ---- render one counted question and the boxes on its screen ----
@@ -2149,6 +2153,17 @@
 
     /* ---- session + standalone entry into the new flow ---- */
     var helpersLoading = null;
+    /* Run draw once the helpers load settles, or HELPERS_WAIT_MS after the
+       tap, whichever comes first. The load keeps running either way, so a
+       late answer lands in NEW.helpers for the next draw; draw runs once. */
+    function afterHelpers(draw) {
+      var timer = null;
+      var wait = new Promise(function (res) { timer = setTimeout(res, HELPERS_WAIT_MS); });
+      return Promise.race([loadHelpers(), wait]).then(function () {
+        if (timer) clearTimeout(timer);
+        return draw();
+      });
+    }
     function loadHelpers() {
       if (!SESSION) return Promise.resolve();
       if (helpersLoading) return helpersLoading;
@@ -2187,7 +2202,7 @@
         }
       });
       var prog = res.progress || {};
-      if (prog.complete) { return loadHelpers().then(renderPlan); }
+      if (prog.complete) { return afterHelpers(renderPlan); }
       return pump();
     }
 
