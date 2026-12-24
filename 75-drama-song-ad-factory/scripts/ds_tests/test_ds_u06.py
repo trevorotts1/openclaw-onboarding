@@ -90,14 +90,14 @@ def problems(install):
     song = rows.get(SONG, {})
     want("V6_1 listed", "V6_1" in song.get("model_enum", []), True)
     want("takes_per_request", song.get("takes_per_request"), 2)
-    price = song.get("price", {})
+    price = song.get("pricing", {})
     want("song price", (price.get("credits"), price.get("usd")), (12, 0.06))
     want("max mode price", price.get("max_mode"), {"credits": 24, "usd": 0.12})
 
-    timings = rows.get(TIMINGS, {}).get("price", {})
+    timings = rows.get(TIMINGS, {}).get("pricing", {})
     want("timings price", (timings.get("credits"), timings.get("usd")), (0.5, 0.0025))
     split = rows.get(SPLIT, {})
-    want("split prices", split.get("price", {}).get("by_type"), {
+    want("split prices", split.get("pricing", {}).get("by_type"), {
         "separate_vocal": {"credits": 10, "usd": 0.05},
         "split_stem_advanced": {"credits": 20, "usd": 0.10},
         "split_stem": {"credits": 50, "usd": 0.25}})
@@ -111,7 +111,7 @@ def problems(install):
     for model in (SONG, TIMINGS, SPLIT):
         row = rows.get(model, {})
         want(model + " page link", str(row.get("source_url")).startswith(DOCS), True)
-        want(model + " price link", row.get("price", {}).get("source_url"), PRICES)
+        want(model + " price link", row.get("pricing", {}).get("source_url"), PRICES)
 
     voice = rows.get(DIALOGUE, {}).get("caps", {})
     ids = voice.get("voice_enum", [])
@@ -145,14 +145,14 @@ GONE = object()
     (SONG, ["caps", "custom_style_max_chars", "V6_1"], 200, "V6_1 limits"),
     (SONG, ["caps", "duration", "max_seconds"], 240, "V6_1 length"),
     (SONG, ["takes_per_request"], GONE, "takes_per_request"),
-    (SONG, ["price", "usd"], 0.6, "song price"),
-    (SONG, ["price", "max_mode"], GONE, "max mode price"),
-    (SONG, ["price", "source_url"], GONE, "price link"),
-    (TIMINGS, ["price", "usd"], 0.025, "timings price"),
+    (SONG, ["pricing", "usd"], 0.6, "song price"),
+    (SONG, ["pricing", "max_mode"], GONE, "max mode price"),
+    (SONG, ["pricing", "source_url"], GONE, "price link"),
+    (TIMINGS, ["pricing", "usd"], 0.025, "timings price"),
     (TIMINGS, ["source_url"], GONE, "page link"),
     (TIMINGS, ["canonical_model_id"], "ai-music-api/timestamped-lyrics", "timings price"),
     (TIMINGS, ["route_models", "current"], "ai-music-api/generate", "call"),
-    (SPLIT, ["price", "by_type", "separate_vocal", "usd"], 0.5, "split prices"),
+    (SPLIT, ["pricing", "by_type", "separate_vocal", "usd"], 0.5, "split prices"),
     (SPLIT, ["caps", "type_enum"], ["split_stem"], "split types"),
     (SPLIT, ["route_models", "current_endpoint"], "/api/v1/vocal-removal/generate", "call"),
     (DIALOGUE, ["caps", "voice_enum", 0], "pNInz6obpgDQGcFmaJgb", "voice ids digest"),

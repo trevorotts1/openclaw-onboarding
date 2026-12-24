@@ -486,7 +486,7 @@
       ],
       "model_default": "V6",
       "takes_per_request": 2,
-      "price": {
+      "pricing": {
         "unit": "per-request",
         "credits": 12,
         "usd": 0.06,
@@ -494,8 +494,7 @@
           "credits": 24,
           "usd": 0.12
         },
-        "source_url": "https://kie.ai/music-api",
-        "last_verified_at": "2026-12-23"
+        "source_url": "https://kie.ai/music-api"
       },
       "route_models": {
         "current": "ai-music-api/generate",
@@ -798,12 +797,11 @@
       "caps": {
         "time_unit": "seconds"
       },
-      "price": {
+      "pricing": {
         "unit": "per-request",
         "credits": 0.5,
         "usd": 0.0025,
-        "source_url": "https://kie.ai/music-api",
-        "last_verified_at": "2026-12-23"
+        "source_url": "https://kie.ai/music-api"
       },
       "notes": "input.task_id + input.audio_id. The answer comes back in the same call: data.data.alignedWords[] with word, startS, endS. An instrumental track returns no lyrics.",
       "cap_status": "VERIFIED",
@@ -841,7 +839,7 @@
         "audio_url_max_mb": 20,
         "song_max_seconds": null
       },
-      "price": {
+      "pricing": {
         "unit": "per-request",
         "by_type": {
           "separate_vocal": {
@@ -857,8 +855,7 @@
             "usd": 0.25
           }
         },
-        "source_url": "https://kie.ai/music-api",
-        "last_verified_at": "2026-12-23"
+        "source_url": "https://kie.ai/music-api"
       },
       "notes": "input.task_id + input.audio_id, or input.audio_url alone. separate_vocal gives voice + music as MP3 links. split_stem_advanced also needs input.stem_name. Calling it again on the same song is billed again.",
       "cap_status": "VERIFIED",
