@@ -45,7 +45,7 @@ def fake_infographic(monkeypatch, shapes):
     lock = threading.Lock()
     calls = {"submits": 0}
 
-    def submit(prompt, api_key, logo_url=None, model_t2i=None, model_i2i=None, aspect_ratio=None):
+    def submit(prompt, api_key, logo_url=None, model_t2i=None, model_i2i=None, aspect_ratio=None, turn_taken=False):
         with lock:
             calls["submits"] += 1
             return "task-%d" % calls["submits"]
@@ -104,7 +104,7 @@ def test_infographic_wrong_shape_fails_and_the_unit_is_rebuilt(tmp_path, monkeyp
 def test_infographic_too_small_fails_plainly(tmp_path, monkeypatch):
     run_dir = H.make_run(tmp_path)
 
-    def submit(prompt, api_key, logo_url=None, model_t2i=None, model_i2i=None, aspect_ratio=None):
+    def submit(prompt, api_key, logo_url=None, model_t2i=None, model_i2i=None, aspect_ratio=None, turn_taken=False):
         return "task-1"
 
     def http(method, url, api_key, body=None):
@@ -182,7 +182,7 @@ def test_refused_start_carries_its_tag_on_every_clear_refusal(tmp_path, monkeypa
             ("HTTP 429 too many", None, "kie")]):
         run_dir = H.make_run(tmp_path / str(index))
 
-        def submit(prompt, api_key, logo_url=None, _m=message):
+        def submit(prompt, api_key, logo_url=None, turn_taken=False, _m=message):
             raise RuntimeError(_m)
 
         monkeypatch.setattr(extras, "_take_turn", lambda key, kind="workbook": None)
