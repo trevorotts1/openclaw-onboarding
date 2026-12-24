@@ -396,6 +396,87 @@ def test_r_song_10_every_take_is_listened_to_part_by_part_once(studio):
     assert [(i["right"], i["parts"], i["map_score"]) for i in looks] == [(3, 3, 1.0)] * 3
 
 
+# ── every take against the map of its own sheet ─────────────────────────────
+#: Three sheets, the same lines, three different maps: sheet 1 (the sheet in use) wants TSS,
+#: sheet 2 wants STS, sheet 3 wants SSS. A take's letters say what the detector hears back.
+OWN_SHEETS = {
+    "lyrics-01": LYRICS,
+    "lyrics-02": LYRICS.replace("[Spoken Intro]", "[Intro]").replace(
+        "[Verse 1]", "[Spoken Verse 1]"),
+    "lyrics-03": LYRICS.replace("[Spoken Intro]", "[Intro]"),
+}
+
+
+def own_sheet_run(studio, monkeypatch, sound, sheet):
+    """A run through the engine on the fakes: the fake writer lands the three sheets above, so
+    song.py saves three different maps beside delivery.json, and the song items are recorded
+    as sung from `sheet` (None: no sheet recorded) before their takes are heard."""
+    plain = written_lyrics
+    monkeypatch.setattr(sys.modules[__name__], "written_lyrics",
+                        lambda item: OWN_SHEETS.get(item["id"], plain(item)))
+    run = studio((sound, sound), (sound, sound))
+
+    def mark_sheet(end):
+        for one in end.items.values():
+            if (one["id"].startswith("song-") and one.get("request")
+                    and one.get("sheet") != sheet):
+                end.note(one["id"], sheet=sheet)
+        return False
+
+    run.first = [mark_sheet]
+    return run
+
+
+def own_maps(run):
+    """The deliveries of delivery.json and delivery-01/02/03.json as T/S letters."""
+    word = {"spoken": "T", "sung": "S"}
+
+    def letters(name):
+        doc = json.loads((run.folder / "sound" / name).read_text(encoding="utf-8"))
+        return "".join(word[p["delivery"]] for p in doc["parts"])
+
+    return {n: letters("delivery-%02d.json" % n) for n in (1, 2, 3)}, letters("delivery.json")
+
+
+def test_a_take_from_sheet_3_that_matches_only_delivery_json_is_caught(studio, monkeypatch):
+    run = own_sheet_run(studio, monkeypatch, "TSS", "lyrics-03")
+    end = run.engine()
+    assert own_maps(run) == ({1: "TSS", 2: "STS", 3: "SSS"}, "TSS")
+    # TSS matches delivery.json exactly, but sheet 3 wants SSS: caught, remade twice (the cap)
+    assert len(run.kie.sent()) == 6 and remade(end) == [2, 2]
+    for take in run.takes():
+        assert end.items[take["item"]]["sheet"] == "lyrics-03"
+        heard = end.items[take["item"]]["heard"][take["file"]]
+        assert heard["off"] == 1 and heard["score"] == 0.667
+        assert heard["line"] == "the opening is spoken, not sung"
+    assert all("Song %d: the opening is spoken, not sung." % n in card(end)
+               for n in (1, 2, 3))
+
+
+def test_a_take_from_sheet_3_that_matches_its_own_map_passes(studio, monkeypatch):
+    run = own_sheet_run(studio, monkeypatch, "SSS", "lyrics-03")
+    end = run.engine()
+    assert own_maps(run) == ({1: "TSS", 2: "STS", 3: "SSS"}, "TSS")
+    # SSS misses delivery.json (its opener is spoken there) but matches sheet 3: no remake
+    assert len(run.kie.sent()) == 2 and remade(end) == [0, 0]
+    for take in run.takes():
+        heard = end.items[take["item"]]["heard"][take["file"]]
+        assert (heard["off"], heard["line"], heard["score"]) == (0, None, 1.0)
+    assert card(end) == ["Three songs for your video. Which one?"]
+
+
+def test_a_take_with_no_sheet_still_reads_delivery_json(studio, monkeypatch):
+    run = own_sheet_run(studio, monkeypatch, "TSS", None)
+    end = run.engine()
+    assert own_maps(run) == ({1: "TSS", 2: "STS", 3: "SSS"}, "TSS")
+    # no sheet recorded: delivery.json (TSS) is read, not sheet 3's SSS, so TSS passes
+    assert len(run.kie.sent()) == 2 and remade(end) == [0, 0]
+    for take in run.takes():
+        assert end.items[take["item"]].get("sheet") is None
+        assert end.items[take["item"]]["heard"][take["file"]]["score"] == 1.0
+    assert card(end) == ["Three songs for your video. Which one?"]
+
+
 @pytest.mark.parametrize("made,best", [
     ((ALL_TALK, "T?S"), "T?S"), ((WORST, ALL_TALK), ALL_TALK), ((WORST, WORST), WORST)])
 def test_a_client_who_did_not_want_to_see_the_songs_gets_the_one_that_follows_its_map(
