@@ -1,5 +1,5 @@
-"""Every layout, in every style it suits and both copy forms, in a real browser: each passes Skill 71's own layout and composition
-checks with the light fields the builder draws, and with UFA_FACES (a folder of typeface files named as Google Fonts names the
+"""Every layout, in every style it suits, both copy forms, and the colors of two brands, one of them with a single dark color, in a
+real browser: each passes Skill 71's own layout and composition checks and has one button treatment, with the light fields the builder draws, and with UFA_FACES (a folder of typeface files named as Google Fonts names the
 family, such as Lora.ttf) the lines of each typeface stay within the line length check. Needs Playwright and UFA_HEADLESS_SHELL
 (a headless Chromium). Played: the pictures, and Google Fonts."""
 import importlib.util
@@ -17,6 +17,9 @@ import test_assemble as made
 assemble, validate_page = made.assemble, made.validate_page
 SHELL = os.environ.get("UFA_HEADLESS_SHELL")
 FACES = sorted(Path(os.environ.get("UFA_FACES") or os.devnull).glob("*.ttf"))
+# a client whose logo is dark brown and white, as Skill 86 writes the brand file: the buttons and the dark ground are one color
+ONE_DARK = {"palette": {"dark": "#3B2A1E", "light": "#FFFFFF"}, "logo_only_colors": {"black": "#3B2A1E", "white": "#FFFFFF"},
+            "palette_roles": {"primary": "#3B2A1E", "background": ["#FFFFFF"], "text": "#3B2A1E"}}
 TEXT = ("In section %s you read what changes for the person this page is written for, in the plain words of the owner, one thought after the "
         "other. Nothing here is hurried, and every sentence says one thing that is true and can be checked by whoever reads it at home.")
 
@@ -25,10 +28,10 @@ TEXT = ("In section %s you read what changes for the person this page is written
 class LayoutsInABrowser(unittest.TestCase):
     maxDiff = None
 
-    def page_of(self, folder, layout, form, face=None, style="A"):
+    def page_of(self, folder, layout, form, face=None, style="A", colours=None):
         """One page of this layout with copy of a real length, its light fields left to the builder."""
         run = made.Fixture(folder, form=form, layout_id=layout["id"], style=style,
-                           brand=dict(made.WARM_BRAND if style == "B" else made.BRAND, fonts=made.FONT_FAMILIES))
+                           brand=dict(made.WARM_BRAND if style == "B" else made.BRAND, fonts=made.FONT_FAMILIES, **colours or {}))
         gone, new = set(), []
         for row in run.rows:
             spec, words = made._block(row["block"]), run.copy_map[row["section"]]
@@ -75,9 +78,10 @@ class LayoutsInABrowser(unittest.TestCase):
                 context.route(re.compile("^https?://"), self.play(face))
                 page = context.new_page()
                 for layout in assemble.recipes.load()["layouts"]:
-                    for style, form in itertools.product(layout["suits_styles"] if every_style else layout["suits_styles"][:1], ("standard", "long-form")):
-                        name = f"{layout['id']}-{style}-{form}-{face.stem.replace(' ', '-') if face else 'plain'}"
-                        look(page, self.page_of(Path(folder) / name, layout, form, face, style), name)
+                    for style, form, colours in itertools.product(layout["suits_styles"] if every_style else layout["suits_styles"][:1],
+                                                                  ("standard", "long-form"), (None, ONE_DARK) if every_style else (None,)):
+                        name = f"{layout['id']}-{style}-{form}-{face.stem.replace(' ', '-') if face else 'plain'}{'-one-dark' if colours else ''}"
+                        look(page, self.page_of(Path(folder) / name, layout, form, face, style, colours), name)
                 context.close()
             browser.close()
 
@@ -97,10 +101,14 @@ class LayoutsInABrowser(unittest.TestCase):
             seen = page.evaluate(validate_page.LAYOUT_JS)
             found = validate_page.compute_layout_metrics(seen, validate_page.load_layout_thresholds(brand), reference_width=1440)["failures"]
             found += made.composition.page_failures(seen, made.composition.composition_cues(brand, style))
+            main = {made.conversion_check.key(text) for text in page.locator(".sl-cta").all_text_contents()}
+            looks = {one["look"] for one in page.evaluate(made.conversion_check.PHONE_JS)
+                     if one["action"] and made.conversion_check.key(one["text"]) in main}
+            found += [f"the main buttons have {len(looks)} treatments"] if len(looks) != 1 else []
             refused.extend(f"{name}: {line}" for line in found + validate_page.composition_pixel_failures(page))
 
         self.each_page(look, FACES[:1] or (None,), every_style=True)
-        self.assertGreaterEqual(sum(drawn), 34)
+        self.assertGreaterEqual(sum(drawn), 68)
         self.assertEqual(refused, [])
 
     @unittest.skipUnless(FACES, "needs UFA_FACES")

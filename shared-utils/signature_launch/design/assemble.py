@@ -352,16 +352,18 @@ def _field_css(colors):
 
 
 def _dark_ground_css(resolution):
-    """A brand whose main color is also its dark one, or close to it: on the dark ground its buttons, rules and tiles take the light
-    ground's color, or nobody would see them there. A light card on a dark ground keeps the main color."""
+    """A brand whose main color is also its dark one, or close to it: on the dark ground its rules and tiles take the light
+    ground's color, or nobody would see them there. A light card on a dark ground keeps the main color. The buttons look the same all
+    over the page, as the page check asks: a line in the color of their words shows them on the dark ground too."""
     colors, on_accent = resolution["colors"], resolution["foundation"]["readable_text"]["accent"]
     if not on_accent or not any(row["text"] == "accent" and row["ground"] == "ground_dark" and row["use"] == "never"
                                 for row in resolution["foundation"]["safe_pairs"]):
         return ""
     return ('[data-ground="ground_dark"],\n.sl-story-scrim {\n'
             "  --sl-color-accent: var(--sl-color-ground-light);\n  --sl-color-on-accent: var(--sl-color-ground-dark);\n}\n"
-            '[data-ground="ground_light"],\n.sl-story-card,\n.sl-level {\n'
-            "  --sl-color-accent: %s;\n  --sl-color-on-accent: %s;\n}\n" % (colors["accent"], on_accent))
+            '[data-ground="ground_light"],\n.sl-story-card,\n.sl-level,\n.sl-cta {\n'
+            "  --sl-color-accent: %s;\n  --sl-color-on-accent: %s;\n}\n"
+            ".sl-cta {\n  outline: 2px solid var(--sl-color-on-accent);\n}\n" % (colors["accent"], on_accent))
 
 
 def _measure_css(font_map, limits):
