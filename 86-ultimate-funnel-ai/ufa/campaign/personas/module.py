@@ -431,11 +431,10 @@ class Personas:
         routes = self._need(self.routes, "routes")
         learning_ledger = self._need(self.learning_ledger, "learning_ledger")
         idea = learning_ledger.next_idea(client_id, page_kind, temperature)
+        if idea == "B2" and not picture_approval_id:  # a paid picture is made only on the owner's yes; without one the next idea is tested
+            idea = learning_ledger.next_idea(client_id, page_kind, temperature, not_possible=("B2",))
         if idea is None:
             raise Refusal("the learning ledger has no untested idea left for this page kind and visitor temperature")
-        if idea == "B2" and not picture_approval_id:
-            raise Refusal("Version B idea B2 makes one paid picture, which needs its own owner approval first "
-                          "(picture_approval_id is null)")
 
         at = self._at()
 

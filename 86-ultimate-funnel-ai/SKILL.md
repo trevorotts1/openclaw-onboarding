@@ -166,6 +166,17 @@ Three steps put an agent's own work on record, and the next step waits for them:
 - `follow_up.review` keeps the independent review of a drafted follow-up (`page_key`, `review`): a
   different model from the builder's, and Skill 44's quality report. `follow_up.turn_on` needs it.
 
+`follow_up.write` takes over the emails Skill 50 has written: have Skill 50 work in the run folder's
+`email` folder (`email/working/copy/brief.json` and `emails.json`, `email/working/routing/email-match.json`),
+then send it. Its `emails` go into `follow_up.draft` as they are. To put an earlier follow-up back, send
+`follow_up.restore` with the `export_file` that `follow_up.draft` gave.
+
+When the owner ended a split by hand, send `finish.promote` again with `operator_confirmed`. If the page did
+not show the winner yet, wait until it does, ask for a fresh yes and send the same request again. The
+result names the client's `next_idea`: build it with `page.build_version_b`, put it in the destination and
+send `test.register` under a new test id. The owner may leave out an idea that needs a paid picture (B2)
+or real proof (B8); the idea after it is accepted too.
+
 A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
 `page.unlock` (`page_key`).
 
