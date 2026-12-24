@@ -29,7 +29,7 @@ legacy `PRESENTATION_INTAKE_V2` flag never override it.
 - `schema/intake_fields.js` defines the embedded page's field contract and copy.
   `node tools/gen_ui_questions.mjs` generates `pages/questions.json` and the
   embedded array. Copy the generated page to `deployed-r2/public/index.html`;
-  the U47 runner test and `test_one_question_intake.py` pin byte identity. Logo capture asks only for a logo.
+  CI requires byte identity. Logo capture asks only for a logo.
 - `payload/build_questions_payload.py` selects the hosted standard set by id,
   preserving canonical field paths, conditional waiver follow-ups and existing
   session IDs. A resumed session keeps its identity, field contract and stored answers;
@@ -172,9 +172,8 @@ python3 payload/build_questions_payload.py --selftest
 
 The full battery (these plus the PRES-006/PRES-023/PRES-024 suites, the
 deployed-r2 suites, the branded page session-flow test, the UI generation
-check, and the u054 a11y gate) is run on demand; the byte-identity pin for
-`pages/index.html` / `deployed-r2/public/index.html` also runs in the
-runner-tests sweep (U47). Two suites are
+check, and the u054 a11y gate) runs in CI under
+`.github/workflows/presentation-intake-guard.yml`. Two suites are
 cross-repo harnesses and run in the Command Center repo's context, not
 here: `test/test_dept_start_handoff.mjs` (needs `CC_ROOT`) and
 `test/test_operator_contract_handoff.py` (needs a local CC checkout).
