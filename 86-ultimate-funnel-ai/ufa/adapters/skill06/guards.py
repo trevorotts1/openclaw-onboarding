@@ -89,6 +89,10 @@ def recipe_error(operation, result, prefix=""):
         return Skill6CallError("failed", clip(f"{prefix}Skill 6 left the change waiting for verification ({detail})."),
                                failure_code="check_failed", retry="after_reconcile",
                                recovery="Read the page back through Skill 6 and reconcile before trying again.")
+    if result.get("error_type") == "PreviewNotOpened":
+        return Skill6CallError("failed", clip(prefix + reason), failure_code="check_failed", retry="after_owner",
+                               recovery="In Convert & Flow, the agency's link address must point to brand.ludicrous.cloud, as its "
+                                        "own guide for link addresses asks. Then ask for the page again.")
     return Skill6CallError("failed", clip(f"{prefix}Skill 6 stopped before finishing ({detail})."),
                            failure_code="provider_refused", retry="after_reconcile",
                            recovery="Read what Skill 6 recorded, fix the reason it gave and try again.")
