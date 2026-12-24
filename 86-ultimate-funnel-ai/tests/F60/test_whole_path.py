@@ -64,12 +64,6 @@ def account(request, timeout):
 list_funnels = partial(real.list_funnels, pit="played", opener=account)
 list_pages = partial(real.list_pages, pit="played", opener=account)
 '''
-# Skill 6's own verifier, and so its own publish gate; only the browser session it opens is played.
-VERIFIER = f'''import contextlib
-from pathlib import Path
-exec(compile(Path({str(REPO / SKILL6 / "tools/ghl_verify.py")!r}).read_text(encoding="utf-8"), "ghl_verify.py", "exec"))
-_live_browser_session = contextlib.nullcontext
-'''
 CAF = '''#!/usr/bin/env bash
 exec python3 - "$0.json" "$@" <<'PY'
 import json, sys
@@ -108,7 +102,7 @@ class TestFromTheOwnersYesToAPromotedWinner(Walk):
         self.days = 0
         super().setUp()
         tools = self.box / "skills" / SKILL6 / "tools"
-        for name, text in {"account.py": OWN_IDS, "ghl_funnels_read.py": LISTS, "ghl_verify.py": VERIFIER, "playwright_recipes/host.py": CHECKED}.items():
+        for name, text in {"account.py": OWN_IDS, "ghl_funnels_read.py": LISTS, "playwright_recipes/host.py": CHECKED}.items():
             (tools / name).unlink()
             (tools / name).write_text(text, encoding="utf-8")
         self.lay(f"{SKILL44}/tools/engine", {"caf": CAF})
@@ -211,7 +205,7 @@ class TestFromTheOwnersYesToAPromotedWinner(Walk):
         yes = self.agreed(inbox, "publish", "page.publish", {"kind": "page", "id": f"{RUN}:solo:A", "revision": 1}, "Publish the page for solo owners.")
         told = self.typed("--client", CLIENT, "--run", RUN, "--action", "page.publish", "--inputs-file", self.file(
             "publish.json", {"page_key": "solo", "version": "A", "revision": 1, "page_id": pages["solo"]}), *yes, code=3)
-        self.assertIn("ghl_gate did not pass", told["message"], "the yes itself was good: what is missing is the gate's own proof run")
+        self.assertIn("The first live publish is an owner-gated proof run", told["message"], "Skill 6's own gate took the yes and the proof: only the owner's proof run is missing")
         self.assertIn("by hand", told["recovery_action"])
         self.show_visitors(pages["solo"])
         [destination] = self.kept("destination")
