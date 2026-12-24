@@ -2,6 +2,15 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.5] - December 24, 2026
+
+### Fixed
+- A picture under the media library's new address is looked up in the account's own library.
+- A picture that is too heavy for a page gets a light copy in the same library before the writing starts. If that cannot be done, the owner is told then.
+- The owner is asked for at least five things the buyer gets, and the page leaves out what was not given.
+- Version B goes onto its own page, and an install after a failed look uses the same draft page.
+- A Command Center token never follows a redirect.
+
 ## [v1.0.4] - December 24, 2026
 
 ### Added

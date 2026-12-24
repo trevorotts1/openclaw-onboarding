@@ -1,4 +1,5 @@
 """PAGEWRITER: what a page asks its owner is what Skill 71 asks, and its desk hands Skill 71 what its own checks can read."""
+import hashlib
 import io
 import json
 import sys
@@ -258,6 +259,91 @@ class Writing(unittest.TestCase):
             with self.assertRaisesRegex(desk.Stop, "could not be read"):
                 pictures(good)
         self.assertNotIn("/stolen", {path for path, *_ in asked})
+
+    def test_an_owners_heavy_photo_gets_a_light_copy_in_the_same_library_before_anything_is_written(self):
+        """validate_design.py allows 160 KB for a picture; a phone gives several thousand."""
+        import http.server
+        import os
+        import random
+        import threading
+        import urllib.parse
+        from email import message_from_bytes
+        from unittest import mock
+
+        from PIL import Image
+
+        def photo(seed, size=(3000, 2000)):
+            grain = Image.frombytes("RGB", (100, 67), random.Random(seed).randbytes(100 * 67 * 3)).resize(size, Image.BICUBIC)
+            turned, out = Image.Exif(), io.BytesIO()
+            turned[0x0112] = 6  # held upright: the file lies on its side and says so
+            grain.save(out, "JPEG", quality=95, exif=turned)
+            return out.getvalue()
+
+        plain = io.BytesIO()
+        Image.new("RGB", (600, 200)).save(plain, "PNG")
+        media = "https://storage.googleapis.com/msgsndr/here/media/"
+        served = {media + "big.jpg": photo(1), **{media + f"{n}.png": plain.getvalue() for n in "bcd"}}
+        self.assertGreater(len(served[media + "big.jpg"]), 1_000_000)
+        files, sent, answers = [], [], {"status": 200}
+
+        class Library(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def answer(self, status, body):
+                self.send_response(status)
+                self.send_header("Location", "/stolen")
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self):
+                query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+                self.answer(200, {"files": [one for one in files if query["query"] in one["name"]]})
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                sent.append((self.path, self.headers["Authorization"]))
+                if answers["status"] != 200:
+                    return self.answer(answers["status"], {})
+                parts = message_from_bytes(b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body).get_payload()
+                given = {one.get_param("name", header="content-disposition"): one.get_payload(decode=True) for one in parts}
+                name = given["name"].decode()
+                files.append({"_id": "new1", "altId": given["locationId"].decode(), "bucketName": "msgsndr", "path": f"here/media/{name}", "name": name})
+                served[media + name] = given["file"]
+                self.answer(200, {"fileId": "new1", "url": f"https://files.leadconnectorhq.com/file/new1/{name}"})
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Library)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def pictures():
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"GOHIGHLEVEL_API_KEY": "the-key"}), \
+                    mock.patch.object(desk, "LIBRARY_LIST", f"http://127.0.0.1:{server.server_port}/medias/files"), \
+                    mock.patch.object(desk.urllib.request, "urlopen", lambda address, **_: io.BytesIO(served[address])):
+                desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 4, "answers": {
+                    "page_pictures": "\n".join(f"{address} Bread" for address in list(served)[:4]), "business_name": "Walk Bakery"}})
+                return desk.Desk(SKILL_71, folder).pictures()
+
+        first = pictures()
+        self.assertEqual(sent, [("/medias/upload-file", "Bearer the-key")])
+        self.assertEqual([one["ghl_media_url"] for one in first[1:]], [f"{media}{n}.png" for n in "bcd"], "a light picture stays as it is")
+        light = served[first[0]["ghl_media_url"]]
+        self.assertTrue(first[0]["ghl_media_url"].startswith(media + "light-"))
+        self.assertLessEqual(len(light), 160_000)
+        self.assertEqual(first[0]["sha256"], hashlib.sha256(light).hexdigest())
+        self.assertEqual((first[0]["width"], first[0]["height"]), Image.open(io.BytesIO(light)).size)
+        self.assertLess(first[0]["width"], first[0]["height"], "the photo stands upright")
+        self.assertGreaterEqual(first[0]["height"], 800)
+
+        self.assertEqual(pictures(), first)
+        self.assertEqual(len(sent), 1, "the next page finds the copy that is there")
+
+        served[media + "big.jpg"] = photo(2)
+        for answers["status"] in (302, 401):  # the key is never sent on, and the owner hears it before the writing
+            with self.assertRaisesRegex(desk.Stop, r"Picture 1 \(Bread\) is [\d,]+ KB, too heavy for a page, and I could not put a lighter copy.*under 160 KB"):
+                pictures()
+        self.assertEqual({path for path, _ in sent}, {"/medias/upload-file"})
 
     def test_the_copy_guide_gives_a_title_its_own_paragraph_and_no_missing_fact_a_line(self):
         """assemble.py wants every title as a sentence of its own; 'The Class: a two hour ...' on one line is refused."""

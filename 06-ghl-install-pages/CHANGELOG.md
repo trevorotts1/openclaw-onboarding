@@ -1,3 +1,7 @@
+## [v27.1.126] - 2026-12-24 - media calls name a browser
+
+- The media folder and media upload calls send a `User-Agent` that Convert & Flow accepts; Python's own name was refused with 403 (error 1010).
+
 ## [v27.1.124] - 2026-12-24 - Preview links on an account's own link address
 
 - When a page's Preview link points to the account's own link address, Skill 6 asks its host to open that address before it reads the page back (LINKHOST).

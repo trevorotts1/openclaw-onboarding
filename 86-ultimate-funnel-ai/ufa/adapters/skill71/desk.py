@@ -1,7 +1,8 @@
 """The writing desk: what stands between the engine and Skill 71's own scripts while a page is written.
 
     desk.py answers <Skill 71 folder> <run folder>          writing/facts.json -> intake/answers.json, writing/attestation.json
-    desk.py brief   <Skill 71 folder> <run folder>          the owner's pictures -> image map; writing/copy.md, writing/font-action-plan.md
+    desk.py brief   <Skill 71 folder> <run folder>          the owner's pictures -> image map, a light copy of each heavy one into
+                                                            the same library; writing/copy.md, writing/font-action-plan.md
     desk.py version_b <Skill 71 folder> <run folder> <idea> <reason>   what Version B may change -> writing/version-b.md
     desk.py primary <Skill 71 folder> <run folder>          the page's first button is named its main one in the copy manifest, the pale
                                                             pattern its place, and the body typeface's width goes into the font map
@@ -226,11 +227,19 @@ class Desk:
 
     def library_path(self, file_id, name):
         """Where the account's own library keeps this file (`<account>/media/<file>`), or None when it does not hold it."""
-        key, account = os.environ.get("GOHIGHLEVEL_API_KEY", "").strip(), self.facts["location_id"]
+        # A search by name also looks in the library's folders. The address spells a name in its own way, so its longest whole word is asked for.
+        word = max(re.findall(r"[^\W_]+", urllib.parse.unquote(name).rpartition(".")[0] or name), key=len, default="")
+        return self.in_library(word, lambda one: one.get("_id") == file_id)
+
+    def key(self):
+        key = os.environ.get("GOHIGHLEVEL_API_KEY", "").strip()
         if not key:
             raise Stop("I cannot look in your media library, because the key of your Convert & Flow account is not here. Link Convert & Flow again.")
-        # A search by name also looks in the library's folders. The address spells a name in its own way, so its longest whole word is asked for.
-        word, offset, more = max(re.findall(r"[^\W_]+", urllib.parse.unquote(name).rpartition(".")[0] or name), key=len, default=""), 0, True
+        return key
+
+    def in_library(self, word, wanted):
+        """Where the account's own library keeps the first file found under this word that is `wanted`, or None."""
+        key, account, offset, more = self.key(), self.facts["location_id"], 0, True
         while more:
             asked = urllib.parse.urlencode({"altType": "location", "altId": account, "type": "file", "limit": 1000, "offset": offset, "query": word})
             try:
@@ -242,13 +251,53 @@ class Desk:
                 raise Stop(f"Your Convert & Flow media library could not be read ({type(why).__name__}), so I cannot tell whether your pictures "
                            "are in it. Ask for this page again.") from None
             for one in files:
-                if one.get("_id") == file_id and one.get("altId") == account and one.get("bucketName") == "msgsndr" and not one.get("deleted"):
+                if wanted(one) and one.get("altId") == account and one.get("bucketName") == "msgsndr" and not one.get("deleted"):
                     return one.get("path")
             offset, more = offset + len(files), len(files) == 1000
         return None
 
-    def pictures(self):
+    def light_copy(self, data):
+        """The address of a copy of this picture that is light enough for any place of a page, kept in the account's own library.
+        It is named after the picture, so the next page finds it there."""
+        import web_images
+        from PIL import Image, ImageOps
+
+        name, account = f"light-{hashlib.sha256(data).hexdigest()[:24]}", self.facts["location_id"]
+        kept = self.in_library(name.partition("-")[2], lambda one: str(one.get("name")).startswith(name))
+        if kept:
+            return self.own_picture(f"https://storage.googleapis.com/msgsndr/{kept}")
+        with Image.open(io.BytesIO(data)) as opened:
+            picture = ImageOps.exif_transpose(opened)  # a phone keeps which way is up beside the picture
+            picture = picture.convert("RGBA" if picture.mode in ("RGBA", "LA", "PA") or "transparency" in picture.info else "RGB")
+        form = web_images.SMALL if web_images.can_write_small() else "PNG" if picture.mode == "RGBA" else "JPEG"
+        width = web_images.wanted_size({}, "desktop", picture.size)[0]
+        copy = web_images.fit(picture, (0, 0, *picture.size), width, [form], web_images.LIMITS["other"], None, "light")[form]
+        sys.path.insert(0, str(self.skill.parent / "06-ghl-install-pages" / "tools"))
+        import ghl_media
+
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / f"{name}.{web_images.EXTENSION[form]}"
+            file.write_bytes(copy)
+            body, content = ghl_media._multipart_encode({"locationId": account, "name": file.name, "hosted": "false"}, "file", str(file))
+        with urllib.request.build_opener(SameAddress).open(urllib.request.Request(
+                f"{LIBRARY_LIST.rpartition('/')[0]}/upload-file", data=body, method="POST", headers={
+                    "Authorization": f"Bearer {self.key()}", "Version": "2021-07-28", "Content-Type": content, "User-Agent": "Mozilla/5.0"}),
+                timeout=120) as answer:
+            return self.own_picture(json.load(answer)["url"])
+
+    @staticmethod
+    def opened(address, called):
         from PIL import Image
+
+        try:
+            with urllib.request.urlopen(address, timeout=60) as answer:
+                data = answer.read(MOST_BYTES + 1)
+            return data, Image.open(io.BytesIO(data)).size
+        except (OSError, ValueError, Image.DecompressionBombError) as why:
+            raise Stop(f"{called} could not be opened in your media library: {type(why).__name__}.") from None
+
+    def pictures(self):
+        import web_images
 
         found, stopped = [], []
         for line in re.split(r"\n+|(?<=\S)\s+(?=https?://)", self.facts["answers"]["page_pictures"].strip()):
@@ -275,14 +324,19 @@ class Desk:
             found.append((own, f"{self.facts['answers']['business_name']} logo"))
         entries = []
         for number, (address, words) in enumerate(found, 1):
-            try:
-                with urllib.request.urlopen(address, timeout=60) as answer:
-                    data = answer.read(MOST_BYTES + 1)
-                width, height = Image.open(io.BytesIO(data)).size
-            except (OSError, ValueError) as why:
-                raise Stop(f"Picture {number} ({words[:60]}) could not be opened in your media library: {type(why).__name__}.") from None
+            called = f"Picture {number} ({words[:60]})"
+            data, (width, height) = self.opened(address, called)
             if len(data) > MOST_BYTES:
-                raise Stop(f"Picture {number} ({words[:60]}) is too big for a page. Use one under 25 megabytes.")
+                raise Stop(f"{called} is too big for a page. Use one under 25 megabytes.")
+            if len(data) > web_images.LIMITS["other"]:  # the page's own check allows no more, except at the top of the page
+                try:
+                    address, why = self.light_copy(data), "it is not in your library yet"
+                except (OSError, ValueError, KeyError, web_images.Refusal) as stop:
+                    address, why = None, f"{type(stop).__name__}: {stop}".partition(";")[0][:120]
+                if not address:
+                    raise Stop(f"{called} is {len(data) // 1000:,} KB, too heavy for a page, and I could not put a lighter copy in your media library "
+                               f"({why}). Ask for this page again, or use a picture under {web_images.LIMITS['other'] // 1000} KB.")
+                data, (width, height) = self.opened(address, called)
             entries.append({"id": f"IMG-{number:03d}", "alt_text": words, "ghl_media_url": address,
                             "sha256": hashlib.sha256(data).hexdigest(), "width": width, "height": height})
         logos = [{**entries.pop(), "id": "LOGO-1"}] if logo else []
