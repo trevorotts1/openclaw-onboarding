@@ -136,7 +136,10 @@ def test_happywan_prime_has_no_price_number_and_is_read_live(tmp_path):
     assert [price[k] for k in ("raw", "credits_min", "credits_max", "credits_estimate")] == [None] * 4
     row = VIDEO[PRIME]
     assert row["price_note"] == "read live"
-    assert "credit" not in json.dumps(row).lower() and "$" not in json.dumps(row)
+    # DS U04's row carries the pricing dict with every figure null (read live, nothing invented);
+    # the old substring ban would also ban those null-valued key names, so check the values instead
+    assert all(v is None for v in row["pricing"]["credits_per_second"].values()) and \
+        all(v is None for v in row["pricing"]["usd_per_second"].values()) and "$" not in json.dumps(row)
     adapter, _, _ = make(str(tmp_path / "down"), [])          # KIE cannot be reached: no guess
     assert adapter.cmd_price(PRIME)["data"]["credits_estimate"] is None
     adapter, _, _ = make(str(tmp_path / "up"), [["GET", "/api/v1/models", [(200, {"code": 200, "data": {

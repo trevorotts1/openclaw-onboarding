@@ -50,13 +50,15 @@ class FakeClock:
 def _wait_for_tickets(governor_dir, key, count, timeout_s=5.0):
     """Wait until all the waiting programs have written their ticket, so the window
     roll is the only thing between them and their turns."""
-    path = Path(governor_dir) / "kie-rate" / kie_counter.key_tag(key) / "tickets.json"
+    # main's counter keeps tickets as dict rows inside stamps.json (the one file), not tickets.json
+    path = Path(governor_dir) / "kie-rate" / kie_counter.key_tag(key) / "stamps.json"
     end = time.time() + timeout_s
     while time.time() < end:
         try:
-            if len(json.loads(path.read_text())["tickets"]) >= count:
+            rows = json.loads(path.read_text())
+            if sum(1 for r in rows if isinstance(r, dict) and "asked" in r) >= count:
                 return
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):
             pass
         time.sleep(0.02)
     raise AssertionError(f"only {count} tickets expected, never all written: {path}")
@@ -159,10 +161,10 @@ def test_a_ticket_from_a_dead_program_does_not_block_others(tmp_path, monkeypatc
     bucket = d / "kie-rate" / kie_counter.key_tag("k")
     clk.now()  # ensure created below by a real acquire
     kie_counter.kie_acquire(sleep=clk.sleep, clock=clk.now, key="k")
-    stale = {"tickets": [{"id": "dead", "line": "gone", "rank": 0,
-                          "asked": clk.now() - 600, "seen": clk.now() - 600}],
-             "served": {}}
-    (bucket / "tickets.json").write_text(json.dumps(stale))
+    # main's one counter file: a dead program's ticket is a dict row in stamps.json
+    stamps = json.loads((bucket / "stamps.json").read_text())
+    stamps.append({"program": "dead", "asked": clk.now() - 600, "seen": clk.now() - 600})
+    (bucket / "stamps.json").write_text(json.dumps(stamps))
     before = clk.t
     kie_counter.kie_acquire(sleep=clk.sleep, clock=clk.now, key="k")
     assert clk.t == before, "a dead program's old ticket held up a live one"
