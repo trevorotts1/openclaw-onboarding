@@ -4,8 +4,10 @@
     desk.py brief   <Skill 71 folder> <run folder>          the owner's pictures -> image map, a light copy of each heavy one into
                                                             the same library; writing/copy.md, writing/font-action-plan.md
     desk.py version_b <Skill 71 folder> <run folder> <idea> <reason>   what Version B may change -> writing/version-b.md
+    desk.py hold    <Skill 71 folder> <run folder> <file>   the last two words of version B's accepted words stay on one line
     desk.py primary <Skill 71 folder> <run folder>          the page's first button is named its main one in the copy manifest, the pale
                                                             pattern its place, and the body typeface's width goes into the font map
+    desk.py look    <Skill 71 folder> <run folder> <turn>   what a refused look asks of the writer, or of the owner -> writing/look-repair.json
     desk.py check   <Skill 71 folder> <run folder> <stage>  Skill 71's own checks of the stage, and one trial build of the page
 
 The adapter and the page worker run this as a child process, because it loads Skill 71's own modules; it writes no word of a
@@ -34,9 +36,33 @@ NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "l
 PHONE_BODY_PX = 18
 # how wide a paragraph can be on a phone of 390 pixels: beside an icon or inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
 PHONE_WIDTH, PHONE_WIDTHS = 308, {"what-icon-rows": 278, "pain-photo-caption": 278}
-FEWEST_LETTERS, LONG_TEXT = 30, 135  # the page check's own on a phone: letters on a line, and how long a text is before that counts
+FEWEST_LETTERS, MOST_LETTERS, LONG_TEXT = 30, 45, 135  # the page check's own on a phone: letters on a line at least and at most, and how long a text is before the least counts
 APART = 64  # of 255 in red, green or blue: how far a button's color must be from the page behind it
 INK = 7  # to 1: the button's own color is the color of the words too only when it is as dark as ink, or a red logo gives red paragraphs
+# how many letters the last two words of a line may have together to stay on one line at every place of the phone page: a large headline, the letter's first words, any other text
+HEAD_PAIR, LETTER_PAIR, TEXT_PAIR = 12, 16, 20
+BUTTON = 24  # and how long a button's words may be there: in the narrowest card a longer one drops its last word to a second line
+# What the writer can do about each line of the look (references/visual-standard.json); the lines that are not here are the layout's own.
+LOOK_ASKS = {
+    "pictures": "Each picture shows what the words beside it say. Give the place another picture, or say in its words what the picture shows.",
+    "polish": "No headline leaves one word alone on a line of the phone: make it shorter, or let it end with two short words.",
+    "not_a_template": "At least three places hold a detail only this business has: a name, a thing, a moment the owner told. No sentence that any other page could hold.",
+    "promise_in_five_seconds": "The first headline and the line under it say what people get, who it is for and why it matters to them.",
+    "first_button": "The first button names what the visitor gets, never only Submit, Learn more or Join.",
+    "path_down": "The last sentence of each section makes the reader want the next one, most of all in the long sections that have no button.",
+    "offer_clear": "Section 7 says all of the offer in one place: each thing by its plain name first, then what it does for the reader.",
+    "doubts_answered": "Write the line under every button new. Each answers another doubt the reader has at that place, with one of the owner's facts.",
+    "form_short_safe": "The lines under the first and the last button say where the button leads and what is asked of the reader there.",
+    "phone_design": "Shorter headlines and paragraphs of at most two or three short sentences.",
+    "ad_match": "The first section holds the ad's promise word for word.",
+    "one_action": "Nothing on the page asks for another step, names another offer or gives another address.",
+}
+_CUT = " Where the words stand inside a picture (too small, or cut at its edge), give that place another picture."
+FAIL_ASKS = {  # the automatic fails that words or another picture can end
+    "garbled_word": "Write the words it means again, spelled right." + _CUT,
+    "private_labels_showing": "Write the words it means again, with no note for the team.",
+    "unreadable_text": "Make the page's own words that it means shorter and plainer." + _CUT,
+}
 # a typeface set that only stands in while the words are tried, before the font stage has chosen the page's own
 TRIAL_FONTS = {"display": "Playfair Display", "body": "Source Sans 3", "accent": "Jost"}
 
@@ -64,6 +90,18 @@ def write(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def held_together(value, most=TEXT_PAIR):
+    """The last two words of every text in `value` with a space that does not break, where the two are short enough for the narrowest place."""
+    if isinstance(value, dict):
+        return {name: held_together(one, HEAD_PAIR if name in ("headline", "title", "claim", "form_headline") else most) for name, one in value.items()}
+    if isinstance(value, list):
+        return [held_together(one, most) for one in value]
+    if not isinstance(value, str):
+        return value
+    words = " ".join(value.split()).split(" ")
+    return " ".join(words[:-2] + ["\u00a0".join(words[-2:])]) if len(words) > 2 and len("".join(words[-2:])) < most else " ".join(words)
 
 
 class Desk:
@@ -296,7 +334,12 @@ class Desk:
         except (OSError, ValueError, Image.DecompressionBombError) as why:
             raise Stop(f"{called} could not be opened in your media library: {type(why).__name__}.") from None
 
-    def pictures(self):
+    @staticmethod
+    def picture_places(rows):
+        """How many pictures this page shows."""
+        return sum(3 if rule.get("per_entry") else 1 for row in rows for rule in row["pictures"].values())
+
+    def pictures(self, places=0):
         import web_images
 
         found, stopped = [], []
@@ -314,8 +357,10 @@ class Desk:
                 found.append((own, words[:200]))
         if stopped:
             raise Stop(*stopped)
-        if len(found) < self.facts["fewest_pictures"]:
-            raise Stop(f"This page needs at least {self.facts['fewest_pictures']} of your own pictures, and {len(found)} were given.")
+        sent, wanted = len({address for address, _ in found}), max(places, self.facts["fewest_pictures"])
+        if sent < wanted:
+            raise Stop(f"This page has {wanted} places for a picture and shows none twice, and you sent {sent} different ones. Send {wanted - sent} more "
+                       "from your Convert & Flow media library, each with a few words that say what it shows.")
         logo = self.facts["answers"].get("logo_picture")
         if logo:
             own = self.own_picture(logo)
@@ -349,7 +394,7 @@ class Desk:
 
         self.brand()
         assemble, intake, chosen, rows = self.layout()
-        pictures, form = self.pictures(), intake["copy_version"]
+        pictures, form = self.pictures(self.picture_places(rows)), intake["copy_version"]
         references = self.skill / "references"
         spec = read(references / "copy-specs" / f"{form}-v6.json")
         sales = validate_handoff.handoff_route(intake)["action"] != validate_handoff.FORM_ROUTE
@@ -390,7 +435,10 @@ class Desk:
             f"Sections {', '.join(buttons)}, and no other, each end with one button: `**[CTA BUTTON: <words>]**` and under it "
             "`[CTA MICROCOPY: <one short line>]`. Section 12 is the founder's letter, its six parts under `### Part <n>: <label>`: "
             + "; ".join(f"{part['n']} {part['label']}" for part in spec["founder_letter"]["parts"])
-            + f". The first section and part 5 of the letter name the offer exactly: {offer}. Count the words and characters before you answer.",
+            + f". The first section and part 5 of the letter name the offer exactly: {offer}. "
+            f"Parts 1 and 6 of the letter are shown large: every paragraph of them stays under {LONG_TEXT} characters. The line under a button has at most "
+            f"{MOST_LETTERS} characters with its spaces. Count the words and characters before you answer.",
+            self.graded(sales),
             "## copy/public-copy.md",
             "The same public words without a section heading, a part heading, a CTA marker or any note. One text on each paragraph, in page order: "
             "an item's title and its text are two paragraphs, never `<title>: <text>` on one line. "
@@ -408,8 +456,9 @@ class Desk:
             json.dumps([{**{k: v for k, v in row.items() if k != "drawn"}, "copy": {k: v for k, v in row["copy"].items() if v["kind"] != "button"}}
                         for row in rows], indent=1, ensure_ascii=False),
             "## The owner's pictures",
-            "Choose for each slot the picture whose words fit it. Use a picture twice only when there are too few; never use one of a person who is "
-            "not the founder as the founder's portrait when another is given.",
+            "Choose for each slot the picture whose words fit it, and write the words beside it so that the picture shows what they say. No picture "
+            "stands on the page twice. Never use one of a person who is not the founder as the founder's portrait when another is given. A slot's name says only where it "
+            "is: when none of these pictures shows the founder, a slot named portrait takes another one that fits the words beside it, and that is no fault.",
             "\n".join(f"- {one['id']}: {one['alt_text']} ({one['width']} x {one['height']})" for one in pictures),
             "## Read", "\n".join(f"- references/{name}" for name in (
                 "BlackCEO-Page-Brand-Law.md", f"copy-specs/{form}-v6.json", f"copy-specs/{form}-emotional-quality.md",
@@ -432,6 +481,102 @@ class Desk:
             "## font-action-plan/action-plan.md",
             f"One row for each button of the page (sections {', '.join(buttons)}): its words and where it leads, which is {link} for all of them.",
             "## Read", "- copy/public-copy.md\n- references/BlackCEO-Page-Brand-Law.md"]) + "\n")
+
+    def graded(self, sales):
+        """What the look scores in the finished page and only the writer can give it: every line of the visual standard that words decide."""
+        return "\n".join([
+            "## What the finished page is graded on",
+            "An independent reviewer scores pictures of the finished page. These points come from the words, so they are written now, only with what the owner said:",
+            "- First screen: from the headline and the line under it alone, a stranger says in five seconds what they get, who it is for and why it matters to them.",
+            "- Button words name what the visitor gets, in their own voice. Never Submit, Learn more, Click here or a bare Join.",
+            "- The line under each button (its CTA MICROCOPY, ten words at most) answers the doubt a reader has at that very place, and no two of these lines are the same or say "
+            "the same. Take a different fact of the owner's for each: how long it takes, what is kept afterwards, what happens if they miss it, what they need "
+            "to know before, what the thing includes" + (", the price, where the button leads. The layout by itself shows the last button and its line "
+                                                          "again at the end of the page, where no price stands: leave the price out of that one, and write "
+                                                          "it in the files once, under its button, never a second time." if sales else
+                                                          ", that only a name, an email address and a phone number are asked for, what comes after it.")
+            + " A line that only repeats the button, like 'Join the live class.', answers nothing. No promise the owner did not give: no refund, no "
+            "'secure', no 'no spam'.",
+            "- The next step looks short and safe: " + ("this page has no form, so the lines under the first and the last button say in plain words that the "
+                                                         "button opens the checkout page and what happens there." if sales else
+                                                         "the button opens a short form, so the lines under the first and the last button say what it asks for "
+                                                         "and what happens after it is sent."),
+            "- The offer is unmistakable in section 7: each thing by its plain name first, then what it does for the reader, short enough to take in at a glance.",
+            "- Every section makes the next one wanted. The sections with no button (6 to 9, the steps and the letter) are where the pull goes slack: keep their "
+            "texts short and end each with a sentence that leads on.",
+            "- It could be no other company's page: at least three places hold a detail only this owner has, like a name, a thing or a moment from the answers. "
+            "No sentence that any other page could hold.",
+            f"- On the phone no word stands alone on a line: a headline has at most nine words, and its last two words have at most {HEAD_PAIR} letters "
+            "together. A button's words have at most " + str(BUTTON) + " letters with their spaces. Paragraphs have two or three short sentences.",
+            "- One step runs the whole page: no other offer, link, address or invitation beside it.",
+            "- Every word is spelled right, and no word meant for the team (a section's number, a slot's name, a note in brackets) is on the page."])
+
+    @staticmethod
+    def together(run):
+        """The last two words of every text stay on one line, so that no word of the page stands alone. A pair too long for the narrowest place is
+        left as it is: held together, it would run off the phone's screen."""
+        held = read(run / "copy" / "copy-manifest.json")
+        for name, blocks in (held.get("copy") or {}).items():
+            held["copy"][name] = held_together(blocks)
+            if isinstance(blocks, dict) and not blocks.get("headline"):  # its first paragraph is shown as one
+                first = next((one for one, words in blocks.items() if isinstance(words, list) and words and isinstance(words[0], str)), None)
+                if first:
+                    held["copy"][name][first][0] = held_together(blocks[first][0], LETTER_PAIR if "signature" in blocks else HEAD_PAIR)
+        if isinstance((held.get("parts") or {}).get("closing"), dict):
+            held["parts"]["closing"] = held_together(held["parts"]["closing"])
+        write(run / "copy" / "copy-manifest.json", held)
+
+    def look(self, turn):
+        """What a refused look asks for next: `defects` for the writer, or `owner`, the one sentence that says what only the owner can give."""
+        folder = self.run / "private" / "visual-check" / "responsive-html"
+        rounds = [read(path) for path in sorted(folder.glob("round-*.json"))]
+        last = [one for one in rounds[-1].get("failing_lines") or [] if isinstance(one, dict)]
+        failing, notes = list(dict.fromkeys(one["line"] for one in last)), {}
+        for one in (*last, *(rounds[0].get("failing_lines") or [])):
+            if one["line"] in failing and one.get("reason") not in notes.setdefault(one["line"], []):
+                notes[one["line"]].append(one["reason"])
+        manifest = read(self.run / "copy" / "copy-manifest.json")
+        given = {one["id"]: one["alt_text"] for one in read(self.run / "image-map-upload" / "image-map.json")["images"]}
+        shown = self.shown(manifest)
+        spare = [one for one in given if one not in shown]
+        asks, owner = [], ""
+        for line in failing:
+            if line not in LOOK_ASKS:
+                continue
+            more = ""
+            if line == "pictures":
+                if spare:
+                    more = " In copy/copy-manifest.json put one of these, which the page does not show yet, in the place of a picture the reviewer names: " \
+                           + "; ".join(f"{one} ({given[one]})" for one in spare) + "."
+                elif int(turn) or len(set(shown)) < len(shown):
+                    owner = (f"The page is not offered, because its pictures do not pass the look and all {len(given)} you sent are on it already. Send other "
+                             "pictures from your media library that show you, your place, or people with what they get, each with a few words that say what it shows.")
+                else:
+                    more = " Every picture is on the page already, so let two of them change places, or change the words beside the one that is named."
+            if line == "polish":
+                long = [text for text in self.headlines(manifest) if len("".join(text.split()[-2:])) >= HEAD_PAIR]
+                more = "".join(f" This one ends with long words: '{text}'" for text in long)
+            asks.append(f"- {' / '.join(notes[line])} -> {LOOK_ASKS[line]}{more}")
+        fails = list(dict.fromkeys(str(one.get("fail") if isinstance(one, dict) else one) for one in rounds[-1].get("automatic_fails") or []))
+        where = [one.partition(": ")[2] for path in sorted((self.run / "private" / "reviews" / "responsive-html").glob("visual-check-*.review.json"))
+                 for one in read(path).get("specific_defects") or [] if str(one).startswith("automatic fail: ")]
+        for fail in fails:
+            if fail in FAIL_ASKS:
+                asks.append(f"- {' / '.join(dict.fromkeys(one for one in where if one.startswith(f'{fail}: '))) or fail} -> {FAIL_ASKS[fail]}")
+        write(self.run / WRITING / "look-repair.json", {"owner": owner, "defects": "" if owner else " ".join(["The finished page was looked at and sent back.",
+              "Change the words (and the picture ids) that these points name, in every file that holds them, and keep all others:"]) * bool(asks)
+              + "".join("\n" + " ".join(one.split()) for one in ([] if owner else asks))})
+
+    @staticmethod
+    def shown(manifest):
+        """The ids of the owner's pictures the page shows, one for each place."""
+        slots = [one for section in (manifest.get("pictures") or {}).values() for one in section.values()]
+        return [one for slot in slots for one in (slot if isinstance(slot, list) else [slot]) if str(one).startswith("IMG-")]
+
+    @staticmethod
+    def headlines(manifest):
+        every = [*(manifest.get("copy") or {}).values(), (manifest.get("parts") or {}).get("closing") or {}]
+        return [one["headline"] for one in every if isinstance(one, dict) and isinstance(one.get("headline"), str)]
 
     def face(self):
         """The width of the page's own body typeface, measured on the page's own words and written into the font map, where the
@@ -491,6 +636,7 @@ class Desk:
         """What the page's builder is told that no writer has to know."""
         self.primary(self.run)
         self.draw(self.run)
+        self.together(self.run)
         self.face()
 
     def draw(self, run):
@@ -522,9 +668,16 @@ class Desk:
         write(self.run / WRITING / "version-b.md", "\n\n".join([
             f"# Version B of this page: {builder.IDEAS[idea]['name']}", f"Version B changes {builder.IDEAS[idea]['changes']}, and nothing else. Why: {reason}",
             "## What the owner said (the only facts there are)", json.dumps(said, indent=1, ensure_ascii=False),
-            "Claim nothing the owner did not say.", "## Version A's words in the places that change", json.dumps(now, indent=1, ensure_ascii=False),
+            "Claim nothing the owner did not say.", "## Version A's words in the places that change", json.dumps(now, indent=1, ensure_ascii=False).replace("\u00a0", " "),
             "Write new words for every place, as one JSON object with exactly these keys and shapes, each about as long as the words it replaces. "
-            "A second angle says the same offer another way; it is never the same line with a word changed."]) + "\n")
+            "A second angle says the same offer another way; it is never the same line with a word changed."
+            + (" The new promise stands once, in the hero's headline. The statement and the form_headline each say another thing in other words: the form's "
+               "headline asks for the one step to take now. The reviewer refuses two of these that say the same sentence twice." if idea == "B0" else "")]) + "\n")
+
+    def hold(self, words):
+        """Version B's accepted words, with no word left alone on a line either; a button is found by its label, so that stays as it was written."""
+        said = read(self.run / words)
+        write(self.run / words, {name: one if name == "button_label" else held_together({name: one})[name] for name, one in said.items()})
 
     # ---- Skill 71's own checks, before the stage is asked to close ---------------------------------------------------------
     def check(self, stage):
@@ -564,6 +717,7 @@ class Desk:
             try:
                 self.primary(copy)
                 self.draw(copy)
+                self.together(copy)
                 held = read(copy / "copy" / "copy-manifest.json")
                 pictures, long = held["pictures"], []
                 for row in rows:
@@ -571,15 +725,39 @@ class Desk:
                     if assemble.GROUP_OF[row["block"]] == "story" and not words.get("headline") and len((words.get(first) or [""])[0]) >= LONG_TEXT:
                         long.append(f"copy/copy-manifest.json: section {row['section']} has no headline, so its first paragraph is shown as one, and "
                                     f"it is too long for that: give the section a headline, or a first paragraph under {LONG_TEXT} characters")
+                    large = [text for part in ("message", "close") for text in words.get(part) or []] if "signature" in row["copy"] else []
+                    long += [f"copy/copy-manifest.json: the letter shows this paragraph large, and on a phone it is too long for that, so make it shorter "
+                             f"or two paragraphs, each under {LONG_TEXT} characters: '{text[:60]}...'" for text in large if len(text) >= LONG_TEXT]
                 if long:
                     return long
                 empty = [f"section {row['section']} slot {slot}" for row in rows for slot in row["pictures"]
                          if not (pictures.get(row["section"]) or {}).get(slot)]
                 if empty:
                     return ["copy/copy-manifest.json names no picture for " + ", ".join(empty)]
+                shown, given = self.shown(held), [one["id"] for one in read(copy / "image-map-upload" / "image-map.json")["images"]]
+                twice = sorted({one for one in shown if shown.count(one) > 1})
+                spare = [one for one in given if one not in shown]
+                if twice and spare:
+                    return [f"copy/copy-manifest.json shows {', '.join(twice)} in more than one place: a picture stands on the page once. "
+                            f"Not used yet: {', '.join(spare)}"]
                 plan = assemble.cp.build_plan(copy)
                 if plan["needs"]:
                     return [f"the page's plan still needs: {need}" for need in plan["needs"]]
+                under = {}
+                for button in plan["buttons"]:
+                    under.setdefault(" ".join(re.findall(r"\w+", str(button["reassurance"]).casefold())), []).append(button["section"])
+                same = [f"sections {', '.join(where)}" for where in under.values() if len(where) > 1]
+                if stage == "copy" and same:
+                    return [f"copy/internal-manuscript.md: the line under the button is missing or the same in {'; '.join(same)}: each "
+                            "[CTA MICROCOPY: ...] answers another doubt of the reader, with another fact of the owner's"]
+                wide = [f"'{button['reassurance']}' ({len(button['reassurance'])})" for button in plan["buttons"]
+                        if len(button["reassurance"] or "") > MOST_LETTERS]
+                tall = [f"'{button['label']}' ({len(button['label'])})" for button in plan["buttons"] if len(button["label"]) > BUTTON]
+                if stage == "copy" and tall:
+                    return [f"the words of a button have at most {BUTTON} letters with their spaces, or a phone shows the last one alone: {'; '.join(tall)}. "
+                            "Change them in every file that holds them"]
+                if stage == "copy" and wide:
+                    return [f"copy/internal-manuscript.md: the line under a button has at most {MOST_LETTERS} characters: {'; '.join(wide)}"]
                 write(copy / assemble.cp.PLAN_FILE, plan)
                 assemble.assemble(copy)
             except (assemble.cp.PlanError, ValueError, KeyError, TypeError, AttributeError, OSError) as why:
@@ -590,7 +768,7 @@ class Desk:
 def main(what, skill, run_dir, *rest):
     try:
         desk = Desk(skill, run_dir)
-        {"answers": desk.answers, "brief": desk.brief, "primary": desk.finish, "version_b": desk.version_b, "check": desk.check}[what](*rest)
+        {"answers": desk.answers, "brief": desk.brief, "primary": desk.finish, "version_b": desk.version_b, "hold": desk.hold, "look": desk.look, "check": desk.check}[what](*rest)
     except Stop as stop:
         for line in stop.lines:
             print(" ".join(str(line).split()))
