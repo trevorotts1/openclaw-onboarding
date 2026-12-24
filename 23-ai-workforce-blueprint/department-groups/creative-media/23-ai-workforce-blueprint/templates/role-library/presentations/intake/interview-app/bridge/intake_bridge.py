@@ -1002,24 +1002,14 @@ _OPERATOR_ANSWER_IGNORED = {"mode"}
 
 
 def _operator_driver_answers(contract: dict, driver: pathlib.Path) -> dict[str, str]:
-    schema_path = driver.parent.parent / "intake" / "deck-intake-questions.json"
+    # The one question file is the driver's answerable set: every row is one
+    # answer, so its ids are the atomic ids the driver accepts today.
+    schema_path = (driver.parent.parent / "intake" / "interview-app"
+                   / "pages" / "questions.json")
     try:
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
         driver_ids = {row["id"] for row in schema.get("questions", [])
                       if isinstance(row, dict) and isinstance(row.get("id"), str)}
-        # The driver answers the bank's projected atomic question set (one
-        # question per answer field), not only the merged turn rows. Use that
-        # same projection so canonical required fields (representation_mix,
-        # goal, deadline, ...) transport instead of being refused as unknown.
-        try:
-            if str(schema_path.parent) not in sys.path:
-                sys.path.insert(0, str(schema_path.parent))
-            import question_sequence as _question_sequence  # noqa: PLC0415
-            driver_ids.update(
-                q["id"] for q in _question_sequence.atomic_questions(schema)
-                if isinstance(q, dict) and isinstance(q.get("id"), str))
-        except Exception:  # noqa: BLE001 -- older bank: top-level ids only
-            pass
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise RuntimeError(f"canonical intake question schema is unavailable: {exc}") from exc
     # PD-927: a one-question-per-message bank answers ATOMIC subfield ids, and
