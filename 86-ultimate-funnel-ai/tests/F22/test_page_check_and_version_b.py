@@ -223,7 +223,10 @@ class TestTheRealVersionBBuilder(unittest.TestCase):
 
     def test_fu6_the_real_builder_builds_idea_b0_from_the_pages_words_files(self):
         r, run_dir, support = self.run_with_b0_words()
+        sources = ("copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json", "image-map-upload/image-map.json")
+        before = [(run_dir / rel).read_bytes() for rel in sources]
         result = version_b(r)
+        self.assertEqual(before, [(run_dir / rel).read_bytes() for rel in sources], "the next page of the run is not built from version B's words")
         self.assertEqual("done", result["state"], result["message"])
         self.assertEqual("B0", json.loads((run_dir / "version-b.json").read_text(encoding="utf-8"))["idea"])
         page = (Path(r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")

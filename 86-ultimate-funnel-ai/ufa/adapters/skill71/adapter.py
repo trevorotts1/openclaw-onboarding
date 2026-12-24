@@ -35,6 +35,7 @@ from ufa.core.contracts.interfaces import NotAvailable, Refusal
 from . import asking, promise, question_block, skill71
 
 VERSION_A, VERSION_B = "A", "B"
+PAGE_SOURCES = ("copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json", "image-map-upload/image-map.json", "image-map.json")
 
 # page kinds that are never a run's landing page, in the words the check's Result says (F22FU3-A2)
 NOT_LANDING_KINDS = {"checkout": "a checkout page", "upsell": "an upsell page", "downsell": "a downsell page",
@@ -402,16 +403,23 @@ class Skill71Adapter:
             argv += ["--approved-copy", str(run_dir / approved)]
         if idea == "B2" and approval:  # only idea B2 (one paid picture) may spend, and only with its approval
             argv += ["--allow-paid", "--picture-approval-id", approval]
-        answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
-        if answer.get("exit_code"):
-            raise skill71.SkillRefused("build_version_b.py", skill71.output_lines(answer), answer.get("exit_code"))
-        failures = self._check_children(folder, client_id, run_id, run_dir)
-        if failures:
-            raise skill71.SkillRefused("Skill 71's page checks", failures, 1, code="check_failed")
-        self._look(folder, client_id, run_id, run_dir, look_only=False)
-        return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
-                                 page_key=page_key, version=version, inputs=inputs, brief=None, expect_version_b=True,
-                                 base_body=base["body"])
+        # The builder writes version B's words and plan over the run's own, which the next page of the run is built from.
+        sources = {rel: self._fetch(client_id, run_id, rel) for rel in PAGE_SOURCES}
+        try:
+            answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+            if answer.get("exit_code"):
+                raise skill71.SkillRefused("build_version_b.py", skill71.output_lines(answer), answer.get("exit_code"))
+            failures = self._check_children(folder, client_id, run_id, run_dir)
+            if failures:
+                raise skill71.SkillRefused("Skill 71's page checks", failures, 1, code="check_failed")
+            self._look(folder, client_id, run_id, run_dir, look_only=False)
+            return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
+                                     page_key=page_key, version=version, inputs=inputs, brief=None, expect_version_b=True,
+                                     base_body=base["body"])
+        finally:
+            for rel, raw in sources.items():
+                if raw is not None:
+                    self.host.keep_file(client_id, run_id, rel, raw)
 
     # ---- the shared finish of a build: store the revision, report it, offer it only when it passed ----
 

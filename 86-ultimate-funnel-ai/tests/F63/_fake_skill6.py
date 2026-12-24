@@ -33,6 +33,13 @@ class FakeSkill6:
         self.publish_proof_run_required = False
         self.publish_returns = {"address": "https://www.example.com/solo", "read_back_at": "2026-12-22T14:30:00Z"}
         self.upload_error = None
+        self.split_receipts = {
+            "funnels.split_variant": {"status": "SPLIT_VARIANT_SAVED_AND_REOPENED", "control_page_id": "page-1", "variant_page_id": "page-2",
+                                      "active": True, "created": True},
+            "funnels.split_finish": {"status": "SPLIT_FINISHED_AND_REOPENED", "kept": "B", "kept_page_id": "page-2"},
+            "funnels.split_stats": {"status": "SPLIT_STATS_READ", "numbers": [{"version": "A", "visits": 10, "sign_ups": 1},
+                                                                              {"version": "B", "visits": 11, "sign_ups": 2}]}}
+        self.page_step = {"step_id": "step-1", "page_name": "Solo owners"}
         # The shape capability_probe.run_probe() returns: raw lane names plus operationCapabilities.
         self.raw_probe = {
             "probedAt": "2026-12-22T00:00:00Z", "platform": "mac", "blockers": [], "warnings": [],
@@ -78,6 +85,8 @@ class FakeSkill6:
                     return _fail(self.upload_error)
                 self.uploads.append({"path": args["path"], "name": args["name"], "location_id": args["location_id"]})
                 value = {"url": f"https://media.example.com/{args['name']}", "fileId": f"file-{len(self.uploads)}"}
+            elif op == "page_step":
+                value = dict(self.page_step)
             elif op == "record_ids":
                 value = {"path": args["run_dir"] + "/routing/id-handoff.json",
                          "objects": {"funnel": {"id": args["funnel_id"]},
@@ -144,23 +153,13 @@ class FakeSkill6:
                                    "editor_url": f"https://app.gohighlevel.com/v2/location/{location_id}/{kind}-builder-v2/assessment-1"}}]
             return {"status": "EDITOR_STEPS_COMPLETE", "route": {"lane": "playwright"}, "browser_used": True,
                     "result": {"status": "EDITOR_STEPS_COMPLETE", "location_id": location_id, "results": results}}
-        if operation == "funnels.split_variant":
-            results = [{"id": "native_split_variant1", "action": "native_split_variant",
-                        "result": {"status": "SPLIT_VARIANT_SAVED_AND_REOPENED", "editor_url": "https://app.gohighlevel.com/v2/location/location-a/funnels-websites/funnels/funnel-1/steps",
-                                   "control_page_id": "page-1", "variant_page_id": "page-2", "active": True, "created": True}}]
-            return {"status": "EDITOR_STEPS_COMPLETE", "route": {"lane": "playwright"}, "browser_used": True,
-                    "result": {"status": "EDITOR_STEPS_COMPLETE", "location_id": location_id, "results": results}}
-        if operation == "funnels.split_finish":
-            results = [{"id": "native_split_finish1", "action": "native_split_finish",
-                        "result": {"status": "SPLIT_STOPPED_AND_REOPENED", "kept": "B"}}]
-            return {"status": "EDITOR_STEPS_COMPLETE", "route": {"lane": "playwright"}, "browser_used": True,
-                    "result": {"status": "EDITOR_STEPS_COMPLETE", "location_id": location_id, "results": results}}
-        if operation == "funnels.split_stats":
-            results = [{"id": "native_split_stats1", "action": "native_split_stats",
-                        "result": {"status": "SPLIT_STATS_READ", "numbers": [{"version": "A", "visits": 10, "sign_ups": 1},
-                                                                             {"version": "B", "visits": 11, "sign_ups": 2}]}}]
-            return {"status": "EDITOR_STEPS_COMPLETE", "route": {"lane": "playwright"}, "browser_used": True,
-                    "result": {"status": "EDITOR_STEPS_COMPLETE", "location_id": location_id, "results": results}}
+        if operation in self.split_receipts:  # Skill 6 leaves every split job waiting for its live proof
+            kind = "native_" + operation.split(".")[1]
+            results = [{"id": kind + "1", "action": kind,
+                        "result": {"editor_url": inputs.get("start_url"), "independent_readback": "VERIFIED", "functional_verified": False,
+                                   **self.split_receipts[operation]}}]
+            return {"status": "NEEDS_VERIFICATION", "route": {"lane": "playwright"},
+                    "result": {"status": "NEEDS_VERIFICATION", "location_id": location_id, "results": results, "verification_required": [kind + "1"]}}
         return {"status": "STOP_UNKNOWN_OPERATION", "route": {"lane": "STOP_UNKNOWN_OPERATION"}, "reason": "planted fake"}
 
     def _next_page(self):

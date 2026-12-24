@@ -367,6 +367,10 @@ class TestCountingRealRecords(World):
         a, b = self.engine.counting.arms(experiment, numbers, mature_before="2027-02-05T00:00:00Z")
         self.assertEqual({"registration": 1, "sale": 1, "booking": 1, "attendance": 1}, a["mature_by_kind"])
         self.assertEqual({}, b["mature_by_kind"])
+        for metric, quality in (("delivery", "purchase"), ("appointment", "qualified_call"), ("tour_request", "attended_tour")):
+            its_words = {**experiment, "outcome": {**experiment["outcome"], "metric": metric}, "quality": {**experiment["quality"], "metric": quality}}
+            a, _ = self.engine.counting.arms(its_words, numbers, mature_before="2027-02-05T00:00:00Z")
+            self.assertEqual((1, 1), (a["mature_by_kind"][metric], a["mature_by_kind"][quality]), "a test is judged in its playbook's own words")
         # the weekly report reads them too: registrations, a qualified booking, attendance and net sales
         report = self.engine.reports.compose(CLIENT, VISIT_DAY)
         figures = {figure["name"]: figure for figure in report["metrics"]}

@@ -13,8 +13,9 @@ from ufa.campaign.commands.connect import CONNECT_COMMAND
 from ufa.campaign.commands.own_actions import quoted
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import Refusal
+from ufa.experiments.evaluate.decision import evidence_file
 
-from .joins import quality_cutoff
+from .joins import quality_cutoff, split_reading
 
 
 def _ref(name, file="common.json"):
@@ -44,6 +45,8 @@ INPUTS = {
     "quiz.build": _object(["questions", "brand_file"], questions=OBJECTS, brand_file=FILE, title=LINE, intro=LINE),
     "quiz.install": _object(funnel_id=ID, funnel_name=LINE, page_name=LINE, path=LINE, seo=OBJECT),
     "quiz.publish": _object(["page_id"], page_id=ID),
+    "test.give_numbers": _object(["experiment_id", "numbers"], experiment_id=ID, numbers={
+        "type": "array", "minItems": 2, "maxItems": 2, "items": _ref("test_numbers", "shapes.json")}),
     "test.decide": _object(["experiment_id"], experiment_id=ID),
 }
 
@@ -229,12 +232,36 @@ class OwnActions:
                                                           **self._who(command), **command["inputs"]))
 
     # ---- one decision on one test ----------------------------------------------------------------------------------------
+    def _test_of(self, command):
+        experiment = self.store.get(command["client_id"], "experiment", command["inputs"]["experiment_id"])
+        if not experiment or experiment["run_id"] != command["run_id"]:
+            raise Refusal("there is no such test in this campaign")
+        return experiment
+
+    def _test_give_numbers(self, command):
+        """The two lines the owner read in Convert & Flow's Stats tab, kept by F42 with their date once the owner says they are right."""
+        lines = {line["version"]: line for line in command["inputs"]["numbers"]}
+
+        def read():
+            experiment = self._test_of(command)
+            if set(lines) != {"A", "B"} or any(None in line.values() for line in lines.values()):
+                raise Refusal("give the visits and the sign-ups of version A and of version B")
+            return ({"kind": "experiment", "id": experiment["experiment_id"], "revision": experiment["revision"]},
+                    f"Convert & Flow's Stats tab for the page {experiment['route']['page_key']} shows " + " and ".join(
+                        f"version {v}: {lines[v]['visits']} visits and {lines[v]['sign_ups']} sign-ups" for v in "AB"))
+
+        def act(owner):
+            experiment = read()[0]
+            kept = self.engine.split.owner_given_numbers(command["client_id"], command["run_id"], experiment["id"],
+                                                         [lines["A"], lines["B"]], given_at=self._at())
+            return self._done(command, "The two lines are kept, as given by the owner today.", {
+                "numbers": kept["body"]["numbers"], "given_at": kept["body"]["given_at"]}, observed_version=kept["revision"])
+        return self.engine.dispatcher.on_the_owners_word(command, read, act)
+
     def _test_decide(self, command):
         """F42's numbers and F37's check go to F44. A finished decision is kept once; `finish.promote` reads it."""
         engine, client_id = self.engine, command["client_id"]
-        experiment = self.store.get(client_id, "experiment", command["inputs"]["experiment_id"])
-        if not experiment or experiment["run_id"] != command["run_id"]:
-            raise Refusal("there is no such test in this campaign")
+        experiment = self._test_of(command)
         cohort = self.store.get(client_id, "test_cohort", f"{command['run_id']}:{experiment['experiment_id']}")
         cutoff = cohort["body"].get("cohort_cutoff") if cohort else None
         read = engine.split.handle(records.check("command", {
@@ -248,14 +275,14 @@ class OwnActions:
         now = self._at()
         # With no recorded start F44 answers `wait` before it reads a number, so any one day will do.
         period = {"start": started if started and started < now else records.time_text(engine.now() - timedelta(days=1)), "end": now}
-        reconciliation = engine.reconciliation.reconcile(client_id, command["run_id"], period)
+        reconciliation = engine.reconciliation.reconcile(client_id, command["run_id"], period, convert_and_flow=split_reading(read))
         decision = engine.decisions.decide(experiment, a, b, reconciliation, cutoff=cutoff, **({"started_at": started, "enrollment_ended_at": cutoff} if started and cutoff else {}))
         if decision["verdict"] in ("wait", "repair"):  # kept nowhere: a decision is written once, and this is not one yet
             return self._done(command, decision["reason"], {"verdict": decision["verdict"], "decision_id": None})
         known = self.store.get(client_id, "decision", decision["decision_id"])
         if known:
             return self._done(command, known["reason"], {"verdict": known["verdict"], "decision_id": known["decision_id"]}, evidence=known["evidence"])
-        evidence = engine.host.keep_file(client_id, command["run_id"], f"tests/{experiment['experiment_id']}.json", records.canonical(
+        evidence = engine.host.keep_file(client_id, command["run_id"], evidence_file(experiment), records.canonical(
             {"experiment_id": experiment["experiment_id"], "a": a, "b": b, "reconciliation": reconciliation, "split_read": read["details"]}).encode("utf-8"))
         kept = self.store.put("decision", {**decision, "evidence": evidence})
         return self._done(command, kept["reason"], {"verdict": kept["verdict"], "decision_id": kept["decision_id"]}, evidence=evidence)

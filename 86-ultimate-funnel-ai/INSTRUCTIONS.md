@@ -167,4 +167,5 @@ python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_
 ```
 
 `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the same
-record handed in twice is counted once.
+record handed in twice is counted once. A booking of an event the engine does not know yet also carries
+`event` (`title`, `starts_at`, `zone`, `owner_id`); an attendance names its booking with `booking_record_id`.

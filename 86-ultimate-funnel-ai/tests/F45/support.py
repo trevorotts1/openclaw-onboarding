@@ -163,7 +163,8 @@ class FakeSkill06:
             elif self.behavior == "done_no_objects":
                 objects = []
             else:
-                objects = [{"kind": "page", "id": op_inputs.get("kept_page_id")},
+                kept = op_inputs["variant_page_id" if op_inputs["keep"] == "B" else "control_page_id"]
+                objects = [{"kind": "page", "id": kept},
                            {"kind": "experiment", "id": command["target"]["id"]}]
             return records.result_for(command, "done", "Skill 6 stopped the split and kept the version.", at,
                                       details={"objects": objects, "receipt": "runs/run-a/skill06/receipts/finish.json",
@@ -205,7 +206,7 @@ class World:
     """One client's engine store, host, approvals, real F39 History and F46 Recovery, fake Skill 6 and Finish."""
 
     def __init__(self, test, *, client_id="client-a", run_id="run-a", decision_verdict="recommend_b",
-                 decision_id="decision-1", store_decision=False, split_run=True, split_changes=None,
+                 decision_id="decision-1", store_decision=False, split_run=True, split_changes=None, capture=True,
                  ledger=None, skill06_behavior="done", serve="B", destination_changes=None,
                  solo_page_changes=None, experiment_changes=None, page_ids=None, with_pages=True,
                  base_pages=None, page_body_changes=None):
@@ -271,6 +272,8 @@ class World:
             changes = {"page_ids": dict(ids)}
             changes.update(split_changes or {})
             self.store.put("split_run", split_run_record(self.experiment, **changes))
+
+        self.keep_step(self.experiment, capture)
 
         self.approvals = stand_ins.ApprovalsStandIn(now=self.now)
         self.authority = stand_ins.AuthorityStandIn(self.approvals, store=self.store, now=self.now)
@@ -385,6 +388,17 @@ class World:
                                client_id=more.get("client_id"), run_id=more.get("run_id"))
         return self.finish.handle(command)
 
+    def keep_step(self, experiment, capture=True):
+        """What the installs and an approved capture session leave in the store before a finish."""
+        run_id = experiment["run_id"]
+        kept = {"skill06_current": (f"{run_id}:solo:A", {"funnel_id": "funnel-1", "funnel_name": "Evening class"}),
+                "funnel_step": (f"{run_id}:solo", {"step_id": "step-1", "page_name": "Solo owners"})}
+        if capture:
+            kept["split_capture"] = (f"{run_id}:approved", {"capture_file": f"runs/{run_id}/split/approved-capture.json"})
+        for kind, (record_id, body) in kept.items():
+            self.store.put(kind, records.new("stored_record", **{key: experiment[key] for key in records.SCOPE}, kind=kind,
+                                             record_id=record_id, revision=1, body=body))
+
     def add_client(self, client_id="client-b", run_id="run-a", *, decision_verdict="recommend_b",
                    decision_id="decision-1"):
         """Add a second client's own records to the same store, for the two-client tests."""
@@ -406,6 +420,7 @@ class World:
         self.store.put("split_run", split_run_record(experiment))
         decision = decision_record(experiment, decision_verdict, decision_id=decision_id)
         self.store.put("decision", decision)
+        self.keep_step(experiment)
         return experiment
 
     # ---- inspection helpers -------------------------------------------------------------------------
