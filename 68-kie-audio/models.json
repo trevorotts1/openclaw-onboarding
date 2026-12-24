@@ -226,7 +226,51 @@
           1
         ],
         "stability_default": 0.5,
-        "default_voice": "EkK5I93UQWFDigLMpZcX",
+        "default_voice": null,
+        "voice_enum": [
+          "pNInz6obpgDQGcFmaJgB",
+          "Xb7hH8MSUJpSbSDYk0k2",
+          "pqHfZKP75CvOlQylNhV4",
+          "nPczCjzI2devNBz1zQrb",
+          "N2lVS1w4EtoT3dr4eOWO",
+          "IKne3meq5aSn9XLyUdCD",
+          "iP95p4xoKVk53GoZ742B",
+          "onwK4e9ZLuTAKqWW03F9",
+          "cjVigY5qzO86Huf0OWal",
+          "JBFqnCBsd6RMkjVDRZzb",
+          "SOYHLrjzK2X1ezoPC6cr",
+          "cgSgspJ2msm6clMCkdW9",
+          "FGY2WhTYpPnrIDTdsKH5",
+          "TX3LPaxmHKxFdv7VOQHJ",
+          "pFZP5JQG7iQjIQuC4Bku",
+          "XrExE9yKIg1WjnnlVkGX",
+          "SAz9YHcvj6GT2YYXdXww",
+          "CwhRBWXzGAHq8TQ4Fs17",
+          "EXAVITQu4vr4xnSDxMaL",
+          "bIHbv24MWmeRgasZH58o"
+        ],
+        "voice_labels": {
+          "pNInz6obpgDQGcFmaJgB": "Adam - Dominant, Firm",
+          "Xb7hH8MSUJpSbSDYk0k2": "Alice - Clear, Engaging Educator",
+          "pqHfZKP75CvOlQylNhV4": "Bill - Wise, Mature, Balanced",
+          "nPczCjzI2devNBz1zQrb": "Brian - Deep, Resonant and Comforting",
+          "N2lVS1w4EtoT3dr4eOWO": "Callum - Husky Trickster",
+          "IKne3meq5aSn9XLyUdCD": "Charlie - Deep, Confident, Energetic",
+          "iP95p4xoKVk53GoZ742B": "Chris - Charming, Down-to-Earth",
+          "onwK4e9ZLuTAKqWW03F9": "Daniel - Steady Broadcaster",
+          "cjVigY5qzO86Huf0OWal": "Eric - Smooth, Trustworthy",
+          "JBFqnCBsd6RMkjVDRZzb": "George - Warm, Captivating Storyteller",
+          "SOYHLrjzK2X1ezoPC6cr": "Harry - Fierce Warrior",
+          "cgSgspJ2msm6clMCkdW9": "Jessica - Playful, Bright, Warm",
+          "FGY2WhTYpPnrIDTdsKH5": "Laura - Enthusiast, Quirky Attitude",
+          "TX3LPaxmHKxFdv7VOQHJ": "Liam - Energetic, Social Media Creator",
+          "pFZP5JQG7iQjIQuC4Bku": "Lily - Velvety Actress",
+          "XrExE9yKIg1WjnnlVkGX": "Matilda - Knowledgable, Professional",
+          "SAz9YHcvj6GT2YYXdXww": "River - Relaxed, Neutral, Informative",
+          "CwhRBWXzGAHq8TQ4Fs17": "Roger - Laid-Back, Casual, Resonant",
+          "EXAVITQu4vr4xnSDxMaL": "Sarah - Mature, Reassuring, Confident",
+          "bIHbv24MWmeRgasZH58o": "Will - Relaxed Optimist"
+        },
         "language_codes_note": "enum ~72 language codes; see reference"
       },
       "house_band_chars": [
@@ -236,11 +280,12 @@
       ],
       "house_band_status": "combined cap 5000 -> rule B safe ceiling 4900; house floor 5000 impossible -> do not force",
       "cap_status": "VERIFIED",
-      "last_verified_at": "2026-08-26",
+      "last_verified_at": "2026-12-23",
       "source_url": "https://docs.kie.ai/market/elevenlabs/text-to-dialogue-v3",
       "active": true,
       "known_inconsistencies": [
-        "No documented interface-level rate limit numbers on the page; error enums include 429 rate limited."
+        "No documented interface-level rate limit numbers on the page; error enums include 429 rate limited.",
+        "Live page 2026-12-23: lists 20 voices (20 table rows, 20 enum values) and names no default voice. The earlier default EkK5I93UQWFDigLMpZcX is not on the page, so default_voice is null."
       ]
     },
     {
@@ -356,7 +401,8 @@
         "V5_5",
         "V6",
         "V6_MINI",
-        "V6_WILD"
+        "V6_WILD",
+        "V6_1"
       ],
       "create_endpoint": "/api/v1/jobs/createTask",
       "legacy_create_endpoint": "/api/v1/generate",
@@ -372,7 +418,8 @@
           "V5_5": 5000,
           "V6": 5000,
           "V6_MINI": 5000,
-          "V6_WILD": 5000
+          "V6_WILD": 5000,
+          "V6_1": 5000
         },
         "non_custom_prompt_max_chars": 3000,
         "custom_style_max_chars": {
@@ -384,12 +431,13 @@
           "V5_5": 1000,
           "V6": 1000,
           "V6_MINI": 1000,
-          "V6_WILD": 1000
+          "V6_WILD": 1000,
+          "V6_1": 1000
         },
         "title_max_chars": 80,
         "duration": {
-          "effective_conditions": "custom_mode true AND model V5_5/V6/V6_MINI/V6_WILD",
-          "default_seconds": 20,
+          "effective_conditions": "custom_mode true AND model V5_5/V6/V6_MINI/V6_WILD/V6_1",
+          "default_seconds": null,
           "min_seconds": 10,
           "max_seconds": 360
         },
@@ -407,7 +455,11 @@
         ],
         "persona_model_models": [
           "V5",
-          "V5_5"
+          "V5_5",
+          "V6",
+          "V6_MINI",
+          "V6_WILD",
+          "V6_1"
         ],
         "lyrics_max_chars": 5000,
         "variety_range": [
@@ -422,14 +474,28 @@
       ],
       "house_band_status": "rule C (small) - 4800 safe for V4_5+, 2900 for V4 custom; house floor inapplicable",
       "cap_status": "VERIFIED",
-      "last_verified_at": "2026-10-06",
+      "last_verified_at": "2026-12-23",
       "source_url": "https://docs.kie.ai/suno-api/generate-music/",
       "active": true,
       "known_inconsistencies": [
         "Non-custom prompt limit: generate-music page says 3000 characters; generate-mashup page says non-custom max 500 characters. Two KIE documents disagree; both reported verbatim; conflict UNDETERMINED.",
-        "Live pages 2026-10-06: V4..V5_5 marked Discontinued; default V6 (current family V6/V6_MINI/V6_WILD). WW-30: the legacy dedicated music-GENERATION route /api/v1/generate is RETIRED and is now a HARD violation in validate_audio_request (no legacy fallback, no silent switch-back); the other /api/v1/generate/<op> routes are untouched."
+        "Live pages 2026-10-06: V4..V5_5 marked Discontinued; default V6 (current family V6/V6_MINI/V6_WILD). WW-30: the legacy dedicated music-GENERATION route /api/v1/generate is RETIRED and is now a HARD violation in validate_audio_request (no legacy fallback, no silent switch-back); the other /api/v1/generate/<op> routes are untouched.",
+        "Live page 2026-12-23: V6_1 added; it follows longer, more detailed prompts more closely. V6_1_WILD is on the page too and is not listed here. The page no longer states a default length (the model chooses when duration is left out).",
+        "takes_per_request 2 is a START VALUE. The page says \"Multiple variations will be generated for each request\" and does not say how many: UNDETERMINED until the tracks of the first real job are counted.",
+        "The price table on https://kie.ai/music-api names V6, V6_MINI and V6_WILD and does not name V6_1. Whether V6_1 costs the same is UNDETERMINED until creditsConsumed of the first V6_1 job is read."
       ],
       "model_default": "V6",
+      "takes_per_request": 2,
+      "pricing": {
+        "unit": "per-request",
+        "credits": 12,
+        "usd": 0.06,
+        "max_mode": {
+          "credits": 24,
+          "usd": 0.12
+        },
+        "source_url": "https://kie.ai/music-api"
+      },
       "route_models": {
         "current": "ai-music-api/generate",
         "current_endpoint": "/api/v1/jobs/createTask",
@@ -713,6 +779,96 @@
       "route_models": {
         "current_endpoint": "/api/v1/jobs/createTask (ai-music-api/*)",
         "legacy_endpoint": "/api/v1/generate/* family"
+      }
+    },
+    {
+      "provider": "kie",
+      "display_name": "Suno Timestamped Lyrics",
+      "canonical_model_id": "ai-music-api/timeStamped-lyrics",
+      "aliases": [],
+      "modality": "audio",
+      "tasks": [
+        "get-timestamped-lyrics"
+      ],
+      "api_family": "suno-layered",
+      "create_endpoint": "/api/v1/jobs/createTask",
+      "query_endpoint": "/api/v1/jobs/recordInfo",
+      "auth_env": "KIE_API_KEY",
+      "caps": {
+        "time_unit": "seconds"
+      },
+      "pricing": {
+        "unit": "per-request",
+        "credits": 0.5,
+        "usd": 0.0025,
+        "source_url": "https://kie.ai/music-api"
+      },
+      "notes": "input.task_id + input.audio_id. The answer comes back in the same call: data.data.alignedWords[] with word, startS, endS. An instrumental track returns no lyrics.",
+      "cap_status": "VERIFIED",
+      "last_verified_at": "2026-12-23",
+      "source_url": "https://docs.kie.ai/suno-api/get-timestamped-lyrics",
+      "active": true,
+      "known_inconsistencies": [],
+      "route_models": {
+        "current": "ai-music-api/timeStamped-lyrics",
+        "current_endpoint": "/api/v1/jobs/createTask",
+        "legacy_endpoint": "/api/v1/generate/get-timestamped-lyrics"
+      }
+    },
+    {
+      "provider": "kie",
+      "display_name": "Suno Separate Vocals",
+      "canonical_model_id": "ai-music-api/separate-vocals",
+      "aliases": [],
+      "modality": "audio",
+      "tasks": [
+        "vocal-removal"
+      ],
+      "api_family": "suno-layered",
+      "create_endpoint": "/api/v1/jobs/createTask",
+      "query_endpoint": "/api/v1/jobs/recordInfo",
+      "auth_env": "KIE_API_KEY",
+      "caps": {
+        "type_enum": [
+          "separate_vocal",
+          "split_stem_advanced",
+          "split_stem"
+        ],
+        "type_default": "separate_vocal",
+        "split_stem_max_stems": 12,
+        "audio_url_max_mb": 20,
+        "song_max_seconds": null
+      },
+      "pricing": {
+        "unit": "per-request",
+        "by_type": {
+          "separate_vocal": {
+            "credits": 10,
+            "usd": 0.05
+          },
+          "split_stem_advanced": {
+            "credits": 20,
+            "usd": 0.1
+          },
+          "split_stem": {
+            "credits": 50,
+            "usd": 0.25
+          }
+        },
+        "source_url": "https://kie.ai/music-api"
+      },
+      "notes": "input.task_id + input.audio_id, or input.audio_url alone. separate_vocal gives voice + music as MP3 links. split_stem_advanced also needs input.stem_name. Calling it again on the same song is billed again.",
+      "cap_status": "VERIFIED",
+      "last_verified_at": "2026-12-23",
+      "source_url": "https://docs.kie.ai/suno-api/separate-vocals",
+      "active": true,
+      "known_inconsistencies": [
+        "The page does not state the longest song it takes (song_max_seconds null) or how long a split runs: UNDETERMINED, measured on the first real job."
+      ],
+      "route_models": {
+        "current": "ai-music-api/separate-vocals",
+        "current_endpoint": "/api/v1/jobs/createTask",
+        "legacy_endpoint": "/api/v1/vocal-removal/generate"
       }
     },
     {

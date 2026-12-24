@@ -1,9 +1,9 @@
 {
   "schema": "blackceo.speed-limits/v1",
-  "note": "Plan 10B/10C/10D, S-13. One pace everywhere: 20 requests per 15 seconds.",
+  "note": "Plan 10B/10C/10D. The pacing block is the one KIE pace for the whole account, written only here. shared-utils/kie_counter.py reads it for every skill.",
   "pacing": {
     "requests_per_window": 20,
-    "window_seconds": 15.0
+    "window_seconds": 10.0
   },
   "poll_tiers_seconds": [2.0, 5.0, 10.0],
   "poll_early_window_seconds": 30.0,

@@ -1635,6 +1635,158 @@
       "last_verified_at": "2026-08-26",
       "active": true,
       "sync": false
+    },
+    {
+      "provider": "kie",
+      "display_name": "HappyWan Video",
+      "family": "happywan",
+      "canonical_model_id": "happywan/video",
+      "aliases": [],
+      "modality": "video",
+      "tasks": [
+        "text-to-video",
+        "image-to-video",
+        "reference-to-video",
+        "video-editing",
+        "extend",
+        "long-form-cinematic"
+      ],
+      "api_family": "kie-market",
+      "create_endpoint": "/api/v1/jobs/createTask",
+      "query_endpoint": "/api/v1/jobs/recordInfo",
+      "auth_env": "KIE_API_KEY",
+      "vendor_hard_cap_chars": 20000,
+      "vendor_hard_cap_tokens": null,
+      "cap_status": "VERIFIED",
+      "known_inconsistencies": [
+        "50 pictures is the API form's own limit, and https://kie.ai/happywan and https://www.alibabacloud.com/help/en/model-studio/happywan-video-generation-api-reference agree; the KIE home page https://kie.ai/ says up to 20 references. UNDETERMINED until a real job proves it. Alibaba also caps all references together at 70; whether KIE checks a total is UNDETERMINED.",
+        "first_frame_url and last_frame_url cannot be sent with any reference picture, video or audio (https://docs.kie.ai/market/happywan/video.md).",
+        "The size word must be in capitals: KIE refuses 1080p with code 422 and takes no credits (https://kie.ai/happywan).",
+        "The form has no seed field, so a remake cannot be pinned to the same look. KIE keeps the result for 14 days (https://docs.kie.ai/market/happywan/video.md).",
+        "Faces can drift in the last 10 seconds of a 45-second clip that uses all 70 references (https://kie.ai/blog/what-is-happywan). KIE reports a 64 percent win rate on audio and lip sync and promises no perfect lip sync (https://kie.ai/blog/happywan-vs-seedance-2-5).",
+        "Seconds of reference video are billed too. Failed jobs are free (https://kie.ai/happywan)."
+      ],
+      "house_prompt_min_chars": 16000,
+      "house_prompt_target_chars": 19000,
+      "house_prompt_max_chars": 20000,
+      "duration_window_seconds": "2-45s (or -1 auto)",
+      "resolutions": [
+        "480P",
+        "720P",
+        "1080P"
+      ],
+      "max_media_refs": "50 imgs (30MB, 240-8000px a side, up to 8:1), 10 vids (100MB, 2-45s each, <=45s total; input + output <=90s), 10 audios (15MB, 2-45s each, <=45s total)",
+      "max_reference_images": 50,
+      "max_reference_videos": 10,
+      "max_reference_audios": 10,
+      "native_audio": true,
+      "control_fields": [
+        "audio",
+        "first_frame_url",
+        "last_frame_url",
+        "reference_task_type",
+        "return_last_frame",
+        "output_format"
+      ],
+      "pricing": {
+        "unit": "per-second",
+        "credits_per_second": {
+          "480P": 10,
+          "720P": 20,
+          "1080P": 40
+        },
+        "usd_per_second": {
+          "480P": 0.05,
+          "720P": 0.1,
+          "1080P": 0.2
+        },
+        "source_url": "https://kie.ai/happywan"
+      },
+      "source_url": "https://docs.kie.ai/market/happywan/video.md",
+      "last_verified_at": "2026-12-23",
+      "active": true,
+      "pin_only": true,
+      "sync": false
+    },
+    {
+      "provider": "kie",
+      "display_name": "HappyWan Video Prime",
+      "family": "happywan",
+      "canonical_model_id": "happywan/video-prime",
+      "aliases": [],
+      "modality": "video",
+      "tasks": [
+        "text-to-video",
+        "image-to-video",
+        "reference-to-video",
+        "video-editing",
+        "extend",
+        "long-form-cinematic"
+      ],
+      "api_family": "kie-market",
+      "create_endpoint": "/api/v1/jobs/createTask",
+      "query_endpoint": "/api/v1/jobs/recordInfo",
+      "auth_env": "KIE_API_KEY",
+      "vendor_hard_cap_chars": 20000,
+      "vendor_hard_cap_tokens": null,
+      "cap_status": "VERIFIED",
+      "known_inconsistencies": [
+        "50 pictures is the API form's own limit, and https://kie.ai/happywan and https://www.alibabacloud.com/help/en/model-studio/happywan-video-generation-api-reference agree; the KIE home page https://kie.ai/ says up to 20 references. UNDETERMINED until a real job proves it. Alibaba also caps all references together at 70; whether KIE checks a total is UNDETERMINED.",
+        "first_frame_url and last_frame_url cannot be sent with any reference picture, video or audio (https://docs.kie.ai/market/happywan/video-prime.md).",
+        "The size word must be in capitals: KIE refuses 1080p with code 422 and takes no credits (https://kie.ai/happywan).",
+        "The form has no seed field, so a remake cannot be pinned to the same look. KIE keeps the result for 14 days (https://docs.kie.ai/market/happywan/video-prime.md).",
+        "Faces can drift in the last 10 seconds of a 45-second clip that uses all 70 references (https://kie.ai/blog/what-is-happywan). KIE reports a 64 percent win rate on audio and lip sync and promises no perfect lip sync (https://kie.ai/blog/happywan-vs-seedance-2-5).",
+        "Seconds of reference video are billed too. Failed jobs are free (https://kie.ai/happywan).",
+        "4K is 10-bit H.265 and mp4 only. dynamic_range hdr and the UHD and DCI shapes work only at 4K; UHD and DCI do not work with a first or last frame (https://docs.kie.ai/market/happywan/video-prime.md).",
+        "No price is recorded yet: every size stays null until it is read from the HappyWan Prime tab of https://kie.ai/happywan. The single 'from' line on https://kie.ai/pricing does not say what it is for and is not used."
+      ],
+      "house_prompt_min_chars": 16000,
+      "house_prompt_target_chars": 19000,
+      "house_prompt_max_chars": 20000,
+      "duration_window_seconds": "2-45s (or -1 auto)",
+      "resolutions": [
+        "480P",
+        "720P",
+        "1080P",
+        "4K"
+      ],
+      "max_media_refs": "50 imgs (30MB, 240-8000px a side, up to 8:1), 10 vids (100MB, 2-45s each, <=45s total; input + output <=90s), 10 audios (15MB, 2-45s each, <=45s total)",
+      "max_reference_images": 50,
+      "max_reference_videos": 10,
+      "max_reference_audios": 10,
+      "native_audio": true,
+      "control_fields": [
+        "audio",
+        "first_frame_url",
+        "last_frame_url",
+        "reference_task_type",
+        "return_last_frame",
+        "output_format",
+        "dynamic_range"
+      ],
+      "pricing": {
+        "unit": "per-second",
+        "credits_per_second": {
+          "480P": null,
+          "720P": null,
+          "1080P": null,
+          "4K": null,
+          "4K HDR": null
+        },
+        "usd_per_second": {
+          "480P": null,
+          "720P": null,
+          "1080P": null,
+          "4K": null,
+          "4K HDR": null
+        },
+        "source_url": "https://kie.ai/happywan"
+      },
+      "source_url": "https://docs.kie.ai/market/happywan/video-prime.md",
+      "last_verified_at": "2026-12-23",
+      "active": true,
+      "pin_only": true,
+      "sync": false
     }
   ]
 }
