@@ -214,7 +214,7 @@ def test_at57_with_fake_fish_allowing_five_never_more_than_five_voice_calls_and_
 @pytest.mark.parametrize("mode", ["over_limit", "busy_first"])
 def test_at57_a_429_never_fails_a_slide(tmp_path, monkeypatch, mode):
     if mode == "over_limit":
-        fake = FakeFish(allow=4, delay=0.05).start()  # the lane offers 5; the fifth gets a 429
+        fake = FakeFish(allow=4, delay=0.05, hold_until_over=True).start()  # the lane offers 5; the fifth gets a 429
     else:
         fake = FakeFish(allow=5, busy_first=4, delay=0.02).start()
     try:

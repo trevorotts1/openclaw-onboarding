@@ -220,8 +220,10 @@ class FakeFish:
     """A fake Fish Audio /v1/tts that allows `allow` calls at once and answers 429 past that."""
 
     def __init__(self, allow=5, busy_first=0, delay=0.02, force_429_for=(), first_statuses=(),
-                 bad_content_type=False):
+                 bad_content_type=False, hold_until_over=False):
         self.allow = int(allow)
+        self.hold_until_over = bool(hold_until_over)
+        self._over_event = threading.Event()
         self.busy_first = int(busy_first)
         self.delay = float(delay)
         self.force_429_for = set(force_429_for)
@@ -261,6 +263,8 @@ class FakeFish:
                     fake.active += 1
                     fake.max_active = max(fake.max_active, fake.active)
                     over = fake.active > fake.allow
+                    if over:
+                        fake._over_event.set()
                     forced = n <= fake.busy_first or body.get("reference_id") in fake.force_429_for
                     planned = fake.first_statuses.pop(0) if fake.first_statuses else None
                 try:
@@ -287,6 +291,8 @@ class FakeFish:
                         self.end_headers()
                         self.wfile.write(payload)
                         return
+                    if fake.hold_until_over:
+                        fake._over_event.wait(timeout=10)
                     time.sleep(fake.delay)
                     with fake.lock:
                         fake.calls.append({"path": self.path, "model": self.headers.get("model"),
