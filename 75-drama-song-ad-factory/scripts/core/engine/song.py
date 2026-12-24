@@ -712,8 +712,15 @@ class Song:
         spec = dict(order.get("song") or {})
         seconds = spec.get("length_s", order.get("length_s"))
         lyrics = spec.get("lyrics") or order.get("lyrics")
-        if not lyrics:
-            text_item = self._lyrics_item(run)
+        text_item = self._lyrics_item(run)
+        if text_item is not None and (text_item.get("remakes")
+                                      or re.search(r"-v\d+$", str(text_item["id"]))):
+            # A lyric sheet made again (a "Change it" the client answered): the songs are made
+            # from its new words, not from the order as it stood. Until they are here, wait.
+            lyrics = self._lyrics_from_item(run, text_item)
+            if not lyrics:
+                return None
+        elif not lyrics:
             if text_item is None:
                 return None
             lyrics = self._lyrics_from_item(run, text_item)
@@ -731,12 +738,22 @@ class Song:
     @staticmethod
     def _lyrics_item(run):
         texts = sorted((i for i in run.items.values()
-                        if i["kind"] == "text" and re.match(r"^lyrics-\d+$", str(i["id"]))),
+                        if i["kind"] == "text"
+                        and re.match(r"^lyrics-\d+(?:-v\d+)?$", str(i["id"]))),
                        key=lambda i: str(i["id"]))
-        for item in texts:
-            if item["status"] in ("landed", "checked", "done"):
-                return item
-        return None
+        landed = [i for i in texts if i["status"] in ("landed", "checked", "done")]
+        if not landed:
+            return None
+        # A sheet made again wins over the sheets as first written (the newest copy). With no
+        # copy — the usual order, never answered with "Change it" — the first sheet stands,
+        # exactly as before.
+        remade = [i for i in landed if i.get("remakes") or re.search(r"-v\d+$", str(i["id"]))]
+        if remade:
+            def version(item):
+                found = re.search(r"-v(\d+)$", str(item["id"]))
+                return int(found.group(1)) if found else 0
+            return max(remade, key=lambda i: (version(i), str(i["id"])))
+        return landed[0]
 
     @staticmethod
     def _lyrics_from_item(run, item):
@@ -782,6 +799,18 @@ class Song:
             for index, file in enumerate(files, 1):
                 rows.append({"at": landed_at.get(str(item["id"]), 0.0),
                              "item": str(item["id"]), "index": index, "file": str(file)})
+        # One request made again as a copy (a "Change it"): its takes take the place of the
+        # request it copies, so the client picks between the new takes. With no copies the
+        # rows are exactly what they were.
+        newest = {}
+        for row in rows:
+            base = re.sub(r"-v\d+$", "", row["item"])
+            found = re.search(r"-v(\d+)$", row["item"])
+            turn = int(found.group(1)) if found else 1
+            if turn > newest.get(base, (0, ""))[0]:
+                newest[base] = (turn, row["item"])
+        rows = [r for r in rows
+                if newest[re.sub(r"-v\d+$", "", r["item"])][1] == r["item"]]
         if not rows:
             return False
         wanted = int(sheet().get("takes_wanted", 3))
