@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from ufa.adapters.skill06 import placed
 from ufa.adapters.skill48.selection import Skill48Selection
 from ufa.campaign.admatch import build_brief
 from ufa.campaign.commands import events
@@ -51,6 +52,7 @@ INPUTS = {
         "type": "array", "minItems": 2, "maxItems": 2, "items": _ref("test_numbers", "shapes.json")}),
     "test.decide": _object(["experiment_id"], experiment_id=ID),
     "page.unlock": _object(["page_key"], page_key=ID),
+    "page.picture": _object(["destination_id"], destination_id=ID),
     "follow_up.review": _object(["page_key", "review"], page_key=ID, review=OBJECT),
     "full_funnel.mark": _object(["stage", "status"], stage={"enum": list(sop07.STAGES)}, status={"enum": [*sop07.DONE_STATES, "failed"]},
                                 result_ref=_ref("result_ref"), reason=LINE),
@@ -321,6 +323,11 @@ class OwnActions:
             {"experiment_id": experiment["experiment_id"], "a": a, "b": b, "reconciliation": reconciliation, "split_read": read["details"]}).encode("utf-8"))
         kept = self.store.put("decision", {**decision, "evidence": evidence})
         return self._done(command, kept["reason"], {"verdict": kept["verdict"], "decision_id": kept["decision_id"]}, evidence=evidence)
+
+    # ---- a page that was placed, not made ------------------------------------------------------------------------------
+    def _page_picture(self, command):
+        """The pictures of the pages this destination names and nobody made here. It only reads, so it needs no yes."""
+        return placed.take(self.engine.skill06, command, self._at())
 
     # ---- after a restore that did not verify ---------------------------------------------------------------------------
     def _page_unlock(self, command):

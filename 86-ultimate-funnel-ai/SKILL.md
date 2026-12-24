@@ -183,6 +183,10 @@ or real proof (B8); the idea after it is accepted too.
 A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
 `page.unlock` (`page_key`).
 
+`page.picture` (`destination_id`) opens the pages a destination names and nobody made here, as a visitor, and keeps
+their 390 and 1440 pictures. It changes and sends nothing. A page that sends its visitors to another site gets no picture,
+and that site is never opened.
+
 ## Long-run rule
 
 A whole campaign never runs in one agent turn. One board card per stage, and every
