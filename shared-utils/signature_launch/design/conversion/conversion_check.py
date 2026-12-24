@@ -263,6 +263,8 @@ class PageCheck:
                                            node.attrs.get("class", ""), re.I) is not None)
             if node.tag != "a" and shells.intersection(node.up()):
                 continue  # the form's own send and close controls
+            if node.tag == "a" and any(n.attrs.get("data-block") == RULES["question_block"] for n in node.up()):
+                continue  # the visitor question's own choices, each a link to the same offer's page for that audience
             if self.does_main_action(node):
                 if looks_like_one and not any(n.hidden() for n in node.up()):
                     self.main_buttons.append(node)
