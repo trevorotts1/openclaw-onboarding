@@ -231,7 +231,7 @@ class Move:
         body = self._stamp_body(state, move_file["from"], to or move_file["to"], move_file["digest"],
                                 move_file["exported_at"], self._at())
         self.store.put(STAMP_KIND, records.new(
-            "stored_record", client_id=client_id, workspace_id=client_id, location_id="not-connected", run_id=None,
+            "stored_record", client_id=client_id, workspace_id="not-connected", location_id="not-connected", run_id=None,
             kind=STAMP_KIND, record_id=COMPANY_MARK, revision=(prior["revision"] + 1 if prior else 1), body=body))
 
     def _read_stamp(self, client_id, run_id):
