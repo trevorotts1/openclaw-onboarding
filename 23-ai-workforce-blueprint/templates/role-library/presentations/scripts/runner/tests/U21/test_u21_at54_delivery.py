@@ -144,7 +144,7 @@ def test_u21_no_chat_and_no_link_is_never_called_delivered(tmp_path, monkeypatch
     outside = Outside(tmp_path, monkeypatch, chat=False, token=False, mac=False)
     run = Run(tmp_path, ("infographic",)).start()
     run.wait(lambda: run.lines("decision_opened", "receipt/infographic"))
-    assert run.state() == "working_and_waiting_on_you"
+    run.wait(lambda: run.state() == "working_and_waiting_on_you")   # said one turn of the loop after the line
     assert not (run.dir / "delivery" / "infographic-receipt.json").exists()
     question = json.loads((run.dir / "decisions.jsonl").read_text().splitlines()[-1])
     assert ("I could not reach your chat, and I have no other way yet to give you: Infographic. Your files are "

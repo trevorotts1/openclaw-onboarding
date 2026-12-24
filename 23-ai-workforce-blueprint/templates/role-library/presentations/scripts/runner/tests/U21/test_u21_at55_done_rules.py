@@ -172,7 +172,8 @@ def test_u21_a_lane_that_cannot_start_does_not_hold_the_other_lanes_back(tmp_pat
     monkeypatch.setattr("runner.runner.LANE_RETRY_SECONDS", 0.05)
     run = Run(tmp_path, ("deck", "emails")).start()
     run.wait(lambda: run.lines("done", "receipt/deck") and run.lines("decision_opened", "receipt/emails"))
-    assert outside.chat == ["deck.pptx", "deck.pdf"] and run.state() == "working_and_waiting_on_you"
+    run.wait(lambda: run.state() == "working_and_waiting_on_you")   # said one turn of the loop after the line
+    assert outside.chat == ["deck.pptx", "deck.pdf"]
     question = Decisions(run.dir).get("unit_fix", "receipt/emails")
     assert "I am not done making your follow-up emails." in question["question"]
     here.append("it is set up now")
