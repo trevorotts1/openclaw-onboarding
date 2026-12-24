@@ -1,0 +1,609 @@
+#!/usr/bin/env python3
+"""U53: the delivery check on song takes (scripts/core/engine/delivery_check.py).
+
+R-SONG-10  a planted take whose spoken opener is sung is flagged and remade once; a planted take
+           that always misses still reaches the client with its plain line; the run goes on
+
+Free: the real plan, ledger, meter, song part, timings, ladder, sender, decisions and Skill 74 talk
+to the fake KIE on this computer. The fake writes into every song how its parts sound, and a
+stand-in for the singing detector reads it back, because the real one needs numpy and FFmpeg. Where
+those two are (GitHub's own checks have both), the last test runs the real detector on the skill's
+own recordings.
+
+Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u53.py
+"""
+# --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
+import importlib.util as _s75u, os as _s75o
+_s75p = _s75o.path.abspath(__file__)
+while _s75p != _s75o.path.dirname(_s75p) and not _s75o.path.isfile(_s75o.path.join(_s75p, "tests", "s75_isolation.py")):
+    _s75p = _s75o.path.dirname(_s75p)
+_s75f = _s75o.path.join(_s75p, "tests", "s75_isolation.py")
+if _s75o.path.isfile(_s75f):
+    _s75s = _s75u.spec_from_file_location("s75_isolation_entry", _s75f)
+    _s75m = _s75u.module_from_spec(_s75s)
+    _s75s.loader.exec_module(_s75m)
+    _s75m.ensure_armed()
+del _s75u, _s75o
+# --- end s75 test isolation ---
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+SKILL = Path(__file__).resolve().parents[2]
+CORE = SKILL / "scripts" / "core"
+SKILL_74 = SKILL.parent / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.py"
+sys.path[:0] = [str(CORE), str(SKILL.parent / "shared-utils")]
+
+from engine import (decisions, delivery_check, ladder, ledger, meter, planner,    # noqa: E402
+                    sender, song, timings)
+from engine.testing.fake_kie import FakeKie                                        # noqa: E402
+
+pytestmark = pytest.mark.skipif(not SKILL_74.is_file(), reason="Skill 74 is not beside this copy")
+
+LYRICS = """[Spoken Intro]
+The phone rang at midnight.
+
+[Verse 1]
+I packed my bag and left the town
+
+[Chorus]
+We rise above the noise tonight
+
+[End]"""
+SHEET = [line for line in LYRICS.splitlines() if line and not line.startswith("[")]
+#: Where each part is in every song of the fake: a word every half second from 1.0 on.
+PARTS = [(1.0, 3.4), (3.5, 7.4), (7.5, 10.4)]
+GENERATE = "ai-music-api/generate"
+ORDER = {"video": "music", "length_s": 60, "longest_clip_s": 45, "takes_per_clip": 1,
+         "takes_per_request": 2, "characters": 1, "places": 1, "products": 0, "see": ["sound"],
+         "quality": "best", "song": {"lyrics": LYRICS, "title": "Rise", "style": "soul ballad, slow"}}
+
+#: How a song sounds, a letter for each part: Sung, Talked, or "?" when the detector's two rules
+#: do not agree. The map asks for TSS.
+GOOD, OPENER_SUNG, ALL_TALK, WORST = "TSS", "SSS", "TTT", "STT"
+
+
+def tone(length_s, sound="", number=0):
+    """A real WAV of this length. Its first samples say how it sounds and which song it is."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(1000)
+        f.writeframes((sound.encode() + b"|%05d" % number).ljust(int(length_s * 2000), b"\0"))
+    return out.getvalue()
+
+
+def sound_of(path):
+    with wave.open(str(path), "rb") as f:
+        return f.readframes(20).split(b"|")[0].decode()
+
+
+class Detector:
+    """Stands in for the module singing_detector: the one call the check makes, and how often."""
+
+    def __init__(self, fails=None):
+        self.calls, self.fails = [], fails
+
+    def score_stem_window(self, path, a, b):
+        if self.fails:
+            raise self.fails
+        self.calls.append((str(path), a, b))
+        got = sound_of(path)[PARTS.index((a, b))]
+        return {"sung": got == "S", "appendix_a_sung": got in "S?"}
+
+
+class Suno(FakeKie):
+    """`songs` holds what each song request in turn brings back: two sounds, or (sound, seconds)."""
+
+    def __init__(self, songs):
+        super().__init__(seconds=0.0)
+        self.songs, self.tracks = list(songs), {}
+        words = [{"word": word, "success": True, "startS": 1.0 + n / 2, "endS": 1.4 + n / 2}
+                 for n, word in enumerate(" ".join(SHEET).split())]
+        self.on(timings.TIMING, sync={"alignedWords": words})
+
+    def _create(self, asked):
+        told = super()._create(asked)
+        task = (told.get("data") or {}).get("taskId")
+        if task and asked["model"] == GENERATE:
+            made = self.songs.pop(0) if len(self.songs) > 1 else self.songs[0]
+            for n, one in enumerate(made):
+                sound, length = one if isinstance(one, tuple) else (one, 60)
+                key = hashlib.sha256(("%s/%d" % (task, n)).encode()).hexdigest()[:32]
+                self.tracks[key] = {"task": task, "data": tone(length, sound, len(self.tracks) + 1)}
+        return told
+
+    def _info(self, task):
+        told = super()._info(task)
+        job, data = self.jobs.get(task), told.get("data") or {}
+        if data.get("state") == "success" and job["model"] == GENERATE:
+            data["resultJson"] = json.dumps({"data": [
+                {"id": key, "audio_url": "%s/files/%s/%s.wav" % (self.url, task, key)}
+                for key, t in self.tracks.items() if t["task"] == task]})
+        elif data.get("state") == "success" and job["model"] == timings.SPLIT:
+            data["resultJson"] = json.dumps({"resultUrls": [
+                "%s/files/%s/ab12_%s.wav" % (self.url, task, n) for n in ("Instrumental", "Vocals")]})
+        return told
+
+    def answer(self, method, path, body):
+        name = path.rsplit("/", 1)[-1].split(".")[0]
+        if path.startswith("/files/"):
+            return 200, self.tracks[name]["data"] if name in self.tracks else tone(60)
+        return super().answer(method, path, body)
+
+    def sent(self, model=GENERATE):
+        return [s["input"] for s in self.sends if s["model"] == model and s["code"] == 200]
+
+    def id_of(self, path):
+        return next(k for k, t in self.tracks.items() if t["data"] == Path(path).read_bytes())
+
+
+def settings(folder, kie):
+    return {"OPENCLAW_HOME": folder / "openclaw", "OPENCLAW_DATA_ROOT": folder / "data",
+            "DSAF_GOVERNOR_DIR": folder / "counter", "KIE_LIVE_CACHE_DIR": folder / "cache",
+            "KIE_API_KEY": "not-a-real-key", "KIE_LIVE_ADAPTER_MODE": "active",
+            "KIE_LIVE_API_BASE": kie, "KIE_LIVE_UPLOAD_BASE": kie, "KIE_LIVE_MIN_SPACING": "0",
+            "KIE_PROMPT_POLICY_TEST_OFF": "1"}
+
+
+def pretend_computer():
+    return meter.Meter(memory=lambda: (64 * meter.GB, 60 * meter.GB), used_by=lambda pid: 0,
+                       files=lambda: 4096, disk=lambda folder: 10 ** 12)
+
+
+def not_built_yet(run):
+    """Writers, the eyes and the cut plan. None of them touches a song or a look at one."""
+    for item in list(run.items.values()):
+        if item["kind"] == "text" and item["status"] == "todo" and run.can_start(item):
+            run.move(item["id"], "writing")
+            run.land(item["id"])
+        elif item["status"] == "ready" and (item["id"] == "cut-plan" or item["id"].startswith(
+                "check-") and not item["id"].startswith("check-take-")):
+            run.land(item["id"])
+    return False
+
+
+def parts(*more):
+    """The engine's own order, by file name. A check of its own: a new engine remembers nothing."""
+    def decide(run):                               # it says True for as long as a card is open
+        decisions.work(run)
+    return [*more, not_built_yet, decide, delivery_check.DeliveryCheck().work, ladder.work,
+            sender.Sender().work, song.Song().work, timings.Timings().work]
+
+
+class Run:
+    """A clean run folder on the real engine."""
+
+    def __init__(self, folder, monkeypatch, songs, **order):
+        self.patch, self.kie, self.home = monkeypatch, Suno(songs), folder
+        (folder / "data").mkdir()
+        for name, value in settings(folder, self.kie.url).items():
+            monkeypatch.setenv(name, str(value))
+        monkeypatch.setattr(sender, "LOOK_GAPS_S", ((float("inf"), 0.01),))
+        monkeypatch.setattr(decisions, "FACES", {})        # no chat, page or board in this test
+        monkeypatch.setattr(meter, "METER", pretend_computer())
+        self.detector = Detector()
+        self.hear_with(self.detector)
+        self.folder = (folder / "openclaw" / "drama-runs" / "run").resolve()
+        planner.plan(self.folder, dict(ORDER, **order))
+
+    def limit(self, usd):
+        run = ledger.Ledger(self.folder)           # the plan's own line, with the client's limit in it
+        run._write([{"event": "add", "order": dict(run.order, spend_limit_usd=usd), "items": []}])
+        return usd
+
+    def hear_with(self, module):
+        self.patch.setitem(sys.modules, "singing_detector", module)
+
+    def engine(self, **answers):
+        """Turn the engine until nothing moves; the client answers as told, once a card is open."""
+        end = time.monotonic() + 90
+
+        def client(run):
+            for name, reply in answers.items():
+                name = name.replace("_", "-")
+                if run.decisions.get(name, {}).get("status") == "open":
+                    decisions.answer(self.folder, name, reply, "question box")
+            assert time.monotonic() < end, "the run never came to rest: %s" % [
+                (i["id"], i["status"], i.get("error")) for i in run.items.values()
+                if i["status"] not in ("done", "todo")]
+            return False
+
+        self.patch.setattr(ledger, "_workers", lambda: made)
+        made = parts(client)
+        told = ledger.engine(sleep=lambda s: time.sleep(0.01))
+        assert "error" not in told[str(self.folder)], told
+        return ledger.Ledger(self.folder)
+
+    def takes(self):
+        return json.loads((self.folder / song.TAKES_FILE).read_text(encoding="utf-8"))["takes"]
+
+    def sounds(self):
+        return [sound_of(t["file"]) for t in self.takes()]
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    made = []
+
+    def build(*songs, **order):
+        folder = tmp_path / ("run-%d" % len(made))
+        folder.mkdir()
+        made.append(Run(folder, monkeypatch, songs, **order))
+        return made[-1]
+
+    yield build
+    for one in made:
+        one.kie.close()
+
+
+def remade(end):
+    return sorted(i.get("remade", 0) for i in end.items.values() if i["id"].startswith("song-"))
+
+
+def card(end):
+    """The words of the song card, the same in every place the client can be."""
+    return decisions.words(end.decisions["song-choice"]).split("\n")
+
+
+def missed(run, end):
+    """Every way this run breaks R-SONG-10 ([] = none): what each take really sounds like is held
+    against what the client was told about it."""
+    bad, takes = [], run.takes()
+    looks = [end.items["check-take-%02d" % n] for n in (1, 2, 3)]
+    if len(takes) != 3 or [o["label"] for o in end.decisions["song-choice"]["options"]] != [
+            "Song 1", "Song 2", "Song 3", "Change it"]:
+        bad.append("the client did not get three songs")
+    for take, look in zip(takes, looks):
+        off = sound_of(take["file"])[0] == "S"
+        said = "In song %d the opening is sung, not spoken." % take["n"]
+        if look["status"] != "done" or off != (look["says"] == said):
+            bad.append("song %d: %s" % (take["n"], look["says"]))
+        if off != ("Song %d: the opening is sung, not spoken." % take["n"] in card(end)):
+            bad.append("the card is wrong about song %d" % take["n"])
+        if off and end.items[take["item"]].get("remade", 0) < 2:
+            bad.append("song %d was not made again" % take["n"])
+    return bad
+
+
+# ── R-SONG-10, the rule's own test ──────────────────────────────────────────
+
+def test_r_song_10_a_sung_opener_is_flagged_and_made_again_once(studio):
+    run = studio((GOOD, OPENER_SUNG), (GOOD, GOOD))
+    end = run.engine(song_choice="Song 2")
+    assert len(run.kie.sent()) == 3 and remade(end) == [0, 1]
+    assert run.kie.sent()[0] == run.kie.sent()[2]                     # the same request, once more
+    assert missed(run, end) == [] and run.sounds() == [GOOD] * 3
+    assert card(end) == ["Three songs for your video. Which one?"]    # nothing left to say
+    again = [line for line in map(json.loads, end.path.read_text().splitlines())
+             if line.get("remade")]
+    assert [line["error"] for line in again] == ["delivery: the opening is sung, not spoken"]
+    # the run went on with the picked song, and a second engine asks and pays for nothing
+    assert end.items["voice-split"]["status"] == end.items["cut-plan"]["status"] == "done"
+    sends = len(run.kie.sends)
+    run.engine()
+    assert len(run.kie.sends) == sends
+
+
+def test_r_song_10_a_take_that_always_misses_reaches_the_client_with_its_line(studio):
+    run = studio((OPENER_SUNG, OPENER_SUNG))
+    end = run.engine()
+    assert len(run.kie.sent()) == 2 * 3 and remade(end) == [2, 2]     # 2 times each, never a third
+    assert missed(run, end) == []
+    assert card(end) == ["Three songs for your video. Which one?"] + [
+        "Song %d: the opening is sung, not spoken." % n for n in (1, 2, 3)]
+    assert [s["file"] for s in end.decisions["song-choice"]["show"]] == [
+        t["file"] for t in run.takes()]
+    assert end.decisions["song-choice"]["status"] == "open"
+    end = run.engine(song_choice="Song 2")                            # the run goes on
+    assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 6
+
+
+def test_r_song_10_the_check_goes_red_when_the_look_says_nothing(studio, monkeypatch):
+    real = delivery_check.verdict
+    monkeypatch.setattr(delivery_check, "verdict", lambda heard: dict(
+        real(heard), off=0, line=None, score=1.0))
+    run = studio((OPENER_SUNG, GOOD), (GOOD, GOOD))
+    end = run.engine()
+    assert len(run.kie.sent()) == 2
+    n = next(t["n"] for t in run.takes() if sound_of(t["file"]) == OPENER_SUNG)
+    assert missed(run, end) == ["song %d: None" % n, "the card is wrong about song %d" % n,
+                                "song %d was not made again" % n]
+
+
+def test_r_song_10_every_take_is_listened_to_part_by_part_once(studio):
+    run = studio((GOOD, GOOD))
+    end = run.engine()
+    assert sorted(run.detector.calls) == sorted(
+        (take["file"], a, b) for take in run.takes() for a, b in PARTS)
+    looks = [end.items["check-take-%02d" % n] for n in (1, 2, 3)]
+    assert [(i["right"], i["parts"], i["map_score"]) for i in looks] == [(3, 3, 1.0)] * 3
+
+
+def test_a_client_who_did_not_want_to_see_the_songs_gets_the_one_that_follows_its_map(studio):
+    """R-DEC-3: no card, the best score, and on a tie the first to land."""
+    run = studio((ALL_TALK, "T?S"), see=[])
+    end = run.engine()
+    picked = end.decisions["song-choice"]
+    assert picked["answered_by"] == "question 15"
+    first = next(t["n"] for t in run.takes() if sound_of(t["file"]) == "T?S")
+    assert picked["answer"] == "Song %d" % first and end.items["cut-plan"]["status"] == "done"
+
+
+# ── a remake makes nothing worse, and costs nothing twice ───────────────────
+
+def test_the_best_take_of_every_try_stays_in_its_place(studio):
+    run = studio((GOOD, WORST), (GOOD, GOOD), (GOOD, GOOD))
+    # what comes first and second is up to the two threads that send: look at the request that is off
+    run.kie.songs = [(GOOD, WORST), (GOOD, WORST), (WORST, GOOD)]
+    end = run.engine()
+    off = [i for i in end.items.values() if i["id"].startswith("song-") and i.get("remade")]
+    assert missed(run, end) == [] and run.sounds() == [GOOD] * 3
+    # the request with two kept takes had one bad one. The second try spoiled the first take and
+    # mended the second: one of each stays, and there is no third try
+    assert len(run.kie.sent()) == 3 and [i["remade"] for i in off] == [1]
+    for take in run.takes():
+        assert timings.take_words(run.folder, take)["file"] == take["file"]
+    # a take of an older try is still asked for by the id KIE gave it
+    old = next(t for t in run.takes() if t["item"] == off[0]["id"] and t["take_in_item"] == 1)
+    end = run.engine(song_choice="Song %d" % old["n"])
+    split, = run.kie.sent(timings.SPLIT)
+    assert split["audio_id"] == run.kie.id_of(old["file"])
+    assert run.kie.tracks[split["audio_id"]]["task"] == split["task_id"]
+    assert (run.folder / "sound" / "master.wav").read_bytes() == Path(old["file"]).read_bytes()
+
+
+def test_a_length_remake_and_a_delivery_remake_share_the_same_two(studio):
+    wrong = ((OPENER_SUNG, 75), (OPENER_SUNG, 75))
+    run = studio(wrong, wrong, (OPENER_SUNG, OPENER_SUNG))
+    end = run.engine()
+    assert remade(end) == [2, 2] and len(run.kie.sent()) == 6 and missed(run, end) == []
+
+
+def price():
+    """One more try of a request from the real model list: the song and the word times of its takes."""
+    lists = ladder._catalogs()
+    return (ladder._row(lists, "audio", "suno-generate")["pricing"]["usd"]
+            + 2 * ladder._row(lists, "audio", timings.TIMING)["pricing"]["usd"])
+
+
+def billed(run, tries):
+    """The fake KIE bills a song what a whole try costs (the ledger never hears what word times
+    cost). The limit: what the first 2 songs cost, and room for this many tries more."""
+    run.kie.price = price() / ladder._credits_usd()
+    return round(price() * (2 + tries), 4)
+
+
+def money(end):
+    return [d for d in end.decisions.values() if d["kind"] == "money"]
+
+
+def test_money_a_remake_inside_the_limit_is_not_asked_about(studio):
+    run = studio((OPENER_SUNG, GOOD), (GOOD, GOOD))
+    run.limit(billed(run, 1.1))
+    end = run.engine()
+    assert len(run.kie.sent()) == 3 and money(end) == [] and run.sounds() == [GOOD] * 3
+
+
+def test_money_over_the_limit_is_one_question_and_nothing_is_sent_before_a_yes(studio):
+    for reply, sent in (("Yes", 6), ("No", 2)):
+        run = studio((OPENER_SUNG, OPENER_SUNG))
+        limit = run.limit(billed(run, 0.9))
+        for _ in range(3):
+            end = run.engine()
+            assert len(run.kie.sent()) == 2 and "song-choice" not in end.decisions
+            assert [(d["id"], d["status"], d["recommended"]) for d in money(end)] == [
+                ("money-songs", "open", None)]
+        assert "$%.2f" % (4 * price()) in money(end)[0]["ask"]        # all it can come to: 4 remakes
+        assert "$%.2f" % limit in money(end)[0]["ask"]
+        end = run.engine(money_songs=reply)
+        assert len(run.kie.sent()) == sent and len(money(end)) == 1
+        assert missed_but_not_remade(run, end) == []   # on a No the takes go on with their line
+        end = run.engine(song_choice="Song 1", money_length="Yes")    # (U29 asks about the video)
+        assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == sent
+
+
+def missed_but_not_remade(run, end):
+    return [why for why in missed(run, end) if "made again" not in why]
+
+
+@pytest.mark.parametrize("row", ["suno-generate", timings.TIMING])
+def test_money_a_price_nobody_knows_is_a_question_too(studio, tmp_path, monkeypatch, row):
+    lists = {}
+    for kind, path in ladder.LISTS.items():
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        for one in doc.get("entries") or ():
+            if one["canonical_model_id"] == row:
+                one["pricing"] = None
+        lists[kind] = tmp_path / (kind + ".json")
+        lists[kind].write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(ladder, "LISTS", lists)
+    run = studio((OPENER_SUNG, GOOD), (GOOD, GOOD), spend_limit_usd=50.0)
+    end = run.engine()
+    assert len(run.kie.sent()) == 2 and "no known price" in money(end)[0]["ask"]
+    run.engine(money_songs="Yes")
+    assert len(run.kie.sent()) == 3
+
+    free = studio((OPENER_SUNG, GOOD), (GOOD, GOOD))                  # no limit: nothing to ask
+    assert money(free.engine()) == [] and len(free.kie.sent()) == 3
+
+
+def test_two_remakes_at_once_are_counted_together(studio):
+    """There is room for one more try and not for two, though the first one is not paid for yet."""
+    run = studio((OPENER_SUNG, OPENER_SUNG))
+    run.limit(billed(run, 1.5))
+    end = run.engine()
+    assert [d["status"] for d in money(end)] == ["open"] and len(run.kie.sent()) == 3
+
+
+@pytest.mark.parametrize("cut", ["heard", "sent back", "on its way"])
+def test_a_remake_survives_a_kill_and_is_never_paid_for_twice(studio, monkeypatch, cut):
+    monkeypatch.setattr(ledger, "LOST_SEND_WAIT_S", 0.05)             # for word times cut off half way
+    monkeypatch.setattr(timings, "AGAIN_S", 0.05)
+    run = studio((OPENER_SUNG, GOOD), (GOOD, GOOD))
+    dead = subprocess.run([sys.executable, __file__, "--child", str(run.home), run.kie.url, cut],
+                          capture_output=True, text=True, timeout=120)
+    assert dead.returncode == 9, dead.stderr
+    half = ledger.Ledger(run.folder)
+    assert "song-choice" not in half.decisions
+    assert len(run.kie.sent()) == (3 if cut == "on its way" else 2)
+    end = run.engine()
+    assert len(run.kie.sent()) == 3 and remade(end) == [0, 1]
+    assert missed(run, end) == [] and run.sounds() == [GOOD] * 3
+
+
+def child(home, kie, cut):
+    """An engine of its own that dies, the way a power cut does it, right after `cut` is noted."""
+    for name, value in settings(Path(home), kie).items():
+        os.environ[name] = str(value)
+    sender.LOOK_GAPS_S, decisions.FACES = ((float("inf"), 0.01),), {}
+    meter.METER, sys.modules["singing_detector"] = pretend_computer(), Detector()
+
+    def dies_after(real):
+        def noted(run, name, *steps, **facts):
+            real(run, name, *steps, **facts)
+            heard = sum(len(i.get("heard") or {}) for i in list(run.items.values()))
+            if {"heard": heard == 3, "sent back": "remade" in facts, "on its way":
+                    steps[-1:] == ("sent",) and "remade" in run.items[name]}[cut]:
+                os._exit(9)
+        return noted
+
+    ledger.Ledger.note = dies_after(ledger.Ledger.note)
+    ledger.Ledger.move = dies_after(ledger.Ledger.move)
+    made = parts()
+    ledger._workers = lambda: made
+    ledger.engine(sleep=lambda s: time.sleep(0.01))
+
+
+# ── it never stops a run ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("why", ["no numpy", "a full computer", "no word times"])
+def test_a_check_that_can_not_be_done_lets_every_take_go_on(studio, why):
+    run = studio((OPENER_SUNG, OPENER_SUNG))
+    if why == "no numpy":
+        run.hear_with(None)                        # what `import` finds when a module is not there
+    elif why == "a full computer":
+        run.hear_with(Detector(fails=RuntimeError("HEAVY_JOB_TIMEOUT")))
+    else:
+        run.kie.rules.clear()
+        run.kie.on(timings.TIMING, sync={"alignedWords": []})
+    end = run.engine(song_choice="Song 3")
+    assert len(run.kie.sent()) == 2 and card(end) == ["Three songs for your video. Which one?"]
+    assert end.items["cut-plan"]["status"] == "done"
+    told = [h["why"] for i in end.items.values() for h in (i.get("heard") or {}).values()]
+    assert len(told) == 3 and all(w.startswith("not checked: ") for w in told)
+
+
+def test_a_tv_drama_is_left_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCLAW_HOME", str(tmp_path))
+    run = planner.plan(tmp_path / "tv", dict(ORDER, video="tv"))
+    before = run.path.read_bytes()
+    assert delivery_check.work(run) is False and run.path.read_bytes() == before
+
+
+def test_the_engine_finds_this_part_by_itself():
+    assert delivery_check.work in ledger._workers()
+
+
+# ── one take, part by part ──────────────────────────────────────────────────
+
+BIG = [("Intro", "spoken"), ("Verse 1", "sung"), ("Pre-Chorus", "sung"), ("Chorus", "sung"),
+       ("Bridge", "spoken"), ("Chorus", "sung"), ("Outro", "spoken")]
+
+
+def big_song(sound):
+    """Seven parts of three words each, a second a word. A letter for each part; "-" is not there."""
+    lines = ["%s one two" % word for word in "red blue green gold white gold black".split()]
+    words = [{"word": w, "start": 3.0 * n + k, "end": 3.0 * n + k + 0.9}
+             for n, line in enumerate(lines) for k, w in enumerate(line.split()) if sound[n] != "-"]
+    rows = {3.0 * n: letter for n, letter in enumerate(sound)}
+    told = SimpleNamespace(score_stem_window=lambda file, a, b: {
+        "sung": rows[a] == "S", "appendix_a_sung": rows[a] in "S?"})
+    return {"parts": [{"name": name, "delivery": how, "lines": [line]}
+                      for (name, how), line in zip(BIG, lines)]}, words, told
+
+
+@pytest.mark.parametrize("sound,right,line", [
+    ("TSSSTST", 7, None),
+    ("SSSSTST", 6, "the opening is sung, not spoken"),
+    ("TTSSTTT", 5, "verse 1 and chorus 2 are spoken, not sung"),
+    ("STTTTST", 3, "the opening is sung, not spoken, and verse 1, the pre-chorus and chorus 1 are "
+                   "spoken, not sung"),
+    ("TSSSSSS", 5, "the bridge and the ending are sung, not spoken"),
+    ("TSSST-T", 6, "chorus 2 is left out"),
+    ("?SS?TST", 5, None),                          # it can not tell: that is no miss, and not right
+])
+def test_the_line_names_every_part_that_is_off_and_no_other(monkeypatch, sound, right, line):
+    delivery_map, words, told = big_song(sound)
+    monkeypatch.setitem(sys.modules, "singing_detector", told)
+    got = delivery_check.verdict(delivery_check.listen("take.wav", delivery_map, words))
+    assert (got["parts"], got["right"], got["line"]) == (7, right, line)
+
+
+def test_the_score_puts_fewer_parts_off_first_and_then_more_parts_right(monkeypatch):
+    def score(sound):
+        delivery_map, words, told = big_song(sound)
+        monkeypatch.setitem(sys.modules, "singing_detector", told)
+        return delivery_check.verdict(delivery_check.listen("take.wav", delivery_map, words))["score"]
+
+    ranked = ["TSSSTST", "?SSSTST", "???????", "SSSSTST", "S?SSTST", "SSSSSST"]
+    assert sorted(ranked, key=score, reverse=True) == ranked
+    assert score("TSSSTST") == 1.0 > score("???????") == 0 > score("SSSSTST")
+
+
+HAS_BOTH = importlib.util.find_spec("numpy") and shutil.which("ffmpeg")
+
+
+@pytest.mark.skipif(not HAS_BOTH, reason="the singing detector needs numpy and FFmpeg")
+@pytest.mark.parametrize("opener,verse,line", [
+    ("spoken", "sung", None),
+    ("sung", "sung", "the opening is sung, not spoken"),
+    ("spoken", "spoken", "verse 1 is spoken, not sung"),
+    ("sung", "spoken", "the opening is sung, not spoken, and verse 1 is spoken, not sung")])
+def test_the_real_detector_on_real_voices(tmp_path, monkeypatch, opener, verse, line):
+    """The skill's own recordings, one after the other as the parts of a take."""
+    monkeypatch.setenv("DSAF_GOVERNOR_DIR", str(tmp_path))
+    monkeypatch.delitem(sys.modules, "singing_detector", raising=False)
+    import singing_detector
+    from load_governor import load_governor
+    monkeypatch.setattr(load_governor, "free_pct", lambda: 90.0)      # not this computer's memory
+    voices = CORE / "singing_detector" / "fixtures"
+    clips = {kind: sorted(voices.glob(kind + "-*.mp3")) for kind in ("spoken", "sung")}
+    for first, second in zip(clips[opener][:4], clips[verse][-4:]):
+        sounds = [singing_detector.decode_stem(clip) for clip in (first, second)]
+        with wave.open(str(tmp_path / "take.wav"), "wb") as f:
+            f.setnchannels(1)
+            f.setsampwidth(2)
+            f.setframerate(singing_detector.SR)
+            for x in sounds:
+                f.writeframes((x * 32767).astype("<i2").tobytes())
+        middle, end = (len(x) / singing_detector.SR for x in sounds)
+        delivery_map = {"parts": [
+            {"name": "Intro", "delivery": "spoken", "lines": ["the phone rang"]},
+            {"name": "Verse 1", "delivery": "sung", "lines": ["I packed my bag"]}]}
+        words = [{"word": "the", "start": 0.0, "end": 0.3}, {"word": "phone", "start": 1, "end": 2},
+                 {"word": "rang", "start": 2, "end": middle},
+                 {"word": "I", "start": middle, "end": middle + 0.2},
+                 {"word": "bag", "start": middle + 2, "end": middle + end}]
+        got = delivery_check.verdict(delivery_check.listen(
+            tmp_path / "take.wav", delivery_map, words))
+        assert got["line"] == line, (first.name, second.name)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--child"]:
+        child(*sys.argv[2:])
+        raise SystemExit(0)
+    raise SystemExit(pytest.main([__file__, "-q"]))
