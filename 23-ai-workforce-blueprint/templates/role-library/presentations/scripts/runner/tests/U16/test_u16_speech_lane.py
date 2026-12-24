@@ -548,7 +548,7 @@ def test_speech_lane_types_no_model_id_limit_price_or_operator_path():
     home_markers = (("/" + "Users" + "/"), ("/" + "Volumes" + "/"), ("~" + "/.openclaw"))
     for bad in ("s2.1-pro", "s2-pro", "s2.1-pro-free", "s3-pro", "drama-3",
                 "gpt-image-2-6", "nano-banana-3", "happywan", "deepseek-flash",
-                "deepseek-v4-pro", "deepseek/deepseek-v4.1-flash-1214", *home_markers):
+                "deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1214", *home_markers):
         assert bad not in source, bad
     assert "MAIN_MODEL_DEFAULT" in source
     assert "load_providers" in source

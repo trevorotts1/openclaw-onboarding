@@ -253,7 +253,7 @@ def plain(reason):
 
 # --- U8-style writer client fakes for AT24 -----------------------------------------------------------
 
-DEEPSEEK_LIVE = ["deepseek-flash", "deepseek-v4-pro"]
+DEEPSEEK_LIVE = ["deepseek-flash", "deepseek-v4.1-flash"]
 OPENROUTER_LIVE = [
     "deepseek/deepseek-v4.1-flash-1214",
     "anthropic/claude-sonnet-4",

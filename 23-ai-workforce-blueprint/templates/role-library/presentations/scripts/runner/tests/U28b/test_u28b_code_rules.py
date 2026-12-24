@@ -20,7 +20,7 @@ SOURCE = DOOR.read_text(encoding="utf-8")
 
 # The ids, limits and prices named in spec Part 3 must not be typed into the runner's code (R61).
 TYPED_VALUES = ["ds/deepseek-flash", "deepseek-chain", "deepseek/deepseek-v4.1-flash-1214",
-                "opus-chain", "deepseek-flash", "deepseek-v4-pro", "2500", "64000", "64,000",
+                "opus-chain", "deepseek-flash", "deepseek-v4.1-flash", "2500", "64000", "64,000",
                 "20128", "0.30", "1.20", "0.15", "0.60"]
 PRICE_OR_LIMIT = re.compile(r"\b(100|500|2500|64000)\b")
 

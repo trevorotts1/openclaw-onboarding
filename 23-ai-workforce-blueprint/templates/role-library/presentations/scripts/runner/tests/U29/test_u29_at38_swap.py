@@ -91,9 +91,9 @@ def test_at38_unknown_family_falls_to_the_next_row_of_the_r49_table_for_this_box
                                   chosen="acme/phantom-9000", transport=H.FakeTransport(),
                                   counter_dir=tmp_path / "ctr-deep")
     assert deep.swaps[0].rule == "next-row"
-    assert (deep.swaps[0].model, deep.swaps[0].provider) == ("deepseek-v4-pro", "deepseek")
-    assert deep.picks["bulk"].model == "deepseek-v4-pro"
-    assert deep.picks["bulk"].limit_key == "deepseek.pro"
+    assert (deep.swaps[0].model, deep.swaps[0].provider) == ("deepseek-v4.1-flash", "deepseek")
+    assert deep.picks["bulk"].model == "deepseek-v4.1-flash"
+    assert deep.picks["bulk"].limit_key == "deepseek.flash"
 
 
 def test_at38_when_the_next_row_is_not_on_the_list_it_takes_the_first_flash_model(tmp_path):
@@ -120,26 +120,26 @@ def test_at38_when_the_next_row_is_not_on_the_list_it_takes_the_first_flash_mode
 
 
 def test_at38_first_on_list_is_the_safety_net_when_no_flash_model_is_listed(tmp_path):
-    live = H.live(deepseek=["deepseek-v4-pro", "deepseek-v4"],
+    live = H.live(deepseek=["deepseek-v4.1-pro", "deepseek-v4"],
                   openrouter=["anthropic/claude-sonnet-4", "openai/gpt-4o"])
     started = model_pick.start_ultra(box=H.box_both(), live_models=live, chosen="acme/phantom-9000",
                                      transport=H.FakeTransport(), counter_dir=tmp_path / "ctr")
     assert started.swaps[0].rule == "first-on-list"
-    assert started.swaps[0].model == "deepseek-v4-pro"
-    assert started.picks["bulk"].model == "deepseek-v4-pro"
+    assert started.swaps[0].model == "deepseek-v4.1-pro"
+    assert started.picks["bulk"].model == "deepseek-v4.1-pro"
     assert started.picks["bulk"].limit_key == "deepseek.pro"
 
 
 def test_at38_a_chosen_model_on_the_live_list_is_used_as_it_is_with_no_note(tmp_path):
     live = H.live(deepseek=list(H.DEEPSEEK_LIVE), openrouter=list(H.OPENROUTER_LIVE))
-    started = model_pick.start_ultra(box=H.box_both(), live_models=live, chosen="deepseek-v4-pro",
+    started = model_pick.start_ultra(box=H.box_both(), live_models=live, chosen="deepseek-v4.1-flash",
                                      transport=H.FakeTransport(), counter_dir=tmp_path / "ctr")
     assert started.swaps == () and started.note is None
-    assert started.picks["bulk"].model == "deepseek-v4-pro"
-    assert started.picks["bulk"].role == "bulk" and started.picks["bulk"].limit_key == "deepseek.pro"
+    assert started.picks["bulk"].model == "deepseek-v4.1-flash"
+    assert started.picks["bulk"].role == "bulk" and started.picks["bulk"].limit_key == "deepseek.flash"
     # the rest of the box's 02 R49 table is unchanged
     assert started.picks["next"].model == "deepseek/deepseek-v4.1-flash-1214"
-    assert started.picks["strong"].model == "deepseek-v4-pro"
+    assert started.picks["strong"].model == "deepseek-v4.1-flash"
 
 
 def test_at38_a_live_list_that_cannot_be_read_is_a_wait_not_a_refusal(tmp_path):
