@@ -192,6 +192,27 @@ def test_a_second_start_does_not_make_a_second_runner(box):
         stay.unlink()
 
 
+def test_a_folder_the_old_engine_made(box):
+    """It holds the old engine's state.json with the number of a program that has ended. That file
+    is left alone, no old module is loaded to read it, and the new runner is still seen running."""
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    state = box.run_dir / "state.json"
+    state.write_text(json.dumps({"engine_pid": ended.pid, "terminal": "BLOCKED"}))
+    before = state.read_bytes()
+    stay = box.run_dir / "stay"
+    stay.touch()
+    try:
+        first, _ = box.call('launcher.dispatch_resume(sys.argv[1])')
+        [start] = box.new_starts(wait=20)
+        assert first["back"] == start["pid"] and set(first["loaded"]) <= DOOR
+        assert state.read_bytes() == before
+        assert box.call('launcher.dispatch_resume(sys.argv[1])')[0]["back"] == -2
+        assert not box.old_started
+    finally:
+        stay.unlink()
+
+
 @pytest.mark.parametrize("code", [0, 3])
 def test_in_the_foreground_the_exit_code_comes_back(box, code):
     (box.run_dir / "exit-with").write_text(str(code))

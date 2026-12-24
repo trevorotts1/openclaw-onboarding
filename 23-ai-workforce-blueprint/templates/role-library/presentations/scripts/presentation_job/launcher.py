@@ -1678,13 +1678,12 @@ def dispatch(
     switch = _new_engine()
     if switch is not None:
         new_run = Path(run_dir).expanduser().resolve()
-        if is_engine_running(new_run):
+        if is_engine_running(new_run) or switch.running(new_run):
             print(f"launcher: engine already running for {new_run}", flush=True)
             return -2
         started = switch.start_new_runner(new_run, _spawn_python(),
                                           background=background, mode=mode)
         if background and started > 0:
-            _write_engine_pid(new_run, started)
             print(f"New runner started: PID {started}  run-dir={new_run}",
                   flush=True)
         return started

@@ -21,6 +21,7 @@ from pathlib import Path
 
 SETTING = "PRESENTATION_ENGINE"
 SCRIPTS = Path(__file__).resolve().parents[1]
+PID_FILE = ".engine.pid"  # the launcher, the mini app bridge and the poller already look here
 
 
 def engine() -> str:
@@ -32,6 +33,15 @@ def engine() -> str:
         print(f"{SETTING} is set to {value!r}. The only choices are old and new, so the old "
               f"engine is used.", file=sys.stderr, flush=True)
     return "old"
+
+
+def running(run_dir) -> bool:
+    """True when the runner started on this folder is still alive."""
+    try:
+        os.kill(int((Path(run_dir) / PID_FILE).read_text()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def start_new_runner(run_dir, python, background=True, mode=None) -> int:
@@ -56,9 +66,15 @@ def start_new_runner(run_dir, python, background=True, mode=None) -> int:
         logs.mkdir(parents=True, exist_ok=True)
         with (logs / "engine-stdout.log").open("a") as out, \
                 (logs / "engine-stderr.log").open("a") as err:
-            return subprocess.Popen(argv, cwd=SCRIPTS, env=env, stdout=out, stderr=err,
-                                    start_new_session=True).pid
+            pid = subprocess.Popen(argv, cwd=SCRIPTS, env=env, stdout=out, stderr=err,
+                                   start_new_session=True).pid
     except OSError as exc:
         print(f"The new runner could not be started: {exc}. Nothing is running. Fix that and "
               f"start again.", file=sys.stderr, flush=True)
         return -1
+    try:
+        (Path(run_dir) / PID_FILE).write_text(f"{pid}\n")
+    except OSError as exc:
+        print(f"The new runner is running as {pid}, but that number could not be saved: {exc}.",
+              file=sys.stderr, flush=True)
+    return pid
