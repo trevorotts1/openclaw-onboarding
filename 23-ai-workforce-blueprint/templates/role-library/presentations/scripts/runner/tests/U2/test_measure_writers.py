@@ -289,6 +289,8 @@ def test_own_an_answer_cut_off_in_the_middle_keeps_its_row(tool, fake):
     assert tool.run() == 0
     for level in ("low", "high", "max"):
         assert rows(tool)["deepseek", level]["whole_answer"] is False
+    assert "stopped in the middle" in rows(tool)["deepseek", "high"]["note"]
+    assert "stopped before its end" in rows(tool)["deepseek", "max"]["note"]
     assert len(fake.calls()) == 9
 
 
