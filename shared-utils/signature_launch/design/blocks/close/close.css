@@ -1,0 +1,397 @@
+/*
+ * Section library, close group (owner: S71, design system 2): founder letter,
+ * closing band, proof strip and footer.
+ *
+ * Phone first; the two steps up add to it. Every color, font, size and gap is a
+ * token of tokens.page_css(); what is written here as a number is a proportion.
+ * Load it after design.css: the proof strip restyles the trust block. The look of
+ * the button itself (.sl-cta) comes from page_css(), one treatment for the page.
+ */
+
+.sl-close {
+  margin: 0;
+  padding: var(--sl-section-rhythm) var(--sl-space-5);
+  background: var(--sl-color-ground-light);
+  color: var(--sl-color-on-ground-light);
+  font-family: var(--sl-font-body);
+  font-size: var(--sl-text-body);
+  line-height: var(--sl-leading-body);
+  text-align: start;
+}
+
+.sl-close[data-ground="ground_dark"] {
+  background: var(--sl-color-ground-dark);
+  color: var(--sl-color-on-ground-dark);
+}
+
+/* ---------- Founder letter */
+
+.sl-letter-message,
+.sl-letter-lead,
+.sl-letter-text,
+.sl-letter-rise,
+.sl-letter-signature {
+  margin: 0;
+  color: inherit;
+}
+
+.sl-letter-message {
+  font-family: var(--sl-font-display);
+  font-size: var(--sl-text-subheading);
+  line-height: var(--sl-leading-subheading);
+}
+
+.sl-letter-lead,
+.sl-letter-rise {
+  font-size: var(--sl-text-lead);
+  line-height: var(--sl-leading-lead);
+}
+
+.sl-letter-rise {
+  font-family: var(--sl-font-display);
+}
+
+.sl-letter-signature {
+  font-family: var(--sl-font-accent);
+  font-size: var(--sl-text-subheading);
+  line-height: var(--sl-leading-subheading);
+}
+
+.sl-letter-body {
+  display: grid;
+  gap: var(--sl-space-5);
+  max-width: var(--sl-measure-phone);
+}
+
+.sl-letter-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 25%;
+}
+
+/* Words on a photo: the photo and the opening paragraph share one grid cell. The
+   paragraph carries its own tint, and its padding is as long as the tint's fade,
+   so no letter ever stands on the fade. */
+.sl-letter-bright,
+.sl-letter-dark {
+  padding: 0;
+}
+
+.sl-letter-bright {
+  --sl-close-tint: var(--sl-color-ground-light);
+  --sl-close-ink: var(--sl-color-on-ground-light);
+}
+
+.sl-letter-dark {
+  --sl-close-tint: var(--sl-color-ground-dark);
+  --sl-close-ink: var(--sl-color-on-ground-dark);
+}
+
+.sl-letter-photo {
+  display: grid;
+}
+
+.sl-letter-photo .sl-letter-image {
+  grid-area: 1 / 1 / 2 / -1;
+  aspect-ratio: 4 / 5;
+}
+
+.sl-letter-photo .sl-letter-message {
+  grid-area: 1 / 1;
+  align-self: end;
+  padding: var(--sl-space-10) var(--sl-space-5) var(--sl-space-7);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--sl-close-tint) 88%, transparent) var(--sl-space-10), var(--sl-close-tint));
+  color: var(--sl-close-ink);
+}
+
+.sl-letter-photo + .sl-letter-body {
+  padding: var(--sl-space-7) var(--sl-space-5) var(--sl-section-rhythm);
+}
+
+/* The portrait rises out of the section. The overlap is smaller than the section
+   rhythm, so it stays inside the empty foot of the band above. */
+.sl-letter-portrait {
+  display: grid;
+  padding-top: 0;
+}
+
+.sl-letter-frame {
+  position: relative;
+  margin: calc(var(--sl-space-8) * -1) var(--sl-space-9) var(--sl-space-6) 0;
+}
+
+.sl-letter-frame .sl-letter-image {
+  aspect-ratio: 3 / 4;
+  border-radius: var(--sl-radius-lg);
+  box-shadow: var(--sl-shadow-4);
+}
+
+/* ---------- Closing band: checkout panel, registration strip, levels panel */
+
+.sl-closing {
+  display: grid;
+  gap: var(--sl-space-6);
+  border-top: var(--sl-space-1) solid var(--sl-color-accent);
+}
+
+.sl-closing-headline {
+  margin: 0;
+  color: inherit;
+  font-family: var(--sl-font-display);
+  font-size: var(--sl-text-heading);
+  line-height: var(--sl-leading-heading);
+}
+
+.sl-closing-button {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--sl-space-4) var(--sl-space-5);
+  border: 0;
+  border-radius: var(--sl-radius-button);
+  font-size: var(--sl-text-body);
+  font-weight: 700;
+  line-height: var(--sl-leading-body);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sl-closing-microcopy {
+  margin: var(--sl-space-3) 0 0;
+  color: inherit;
+  font-size: var(--sl-text-small);
+  line-height: var(--sl-leading-small);
+  text-align: center;
+}
+
+.sl-closing-strip {
+  padding-top: var(--sl-space-8);
+  padding-bottom: var(--sl-space-8);
+}
+
+.sl-closing-strip .sl-closing-headline {
+  font-size: var(--sl-text-subheading);
+  line-height: var(--sl-leading-subheading);
+}
+
+.sl-levels {
+  display: grid;
+  gap: var(--sl-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sl-level {
+  padding: var(--sl-space-6) var(--sl-space-5);
+  border-radius: var(--sl-radius-lg);
+  background: var(--sl-color-ground-light);
+  color: var(--sl-color-on-ground-light);
+}
+
+.sl-level-name {
+  margin: 0;
+  color: inherit;
+  font-family: var(--sl-font-display);
+  font-size: var(--sl-text-subheading);
+  line-height: var(--sl-leading-subheading);
+}
+
+.sl-level-promise {
+  margin: var(--sl-space-3) 0 var(--sl-space-6);
+  color: inherit;
+}
+
+/* ---------- Proof strip: the trust block, on tokens */
+
+.sl-proof .sl-trust {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sl-space-7);
+}
+
+.sl-proof .sl-trust-testimonial,
+.sl-proof .sl-trust-count,
+.sl-proof .sl-trust-credential {
+  flex: 1 1 100%;
+  max-width: none;
+}
+
+.sl-proof .sl-trust-testimonial {
+  box-sizing: border-box;
+  padding-inline-start: var(--sl-space-5);
+  border-inline-start: var(--sl-space-1) solid var(--sl-color-accent);
+}
+
+.sl-proof .sl-trust-testimonial blockquote {
+  max-width: var(--sl-measure-phone);
+  margin: 0 0 var(--sl-space-3);
+  font-family: var(--sl-font-display);
+  font-size: var(--sl-text-lead);
+  line-height: var(--sl-leading-lead);
+}
+
+.sl-proof .sl-trust-testimonial figcaption {
+  font-size: var(--sl-text-small);
+  line-height: var(--sl-leading-small);
+}
+
+.sl-proof .sl-trust-count-value {
+  color: inherit;
+  font-size: var(--sl-text-display);
+  line-height: var(--sl-leading-display);
+}
+
+/* ---------- Footer */
+
+.sl-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sl-space-2) var(--sl-space-6);
+  padding-top: var(--sl-space-7);
+  padding-bottom: var(--sl-space-7);
+  font-size: var(--sl-text-small);
+  line-height: var(--sl-leading-small);
+}
+
+.sl-footer-name,
+.sl-footer-item,
+.sl-footer-small {
+  margin: 0;
+  color: inherit;
+}
+
+.sl-footer-name,
+.sl-footer-small {
+  flex: 1 1 100%;
+}
+
+.sl-footer-small {
+  max-width: var(--sl-measure-phone);
+}
+
+.sl-footer-link {
+  display: inline-block;
+  padding: var(--sl-space-4) 0;
+  color: inherit;
+}
+
+/* ---------- Tablet and up */
+
+@media (min-width: 48em) {
+  .sl-close {
+    padding-left: var(--sl-section-rhythm);
+    padding-right: var(--sl-section-rhythm);
+  }
+
+  .sl-letter-bright,
+  .sl-letter-dark {
+    padding: 0;
+  }
+
+  .sl-letter-body,
+  .sl-footer-small,
+  .sl-proof .sl-trust-testimonial blockquote {
+    max-width: var(--sl-measure-desktop);
+  }
+
+  .sl-letter-photo .sl-letter-image {
+    aspect-ratio: 4 / 3;
+  }
+
+  .sl-letter-photo .sl-letter-message {
+    padding-left: var(--sl-section-rhythm);
+    padding-right: var(--sl-section-rhythm);
+  }
+
+  .sl-letter-photo + .sl-letter-body {
+    padding: var(--sl-section-rhythm);
+  }
+
+  .sl-letter-dark .sl-letter-body {
+    margin-left: auto;
+    border-left: var(--sl-space-1) solid var(--sl-color-accent);
+  }
+
+  .sl-letter-portrait {
+    grid-template-columns: 5fr 7fr;
+    column-gap: var(--sl-section-rhythm);
+    align-items: start;
+  }
+
+  /* A long letter outruns the portrait, so the portrait keeps the reader company. */
+  .sl-letter-frame {
+    position: sticky;
+    top: var(--sl-space-6);
+    margin-right: 0;
+    margin-bottom: 0;
+  }
+
+  .sl-letter-portrait .sl-letter-body {
+    padding-top: var(--sl-section-rhythm);
+  }
+
+  .sl-closing-panel,
+  .sl-closing-strip {
+    display: flex;
+    align-items: center;
+    gap: var(--sl-section-rhythm);
+  }
+
+  .sl-closing-headline {
+    flex: 7 1 0;
+  }
+
+  .sl-closing-action {
+    flex: 5 1 0;
+  }
+
+  .sl-proof .sl-trust-testimonial,
+  .sl-proof .sl-trust-count,
+  .sl-proof .sl-trust-credential {
+    flex: 1 1 40%;
+  }
+
+  .sl-footer-name {
+    flex: 1 1 0;
+  }
+}
+
+/* ---------- Desktop: the words move to the side of the photo, and the levels stand
+   side by side, each a step taller */
+
+@media (min-width: 64em) {
+  .sl-letter-photo {
+    grid-template-columns: 11fr 9fr;
+  }
+
+  .sl-letter-photo .sl-letter-image {
+    aspect-ratio: 2 / 1;
+  }
+
+  .sl-letter-photo .sl-letter-message {
+    display: grid;
+    align-content: center;
+    align-self: stretch;
+    padding: var(--sl-section-rhythm) var(--sl-space-10) var(--sl-section-rhythm) var(--sl-section-rhythm);
+    background: linear-gradient(to left, transparent, color-mix(in srgb, var(--sl-close-tint) 88%, transparent) var(--sl-space-10), var(--sl-close-tint));
+  }
+
+  .sl-levels {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: end;
+  }
+
+  .sl-level:nth-child(2) {
+    padding-top: var(--sl-space-9);
+  }
+
+  .sl-level:nth-child(n + 3) {
+    padding-top: var(--sl-space-10);
+  }
+}

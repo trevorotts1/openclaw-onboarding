@@ -19,6 +19,8 @@ def compile_recipe(operation, data):
     base={k:data[k] for k in ('location_id','location_name','start_url')}
     if 'auth_activation' in data:
         base['auth_activation'] = data['auth_activation']
+    if 'plain_names' in data:
+        base['plain_names'] = data['plain_names']
     steps=[]
     def add(action,**kw):
         steps.append({'id':kw.pop('id',action+str(len(steps)+1)),'action':action,**kw})
@@ -56,6 +58,12 @@ def compile_recipe(operation, data):
     elif operation == 'funnels.split_variant' and 'funnel_id' in data:
         from playwright_recipes.split_variant import COMMON, PLAN
         add('native_split_variant', payload={key:data[key] for key in COMMON | PLAN})
+    elif operation == 'funnels.split_finish':
+        from playwright_recipes.split_finish import payload_from_inputs
+        add('native_split_finish', payload=payload_from_inputs(data))
+    elif operation == 'funnels.split_stats':
+        from playwright_recipes.split_stats import payload_from_inputs
+        add('native_split_stats', payload=payload_from_inputs(data))
     elif operation=='forms.create':
         add('form',name=data['name'],required=data.get('required',{}),allow_creation=data.get('allow_creation',False))
         add('form_css',radius=data.get('radius',12))

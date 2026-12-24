@@ -16,6 +16,16 @@ else:
     from skill6_playwright import Stop, assert_tenant, click, wait_until
 
 
+def capability_state(capture=None, *, capture_path='', reviewed=False):
+    """One state for this recipe and the older gate, read from the same capture and receipt.
+
+    `ghl_split_variant.capability_state` is the one definition; this recipe never
+    reports a state of its own, so the two can never disagree.
+    """
+    import ghl_split_variant as gate
+    return gate.capability_state(capture, reviewed=reviewed, capture_path=capture_path)
+
+
 COMMON = {'location_id', 'location_name', 'start_url'}
 PLAN = {'funnel_id', 'step_id', 'funnel_name', 'page_name', 'step_url',
         'control_page_id', 'expected_variant_id', 'allow_creation',

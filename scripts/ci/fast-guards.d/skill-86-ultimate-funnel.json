@@ -1,0 +1,35 @@
+{
+ "name": "skill-86-ultimate-funnel",
+ "was": "none (new test, 2026-12-23)",
+ "script": "scripts/ci/fast-guards.d/skill-86-ultimate-funnel.sh",
+ "python311": true,
+ "suite": "node-skills",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "86-ultimate-funnel-ai/**",
+    "shared-utils/owner_approval/**",
+    "23-ai-workforce-blueprint/skill-department-map.json",
+    "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/master-orchestrator-dept/SOP-07-Full-Funnel-Build-Orchestration.md",
+    "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/master-orchestrator-dept/SOP-00-Owner-Task-Routing.md",
+    "83-black-friday-launcher/receipts/sop-read/SOP-07-Full-Funnel-Build-Orchestration.json",
+    "extensions/full-read-guard/**",
+    "scripts/ci/fast-guards.d/skill-86-ultimate-funnel.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "86-ultimate-funnel-ai/**",
+    "shared-utils/owner_approval/**",
+    "23-ai-workforce-blueprint/skill-department-map.json",
+    "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/master-orchestrator-dept/SOP-07-Full-Funnel-Build-Orchestration.md",
+    "23-ai-workforce-blueprint/department-groups/leadership-planning/23-ai-workforce-blueprint/master-orchestrator-dept/SOP-00-Owner-Task-Routing.md",
+    "83-black-friday-launcher/receipts/sop-read/SOP-07-Full-Funnel-Build-Orchestration.json",
+    "extensions/full-read-guard/**",
+    "scripts/ci/fast-guards.d/skill-86-ultimate-funnel.sh"
+   ]
+  }
+ }
+}

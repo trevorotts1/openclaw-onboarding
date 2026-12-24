@@ -1,0 +1,57 @@
+{
+  "brand_id": "TEST-ONLY-own-your-week",
+  "source": "TEST-ONLY fictional brand of a teaching case; never a client's brand file.",
+  "palette": {
+    "gold": "#E0A019",
+    "navy": "#0F2A43",
+    "cream": "#F7F5EF"
+  },
+  "palette_status": "provided",
+  "logo_only_colors": {
+    "black": "#000000",
+    "white": "#FFFFFF"
+  },
+  "color_tolerance": 3,
+  "fonts": {
+    "display": "Sora",
+    "body": "IBM Plex Sans",
+    "accent": "Manrope"
+  },
+  "font_policy": {
+    "when_brand_fonts_missing": "derive-document"
+  },
+  "banned_fonts": [
+    "Inter",
+    "Arial",
+    "Helvetica",
+    "Helvetica Neue",
+    "Roboto",
+    "Open Sans",
+    "system-ui"
+  ],
+  "logo": {
+    "files": "brand/wordmark.png",
+    "masthead_files": "brand/wordmark.png"
+  },
+  "founder_photos": "image-generation-qc/Image-012.png",
+  "people_rule": "Black men and women who own service businesses, with their teams and their families.",
+  "default_creative_direction": "SECRET_SAUCE_ONLY",
+  "page_design_rules": [
+    "Modern, structured and crisp: an owner's page, not an office brochure.",
+    "The family table is as important as the shop floor."
+  ],
+  "layout_thresholds": {
+    "single_cta_design": true,
+    "card_grid_allowlist": [
+      "div.sl-story-body",
+      "div.sl-story-inner.sl-story-beneath",
+      "ul.sl-offer-list",
+      "ol.sl-offer-list",
+      "div.sl-offer-words",
+      "div.sl-offer-panel.sl-offer-words",
+      "div.sl-letter-body",
+      "ul.sl-levels",
+      "section.sl-trust"
+    ]
+  }
+}

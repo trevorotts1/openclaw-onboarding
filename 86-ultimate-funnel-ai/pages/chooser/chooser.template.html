@@ -1,0 +1,349 @@
+<script data-ufa-chooser="1">
+(function () {
+  "use strict";
+  var CONFIG = null;
+  try { CONFIG = __UFA_CHOOSER_CONFIG__; } catch (e) { CONFIG = null; }
+  var BLANK_MS = 900;
+  var ALLOWED_LABELS = ["aud", "pick", "keyword", "campaign", "ad_group", "ad"];
+  var WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  var SHARE_KEY_RE = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/;
+  var WIN = typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null);
+  var DOC = typeof document !== "undefined" ? document : null;
+  var LOC = typeof location !== "undefined" ? location : (WIN && WIN.location) || null;
+  var STORE = null;
+  try { if (typeof localStorage !== "undefined" && localStorage) STORE = localStorage; } catch (e) { STORE = null; }
+  var RESULT = { status: "cannot_run", chosen_page_key: null, navigate_to: null, remembered_tag: null, share_key: null };
+
+  function show() {
+    try { if (DOC && DOC.documentElement && DOC.documentElement.style) DOC.documentElement.style.visibility = ""; } catch (e) {}
+  }
+  function hide() {
+    try { if (DOC && DOC.documentElement && DOC.documentElement.style) DOC.documentElement.style.visibility = "hidden"; } catch (e) {}
+  }
+  function publish() {
+    try { if (WIN) WIN.__ufaChooser = RESULT; } catch (e) {}
+    try {
+      if (DOC && DOC.documentElement && DOC.documentElement.setAttribute) {
+        DOC.documentElement.setAttribute("data-ufa-choice", RESULT.chosen_page_key === null ? "" : String(RESULT.chosen_page_key));
+      }
+    } catch (e) {}
+  }
+  function storageGet(key) {
+    if (!STORE) return null;
+    try { var value = STORE.getItem(key); return typeof value === "string" ? value : null; } catch (e) { return null; }
+  }
+  function storageSet(key, value) {
+    if (!STORE) return;
+    try { if (value === null) STORE.removeItem(key); else STORE.setItem(key, value); } catch (e) {}
+  }
+  function validConfig(c) {
+    return !!c && typeof c === "object" && typeof c.host === "string" && c.host.length > 0 &&
+      Array.isArray(c.pages) && Array.isArray(c.approved_tags) &&
+      typeof c.destination_id === "string" && typeof c.storage_key === "string" && typeof c.share_key_name === "string";
+  }
+  function splitUrl(url) {
+    if (typeof url !== "string") return null;
+    var m = /^(https?):\/\/([^\/?#]+)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/.exec(url);
+    if (!m) return null;
+    return { scheme: m[1], host: m[2], path: m[3] || "/", query: typeof m[4] === "string" ? m[4] : "", fragment: typeof m[5] === "string" ? m[5] : "" };
+  }
+  function decodePart(text) {
+    try { return decodeURIComponent(text.replace(/\+/g, " ")); } catch (e) { return null; }
+  }
+  function parseQuery(raw) {
+    var items = [];
+    if (!raw) return items;
+    var parts = raw.split("&");
+    for (var i = 0; i < parts.length; i++) {
+      var item = parts[i];
+      if (item === "") continue;
+      var eq = item.indexOf("=");
+      var rawKey = eq >= 0 ? item.slice(0, eq) : item;
+      var rawVal = eq >= 0 ? item.slice(eq + 1) : "";
+      items.push({ raw: item, rawKey: rawKey, key: decodePart(rawKey), value: decodePart(rawVal) });
+    }
+    return items;
+  }
+  function labelsOf(items) {
+    var labels = {};
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.key === null || it.value === null || it.value === "") continue;
+      if (ALLOWED_LABELS.indexOf(it.key) >= 0 && !Object.prototype.hasOwnProperty.call(labels, it.key)) labels[it.key] = it.value;
+    }
+    return labels;
+  }
+  function deviceOf() {
+    try {
+      var ua = "";
+      if (typeof navigator !== "undefined" && navigator && typeof navigator.userAgent === "string") ua = navigator.userAgent;
+      if (!ua) return "unknown";
+      var s = ua.toLowerCase();
+      if (/ipad|tablet|playbook|silk/.test(s)) return "tablet";
+      if (/android/.test(s) && !/mobile/.test(s)) return "tablet";
+      if (/mobi|iphone|ipod|windows phone|blackberry|opera mini|iemobile/.test(s)) return "phone";
+      if (/windows|macintosh|mac os x|linux|cros|x11/.test(s)) return "desktop";
+      return "unknown";
+    } catch (e) { return "unknown"; }
+  }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function localTimeNow() {
+    try {
+      var d = new Date();
+      return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    } catch (e) { return ""; }
+  }
+  function visitOf(localTime) {
+    var out = { date: null, weekday: null, hour: null };
+    if (typeof localTime !== "string") return out;
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(localTime);
+    if (!m) return out;
+    var y = parseInt(m[1], 10), mo = parseInt(m[2], 10), da = parseInt(m[3], 10);
+    out.date = localTime.slice(0, 10);
+    out.hour = parseInt(m[4], 10);
+    var dt = new Date(Date.UTC(y, mo - 1, da));
+    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === da) {
+      out.weekday = WEEKDAYS[dt.getUTCDay()];
+    }
+    return out;
+  }
+  function fits(rules, values, tag) {
+    if (!rules || typeof rules !== "object") return false;
+    for (var section in rules) {
+      if (!Object.prototype.hasOwnProperty.call(rules, section)) continue;
+      var wanted = rules[section];
+      if (section === "audience_tag") {
+        if (tag === null || wanted !== tag) return false;
+      } else if (section === "device") {
+        if (!Array.isArray(wanted) || wanted.indexOf(values.device) < 0) return false;
+      } else if (section === "dates") {
+        if (typeof values.date !== "string" || !wanted || values.date < wanted.from || values.date > wanted.to) return false;
+      } else if (section === "days") {
+        if (values.weekday === null || !Array.isArray(wanted) || wanted.indexOf(values.weekday) < 0) return false;
+      } else if (section === "hours") {
+        if (values.hour === null || !Array.isArray(wanted) || wanted.indexOf(values.hour) < 0) return false;
+      } else if (section === "keyword" || section === "campaign" || section === "ad_group" || section === "ad") {
+        var got = values[section];
+        if (got === undefined || got === null || !Array.isArray(wanted) || wanted.indexOf(got) < 0) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+  var K256 = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+  function sha256Hex(text) {
+    var bytes = [];
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charCodeAt(i);
+      if (c < 0x80) bytes.push(c);
+      else if (c < 0x800) { bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63)); }
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+        var c2 = text.charCodeAt(++i);
+        var cp = 0x10000 + ((c & 0x3ff) << 10) + (c2 & 0x3ff);
+        bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      } else { bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+    }
+    var bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    var hi = Math.floor(bitLen / Math.pow(2, 32)), lo = bitLen >>> 0;
+    bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255,
+               (lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var W = new Array(64);
+    for (var off = 0; off < bytes.length; off += 64) {
+      for (var t = 0; t < 16; t++) {
+        W[t] = ((bytes[off + t * 4] << 24) | (bytes[off + t * 4 + 1] << 16) | (bytes[off + t * 4 + 2] << 8) | bytes[off + t * 4 + 3]) >>> 0;
+      }
+      for (var u = 16; u < 64; u++) {
+        var s0 = (rotr(W[u - 15], 7) ^ rotr(W[u - 15], 18) ^ (W[u - 15] >>> 3)) >>> 0;
+        var s1 = (rotr(W[u - 2], 17) ^ rotr(W[u - 2], 19) ^ (W[u - 2] >>> 10)) >>> 0;
+        W[u] = (W[u - 16] + s0 + W[u - 7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], c0 = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (var r = 0; r < 64; r++) {
+        var S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+        var ch = ((e & f) ^ (~e & g)) >>> 0;
+        var t1 = (h + S1 + ch + K256[r] + W[r]) >>> 0;
+        var S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+        var maj = ((a & b) ^ (a & c0) ^ (b & c0)) >>> 0;
+        var t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c0; c0 = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c0) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    var out = "";
+    for (var z = 0; z < 8; z++) {
+      var v = H[z];
+      out += ((v >>> 28) & 15).toString(16) + ((v >>> 24) & 15).toString(16) + ((v >>> 20) & 15).toString(16) + ((v >>> 16) & 15).toString(16);
+      out += ((v >>> 12) & 15).toString(16) + ((v >>> 8) & 15).toString(16) + ((v >>> 4) & 15).toString(16) + (v & 15).toString(16);
+    }
+    return out;
+  }
+  function sharedIndex(destinationId, shareKey, keys) {
+    var hex = sha256Hex(JSON.stringify([destinationId, shareKey, keys]));
+    var mod = 0;
+    for (var i = 0; i < hex.length; i++) mod = (mod * 16 + parseInt(hex.charAt(i), 16)) % keys.length;
+    return mod;
+  }
+  function newShareKey() {
+    var s = "";
+    try {
+      if (typeof crypto !== "undefined" && crypto && typeof crypto.getRandomValues === "function") {
+        var arr = new Uint8Array(16);
+        crypto.getRandomValues(arr);
+        for (var i = 0; i < arr.length; i++) s += (arr[i] < 16 ? "0" : "") + arr[i].toString(16);
+      }
+    } catch (e) { s = ""; }
+    if (!s) {
+      for (var j = 0; j < 4; j++) s += Math.floor(Math.random() * 0x100000000).toString(16);
+    }
+    return "v" + s.slice(0, 40);
+  }
+  function pageForStoredTag(c, stored) {
+    if (typeof stored !== "string" || !stored) return null;
+    if (c.approved_tags.indexOf(stored) < 0) return null;
+    for (var i = 0; i < c.pages.length; i++) {
+      var p = c.pages[i];
+      if (p && p.rules && typeof p.rules.audience_tag === "string" && p.rules.audience_tag === stored) return p.page_key;
+    }
+    return null;
+  }
+  function choose(c, labels, device, localTime, rememberedPage, shareKey) {
+    var live = [], byKey = {};
+    for (var i = 0; i < c.pages.length; i++) {
+      var p = c.pages[i];
+      if (!p || typeof p.page_key !== "string" || typeof p.address !== "string") continue;
+      live.push(p);
+      byKey[p.page_key] = p;
+    }
+    var tag = null;
+    if (typeof labels.aud === "string" && c.approved_tags.indexOf(labels.aud) >= 0) tag = labels.aud;
+    var own = labels.pick === "1";
+    if (rememberedPage && byKey[rememberedPage] && !(own && tag !== null)) return rememberedPage;
+    var visit = visitOf(localTime), values = {};
+    for (var k in labels) if (Object.prototype.hasOwnProperty.call(labels, k)) values[k] = labels[k];
+    values.device = device; values.date = visit.date; values.weekday = visit.weekday; values.hour = visit.hour;
+    var fitting = [];
+    for (var j = 0; j < live.length; j++) if (fits(live[j].rules, values, tag)) fitting.push(live[j]);
+    if (tag !== null) {
+      var tagged = [];
+      for (var t = 0; t < fitting.length; t++) if (fitting[t].rules && fitting[t].rules.audience_tag === tag) tagged.push(fitting[t]);
+      if (tagged.length) fitting = tagged;
+    }
+    if (!fitting.length) {
+      return c.default_page_key && byKey[c.default_page_key] ? c.default_page_key : null;
+    }
+    var top = 0, a;
+    for (a = 0; a < fitting.length; a++) {
+      var count = fitting[a].rules ? Object.keys(fitting[a].rules).length : 0;
+      if (count > top) top = count;
+    }
+    var pool = [];
+    for (a = 0; a < fitting.length; a++) {
+      var c2 = fitting[a].rules ? Object.keys(fitting[a].rules).length : 0;
+      if (c2 === top) pool.push(fitting[a]);
+    }
+    if (pool.length === 1) return pool[0].page_key;
+    pool.sort(function (x, y) { return x.page_key < y.page_key ? -1 : (x.page_key > y.page_key ? 1 : 0); });
+    var keys = [];
+    for (a = 0; a < pool.length; a++) keys.push(pool[a].page_key);
+    return pool[sharedIndex(c.destination_id, shareKey, keys)].page_key;
+  }
+  function buildTarget(pageAddress, incoming, incomingFragment, c) {
+    var addr = splitUrl(pageAddress);
+    if (!addr || addr.scheme !== "https" || addr.host.toLowerCase() !== c.host.toLowerCase()) return null;
+    var own = parseQuery(addr.query), incomingKeys = {}, i;
+    for (i = 0; i < incoming.length; i++) {
+      var key = incoming[i].key === null ? incoming[i].rawKey : incoming[i].key;
+      incomingKeys["k:" + key] = true;
+    }
+    var kept = [];
+    for (i = 0; i < own.length; i++) {
+      var ownKey = own[i].key === null ? own[i].rawKey : own[i].key;
+      if (!incomingKeys["k:" + ownKey]) kept.push(own[i].raw);
+    }
+    for (i = 0; i < incoming.length; i++) kept.push(incoming[i].raw);
+    var query = kept.join("&");
+    var fragment = incomingFragment !== "" ? incomingFragment : addr.fragment;
+    return "https://" + addr.host + addr.path + (query ? "?" + query : "") + (fragment ? "#" + fragment : "");
+  }
+  function rememberFor(page, c) {
+    var tag = null;
+    if (page && page.rules && typeof page.rules.audience_tag === "string" && c.approved_tags.indexOf(page.rules.audience_tag) >= 0) {
+      tag = page.rules.audience_tag;
+    }
+    storageSet(c.storage_key, tag);
+    return tag;
+  }
+
+  try {
+    hide();
+    if (typeof setTimeout === "function") { try { setTimeout(show, BLANK_MS); } catch (e) {} }
+    if (!validConfig(CONFIG)) throw new Error("chooser config is missing");
+    var c = CONFIG;
+    if (!LOC || typeof LOC.href !== "string") throw new Error("no address to read");
+    var current = splitUrl(LOC.href);
+    if (!current) throw new Error("the address is not readable");
+    if (current.host.toLowerCase() !== c.host.toLowerCase()) throw new Error("this page is not on the chooser's domain");
+    var incoming = parseQuery(current.query);
+    var labels = labelsOf(incoming);
+    var storedTag = storageGet(c.storage_key);
+    var rememberedPage = pageForStoredTag(c, storedTag);
+    var shareKey = storageGet(c.share_key_name);
+    if (typeof shareKey !== "string" || !SHARE_KEY_RE.test(shareKey)) {
+      shareKey = newShareKey();
+      storageSet(c.share_key_name, shareKey);
+    }
+    RESULT.share_key = shareKey;
+    var chosenKey = choose(c, labels, deviceOf(), localTimeNow(), rememberedPage, shareKey);
+    var byKey = {};
+    for (var i = 0; i < c.pages.length; i++) byKey[c.pages[i].page_key] = c.pages[i];
+    RESULT.chosen_page_key = chosenKey === null ? null : chosenKey;
+    var page = chosenKey !== null && byKey[chosenKey] ? byKey[chosenKey] : null;
+    var nav = null;
+    if (page && chosenKey !== c.default_page_key) {
+      var target = buildTarget(page.address, incoming, current.fragment, c);
+      if (!target) throw new Error("the chosen page has no approved address on this domain");
+      var tb = splitUrl(target);
+      if (!(tb && tb.host.toLowerCase() === current.host.toLowerCase() && tb.path === current.path)) nav = target;
+    }
+    if (nav !== null) {
+      RESULT.navigate_to = nav;
+      RESULT.remembered_tag = rememberFor(page, c);
+      RESULT.status = "sent";
+      publish();
+      if (typeof LOC.replace === "function") LOC.replace(nav);
+      else if (typeof LOC.assign === "function") LOC.assign(nav);
+      else LOC.href = nav;
+    } else {
+      storageSet(c.storage_key, null);
+      RESULT.navigate_to = null;
+      RESULT.remembered_tag = null;
+      RESULT.status = "stay";
+      show();
+      publish();
+    }
+  } catch (err) {
+    RESULT.status = "cannot_run";
+    RESULT.chosen_page_key = null;
+    RESULT.navigate_to = null;
+    RESULT.remembered_tag = null;
+    RESULT.error = String((err && err.message) || err);
+    show();
+    publish();
+  }
+})();
+</script>

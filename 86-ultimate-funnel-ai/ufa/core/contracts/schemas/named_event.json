@@ -1,0 +1,158 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "named_event.json",
+ "title": "Any other named event",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "event_id", "occurred_at", "event_type", "body"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "event_id": {
+   "description": "The same id is stored once, however often it is sent.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "occurred_at": {"$ref": "common.json#/$defs/time"},
+  "event_type": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,39}$", "not": {"enum": ["step", "card"]}},
+  "body": {"type": "object"},
+  "origin": {"$ref": "common.json#/$defs/origin"}
+ },
+ "allOf": [
+  {
+   "if": {"properties": {"event_type": {"enum": ["mode"]}}, "required": ["event_type"]},
+   "then": {
+    "properties": {
+     "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["working_mode"],
+      "properties": {"working_mode": {"$ref": "common.json#/$defs/working_mode"}}
+     }
+    }
+   }
+  },
+  {
+   "if": {"properties": {"event_type": {"enum": ["run"]}}, "required": ["event_type"]},
+   "then": {
+    "properties": {
+     "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["campaign"],
+      "properties": {"campaign": {"$ref": "campaign.json"}}
+     }
+    }
+   }
+  },
+  {
+   "if": {"properties": {"event_type": {"enum": ["routing"]}}, "required": ["event_type"]},
+   "then": {
+    "properties": {
+     "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["destination", "active_tests"],
+      "properties": {
+       "destination": {"$ref": "destination.json"},
+       "active_tests": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["page_key", "experiment_id"],
+         "properties": {
+          "page_key": {
+           "$ref": "common.json#/$defs/id"
+          },
+          "experiment_id": {
+           "$ref": "common.json#/$defs/id"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "if": {"properties": {"event_type": {"enum": ["alert"]}}, "required": ["event_type"]},
+   "then": {
+    "properties": {
+     "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alert"],
+      "properties": {"alert": {"$ref": "shapes.json#/$defs/alert"}}
+     }
+    }
+   }
+  },
+  {
+   "if": {"properties": {"event_type": {"enum": ["recommendation"]}}, "required": ["event_type"]},
+   "then": {
+    "properties": {
+     "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recommendation"],
+      "properties": {"recommendation": {"$ref": "shapes.json#/$defs/recommendation"}}
+     }
+    }
+   }
+  },
+  {
+   "if": {"properties": {"event_type": {"enum": ["numbers"]}}, "required": ["event_type"]},
+   "then": {
+    "properties": {
+     "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["period", "figures", "freshness"],
+      "properties": {
+       "period": {"$ref": "common.json#/$defs/period"},
+       "figures": {
+        "type": "array",
+        "items": {"$ref": "shapes.json#/$defs/figure"}
+       },
+       "freshness": {
+        "type": "array",
+        "items": {"$ref": "shapes.json#/$defs/freshness"}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "if": {"properties": {"event_type": {"enum": ["check_in"]}}, "required": ["event_type"]},
+   "then": {
+    "properties": {
+     "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["worker", "next_due_at"],
+      "properties": {
+       "worker": {"$ref": "common.json#/$defs/id"},
+       "next_due_at": {
+        "anyOf": [
+         {"$ref": "common.json#/$defs/time"},
+         {"type": "null"}
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ ],
+ "description": "The envelope of every event that is not a step or a card: run (registers the campaign with the view, and tells it of a new revision), mode, routing, alert, recommendation, numbers, check_in."
+}

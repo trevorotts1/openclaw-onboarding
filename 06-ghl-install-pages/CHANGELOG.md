@@ -1,6 +1,12 @@
+## [v27.1.123] - 2026-12-23 - media address rule, and the 999 edition's version number
+
+- A picture address on `storage.googleapis.com` counts as uploaded only when it is `https` and its path starts with `/msgsndr/` (D13FU1).
+- Why this number: the 999 edition of this skill already carries v27.1.123, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number.
+
 ## [v27.1.117] - 2026-12-12 - install QC no longer dirties the skill tree (pass-2 drift loop)
 
 - `qc-ghl-install-pages.sh` ran pytest inside the installed skill dir during the updater verification gate; pytest wrote `.pytest_cache/` into the hashed tree, so every next roll's CONTENT RECHECK reported `06-ghl-install-pages` DRIFTED, re-copied the skill, and QC recreated the cache — loop every run (final2 Mac pass 2). The QC pytest calls now pass `-p no:cacheprovider`, and `scripts/skill-content-hash.sh` excludes `*/.pytest_cache/*` on both sides (same class as `*/__pycache__/*` and `*/working/*`). Shipped content stays fully hashed; tamper still detected. Repo-locked version markers (`skill-version.txt`, `SKILL.md`) unchanged — batch merger owns the onboarding version bump.
+- Native split test operations (F42): add `funnels.split_finish` (stop a running split and keep one named version) and `funnels.split_stats` (read only, each version's visits and sign-ups, a missing count is not counted, never zero). Both are capture-gated the way the folder create is: with no approved live capture they answer `NEEDS_CAPTURE` with exact by-hand steps, a made-up or unbound capture is refused as evidence, and `tools/ghl_split_finish_capture_checklist.sh` lists what one authorised capture must record (stop control, winner control, numbers table columns and rows). `tools/ghl_split_variant.py` and its recipe `split_variant.py` now report one state from one capture, so they cannot disagree. Skill 6's page path: the account check waits up to 45 s for the workspace menu to show the right account name (a switcher drawn early does not end the wait), the page-code step waits for the editor's "Blank Section" button or one section before reading anything, every wait in the search-engine step has a name and a wait that runs out names itself in the result with no page text, and `plain_names: true` keeps funnel, page and form names as given. Offline tests only; the split is not yet proven live. Version markers unchanged.
 
 ## [v27.1.116] - 2026-12-07 - the maintenance-cron installers read a full cron list on Docker boxes
 

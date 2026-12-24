@@ -162,6 +162,23 @@
           "why": "adapter code (3 files)"
         }
       ]
+    },
+    {
+      "skill": "86-ultimate-funnel-ai",
+      "depends_on": [
+        "06-ghl-install-pages",
+        "44-convert-and-flow-operator",
+        "48-facebook-ad-generator",
+        "49-signature-funnel",
+        "71-blackceo-signature-page",
+        "83-black-friday-launcher"
+      ],
+      "lookup": [
+        {
+          "glob": "ufa/**",
+          "why": "engine source, frozen contracts and their index (code and data)"
+        }
+      ]
     }
   ]
 }

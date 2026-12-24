@@ -49,6 +49,48 @@ properties. Only resolved values are emitted: a missing brand value
 produces **no** variable, so components fall back to inherited page
 styling rather than an invented brand value.
 
+## Design system 2 foundation
+
+`resolve_tokens(brand, foundation=True, design_style="A"|"B"|"C")` adds
+one key, `foundation`, built from `../foundation.json` and the brand's
+own colors. Without `foundation=True` the document is exactly what it was
+before and the CSS gains only the `--sl-color-on-accent` line.
+
+| Part | CSS variables |
+|---|---|
+| Eight fluid type sizes with a line height each | `--sl-text-<step>`, `--sl-leading-<step>` |
+| Line lengths | `--sl-measure-phone`, `--sl-measure-desktop` |
+| Ten spacing steps and the section rhythm | `--sl-space-1` to `--sl-space-10`, `--sl-section-rhythm` |
+| Corners of the client's style (A square, B round, C soft) | `--sl-radius-sm/md/lg/pill/button` |
+| Four shadows and a hairline, from the brand's dark color | `--sl-shadow-1` to `--sl-shadow-4`, `--sl-hairline` |
+| Three durations and two easings | `--sl-duration-*`, `--sl-ease-*` |
+| The text color that is safe on a ground | `--sl-color-on-accent`, `--sl-color-on-ground-dark`, `--sl-color-on-ground-light` |
+| See-through mixes, off by default | `--sl-mix-*` |
+
+`page_css(resolution)` adds the rules that use those variables. `../design.css`
+gives the popup button (`.sl-popup-submit`) the label color that is safe on the
+brand's accent: `color: var(--sl-color-on-accent, var(--sl-color-logo-white, inherit))`.
+
+A page without the foundation gets that one variable too, worked out by the
+same safe-pairs code and written in its `:root` block: `tokens_to_css()` writes
+`--sl-color-on-accent` on every page, old design or new. Nothing else about an
+old page changes. When no brand text color is readable on the accent (4.5 to 1
+or more), or the accent or a text color is missing, the line is not written and
+the label stays as it was. An old page is never refused for a color. With the
+foundation, `page_css()` also repeats the label rule as `.sl-popup .sl-popup-submit`.
+
+`foundation.safe_pairs` lists every text color on every ground with its
+contrast and one of `body` (4.5 to 1 or more), `large type only` (3 to
+4.5) or `never` (under 3). An extra palette color is listed as
+`palette.<key>`.
+
+Two optional brand keys are read. `type_sizes` (`small`, `body` or
+`opening`, in px on a phone) replaces a size; a value under its floor
+(16, 18, 40) is refused by name. `allow_own_color_mixes: true` switches
+the mixes on. A palette value that is not `#RRGGBB` is refused by name.
+When no brand color is safe on a ground, that `--sl-color-on-*` variable
+is not written and `missing` names it with the state `no_safe_pair`.
+
 ## Failure behavior
 
 Missing brand data is never invented: no fallback palette, no default
@@ -63,3 +105,9 @@ reports the missing state.
 brand; a second, different brand resolves to its own values (nothing is
 hardcoded to one client); sentinel values resolve to `None` and are
 named in `missing`; CSS output omits unresolved variables.
+`tests/test_foundation.py`: the design system 2 foundation, and the
+default output against `tests/golden/`: the output before the foundation
+plus the one `--sl-color-on-accent` line, and the readable label on an
+old page whose accent fails against white.
+`tests/test_design_guard.py`: the GitHub guard pair that runs every
+test folder under the design folder.

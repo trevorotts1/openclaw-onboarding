@@ -1,0 +1,16 @@
+<section class="sl-offer" data-block="{{block}}" data-section="{{section}}" data-ground="{{ground}}">
+<div class="sl-offer-inner">
+<figure class="sl-offer-figure">
+{{&photo}}
+<figcaption class="sl-offer-panel" data-ground="{{ground}}">
+{{#caption}}<{{tag}} class="sl-offer-headline">{{words}}</{{tag}}>{{/caption}}
+</figcaption>
+</figure>
+{{#foot}}
+<div class="sl-offer-words">
+{{#after}}<p class="sl-offer-text">{{.}}</p>{{/after}}
+{{>end}}
+</div>
+{{/foot}}
+</div>
+</section>

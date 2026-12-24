@@ -1,0 +1,50 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "binding.json",
+ "title": "Binding",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "binding_id", "revision", "location_name", "brand_id",
+  "ad_workspace_id", "ad_account_id", "channel", "domain", "page_id", "dataset_id", "permitted_operations", "identity_ref",
+  "last_confirmed_at", "timezone", "currency"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "binding_id": {"$ref": "common.json#/$defs/id"},
+  "revision": {"description": "The active revision.", "type": "integer", "minimum": 1},
+  "location_name": {
+   "description": "As Convert & Flow shows it. Skill 6 compares it before it writes; nothing is ever looked up by it.",
+   "$ref": "common.json#/$defs/line"
+  },
+  "brand_id": {"$ref": "common.json#/$defs/id"},
+  "ad_workspace_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "ad_account_id": {
+   "description": "null says there is no ad account; leaving it out is refused.",
+   "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+  },
+  "channel": {"anyOf": [{"$ref": "common.json#/$defs/channel"}, {"type": "null"}]},
+  "domain": {"anyOf": [{"type": "string", "pattern": "^[a-z0-9.-]+$"}, {"type": "null"}]},
+  "page_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "dataset_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "permitted_operations": {
+   "type": "array",
+   "items": {"$ref": "common.json#/$defs/action_name"},
+   "uniqueItems": true
+  },
+  "identity_ref": {
+   "description": "Names the sign-in that was used. Never the credential itself.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "last_confirmed_at": {"$ref": "common.json#/$defs/time"},
+  "timezone": {"$ref": "common.json#/$defs/timezone"},
+  "currency": {"$ref": "common.json#/$defs/currency"}
+ },
+ "description": "Which accounts belong to one client. It holds no secret value."
+}
