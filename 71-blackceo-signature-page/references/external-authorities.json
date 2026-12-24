@@ -9,7 +9,7 @@
       "repo": "trevorotts1/openclaw-onboarding"
     },
     {
-      "blob_sha": "244e120eeef1f952cb1d223c57a4ac16bf82060e",
+      "blob_sha": "897a8ee52d31f692b56deeeaec817476b4ce54aa",
       "checked_on": "2026-11-10",
       "description": "Shared prompt-budget enforcer imported by this skill's prompt validation (budget_for / length band enforcement against Skill 74's adapter and registry).",
       "name": "kie-prompt-enforcer",
@@ -25,7 +25,7 @@
       "repo": "trevorotts1/openclaw-onboarding"
     },
     {
-      "blob_sha": "3837ac5bf0471b41b9357322da72e5f3fc3cd2c4",
+      "blob_sha": "5726e68ce13e39897554a2a259caec75712203c4",
       "checked_on": "2026-11-10",
       "description": "Skill 66 KIE image model registry: the model selection and capability registry the generation route resolves against.",
       "name": "skill-66-model-registry",
