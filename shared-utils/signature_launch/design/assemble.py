@@ -112,6 +112,31 @@ _ROOT_OVERRIDES = (
     "}\n"
 )
 
+# The picture id that stands for the light field this builder draws itself, in the brand's own colors, where nobody made a picture
+# of one. It is what composition-treatments.json asks of the picture: hairlines on the brand's light ground, no focal point.
+DRAWN_FIELD = "drawn-light-field"
+_FIELD_CSS = (
+    ".sl-field-drawn {\n"
+    "  --sl-field-line: color-mix(in srgb, var(--sl-color-ground-dark) %g%%, var(--sl-color-ground-light));\n"
+    "  background-image:\n"
+    "    radial-gradient(circle, var(--sl-field-line) 2px, transparent 3px 17px, var(--sl-field-line) 18px 19px,"
+    " transparent 20px 29px, var(--sl-field-line) 30px 31px, transparent 32px),\n"
+    "    linear-gradient(var(--sl-field-line) 1px, transparent 1px),\n"
+    "    linear-gradient(90deg, var(--sl-field-line) 1px, transparent 1px);\n"
+    "  background-size: 96px 96px, 48px 48px, 48px 48px;\n"
+    "}\n"
+    # A section seldom starts on a whole pixel, and the page check samples from the pixel it starts in: that one is the band's too.
+    'section[data-treatment="band-light-field"] {\n'
+    "  box-shadow: 0 -1px 0 var(--sl-color-ground-light);\n"
+    "}\n"
+    # A portrait that breaks out of the next section stands on plain ground under the band, never with its shadow on the band.
+    'section[data-treatment="band-light-field"]:has(+ .sl-letter-portrait) {\n'
+    "  margin-bottom: var(--sl-space-10);\n"
+    "  box-shadow: 0 -1px 0 var(--sl-color-ground-light), 0 var(--sl-space-10) 0 var(--sl-color-ground-light);\n"
+    "}\n"
+)
+LEAD_MOST_EM = 0.41  # an average letter wider than this leaves a phone's lead text under the fewest characters of a line
+
 VOID = set("area base br col embed hr img input link meta source track wbr".split())
 VALUE_KEYS = {"href", "popup", "src", "srcset", "id", "class"}
 _MIME = {"webp": "image/webp", "jpeg": "image/jpeg", "jpg": "image/jpeg", "png": "image/png"}
@@ -307,6 +332,55 @@ def _brand_with_fonts(brand, font_map):
     return dict(brand, fonts=fonts)
 
 
+def _label_color(resolution):
+    """The words on the accent, never in a color that is only the logo's: the page check refuses that color outside the logo."""
+    own, foundation = {str(value).upper() for value in resolution["colors"]["palette"].values()}, resolution["foundation"]
+    if str(foundation["readable_text"]["accent"]).upper() not in own:
+        safe = [row["text_color"] for row in foundation["safe_pairs"] if row["ground"] == "accent" and row["use"] == "body"
+                and row["text"] in ("ground_dark", "ground_light")]
+        foundation["readable_text"]["accent"] = safe[0] if safe else foundation["readable_text"]["accent"]
+
+
+def _field_css(colors):
+    """The drawn light field, its lines as dark as composition.line_color lets the page check accept."""
+    surface, ink = (composition._hex_rgb(colors.get(role)) for role in ("ground_light", "ground_dark"))
+    if not surface or not ink:
+        return ""
+    line = composition.line_color(surface, ink)
+    widest = max(range(3), key=lambda n: abs(ink[n] - surface[n]))
+    return _FIELD_CSS % round(100 * (line[widest] - surface[widest]) / ((ink[widest] - surface[widest]) or 1), 1)
+
+
+def _dark_ground_css(resolution):
+    """A brand whose main color is also its dark one, or close to it: on the dark ground its rules and tiles take the light
+    ground's color, or nobody would see them there. A light card on a dark ground keeps the main color. The buttons look the same all
+    over the page, as the page check asks: a line in the color of their words shows them on the dark ground too."""
+    colors, on_accent = resolution["colors"], resolution["foundation"]["readable_text"]["accent"]
+    if not on_accent or not any(row["text"] == "accent" and row["ground"] == "ground_dark" and row["use"] == "never"
+                                for row in resolution["foundation"]["safe_pairs"]):
+        return ""
+    return ('[data-ground="ground_dark"],\n.sl-story-scrim {\n'
+            "  --sl-color-accent: var(--sl-color-ground-light);\n  --sl-color-on-accent: var(--sl-color-ground-dark);\n}\n"
+            '[data-ground="ground_light"],\n.sl-story-card,\n.sl-level,\n.sl-cta {\n'
+            "  --sl-color-accent: %s;\n  --sl-color-on-accent: %s;\n}\n"
+            ".sl-cta {\n  outline: 2px solid var(--sl-color-on-accent);\n}\n" % (colors["accent"], on_accent))
+
+
+def _measure_css(font_map, limits):
+    """The line lengths for the page's own body typeface, when the font map says how wide its letters are.
+
+    A line is set in `ch`, the width of the typeface's 0, and holds more characters the narrower its letters are beside it."""
+    body = (font_map.get("families") or {}).get("body") or {}
+    zero, letter = body.get("zero_em"), body.get("average_em")
+    if not zero or not letter:
+        return ""
+    lines = "".join("  --sl-measure-%s: %gch;\n" % (device, round(min(float(limits[device]["css"][:-2]),
+                                                                   (limits[device]["max_characters"] - spare) * letter / zero), 1))
+                    for device, spare in (("phone", 3), ("desktop", 5)))
+    lead = "@media (max-width: 47.99rem) {\n  :root {\n    --sl-text-lead: var(--sl-text-body);\n  }\n}\n" if letter > LEAD_MOST_EM else ""
+    return ":root {\n%s}\n%s" % (lines, lead)
+
+
 def _style_text(resolution, font_map):
     design_css = (HERE / "design.css").read_text(encoding="utf-8")
     for old, new in _DESIGN_CSS_FALLBACKS:
@@ -319,7 +393,9 @@ def _style_text(resolution, font_map):
                  for role in ("display", "body", "accent")}
     except ValueError as exc:
         raise BuildError("font map: %s" % exc)
-    pieces = [_font_imports(font_map), tokens.page_css(resolution, stacks), _ROOT_OVERRIDES, design_css]
+    pieces = [_font_imports(font_map), tokens.page_css(resolution, stacks), _ROOT_OVERRIDES,
+              _measure_css(font_map, resolution["foundation"]["line_length"]), design_css, _field_css(resolution["colors"]),
+              _dark_ground_css(resolution)]
     for group in ("opening", "story", "offer", "close"):
         pieces.append((HERE / "blocks" / group / (group + ".css")).read_text(encoding="utf-8"))
     pieces.append((HERE / "motion" / "motion.css").read_text(encoding="utf-8"))
@@ -329,6 +405,7 @@ def _style_text(resolution, font_map):
 
 # ---- pictures ------------------------------------------------------------------------------------
 _IMG_TAG = re.compile(r"<img\b[^>]*>", re.I)
+_SECTION_TAG = re.compile(r"<section\b[^>]*>", re.I)
 _ATTR = re.compile(r"""([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 
@@ -408,10 +485,16 @@ def enrich_pictures(text, slots, raw_entries, where):
         slot_id = got.get("data-image-slot")
         if not slot_id:
             raise BuildError("%s: a picture has no data-image-slot" % where)
+        if slot_id == DRAWN_FIELD:
+            return '<div class="%s sl-field-drawn" aria-hidden="true"></div>' % html.escape(got["class"], quote=True)
         if slot_id not in slots or slot_id not in raw_entries:
             raise BuildError("%s: picture slot %s is not in the image map" % (where, slot_id))
         return _picture_html(slot_id, raw_entries[slot_id], slots[slot_id], tag)
-    return _IMG_TAG.sub(replace, text)
+    text = _IMG_TAG.sub(replace, text)
+    # The page check reads a band's treatment on a picture or on the section itself, and a drawn field is no picture.
+    if "sl-field-drawn" in text and 'data-treatment="band-light-field"' not in _SECTION_TAG.search(text)[0]:
+        text = text.replace("<section ", '<section data-treatment="band-light-field" ', 1)
+    return text
 
 
 # ---- reading what the section designs declare ------------------------------------------------------
@@ -553,6 +636,9 @@ def _pictures_for(section, spec, mapping, slots):
             raise BuildError("section %s (%s): picture slot %r needs an image-map id or a list of ids"
                              % (section, spec["id"], name))
         for slot_id in ids:
+            if slot_id == DRAWN_FIELD and rule["treatment"] != "band-light-field":
+                raise BuildError("section %s (%s): picture slot %r needs a picture; the builder draws only a light field"
+                                 % (section, spec["id"], name))
             if slot_id not in slots:
                 raise BuildError("section %s (%s): picture slot %r names %r, which is not in the image map"
                                  % (section, spec["id"], name, slot_id))
@@ -760,6 +846,7 @@ def page_rows(paste_ready):
 def _section_parts(inputs, layout, plan, target, approved, style):
     """The style part and every part after it, in page order, as [{kind,label,html}]."""
     brand, slots, raw, manifest = inputs["brand"], inputs["slots"], inputs["raw_entries"], inputs["manifest"]
+    slots = dict(slots, **{DRAWN_FIELD: {"id": DRAWN_FIELD, "url": "https://drawn.invalid/", "alt_text": "light field"}})
     form = plan["copy_version"]
     rows = layout["forms"][form]
     try:
@@ -767,6 +854,7 @@ def _section_parts(inputs, layout, plan, target, approved, style):
                                            foundation=True, design_style=style)
     except (TypeError, ValueError) as exc:
         raise BuildError("design tokens: %s" % exc)
+    _label_color(resolution)
     for role in ("display", "body", "accent"):
         if resolution["typography"][role] is None:
             raise BuildError("fonts: the page has no %s font (the brand file supplies none and "
