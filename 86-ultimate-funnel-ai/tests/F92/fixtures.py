@@ -192,7 +192,7 @@ class FakeMedia:
     def __init__(self, host, clock):
         self.host, self.clock, self.calls = host, clock, []
 
-    def handle(self, command):
+    def handle(self, command, *, reference=False):
         records.check("command", command)
         self.calls.append(copy.deepcopy(command))
         at = records.time_text(self.clock())

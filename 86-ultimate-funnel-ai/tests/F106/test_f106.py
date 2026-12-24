@@ -13,12 +13,15 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import design_fixtures as fx  # noqa: E402
+from ufa.adapters.media.library import Media  # noqa: E402
+from ufa.adapters.models import ModelRoutes  # noqa: E402
 from ufa.core.contracts import records, stand_ins  # noqa: E402
 from ufa.core.contracts.interfaces import Conflict, NoClient  # noqa: E402
 from ufa.studio.design_import import (  # noqa: E402
     FigmaClient, FigmaError, LinkError, NOT_BROUGHT, parse_figma_link,
 )
 from ufa.studio.design_import.design_import import _Budget  # noqa: E402
+from ufa.studio.style import PageStyler  # noqa: E402
 import ufa.studio.design_import.figma as figma_module  # noqa: E402
 
 EXPECTED_PAYLOAD = {
@@ -663,6 +666,49 @@ class TestMediaAndWallF106A4(unittest.TestCase):
         self.assertEqual([], world.host.children)
         self.assertEqual([], world.host.workers)
         self.assertEqual({}, world.host.messages)
+
+
+class TestRealMediaMakesNoModelCallF106A3(unittest.TestCase):
+    def test_an_import_through_f14s_real_library_uploads_and_runs_no_reviewer(self):
+        """The host has a reviewer and a writer model set: neither is asked, and the uploads still happen."""
+        world, scripts = fx.World(self), []
+
+        def child(argv, environment, folder, input_text, timeout_seconds):
+            request = json.loads(input_text)
+            scripts.append((Path(argv[-1]).name, request.get("model")))
+            media_id = f"file-{len(scripts)}"
+            return {"exit_code": 0, "error_output": "", "timed_out": False, "output": json.dumps({
+                "ok": True, "fileId": media_id, "url": f"https://media.example.com/{media_id}.png", "http": 200,
+                "folder": {"id": "folder-1", "mode": "folders"},
+                "liveness": {"live": True, "http": 200, "content_type": "image/png", "decodes": True,
+                             "sha256": request["sha256"]}})}
+
+        host = stand_ins.OpenClawHostStandIn(world.folder, child=child, skills={6: "skills/06-ghl-install-pages"}, settings={
+            fx.TOKEN_SETTING: "saved", "MODEL_API_KEY": "fixture", "GOHIGHLEVEL_API_KEY": "fixture",
+            "GOHIGHLEVEL_LOCATION_ID": "location-a"})
+        media = Media(host=host, store=world.store, access=stand_ins.ModuleStandIn("access"), models=ModelRoutes(host),
+                      now=world.clock)
+        imports = fx.DesignImport(world.store, host, world.clock, media=media, figma=world.figma)
+        answer = imports.handle(fx.import_command(origin=fx.ORIGIN))
+        self.assertEqual([("media_upload.py", None)] * 3, scripts)
+        self.assertEqual("done", answer["state"], answer["message"])
+        self.assertEqual(("file-1", ["file-2", "file-3"]),
+                         (answer["details"]["picture_ref"], answer["details"]["picture_refs"]))
+
+        # an unreviewed reference is never offered as a picture that may go live, and never stands in for a review
+        kept = world.store.find("client-a", "media_upload", run_id="run-a")
+        self.assertEqual([("reference", "not-reviewed")] * 3,
+                         [(record["body"]["state"], record["body"]["checked_by"]) for record in kept])
+        with self.assertRaisesRegex(Exception, "not a complete, usable picture"):
+            PageStyler(world.store, host, world.clock)._media_picture("client-a", "file-1")
+        # the same frame asked for again uses the stored references: no second upload
+        again = imports.handle(fx.import_command(command_id="c2", request_key="r2"))
+        self.assertEqual(("done", 3), (again["state"], len(scripts)), again["message"])
+        ordinary = {**fx.import_command(), "action": "picture.store", "target": {"kind": "picture", "id": "picture-1"},
+                    "inputs": {"file": kept[0]["body"]["file"], "sha256": kept[0]["body"]["sha256"],
+                               "usage_rights": kept[0]["body"]["usage_rights"], "placement": kept[0]["body"]["placement"]}}
+        self.assertNotEqual("done", media.handle(ordinary)["state"])
+        self.assertEqual("media_review.py", scripts[-1][0])
 
 
 class TestNotBroughtAndCardF106A5(unittest.TestCase):

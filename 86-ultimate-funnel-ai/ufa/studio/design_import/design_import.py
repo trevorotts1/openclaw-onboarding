@@ -12,8 +12,9 @@ Output: one `stored_record` of kind `design_reference` whose body is F64's stric
 colours most used first, font family names, pictures inside the frame, size, file
 key, frame id, file version and what was not brought in). Every picture (the frame
 render and each picture inside the frame) is kept in the campaign folder and stored
-through F14's media library (`media.handle`, action `picture.store`) under this
-client and this campaign. With an `origin`, one `design` card event is emitted with
+through F14's media library (`media.handle(..., reference=True)`, action `picture.store`,
+no model review: they are references, not pictures that go live) under this client and
+this campaign. With an `origin`, one `design` card event is emitted with
 the same payload; without one, none is emitted. A link to a whole file with no frame
 answers with the list of its top frames and stores nothing.
 
@@ -680,7 +681,7 @@ class DesignImport:
         except records.ContractError as exc:
             raise _stop("refused", "invalid_input", f"The picture command is not valid: {exc}") from None
         try:
-            answer = self.media.handle(sub)
+            answer = self.media.handle(sub, reference=True)
         except Refusal as exc:
             raise _stop("refused", getattr(exc, "code", "invalid_input"),
                         f"The picture could not be stored in F14's media library: {exc}") from None

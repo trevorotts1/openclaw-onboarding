@@ -11,6 +11,10 @@ stale digest, a broken returned link, a provider refusal, and an unknown upload 
 Uploads go by API only, through the canonical `06-ghl-install-pages/tools/ghl_media.py` run by
 `media_upload.py`; no browser path exists here. `media_review.py` commissions the independent
 vision review through the host's reviewer model connection (never the picture's own model).
+
+A design reference (F106) is not a picture that goes live: `handle(command, reference=True)` stores it
+with no model call, in state `reference` and never `complete`, so F68 refuses it on a page and it never
+stands in for a reviewed picture. Only code can ask for that; no command input can.
 """
 from __future__ import annotations
 
@@ -28,6 +32,7 @@ from ufa.core.contracts.interfaces import NotAvailable, Refusal
 from . import quality
 
 RECORD_KIND = "media_upload"
+NOT_REVIEWED = "not-reviewed"
 REVIEW_SCRIPT = "media_review.py"
 UPLOAD_SCRIPT = "media_upload.py"
 UPLOAD_SETTINGS = ("GOHIGHLEVEL_API_KEY", "GOHIGHLEVEL_LOCATION_ID")
@@ -83,6 +88,10 @@ def _https_ok(value) -> bool:
     return isinstance(value, str) and not validate.problems(value, {"$ref": "#/$defs/https_url"}, "common.json")
 
 
+def _is_reference(body) -> bool:
+    return (body.get("image_qc") or {}).get("decision") == NOT_REVIEWED
+
+
 def _picture_ref_problems(ref):
     schema, file = validate.resolve("#/$defs/picture_ref", "common.json")
     return [str(problem) for problem in validate.problems(ref, schema, file, "picture")]
@@ -98,20 +107,20 @@ class Media:
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.producer_session = producer_session
 
-    def handle(self, command):
+    def handle(self, command, *, reference=False):
         records.check("command", command)
         at = records.time_text(self.now())
         if command["action"] != "picture.store":
             return records.result_for(command, "refused", "This is not something the media library can do.", at,
                                       failure_code="unsupported", recovery_action="Ask for it in another way.")
         try:
-            return self._store_picture(command, at)
+            return self._store_picture(command, at, reference)
         except _Stop as stop:
             return records.result_for(command, stop.state, _line(stop.message), at, failure_code=stop.failure_code,
                                       retry=stop.retry, recovery_action=_line(stop.recovery_action))
 
     # ---- the one flow -----------------------------------------------------------------------------
-    def _store_picture(self, command, at):
+    def _store_picture(self, command, at, reference):
         client_id, run_id, location_id = command["client_id"], command["run_id"], command["location_id"]
         inputs = command["inputs"]
         self._require_binding(command)
@@ -133,9 +142,9 @@ class Media:
         if digest_problem:
             raise _stop("check_failed", f"File digest refused: {digest_problem}.",
                         retry="after_fresh_diff", recovery="Hash the picture again and send its real digest.")
-        expected_overlay = self._expected_overlay(command, actual)
+        expected_overlay = None if reference else self._expected_overlay(command, actual)
 
-        existing = self._existing_upload(client_id, location_id, actual, inputs["placement"], inputs["usage_rights"])
+        existing = self._existing_upload(client_id, location_id, actual, inputs["placement"], inputs["usage_rights"], reference)
         if existing is not None:
             return self._from_existing(command, existing, expected_overlay, at)
 
@@ -143,8 +152,11 @@ class Media:
         if not skill:
             raise _stop("missing_prerequisite", "Skill 6, which holds the Convert & Flow media API, is not on this machine.")
         folder = self._run_folder(client_id, run_id)
-        reviewer_conn, producer_model = self._reviewer_connection()
-        image_qc = self._review(command, inputs, data, actual, expected_overlay, reviewer_conn, producer_model, folder)
+        if reference:
+            image_qc = {"decision": NOT_REVIEWED, "reviewer_session": NOT_REVIEWED}
+        else:
+            reviewer_conn, producer_model = self._reviewer_connection()
+            image_qc = self._review(command, inputs, data, actual, expected_overlay, reviewer_conn, producer_model, folder)
 
         run_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(run_id)).strip("-") or "run"
         folder_name = _line(f"UFA {run_slug}")[:120]
@@ -165,7 +177,7 @@ class Media:
         result = self._read_upload(child, command, inputs, actual, image_qc, at)
         picture, folder_info, media_info, liveness = result["picture"], result["folder"], result["media"], result["liveness"]
         checked_by = image_qc["reviewer_session"]
-        body = self._body(command, inputs, actual, "complete", picture, checked_by, folder_info, media_info, liveness, image_qc, at)
+        body = self._body(command, inputs, actual, "reference" if reference else "complete", picture, checked_by, folder_info, media_info, liveness, image_qc, at)
         try:
             self._put_record(command, body)
         except (records.ContractError, Refusal, ValueError) as exc:
@@ -209,17 +221,18 @@ class Media:
                         recovery="Name the creative as the command's target.")
         return next(iter(overlays)) if overlays else None
 
-    def _existing_upload(self, client_id, location_id, sha256, placement, usage_rights):
+    def _existing_upload(self, client_id, location_id, sha256, placement, usage_rights, reference):
         for record in self.store.find(client_id, RECORD_KIND):
             body = record.get("body") or {}
             if (body.get("location_id") == location_id and body.get("sha256") == sha256
-                    and body.get("placement") == placement and body.get("usage_rights") == usage_rights):
+                    and body.get("placement") == placement and body.get("usage_rights") == usage_rights
+                    and _is_reference(body) == reference):
                 return record
         return None
 
     def _from_existing(self, command, record, expected_overlay, at):
         body, qc = record.get("body") or {}, (record.get("body") or {}).get("image_qc") or {}
-        if body.get("state") != "complete":
+        if body.get("state") not in ("complete", "reference"):
             raise _stop("unknown_outcome", "This picture was sent to the media library before and its answer is not confirmed.",
                         state="unknown", retry="after_reconcile",
                         recovery="Read the client's media library before anything is sent again.")
@@ -425,7 +438,7 @@ class Media:
 
     def _put_record(self, command, body):
         key = records.canonical([command["client_id"], command["location_id"], body["sha256"],
-                                 body["placement"], body["usage_rights"]])
+                                 body["placement"], body["usage_rights"], *([NOT_REVIEWED] if _is_reference(body) else [])])
         record_id = "media-upload-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
         record = records.new("stored_record", client_id=command["client_id"], workspace_id=command["workspace_id"],
                              location_id=command["location_id"], run_id=command["run_id"], kind=RECORD_KIND,
