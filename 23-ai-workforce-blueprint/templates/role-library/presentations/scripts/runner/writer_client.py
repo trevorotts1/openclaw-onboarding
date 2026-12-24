@@ -1087,7 +1087,7 @@ def pump_stream(stream: Stream, *, first_limit: float, between_limit: float,
                 raise StreamStalled(clock() - opened, first_limit, between_limit, saw_piece)
             chunk = stream.read(remaining)
             if chunk is None:
-                if clock() >= last + limit - 1e-9:
+                if clock() + 1e-9 >= last + limit:
                     raise StreamStalled(clock() - opened, first_limit, between_limit, saw_piece)
                 continue
             if chunk is _END:
