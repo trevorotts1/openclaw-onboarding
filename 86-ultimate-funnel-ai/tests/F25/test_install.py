@@ -321,7 +321,7 @@ class TestMediaAndLook(unittest.TestCase):
             self.assertTrue(res["recovery_action"])
             self.assertEqual(1, len(failing.handled))
             look = failing.handled[0]
-            self.assertEqual(("page.check", True, False), (look["action"], look["inputs"]["with_look"], look["inputs"]["look_only"]))
+            self.assertEqual(("page.check", True, True), (look["action"], look["inputs"]["with_look"], look["inputs"]["look_only"]))
             self.assertIsNone(w.store.get("client-a", "skill06_current", "run-a:solo:A"),
                               "a failed live look is not stored as a passed install")
 
@@ -332,7 +332,7 @@ class TestMediaAndLook(unittest.TestCase):
             self.assertEqual("done", res["state"], res["message"])
             self.assertEqual(1, len(w.skill71.handled))
             look = w.skill71.handled[0]
-            self.assertEqual({"page_key": "solo", "version": "A", "revision": 1, "with_look": True, "look_only": False},
+            self.assertEqual({"page_key": "solo", "version": "A", "revision": 1, "with_look": True, "look_only": True},
                              look["inputs"])
             self.assertEqual("page.check", look["action"])
             stored = w.store.get("client-a", "skill06_current", "run-a:solo:A")["body"]

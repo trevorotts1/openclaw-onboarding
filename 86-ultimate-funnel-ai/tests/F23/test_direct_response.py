@@ -38,6 +38,13 @@ class DirectResponseTest(unittest.TestCase):
             self.assertEqual(1, case.paper_revision(item["page_key"])["body"]["design_system"],
                              "the direct-response stack is not a Skill 71 wrapper: nothing is asked of it")
 
+    def test_skill56_is_told_which_model_of_the_client_wrote_the_words(self):
+        named = {"SP_CONTENT_MODEL": "client-model", "SP_CONTENT_PROVIDER": "client-provider"}
+        case = rig.Rig(self, style="direct_response", steps=DR_STEPS, host_kw={"settings": named})
+        self.assertEqual("done", case.handle()["state"])
+        [given] = [child["settings"] for child in case.host.children if str(child["argv"][1]).endswith("sales-page-assets-entry.sh")]
+        self.assertEqual(sorted(named), given, "without them its front door refuses every direct-response set")
+
     def test_steps_the_direct_response_stack_does_not_build_are_refused(self):
         for bad in ("checkout", "upsell_2", "downsell_2"):
             with self.subTest(step=bad):
