@@ -206,6 +206,17 @@
       animation: sp .8s linear infinite; margin: 40px auto;
     }
     @keyframes sp { to { transform: rotate(360deg); } }
+    /* NEW SET: recommended tag, plan lines, boxes */
+    .rec { margin: 0 0 16px; font-size: 14px; color: var(--muted); font-weight: 600; }
+    .rec-tag { display: inline-block; background: var(--crimson); color: #fff; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+    .rec-val { color: var(--ink); font-weight: 700; }
+    .nbox { margin-top: 16px; }
+    .plan-row { cursor: default; border-radius: 8px; padding: 2px 4px; margin: 0 -4px; }
+    .plan-row[role="button"] { cursor: pointer; }
+    .plan-row[role="button"]:hover { background: rgba(201,162,75,0.10); }
+    .plan-row .rq { display: inline; }
+    .plan-row .ra { color: var(--ink); }
+    .decisions .card .opt { padding: 10px 14px; }
     :focus-visible { outline: 3px solid var(--crimson); outline-offset: 2px; }
     .hidden { display: none !important; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
@@ -247,183 +258,63 @@
 
     /* ---- embedded question set (source: questions.json) ---- */
     var QUESTIONS = /*__QUESTIONS__*/[
-      { id: "presentation_type", order: 0, kind: "enum",
-        prompt: "What <span class=\"emph\">kind of presentation</span> do you need?",
-        help: "This is the first thing we need to know — it decides how we build everything else in your brief, from structure to length.",
-        label: "Presentation type",
-        required: true, storeOn: "pre_presentation_capture.PRESENTATION_TYPE",
-        allowed_values: ["from_scratch", "content_personal", "content_general", "signature"], value_labels: { "from_scratch": "From scratch — brainstorm and build a brand-new presentation", "content_personal": "From something I already have, for ONE specific person", "content_general": "From something I already have, for a room or wider audience", "signature": "The full Signature Presentation (100+ slides). You will answer 8 more questions in chat after this form." } },
-      { id: "duration_min", order: 0.25, kind: "integer",
-        prompt: "How many minutes should the talk run?",
-        help: "The slide count is derived from this number; there is no separate slide-count question.",
-        label: "Talk length (minutes)",
-        required: true, storeOn: "deck_brief.DURATION_MIN" },
-      { id: "recipient_name", order: 0.3, kind: "text",
-        prompt: "What is the name of the person receiving this presentation?",
-        help: "Asked only for a personal presentation to one named recipient.",
-        label: "Recipient name",
-        placeholder: "e.g. Marcus Halloway",
-        required: true, storeOn: "pre_presentation_capture.RECIPIENT_NAME",
-        conditional_on: { id: "presentation_type", equals: "content_personal" } },
-      { id: "extracted_substance", order: 0.35, kind: "text",
-        prompt: "What is the one core idea your existing material must convey?",
-        help: "Asked only when the deck is built from content you already have — your own words, never a summary.",
-        label: "Core idea from your material",
-        required: true, storeOn: "pre_presentation_capture.EXTRACTED_SUBSTANCE",
-        conditional_on: { id: "presentation_type", in: ["content_personal", "content_general"] } },
-      { id: "offer_name", order: 1, kind: "text",
-        prompt: "What are you selling at the end — the exact name of your product or offer?",
-        help: "The offer sold at the end of the presentation — never invented.",
-        label: "Offer name",
-        placeholder: "e.g. The Momentum Method",
-        required: true, storeOn: "deck_brief.OFFER_NAME" },
-      { id: "named_methodology", order: 1.5, kind: "text",
-        prompt: "What is the name of your methodology, framework, or system?",
-        help: "The branded method name — client-supplied only, never invented for you. If you don&rsquo;t have a named method, say so plainly (e.g. &lsquo;no formal name, we just do X&rsquo;) rather than inventing one — an honest &lsquo;no&rsquo; is still a real answer.",
-        label: "Named methodology",
-        placeholder: "e.g. The Three-Move Pipeline System, or 'no formal name'",
-        required: true, storeOn: "deck_brief.NAMED_METHODOLOGY" },
-      { id: "transformation_promise", order: 2, kind: "text",
-        prompt: "What transformation does this offer promise?",
-        help: "The transformation promise drives the whole arc.",
-        label: "Transformation promise",
-        placeholder: "e.g. stuck and overwhelmed → clear, confident, closing",
-        required: true, storeOn: "deck_brief.TRANSFORMATION_PROMISE" },
-      { id: "time_to_result", order: 2.5, kind: "text",
-        prompt: "How long does it typically take a client to see this result once they start — the real, honest timeframe?",
-        help: "State the true delivery timeframe in your own words (e.g. &lsquo;8 weeks&rsquo;, &lsquo;about 3 sessions&rsquo;, or &lsquo;it varies, typically N weeks&rsquo;) — never a faster number to sound more impressive.",
-        label: "Time to result",
-        placeholder: "e.g. 8 weeks to final, a shift in 2",
-        required: true, storeOn: "deck_brief.TIME_TO_RESULT" },
-      { id: "audience", order: 3, kind: "text",
-        prompt: "Who is this presentation for?",
-        help: "Industry, income level, and the pain point that brought them here. This seeds the audience-engine.",
-        label: "Audience",
-        placeholder: "e.g. women entrepreneurs, 35-55, tired of inconsistent clients",
-        required: true, storeOn: "deck_brief.AUDIENCE" },
-      { id: "cta_action", order: 4, kind: "text",
-        prompt: "What is the exact call-to-action — the verb and next step you want them to take?",
-        help: "This drives the closing slide&rsquo;s action language.",
-        label: "Call to action",
-        placeholder: "e.g. book a call, buy the program, join the waitlist",
-        required: true, storeOn: "deck_brief.CTA_ACTION" },
-      { id: "brand_primary", order: 5, kind: "logo",
-        prompt: "Which <span class=\"emph\">logo</span> should appear on the slides?",
-        help: "If no logo is on file, provide one here — or we build without one and stay on-brand to the presentation system.",
-        label: "Logo",
-        required: false, storeOn: "deck_brief.BRAND_PRIMARY",
-        logo_on_slides: "deck_brief.LOGO_ON_SLIDES" },
-      { id: "image_links", order: 6, kind: "image_links",
-        prompt: "Paste any <span class=\"emph\">image links</span> you want used in the deck.",
-        help: "Product photos, headshots, brand imagery. Optional — add up to 5.",
-        label: "Image links",
-        required: false, storeOn: "deck_brief.IMAGE_LINKS" },
-      { id: "tone", order: 7, kind: "text",
-        prompt: "Pick a <span class=\"emph\">tone</span> — Inspirational, Tough Love, Challenger, Teacher, Storyteller, High-Energy Hype, or Calm Premium.",
-        help: "One of the seven named styles, or blend two.",
-        label: "Tone",
-        placeholder: "e.g. Inspirational + Teacher",
-        required: true, storeOn: "deck_brief.TONE" },
-      { id: "final_price", order: 8, kind: "text",
-        prompt: "What is the <span class=\"emph\">final price</span> of the offer?",
-        help: "The offer price only — what a buyer pays at the end. Set 0 if this is a free-only close.",
-        label: "Final price",
-        placeholder: "e.g. $497",
-        required: true, storeOn: "deck_brief.FINAL_PRICE" },
-      { id: "speech_speed_preference", order: 9, kind: "enum",
-        prompt: "At what <span class=\"emph\">pace</span> should we record the audio narration?",
-        help: "default = recommended setting, medium = slightly faster, fast = high energy.",
-        label: "Speech speed",
-        required: true, storeOn: "intake.json",
-        key: "speech_speed_preference", allowed_values: ["default", "medium", "fast"], value_labels: { "default": "Default pace (recommended)", "medium": "Medium pace", "fast": "Fast pace" } },
-      { id: "want_sales_checkout", order: 10, kind: "enum",
-        prompt: "Do you need a <span class=\"emph\">sales page and checkout page</span> along with the presentation?",
-        help: "Default yes. A no records a client waiver — you keep the deck and optionally a VSL page.",
-        label: "Sales page + checkout",
-        required: true, storeOn: "pre_presentation_capture.WANT_SALES_CHECKOUT",
-        allowed_values: ["yes", "no"], value_labels: { "yes": "Yes, build the sales page and checkout page", "no": "No thank you" } },
-      { id: "sales_checkout_declined_reason", order: 10.1, kind: "text",
-        prompt: "Understood — no sales page or checkout page. In your own words, why don&rsquo;t you want it? (I record this verbatim so nobody later has to guess.)",
-        help: "Asked only when you declined the sales + checkout pages. Stored word-for-word as your waiver — an empty answer cannot be accepted.",
-        label: "Why no sales/checkout page",
-        placeholder: "e.g. we only need the deck for this launch",
-        required: true, storeOn: "pre_presentation_capture.SALES_CHECKOUT_DECLINED_REASON",
-        conditional_on: { id: "want_sales_checkout", equals: "no" } },
-      { id: "want_vsl_page", order: 11, kind: "enum",
-        prompt: "Would you like a <span class=\"emph\">VSL page</span> — a video sales letter — along with this?",
-        help: "Default no — a VSL page needs the video to exist first.",
-        label: "VSL page",
-        required: true, storeOn: "pre_presentation_capture.WANT_VSL_PAGE",
-        allowed_values: ["yes", "no"], value_labels: { "yes": "Yes, build the VSL page", "no": "No thank you" } },
-      { id: "vsl_page_declined_reason", order: 11.1, kind: "text",
-        prompt: "No VSL page, understood. In your own words, why not? (Recorded verbatim as your waiver.)",
-        help: "Asked only when you declined the VSL page. Stored word-for-word — an empty answer cannot be accepted.",
-        label: "Why no VSL page",
-        placeholder: "e.g. we have no hosted video yet",
-        required: true, storeOn: "pre_presentation_capture.VSL_PAGE_DECLINED_REASON",
-        conditional_on: { id: "want_vsl_page", equals: "no" } },
-      { id: "want_email_sequences", order: 11.2, kind: "enum",
-        prompt: "Would you like <span class=\"emph\">email follow-up sequences</span> prepared for this launch?",
-        help: "Default no. If yes, the follow-up emails are written as drafts and nothing is sent until a person approves them.",
-        label: "Email sequences",
-        required: true, storeOn: "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
-        allowed_values: ["yes", "no"], value_labels: { "yes": "Yes, prepare the email sequences as drafts", "no": "No thank you" } },
-      { id: "email_sequences_declined_reason", order: 11.3, kind: "text",
-        prompt: "Understood, no email sequences. In your own words, why not? (I record this verbatim so nobody later has to guess.)",
-        help: "Asked only when you declined the email sequences. Stored word-for-word as your waiver, an empty answer cannot be accepted.",
-        label: "Why no email sequences",
-        placeholder: "e.g. we run our own email list",
-        required: true, storeOn: "pre_presentation_capture.EMAIL_SEQUENCES_DECLINED_REASON",
-        conditional_on: { id: "want_email_sequences", equals: "no" } },
-      { id: "want_motion_graphics", order: 11.4, kind: "enum",
-        prompt: "Would you like <span class=\"emph\">motion graphics</span> in this deck: short video pieces embedded in the deck file for up to two slides?",
-        help: "Default no. A yes elects motion: each piece is embedded in the deck file itself, with the designed slide as that piece's still image, and the webinar video uses the same pieces. Playback inside PowerPoint is not promised.",
-        label: "Motion graphics",
-        required: true, storeOn: "pre_presentation_capture.WANT_MOTION_GRAPHICS",
-        allowed_values: ["yes", "no"], value_labels: { "yes": "Yes, add motion graphics to the deck", "no": "No thank you" } },
-      { id: "motion_graphics_declined_reason", order: 11.45, kind: "text",
-        prompt: "Understood, no motion graphics. In your own words, why not? (I record this verbatim so nobody later has to guess.)",
-        help: "Asked only when you declined motion graphics. Stored word-for-word as your waiver, an empty answer cannot be accepted.",
-        label: "Why no motion graphics",
-        placeholder: "e.g. still slides are fine for this talk",
-        required: true, storeOn: "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON",
-        conditional_on: { id: "want_motion_graphics", equals: "no" } },
-      { id: "run_mode", order: 11.5, kind: "enum",
-        prompt: "How hard should we run the <span class=\"emph\">build</span> of this deck?",
-        help: "This is about the BUILD, not this interview. Skip it and you get Standard — we never put a run on Ultra unless you asked for it.",
-        label: "Run mode",
-        default: "",
-        required: false, storeOn: "pre_presentation_capture.RUN_MODE",
-        allowed_values: ["ultra", "standard", "economy"], value_labels: { "ultra": "Ultra: fastest, uses the strongest models, costs the most", "standard": "Standard — the department default", "economy": "Economy — leaner and cheaper" } },
-      { id: "ollama_plan", order: 11.55, kind: "enum",
-        prompt: "Are you on the Ollama Cloud $20/month or $100/month plan?",
-        help: "The $20 plan runs 3 at once; the $100 plan runs 8 at once.",
-        label: "Ollama Cloud plan",
-        default: "",
-        required: false, storeOn: "pre_presentation_capture.OLLAMA_PLAN",
-        allowed_values: ["$20/month", "$100/month"], value_labels: { "$20/month": "$20/month — 3 at once", "$100/month": "$100/month — 8 at once" } },
-      { id: "deepseek_variant", order: 11.6, kind: "enum",
-        prompt: "Which DeepSeek variant for the heavy writing?",
-        help: "Flash is fast and cheap; Pro is the strongest.",
-        label: "DeepSeek variant",
-        default: "",
-        required: false, storeOn: "pre_presentation_capture.DEEPSEEK_VARIANT",
-        allowed_values: ["flash", "pro"], value_labels: { "flash": "Flash — fast and cheap", "pro": "Pro — strongest" } },
-      { id: "openrouter_model", order: 11.7, kind: "text",
-        prompt: "Which OpenRouter model should Ultra use? (e.g. z-ai/glm-5.3-flash)",
-        help: "In Ultra mode this model replaces any Ollama-routed step.",
-        label: "OpenRouter model",
-        default: "",
-        required: false, storeOn: "pre_presentation_capture.OPENROUTER_MODEL" },
-      { id: "client_notes", order: 12, kind: "text",
-        prompt: "Anything else important we should <span class=\"emph\">know</span> before we start?",
-        help: "Extras: target slide count, deadline, proof assets, anything else. Optional.",
-        label: "Notes",
-        placeholder: "Anything else we should know?",
-        required: false, storeOn: "deck_brief.CLIENT_NOTES" }
+      {"id":"presentation_type","order":1,"kind":"enum","required":true,"label":"Kind of talk","prompt":"What kind of presentation do you need?","storeOn":"pre_presentation_capture.PRESENTATION_TYPE","allowed_values":["from_scratch","content_personal","content_general","signature"],"value_labels":{"from_scratch":"A brand-new talk","content_personal":"From something I already have, for one person","content_general":"From something I already have, for a room","signature":"My Signature talk (100+ slides)"},"recommended":"from_scratch","recommended_when":[{"on_file":"offer_name","value":"signature"}],"why":"This decides the shape of everything else."},
+      {"id":"recipient_name","order":1.1,"kind":"text","short":true,"required":true,"with":"presentation_type","label":"Who is it for?","prompt":"Who is it for?","storeOn":"pre_presentation_capture.RECIPIENT_NAME","conditional_on":{"id":"presentation_type","equals":"content_personal"}},
+      {"id":"topic","order":2,"kind":"text","required":true,"label":"Topic","prompt":"What is it about? Tell me like you would tell a friend.","storeOn":"intake.topic","no_recommendation":"Only you know your topic, so I show two examples.","examples":["How busy moms can cook a week of dinners in two hours.","Why small shops lose good workers, and three ways to keep them."]},
+      {"id":"audience","order":3,"kind":"text","required":true,"label":"Audience","prompt":"Who will be in the room?","storeOn":"deck_brief.AUDIENCE","recommended":{"from":"on_file"},"why":"I write to the people who will be listening."},
+      {"id":"goal","order":4,"kind":"enum","required":true,"label":"Goal","prompt":"When it ends, what should people do?","storeOn":"intake.goal","allowed_values":["buy_offer","book_call","sign_up","just_learn","something_else"],"value_labels":{"buy_offer":"Buy my offer","book_call":"Book a call","sign_up":"Sign up","just_learn":"Just learn","something_else":"Something else"},"recommended":"book_call","recommended_when":[{"on_file":"offer_name","value":"buy_offer"}],"why":"The whole talk leads up to this one step."},
+      {"id":"cta_action","order":4.1,"kind":"text","short":true,"required":true,"with":"goal","label":"What people do next","prompt":"Paste the link.","storeOn":"deck_brief.CTA_ACTION","required_box":true,"box_prompts":{"book_call":"Paste the link.","sign_up":"Paste the link.","something_else":"Tell me what."}},
+      {"id":"needs_offer","order":4.2,"kind":"enum","required":true,"with":"goal","hidden":true,"prompt":"Offer questions are asked","allowed_values":["yes","no"],"storeOn":"intake.needs_offer"},
+      {"id":"tone","order":5,"kind":"multi","max_picks":2,"joiner":" + ","required":true,"label":"Feel","prompt":"How should it feel?","storeOn":"deck_brief.TONE","allowed_values":["Inspirational","Tough Love","Challenger","Teacher","Storyteller","High-Energy","Calm Premium"],"recommended":"Teacher + Storyteller","help":"You may pick 2.","why":"People remember a lesson best when it comes with a story."},
+      {"id":"duration_min","order":6,"kind":"integer","required":true,"label":"Length","prompt":"How long will you talk?","storeOn":"deck_brief.DURATION_MIN","allowed_values":["10","20","45","60","90"],"value_labels":{"10":"10 minutes","20":"20 minutes","45":"45 minutes","60":"60 minutes","90":"90 minutes"},"value_help":{"10":"10 to 15 slides","20":"20 to 28 slides","45":"45 to 60 slides","60":"60 to 80 slides","90":"100 or more slides"},"recommended":"45","recommended_when":[{"id":"presentation_type","equals":"signature","value":"90"}],"why":"This sets how many slides I make."},
+      {"id":"source_kind","order":7,"kind":"enum","required":true,"label":"Build from","prompt":"Do you have something I should build from?","storeOn":"intake.source_kind","allowed_values":["upload_file","paste_link","talk_it_out","start_fresh"],"value_labels":{"upload_file":"Upload a file","paste_link":"Paste a link","talk_it_out":"Talk it out","start_fresh":"No, start fresh"},"recommended":"start_fresh","recommended_when":[{"id":"presentation_type","in":["content_personal","content_general"],"value":"upload_file"}],"why":"Your own words and facts make the talk stronger."},
+      {"id":"extracted_substance","order":7.1,"kind":"text","required":true,"with":"source_kind","label":"Your material","prompt":"Paste the link.","storeOn":"pre_presentation_capture.EXTRACTED_SUBSTANCE","conditional_on":{"id":"source_kind","in":["upload_file","paste_link","talk_it_out"]},"box_prompts":{"upload_file":"Paste a link to your file. Or send the file to your assistant in chat, and type its name here.","paste_link":"Paste the link.","talk_it_out":"Tell me the main things you want to say."}},
+      {"id":"people_in_pictures","order":8,"kind":"enum","required":true,"label":"People in pictures","prompt":"Who should be in the pictures?","storeOn":"intake.people_in_pictures","allowed_values":["me","audience","me_and_audience","no_people"],"value_labels":{"me":"Me (add 1 to 3 photos)","audience":"People who look like my audience","me_and_audience":"Me and people like my audience","no_people":"No people, just design"},"recommended":"me_and_audience","why":"People trust a talk when they can see you and see themselves."},
+      {"id":"image_links","order":8.1,"kind":"image_links","max_links":3,"required":false,"with":"people_in_pictures","label":"Your photos","prompt":"Paste links to 1 to 3 photos of you.","storeOn":"deck_brief.IMAGE_LINKS","conditional_on":{"id":"people_in_pictures","in":["me","me_and_audience"]}},
+      {"id":"people_who","order":8.2,"kind":"enum","required":true,"with":"people_in_pictures","label":"Who are they?","prompt":"Who are they?","storeOn":"intake.people_who","conditional_on":{"id":"people_in_pictures","in":["audience","me_and_audience"]},"allowed_values":["mostly_women","mostly_men","even_mix","match_audience"],"value_labels":{"mostly_women":"Mostly women","mostly_men":"Mostly men","even_mix":"An even mix","match_audience":"Match the audience I described"},"recommended":"match_audience","why":"The pictures should look like the people in the room."},
+      {"id":"brand_primary","order":9,"kind":"logo","required":false,"label":"Logo and colors","prompt":"Your logo and colors","storeOn":"deck_brief.BRAND_PRIMARY","logo_on_slides":"deck_brief.LOGO_ON_SLIDES","recommended":"none","recommended_label":"No logo, pick colors for me.","recommended_when":[{"on_file":"brand_primary","value":"on_file"}],"why":"Every slide uses the same look."},
+      {"id":"deliverables","order":10,"kind":"multi","joiner":", ","required":true,"label":"Building","prompt":"What do you want built with it?","storeOn":"intake.deliverables","allowed_values":["script","voice","workbook","infographic","video","sales_checkout","vsl_page","emails","motion"],"value_labels":{"script":"Speaker script and teleprompter","voice":"Voice recording of the talk","workbook":"Workbook","infographic":"One-page infographic","video":"Video of the talk (also your video sales letter)","sales_checkout":"Sales page and checkout page","vsl_page":"Video sales letter page","emails":"Follow-up emails","motion":"Moving graphics on 2 slides"},"ticks_too":{"video":"voice"},"recommended":"script, workbook","recommended_when":[{"id":"goal","equals":"buy_offer","value":"script, voice, workbook, video, sales_checkout, vsl_page"}],"why":"These fit what you want people to do."},
+      {"id":"want_sales_checkout","order":10.1,"kind":"enum","with":"deliverables","hidden":true,"required":true,"prompt":"Ticked on the list","allowed_values":["yes","no"],"from_tick":"sales_checkout","storeOn":"pre_presentation_capture.WANT_SALES_CHECKOUT"},
+      {"id":"want_vsl_page","order":10.2,"kind":"enum","with":"deliverables","hidden":true,"required":true,"prompt":"Ticked on the list","allowed_values":["yes","no"],"from_tick":"vsl_page","storeOn":"pre_presentation_capture.WANT_VSL_PAGE"},
+      {"id":"want_email_sequences","order":10.3,"kind":"enum","with":"deliverables","hidden":true,"required":true,"prompt":"Ticked on the list","allowed_values":["yes","no"],"from_tick":"emails","storeOn":"pre_presentation_capture.WANT_EMAIL_SEQUENCES"},
+      {"id":"want_motion_graphics","order":10.4,"kind":"enum","with":"deliverables","hidden":true,"required":true,"prompt":"Ticked on the list","allowed_values":["yes","no"],"from_tick":"motion","storeOn":"pre_presentation_capture.WANT_MOTION_GRAPHICS"},
+      {"id":"client_notes","order":11,"kind":"text","required":true,"label":"Anything else","prompt":"Anything else I should know?","storeOn":"deck_brief.CLIENT_NOTES","quick":{"value":"no","label":"No, go."},"recommended":"no","why":"I have what I need to start."},
+      {"id":"client_notes_tap","order":11.1,"kind":"text","with":"client_notes","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.client_notes_tap"},
+      {"id":"offer_name","order":13,"kind":"text","short":true,"required":true,"label":"Offer","prompt":"What is the offer called?","signature_note":"A Signature talk always ends with your offer, so I need three quick answers about it.","storeOn":"deck_brief.OFFER_NAME","conditional_on":{"id":"needs_offer","equals":"yes"},"recommended":{"from":"on_file"},"why":"I use your exact name for it. I never make one up."},
+      {"id":"offer_name_tap","order":13.1,"kind":"text","with":"offer_name","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.offer_name_tap"},
+      {"id":"final_price","order":14,"kind":"text","short":true,"number":true,"required":true,"label":"Price","prompt":"What does it cost?","signature_note":"A Signature talk always ends with your offer, so I need three quick answers about it.","storeOn":"deck_brief.FINAL_PRICE","conditional_on":{"id":"needs_offer","equals":"yes"},"recommended":{"from":"on_file"},"why":"The price on the slides and the pages must match."},
+      {"id":"payment_plan","order":14.1,"kind":"text","short":true,"required":false,"with":"final_price","switch":"Payment plan","label":"Payment plan","prompt":"What is the payment plan?","storeOn":"deck_brief.PAYMENT_PLAN","conditional_on":{"id":"needs_offer","equals":"yes"}},
+      {"id":"vip_tier","order":14.2,"kind":"text","short":true,"required":false,"with":"final_price","switch":"VIP level","label":"VIP level","prompt":"What is the VIP level?","storeOn":"deck_brief.VIP_TIER","conditional_on":{"id":"needs_offer","equals":"yes"}},
+      {"id":"final_price_tap","order":14.3,"kind":"text","with":"final_price","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.final_price_tap"},
+      {"id":"offer_stack","order":15,"kind":"text","required":true,"label":"What the buyer gets","prompt":"What does the buyer get? List it.","signature_note":"A Signature talk always ends with your offer, so I need three quick answers about it.","storeOn":"deck_brief.OFFER_STACK","conditional_on":{"id":"needs_offer","equals":"yes"},"recommended":{"from":"on_file"},"why":"People buy when they can see all they get."},
+      {"id":"offer_stack_tap","order":15.1,"kind":"text","with":"offer_stack","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.offer_stack_tap"},
+      {"id":"proof","order":16,"kind":"text","required":true,"label":"Proof","prompt":"What proof do you have? Wins, numbers, kind words.","storeOn":"deck_brief.PROOF_ASSETS","conditional_on":{"id":"goal","equals":"buy_offer"},"quick":{"value":"None yet. Use my story instead.","label":"None yet. Use my story instead."},"recommended":"None yet. Use my story instead.","why":"A true story is proof too."},
+      {"id":"pain_points","order":17,"kind":"text","required":true,"label":"What keeps them up","prompt":"What keeps your audience up at night? Give me 3.","storeOn":"intake.pain_points","conditional_on":{"id":"presentation_type","equals":"signature"},"recommended":{"from":"draft"},"accept_label":"Yes, use these","why":"I drafted these from what you told me."},
+      {"id":"pain_points_tap","order":17.1,"kind":"text","with":"pain_points","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.pain_points_tap"},
+      {"id":"story","order":18,"kind":"text","required":true,"label":"Your story","prompt":"Tell me your story, short version: the low point, the turn, and where you are now.","storeOn":"intake.story","conditional_on":{"id":"presentation_type","equals":"signature"},"no_recommendation":"This is your own story, so I cannot guess it. I show two examples.","examples":["I was broke and scared. A friend showed me one simple plan. Now I run a team of ten.","I froze on stage. I learned to breathe and slow down. Now I speak every month."]},
+      {"id":"story_tap","order":18.1,"kind":"text","with":"story","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.story_tap"},
+      {"id":"teaching_steps","order":19,"kind":"text","required":true,"label":"What you teach","prompt":"What are the 3 to 7 steps or secrets you teach?","storeOn":"intake.teaching_steps","conditional_on":{"id":"presentation_type","equals":"signature"},"recommended":{"from":"draft"},"accept_label":"Yes, use these","why":"I drafted these from what you gave me."},
+      {"id":"teaching_steps_tap","order":19.1,"kind":"text","with":"teaching_steps","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.teaching_steps_tap"},
+      {"id":"signature_frame","order":20,"kind":"enum","required":true,"label":"Style of talk","prompt":"Pick the style of talk.","storeOn":"intake.signature_frame","conditional_on":{"id":"presentation_type","equals":"signature"},"allowed_values":["original","rulebook","vault","quest"],"value_labels":{"original":"The Original","rulebook":"The Rulebook","vault":"The Vault","quest":"The Quest"},"value_help":{"original":"Your story, your steps, your offer.","rulebook":"You teach the rules that win.","vault":"You open one secret at a time.","quest":"You lead the room on a journey."},"recommended":"original","why":"It works for almost every talk."},
+      {"id":"look","order":21,"kind":"look","required":true,"label":"Look","prompt":"Pick your look.","storeOn":"intake.look","allowed_values":["a","b","c"],"value_labels":{"a":"Sample A","b":"Sample B","c":"Sample C"},"recommended":"a","why":"Sample A is the closest to your brand."},
+      {"id":"title","order":30,"kind":"text","short":true,"required":false,"screen":"plan","ideas":true,"label":"Title","prompt":"What is the title of your talk?","storeOn":"intake.title","recommended":{"from":"draft"},"why":"I like the first one best.","accept_label":"Use my title. I do not need other ideas."},
+      {"id":"title_tap","order":30.1,"kind":"text","with":"title","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.title_tap","screen":"plan"},
+      {"id":"picture_model","order":31,"kind":"enum","required":true,"screen":"plan","label":"Pictures by","prompt":"Who should make your pictures?","storeOn":"intake.picture_model","allowed_values":["sunburst","flare","banana"],"value_labels":{"sunburst":"GPT Image 2.6 Sunburst","flare":"Flare","banana":"Nano Banana 3"},"value_help":{"sunburst":"Best all-round. Cleanest look.","flare":"The fast one. Strong poster-style layouts.","banana":"Google's newest. Best when you give it many photos of yourself or your product (up to 14)."},"recommended":"sunburst","why":"Best all-round. Cleanest look."},
+      {"id":"run_mode","order":32,"kind":"enum","required":true,"screen":"plan","label":"Speed","prompt":"How fast should I build it?","storeOn":"pre_presentation_capture.RUN_MODE","allowed_values":["ultra","standard","economy"],"value_labels":{"ultra":"Ultra","standard":"Standard","economy":"Saver"},"value_help":{"ultra":"As many writers at once as your computer can safely run. Fastest.","standard":"Up to 100 writers at once. Leaves room for your other AI helpers.","economy":"Uses the plan you already pay for. 3 writers at a time. Much slower."},"recommended":"ultra","recommended_when":[{"ready":"slow_writer_only","value":"economy"}],"slow_writer_line":"Add a DeepSeek key (best) or an OpenRouter key to go much faster.","why":"Fastest, and still safe for your computer."},
+      {"id":"pages_kind","order":33,"kind":"enum","required":true,"screen":"plan","label":"Pages","prompt":"What kind of pages do you want?","storeOn":"intake.pages_kind","allowed_values":["simple","signature"],"ask_if":{"question_id":"deliverables","contains_any":["sales_checkout","vsl_page"]},"value_labels":{"simple":"Simple pages","signature":"Signature pages (stronger, a little longer)"},"needs_ready":{"signature":"signature_pages"},"recommended":"simple","recommended_when":[{"ready":"signature_pages","id":"goal","equals":"buy_offer","value":"signature"}],"why":"These are ready first."},
+      {"id":"voice","order":34,"kind":"enum","required":true,"screen":"plan","label":"Voice","prompt":"Whose voice should I use?","storeOn":"intake.voice","allowed_values":["studio","own"],"ask_if":{"question_id":"deliverables","contains":"voice"},"value_labels":{"studio":"A studio voice","own":"My own voice"},"needs_ready":{"own":"own_voice"},"recommended":"studio","recommended_when":[{"ready":"own_voice","value":"own"}],"why":"It is ready to use now."},
+      {"id":"speech_speed_preference","order":35,"kind":"enum","required":true,"screen":"plan","label":"Pace","prompt":"How fast should the voice talk?","storeOn":"intake.json","key":"speech_speed_preference","ask_if":{"question_id":"deliverables","contains":"voice"},"allowed_values":["default","medium","fast"],"value_labels":{"default":"Normal","medium":"A little faster","fast":"Fast"},"recommended":"default","why":"Easy to follow."},
+      {"id":"pick_for_me","order":36,"kind":"enum","required":true,"screen":"plan","label":"If I need you and you do not answer in 15 minutes","prompt":"If I need you and you do not answer in 15 minutes, should I pick the recommended answer for you?","storeOn":"intake.pick_for_me","allowed_values":["yes","no"],"value_labels":{"yes":"Pick the recommended answer for me","no":"Wait for me"},"recommended":"yes","why":"Your build keeps moving. I never spend more money or publish a page this way.","after_seconds":900,"note":"picked for you.","person_only":["build_it","credits_out","key_refused","key_cap","over_budget","stop","test_decks_go"]},
+      {"id":"transformation_promise","order":37,"kind":"text","required":false,"screen":"plan","label":"The promise","prompt":"What will change for the people who listen?","storeOn":"deck_brief.TRANSFORMATION_PROMISE","recommended":{"from":"draft"},"why":"I drafted this from what you told me.","accept_label":"Yes, use this"},
+      {"id":"named_methodology","order":38,"kind":"text","short":true,"required":false,"screen":"plan","ideas":true,"label":"Name of what you teach","prompt":"What do you call the way you teach this?","storeOn":"deck_brief.NAMED_METHODOLOGY","recommended":{"from":"draft"},"why":"I like the first one best.","accept_label":"Use this name. I do not need other ideas.","none_label":"It has no name. Go on without one."},
+      {"id":"named_methodology_tap","order":38.1,"kind":"text","with":"named_methodology","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.named_methodology_tap","screen":"plan"},
+      {"id":"plan_decisions","order":39,"kind":"text","required":false,"screen":"plan","hidden":true,"prompt":"Answers given on the plan screen","storeOn":"intake.plan_decisions"}
     ];
 
     var TOTAL = QUESTIONS.length; /* derived from the embedded set -> "Question N of TOTAL" */
+    /* A row marked with / hidden / screen "plan" means the new question set;
+       rows without those marks are an old-set session and keep the old flow. */
+    var OLD_MODE = !QUESTIONS.some(function (q) { return q.screen || q.with || q.hidden; });
     var answers = {};             /* qid -> { raw, value, storeOn, kind, label } */
 
     var stage = document.getElementById("stage");
@@ -850,6 +741,7 @@
     }
 
     function buildIntakePayload(qid) {
+      if (!OLD_MODE) return buildNewIntakePayload(qid);
       var answersByStore = {};
       var pre = {};
       var brief = {};
@@ -1069,6 +961,14 @@
           QUESTIONS = res.questions;
           TOTAL = QUESTIONS.length;
         }
+        OLD_MODE = !QUESTIONS.some(function (q) { return q.screen || q.with || q.hidden; });
+        if (!OLD_MODE) {
+          loadHelpers().then(function () {
+            if (res.requires_confirm_code) { SESSION.needsCode = true; renderConfirm(""); return; }
+            resumeSession();
+          });
+          return;
+        }
         if (res.requires_confirm_code) { SESSION.needsCode = true; renderConfirm(""); return; }
         resumeSession();
       }).catch(function (err) {
@@ -1082,6 +982,7 @@
 
     function resumeSession() {
       apiJson("GET", "/api/sessions/" + SESSION.token + "/answers?since=0").then(function (res) {
+        if (!OLD_MODE) { resumeNew(res); return; }
         (res.answers || []).forEach(function (row) {
           var q = null;
           QUESTIONS.forEach(function (x) { if (x.id === row.question_id) q = x; });
@@ -1104,6 +1005,7 @@
         render();
         scrollTop();
       }).catch(function () {
+        if (!OLD_MODE) { pump(); return; }
         currentIndex = 0;
         render();
       });
@@ -1199,6 +1101,938 @@
       stage.appendChild(el("p", { class: "help", text: text }));
     }
 
+    /* =====================================================================
+       THE NEW QUESTION SET (rows marked with: with / hidden / screen "plan")
+       One flow for the mini app page, the same rows the chat and terminal
+       read. An old-set session (no such marks) keeps the flow above as it
+       was, so a session started on the old set finishes on it.
+       ===================================================================== */
+    function nstr(v) { return v == null ? "" : String(v).trim(); }
+    function nlow(v) { return nstr(v).toLowerCase(); }
+    function nowMs() { return Date.now(); }
+    function isoNow() { return new Date(nowMs()).toISOString(); }
+    function rowById(id) { for (var i = 0; i < QUESTIONS.length; i++) if (QUESTIONS[i].id === id) return QUESTIONS[i]; return null; }
+    function rowsSorted() { return QUESTIONS.slice().sort(function (a, b) { return a.order - b.order; }); }
+    function isCounted(q) { return !q.with && !q.hidden && q.screen !== "plan"; }
+    function boxesOf(id) { return rowsSorted().filter(function (q) { return q.with === id && !q.hidden; }); }
+    function hasTap(q) { return !!rowById(q.id + "_tap"); }
+
+    var NEW = {
+      answers: {}, taps: {}, askedAt: {}, plan: {}, planTaps: {}, helpers: {},
+      decisions: [], editing: null, moreLooks: 0, busy: false, planShown: false, tickTimer: null
+    };
+
+    /* Mirrors the worker's isQuestionActive (lib.js): a condition whose
+       controller has no answer yet does not make a row inactive. */
+    function condMet(c, a) {
+      if (!c) return true;
+      var v = a[c.id];
+      if (v === undefined) return true;
+      var got = nlow(v);
+      if (c.in) return c.in.map(nlow).indexOf(got) !== -1;
+      return got === nlow(c.equals);
+    }
+    function askIfMet(cond, a) {
+      if (!cond) return true;
+      var entry = a[cond.question_id];
+      if (entry === undefined) return true;
+      var val = nlow(entry);
+      if ("contains" in cond) return val.indexOf(nlow(cond.contains)) !== -1;
+      if (cond.contains_any) return cond.contains_any.some(function (x) { return val.indexOf(nlow(x)) !== -1; });
+      if ("equals" in cond) return val === nlow(cond.equals);
+      if (cond.in) return cond.in.map(nlow).indexOf(val) !== -1;
+      return true;
+    }
+    function activeIn(q, a) {
+      if (q.ask_if && !askIfMet(q.ask_if, a)) return false;
+      if (q.conditional_on && !condMet(q.conditional_on, a)) return false;
+      return true;
+    }
+
+    /* The next row the worker expects, in its own order. */
+    function expected() {
+      var rs = rowsSorted();
+      for (var i = 0; i < rs.length; i++) {
+        var q = rs[i];
+        if (NEW.answers[q.id] !== undefined) continue;
+        if (!activeIn(q, NEW.answers)) continue;
+        return q;
+      }
+      return null;
+    }
+    function plannedTotal() {
+      var a = Object.assign({}, NEW.answers);
+      if (a.presentation_type === undefined) a.presentation_type = "from_scratch";
+      if (a.goal === undefined) a.goal = "book_call";
+      if (a.needs_offer === undefined) a.needs_offer = (a.goal === "buy_offer" || a.presentation_type === "signature") ? "yes" : "no";
+      if (a.source_kind === undefined) a.source_kind = "start_fresh";
+      if (a.people_in_pictures === undefined) a.people_in_pictures = "no_people";
+      if (a.deliverables === undefined) a.deliverables = "script, workbook";
+      return rowsSorted().filter(function (q) { return isCounted(q) && activeIn(q, a); }).length;
+    }
+    function countedDone() {
+      var n = 0;
+      rowsSorted().forEach(function (q) { if (isCounted(q) && NEW.answers[q.id] !== undefined) n++; });
+      return n;
+    }
+
+    function onFile(id) { return (NEW.helpers.on_file || {})[id] || ""; }
+    function isReady(flag) { return (NEW.helpers.ready || []).indexOf(flag) !== -1; }
+    function draftFor(id) { return (NEW.helpers.drafts || {})[id]; }
+
+    /* The recommended answer for this person's path, or null. First matching
+       recommended_when rule wins over the row's own recommended value. */
+    function recState(q) {
+      var a = NEW.answers, rules = q.recommended_when || [];
+      for (var i = 0; i < rules.length; i++) {
+        var r = rules[i], ok = true;
+        if (r.on_file) ok = ok && !!onFile(r.on_file);
+        if (r.ready) ok = ok && isReady(r.ready);
+        if (r.id) ok = (r.in ? r.in.map(nlow).indexOf(nlow(a[r.id] === undefined ? "" : a[r.id])) !== -1 : nlow(a[r.id] === undefined ? "" : a[r.id]) === nlow(r.equals));
+        if (ok) return { value: r.value };
+      }
+      var v = q.recommended;
+      if (v && typeof v === "object") {
+        if (v.from === "on_file") { var f = onFile(q.id); return f ? { value: f } : null; }
+        if (v.from === "draft") {
+          var d = draftFor(q.id);
+          if (!d) return null;
+          return Array.isArray(d) ? { value: d[0], ideas: d } : { value: d };
+        }
+        return null;
+      }
+      return v === undefined || v === null ? null : { value: v };
+    }
+    function labelOf(q, v) {
+      var parts = q.joiner ? nstr(v).split(q.joiner) : [nstr(v)];
+      return parts.map(function (x) { return (q.value_labels || {})[nstr(x)] || nstr(x); }).join(", ");
+    }
+    function recShown(q, rec) {
+      if (!rec) return "";
+      if (q.quick && rec.value === q.quick.value) return q.quick.label;
+      if (q.kind === "multi" || q.kind === "enum" || q.kind === "integer" || q.kind === "logo" || q.kind === "look") return labelOf(q, rec.value);
+      return nstr(rec.value);
+    }
+
+    function nProgress(done, total) {
+      var shown = Math.min(done + 1, total);
+      var head = el("div", { class: "progress-head" });
+      head.appendChild(el("span", { class: "progress-label", text: "Question " + shown + " of " + total }));
+      var pct = total ? Math.round((done / total) * 100) : 0;
+      head.appendChild(el("span", { class: "progress-count", text: pct + "%" }));
+      var wrap = el("div");
+      wrap.innerHTML = '<div class="segments" role="progressbar" aria-valuemin="1" aria-valuemax="' + total + '" aria-valuenow="' + shown + '" aria-label="Interview progress"></div>';
+      var segs = wrap.firstChild;
+      var n = Math.min(total, 20), filled = Math.round((done / total) * n);
+      for (var i = 0; i < n; i++) {
+        var c = "seg";
+        if (i < filled) c += " done";
+        else if (i === filled) c += " active";
+        segs.appendChild(el("span", { class: c }));
+      }
+      return [head, wrap];
+    }
+
+    function emitRow(q, value) {
+      if (!SESSION) return Promise.resolve();
+      var body = { question_id: q.id, value: String(value == null ? "" : value) };
+      if (SESSION.confirmCode) body.confirm_code = SESSION.confirmCode;
+      return apiJson("POST", "/api/sessions/" + SESSION.token + "/answers", body);
+    }
+    function postRow(q, value) {
+      var v = nstr(value);
+      return emitRow(q, v).then(function () { NEW.answers[q.id] = v; });
+    }
+    function autoValue(q) {
+      if (q.id === "needs_offer") return (NEW.answers.goal === "buy_offer" || NEW.answers.presentation_type === "signature") ? "yes" : "no";
+      if (q.from_tick) {
+        var ticks = nstr(NEW.answers.deliverables).split(",").map(nstr);
+        return ticks.indexOf(q.from_tick) !== -1 ? "yes" : "no";
+      }
+      if (/_tap$/.test(q.id)) {
+        var id = q.id.slice(0, -4);
+        var t = NEW.taps[id] || { origin: "client", value: nstr(NEW.answers[id]), shown: nstr(NEW.answers[id]), asked_at: NEW.askedAt[id] || isoNow(), at: isoNow() };
+        return JSON.stringify(t);
+      }
+      return "";
+    }
+    function saveFailed(msg, btn) {
+      NEW.busy = false;
+      if (btn) btn.disabled = false;
+      if (msg) { msg.className = "msg err"; msg.textContent = "I could not save that answer. Tap Save again. Your other answers are safe."; }
+    }
+
+    /* Post whatever the worker expects with nobody to ask (the hidden rows),
+       then show the next screen: a question, the plan, or the done screen. */
+    function pump() {
+      var q = expected();
+      if (!q) { NEW.editing = null; renderPlan(); return Promise.resolve(); }
+      if (q.hidden) return postRow(q, autoValue(q)).then(pump).catch(function () { saveFailed(currentMsg, currentNext); });
+      if (q.screen === "plan") { NEW.editing = null; renderPlan(); return Promise.resolve(); }
+      renderQuestion(q.with ? rowById(q.with) : q);
+      return Promise.resolve();
+    }
+
+    /* ---- render one counted question and the boxes on its screen ---- */
+    function renderQuestion(root) {
+      clear();
+      NEW.editing = null;
+      NEW.askedAt[root.id] = isoNow();
+      var answered = NEW.answers[root.id] !== undefined;
+      nProgress(countedDone(), plannedTotal()).forEach(function (p) { stage.appendChild(p); });
+      stage.appendChild(el("h1", { class: "prompt", html: root.prompt }));
+      if (root.help) stage.appendChild(el("p", { class: "help", html: root.help }));
+
+      var rec = recState(root);
+      var sel = answered ? { value: NEW.answers[root.id], touched: true } : { value: undefined, touched: false };
+      if (!answered && rec) sel.value = rec.value;
+      var draftText = null;
+      if (!answered && root.accept_label && rec && rec.value !== undefined && !rec.ideas) draftText = nstr(rec.value);
+      var quickOn = !answered && root.quick && sel.value === root.quick.value;
+      if (quickOn) sel.value = root.quick.value;
+
+      if (root.no_recommendation) {
+        var ex = (root.examples || []).map(function (x) { return "“" + x + "”"; }).join("  or  ");
+        if (ex) stage.appendChild(el("p", { class: "help", html: "Try: " + ex }));
+      } else if (rec) {
+        var tag = el("p", { class: "rec" });
+        tag.appendChild(el("span", { class: "rec-tag", text: "Recommended" }));
+        tag.appendChild(el("span", { class: "rec-val", text: " " + recShown(root, rec) }));
+        if (root.why) tag.appendChild(el("span", { class: "rec-why", text: " — " + root.why }));
+        stage.appendChild(tag);
+      }
+
+      var fieldWrap = el("div");
+      stage.appendChild(fieldWrap);
+      var boxWrap = el("div");
+      stage.appendChild(boxWrap);
+      var boxVals = {}; /* box id -> {text, on, seen} */
+      var rootValue = sel.value;
+
+      function setRoot(v, touched) {
+        rootValue = v;
+        sel.value = v;
+        if (touched) sel.touched = true;
+        refreshBoxes();
+        updateNext();
+      }
+
+      function buildRoot() {
+        while (fieldWrap.firstChild) fieldWrap.removeChild(fieldWrap.firstChild);
+        if (answered) {
+          fieldWrap.appendChild(el("p", { class: "ra", text: labelOf(root, sel.value) }));
+          return;
+        }
+        if (quickOn && root.quick) {
+          var qb = el("button", { class: "opt", role: "radio", "aria-checked": "true", text: root.quick.label });
+          qb.onclick = function () { setRoot(root.quick.value, false); refreshQuick(); };
+          var qg = el("div", { class: "opts", role: "radiogroup", "aria-label": root.label || root.prompt });
+          qg.appendChild(qb);
+          fieldWrap.appendChild(qg);
+          var ta0 = el("textarea", { "aria-label": root.label || root.prompt, placeholder: root.placeholder || "Type your answer…" });
+          ta0.oninput = function () { var v = ta0.value.trim(); setRoot(v || root.quick.value, true); };
+          fieldWrap.appendChild(ta0);
+          return;
+        }
+        if (root.kind === "enum" || root.kind === "integer" || root.kind === "multi") {
+          var multi = root.kind === "multi";
+          var picked = {};
+          var initVals = [];
+          if (multi) {
+            if (sel.value !== undefined) initVals = nstr(sel.value).split(root.joiner || ",").map(nstr);
+            initVals.forEach(function (v) { picked[v] = true; });
+          }
+          var g = el("div", { class: "opts", role: "radiogroup", "aria-label": root.label || root.prompt });
+          (root.allowed_values || []).forEach(function (v) {
+            var b = el("button", { class: "opt", role: "radio", "aria-checked": "false",
+              text: labelOf(root, v) + (root.value_help && root.value_help[v] ? " — " + root.value_help[v] : "") });
+            if (multi ? picked[v] : rootValue === v) b.setAttribute("aria-checked", "true");
+            b.onclick = function () {
+              if (multi) {
+                if (picked[v]) delete picked[v];
+                else {
+                  if (root.max_picks && Object.keys(picked).length >= root.max_picks) return;
+                  picked[v] = true;
+                  if (root.ticks_too && root.ticks_too[v]) picked[root.ticks_too[v]] = true;
+                }
+                Array.prototype.forEach.call(g.children, function (c, i) {
+                  c.setAttribute("aria-checked", picked[root.allowed_values[i]] ? "true" : "false");
+                });
+                var vals = (root.allowed_values || []).filter(function (x) { return picked[x]; });
+                setRoot(vals.join(root.joiner || ", "), true);
+              } else {
+                Array.prototype.forEach.call(g.children, function (c) { c.setAttribute("aria-checked", "false"); });
+                b.setAttribute("aria-checked", "true");
+                setRoot(v, true);
+              }
+            };
+            g.appendChild(b);
+          });
+          fieldWrap.appendChild(g);
+          return;
+        }
+        if (root.kind === "logo") {
+          var lg = el("div", { class: "opts", role: "radiogroup", "aria-label": root.label || root.prompt });
+          var fLogo = onFile("brand_primary");
+          var logoOpts = [];
+          if (fLogo) logoOpts.push({ v: "on_file", t: "On file: " + fLogo + ". Use these." });
+          logoOpts.push({ v: "link", t: "Upload a logo (paste a link)" });
+          logoOpts.push({ v: "none", t: "No logo, pick colors for me." });
+          logoOpts.forEach(function (o) {
+            var b = el("button", { class: "opt", role: "radio", "aria-checked": rootValue === o.v ? "true" : "false", text: o.t });
+            b.onclick = function () {
+              Array.prototype.forEach.call(lg.children, function (c) { c.setAttribute("aria-checked", "false"); });
+              b.setAttribute("aria-checked", "true");
+              if (o.v === "link") {
+                var inp = el("input", { type: "url", placeholder: "Paste a link to your logo…", "aria-label": "Logo link" });
+                inp.oninput = function () { setRoot("link: " + inp.value.trim(), true); };
+                gInput.innerHTML = "";
+                gInput.appendChild(inp);
+              } else { gInput.innerHTML = ""; setRoot(o.v, o.v !== "none" || !rec); }
+            };
+            lg.appendChild(b);
+          });
+          fieldWrap.appendChild(lg);
+          fieldWrap.appendChild(gInput);
+          return;
+        }
+        if (root.kind === "look") {
+          fieldWrap.appendChild(buildLook(root, sel, function (v, touched) { setRoot(v, touched); }));
+          return;
+        }
+        if (root.kind === "image_links") {
+          var iw = buildImageLinks(root, function (arr) { setRoot((arr || []).filter(function (x) { return x; }).join("\n"), true); });
+          fieldWrap.appendChild(iw);
+          return;
+        }
+        /* text */
+        var ta = el("textarea", { "aria-label": root.label || root.prompt, placeholder: root.placeholder || "Type your answer…" });
+        if (sel.value !== undefined) ta.value = nstr(sel.value);
+        ta.oninput = function () {
+          var v = ta.value.trim();
+          if (draftText !== null && v === draftText) setRoot(v, false);
+          else setRoot(v, true);
+        };
+        fieldWrap.appendChild(ta);
+      }
+      var gInput = el("div");
+      function refreshQuick() { buildRoot(); updateNext(); }
+
+      function viewAnswers() {
+        var a = Object.assign({}, NEW.answers);
+        if (rootValue !== undefined) a[root.id] = rootValue;
+        return a;
+      }
+      function rootLabel() { return labelOf(root, rootValue); }
+
+      function refreshBoxes() {
+        while (boxWrap.firstChild) boxWrap.removeChild(boxWrap.firstChild);
+        var view = viewAnswers();
+        boxesOf(root.id).forEach(function (b) {
+          if (answered && NEW.answers[b.id] !== undefined) return;
+          if (b.box_prompts && rootValue !== undefined && !b.box_prompts[rootValue]) return;
+          if (!activeIn(b, view)) return;
+          if (rootValue === undefined) return;
+          var st = boxVals[b.id] || (boxVals[b.id] = { text: "", on: false, seen: false });
+          if (!st.seen && b.recommended && !st.text) st.text = b.recommended;
+          var wrap = el("div", { class: "nbox" });
+          if (b.recommended) {
+            var brec = el("p", { class: "rec" });
+            brec.appendChild(el("span", { class: "rec-tag", text: "Recommended" }));
+            brec.appendChild(el("span", { class: "rec-val", text: " " + labelOf(b, b.recommended) }));
+            wrap.appendChild(brec);
+          }
+          if (b.switch) {
+            var sw = el("button", { class: "opt", role: "radio", "aria-checked": st.on ? "true" : "false", text: b.switch });
+            sw.onclick = function () { st.on = !st.on; st.seen = true; refreshBoxes(); updateNext(); };
+            wrap.appendChild(sw);
+          }
+          if (!b.switch || st.on) {
+            var promptText = b.box_prompts ? b.box_prompts[rootValue] : b.prompt;
+            wrap.appendChild(el("p", { class: "help", text: promptText }));
+            if (b.allowed_values) {
+              var bg = el("div", { class: "opts", role: "radiogroup", "aria-label": b.label || promptText });
+              b.allowed_values.forEach(function (v) {
+                var bb = el("button", { class: "opt", role: "radio", "aria-checked": st.text === v ? "true" : "false", text: labelOf(b, v) });
+                bb.onclick = function () {
+                  Array.prototype.forEach.call(bg.children, function (c) { c.setAttribute("aria-checked", "false"); });
+                  bb.setAttribute("aria-checked", "true");
+                  st.text = v; st.seen = true; updateNext();
+                };
+                bg.appendChild(bb);
+              });
+              wrap.appendChild(bg);
+            } else {
+              var inp = el("input", { type: "text", "aria-label": b.label || promptText, placeholder: b.placeholder || "" });
+              inp.value = st.text;
+              inp.oninput = function () { st.text = inp.value.trim(); st.seen = true; updateNext(); };
+              wrap.appendChild(inp);
+            }
+          }
+          boxWrap.appendChild(wrap);
+        });
+      }
+
+      function boxValue(b) {
+        var st = boxVals[b.id] || { text: "", on: false };
+        if (b.switch && !st.on) return "";
+        if (b.id === "cta_action" && b.box_prompts && b.box_prompts[rootValue]) {
+          return st.text ? rootLabel() + ": " + st.text : "";
+        }
+        return st.text || "";
+      }
+      function boxNeeded(b) {
+        if (b.switch && !(boxVals[b.id] && boxVals[b.id].on)) return false;
+        if (b.id === "cta_action" && b.box_prompts) return !!b.box_prompts[rootValue];
+        return b.required !== false;
+      }
+      function boxesOk() {
+        var view = viewAnswers(), ok = true;
+        boxesOf(root.id).forEach(function (b) {
+          if (answered && NEW.answers[b.id] !== undefined) return;
+          if (b.box_prompts && rootValue !== undefined && !b.box_prompts[rootValue]) return;
+          if (rootValue === undefined || !activeIn(b, view)) return;
+          if (boxNeeded(b) && !boxValue(b)) ok = false;
+        });
+        return ok;
+      }
+
+      var msg = el("div", { class: "msg", role: "alert", "aria-live": "polite" });
+      var next = el("button", { class: "primary", "aria-keyshortcuts": "Enter", html: 'Continue <span class="arrow">&#8594;</span>' });
+      currentMsg = msg; currentNext = next;
+      function updateNext() {
+        var v = rootValue === undefined ? "" : nstr(rootValue);
+        var needRoot = !answered && root.required !== false && !v;
+        next.disabled = needRoot || !boxesOk();
+        next.innerHTML = (!answered && draftText !== null && nstr(rootValue) === draftText
+          ? (root.accept_label || "Yes, use this") : "Continue") + ' <span class="arrow">&#8594;</span>';
+      }
+
+      buildRoot();
+      refreshBoxes();
+      updateNext();
+
+      function finalize() {
+        var rowsOut = [];
+        if (!answered) {
+          var v = nstr(rootValue);
+          if (root.required !== false && !v) return null;
+          rowsOut.push({ q: root, value: v });
+        }
+        var view = viewAnswers();
+        var bs = boxesOf(root.id);
+        for (var i = 0; i < bs.length; i++) {
+          var b = bs[i];
+          if (answered && NEW.answers[b.id] !== undefined) continue;
+          if (b.box_prompts && rootValue !== undefined && !b.box_prompts[rootValue]) {
+            if (b.id === "cta_action") rowsOut.push({ q: b, value: rootLabel() });
+            continue;
+          }
+          if (!activeIn(b, view)) continue;
+          var bv = boxValue(b);
+          if (boxNeeded(b) && !bv) return null;
+          rowsOut.push({ q: b, value: bv });
+        }
+        /* the tap record: typed = client; untouched recommended = confirmed */
+        rowsOut.forEach(function (item) {
+          var q = item.q;
+          if (!hasTap(q)) return;
+          var untouched = q === root && sel.touched === false && rec && nstr(item.value) === nstr(rec.value);
+          item.tap = untouched
+            ? { origin: "client_confirmed", value: nstr(item.value), shown: recShown(q, rec), asked_at: NEW.askedAt[q.id] || isoNow(), at: isoNow() }
+            : { origin: "client", value: nstr(item.value), shown: nstr(item.value), asked_at: NEW.askedAt[q.id] || isoNow(), at: isoNow() };
+        });
+        return rowsOut;
+      }
+
+      next.onclick = function () {
+        if (NEW.busy) return;
+        var rowsOut = finalize();
+        if (!rowsOut) return;
+        NEW.busy = true; next.disabled = true;
+        msg.className = "msg"; msg.textContent = "Saving…";
+        var chain = Promise.resolve();
+        rowsOut.forEach(function (item) {
+          chain = chain.then(function () {
+            if (item.tap) NEW.taps[item.q.id] = item.tap;
+            return postRow(item.q, item.value);
+          });
+        });
+        chain.then(function () { NEW.busy = false; return pump(); })
+          .catch(function () { saveFailed(msg, next); });
+      };
+
+      var row = el("div", { class: "row" });
+      row.appendChild(next);
+      stage.appendChild(row);
+      stage.appendChild(msg);
+      setTimeout(function () { var f = stage.querySelector("textarea, input, [role=radio]"); if (f) f.focus(); }, 60);
+    }
+
+    function buildLook(root, sel, onPick) {
+      var wrap = el("div");
+      var samples = (NEW.helpers.look && NEW.helpers.look.samples) || null;
+      var offline = !samples;
+      var ids = (root.allowed_values || ["a", "b", "c"]);
+      var mk = function (id) { return samples ? (samples.filter(function (s) { return s.key === id || s.id === id; })[0] || null) : null; };
+      if (NEW.helpers.look && NEW.helpers.look.state === "making" && !samples) {
+        wrap.appendChild(el("p", { class: "help", text: "Making your 3 samples. About " + (NEW.helpers.look.seconds || 30) + " seconds." }));
+      }
+      var g = el("div", { class: "opts", role: "radiogroup", "aria-label": root.label || root.prompt });
+      ids.forEach(function (id) {
+        var s = mk(id);
+        var label = (root.value_labels || {})[id] || ("Sample " + id.toUpperCase());
+        var text = label + (s && s.label ? " — " + s.label : "") + (offline ? " (example)" : "");
+        var b = el("button", { class: "opt", role: "radio", "aria-checked": sel.value === id ? "true" : "false", text: text });
+        b.onclick = function () {
+          Array.prototype.forEach.call(g.children, function (c) { c.setAttribute("aria-checked", "false"); });
+          b.setAttribute("aria-checked", "true");
+          onPick(id, id !== (recState(root) || {}).value);
+        };
+        g.appendChild(b);
+      });
+      wrap.appendChild(g);
+      if (NEW.helpers.look && NEW.helpers.look.price_line) wrap.appendChild(el("p", { class: "help", text: NEW.helpers.look.price_line }));
+      if (NEW.moreLooks < 2 && NEW.helpers.look && NEW.helpers.look.more) {
+        var more = el("button", { class: "ghost", text: "Show me 3 more" });
+        more.onclick = function () { NEW.moreLooks++; NEW.helpers.look.samples = NEW.helpers.look.more[NEW.moreLooks - 1] || NEW.helpers.look.samples; clear(); renderQuestion(root); };
+        wrap.appendChild(more);
+      } else if (NEW.moreLooks >= 2) {
+        wrap.appendChild(el("p", { class: "help", text: "Pick the closest one. You can ask for changes after the build." }));
+      }
+      return wrap;
+    }
+
+    /* ---- the plan screen: everything filled in, tap a line to change ---- */
+    function canEdit(row) { return row.screen === "plan" || row.id === "look" || row.id === "deliverables"; }
+    function planDisplay(row) {
+      if (NEW.plan[row.id] !== undefined) return NEW.plan[row.id];
+      var r = recState(row);
+      return r ? nstr(r.value) : "";
+    }
+    function talkLine() {
+      var kinds = { from_scratch: "A brand-new talk", content_personal: "A talk from what you already have, for one person",
+        content_general: "A talk from what you already have, for a room", signature: "Signature talk" };
+      var slides = { 10: "10 to 15 slides", 20: "20 to 28 slides", 45: "45 to 60 slides", 60: "60 to 80 slides", 90: "100 or more slides" };
+      var pt = NEW.answers.presentation_type, dur = NEW.answers.duration_min;
+      return (kinds[pt] || "") + ", " + dur + " minutes, " + (slides[dur] || "");
+    }
+    function planLines() {
+      var lines = [];
+      var add = function (label, text, row) { lines.push({ label: label, text: text, row: row || null }); };
+      var r;
+      add("Talk", talkLine());
+      r = rowById("title");
+      if (r) add("Title", planDisplay(r) || "(type a title)", r);
+      r = rowById("look");
+      if (r) add("Look", labelOf(r, NEW.answers.look || "a"), r);
+      r = rowById("picture_model");
+      if (r) add("Pictures by", labelOf(r, planDisplay(r)), r);
+      r = rowById("run_mode");
+      if (r) add("Speed", labelOf(r, planDisplay(r)) + " — " + ((r.value_help || {})[planDisplay(r)] || ""), r);
+      r = rowById("pages_kind");
+      if (r && activeIn(r, NEW.answers)) add("Pages", labelOf(r, planDisplay(r)), r);
+      r = rowById("voice");
+      var voiceOn = r && activeIn(r, NEW.answers);
+      if (voiceOn) add("Voice", labelOf(r, planDisplay(r)), r);
+      r = rowById("speech_speed_preference");
+      if (voiceOn && r && activeIn(r, NEW.answers)) add("Pace", labelOf(r, planDisplay(r)), r);
+      r = rowById("deliverables");
+      add("Building", labelOf(r, NEW.answers.deliverables || ""), r);
+      r = rowById("pick_for_me");
+      if (r) add("If I need you and you do not answer in 15 minutes",
+        planDisplay(r) === "no" ? "wait for me. Tap to turn on pick for me." : "pick the recommended answer for me. Tap to turn off.", r);
+      add("Send it to", "Here in chat + your Convert and Flow media library");
+      if (NEW.helpers.plan && NEW.helpers.plan.cost_guess) add("Cost guess", NEW.helpers.plan.cost_guess);
+      r = rowById("transformation_promise");
+      if (r) add("The promise", planDisplay(r) ? planDisplay(r) + " (tap to change)" : "(tap to write one)", r);
+      r = rowById("named_methodology");
+      if (r && (NEW.answers.presentation_type === "signature" || planDisplay(r))) add("What you teach", planDisplay(r) || "(tap to name it)", r);
+      return lines;
+    }
+
+    function pickOn() {
+      var row = rowById("pick_for_me");
+      return row ? nlow(planDisplay(row)) !== "no" : true;
+    }
+    function isPersonOnly(id) {
+      var row = rowById("pick_for_me");
+      return !!(row && (row.person_only || []).indexOf(id) !== -1);
+    }
+    /* The 15 minute rule. A person_only decision is never picked here. */
+    function decisionTick() {
+      var now = nowMs(), changed = false, on = pickOn();
+      NEW.decisions.forEach(function (d) {
+        if (d.state !== "open") return;
+        if (d.person_only === true || isPersonOnly(d.id)) return;
+        if (!on) return;
+        var after = Number(d.auto_pick_after_seconds == null ? 900 : d.auto_pick_after_seconds) * 1000;
+        if (now - Date.parse(d.opened_at) < after) return;
+        d.state = "picked_for_you";
+        d.answer = d.recommended;
+        d.answered_at = new Date(now).toISOString();
+        d.answered_by = "pick for me";
+        d.answered_from = "timer";
+        d.note = "picked for you.";
+        changed = true;
+      });
+      if (changed && NEW.planShown && NEW.editing === null) renderPlan();
+    }
+    function startTick() {
+      decisionTick();
+      if (NEW.tickTimer || typeof setInterval !== "function") return;
+      NEW.tickTimer = setInterval(decisionTick, 1000);
+    }
+    function buildBlocker() {
+      for (var i = 0; i < NEW.decisions.length; i++) {
+        var d = NEW.decisions[i];
+        if (d.state !== "open" || d.id === "build_it") continue;
+        var blocks = d.blocks || [];
+        if (d.unit === "run" || blocks.indexOf("build_it") !== -1 || blocks.indexOf("everything") !== -1 || blocks.indexOf("*") !== -1) {
+          return "One answer is needed before the build can start. Pick it above.";
+        }
+      }
+      return "";
+    }
+    function answerDecision(id, key, by, from) {
+      NEW.decisions.forEach(function (d) {
+        if (d.id === id && d.state === "open") {
+          d.state = "answered"; d.answer = key; d.answered_by = by; d.answered_from = from; d.answered_at = isoNow();
+        }
+      });
+    }
+
+    function renderDecisions() {
+      var wrap = el("div", { class: "decisions" });
+      NEW.decisions.forEach(function (d) {
+        var box = el("div", { class: "card", style: "margin: 12px 0; padding: 14px 16px;" });
+        box.appendChild(el("p", { class: "ra", text: d.question || d.id }));
+        if (d.state === "open") {
+          var g = el("div", { class: "opts", role: "radiogroup", "aria-label": d.question || d.id });
+          (d.choices || []).forEach(function (c) {
+            var b = el("button", { class: "opt", role: "radio", "aria-checked": "false",
+              text: c.label + (c.recommended ? " (recommended)" : "") });
+            b.onclick = function () { answerDecision(d.id, c.key, "you", "page"); renderPlan(); };
+            g.appendChild(b);
+          });
+          box.appendChild(g);
+          if (d.person_only) box.appendChild(el("p", { class: "help", text: "This one waits for you." }));
+        } else if (d.state === "picked_for_you") {
+          box.appendChild(el("p", { class: "msg ok", text: "picked for you." }));
+        } else {
+          box.appendChild(el("p", { class: "msg ok", text: "Answered." }));
+        }
+        wrap.appendChild(box);
+      });
+      stage.appendChild(wrap);
+    }
+
+    function renderPlan() {
+      clear();
+      NEW.planShown = true;
+      NEW.editing = null;
+      var total = plannedTotal();
+      nProgress(total, total).forEach(function (p) { stage.appendChild(p); });
+      stage.appendChild(el("h1", { class: "prompt", html: "Your plan. Change anything, or tap <span class=\"emph\">BUILD IT</span>." }));
+      var ul = el("ul", { class: "review-list plan-list" });
+      planLines().forEach(function (line) {
+        var li = el("li", {});
+        var editable = line.row && canEdit(line.row);
+        var rowEl = el("div", { class: "plan-row", role: editable ? "button" : "text", tabindex: editable ? "0" : "-1" });
+        rowEl.appendChild(el("span", { class: "rq", text: line.label + ": " }));
+        rowEl.appendChild(el("span", { class: "ra", text: line.text }));
+        if (editable) {
+          rowEl.onclick = function () { openEditor(line.row); };
+          rowEl.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openEditor(line.row); } };
+        }
+        li.appendChild(rowEl);
+        ul.appendChild(li);
+      });
+      stage.appendChild(ul);
+      if (NEW.decisions.length) renderDecisions();
+      var msg = el("div", { class: "msg", role: "alert", "aria-live": "polite" });
+      var blocker = buildBlocker();
+      var go = el("button", { class: "primary", html: 'BUILD IT <span class="arrow">&#8594;</span>' });
+      go.disabled = !!blocker || NEW.busy;
+      go.onclick = function () { buildIt(msg, go); };
+      stage.appendChild(el("div", { class: "row", style: "justify-content:center" }, [go]));
+      if (blocker) stage.appendChild(el("p", { class: "help", text: blocker }));
+      stage.appendChild(msg);
+      currentMsg = msg; currentNext = go;
+      startTick();
+      scrollTop();
+    }
+
+    /* ---- editors: plan rows, and look / building from the plan ---- */
+    function openEditor(row) {
+      NEW.editing = row.id;
+      if (row.screen === "plan") renderPlanEditor(row); else renderCorrection(row);
+    }
+    function choiceOptions(row, current, onPick) {
+      var g = el("div", { class: "opts", role: "radiogroup", "aria-label": row.label || row.prompt });
+      (row.allowed_values || []).forEach(function (v) {
+        if (row.needs_ready && row.needs_ready[v] && !isReady(row.needs_ready[v])) return;
+        var b = el("button", { class: "opt", role: "radio", "aria-checked": current === v ? "true" : "false",
+          text: labelOf(row, v) + (row.value_help && row.value_help[v] ? " — " + row.value_help[v] : "") });
+        b.onclick = function () {
+          Array.prototype.forEach.call(g.children, function (c) { c.setAttribute("aria-checked", "false"); });
+          b.setAttribute("aria-checked", "true");
+          onPick(v);
+        };
+        g.appendChild(b);
+      });
+      return g;
+    }
+
+    function renderPlanEditor(row) {
+      clear();
+      var rec = recState(row);
+      var cur = planDisplay(row);
+      var sel = { value: cur, tap: NEW.planTaps[row.id] || null };
+      var total = plannedTotal();
+      nProgress(total, total).forEach(function (p) { stage.appendChild(p); });
+      stage.appendChild(el("h1", { class: "prompt", html: row.prompt }));
+      if (row.why) stage.appendChild(el("p", { class: "help", text: row.why }));
+      if (rec) {
+        var tag = el("p", { class: "rec" });
+        tag.appendChild(el("span", { class: "rec-tag", text: "Recommended" }));
+        tag.appendChild(el("span", { class: "rec-val", text: " " + recShown(row, rec) }));
+        stage.appendChild(tag);
+      }
+      var field = el("div");
+      stage.appendChild(field);
+      var ta = null;
+      if (row.allowed_values) {
+        field.appendChild(choiceOptions(row, cur, function (v) {
+          sel.value = v;
+          sel.tap = { origin: v === (rec && rec.value) ? "client_confirmed" : "client", value: v, shown: labelOf(row, v), asked_at: isoNow(), at: isoNow() };
+        }));
+      } else if (rec && rec.ideas) {
+        var g = el("div", { class: "opts", role: "radiogroup", "aria-label": row.label });
+        rec.ideas.forEach(function (idea, i) {
+          var b = el("button", { class: "opt", role: "radio", "aria-checked": cur === idea ? "true" : "false", text: idea + (i === 0 ? " (recommended)" : "") });
+          b.onclick = function () {
+            Array.prototype.forEach.call(g.children, function (c) { c.setAttribute("aria-checked", "false"); });
+            b.setAttribute("aria-checked", "true");
+            sel.value = idea;
+            sel.tap = { origin: "client_confirmed", value: idea, shown: idea, ideas: rec.ideas, asked_at: isoNow(), at: isoNow() };
+            if (ta) ta.value = "";
+          };
+          g.appendChild(b);
+        });
+        field.appendChild(g);
+        ta = el("textarea", { "aria-label": row.label, placeholder: "Or type your own…" });
+        ta.oninput = function () { var v = ta.value.trim(); if (v) { sel.value = v; sel.tap = { origin: "client", value: v, shown: v, asked_at: isoNow(), at: isoNow() }; } };
+        field.appendChild(ta);
+      } else {
+        ta = el("textarea", { "aria-label": row.label, placeholder: "Type your answer…" });
+        if (cur) ta.value = cur;
+        ta.oninput = function () {
+          var v = ta.value.trim();
+          sel.value = v;
+          sel.tap = (rec && v === nstr(rec.value))
+            ? { origin: "client_confirmed", value: v, shown: v, asked_at: isoNow(), at: isoNow() }
+            : { origin: "client", value: v, shown: v, asked_at: isoNow(), at: isoNow() };
+        };
+        field.appendChild(ta);
+      }
+      if (row.id === "named_methodology" && row.none_label) {
+        var nb = el("button", { class: "ghost", text: row.none_label });
+        nb.onclick = function () { sel.value = "It has no formal name."; sel.tap = { origin: "client", value: sel.value, shown: sel.value, asked_at: isoNow(), at: isoNow() }; if (ta) ta.value = sel.value; };
+        field.appendChild(nb);
+      }
+      var msg = el("div", { class: "msg", role: "alert", "aria-live": "polite" });
+      var save = el("button", { class: "primary", text: "Save" });
+      var back = el("button", { class: "ghost", text: "Back" });
+      save.onclick = function () {
+        if (row.required && !nstr(sel.value)) { msg.className = "msg err"; msg.textContent = "Pick an option first."; return; }
+        NEW.plan[row.id] = nstr(sel.value);
+        NEW.planTaps[row.id] = sel.tap || { origin: "client", value: nstr(sel.value), shown: nstr(sel.value), asked_at: isoNow(), at: isoNow() };
+        renderPlan();
+      };
+      back.onclick = function () { renderPlan(); };
+      stage.appendChild(el("div", { class: "row" }, [save, back]));
+      stage.appendChild(msg);
+      setTimeout(function () { var f = stage.querySelector("textarea, [role=radio]"); if (f) f.focus(); }, 60);
+    }
+
+    function renderCorrection(row) {
+      clear();
+      var cur = nstr(NEW.answers[row.id]);
+      var picked = {};
+      nstr(cur).split(row.joiner || ",").map(nstr).forEach(function (v) { picked[v] = true; });
+      var sel = { value: cur };
+      var total = plannedTotal();
+      nProgress(total, total).forEach(function (p) { stage.appendChild(p); });
+      stage.appendChild(el("h1", { class: "prompt", html: row.prompt }));
+      var field = el("div");
+      field.appendChild(choiceOptions(row, row.kind === "multi" ? "" : cur, function (v) {
+        if (row.kind === "multi") {
+          if (picked[v]) delete picked[v]; else picked[v] = true;
+          sel.value = (row.allowed_values || []).filter(function (x) { return picked[x]; }).join(row.joiner || ", ");
+        } else sel.value = v;
+      }));
+      if (row.kind === "multi") {
+        Array.prototype.forEach.call(field.firstChild.children, function (c, i) {
+          var v = row.allowed_values[i];
+          if (picked[v]) c.setAttribute("aria-checked", "true");
+          c.onclick = (function (orig, val) { return function () { orig(); c.setAttribute("aria-checked", picked[val] ? "true" : "false"); }; })(c.onclick, v);
+        });
+      }
+      stage.appendChild(field);
+      var msg = el("div", { class: "msg", role: "alert", "aria-live": "polite" });
+      var save = el("button", { class: "primary", text: "Save" });
+      var back = el("button", { class: "ghost", text: "Back" });
+      save.onclick = function () {
+        var v = nstr(sel.value);
+        var rowsOut = [{ id: row.id, value: v }];
+        if (row.id === "deliverables") {
+          var ticks = v.split(",").map(nstr);
+          [["want_sales_checkout", "sales_checkout"], ["want_vsl_page", "vsl_page"], ["want_email_sequences", "emails"], ["want_motion_graphics", "motion"]].forEach(function (p) {
+            if (NEW.answers[p[0]] !== undefined) rowsOut.push({ id: p[0], value: ticks.indexOf(p[1]) !== -1 ? "yes" : "no" });
+          });
+        }
+        var chain = Promise.resolve();
+        rowsOut.forEach(function (r) {
+          chain = chain.then(function () {
+            if (!SESSION) { NEW.answers[r.id] = r.value; return; }
+            return apiJson("POST", "/api/sessions/" + SESSION.token + "/corrections", { question_id: r.id, value: r.value }).then(function () { NEW.answers[r.id] = r.value; });
+          });
+        });
+        chain.then(function () { renderPlan(); }).catch(function () { saveFailed(msg, save); });
+      };
+      back.onclick = function () { renderPlan(); };
+      stage.appendChild(el("div", { class: "row" }, [save, back]));
+      stage.appendChild(msg);
+    }
+
+    /* ---- BUILD IT: post the plan lines in order, then complete ---- */
+    function buildIt(msg, btn) {
+      if (NEW.busy) return;
+      if (buildBlocker()) return;
+      var planQs = rowsSorted().filter(function (q) { return q.screen === "plan"; });
+      for (var i = 0; i < planQs.length; i++) {
+        var q = planQs[i];
+        if (NEW.answers[q.id] !== undefined || !activeIn(q, NEW.answers)) continue;
+        if (q.hidden) continue;
+        var v = planDisplay(q);
+        if (q.required && !nstr(v)) { msg.className = "msg err"; msg.textContent = "Pick an option for \"" + (q.label || q.prompt) + "\" first."; return; }
+      }
+      NEW.busy = true; btn.disabled = true;
+      msg.className = "msg"; msg.textContent = "Saving…";
+      answerDecision("build_it", "build_it", "you", "page");
+      var chain = Promise.resolve();
+      planQs.forEach(function (q) {
+        if (NEW.answers[q.id] !== undefined) return;
+        chain = chain.then(function () {
+          if (!activeIn(q, NEW.answers)) return;
+          if (q.id === "plan_decisions") {
+            var picked = NEW.decisions.filter(function (d) { return d.state !== "open"; }).map(function (d) {
+              return { id: d.id, state: d.state, answer: d.answer, note: d.note || null, answered_from: d.answered_from || null };
+            });
+            return postRow(q, picked.length ? JSON.stringify(picked) : "");
+          }
+          if (/_tap$/.test(q.id)) return postRow(q, autoValue(q));
+          var v = planDisplay(q);
+          if (hasTap(q)) {
+            var t = NEW.planTaps[q.id];
+            var rec = recState(q);
+            if (!t) {
+              var untouched = rec && nstr(v) === nstr(rec.value);
+              t = untouched
+                ? { origin: "client_confirmed", value: nstr(v), shown: recShown(q, rec), asked_at: isoNow(), at: isoNow() }
+                : { origin: "client", value: nstr(v), shown: nstr(v), asked_at: isoNow(), at: isoNow() };
+            }
+            t = Object.assign({}, t, { value: nstr(v), at: t.at || isoNow(), asked_at: t.asked_at || isoNow() });
+            NEW.taps[q.id] = t;
+          }
+          return postRow(q, v);
+        });
+      });
+      chain.then(function () {
+        NEW.busy = false;
+        if (SESSION) { submitSession(msg, btn); }
+        else { submit(msg, btn); }
+      }).catch(function () { saveFailed(msg, btn); });
+    }
+
+    /* ---- session + standalone entry into the new flow ---- */
+    function loadHelpers() {
+      if (!SESSION) return Promise.resolve();
+      return apiJson("GET", "/api/sessions/" + SESSION.token + "/helpers").then(function (h) {
+        if (h && typeof h === "object") {
+          NEW.helpers = h;
+          NEW.decisions = (h.decisions || []).slice();
+        }
+      }).catch(function () { /* no helper: the page works without it */ });
+    }
+    function resetNew() {
+      NEW.answers = {}; NEW.taps = {}; NEW.askedAt = {}; NEW.plan = {}; NEW.planTaps = {};
+      NEW.helpers = {}; NEW.decisions = []; NEW.editing = null; NEW.moreLooks = 0;
+      NEW.busy = false; NEW.planShown = false;
+      if (NEW.tickTimer && typeof clearInterval === "function") { clearInterval(NEW.tickTimer); NEW.tickTimer = null; }
+    }
+    function bootNew() {
+      resetNew();
+      return pump();
+    }
+    function resumeNew(res) {
+      (res.answers || []).forEach(function (row) { NEW.answers[row.question_id] = row.value; });
+      rowsSorted().forEach(function (q) {
+        if (/_tap$/.test(q.id) && NEW.answers[q.id] !== undefined) {
+          try { NEW.taps[q.id.slice(0, -4)] = JSON.parse(NEW.answers[q.id]); } catch (e) { /* an unreadable proof stays no proof */ }
+        }
+      });
+      var prog = res.progress || {};
+      if (prog.complete) { renderPlan(); return; }
+      return pump();
+    }
+
+    function buildNewIntakePayload(qid) {
+      var brief = {}, pre = {}, root = {}, answersMap = {}, taps = {};
+      rowsSorted().forEach(function (q) {
+        if (/_tap$/.test(q.id) && q.with) {
+          if (NEW.answers[q.id] !== undefined) { try { taps[q.with] = JSON.parse(NEW.answers[q.id]); } catch (e) {} }
+          return;
+        }
+        if (NEW.answers[q.id] === undefined) return;
+        answersMap[q.id] = NEW.answers[q.id];
+        var so = q.storeOn === "intake.json" ? "intake." + (q.key || "json") : q.storeOn;
+        var i = so.indexOf(".");
+        var sec = i === -1 ? "deck_brief" : so.slice(0, i), key = i === -1 ? q.id.toUpperCase() : so.slice(i + 1);
+        if (sec === "pre_presentation_capture") pre[key] = NEW.answers[q.id];
+        else if (sec === "intake") root[key] = NEW.answers[q.id];
+        else brief[key] = NEW.answers[q.id];
+      });
+      var payload = {
+        interview_confirmed: true,
+        created_at: isoNow(),
+        source: "presentation-interview-app",
+        intake_session_id: qid,
+        schema_version: 2,
+        pre_presentation_capture: Object.assign(
+          { REPRESENTATION_MIX: "100% of the stated audience", AUDIENCE_COMPOSITION_NOTE: brief.AUDIENCE || "",
+            GROUNDED_CONTENT: brief.OFFER_NAME || "", VISUAL_MIX: "mix", DARK_OK: false, HOOK_SEED: brief.TRANSFORMATION_PROMISE || "" },
+          pre),
+        deck_brief: brief,
+        intake: root,
+        answers: answersMap,
+        answer_taps: taps
+      };
+      if (answersMap.presentation_type) payload.presentation_type = answersMap.presentation_type;
+      payload.derived_field_provenance = {
+        REPRESENTATION_MIX: DERIVED_PROVENANCE.REPRESENTATION_MIX, AUDIENCE_COMPOSITION_NOTE: DERIVED_PROVENANCE.AUDIENCE_COMPOSITION_NOTE,
+        GROUNDED_CONTENT: DERIVED_PROVENANCE.GROUNDED_CONTENT, VISUAL_MIX: DERIVED_PROVENANCE.VISUAL_MIX,
+        DARK_OK: DERIVED_PROVENANCE.DARK_OK, HOOK_SEED: DERIVED_PROVENANCE.HOOK_SEED
+      };
+      return payload;
+    }
+
+
+    function start() {
+      if (OLD_MODE) render(); else bootNew();
+    }
+
     /* ---- keyboard ---- */
     document.addEventListener("keydown", function (e) {
       if (e.altKey && (e.key === "n" || e.key === "N")) {
@@ -1247,7 +2081,7 @@
     else {
       var linkToken = sessionTokenFromUrl();
       if (linkToken) bootSession(linkToken);
-      else render();
+      else start();
     }
   })();
   </script>

@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // =============================================================================
-// PRES-006 — generate the UI question sets from the ONE canonical contract.
+// PRES-006 — generate the UI question set from the ONE canonical contract.
 // =============================================================================
-// The PRES-006-owned hosted UI (pages/index.html) embeds its QUESTIONS array
-// between /*__QUESTIONS__*/[ ... ]; pages/questions.json is the JSON
-// projection the box minted from (used by the fallback snapshot and the
-// tests). Both are GENERATED here from schema/intake_fields.js — the UI never
-// restates a field path, so form and validators cannot drift.
+// The hosted UI (pages/index.html) embeds its QUESTIONS array between
+// /*__QUESTIONS__*/[ ... ]; pages/questions.json is the same list as JSON (the
+// box mints sessions from it, and the chat and terminal interviews read it).
+// Both are GENERATED here from QUESTION_SET in schema/intake_contract.js.
+// schema/intake_fields.json is the projection the Python side reads: the old
+// 28-question contract (schema/intake_fields.js, still used by sessions that
+// started on it), the new fields, the required rules and the field map.
 //
 // DISJOINT-OWNERSHIP NOTE: deployed-r2/public/index.html is deliberately NOT
 // regenerated here. As of the FIX-PLAN Item 13/14 reconciliation it is the
@@ -22,55 +24,21 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = dirname(here);
-const require = createRequire(import.meta.url);
 
-// intake_fields.js is an ES module; the JSON projection is generated from it
-// and consumed by the Python tests (stdlib-only).
 const { INTAKE_CONTRACT } = await import("../schema/intake_fields.js");
+const { QUESTION_SET, NEW_SET_REQUIRED, FIELD_MAP, answerRows, canonicalPathFor } =
+  await import("../schema/intake_contract.js");
 
 const PAGES_HTML = join(app, "pages", "index.html");
 const QUESTIONS_JSON = join(app, "pages", "questions.json");
 const CONTRACT_JSON = join(app, "schema", "intake_fields.json");
 
-// ---- ES-literal rendering --------------------------------------------------
-
-function jsStr(s) {
-  return JSON.stringify(s);
-}
-
-function renderQuestionLiteral(q) {
-  const lines = [];
-  const tail = [];
-  if (q.key !== undefined) tail.push(`key: ${jsStr(q.key)}`);
-  if (q.logo_on_slides) tail.push(`logo_on_slides: ${jsStr(q.logo_on_slides)}`);
-  if (q.conditional_on) {
-    const c = q.conditional_on;
-    tail.push(c.in
-      ? `conditional_on: { id: ${jsStr(c.id)}, in: [${c.in.map(jsStr).join(", ")}] }`
-      : `conditional_on: { id: ${jsStr(c.id)}, equals: ${jsStr(c.equals)} }`);
-  }
-  if (q.allowed_values) tail.push(`allowed_values: [${q.allowed_values.map(jsStr).join(", ")}]`);
-  if (q.allowed_values && q.value_labels) {
-    tail.push(`value_labels: { ${q.allowed_values.map((v) => `${jsStr(v)}: ${jsStr(q.value_labels[v])}`).join(", ")} }`);
-  }
-  lines.push(`      { id: ${jsStr(q.id)}, order: ${q.order}, kind: ${jsStr(q.kind)},`);
-  lines.push(`        prompt: ${jsStr(q.prompt)},`);
-  if (q.help !== undefined) lines.push(`        help: ${jsStr(q.help)},`);
-  if (q.label !== undefined) lines.push(`        label: ${jsStr(q.label)},`);
-  if (q.placeholder !== undefined) lines.push(`        placeholder: ${jsStr(q.placeholder)},`);
-  if (q.default !== undefined) lines.push(`        default: ${jsStr(q.default)},`);
-  lines.push(`        required: ${q.required ? "true" : "false"}, storeOn: ${jsStr(q.storeOn)}${tail.length ? "," : " }"}`);
-  if (tail.length) lines.push(`        ${tail.join(", ")} }`);
-  return lines.join("\n");
-}
-
+// One question per line: JSON is a valid array literal.
 function renderQuestionsLiteral(questions) {
-  const parts = questions.map(renderQuestionLiteral);
-  return parts.join(",\n");
+  return questions.map((q) => "      " + JSON.stringify(q)).join(",\n");
 }
 
 // The generated block replaces the array literal ONLY — page structure,
@@ -93,21 +61,16 @@ function spliceQuestions(html, block) {
 // ---- JSON projection -------------------------------------------------------
 
 function buildJsonProjection() {
-  const fields = INTAKE_CONTRACT.fields;
-  const questions = fields.map((f) => {
-    const q = { ...f.question };
-    return q;
-  });
   return {
     $schema: "https://openclaw.ai/schemas/intake-section/v1",
     section: "deck-intake-mini",
-    version: "2.0.0",
+    version: "3.0.0",
     question_set: "standard",
-    source: "GENERATED from interview-app/schema/intake_fields.js (PRES-006 canonical field-path contract) — edit the contract, not this file. tools/gen_ui_questions.mjs regenerates pages/index.html and this snapshot in one pass so the form can never disagree with the Workers' schema-driven completeness gate. (deployed-r2/public/index.html is PRES-005-owned and server-driven — not regenerated.)",
+    source: "GENERATED from interview-app/schema/intake_contract.js QUESTION_SET by tools/gen_ui_questions.mjs — edit the contract, not this file. pages/index.html carries the same list.",
     contract_version: INTAKE_CONTRACT.version,
     description:
-      "Curated intake question set for the Presentation Interview app, GENERATED from the one canonical field-path contract. Every question id, prompt, kind, allowed_values, value_labels, storeOn and conditional_on comes from schema/intake_fields.js. The upsell yes/no flags and their verbatim declined-reason waivers store canonically under pre_presentation_capture.* (the storeTarget home every engine consumer reads); the Workers gate completeness against the same contract. Cap 20; this set is " + questions.length + ".",
-    questions,
+      "The interview questions for the mini app, chat and the terminal: 12 for a simple deck, 16 for a selling deck, 19 or 20 for a Signature talk. Rows with no mark are the counted questions; 'with' is a box on that question's screen, 'screen: plan' is a line of the plan screen, 'hidden' is filled by the page. 'recommended' is the answer shown already picked; the first matching 'recommended_when' rule wins over it.",
+    questions: QUESTION_SET,
   };
 }
 
@@ -115,14 +78,19 @@ function buildJsonProjection() {
 
 function buildContractProjection() {
   const c = INTAKE_CONTRACT;
+  const oldIds = new Set(c.fields.map((f) => f.id));
   return {
     contract: c.contract,
     version: c.version,
     description: c.description,
     required_fields: c.required_fields,
+    new_set_required: NEW_SET_REQUIRED,
+    field_map: FIELD_MAP,
     migration: c.migration,
-    fields: c.fields.map((f) => ({
+    fields: [...c.fields.map((f) => ({
       id: f.id,
+      question_set: QUESTION_SET.some((q) => q.id === f.id) ? "both" : "old",
+      old_prompt: f.question.prompt,
       canonical_path: f.canonical_path,
       section: f.section,
       kind: f.kind,
@@ -130,7 +98,17 @@ function buildContractProjection() {
       block_gate: f.block_gate,
       allowed_values: f.allowed_values || null,
       legacy_aliases: f.legacy_aliases || [],
-    })),
+    })), ...answerRows().filter((q) => !oldIds.has(q.id)).map((q) => ({
+      id: q.id,
+      question_set: "new",
+      canonical_path: canonicalPathFor(q),
+      section: canonicalPathFor(q).startsWith("intake.json.") ? "intake_root" : canonicalPathFor(q).split(".")[0],
+      kind: q.kind,
+      required: q.required,
+      block_gate: q.required,
+      allowed_values: q.allowed_values || null,
+      legacy_aliases: [],
+    }))],
   };
 }
 

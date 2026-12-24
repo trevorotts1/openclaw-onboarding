@@ -46,6 +46,7 @@ Stdlib only. Run:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import pathlib
@@ -322,6 +323,9 @@ _CONTRACT_PROJECTION_RELPATH = (
 #: canonical_path -> the field's own id (the answers{} key the app records).
 CANONICAL_FIELD_PATHS = {
     "presentation_type": "pre_presentation_capture.PRESENTATION_TYPE",
+    "duration_min": "deck_brief.DURATION_MIN",
+    "recipient_name": "pre_presentation_capture.RECIPIENT_NAME",
+    "extracted_substance": "pre_presentation_capture.EXTRACTED_SUBSTANCE",
     "offer_name": "deck_brief.OFFER_NAME",
     "named_methodology": "deck_brief.NAMED_METHODOLOGY",
     "transformation_promise": "deck_brief.TRANSFORMATION_PROMISE",
@@ -346,7 +350,33 @@ CANONICAL_FIELD_PATHS = {
     "motion_graphics_declined_reason":
         "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON",
     "run_mode": "pre_presentation_capture.RUN_MODE",
+    "ollama_plan": "pre_presentation_capture.OLLAMA_PLAN",
+    "deepseek_variant": "pre_presentation_capture.DEEPSEEK_VARIANT",
+    "openrouter_model": "pre_presentation_capture.OPENROUTER_MODEL",
     "client_notes": "deck_brief.CLIENT_NOTES",
+    # The new question set (QUESTION_SET in schema/intake_contract.js).
+    "topic": "intake.json.topic",
+    "goal": "intake.json.goal",
+    "needs_offer": "intake.json.needs_offer",
+    "source_kind": "intake.json.source_kind",
+    "people_in_pictures": "intake.json.people_in_pictures",
+    "people_who": "intake.json.people_who",
+    "deliverables": "intake.json.deliverables",
+    "payment_plan": "deck_brief.PAYMENT_PLAN",
+    "vip_tier": "deck_brief.VIP_TIER",
+    "offer_stack": "deck_brief.OFFER_STACK",
+    "proof": "deck_brief.PROOF_ASSETS",
+    "pain_points": "intake.json.pain_points",
+    "story": "intake.json.story",
+    "teaching_steps": "intake.json.teaching_steps",
+    "signature_frame": "intake.json.signature_frame",
+    "look": "intake.json.look",
+    "title": "intake.json.title",
+    "picture_model": "intake.json.picture_model",
+    "pages_kind": "intake.json.pages_kind",
+    "voice": "intake.json.voice",
+    "pick_for_me": "intake.json.pick_for_me",
+    "plan_decisions": "intake.json.plan_decisions",
 }
 
 #: The canonical REQUIRED set. A "no"/"false" value is a REAL answer (a client
@@ -368,6 +398,34 @@ REQUIRED_CANONICAL_FIELDS = (
     "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
     "pre_presentation_capture.WANT_MOTION_GRAPHICS",
 )
+
+#: The goal buttons. A record whose goal is one of them came from the new
+#: question set; the old chat interview kept a goal as free text.
+NEW_SET_GOALS = ("buy_offer", "book_call", "sign_up", "just_learn", "something_else")
+
+#: What a new-set record must hold, by path (NEW_SET_REQUIRED in the contract).
+#: The method name, the promise and the time to result are no longer required.
+NEW_SET_REQUIRED = {
+    "always": (
+        "pre_presentation_capture.PRESENTATION_TYPE",
+        "intake.json.topic",
+        "deck_brief.AUDIENCE",
+        "intake.json.goal",
+        "deck_brief.CTA_ACTION",
+        "deck_brief.TONE",
+        "deck_brief.DURATION_MIN",
+        "intake.json.deliverables",
+        "pre_presentation_capture.WANT_SALES_CHECKOUT",
+        "pre_presentation_capture.WANT_VSL_PAGE",
+        "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
+        "pre_presentation_capture.WANT_MOTION_GRAPHICS",
+    ),
+    "offer": ("deck_brief.OFFER_NAME", "deck_brief.FINAL_PRICE", "deck_brief.OFFER_STACK"),
+    "signature": (
+        "intake.json.title", "intake.json.pain_points", "intake.json.story",
+        "intake.json.teaching_steps", "intake.json.signature_frame",
+    ),
+}
 
 #: Version-aware legacy migration: version-1 records stored the upsell flags,
 #: their declined reasons, and RUN_MODE in inconsistent locations. Each
@@ -394,6 +452,9 @@ LEGACY_ALIASES = {
         "deck_brief.MOTION_GRAPHICS_DECLINED_REASON",
         "MOTION_GRAPHICS_DECLINED_REASON"),
     "run_mode": ("deck_brief.RUN_MODE", "RUN_MODE", "run_mode"),
+    "ollama_plan": ("OLLAMA_PLAN", "ollama_plan"),
+    "deepseek_variant": ("DEEPSEEK_VARIANT", "deepseek_variant"),
+    "openrouter_model": ("OPENROUTER_MODEL", "openrouter_model"),
     "presentation_type": ("deck_brief.PRESENTATION_TYPE", "PRESENTATION_TYPE"),
 }
 
@@ -485,6 +546,91 @@ def _same_answer(a, b) -> bool:
     return norm(a) == norm(b)
 
 
+#: "in 8 weeks": a time the person stated in the offer list, never a guess.
+_STATED_TIME_RE = re.compile(
+    r"\b(?:in|within)\s+((?:(?:just|only|about|under)\s+)?"
+    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)"
+    r"[\s-]+(?:day|week|month|hour|session)s?)\b", re.IGNORECASE)
+
+_PEOPLE_WHO_WORDS = {"mostly_women": "Mostly women", "mostly_men": "Mostly men",
+                     "even_mix": "An even mix of women and men"}
+
+#: wanted flag -> its tick on question 10.
+_WANT_TICKS = {"WANT_SALES_CHECKOUT": "sales_checkout", "WANT_VSL_PAGE": "vsl_page",
+               "WANT_EMAIL_SEQUENCES": "emails", "WANT_MOTION_GRAPHICS": "motion"}
+
+
+def _plain_answers(intake: dict) -> dict:
+    """{qid: value} from answers that are plain values or {"value": ...}."""
+    return {qid: (v.get("value", "") if isinstance(v, dict) else v)
+            for qid, v in (intake.get("answers") or {}).items()}
+
+
+def _settle_new_set(intake: dict) -> None:
+    """Put a new-set record's answers in their canonical places, once.
+
+    The live worker files an answer by the first two parts of storeOn, so the
+    pace lands under the key "json"; a flat-answers payload lands in
+    deck_brief. The proof rows (<id>_tap) move out of the answers into
+    answer_taps: they say how an answer was given and are not answers."""
+    said = _plain_answers(intake)
+    if said.get("goal") not in NEW_SET_GOALS or "answer_taps" in intake:
+        return
+    for section in ("deck_brief", "pre_presentation_capture", "intake", "derived_field_provenance"):
+        if not isinstance(intake.get(section), dict):
+            intake[section] = {}
+    brief, pre, root = (intake[k] for k in ("deck_brief", "pre_presentation_capture", "intake"))
+    root.pop("json", None)
+    taps = {}
+    for qid, value in said.items():
+        home = CANONICAL_FIELD_PATHS.get(qid)
+        if home != f"deck_brief.{qid.upper()}":
+            brief.pop(qid.upper(), None)
+        if qid.endswith("_tap"):
+            try:
+                taps[qid[:-len("_tap")]] = json.loads(value)
+            except (TypeError, ValueError):
+                pass  # unreadable proof is no proof: the prover refuses the answer
+            del intake["answers"][qid]
+            root.pop(qid, None)
+        elif home and read_canonical(intake, home) is None:
+            _write_canonical(intake, home, value)
+    intake["answer_taps"] = taps
+
+    ticks = {t.strip() for t in str(said.get("deliverables") or "").split(",")}
+    for flag, tick in _WANT_TICKS.items():
+        pre.setdefault(flag, "yes" if tick in ticks else "no")
+    root.setdefault("pick_for_me", "yes")
+
+    derived = intake["derived_field_provenance"]
+    for field in ("GROUNDED_CONTENT", "HOOK_SEED"):
+        if not pre.get(field):
+            pre[field] = said.get("topic") or ""
+            derived[field] = {"source": "topic", "rule": (
+                "Derived from the topic answer: this path asks no offer name or promise.")}
+    if said.get("people_who") in _PEOPLE_WHO_WORDS:
+        pre["REPRESENTATION_MIX"] = _PEOPLE_WHO_WORDS[said["people_who"]]
+        derived["REPRESENTATION_MIX"] = {"source": "people_who", "rule": (
+            "The person's own pick for who is in the pictures.")}
+    stated = _STATED_TIME_RE.search(str(said.get("offer_stack") or ""))
+    if stated and not brief.get("TIME_TO_RESULT"):
+        brief["TIME_TO_RESULT"] = stated.group(1)
+        derived["TIME_TO_RESULT"] = {"source": "offer_stack", "rule": (
+            "The time the person stated in what the buyer gets.")}
+
+
+def required_fields_for(intake: dict) -> tuple:
+    """The required list for this record: the old set's, or this person's path."""
+    goal = read_canonical(intake, "intake.json.goal")
+    if goal not in NEW_SET_GOALS:
+        return REQUIRED_CANONICAL_FIELDS
+    signature = read_canonical(
+        intake, "pre_presentation_capture.PRESENTATION_TYPE") == "signature"
+    return (NEW_SET_REQUIRED["always"]
+            + (NEW_SET_REQUIRED["offer"] if goal == "buy_offer" or signature else ())
+            + (NEW_SET_REQUIRED["signature"] if signature else ()))
+
+
 def migrate_intake(intake: dict) -> dict:
     """Migrate a legacy (pre-contract / version-1) intake record IN PLACE.
 
@@ -501,6 +647,7 @@ def migrate_intake(intake: dict) -> dict:
     if not isinstance(intake, dict):
         raise ContractMigrationError(
             "migration refused: intake is not an object")
+    _settle_new_set(intake)
     version = intake.get("schema_version")
     if version == INTAKE_CONTRACT_VERSION:
         return intake
@@ -556,7 +703,7 @@ def validate_intake_completeness(intake: dict) -> list:
     but falsy-LOOKING answer ('no', 'false', 0, False) is a REAL answer and is
     never reported missing; only absent/None/blank is."""
     missing = []
-    for path in REQUIRED_CANONICAL_FIELDS:
+    for path in required_fields_for(intake):
         if read_canonical(intake, path) is None:
             missing.append(path)
     return missing
@@ -1157,17 +1304,165 @@ def write_intake_file(run_dir: pathlib.Path, intake: dict) -> pathlib.Path:
     """
     _require_grounded_deck_type(intake)
     _require_grounded_run_mode(intake)
-    _promote_anti_fabrication_fields(intake)
     migrate_intake(intake)
+    _promote_anti_fabrication_fields(intake)
     missing = validate_intake_completeness(intake)
     if missing:
         raise IntakeIncompleteError(
             "intake incomplete -- required canonical fields missing or empty "
             f"(contract v{INTAKE_CONTRACT_VERSION}): {', '.join(missing)}")
     out = run_dir / "working" / "copy" / "intake.json"
+    # Before intake.json: a retry stops once intake.json exists.
+    _write_signature_record(out.parent / "sp_intake.json", intake)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(intake, indent=2, ensure_ascii=False), encoding="utf-8")
     return out
+
+
+# ===========================================================================
+# The Signature answers as one block for Skill 51's prover
+# ===========================================================================
+
+class SignatureIntakeError(RuntimeError):
+    """The Signature answers could not be signed on this computer. Nothing was
+    written, so the next try starts clean."""
+
+
+def _load_prover():
+    """Skill 51's own prover, beside this repo or in the bound installation."""
+    bound = next((os.environ[k] for k in ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG")
+                  if os.environ.get(k)), None)
+    if bound is None:
+        bound = "/data/.openclaw" if os.path.isdir("/data/.openclaw") else "~/.openclaw"
+    root = pathlib.Path(bound).expanduser()
+    for base in (*pathlib.Path(__file__).resolve().parents, root / "skills",
+                 root / "workspace" / "skills"):
+        path = base / "51-signature-presentation" / "scripts" / "prove_sp_intake.py"
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("prove_sp_intake", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    return None
+
+
+def _signature_block(qid: str, text: str, parts: list) -> tuple:
+    """(answer_provenance entry, turn or None) for one of the eight answers.
+
+    parts = [(tap, saved answer, shown text)]. The entry is confirmed only when
+    every part was typed, or shown and tapped, and still says the same thing."""
+    origins = {tap.get("origin") for tap, _, _ in parts}
+    good = origins <= {"client", "client_confirmed"} and all(
+        tap.get("at") and tap.get("value") == saved
+        and (tap["origin"] == "client" or shown) for tap, saved, shown in parts)
+    block = {"client_text": text, "origin": "client", "confirmed_by_client": good,
+             "confirmation": "direct" if good else None}
+    if origins != {"client"}:
+        block["origin"] = "client_confirmed" if "client_confirmed" in origins else "agent_authored"
+        block["shown_text"] = " / ".join(str(shown) for _, _, shown in parts if shown).strip()
+        times = [str(tap.get("at")) for tap, _, _ in parts if tap.get("at")]
+        block["tapped_at"] = max(times) if times else ""
+    if not good:
+        return block, None
+    return block, {"question_id": qid, "screen": parts[0][0].get("id"),
+                   "asked_at": min(tap.get("asked_at") or tap["at"] for tap, _, _ in parts),
+                   "validated_at": max(tap["at"] for tap, _, _ in parts)}
+
+
+def _signature_record(prover, intake: dict) -> dict:
+    """The eight answers and the frame as ONE signed record."""
+    said, taps = _plain_answers(intake), intake["answer_taps"]
+
+    def saw(qid):
+        """(tap, saved answer, shown text); a typed answer shows itself."""
+        tap = {**taps.get(qid, {}), "id": qid}
+        value = said.get(qid) or ""
+        shown = tap.get("shown") if tap.get("origin") == "client_confirmed" else value
+        if shown != value and value != "no":
+            shown = ""  # what was shown is not what was saved
+        return tap, value, shown
+
+    def ideas(qid):
+        """(other ideas were shown, part): the person tapped one of the ideas,
+        typed their own, or tapped the button that says they need none."""
+        tap, value, self_shown = saw(qid)
+        listed = [str(i) for i in tap.get("ideas") or []]
+        if tap.get("origin") == "client_confirmed":
+            shown = " / ".join(listed) or str(tap.get("button") or "")
+        else:
+            shown = self_shown
+        return bool(listed), (tap, value, shown)
+
+    title_ideas, title_part = ideas("title")
+    name_ideas, name_part = ideas("named_methodology")
+    name = said.get("named_methodology") or ""
+    offer = [saw(q) for q in ("offer_name", "final_price", "offer_stack")]
+    answers = {
+        "q1": (said.get("title") or "", [title_part]),
+        "q2": ("yes" if title_ideas else "no", [title_part]),
+        "q3": (said.get("pain_points") or "", [saw("pain_points")]),
+        "q4": (said.get("story") or "", [saw("story")]),
+        "q5": (said.get("teaching_steps") or "", [saw("teaching_steps")]),
+        "q6": (", ".join(x for x in ("yes" if name_ideas else "no", name) if x), [name_part]),
+        "q7": ("{}. Price: {}. What the buyer gets: {}".format(*(v for _, v, _ in offer)), offer),
+        "q8": (said.get("client_notes") or "", [saw("client_notes")]),
+    }
+    commit_id = "rec_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    provenance, turns = {}, []
+    for qid, (text, parts) in answers.items():
+        provenance[qid], turn = _signature_block(qid, text, parts)
+        if turn:
+            turns.append(turn)
+    turns.sort(key=lambda t: t["validated_at"])
+    for number, turn in enumerate(turns, 1):
+        turn["turn"] = number
+    texts = {qid: text for qid, (text, _) in answers.items()}
+    return {
+        "deck_type": prover.DECK_TYPE,
+        "committed_at": datetime.now(timezone.utc).isoformat(),
+        "source": "presentation-interview-app",
+        "record_committed_atomically": True,
+        "record_commit_ids": commit_id,
+        "one_block": True,
+        "mode": "IN-DEPTH",  # the mini app has one interview and asks all eight
+        "delivery": {"mode": "one_block", "record_committed_atomically": True},
+        "signature_frame": said.get("signature_frame") or "",
+        **texts,
+        "answers": texts,
+        "offer_token_ledger": [said["offer_name"]] if said.get("offer_name") else [],
+        "answer_provenance": provenance,
+        "turn_ledger_provenance": prover.sign_turn_ledger(turns, prover.DECK_TYPE, commit_id),
+    }
+
+
+def _write_signature_record(dest: pathlib.Path, intake: dict) -> None:
+    """Write sp_intake.json for a finished new-set Signature interview.
+
+    Only a record the prover passes is written. When it does not pass, the
+    reasons go in intake["signature_check"] and no block is written, so the
+    bridge asks for the eight answers in chat, as it does today."""
+    if (intake.get("presentation_type") != "signature" or "answer_taps" not in intake
+            or dest.is_file()):
+        return
+    prover = _load_prover()
+    if prover is None:
+        raise SignatureIntakeError(
+            "The Signature answers are safe but could not be checked: Skill 51 is not "
+            "on this computer yet. Install it, and this picks up by itself.")
+    try:
+        record = _signature_record(prover, intake)
+    except prover.KeyConfigError as exc:
+        raise SignatureIntakeError(
+            "The Signature answers are safe but could not be signed: this computer has "
+            "no signing key yet. Add it, and this picks up by itself.") from exc
+    problems = prover.evaluate(record)
+    intake["signature_check"] = {"passed": not problems, "problems": [m for _, m in problems]}
+    if problems:
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_suffix(".json.part")
+    part.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(part, dest)
 
 
 def write_ledger(run_dir: pathlib.Path, intake: dict) -> pathlib.Path:
@@ -1230,6 +1525,7 @@ _DRIVER_ENVELOPE_FORMAT = "sp-intake-transcript-v1"
 # that list it is the source of record. Otherwise the page's own generated set
 # (../pages/questions.json) is. Neither is ever replaced by an invented prompt.
 _QUESTIONS_JSON = pathlib.Path(__file__).resolve().parent.parent / "pages" / "questions.json"
+_FIELDS_JSON = pathlib.Path(__file__).resolve().parent.parent / _CONTRACT_PROJECTION_RELPATH
 _MARKUP_TAG_RE = re.compile(r"<[^>]+>")
 _QUESTION_NOT_RECORDED = "(question text not recorded for {qid})"
 
@@ -1349,6 +1645,15 @@ def _page_questions() -> dict:
     return out
 
 
+def _old_set_questions() -> dict:
+    """qid -> the old set's prompt, for a session that started on the old set."""
+    try:
+        fields = json.loads(_FIELDS_JSON.read_text(encoding="utf-8"))["fields"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    return {f["id"]: _strip_markup(f["old_prompt"]) for f in fields if f.get("old_prompt")}
+
+
 def _question_map(intake: dict):
     """The resolved qid -> prompt map, plus the source the transcript must name.
 
@@ -1358,6 +1663,8 @@ def _question_map(intake: dict):
     session = _session_questions(intake)
     page = _page_questions()
     merged = dict(page)
+    if "goal" not in (intake.get("answers") or {}):  # only the new set asks the goal
+        merged.update(_old_set_questions())
     merged.update(session)
     if session:
         return merged, "the intake record's own question payload"
@@ -1395,6 +1702,9 @@ def cmd(args) -> int:
         # caller can tell the client WHICH answer to fix.
         print(f"error: {exc}", file=sys.stderr)
         return 4
+    except SignatureIntakeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 5
     if args.verbose:
         print(f"wrote {ipath}")
         print(f"wrote {lpath}")
