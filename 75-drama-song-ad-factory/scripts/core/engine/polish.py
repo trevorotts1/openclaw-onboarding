@@ -325,7 +325,7 @@ SamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
   }
 }
 """
-AT_ONCE = 5                    # pictures in one go: it holds them all in memory until it ends
+PICTURES_A_GO = 5              # it holds them all in memory until it ends
 #: "Centred" is another number on an Intel Mac, and the script's own name for it only knows that one.
 CENTRED = 1 if platform.machine() == "arm64" else 2
 
@@ -340,11 +340,11 @@ def _drawn(texts, frames, width, height, folder, started):
     pictures, shown = {}, []
     for first, after in zip(edges, edges[1:]):
         now = [t for start, end, t in on if start <= first < end]
-        name = hashlib.sha256(json.dumps([width, height, now]).encode()).hexdigest()[:20] + ".png"
+        name = hashlib.sha256(json.dumps([width, height, now]).encode()).hexdigest() + ".png"
         pictures[name] = {"file": str(folder / ("." + name)), "texts": now}
         shown.append("file %s\nduration %.6f\n" % (name, (after - first) / FPS))
     todo = [name for name in pictures if not (folder / name).is_file()]
-    for some in (todo[n:n + AT_ONCE] for n in range(0, len(todo), AT_ONCE)):
+    for some in (todo[n:n + PICTURES_A_GO] for n in range(0, len(todo), PICTURES_A_GO)):
         job = folder / "job.json"
         song._write_json(job, {
             "width": width, "height": height, "bottom": _look(width, height)["bottom_margin_px"],

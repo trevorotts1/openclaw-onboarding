@@ -422,7 +422,7 @@ def test_the_mac_draws_one_picture_for_every_change_on_the_screen(tools, tmp_pat
         at += float(long)
     assert at == pytest.approx(90, abs=0.01) and all(len(said) == 1 for said in texts.values())
     assert off_beat(shown, doc["words"]) == [] and told["captions"] == len(shown)
-    assert len(jobs) == -(-len(texts) // polish.AT_ONCE) > 1
+    assert len(jobs) == -(-len(texts) // polish.PICTURES_A_GO) > 1
     assert (told["engine"], told["says"]) == (PLAIN, polish._line("polish-plain", {}))
 
 
