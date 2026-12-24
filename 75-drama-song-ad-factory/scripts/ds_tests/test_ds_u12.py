@@ -49,7 +49,7 @@ SKILL_74 = SKILL.parent / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.
 sys.path[:0] = [str(CORE), str(SKILL.parent / "shared-utils")]
 
 import kie_counter                                                   # noqa: E402
-from engine import ledger, sender                                    # noqa: E402
+from engine import ledger, sender, tv_drama                          # noqa: E402
 from engine.testing.fake_kie import FakeClock, FakeKie              # noqa: E402
 
 pytestmark = pytest.mark.skipif(not SKILL_74.is_file(), reason="Skill 74 is not beside this copy")
@@ -607,6 +607,97 @@ def test_u12_f2_a_prompt_over_the_longest_length_is_still_refused(gated, in_word
 def test_u12_f3_every_other_user_of_skill_74_keeps_the_shortest_length(gated):
     run = gated(lambda model: MADE_BY[model][1])
     assert other_skills_get(run) == dict.fromkeys(run.asks, "prompt_below_floor")
+    assert run.kie.sends == []
+
+
+# ── U12-V1: TV drama voice lines, with Skill 74's prompt gate on ─────────────
+VOICE_MODEL = "elevenlabs/text-to-dialogue-v3"
+
+
+def voice_cap():
+    """The voice model's longest length, from Skill 68's list (combined over all lines)."""
+    doc = json.loads((SKILL.parent / "68-kie-audio" / "models.json").read_text("utf-8"))
+    return next(e["caps"]["combined_text_max_chars"] for e in doc["entries"]
+                if e["canonical_model_id"] == VOICE_MODEL)
+
+
+class VoiceKie(FakeKie):
+    """Publishes the dialogue field's longest length as the registry does: in words."""
+
+    def answer(self, method, path, body):
+        status, data, *more = super().answer(method, path, body)
+        where = urllib.parse.urlparse(path).path
+        model = urllib.parse.unquote(where[len("/api/v1/models/"):-len("/schema")])
+        if where.endswith("/schema") and model == VOICE_MODEL:
+            asks = data["data"]["openapi"]["paths"]["/api/v1/jobs/createTask"]["post"]["requestBody"][
+                "content"]["application/json"]["schema"]["properties"]["input"]
+            asks["properties"] = {"dialogue": {"type": "array",
+                "description": "Maximum %d characters" % voice_cap(),
+                "items": {"type": "object", "properties": {
+                    "text": {"type": "string"}, "voice": {"type": "string"}}}}}
+        return (status, data, *more)
+
+
+def tv_voice_request(words):
+    """A voice request built the way engine/tv_drama.py builds one line."""
+    info = tv_drama.voice_model()
+    line = {"id": "L001", "speaker": "MAYA", "words": words, "feeling": "quiet", "gap_s": 0.4}
+    return tv_drama.voice_request(line, info["voices"][0], info)
+
+
+def voice_run(studio, monkeypatch, request, test_off=None):
+    run = studio(kie_class=VoiceKie)
+    monkeypatch.delenv("KIE_PROMPT_POLICY_TEST_OFF")
+    if test_off is not None:
+        monkeypatch.setenv("KIE_PROMPT_POLICY_TEST_OFF", test_off)
+    run.plan(("voice-01", "sound", {"request": request}))
+    return run, run.engine()
+
+
+@pytest.mark.parametrize("test_off", [None, "0"])
+def test_u12_v1_a_tv_voice_line_leaves_with_the_gate_on(studio, monkeypatch, test_off):
+    assert voice_cap() == 5000 and tv_drama.voice_model()["max_chars"] == 5000
+    request = tv_voice_request("I counted every dollar.")
+    run, end = voice_run(studio, monkeypatch, request, test_off)
+    assert end.items["voice-01"]["status"] == "done"
+    assert len(run.kie.sends) == 1 and run.kie.sends[0]["model"] == VOICE_MODEL
+    assert run.kie.sends[0]["input"] == request["input"]      # exactly one createTask, word for word
+
+    monkeypatch.delattr(sender._skill_74(), "_prompt_gate")   # the fix, taken away again
+    broken, end = voice_run(studio, monkeypatch, request, test_off)
+    assert broken.kie.sends == []
+    assert (end.items["voice-01"].get("error") or "").split(":")[0] == "prompt_missing"
+
+
+def test_u12_v1_dialogue_over_the_combined_longest_length_is_refused(studio, monkeypatch):
+    cap, voice = voice_cap(), tv_drama.voice_model()["voices"][0]
+    over = tv_voice_request("x" * 3000)
+    over["input"]["dialogue"].append({"text": "y" * (cap - 3000 + 1), "voice": voice})
+    run, end = voice_run(studio, monkeypatch, over)
+    assert run.kie.sends == []                                # refused before any createTask
+    assert (end.items["voice-01"].get("error") or "").split(":")[0] == "prompt_above_max"
+
+    at = tv_voice_request("x" * 3000)                         # the cap itself, over two lines
+    at["input"]["dialogue"].append({"text": "y" * (cap - 3000), "voice": voice})
+    run, end = voice_run(studio, monkeypatch, at)
+    assert end.items["voice-01"]["status"] == "done" and len(run.kie.sends) == 1
+
+
+@pytest.mark.parametrize("dialogue", [[], [{"voice": "v"}], [{"text": "   ", "voice": "v"}]])
+def test_u12_v1_an_empty_dialogue_is_refused_as_missing(studio, monkeypatch, dialogue):
+    request = tv_voice_request("I counted every dollar.")
+    request["input"]["dialogue"] = dialogue
+    run, end = voice_run(studio, monkeypatch, request)
+    assert run.kie.sends == []
+    assert (end.items["voice-01"].get("error") or "").split(":")[0] == "prompt_missing"
+
+
+def test_u12_v1_a_direct_skill_74_adapter_is_unchanged(studio, monkeypatch):
+    run = studio(kie_class=VoiceKie)
+    monkeypatch.delenv("KIE_PROMPT_POLICY_TEST_OFF")
+    adapter = sender._skill_74().__mro__[1](sleep=lambda s: None, now=run.clock.time)
+    got = adapter.cmd_submit(tv_voice_request("I counted every dollar."))
+    assert got["state"] == "fail" and got["error"]["code"] == "prompt_missing"
     assert run.kie.sends == []
 
 
