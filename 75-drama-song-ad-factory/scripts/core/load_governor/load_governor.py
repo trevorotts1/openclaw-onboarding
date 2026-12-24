@@ -16,11 +16,9 @@ advice a builder can skip.
                        consumed them and its output is verified; never deliverables;
                        every deletion logged, a failed one prints WARNING.
 4. kie_request(fn)     KIE pacing, two separate limiters (references/kie-rate-limit.md):
-                       generation=True  NEW generation requests (submit/create) draw from one
-                         20-per-rolling-15-s file-lock token bucket, shared across processes,
-                         one bucket per KIE key. One number everywhere (plan S-13,
-                         Trevor November 23): 20 requests per 15 seconds, a little
-                         under KIE's documented 20 per 10 s.
+                       generation=True  NEW generation requests (submit/create) draw from the
+                         one counter every skill shares, shared-utils/kie_counter.py: KIE's
+                         own 20 per rolling 10 s, one count per KIE key.
                        generation=False status polls, health, record-info, preflight, save use
                          a gentler per-process limiter (default 1 request/s,
                          DSAF_KIE_POLL_INTERVAL_S) and never touch the generation bucket.
@@ -37,7 +35,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -47,15 +44,31 @@ import threading
 import time
 from pathlib import Path
 
+
+def _find_shared_utils():
+    """shared-utils/ in a repo checkout or an installed skills folder (same order as the other skills)."""
+    dirs = [p / "shared-utils" for p in Path(__file__).resolve().parents]
+    if os.environ.get("OPENCLAW_SKILLS_DIR"):
+        dirs.append(Path(os.environ["OPENCLAW_SKILLS_DIR"]) / "shared-utils")
+    dirs += [Path.home() / ".openclaw" / "skills" / "shared-utils", Path("/data/.openclaw/skills/shared-utils")]
+    for d in dirs:
+        if (d / "kie_counter.py").is_file():
+            return str(d)
+    raise ImportError("shared-utils/kie_counter.py not found: no KIE job may start uncounted. "
+                      "Install or update the onboarding skills.")
+
+
+sys.path.append(_find_shared_utils())     # last, so nothing there can hide a module of this skill
+from kie_counter import (  # noqa: E402,F401  (the one counter; this module only passes it on)
+    DIR_ENV, KIE_MAX, KIE_WINDOW_S, key_tag, kie_acquire, shared_dir)
+
 CAP_ENV = "DSAF_HEAVY_SLOTS"        # heavy-job cap; default 2
-DIR_ENV = "DSAF_GOVERNOR_DIR"       # shared dir override (tests); default below
 DEFAULT_CAP = 2
 MIN_FREE_PCT = 30.0
 POLL_S = 15.0
 MAX_WAIT_S = 20 * 60
 NICE = 10
 MAX_THREADS = 4
-KIE_MAX, KIE_WINDOW_S = 20, 15.0    # KIE: 20 NEW generation requests / 15 s per account (S-13)
 POLL_ENV = "DSAF_KIE_POLL_INTERVAL_S"   # gentle limiter for polls/health; default 1 s
 POLL_DEFAULT_S = 1.0
 
@@ -68,13 +81,6 @@ class LoadGovernorError(Exception):
 
 class HeavyJobTimeout(LoadGovernorError):
     pass
-
-
-def shared_dir():
-    d = os.environ.get(DIR_ENV)
-    p = Path(d) if d else Path.home() / ".cache" / "drama-song-ad-factory"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
 
 
 def slot_cap():
@@ -314,41 +320,6 @@ class KieRateLimitError(LoadGovernorError):
     pass
 
 
-def key_tag():
-    """Bucket name per KIE key (hash only; the key itself is never written)."""
-    k = os.environ.get("KIE_API_KEY", "")
-    return hashlib.sha256(k.encode()).hexdigest()[:12] if k else "nokey"
-
-
-def kie_acquire(max_req=KIE_MAX, window_s=KIE_WINDOW_S, sleep=time.sleep, clock=time.time):
-    """Block until this process may send one NEW generation request (rolling
-    window; all processes sharing this KIE key share stamps.json under flock)."""
-    d = shared_dir() / "kie-rate" / key_tag()
-    d.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(d / "bucket.lock"), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        while True:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            try:
-                st = d / "stamps.json"
-                try:
-                    stamps = json.loads(st.read_text())
-                except (OSError, ValueError):
-                    stamps = []
-                now = clock()
-                stamps = [t for t in stamps if now - t < window_s]
-                if len(stamps) < max_req:
-                    stamps.append(now)
-                    st.write_text(json.dumps(stamps))
-                    return
-                wait = stamps[0] + window_s - now
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            sleep(max(0.05, wait))
-    finally:
-        os.close(fd)
-
-
 _poll_last = [0.0]
 _poll_lock = threading.Lock()
 
@@ -384,7 +355,7 @@ def is_rate_limited(result):
 def kie_request(fn, label="kie", *, generation=False, retries=6, backoff_s=2.0,
                 is_limited=is_rate_limited, sleep=time.sleep, acquire=None):
     """Run one KIE request. generation=True (submit/create task) draws from the
-    20-per-10-s bucket; anything else uses the gentle poll limiter.
+    shared counter (kie_counter); anything else uses the gentle poll limiter.
     429 / rate-limit reply: the request did NOT run and is not queued. Back off
     2,4,8.. s and resubmit; after `retries` raise KieRateLimitError naming the
     job. A 429 is never counted as submitted and a job is never dropped silently."""

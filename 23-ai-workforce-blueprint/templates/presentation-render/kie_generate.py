@@ -23,11 +23,12 @@ scripts/shared-script-authority.json; both headers say the same thing):
     render_deck.py, not build_deck.py, and Skill 06 (ghl_media.py, ghl_image_stage.py)
     calls it for non-deck page images with no Presentations run directory and no nonce.
     Porting the gate would make every Skill 06 call exit 2, so it is not ported.
-  * DIFFERENT ON PURPOSE - no kie_tasks.py lifecycle. This twin keeps its own wave submit
-    (20 per 10 seconds), waits 5 minutes after the last submit, then polls one task at a
-    time every 60 seconds for up to 100 passes. The canonical copy has no initial wait and
-    polls every pending task round-robin every 60 seconds with a 6,000 second deadline.
-    This twin has no kie_tasks.py beside it, so it stays self-contained.
+  * DIFFERENT ON PURPOSE - no kie_tasks.py lifecycle. This twin keeps its own submit loop and
+    its own round-robin poll loop (one pass looks at every open task; first look at once, then
+    every 5 seconds; up to 100 minutes). The canonical copy submits and polls through
+    kie_tasks.py. This twin has no kie_tasks.py beside it, so it stays self-contained.
+  * SAME, ported here (spec 02 R17): every submit waits for a turn at the shared KIE counter
+    every skill uses (shared-utils/kie_counter.py). No copy keeps its own count.
   * SAME as build_deck.py (declared 2026-10-05): the result download is an authenticated GET
     (Bearer + browser User-Agent), because an unauthenticated GET returned HTTP 403 live.
     The canonical role-library kie_generate.py does the same (identical _download).
@@ -72,8 +73,11 @@ ENGLISH/LATIN-ONLY PIN: every prompt that renders copy MUST carry the mandatory 
        Chinese/CJK or non-Latin characters anywhere. Render the copy spelled correctly,
        letter-for-letter. No garbled, misspelled, or invented text."
 
-RATE CAP: 20 requests / 10 seconds per KIE.ai docs. This script submits in waves of 20
-          with a 10-second sleep between waves.
+RATE CAP: KIE allows 20 new generation requests per rolling 10 seconds for the whole account.
+          Every submit waits for a turn at the shared counter every skill uses
+          (shared-utils/kie_counter.py).
+LOOKS:    each task is looked at 5 seconds after it is sent, then every 5 seconds; one pass looks at
+          every open task and each picture is saved as soon as it is ready.
 
 ENDPOINTS (VERIFIED 2026-06-16, live 200):
     Submit:  POST https://api.kie.ai/api/v1/jobs/createTask
@@ -144,12 +148,34 @@ MODEL_T2I, MODEL_I2I = _image_models()  # catalog-resolved import-time snapshot
 ASPECT_RATIO = "16:9"
 RESOLUTION   = "2K"
 
-RATE_CAP_REQUESTS = 20
-RATE_CAP_WINDOW_S = 10
+INITIAL_POLL_WAIT_S = 5     # first look 5 s after a submit (spec 02 R19)
+POLL_INTERVAL_S     = 5     # then every 5 s; one pass looks at all open tasks
+POLL_429_SLOW_S     = 80    # a look answered 429 waits this long before its next try
+MAX_POLL_PASSES     = 1200  # 1200 passes at 5 s = 100 minutes
 
-INITIAL_POLL_WAIT_S = 300   # 5 minutes after final submit
-POLL_INTERVAL_S     = 60
-MAX_POLL_PASSES     = 100
+
+def _import_kie_counter():
+    """shared-utils/kie_counter.py: the ONE counter every skill on this computer uses."""
+    import importlib.util
+    here = Path(__file__).resolve().parent
+    repo_root = None
+    for anc in here.parents:
+        if (anc / "shared-utils" / "kie_counter.py").is_file():
+            repo_root = anc
+            break
+    for d in (os.environ.get("SHARED_UTILS_DIR", "").strip(),
+              str(repo_root / "shared-utils") if repo_root else "",
+              os.path.expanduser("~/.openclaw/skills/shared-utils"),
+              "/data/.openclaw/skills/shared-utils"):
+        if d and (Path(d) / "kie_counter.py").is_file():
+            spec = importlib.util.spec_from_file_location(
+                "kie_counter_s51", str(Path(d) / "kie_counter.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)  # type: ignore
+            return mod
+    raise RuntimeError(
+        "shared-utils/kie_counter.py not found: refusing to send KIE jobs uncounted. "
+        "Install or update the onboarding skills.")
 
 # ---------------------------------------------------------------------------
 # Secrets-file resolution (HIGH-3 fix)
@@ -345,6 +371,15 @@ class AuthError(Exception):
     re-submit. FIX-6: a 401/403 raised as AuthError is never treated as transient."""
 
 
+class RateLimited(Exception):
+    """KIE said 429: outside the reply as HTTP 429, or inside the body `code` of
+    an HTTP 200. It did NOT run and is not queued; send it again later."""
+
+
+class CreditsOut(RuntimeError):
+    """KIE said 402: the account's credits are out (a person decides what next)."""
+
+
 def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None) -> dict:
     """Minimal HTTP helper; returns parsed JSON response. Raises on non-200."""
     if DEAD_ENDPOINT_FRAGMENT in url:
@@ -361,7 +396,7 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             raw = resp.read().decode()
-            return json.loads(raw)
+            reply = json.loads(raw)
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
             # PERMANENT auth failure (FIX-6): never transient, never retried.
@@ -373,6 +408,10 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
                 "the Authorization: Bearer header format, and that the key is not "
                 "locked/rate-blocked by the provider."
             ) from exc
+        if exc.code == 429:
+            raise RateLimited(f"HTTP 429 {method} {url}") from exc
+        if exc.code == 402:
+            raise CreditsOut(f"HTTP 402 {method} {url}: KIE credits are out") from exc
         body_text = exc.read().decode(errors="replace")
         raise RuntimeError(
             f"HTTP {exc.code} {method} {url}\n"
@@ -381,6 +420,17 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
             "you have wired the DEAD endpoint. This script only uses /api/v1/jobs/createTask.\n"
             "Check your call site."
         ) from exc
+    # KIE answers HTTP 200 and still puts 429, 402, 401 or 403 in the body `code`. Always read it.
+    _body_code = reply.get("code") if isinstance(reply, dict) else None
+    if _body_code == 429:
+        raise RateLimited(f"KIE code 429 {method} {url}")
+    if _body_code == 402:
+        raise CreditsOut(f"KIE code 402 {method} {url}: KIE credits are out")
+    if _body_code in (401, 403):
+        raise AuthError(
+            f"KIE code {_body_code} {method} {url}\nResponse: {json.dumps(reply)}\n"
+            "Permanent auth failure — do NOT re-submit.")
+    return reply
 
 
 def _expected_ratio_and_minwidth(slide: dict):
@@ -492,8 +542,51 @@ def _submit_slide(slide: dict, api_key: str) -> str:
     return task_id
 
 
+def poll_task_once(task_id: str, api_key: str) -> dict:
+    """Single recordInfo status check for ONE task.
+
+    Returns {"state": "success", "result_url": resultUrls[0]} on success or
+    {"state": <in-flight>, "result_url": None} while waiting. Raises
+    RuntimeError on a terminal FAIL state, AuthError on 401/403, RateLimited
+    on 429 — the caller looks again later.
+    """
+    url = f"{POLL_URL}?taskId={task_id}"
+    resp = _http_json("GET", url, api_key)
+    data = resp.get("data", {})
+    state = str(data.get("state", "")).lower()
+
+    if state == "success":
+        result_json_str = data.get("resultJson")
+        if not result_json_str:
+            raise RuntimeError(
+                f"taskId {task_id}: state=success but resultJson is missing.\n"
+                f"Full response: {json.dumps(resp)}"
+            )
+        try:
+            result_obj = json.loads(result_json_str)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"taskId {task_id}: resultJson is not valid JSON: {exc}") from exc
+        urls = result_obj.get("resultUrls", []) or []
+        if not urls:
+            raise RuntimeError(
+                f"taskId {task_id}: resultJson parsed but resultUrls is empty.\n"
+                f"Parsed resultJson: {json.dumps(result_obj)}"
+            )
+        return {"state": "success", "result_url": urls[0]}
+
+    if state in ("fail", "failed", "error", "cancelled"):
+        fail_code = data.get("failCode", "unknown")
+        fail_msg = data.get("failMsg", "no message")
+        raise RuntimeError(
+            f"taskId {task_id}: terminal state '{state}'. "
+            f"failCode={fail_code} failMsg={fail_msg}"
+        )
+    return {"state": state, "result_url": None}
+
+
 def _poll_task(task_id: str, api_key: str) -> str:
-    """Poll recordInfo until success/fail. Returns resultUrls[0] on success."""
+    """Legacy serial poll kept for backward callers; new code uses poll_task_once."""
     url = f"{POLL_URL}?taskId={task_id}"
     for attempt in range(MAX_POLL_PASSES):
         resp = _http_json("GET", url, api_key)
@@ -605,109 +698,147 @@ def main():
 
     _guardrail_scan_prompts(slides)
 
+    counter = _import_kie_counter()
+
+    def _submit_with_counter(slide: dict) -> tuple:
+        """Wait for a turn at the shared counter, then send. A 429 (outside or in
+        the body) is not this slide's fault: it waits for a new turn and is sent
+        again; no count of 429s ever fails it."""
+        while True:
+            counter.kie_acquire(key=api_key)
+            try:
+                return _submit_slide(slide, api_key)
+            except RateLimited:
+                print(f"  {slide.get('slide', '?')} 429 — back in line for a new turn", flush=True)
+                continue
+
     # ------------------------------------------------------------------
-    # Phase 1: Submit in waves of RATE_CAP_REQUESTS
+    # Phase 1: Submit every slide, paced by the shared KIE counter
     # ------------------------------------------------------------------
     task_map: dict[str, dict] = {}   # taskId -> slide dict
 
     print(f"\n=== KIE.ai generate — {len(slides)} slides ===")
     print(f"Submit endpoint: {CREATE_URL}")
-    print(f"Rate cap: {RATE_CAP_REQUESTS} per {RATE_CAP_WINDOW_S}s\n")
+    print(f"Rate cap: {counter.KIE_MAX} per {counter.KIE_WINDOW_S:g}s, the shared counter every "
+          f"skill uses; first look {INITIAL_POLL_WAIT_S}s after a submit, then every "
+          f"{POLL_INTERVAL_S}s\n")
 
-    for wave_start in range(0, len(slides), RATE_CAP_REQUESTS):
-        wave = slides[wave_start : wave_start + RATE_CAP_REQUESTS]
-        print(f"--- Submitting wave: slides {wave_start+1}–{wave_start+len(wave)} ---")
+    for wave_start in range(0, len(slides)):
+        slide = slides[wave_start]
+        slide_name = slide.get("slide", f"slide-{wave_start+1:02d}")
+        try:
+            task_id = _submit_with_counter(slide)
+            task_map[task_id] = slide
+            print(f"  SUBMITTED {slide_name} -> taskId={task_id}")
+        except AuthError as exc:
+            # FIX-6 — fail-fast on auth errors: a 401/403 is PERMANENT, so EVERY
+            # remaining slide would fail identically. Abort the run now (one clear
+            # diagnosis) instead of burning the whole wave budget on guaranteed
+            # failures. No backoff, no re-submit.
+            print(f"FATAL: {exc}", file=sys.stderr)
+            print("A 401/403 is a permanent auth failure — no slide can submit. "
+                  "Fix the KIE_API_KEY / Authorization header, do NOT retry.",
+                  file=sys.stderr)
+            sys.exit(2)
+        except CreditsOut as exc:
+            print(f"FATAL: {exc}", file=sys.stderr)
+            print("KIE said this account is out of credits. Top up, then run again.",
+                  file=sys.stderr)
+            sys.exit(2)
+        except Exception as exc:
+            print(f"  SUBMIT ERROR {slide_name}: {exc}", file=sys.stderr)
+            # record as failed with sentinel
+            slide["_submit_error"] = str(exc)
 
-        for slide in wave:
-            slide_name = slide.get("slide", f"slide-{wave_start+1:02d}")
-            try:
-                task_id = _submit_slide(slide, api_key)
-                task_map[task_id] = slide
-                print(f"  SUBMITTED {slide_name} -> taskId={task_id}")
-            except AuthError as exc:
-                # FIX-6 — fail-fast on auth errors: a 401/403 is PERMANENT, so EVERY
-                # remaining slide would fail identically. Abort the run now (one clear
-                # diagnosis) instead of burning the whole wave budget on guaranteed
-                # failures. No backoff, no re-submit.
-                print(f"FATAL: {exc}", file=sys.stderr)
-                print("A 401/403 is a permanent auth failure — no slide can submit. "
-                      "Fix the KIE_API_KEY / Authorization header, do NOT retry.",
-                      file=sys.stderr)
-                sys.exit(2)
-            except Exception as exc:
-                print(f"  SUBMIT ERROR {slide_name}: {exc}", file=sys.stderr)
-                # record as failed with sentinel
-                slide["_submit_error"] = str(exc)
-
-        if wave_start + RATE_CAP_REQUESTS < len(slides):
-            print(f"  Sleeping {RATE_CAP_WINDOW_S}s (rate cap window)...")
-            time.sleep(RATE_CAP_WINDOW_S)
-
-    # ------------------------------------------------------------------
-    # Phase 2: Initial wait before polling
-    # ------------------------------------------------------------------
     if not task_map:
         print("FATAL: no tasks submitted successfully.", file=sys.stderr)
         sys.exit(1)
 
-    print(f"\nAll waves submitted. Waiting {INITIAL_POLL_WAIT_S}s before first poll...")
+    # ------------------------------------------------------------------
+    # Phase 2: Look at every open task in one pass; repeat every POLL_INTERVAL_S.
+    # Each ready picture is downloaded the moment it is seen (spec 02 R19).
+    # ------------------------------------------------------------------
+    print(f"\nAll submitted. First look in {INITIAL_POLL_WAIT_S}s, then every {POLL_INTERVAL_S}s...")
     time.sleep(INITIAL_POLL_WAIT_S)
 
-    # ------------------------------------------------------------------
-    # Phase 3: Poll and download
-    # ------------------------------------------------------------------
     failed: list[str] = []
     succeeded: list[str] = []
+    pending = dict(task_map)         # taskId -> slide
+    not_before = {tid: 0.0 for tid in pending}   # a look answered 429 waits longer
+    started = time.time()
+    deadline = started + MAX_POLL_PASSES * POLL_INTERVAL_S
+    while pending:
+        if time.time() >= deadline:
+            for task_id, slide in list(pending.items()):
+                nm = slide.get("slide", task_id)
+                print(f"  FAIL {nm}: not ready after {MAX_POLL_PASSES * POLL_INTERVAL_S}s",
+                      file=sys.stderr)
+                failed.append(nm)
+                pending.pop(task_id)
+            break
+        for task_id, slide in list(pending.items()):
+            if time.time() < not_before[task_id]:
+                continue
+            slide_name = slide.get("slide", task_id)
+            try:
+                status = poll_task_once(task_id, api_key)
+            except RateLimited:
+                # A look answered 429: look again later, slower; no slide fails.
+                print(f"  {slide_name} look 429 — next look in {POLL_429_SLOW_S}s", flush=True)
+                not_before[task_id] = time.time() + POLL_429_SLOW_S
+                continue
+            except Exception as exc:
+                print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
+                failed.append(slide_name)
+                pending.pop(task_id)
+                continue
+            if status.get("state") != "success":
+                continue
+            pending.pop(task_id)
+            result_url = status.get("result_url")
+            out_path = renders_dir / f"{slide_name}.png"
+            try:
+                print(f"  SUCCESS {slide_name} state=success, resultUrls[0]={result_url}")
+                _download(result_url, out_path, api_key)
 
-    for task_id, slide in task_map.items():
-        slide_name = slide.get("slide", task_id)
-        out_path   = renders_dir / f"{slide_name}.png"
-        print(f"\nPolling {slide_name} (taskId={task_id})...")
-
-        try:
-            result_url = _poll_task(task_id, api_key)
-            print(f"  SUCCESS state=success, resultUrls[0]={result_url}")
-            _download(result_url, out_path, api_key)
-
-            # Verify the file is a real PNG (check magic bytes)
-            with open(out_path, "rb") as f:
-                magic = f.read(8)
-            if magic[:4] != b"\x89PNG":
-                raise RuntimeError(
-                    f"Downloaded file does not appear to be a PNG "
-                    f"(magic bytes: {magic[:8].hex()}). "
-                    f"Check KIE resultUrls[0] is a direct image URL."
-                )
-
-            # POST-DOWNLOAD ASPECT/2K + OCR verification (prompt_gate) — PRESENTATIONS-ONLY
-            # (opt-in via KIE_PROMPT_GATE=presentations). Skipped for shared callers (GHL,
-            # funnel, etc.) whose renders are not English-only 16:9 2K, so their behavior is
-            # unchanged. When enabled: a non-16:9 / sub-2K response, or rendered text that
-            # does not match the approved copy, fails the slide instead of shipping distorted
-            # or garbled.
-            extra = ""
-            if prompt_gate is not None and prompt_gate.presentations_gate_enabled():
-                exp_ratio, min_w = _expected_ratio_and_minwidth(slide)
-                dims = prompt_gate.verify_aspect_ratio(
-                    out_path, expected_ratio=exp_ratio, min_width=min_w, slide_id=slide_name)
-                readback = prompt_gate.ocr_readback(out_path, slide.get("copy"), slide_id=slide_name)
-                if readback.get("checked") and readback.get("matched") is False:
+                # Verify the file is a real PNG (check magic bytes)
+                with open(out_path, "rb") as f:
+                    magic = f.read(8)
+                if magic[:4] != b"\x89PNG":
                     raise RuntimeError(
-                        f"OCR readback: rendered text does not match approved copy "
-                        f"(unreadable/garbled: {readback.get('misses')}). Re-render this slide."
+                        f"Downloaded file does not appear to be a PNG "
+                        f"(magic bytes: {magic[:8].hex()}). "
+                        f"Check KIE resultUrls[0] is a direct image URL."
                     )
-                ocr_note = ("ocr=match" if readback.get("matched")
-                            else ("ocr=engine-absent" if not readback.get("available")
-                                  else "ocr=recorded"))
-                extra = f", {dims['width']}x{dims['height']}, {ocr_note}"
 
-            file_size = out_path.stat().st_size
-            print(f"  DOWNLOADED -> {out_path} ({file_size:,} bytes, PNG verified{extra})")
-            succeeded.append(slide_name)
+                # POST-DOWNLOAD ASPECT/2K + OCR verification (prompt_gate) — PRESENTATIONS-ONLY
+                # (opt-in via KIE_PROMPT_GATE=presentations). Skipped for shared callers (GHL,
+                # funnel, etc.) whose renders are not English-only 16:9 2K, so their behavior is
+                # unchanged.
+                extra = ""
+                if prompt_gate is not None and prompt_gate.presentations_gate_enabled():
+                    exp_ratio, min_w = _expected_ratio_and_minwidth(slide)
+                    dims = prompt_gate.verify_aspect_ratio(
+                        out_path, expected_ratio=exp_ratio, min_width=min_w, slide_id=slide_name)
+                    readback = prompt_gate.ocr_readback(out_path, slide.get("copy"), slide_id=slide_name)
+                    if readback.get("checked") and readback.get("matched") is False:
+                        raise RuntimeError(
+                            f"OCR readback: rendered text does not match approved copy "
+                            f"(unreadable/garbled: {readback.get('misses')}). Re-render this slide."
+                        )
+                    ocr_note = ("ocr=match" if readback.get("matched")
+                                else ("ocr=engine-absent" if not readback.get("available")
+                                      else "ocr=recorded"))
+                    extra = f", {dims['width']}x{dims['height']}, {ocr_note}"
 
-        except Exception as exc:
-            print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
-            failed.append(slide_name)
+                file_size = out_path.stat().st_size
+                print(f"  DOWNLOADED -> {out_path} ({file_size:,} bytes, PNG verified{extra})")
+                succeeded.append(slide_name)
+            except Exception as exc:
+                print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
+                failed.append(slide_name)
+        if pending:
+            time.sleep(POLL_INTERVAL_S)
 
     # Also mark any that failed at submit time
     for slide in slides:
