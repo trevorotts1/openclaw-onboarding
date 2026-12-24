@@ -440,12 +440,11 @@ def _summary(block):
 def _end(run, out, here, body, card_id):
     """The run is over. The board calls a card done only from "review", and only with something to
     show for it, so the finished video goes on it first. Without one it just stays in Delivered."""
+    files = "/api/tasks/%s/deliverables" % card_id
     video = next((i["file"] for i in reversed(list(run.items.values()))
                   if i["kind"] == "join" and i["file"]), None)
-    if video:
-        out.enqueue_deliverable(card_id, out.workspace, video, "Your video")   # the same one: once
-        if out.flush()["pending"]:
-            raise OSError("the board did not take the video yet")
+    if video and video not in [f["path"] for f in out.sender("GET", files, None)[1]]:
+        out.sender("POST", files, {"deliverable_type": "file", "title": "Your video", "path": video})
     for status in ("review", "done"):
         if out.sender("PATCH", here, dict(body, status=status))[0] != 200:
             break

@@ -1268,13 +1268,14 @@ def test_the_chat_was_first_and_the_card_is_put_right(board, root):
     assert run.decisions["money-01"]["status"] == "open" and board.closing("money-01") is None
 
 
-@pytest.mark.parametrize("trouble", ["lost", 500, 401, 429, "slow", "gone"])
+@pytest.mark.parametrize("trouble", ["lost", 500, 401, 429, "slow", "gone", "video"])
 def test_a_board_in_trouble_never_holds_up_a_run_and_gets_its_one_card_later(
         board, root, monkeypatch, capfd, trouble):
     monkeypatch.setenv("MC_API_TOKEN", "not-a-real-token")
     run, back = with_delivery(root[0], "r1"), threading.Event()
     board.trouble = lambda n, what: None if back.is_set() else (
-        back.wait(60) and None if trouble == "slow" else trouble)
+        back.wait(60) and None if trouble == "slow" else trouble if trouble != "video" else
+        500 if what == "POST" and "/api/tasks/" in board.log[n - 1][1] else None)
     if trouble == "gone":
         monkeypatch.setenv("CC_BASE_URL", "http://127.0.0.1:9")
     with FakeKie() as kie:
