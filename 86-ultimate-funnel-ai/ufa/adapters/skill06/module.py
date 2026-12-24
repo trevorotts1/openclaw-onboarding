@@ -17,8 +17,8 @@ from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 from . import blocks, steps as step_actions
 from .bridge import Skill6Bridge, Skill6CallError, clip
-from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, STEP_KIND, SUCCESS, Ctx,
-                     check_direct, https_ok, id_ok, read_back_split, recipe_error, require_id, safe_name, seo_payload,
+from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, STEP_KIND, SUCCESS,
+                     UNFINISHED_KIND, Ctx, check_direct, https_ok, id_ok, read_back_split, recipe_error, require_id, safe_name, seo_payload,
                      steps_of, time_ok, utcnow)
 
 # The same words ufa.studio.quizview marks; it imports this package, so the rule is written here too.
@@ -185,11 +185,23 @@ class Skill06:
     def _save_history(self, ctx, command, page_key, version, revision, body):
         return self._save_state(ctx, command, INSTALL_KIND, f"{ctx.run_id}:{page_key}:{version}:r{revision}", body)
 
-    def _current_body(self, ctx, page_key, version, *, fallback=False):
-        rec = self.store.get(ctx.client_id, CURRENT_KIND, f"{ctx.run_id}:{page_key}:{version}")
-        if rec:
-            return rec["body"], True
-        if fallback and version == "B":
+    def _save_unfinished(self, ctx, command, page_key, version, body):
+        """It counts until the next finished install, which gives this page a newer record than `after`."""
+        finished = self.store.get(ctx.client_id, CURRENT_KIND, f"{ctx.run_id}:{page_key}:{version}")
+        self._save_state(ctx, command, UNFINISHED_KIND, f"{ctx.run_id}:{page_key}:{version}",
+                         {**body, "after": finished["revision"] if finished else 0})
+
+    def _current_body(self, ctx, page_key, version, page_id):
+        """The blocks that are on the page now, and whether they are this same version's."""
+        record_id = f"{ctx.run_id}:{page_key}:{version}"
+        finished = self.store.get(ctx.client_id, CURRENT_KIND, record_id)
+        left = self.store.get(ctx.client_id, UNFINISHED_KIND, record_id)
+        if left and left["body"]["after"] != (finished["revision"] if finished else 0):
+            left = None
+        for rec in filter(None, (left, finished)):
+            if page_id in (None, rec["body"].get("page_id")):
+                return rec["body"], True
+        if page_id is not None and version == "B":
             rec = self.store.get(ctx.client_id, CURRENT_KIND, f"{ctx.run_id}:{page_key}:A")
             if rec:
                 return rec["body"], False
@@ -496,7 +508,11 @@ class Skill06:
                 raise Skill6CallError("refused", "The chooser script for the main page is empty.", failure_code="invalid_input",
                                       retry="never", recovery="Write the chooser script (F43) first, then install the main page.")
 
-        current, same_version = self._current_body(ctx, page_key, version, fallback=inputs["page_id"] is not None)
+        current, same_version = self._current_body(ctx, page_key, version, inputs["page_id"])
+        if inputs["page_id"] is None and current and "after" in current and inputs.get("funnel_id") in (None, current["funnel_id"]) \
+                and (inputs["page_name"], inputs["path"]) == (current["page_name"], current["path"]):
+            # the same page asked for again after a failed read-back or look: it goes on the draft already made, not on a second one
+            inputs = {**inputs, "page_id": current["page_id"], "funnel_id": current["funnel_id"]}
         if inputs["page_id"] is not None and current is None:
             raise Skill6CallError("refused", "The page already holds code blocks, but its block plan is not stored.",
                                   failure_code="missing_prerequisite", retry="never",
@@ -560,6 +576,10 @@ class Skill06:
                 raise Skill6CallError("failed", "Skill 6 gave no preview address to read the page back from.",
                                       failure_code="check_failed", retry="after_reconcile",
                                       recovery="Read the page through Skill 6 before trying again.")
+            self._save_unfinished(ctx, command, page_key, version, {
+                "page_key": page_key, "version": version, "page_revision": revision, "funnel_id": funnel_id, "funnel_name": funnel_name,
+                "page_id": page_id, "page_name": inputs["page_name"], "path": inputs["path"], "preview_address": preview_address,
+                "blocks": out_blocks})
             readback_rel = f"{evidence_base}/readback"
             rb = self._read_back(command, ctx, preview_address, [b["marker"] for b in out_blocks],
                                  readback_rel, f"{safe_name(page_key)}-{version}-r{revision}", page_id)
@@ -568,9 +588,13 @@ class Skill06:
                 self._look(command, ctx, page_key, version, revision, look_only=True)  # this revision is installed: looked at, never repaired
         except Skill6CallError as exc:
             note = ""
-            if live and current and same_version:
-                restored, why = self._restore_blocks(command, ctx, current, start_url=start_url, seo=seo,
+            finished = self.store.get(ctx.client_id, CURRENT_KIND, f"{ctx.run_id}:{page_key}:{version}")
+            if live and finished and finished["body"]["page_id"] == page_id:
+                restored, why = self._restore_blocks(command, ctx, finished["body"], start_url=start_url, seo=seo,
                                                      evidence_base=evidence_base, tag=f"r{revision}")
+                if restored:
+                    self._save_unfinished(ctx, command, page_key, version, {
+                        **finished["body"], "page_name": inputs["page_name"], "path": inputs["path"]})
                 note = (" The draft's " + why + ".") if restored else (" " + why + ".")
             details = dict(exc.details) if isinstance(exc.details, dict) else {}
             details.update({"page_id": page_id, "funnel_id": funnel_id, "installed": [x["name"] for x in out_blocks]})

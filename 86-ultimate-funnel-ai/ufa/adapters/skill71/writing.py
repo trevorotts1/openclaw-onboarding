@@ -7,9 +7,12 @@ confirmed answers one of them, and a question with no answer is asked: nothing i
 """
 from __future__ import annotations
 
+import re
+
 # most pictures of the owner's one layout shows, by copy form; tests/PAGEWRITER holds these equal to the ten layouts
 PICTURES = {"standard": 13, "long-form": 15}
 FEWEST_PICTURES = 4  # the writer may show one picture in more than one place
+FEWEST_DELIVERABLES = 5  # Section 7 of both copy specs lists 5 to 10 of them; tests/PAGEWRITER holds this equal to theirs
 
 QUESTIONS = (
     ("business_name", "What is your business or brand name, exactly as it should appear on your pages?"),
@@ -18,7 +21,7 @@ QUESTIONS = (
     ("audience", "Who is this for? Describe the person who needs it most."),
     ("offer_transformation", "What will be different for someone after they use it?"),
     ("pains", "What are the three biggest problems it solves for them? Short phrases are fine, with a ; between them."),
-    ("deliverables", "What does the buyer actually get? List each thing, with a ; between them."),
+    ("deliverables", f"What does the buyer actually get? List at least {FEWEST_DELIVERABLES} separate things, with a ; between them."),
     ("funnel_shape", "Will buyers choose one offer, a few packages, or levels that build on each other?"),
     ("logo_colors", "What are the colors of your logo? Send two at least, as color codes, like #1A2B3C and #FFFFFF."),
     ("design_style", "Which look do you want for your pages: A Block, B Circle, or C Hybrid?"),
@@ -58,10 +61,18 @@ def answers(offer_body):
     return {name: value for name, value in found.items() if value}
 
 
+def _too_few(known):
+    """What the owner is told before the question about what the buyer gets when the list is too short: the writer may add nothing to it."""
+    things = [one for one in re.split(r"\n|;|,(?=\s)", known.get("deliverables") or "") if one.strip(" -*•")]  # as Skill 71 parts them
+    return f"You named {len(things)} so far, and the page needs {FEWEST_DELIVERABLES}. " if 0 < len(things) < FEWEST_DELIVERABLES else ""
+
+
 def missing(known, page_kind, form):
     """The questions the owner still has to answer. With no kind chosen yet (`page_kind` None) a sales page's own are named as such."""
     wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (picture_question(form),)
-    left = [{"name": name, "question": text} for name, text in wanted if name not in known]
+    few = _too_few(known)
+    left = [{"name": name, "question": few + text if name == "deliverables" else text} for name, text in wanted
+            if name not in known or (few and name == "deliverables")]
     if not left:
         return []
     if page_kind is None:

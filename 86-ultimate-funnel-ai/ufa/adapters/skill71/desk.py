@@ -13,6 +13,7 @@ page. Exit 0: done. Exit 1: refused, one plain line for each reason.
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,6 +24,9 @@ import urllib.request
 from pathlib import Path
 
 HOSTED = re.compile(r"(?:storage\.googleapis\.com/msgsndr|assets\.cdn\.filesafe\.space)/([A-Za-z0-9_-]+)/media/([A-Za-z0-9_.-]+)")
+# The form the library gives an owner now. It names no account, so the account's own library is asked whose file it is.
+LIBRARY = re.compile(r"files\.leadconnectorhq\.com/file/([A-Za-z0-9]+)/([^\s/?#]+)")
+LIBRARY_LIST = "https://services.leadconnectorhq.com/medias/files"
 MOST_BYTES = 25_000_000
 WRITING = "writing"
 NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts")  # answers that no sentence of the page is made from
@@ -42,6 +46,13 @@ class Stop(Exception):
     def __init__(self, *lines):
         super().__init__("; ".join(lines))
         self.lines = lines
+
+
+class SameAddress(urllib.request.HTTPRedirectHandler):
+    """The account's key goes to the address it is for: an answer that sends it on to another is refused."""
+
+    def redirect_request(self, *_):
+        return None
 
 
 def read(path):
@@ -206,6 +217,36 @@ class Desk:
                          "pictures": {name: rule for name, rule in shown.items() if name not in drawn}, "drawn": drawn})
         return assemble, intake, chosen, rows
 
+    def own_picture(self, given):
+        """The picture's address with this account's id in it, or None when the file is not in the account's own library."""
+        account, hosted, listed = self.facts["location_id"], HOSTED.search(given), LIBRARY.search(given)
+        if not hosted and listed:
+            hosted = HOSTED.fullmatch(f"storage.googleapis.com/msgsndr/{self.library_path(*listed.groups())}")
+        return f"https://storage.googleapis.com/msgsndr/{account}/media/{hosted.group(2)}" if hosted and hosted.group(1) == account else None
+
+    def library_path(self, file_id, name):
+        """Where the account's own library keeps this file (`<account>/media/<file>`), or None when it does not hold it."""
+        key, account = os.environ.get("GOHIGHLEVEL_API_KEY", "").strip(), self.facts["location_id"]
+        if not key:
+            raise Stop("I cannot look in your media library, because the key of your Convert & Flow account is not here. Link Convert & Flow again.")
+        # A search by name also looks in the library's folders. The address spells a name in its own way, so its longest whole word is asked for.
+        word, offset, more = max(re.findall(r"[^\W_]+", urllib.parse.unquote(name).rpartition(".")[0] or name), key=len, default=""), 0, True
+        while more:
+            asked = urllib.parse.urlencode({"altType": "location", "altId": account, "type": "file", "limit": 1000, "offset": offset, "query": word})
+            try:
+                with urllib.request.build_opener(SameAddress).open(urllib.request.Request(f"{LIBRARY_LIST}?{asked}", headers={
+                        "Authorization": f"Bearer {key}", "Version": "2021-07-28", "Accept": "application/json", "User-Agent": "Mozilla/5.0"}),
+                        timeout=60) as answer:
+                    files = json.load(answer)["files"]
+            except (OSError, ValueError, KeyError) as why:
+                raise Stop(f"Your Convert & Flow media library could not be read ({type(why).__name__}), so I cannot tell whether your pictures "
+                           "are in it. Ask for this page again.") from None
+            for one in files:
+                if one.get("_id") == file_id and one.get("altId") == account and one.get("bucketName") == "msgsndr" and not one.get("deleted"):
+                    return one.get("path")
+            offset, more = offset + len(files), len(files) == 1000
+        return None
+
     def pictures(self):
         from PIL import Image
 
@@ -215,24 +256,23 @@ class Desk:
             if not address:
                 continue
             words = re.sub(r"\s+", " ", line.replace(address.group(0), " ")).strip(" -:|,;")
-            hosted = HOSTED.search(address.group(0))
-            if not hosted or hosted.group(1) != self.facts["location_id"]:
+            own = self.own_picture(address.group(0))
+            if not own:
                 stopped.append(f"This picture is not in your own Convert & Flow media library: {address.group(0)[:120]}")
             elif not words:
                 stopped.append(f"Say in a few words what this picture shows: {address.group(0)[:120]}")
             else:
-                found.append((f"https://storage.googleapis.com/msgsndr/{hosted.group(1)}/media/{hosted.group(2)}", words[:200]))
+                found.append((own, words[:200]))
         if stopped:
             raise Stop(*stopped)
         if len(found) < self.facts["fewest_pictures"]:
             raise Stop(f"This page needs at least {self.facts['fewest_pictures']} of your own pictures, and {len(found)} were given.")
         logo = self.facts["answers"].get("logo_picture")
         if logo:
-            hosted = HOSTED.search(logo)
-            if not hosted or hosted.group(1) != self.facts["location_id"]:
+            own = self.own_picture(logo)
+            if not own:
                 raise Stop(f"Your logo is not in your own Convert & Flow media library: {logo[:120]}")
-            found.append((f"https://storage.googleapis.com/msgsndr/{hosted.group(1)}/media/{hosted.group(2)}",
-                          f"{self.facts['answers']['business_name']} logo"))
+            found.append((own, f"{self.facts['answers']['business_name']} logo"))
         entries = []
         for number, (address, words) in enumerate(found, 1):
             try:
@@ -286,7 +326,9 @@ class Desk:
             json.dumps(said, indent=2, ensure_ascii=False),
             "Claim nothing the owner did not say: no result, number, guarantee, deadline, quote, name or event. "
             + ("" if said.get("proof") else "No proof was given, so the page shows none. ")
-            + ("" if said.get("founder_story") else "No founder story was given, so the letter speaks only from the answers above and invents no scene."),
+            + ("" if said.get("founder_story") else "No founder story was given, so the letter speaks only from the answers above and invents no scene. ")
+            + "What the owner did not give is left out, and no line says so: never write `[MISSING INPUT ...]`, 'not supplied' or any other "
+            "stand-in in a file, whatever a guide below says.",
             "## The sections, their work and their limits",
             json.dumps(limits, indent=1, ensure_ascii=False),
             "## copy/internal-manuscript.md",
@@ -297,6 +339,7 @@ class Desk:
             + f". The first section and part 5 of the letter name the offer exactly: {offer}. Count the words and characters before you answer.",
             "## copy/public-copy.md",
             "The same public words without a section heading, a part heading, a CTA marker or any note. One text on each paragraph, in page order: "
+            "an item's title and its text are two paragraphs, never `<title>: <text>` on one line. "
             f"every line the copy manifest uses stands here word for word. Each button is `[<its words>]({link})` on its own line, its short line under it. "
             "A numbered step is `1. <text>`, and its `number` in the manifest is then `1.`. The closing headline and the footer's name stand at the end."
             + (f" One whole sentence outside section 1 names {offer}." if temperature in ("warm", "hot") else ""),

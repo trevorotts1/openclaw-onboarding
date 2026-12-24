@@ -243,6 +243,7 @@ class TestMediaAndLook(unittest.TestCase):
         # Skill 6's real upload code in the real child; only the network is played.
         played = ("import io, urllib.request\n"
                   "def served(request, timeout=None):\n"
+                  "    assert request.get_header('User-agent'), 'Convert & Flow refuses a request under the name of Python itself (1010)'\n"
                   "    open('sent', 'ab').write(request.data)\n"
                   "    answer = io.BytesIO(b'{\"fileId\": \"file-1\", \"url\": \"https://media.example.com/file-1\"}')\n"
                   "    answer.getcode = lambda: 200\n"

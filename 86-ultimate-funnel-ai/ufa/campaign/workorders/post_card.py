@@ -58,11 +58,18 @@ def _auth_headers(token, secret="", raw=None):
     return headers
 
 
+class _SameAddress(urllib.request.HTTPRedirectHandler):
+    """Command Center's token goes to Command Center only: a redirect is an answer here, and is never followed."""
+
+    def redirect_request(self, *_):
+        return None
+
+
 def _urllib_request(method, url, headers, body, timeout):
     """One JSON request; raises BoardUnreachable when no HTTP answer comes back."""
     req = urllib.request.Request(url, data=body, headers={**headers, **host_header_for(url)}, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(_SameAddress).open(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", "replace")
             status = resp.getcode()
     except urllib.error.HTTPError as exc:

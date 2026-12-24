@@ -14,7 +14,7 @@ for entry in (str(ENGINE), str(HERE)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
-from ufa.core.contracts import records  # noqa: E402
+from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
 from ufa.adapters.skill06 import blocks  # noqa: E402
 from _world import World  # noqa: E402
 
@@ -106,6 +106,41 @@ class TestChangeLater(unittest.TestCase):
             self.assertEqual("https://www.example.com/preview/page-2", w.readbacks()[0]["preview_url"])
             self.assertEqual("page-2", res["details"]["page_id"])
             self.assertEqual("page-2", w.store.get("client-a", "skill06_current", "run-a:solo:B")["body"]["page_id"])
+
+    def test_a_version_b_installed_on_its_own_page_goes_whole_onto_a_second_page(self):
+        code = two_blocks()
+        with World() as w:
+            w.seed_installed(code)
+            w.seed_page_revision(code, version="B")
+            self.assertEqual("done", w.module.handle(w.install_ask(version="B", page_id="page-2"))["state"])
+            w.fake.requests.clear()
+            res = w.module.handle(w.install_ask(version="B", page_id="page-3", command_id="command-2", request_key="request-2"))
+            self.assertEqual("done", res["state"], res["message"])
+            calls = w.recipe_calls("pages.install_code")
+            self.assertEqual(["solo-b01", "solo-b02"], [c["inputs"]["code_id"] for c in calls])
+            self.assertTrue(all("/page-builder/page-3" in c["inputs"]["start_url"] for c in calls))
+            self.assertEqual("https://www.example.com/preview/page-3", w.readbacks()[0]["preview_url"])
+
+    def test_after_a_failed_look_the_next_install_goes_on_the_same_page_and_never_makes_a_second(self):
+        failed = stand_ins.ModuleStandIn("skill71", outputs={"page.check": {
+            "page_key": "solo", "version": "A", "revision": 1, "passed": False, "failing_lines": ["line 4: no clear focal point"],
+            "look_receipt": contract_tests.shape("look_receipt", status="failed", average=7.5,
+                                                 failing_lines=["line 4: no clear focal point"], automatic_fails=[])}})
+        for named in (True, False):
+            with self.subTest(named=named), World(skill71=failed) as w:
+                w.seed_page_revision(two_blocks())
+                first = w.module.handle(w.install_ask())
+                self.assertEqual("failed", first["state"])
+                self.assertIsNone(w.store.get("client-a", "skill06_current", "run-a:solo:A"))
+                w.module.skill71 = stand_ins.ModuleStandIn("skill71", now=w.now)
+                w.seed_page_revision(two_blocks(STYLE2))
+                w.fake.requests.clear()
+                page = first["details"]["page_id"]
+                res = w.module.handle(w.install_ask(revision=2, page_id=page if named else None, command_id="command-2", request_key="request-2"))
+                self.assertEqual(("done", page), (res["state"], res["details"].get("page_id")), res["message"])
+                self.assertEqual([], w.recipe_calls("funnels.create"))
+                self.assertTrue(all(f"/page-builder/{page}" in c["inputs"]["start_url"] and not c["inputs"]["append"]
+                                    for c in w.recipe_calls("pages.install_code")))
 
     def test_a_failed_block_on_a_new_page_stays_an_unpublished_draft(self):
         code = two_blocks()

@@ -41,6 +41,7 @@ def _upload(a):
         req.add_header("Authorization", "Bearer " + pit)
         req.add_header("Version", ghl_media.GHL_MEDIA_VERSION)
         req.add_header("Content-Type", content_type)
+        req.add_header("User-Agent", "Mozilla/5.0")  # Python's own name is refused there (error code 1010)
         try:
             with urllib.request.urlopen(req, timeout=a.get("timeout", 300)) as resp:
                 code, raw = resp.getcode(), resp.read().decode("utf-8", "replace")

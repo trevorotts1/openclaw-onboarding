@@ -111,9 +111,9 @@ def problem(state, failure_code, message, recovery):
             "recovery_action": line_text(recovery)}
 
 
-def call(host, argv, *, folder=None, timeout=600):
+def call(host, argv, *, folder=None, timeout=600, **more):
     """One child process through the host. A question that never came back raises NoAnswer."""
-    answer = host.run_child([str(a) for a in argv], folder=folder, timeout_seconds=int(timeout))
+    answer = host.run_child([str(a) for a in argv], folder=folder, timeout_seconds=int(timeout), **more)
     if answer.get("timed_out") or answer.get("exit_code") in (-1, -9, 124, 137):
         raise NoAnswer(Path(str(argv[1])).name if len(argv) > 1 else "the child process")
     return answer

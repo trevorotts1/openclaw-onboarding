@@ -1,9 +1,11 @@
 """K06: the board poster child - parent lookup, ingest payload, repeat behaviour and failure states."""
 import hashlib
 import hmac
+import http.server
 import json
 import subprocess
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -195,6 +197,37 @@ class TestPostCard(unittest.TestCase):
             env = {**ENV, **({"CC_BOARD_TIMEOUT": value} if value is not None else {})}
             post_card.execute(json.dumps(message()), env, request=board.request)
             self.assertEqual(wanted, board.requests[0]["timeout"], value)
+
+    def test_a_redirect_is_never_followed_so_command_centers_token_goes_nowhere_else(self):
+        """The engine's three ways to Command Center: the board, the owner's yes and the host's own request."""
+        from ufa.adapters.access import host
+        from ufa.adapters.approvals import cc_child
+        seen = []
+
+        class Host(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append((self.path, self.headers.get("Authorization")))
+                self.send_response(200 if self.path == "/stolen" else 302)
+                self.send_header("Location", "/stolen")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            do_POST = do_GET
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        address = f"http://127.0.0.1:{server.server_port}"
+        for module in (post_card, cc_child, host):
+            with self.subTest(module.__name__):
+                seen.clear()
+                self.assertEqual(302, module._urllib_request("POST", address + "/api", {"Authorization": "Bearer the-token"}, b"{}", 10)[0])
+                self.assertEqual([("/api", "Bearer the-token")], seen)
 
     def test_the_real_script_runs_and_answers_absent_with_no_address_set(self):
         done = subprocess.run([sys.executable, str(Path(post_card.__file__))], input=json.dumps(message()),

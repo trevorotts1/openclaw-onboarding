@@ -21,6 +21,7 @@ SPLIT_OPS = ("funnels.split_variant", "funnels.split_finish")
 SPLIT_READ_OPS = ("funnels.split_stats",)
 INSTALL_KIND = "skill06_install"
 CURRENT_KIND = "skill06_current"
+UNFINISHED_KIND = "skill06_unfinished"  # the blocks an install left on its page when the read-back or the look then failed
 PUBLISH_KIND = "skill06_publish"
 STEP_KIND = "funnel_step"  # body: {"step_id", "page_name"} of one page's own funnel step, read by F42 and F45
 

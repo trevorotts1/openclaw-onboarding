@@ -54,10 +54,20 @@ class Writing(unittest.TestCase):
         self.assertEqual(writing.answers(colours), {"brand_colors": "#112233, #FFFFFF", "logo_colors": "#112233, #FFFFFF"})
         self.assertEqual(writing.answers(offer(brand_colors="navy", logo_colors="orange")), {"brand_colors": "navy", "logo_colors": "orange"})
         self.assertEqual(writing.answers(offer(logo_colors="orange, navy")), {"brand_colors": "orange, navy", "logo_colors": "orange, navy"})
-        said = {name: "said" for name in [*needed, "page_pictures"]}
+        said = {**{name: "said" for name in [*needed, "page_pictures"]}, "deliverables": "a class; a workbook; a recipe card, a call\n- a certificate"}
         self.assertEqual(writing.missing(said, "opt_in", "long-form"), [])
         self.assertEqual(writing.missing(said, None, "standard"), [], "a page that sells asks its own three once its kind is known")
         self.assertEqual(names(said, "sales"), ["price", "checkout_url", "checkout_price"])
+
+    def test_a_list_too_short_for_the_page_is_asked_for_again(self):
+        for form in ("standard", "long-form"):
+            spec = desk.read(SKILL_71 / f"references/copy-specs/{form}-v6.json")
+            counted = [one["min"] for part in spec["sections"] for one in part.get("element_counts", []) if one["element"] == "inclusion_bullets"]
+            self.assertEqual(counted, [writing.FEWEST_DELIVERABLES])
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "page_pictures": "said", "deliverables": "a class; a workbook; a call"}
+        asked = writing.missing(said, "opt_in", "long-form")[0]
+        self.assertEqual(asked["name"], "deliverables")
+        self.assertRegex(asked["question"], "^You named 3 so far, and the page needs 5. What does the buyer actually get")
 
     def test_a_host_with_no_page_worker_asks_nothing_and_goes_on_as_before(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -188,6 +198,85 @@ class Writing(unittest.TestCase):
             desk.write(Path(folder) / "writing/facts.json", {**told, "answers": {**told["answers"], "logo_picture": media % ("elsewhere", "logo")}})
             with self.assertRaisesRegex(desk.Stop, "Your logo is not in your own"):
                 desk.Desk(SKILL_71, folder).pictures()
+
+    def test_a_picture_under_the_librarys_new_address_is_looked_up_in_the_accounts_own_library(self):
+        """https://files.leadconnectorhq.com/file/<id>/<name> names no account, so only the library's own answer counts."""
+        import http.server
+        import os
+        import threading
+        import urllib.parse
+        from unittest import mock
+
+        from PIL import Image
+        drawn = io.BytesIO()
+        Image.new("RGB", (600, 200)).save(drawn, "PNG")
+        held = [{"_id": f"id{n}", "altId": "here", "bucketName": "msgsndr", "path": f"here/media/{n}.png", "name": f"My Bread_{n} (1).png"} for n in "abcd"]
+        held += [{**held[0], "_id": "moved", "altId": "elsewhere"}, {**held[0], "_id": "odd", "path": "elsewhere/media/a.png"},
+                 {**held[0], "_id": "gone", "deleted": True}]
+        asked, answers = [], {"status": 200}
+
+        class Library(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                query = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+                asked.append((self.path.partition("?")[0], self.headers["Authorization"], query))
+                files = [{"_id": "other"}] * 1000 if query.get("offset") == "0" else [one for one in held if query["query"] in one["name"].lower()]
+                self.send_response(answers["status"])
+                self.send_header("Location", "/stolen")
+                self.end_headers()
+                self.wfile.write(json.dumps({"files": files}).encode())
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Library)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        new = "https://files.leadconnectorhq.com/file/%s/%s"
+        good = [f"{new % ('id' + n, f'my-bread-{n}-1.png')} Bread {n}" for n in "abcd"]
+        opened = []
+
+        def pictures(lines, key="the-key", **answered):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"GOHIGHLEVEL_API_KEY": key}), \
+                    mock.patch.object(desk, "LIBRARY_LIST", f"http://127.0.0.1:{server.server_port}/medias/files", create=True), \
+                    mock.patch.object(desk.urllib.request, "urlopen", lambda address, **_: opened.append(address) or io.BytesIO(drawn.getvalue())):
+                desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 4, "answers": {
+                    "page_pictures": "\n".join(lines), "business_name": "Walk Bakery", **answered}})
+                return [one["ghl_media_url"] for one in desk.Desk(SKILL_71, folder).pictures()]
+
+        own = "https://storage.googleapis.com/msgsndr/here/media/%s.png"
+        self.assertEqual(pictures(good, logo_picture=good[0].partition(" ")[0]), [own % n for n in "abcd"])
+        self.assertEqual(opened, [own % n for n in "abcda"], "the logo is looked up the same way")
+        self.assertEqual({(path, key, query["altId"]) for path, key, query in asked}, {("/medias/files", "Bearer the-key", "here")})
+        for stranger in ("moved", "odd", "gone", "unknown"):  # another account's file, or one the library does not hold
+            with self.assertRaisesRegex(desk.Stop, "not in your own Convert & Flow media library"):
+                pictures([*good, f"{new % (stranger, 'my-bread-a-1.png')} Bread"])
+        with self.assertRaisesRegex(desk.Stop, "Link Convert & Flow again"):
+            pictures(good, key="")
+        asked.clear()
+        for answers["status"] in (302, 401):  # the key is never sent on, and an unread library is not a missing picture
+            with self.assertRaisesRegex(desk.Stop, "could not be read"):
+                pictures(good)
+        self.assertNotIn("/stolen", {path for path, *_ in asked})
+
+    def test_the_copy_guide_gives_a_title_its_own_paragraph_and_no_missing_fact_a_line(self):
+        """assemble.py wants every title as a sentence of its own; 'The Class: a two hour ...' on one line is refused."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {"run_id": "run-1", "answers": {"offer_name": "The Class", "business_name": "Walk Bakery"}})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+            intake = {"copy_version": "long-form", "page_kind": "opt_in", "traffic_temperature": "warm"}
+            with mock.patch.multiple(at_work, brand=mock.DEFAULT, layout=lambda: (assemble, intake, {"id": "one"}, []), pictures=lambda: []), \
+                    mock.patch.object(assemble.cp, "main_action", return_value={"target": "form-1", "label": "Join"}):
+                try:
+                    at_work.brief()
+                except (KeyError, OSError):
+                    pass  # the other guides need a whole run; the copy's is written first
+            guide = (Path(folder) / "writing/copy.md").read_text(encoding="utf-8")
+        self.assertIn("an item's title and its text are two paragraphs", guide)
+        self.assertIn("What the owner did not give is left out, and no line says so", guide)
 
     def test_the_first_button_is_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:

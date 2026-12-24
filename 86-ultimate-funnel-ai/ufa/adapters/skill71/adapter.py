@@ -499,7 +499,8 @@ class Skill71Adapter:
 
     def _desk(self, what, folder, run_dir, *rest):
         answer = skill71.call(self.host, [sys.executable, Path(__file__).with_name("desk.py"), what, folder, run_dir, *rest],
-                              folder=str(run_dir), timeout=self.timeout)
+                              folder=str(run_dir), timeout=self.timeout,
+                              optional_settings=("GOHIGHLEVEL_API_KEY",) if what == "brief" else ())  # it looks the owner's pictures up
         if answer.get("exit_code"):
             raise skill71.SkillRefused("the page's preparation", skill71.output_lines(answer), code="missing_prerequisite")
 
