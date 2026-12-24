@@ -216,6 +216,14 @@ cron_get() {
   fi
 }
 
+# Where the engine's keep-alive is switched on (install-keep-alive.sh), the bridge looks for a new
+# order once a minute: an order must be started within 2 minutes (R-POP-3).
+case "$PLATFORM" in contabo) OC_DIR="$SEL_ROOT" ;; *) OC_DIR="$SEL_ROOT/.openclaw" ;; esac
+ENGINE_ON=0
+if [ -f "$OC_DIR/drama-runs/.keep-alive-on" ]; then
+  ENGINE_ON=1; INTERVAL=60; [ -z "$SCHEDULE" ] || SCHEDULE="* * * * *"
+fi
+
 RENDERED="$(render)"
 
 # Registration entry point for the platform. `--register` runs the scheduler
@@ -270,6 +278,14 @@ if [ "$MODE" = "register" ]; then
   fi
 else
   validate_identity "$SEL_USER" "$SEL_HOME" || exit 1
+fi
+
+# ---- the engine's own keep-alive: never switched on here, only put back -------
+# A rebuilt container comes back without its crontab. The mark is on the volume, so the next
+# install or update puts the line back.
+if [ "$MODE" = "register" ] && [ "$ENGINE_ON" = 1 ] && [ "$SEL_ROOT" = "$DEF_ROOT" ]; then
+  HOME="$SEL_HOME" OPENCLAW_HOME="$OC_DIR" bash "$HERE/install-keep-alive.sh" --apply \
+    || echo "the engine's keep-alive is not on, see the line above" >&2
 fi
 
 # ---- write the definition files (shared by --apply and --register) ----------
