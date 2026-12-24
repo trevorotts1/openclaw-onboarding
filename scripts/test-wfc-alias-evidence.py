@@ -64,7 +64,8 @@ class PromotedAliasEvidenceTests(unittest.TestCase):
 class OldPathGuardIntegrationTests(unittest.TestCase):
     def test_guard_rejects_changed_fragment_hash_or_target(self):
         # Exercise the real shell guard, including its baseline accounting, in
-        # a disposable complete 2,664-row tree. No real SOPs are touched.
+        # a disposable complete 2,664-row tree with 3 listed deletions (2,661
+        # live rows), the shape of the live baseline. No real SOPs are touched.
         with tempfile.TemporaryDirectory(prefix='wfc-guard-proof-') as td:
             root=Path(td).resolve(); scripts=root/'scripts';scripts.mkdir()
             for name in ('test-old-paths-resolve.sh','wfc_alias_evidence.py'):
@@ -81,7 +82,9 @@ class OldPathGuardIntegrationTests(unittest.TestCase):
                   {'key':'onboarding:'+final_old,'path_before':final_old,'path_after':target,'sha256':sha('original final')}]
             aliases={alias:target,final_old:target}
             for i in range(2662):
-                name='dummy/%04d'%i;f=root/name;f.parent.mkdir(exist_ok=True);f.write_text('base')
+                name='dummy/%04d'%i
+                if i>=3:  # first three dummy rows are the listed deletions: no file
+                    f=root/name;f.parent.mkdir(exist_ok=True);f.write_text('base')
                 rows.append({'key':'onboarding:'+name,'path_before':name,'path_after':name,'sha256':sha('base')});aliases[name]=name
             for i in range(10):
                 dest=dg/('dept%02d'%i);dest.mkdir();(dest/'MOVE-MAP.json').write_text(json.dumps({'aliases':aliases if i==0 else {},'archived_as':{alias:archive} if i==0 else {}}))
@@ -90,6 +93,11 @@ class OldPathGuardIntegrationTests(unittest.TestCase):
                 w=csv.DictWriter(f,fieldnames=cols);w.writeheader();w.writerows(rows)
             fields=['key','path','old_sha256','new_sha256','ledger_row','reason']
             with gzip.open(base/'SOP-CHANGES.csv.gz','wt',newline='') as f:csv.DictWriter(f,fieldnames=fields).writeheader()
+            with (base/'SOP-CHANGES.d/deleted-fixture.csv').open('w',newline='') as f:
+                w=csv.DictWriter(f,fieldnames=fields);w.writeheader()
+                for i in range(3):
+                    name='dummy/%04d'%i
+                    w.writerow({'key':'onboarding:'+name,'path':name,'old_sha256':sha('base'),'new_sha256':'DELETED','ledger_row':'fixture','reason':'reviewed'})
             entry={'key':'onboarding:'+final_old,'path':target,'old_sha256':sha('original final'),'new_sha256':sha('new final'),'ledger_row':'fixture','reason':'reviewed'}
             fragment=base/'SOP-CHANGES.d/fixture.csv'
             def run(record):
