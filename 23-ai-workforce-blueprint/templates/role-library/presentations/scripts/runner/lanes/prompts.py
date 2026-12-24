@@ -1106,9 +1106,9 @@ def _text(value: Any) -> str:
     return ""
 
 
-def _one_line(text: str, limit: int) -> str:
+def _one_line(text: str, max_chars: int) -> str:
     line = re.sub(r"\s+", " ", text or "").strip()
-    return line if len(line) <= limit else line[:limit - 3].rstrip() + "..."
+    return line if len(line) <= max_chars else line[:max_chars - 3].rstrip() + "..."
 
 
 def _fail(reason: str, detail: str = ""):
