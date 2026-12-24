@@ -409,6 +409,18 @@ class TestStageAndSectionEvents(unittest.TestCase):
         self.assertIn("copy structure refused", steps[0]["line"])
         self.assertEqual([], r.card_events())
 
+    def test_the_conversion_plan_takes_the_promise_of_the_brief_the_page_is_built_with(self):
+        plan = {"ad_promise": None, "sections": ["1"]}
+        r = rig.Rig(self)
+        r.host.keep_file(rig.CLIENT, rig.RUN, "conversion-plan.json", json.dumps(plan).encode("utf-8"))
+        brief = {**rig.fresh_command("page.build")["inputs"]["ad_match_brief"], "promise": "Outline your book  in one evening. It\u2019s free."}
+        for given, wanted in ((brief, "Outline your book in one evening. It's free."), (None, None)):
+            command = rig.fresh_command("page.build")
+            command["inputs"]["ad_match_brief"] = given
+            r.adapter.handle(command)
+            kept = json.loads(r.host.fetch_file(rig.CLIENT, rig.RUN, "conversion-plan.json"))
+            self.assertEqual({**plan, "ad_promise": wanted}, kept, "spelled as Skill 71's conversion_check.py reads the brief")
+
     def test_the_finished_page_is_one_card_event_naming_the_page_revision_pictures_and_html(self):
         r = rig.Rig(self, run_events=[stage_event(1, "responsive-html")])
         result = build(r)
