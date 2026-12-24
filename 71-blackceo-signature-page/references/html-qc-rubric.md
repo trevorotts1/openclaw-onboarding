@@ -163,3 +163,7 @@ The reviewer's `private/receipts/responsive-html.json` must list every
 `stage_gate.py close responsive-html` fails if any compare file on disk is not
 listed. The reviewer must be a different agent from the HTML builder and must
 open each compare image.
+
+## Design system 2: additional close checks (D16)
+
+For a run that declares design system 2, `responsive-html` cannot close on the rubric scores alone. The stage contract also runs `scripts/validate_design.py <run_dir>` (the measured design checks, which write `responsive-html/validate-design.json`), the D08 conversion check (`shared-utils/signature_launch/design/conversion/conversion_check.py <run_dir>`) and the look (`scripts/visual_check.py verify <run_dir>`). A passing look receipt is required: every scored line at least 8, the average at least 8.5, no automatic fail. The look's repair loop (`scripts/visual_repair.py`) may repair only within its allowed repairs; copy is never changed by a repair, and a page that has not passed in three rounds is blocked rather than passed. After Skill 6 installs the page, `ghl-install-test` also runs the look on the two live pictures (`scripts/visual_check.py verify <run_dir> --live`). For design system 1 every added check answers "not applicable" and exits 0, so the rubric closes exactly as before.

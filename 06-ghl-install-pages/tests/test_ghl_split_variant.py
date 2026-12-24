@@ -723,3 +723,52 @@ def test_default_capability_is_still_disabled_at_import():
     state = sv.capability_state()
     assert state["enabled"] is False
     assert state["state"] == sv.PENDING_LIVE_SELECTOR_CAPTURE
+
+
+# ── F. One state from one capture: the old gate and the Skill 6 recipe ──────
+
+_RECIPES = str(Path(_TOOLS) / "playwright_recipes")
+if _RECIPES not in sys.path:
+    sys.path.append(_RECIPES)
+
+
+class TestOneStateWithTheRecipe:
+    """F42-A5: the recipe reports the gate's state and keeps none of its own."""
+
+    def _recipe(self):
+        import split_variant
+        return split_variant
+
+    def test_the_recipe_and_the_old_gate_report_the_same_state_from_the_same_capture(self, capture, bundle, tmp_path):
+        import split_finish
+        partial = {k: v for k, v in capture.items() if k != "variant_id"}
+        tampered = tmp_path / "tampered.bin"
+        tampered.write_bytes(b"different bytes")
+        unreviewed = sv.write_capture_bundle(
+            str(tmp_path / "unrev"), _selectors(), ARTIFACT_BYTES, company_id=COMPANY, captured_at=CAPTURED_AT,
+            session_id="sess-offline-9", candidate_revision=REV)
+        cases = [
+            (None, "", False),
+            (sv.OFFLINE_SELECTOR_RESULTS, "", False),
+            (partial, "", False),
+            (capture, "", False),
+            (capture, bundle["capture_path"], False),
+            (capture, bundle["capture_path"], True),
+            (dict(capture, capture_artifact=str(tampered)), bundle["capture_path"], True),
+            (json.loads(Path(unreviewed["capture_path"]).read_text(encoding="utf-8")), unreviewed["capture_path"], True),
+        ]
+        for value, path, reviewed in cases:
+            with_values = (value if value is None else ({"_fixture": True} if value is sv.OFFLINE_SELECTOR_RESULTS else value))
+            gate = sv.capability_state(with_values, reviewed=reviewed, capture_path=path)
+            recipe = self._recipe().capability_state(with_values, reviewed=reviewed, capture_path=path)
+            assert recipe == gate, (path, reviewed)
+            assert recipe["enabled"] is gate["enabled"]
+        # the default is still PENDING for both, and the finish/stats gate speaks the same state names
+        assert sv.capability_state()["state"] == self._recipe().capability_state()["state"] == sv.PENDING_LIVE_SELECTOR_CAPTURE
+        assert split_finish.capability_state()["state"] == sv.PENDING_LIVE_SELECTOR_CAPTURE
+        assert split_finish.capability_state(capture)["state"] == sv.PENDING_LIVE_SELECTOR_CAPTURE
+
+    def test_the_recipe_has_no_state_of_its_own(self, capture, bundle, monkeypatch):
+        sentinel = {"state": "ONE-DEFINITION-ONLY", "enabled": False}
+        monkeypatch.setattr(sv, "capability_state", lambda *a, **k: sentinel)
+        assert self._recipe().capability_state(capture, capture_path=bundle["capture_path"], reviewed=True) == sentinel

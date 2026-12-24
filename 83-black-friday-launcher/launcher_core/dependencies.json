@@ -109,7 +109,7 @@
       "ref": "71-blackceo-signature-page",
       "min_version": "1.3.28",
       "interface_sha256": {
-        "scripts/launch_context.py": "33a37e16284cfbbc58c3d1c49da7da82be117790e6592a50fdf1a4edb721680c",
+        "scripts/launch_context.py": "13b5767c469a6e6bfe222e736c76f889ae0f12cbcbe9d0bc89dce81d322dbebd",
         "scripts/page_result.py": "1ce877aa699211e280b5aaa930d29a00dcabc63a09dcd181eef803e79cc61c57"
       },
       "required": true,

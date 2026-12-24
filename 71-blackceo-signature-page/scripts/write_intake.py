@@ -118,7 +118,14 @@ then order form page). A run with no form identity records the handoff as
 an explicit missing input (--handoff-missing-reason) instead: a placeholder
 destination is never written as if it were a handoff. The record is what
 scripts/validate_handoff.py checks the built page against and what the
-funnel-completion receipt proves live at install."""
+funnel-completion receipt proves live at install.
+
+Design system 2 (D16): --design-system 1|2, --traffic-temperature cold|warm|hot and
+--ad-match FILE record the switch, the visitor temperature and the ad match brief in
+intake.json. A run called without --design-system records none of the three and behaves
+exactly as before (design system 1). For design system 2 the intake carries brand_flags
+{"layout_thresholds": {"single_cta_design": true}} and the run-local brand file gets the
+same flag, so the one-button-treatment page passes validate_page.py's CTA sameness check."""
 import argparse
 import hashlib
 import json
@@ -141,6 +148,9 @@ ENGINES = ("kie", "agnes")
 # default_to_confirm: the style is a default the client has not confirmed; a test run may
 # record it, a production run is refused (IMG-08).
 DESIGN_STYLE_SOURCES = ("client_choice", "recommended_accepted", "default_to_confirm")
+DESIGN_SYSTEMS = (1, 2)
+TRAFFIC_TEMPERATURES = ("cold", "warm", "hot")
+BRAND_FLAGS_DESIGN_SYSTEM_2 = {"layout_thresholds": {"single_cta_design": True}}
 
 # Item 19: supplied assets are measured against the slot's RENDERED size:
 # the layout size scaled by this display-density factor (a 2x retina
@@ -216,6 +226,51 @@ def read_json_object(path):
     except (OSError, ValueError):
         return None
     return doc if isinstance(doc, dict) else None
+
+
+def read_ad_match(path, run_dir):
+    """The ad match brief as a JSON object from --ad-match FILE, or None when it is not one."""
+    candidate = Path(path)
+    if not candidate.is_absolute() and not candidate.exists():
+        candidate = Path(run_dir) / candidate
+    return read_json_object(candidate)
+
+
+def apply_single_cta_brand_flag(run_dir, brand_file):
+    """Set layout_thresholds.single_cta_design on the run-local brand file (design system 2).
+
+    Only a brand file inside the run folder is changed; a shared or bundled brand file is
+    never rewritten. Returns the file changed, or None when nothing run-local was readable."""
+    try:
+        import brand_colors
+        path = brand_colors.brand_path(run_dir)
+    except Exception:
+        path = resolve_brand_file(brand_file, run_dir)
+    if path is None:
+        return None
+    candidate = Path(path)
+    if not candidate.is_file():
+        return None
+    try:
+        resolved, root = candidate.resolve(), Path(run_dir).resolve()
+    except OSError:
+        return None
+    if root not in resolved.parents:
+        return None
+    doc = read_json_object(resolved)
+    if doc is None:
+        return None
+    thresholds = doc.get("layout_thresholds")
+    thresholds = dict(thresholds) if isinstance(thresholds, dict) else {}
+    if thresholds.get("single_cta_design") is True:
+        return resolved
+    thresholds["single_cta_design"] = True
+    doc["layout_thresholds"] = thresholds
+    try:
+        resolved.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        return None
+    return resolved
 
 
 def checkout_records(a):
@@ -644,6 +699,15 @@ def main(argv=None):
                    help="how the style was chosen (default client_choice when --design-style is given); "
                         "default_to_confirm records an unconfirmed default and is refused on a "
                         "production run")
+    p.add_argument("--design-system", type=int, choices=list(DESIGN_SYSTEMS), default=None,
+                   help="design system 2 switches on the new page design; a run without this "
+                        "flag is design system 1 and behaves exactly as before (D16)")
+    p.add_argument("--traffic-temperature", choices=list(TRAFFIC_TEMPERATURES), default=None,
+                   help="how warm the visitors are (D08 conversion plan; nothing recorded "
+                        "means cold)")
+    p.add_argument("--ad-match", type=Path, default=None,
+                   help="the ad match brief JSON (F62): the ad's promise in its own words, "
+                        "recorded in intake.json as ad_match")
     p.add_argument("--copy-version", choices=list(copy_forms.FORMS), default=from_answers.get("copy_version"),
                    help="the run's copy selection (required intake decision, "
                         "Amendment 6 Items 18/19); selects the copy guide, spec, "
@@ -731,6 +795,12 @@ def main(argv=None):
     if a.image_cap < 0 or not a.run_dir.is_dir():
         print("FAIL: run_dir must exist and image_cap must be >= 0")
         return 2
+    ad_match = None
+    if a.ad_match is not None:
+        ad_match = read_ad_match(a.ad_match, a.run_dir)
+        if ad_match is None:
+            print(f"REFUSED: --ad-match {a.ad_match} is not a readable JSON object.")
+            return 2
     # One copy selection, two selectors (finding 17): whatever the command
     # line names is THE selection and fills the other selector, a flag on
     # the command line always wins over the answers file's copy_profile,
@@ -856,6 +926,14 @@ def main(argv=None):
               "creative_direction": a.creative_direction, "image_cap": a.image_cap,
               "image_engine": a.image_engine, "test_run": a.test_run,
               "copy_version": a.copy_version}
+    if a.design_system is not None:
+        intake["design_system"] = a.design_system
+    if a.traffic_temperature is not None:
+        intake["traffic_temperature"] = a.traffic_temperature
+    if ad_match is not None:
+        intake["ad_match"] = ad_match
+    if a.design_system == 2:
+        intake["brand_flags"] = json.loads(json.dumps(BRAND_FLAGS_DESIGN_SYSTEM_2))
     if brand_evidence is not None:
         intake["brand_sha256"] = brand_evidence["plan_brand_sha256"]
         intake["brand_record_state"] = brand_evidence["state"]
@@ -1100,6 +1178,12 @@ def main(argv=None):
         intake["to_confirm"] = [{"id": t.get("id"), "value": t.get("value"), "reason": t.get("reason")}
                                 for t in answers_doc.get("to_confirm") or []]
 
+    # D14FU2: intake.json is rewritten whole, so keep the client's last layout a prior intake recorded
+    # (the engine's page.build runs this writer again before every page build).
+    previous = read_json_object(a.run_dir / "intake.json") or {}
+    last_layout = previous.get("last_layout")
+    if isinstance(last_layout, str) and last_layout.strip():
+        intake["last_layout"] = last_layout
     (a.run_dir / "intake.json").write_text(json.dumps(intake, indent=2) + "\n", encoding="utf-8")
     if answers_doc is not None:
         try:
@@ -1111,6 +1195,8 @@ def main(argv=None):
                   f"gives colors or the safe default is applied (python3 scripts/brand_colors.py check).")
         for t in intake["to_confirm"]:
             print(f"TO CONFIRM {t['id']}: {t['reason']}")
+    if a.design_system == 2:
+        apply_single_cta_brand_flag(a.run_dir, a.brand_file)
     for line in size_lines:
         print(line)
     print(f"wrote {a.run_dir / 'intake.json'} (image_engine={intake['image_engine']})")

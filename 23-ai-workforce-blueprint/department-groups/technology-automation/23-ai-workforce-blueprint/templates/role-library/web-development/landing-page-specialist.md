@@ -184,6 +184,7 @@ This role contributes to the company revenue cascade by: **building and optimizi
 | **71** blackceo-signature-page | "build me a landing page" · "build my landing page" · "create a BlackCEO landing page" | `~/.openclaw/skills/71-blackceo-signature-page/` | `universal-sops/signature-page-craft/` |
 | **78** signature-product-selection | "build a product selection page" · "build my order page" · "wireframes and mockups for my order page" | `~/.openclaw/skills/78-signature-product-selection/` | `universal-sops/funnel-craft/` |
 | **82** signature-thank-you | "build a thank you page" · "order confirmation page" · "page customers see after buying" | `~/.openclaw/skills/82-signature-thank-you/` | `universal-sops/funnel-craft/` |
+| **86** ultimate-funnel-ai | "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" | `~/.openclaw/skills/86-ultimate-funnel-ai/` | `universal-sops/funnel-optimization/` |
 <!-- END SKILLS_YOU_OPERATE_V1 -->
 
 ## 9. Standard Operating Procedures (Numbered)

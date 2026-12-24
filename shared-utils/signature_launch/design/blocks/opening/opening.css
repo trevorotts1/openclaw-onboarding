@@ -1,0 +1,416 @@
+/*
+ * Section library, opening group (owner: S71, design system 2).
+ *
+ * Phone first: the rules outside @media are the phone, and each @media only adds
+ * for a wider screen. Every color, size and gap is a --sl-* token, so the page
+ * includes tokens.page_css(resolve_tokens(brand, foundation=True, ...)) before
+ * this file. The numbers left are shares (0, 50%, 100%, fr, picture ratios) and
+ * the scrims, which are the CSS lines of Skill 71's
+ * references/composition-treatments.json. A media query cannot read a token.
+ *
+ * Every class starts with sl-opening. The button's colors come from .sl-cta in
+ * page_css(). There is no text-transform: the copy check compares letter case.
+ */
+
+/* ---------- Every section of the group */
+
+.sl-opening {
+  position: relative;
+  isolation: isolate;
+  font-family: var(--sl-font-body);
+  font-size: var(--sl-text-body);
+  line-height: var(--sl-leading-body);
+}
+
+.sl-opening[data-ground="ground_light"] {
+  background: var(--sl-color-ground-light);
+  color: var(--sl-color-on-ground-light);
+}
+
+.sl-opening[data-ground="ground_dark"] {
+  background: var(--sl-color-ground-dark);
+  color: var(--sl-color-on-ground-dark);
+}
+
+/* The content is at most two lines of text wide, with the side margins outside it. */
+.sl-opening-inner {
+  display: grid;
+  gap: var(--sl-space-8);
+  max-width: calc(var(--sl-measure-desktop) * 2);
+  margin: 0 auto;
+  padding: 0 var(--sl-space-5);
+}
+
+/* The tight top on a phone keeps the headline and the button on the first screen. */
+.sl-opening-hero {
+  padding-top: var(--sl-space-5);
+  padding-bottom: var(--sl-section-rhythm);
+}
+
+.sl-opening-words {
+  display: grid;
+  gap: var(--sl-space-3);
+}
+
+.sl-opening-eyebrow {
+  margin: 0;
+  padding: 0 0 0 var(--sl-space-3);
+  border-left: var(--sl-space-1) solid var(--sl-color-accent);
+  font-size: var(--sl-text-small);
+  font-weight: 700;
+  line-height: var(--sl-leading-small);
+}
+
+.sl-opening-headline {
+  margin: 0;
+  font-size: var(--sl-text-opening);
+  line-height: var(--sl-leading-opening);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.sl-opening-support {
+  max-width: var(--sl-measure-phone);
+  margin: 0;
+}
+
+.sl-opening-button {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: calc(var(--sl-space-8) + var(--sl-space-2));
+  padding: var(--sl-space-3) var(--sl-space-6);
+  border: 0;
+  border-radius: var(--sl-radius-button);
+  box-shadow: var(--sl-shadow-2);
+  font-size: var(--sl-text-body);
+  font-weight: 700;
+  line-height: var(--sl-leading-subheading);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sl-opening-microcopy {
+  margin: 0;
+  font-size: var(--sl-text-small);
+  line-height: var(--sl-leading-small);
+  text-align: center;
+}
+
+.sl-opening-photo {
+  position: relative;
+  margin: 0;
+}
+
+/* height: auto, so a height written on the picture never stretches it. */
+.sl-opening-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+/* ---------- Words on a bright photo, words on a dark photo
+   On a phone the words come first and the photo fades in under them, so no word
+   ever covers a face. The subject stands on the right of these photos. */
+
+.sl-opening-over .sl-opening-hero {
+  padding-bottom: var(--sl-space-6);
+}
+
+.sl-opening-over .sl-opening-image {
+  object-position: right;
+}
+
+.sl-opening-over .sl-opening-photo::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.sl-opening-over[data-ground="ground_light"] .sl-opening-photo::after {
+  background: linear-gradient(180deg, var(--sl-color-ground-light), transparent 50%);
+}
+
+.sl-opening-over[data-ground="ground_dark"] .sl-opening-photo::after {
+  background: linear-gradient(180deg, var(--sl-color-ground-dark), transparent 50%);
+}
+
+/* ---------- Split with an offset block */
+
+.sl-opening-split .sl-opening-photo {
+  margin: 0 var(--sl-space-4) var(--sl-space-4) 0;
+}
+
+.sl-opening-split .sl-opening-photo::before {
+  content: "";
+  position: absolute;
+  top: var(--sl-space-4);
+  right: calc(var(--sl-space-4) * -1);
+  bottom: calc(var(--sl-space-4) * -1);
+  left: var(--sl-space-4);
+  z-index: -1;
+  border-radius: var(--sl-radius-lg);
+  background: var(--sl-color-accent);
+}
+
+.sl-opening-split .sl-opening-image {
+  border-radius: var(--sl-radius-lg);
+}
+
+/* ---------- Portrait breaking the frame: it stands taller than its panel */
+
+.sl-opening-break .sl-opening-photo::before {
+  content: "";
+  position: absolute;
+  top: var(--sl-space-9);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  border-radius: var(--sl-radius-lg);
+  background: var(--sl-color-accent);
+}
+
+.sl-opening-break .sl-opening-image {
+  max-width: calc(var(--sl-space-10) * 3);
+  margin: 0 auto;
+  border-radius: var(--sl-radius-lg) var(--sl-radius-lg) 0 0;
+  aspect-ratio: 3 / 4;
+}
+
+/* ---------- Circle hero: a round photo over a round block that shows as a crescent */
+
+.sl-opening-circle .sl-opening-photo {
+  width: 100%;
+  max-width: calc(var(--sl-space-10) * 3);
+  margin: 0 auto;
+}
+
+.sl-opening-circle .sl-opening-photo::before {
+  content: "";
+  position: absolute;
+  top: var(--sl-space-3);
+  right: calc(var(--sl-space-3) * -1);
+  bottom: calc(var(--sl-space-3) * -1);
+  left: var(--sl-space-3);
+  z-index: -1;
+  border-radius: 50%;
+  background: var(--sl-color-accent);
+}
+
+.sl-opening-circle .sl-opening-image {
+  border-radius: 50%;
+  aspect-ratio: 1;
+}
+
+/* ---------- Type-led with a caption strip */
+
+.sl-opening-type .sl-opening-image {
+  border-radius: var(--sl-radius-lg);
+  aspect-ratio: 16 / 9;
+}
+
+.sl-opening-caption {
+  position: absolute;
+  bottom: var(--sl-space-4);
+  left: var(--sl-space-5);
+  margin: 0 var(--sl-space-5) 0 0;
+  padding: var(--sl-space-2) var(--sl-space-4);
+  background: var(--sl-color-ground-dark);
+  color: var(--sl-color-on-ground-dark);
+  font-size: var(--sl-text-small);
+  font-weight: 700;
+  line-height: var(--sl-leading-small);
+}
+
+/* ---------- Logo bar */
+
+.sl-opening-logo {
+  padding-top: var(--sl-space-2);
+  padding-bottom: var(--sl-space-2);
+}
+
+.sl-opening-logo .sl-opening-image {
+  width: auto;
+  max-width: 100%;
+  height: var(--sl-space-7);
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+
+/* ---------- Offer strip */
+
+.sl-opening-strip {
+  gap: var(--sl-space-3);
+  padding-top: var(--sl-space-5);
+  padding-bottom: var(--sl-space-5);
+  list-style: none;
+}
+
+.sl-opening-strip-line {
+  padding: 0 0 0 var(--sl-space-3);
+  border-left: var(--sl-space-1) solid var(--sl-color-accent);
+  font-weight: 700;
+}
+
+/* ---------- Stay-on-screen phone button: the outer box keeps the bar's own room
+   at the end of the page, so the bar never covers the last lines. */
+
+.sl-opening-sticky {
+  min-height: calc(var(--sl-space-9) + var(--sl-space-4));
+}
+
+.sl-opening-sticky-bar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  padding: var(--sl-space-3) var(--sl-space-5);
+  box-shadow: var(--sl-shadow-4);
+}
+
+/* ---------- Wider than a phone */
+
+@media (min-width: 48rem) {
+  .sl-opening-button {
+    justify-self: start;
+    width: auto;
+  }
+
+  .sl-opening-microcopy {
+    text-align: left;
+  }
+
+  .sl-opening-support {
+    max-width: var(--sl-measure-desktop);
+  }
+
+  .sl-opening-sticky {
+    display: none;
+  }
+}
+
+/* ---------- Desktop: the side margins stay at 5 percent of the screen or more,
+   the safe margin of words on a photo */
+
+@media (min-width: 64rem) {
+  .sl-opening-inner {
+    padding-right: var(--sl-space-9);
+    padding-left: var(--sl-space-9);
+  }
+
+  .sl-opening-hero {
+    padding-top: var(--sl-space-9);
+  }
+
+  .sl-opening-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: var(--sl-space-10);
+  }
+
+  .sl-opening-words {
+    gap: var(--sl-space-5);
+  }
+
+  .sl-opening-over .sl-opening-hero {
+    padding-bottom: var(--sl-section-rhythm);
+  }
+
+  .sl-opening-over .sl-opening-photo {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+  }
+
+  .sl-opening-over .sl-opening-image {
+    height: 100%;
+    aspect-ratio: auto;
+  }
+
+  .sl-opening-over[data-ground="ground_light"] .sl-opening-photo::after {
+    background: linear-gradient(90deg, var(--sl-color-ground-light) 0 35%, transparent 65%);
+  }
+
+  .sl-opening-over[data-ground="ground_dark"] .sl-opening-photo::after {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--sl-color-ground-dark) 85%, transparent) 0 40%, transparent 70%);
+  }
+
+  .sl-opening-split .sl-opening-photo {
+    margin: 0 var(--sl-space-6) var(--sl-space-6) 0;
+  }
+
+  .sl-opening-split .sl-opening-photo::before {
+    top: var(--sl-space-6);
+    right: calc(var(--sl-space-6) * -1);
+    bottom: calc(var(--sl-space-6) * -1);
+    left: var(--sl-space-6);
+  }
+
+  .sl-opening-split .sl-opening-image {
+    aspect-ratio: 1;
+  }
+
+  .sl-opening-break .sl-opening-photo::before {
+    top: var(--sl-space-10);
+  }
+
+  .sl-opening-break .sl-opening-image {
+    max-width: calc(var(--sl-space-10) * 4);
+  }
+
+  .sl-opening-circle .sl-opening-photo {
+    max-width: calc(var(--sl-space-10) * 5);
+  }
+
+  .sl-opening-circle .sl-opening-photo::before {
+    top: var(--sl-space-5);
+    right: calc(var(--sl-space-5) * -1);
+    bottom: calc(var(--sl-space-5) * -1);
+    left: var(--sl-space-5);
+  }
+
+  .sl-opening-type .sl-opening-headline {
+    font-size: var(--sl-text-display);
+    line-height: var(--sl-leading-display);
+  }
+
+  .sl-opening-type .sl-opening-image {
+    aspect-ratio: 21 / 9;
+  }
+
+  .sl-opening-caption {
+    bottom: var(--sl-space-6);
+    left: var(--sl-space-10);
+  }
+
+  .sl-opening-logo {
+    padding-top: var(--sl-space-4);
+    padding-bottom: var(--sl-space-4);
+  }
+
+  .sl-opening-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sl-space-4) var(--sl-space-8);
+  }
+}
+
+@media (min-width: 80rem) {
+  .sl-opening-inner {
+    padding-right: var(--sl-space-10);
+    padding-left: var(--sl-space-10);
+  }
+}

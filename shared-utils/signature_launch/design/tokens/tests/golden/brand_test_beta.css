@@ -1,0 +1,21 @@
+:root {
+  --sl-color-accent: #0E7C66;
+  --sl-color-ground-dark: #2B2118;
+  --sl-color-ground-light: #FFF3E2;
+  --sl-color-logo-black: #111111;
+  --sl-color-logo-white: #FEFEFE;
+  --sl-font-display: "Beta Display Face";
+  --sl-font-body: "Beta Text Face";
+  --sl-font-accent: "Beta Hand Face";
+  --sl-space-xs: 0.25rem;
+  --sl-space-sm: 0.5rem;
+  --sl-space-md: 1rem;
+  --sl-space-lg: 1.5rem;
+  --sl-space-xl: 2.5rem;
+  --sl-space-section: 4rem;
+  --sl-radius-sm: 4px;
+  --sl-radius-md: 8px;
+  --sl-radius-lg: 16px;
+  --sl-radius-pill: 999px;
+  --sl-color-on-accent: #FEFEFE;
+}

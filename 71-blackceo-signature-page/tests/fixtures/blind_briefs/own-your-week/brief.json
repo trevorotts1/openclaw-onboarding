@@ -1,0 +1,108 @@
+{
+  "schema": "skill71-blind-brief/v1",
+  "note": "TEST-ONLY. A fictional teaching case of the copy guides: no client, no real offer, no real address.",
+  "id": "own-your-week",
+  "case": "B: business owner",
+  "offer": "Own Your Week",
+  "founder": "Marcus Reed",
+  "page": "a sales page for a warm visitor",
+  "intake": {
+    "brand_owner": "TEST-ONLY-own-your-week",
+    "brand_file": "private/brand.json",
+    "page_kind": "sales",
+    "copy_version": "standard",
+    "design_style": "A",
+    "traffic_temperature": "warm",
+    "checkout_url": "https://checkout.example.test/own-your-week",
+    "funnel_handoff": {
+      "approved_price": {
+        "amount": 97,
+        "currency": "USD"
+      },
+      "checkout_attestation": {
+        "url": "https://checkout.example.test/own-your-week",
+        "attested_by": "TEST-ONLY owner",
+        "product": "Own Your Week",
+        "price": {
+          "amount": 97,
+          "currency": "USD"
+        }
+      }
+    }
+  },
+  "reassurance": "Your confirmation appears on screen as soon as you finish.",
+  "pictures": [
+    {
+      "id": "IMG-001",
+      "section": "1",
+      "aspect_ratio": "16:9",
+      "shows": "An owner stepping out of his own workshop in late sun, jacket over his shoulder, unhurried."
+    },
+    {
+      "id": "IMG-002",
+      "section": "2",
+      "aspect_ratio": "1:1",
+      "shows": "A dinner table with one phone face up and lit, the owner's eyes on it while the others talk."
+    },
+    {
+      "id": "IMG-003",
+      "section": "3",
+      "aspect_ratio": "1:1",
+      "shows": "Two people over the same job sheet for the second time, the owner's pen correcting it."
+    },
+    {
+      "id": "IMG-004",
+      "section": "4",
+      "aspect_ratio": "1:1",
+      "shows": "Sunday evening: an owner at a kitchen island with a full calendar on the screen and a cold drink."
+    },
+    {
+      "id": "IMG-005",
+      "section": "5",
+      "aspect_ratio": "3:4",
+      "shows": "The founder in his own yard, arms loose, looking straight at the camera."
+    },
+    {
+      "id": "IMG-006",
+      "section": "8",
+      "aspect_ratio": "16:9",
+      "shows": "The owner laughing at the table with his family, the phone out of the picture."
+    },
+    {
+      "id": "IMG-007",
+      "section": "9",
+      "aspect_ratio": "16:9",
+      "shows": "A team leader running the morning meeting while the owner listens from the back."
+    },
+    {
+      "id": "IMG-008",
+      "section": "10",
+      "aspect_ratio": "16:9",
+      "shows": "The owner alone at a clean desk with next week's calendar and one line written large."
+    },
+    {
+      "id": "IMG-009",
+      "section": "12",
+      "aspect_ratio": "3:4",
+      "shows": "The founder seated at home in the evening, sleeves rolled, letter paper in front of him."
+    },
+    {
+      "id": "IMG-010",
+      "section": "6",
+      "aspect_ratio": "16:9",
+      "shows": "Three owners of different trades standing together outside a small shop."
+    },
+    {
+      "id": "IMG-011",
+      "section": "7",
+      "aspect_ratio": "16:9",
+      "shows": "The six lab papers laid out on a workbench: audit, rules, handoff, plan, questions and workbook."
+    },
+    {
+      "id": "IMG-012",
+      "section": "11",
+      "aspect_ratio": "16:9",
+      "shows": "An owner on his laptop saving the lab in his calendar, workbook printed beside him."
+    }
+  ]
+}

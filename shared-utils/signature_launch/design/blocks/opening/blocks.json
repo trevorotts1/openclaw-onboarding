@@ -1,0 +1,113 @@
+{
+  "schema": "signature-launch-blocks/v1",
+  "group": "opening",
+  "purpose": "What each section design of the opening group takes: its copy blocks, its picture slots with the composition treatment each one is drawn with, and the grounds it may stand on (the first is its own). opening.py refuses anything else by name. drawing is the one line that tells the wireframe and mockup prompts what the section looks like. The six heroes take the same words and the same picture, so one can be swapped for another.",
+  "blocks": [
+    {
+      "id": "hero-bright-photo",
+      "drawing": "One bright photo fills the whole section edge to edge; the small eyebrow, the large headline, the short copy and one solid button sit ON its calm left half inside a light tint that fades out toward the subject on the right (on a phone the words come first and the photo fades in under them).",
+      "grounds": ["ground_light"],
+      "copy": {
+        "eyebrow": {"kind": "text", "required": false},
+        "headline": {"kind": "text", "required": true},
+        "support": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "overlay-light", "required": true}}
+    },
+    {
+      "id": "hero-dark-photo",
+      "drawing": "One low-key photo fills the whole section edge to edge; the small eyebrow, the large headline, the short copy and one solid button sit ON its left half in light type, inside a dark tint that fades out toward the lit subject on the right (on a phone the words come first and the photo fades in under them).",
+      "grounds": ["ground_dark"],
+      "copy": {
+        "eyebrow": {"kind": "text", "required": false},
+        "headline": {"kind": "text", "required": true},
+        "support": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "overlay-dark-scrim", "required": true}}
+    },
+    {
+      "id": "hero-split-offset",
+      "drawing": "Two halves: the words and one solid button on the left, one square photo on the right with a solid accent block of the same size set behind it and shifted down and to the right, so it shows along two edges (on a phone the words come first and the photo with its block follows).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "eyebrow": {"kind": "text", "required": false},
+        "headline": {"kind": "text", "required": true},
+        "support": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "split", "required": true}}
+    },
+    {
+      "id": "hero-portrait-break",
+      "drawing": "Two halves: the words and one solid button on the left; on the right one tall portrait stands on the bottom edge of a solid accent panel and rises well past the panel's top edge, breaking its frame (on a phone the words come first and the portrait on its panel follows).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "eyebrow": {"kind": "text", "required": false},
+        "headline": {"kind": "text", "required": true},
+        "support": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "break-the-frame", "required": true}}
+    },
+    {
+      "id": "hero-circle",
+      "drawing": "Two halves: the words and one solid button on the left, one large round photo on the right with a solid accent crescent showing along its lower right edge (on a phone the words come first and the round photo follows, centered).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "eyebrow": {"kind": "text", "required": false},
+        "headline": {"kind": "text", "required": true},
+        "support": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "mask-circle", "required": true}}
+    },
+    {
+      "id": "hero-type-led",
+      "drawing": "The headline leads, very large across the full width, with the short copy and one solid button under it; below them one wide, low photo carries the small eyebrow as a caption on a solid dark strip in its lower left corner (on a phone the same order in one column).",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "eyebrow": {"kind": "text", "required": false},
+        "headline": {"kind": "text", "required": true},
+        "support": {"kind": "paragraphs", "required": false},
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "microcopy": {"required": false}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {"photo": {"treatment": "caption-over-photo", "required": true}}
+    },
+    {
+      "id": "logo-bar",
+      "drawing": "One slim bar across the top of the page holds only the client's own logo, in line with the left edge of the words under it. No menu, no links and no words.",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {},
+      "pictures": {"logo": {"treatment": "split", "required": true}}
+    },
+    {
+      "id": "offer-strip",
+      "drawing": "One slim full-width strip under the hero: the few short facts of the offer in bold type side by side, each behind a thin upright accent rule (on a phone they stack).",
+      "grounds": ["ground_dark", "ground_light"],
+      "copy": {
+        "lines": {"kind": "paragraphs", "required": true}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "reassurance-line",
+      "drawing": "One line of small type directly under a button (centered under it on a phone, in line with its left edge on a wide screen).",
+      "grounds": [],
+      "copy": {
+        "microcopy": {"kind": "text", "required": true}
+      },
+      "pictures": {}
+    },
+    {
+      "id": "sticky-phone-button",
+      "drawing": "On a phone only: one full-width solid button in a slim bar that stays on the bottom edge of the screen. On a wide screen this bar is not drawn.",
+      "grounds": ["ground_light", "ground_dark"],
+      "copy": {
+        "cta": {"kind": "button", "required": true, "fields": {"label": {"required": true}, "href": {"required": false}, "popup": {"required": false}}}
+      },
+      "pictures": {}
+    }
+  ]
+}

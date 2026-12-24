@@ -10,7 +10,7 @@ description: >
   publish-with-approval, all without the human touching the builder.
 metadata:
   
-  version: "v27.1.121"
+  version: "v27.1.123"
   priority: HIGH
 ---
 
@@ -111,6 +111,17 @@ drives the browser, pastes the code, and handles all the clicks and navigation.
 > no live proof yet: LIVE_PROOF_PENDING), per the TOKEN-ONLY doctrine
 > in §2/D7. No live run is scheduled or approved; the operator steps that clear
 > ONLY the owed half are in `OPERATOR-LIVE-CHECKLIST.md`.
+
+> **SPLIT STATUS (F42 — read with the status above).** The native same-step split
+> test is Convert & Flow's own, driven through Skill 6's `funnels.split_variant`
+> recipe (`PROFILE`, tested offline, never run live, never proven live). The older
+> gate `tools/ghl_split_variant.py` and the recipe now report ONE state from ONE
+> capture and review receipt. `funnels.split_finish` (stop and keep one version)
+> and `funnels.split_stats` (read each version's visits and sign-ups, read only)
+> are capture-gated: with no approved capture they answer `NEEDS_CAPTURE` with the
+> exact by-hand steps, and a made-up capture is refused as evidence. A wait in the
+> `seo` step that runs out names that wait and carries no page text. `plain_names: true`
+> keeps a funnel, page or form name as given; without it names keep the "ZHC" prefix.
 
 This is NOT about writing or designing the HTML. The HTML is already done
 (usually from a SuperDesign export). This skill is purely about getting that

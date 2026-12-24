@@ -66,6 +66,15 @@ which is a separate, tested change. Until then the state is
 
 Live capture is a NAMED DEPENDENCY on the D5 login fix plus an authenticated
 browser — another lane owns it. Nothing here fabricates a selector.
+
+ONE STATE, ONE CAPTURE
+----------------------
+``capability_state`` is the only place that turns a capture and its receipt into
+a state. The recipe ``playwright_recipes/split_variant.py`` reports this same
+state and keeps none of its own, and ``playwright_recipes/split_finish.py``
+checks its own capture schema through these same functions. The recipe creates
+and shares a variant from the controls of the 10-11 November 2026 staging
+captures and is PROFILE in the catalog: tested offline, not yet proven live.
 """
 
 from __future__ import annotations
@@ -315,8 +324,9 @@ def capture_checklist() -> Dict[str, Any]:
     }
 
 
-def selector_results_digest(capture: Optional[Dict[str, Any]]) -> str:
-    """sha256 over the 11 SELECTOR results, canonicalised.
+def selector_results_digest(capture: Optional[Dict[str, Any]],
+                            schema: Dict[str, Dict[str, Any]] = CAPTURE_SCHEMA) -> str:
+    """sha256 over the SELECTOR results of ``schema``, canonicalised.
 
     This is what the reviewer signs and what ``selector_results_sha256`` must
     equal. Canonical JSON with sorted keys and a fixed field order, so the
@@ -324,7 +334,8 @@ def selector_results_digest(capture: Optional[Dict[str, Any]]) -> str:
     the capture is not a dict."""
     if not isinstance(capture, dict):
         return ""
-    payload = {k: capture.get(k) for k in SELECTOR_FIELDS}
+    payload = {k: capture.get(k) for k in schema
+               if k not in BINDING_CAPTURE_FIELDS}
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"),
                      default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -349,7 +360,8 @@ def _resolve_artifact_path(capture: Dict[str, Any], capture_path: str) -> str:
 
 
 def validate_bindings(capture: Optional[Dict[str, Any]],
-                      capture_path: str = "") -> List[str]:
+                      capture_path: str = "",
+                      schema: Dict[str, Dict[str, Any]] = CAPTURE_SCHEMA) -> List[str]:
     """Verify a capture against the ACTUAL artifact on disk, and against its
     review receipt. Returns every binding problem; empty list == bound.
 
@@ -399,7 +411,7 @@ def validate_bindings(capture: Optional[Dict[str, Any]],
                 "name the same artifact"
             )
 
-    expected_sel = selector_results_digest(capture)
+    expected_sel = selector_results_digest(capture, schema)
     if str(capture.get("selector_results_sha256") or "") != expected_sel:
         problems.append(
             "selector_results_sha256: does not match the selector results in "
@@ -489,7 +501,8 @@ def _validate_review_receipt(capture: Dict[str, Any], capture_path: str,
 
 
 def validate_capture(capture: Optional[Dict[str, Any]],
-                     capture_path: str = "") -> List[str]:
+                     capture_path: str = "",
+                     schema: Dict[str, Dict[str, Any]] = CAPTURE_SCHEMA) -> List[str]:
     """Return every schema problem; empty list == valid. Never raises.
 
     Shape problems only when ``capture_path`` is empty (the in-memory callers
@@ -500,26 +513,27 @@ def validate_capture(capture: Optional[Dict[str, Any]],
     if not isinstance(capture, dict):
         return ["capture is not a JSON object"]
     problems: List[str] = []
-    for name in REQUIRED_CAPTURE_FIELDS:
+    for name in schema:
         value = capture.get(name)
         if value is None or (isinstance(value, str) and not value.strip()):
             problems.append(f"{name}: missing")
             continue
         try:
-            ok = bool(CAPTURE_SCHEMA[name]["check"](value))
+            ok = bool(schema[name]["check"](value))
         except Exception:  # a hostile value must not crash the gate
             ok = False
         if not ok:
-            problems.append(f"{name}: {CAPTURE_SCHEMA[name]['rule']}")
+            problems.append(f"{name}: {schema[name]['rule']}")
     if capture_path:
-        problems += validate_bindings(capture, capture_path)
+        problems += validate_bindings(capture, capture_path, schema)
     # A missing field is reported once by the shape pass and again by the
     # binding pass; keep the first occurrence so the reader sees one line.
     seen: set = set()
     return [p for p in problems if not (p in seen or seen.add(p))]
 
 
-def load_capture(path: str) -> Dict[str, Any]:
+def load_capture(path: str,
+                 schema: Dict[str, Dict[str, Any]] = CAPTURE_SCHEMA) -> Dict[str, Any]:
     """Load and validate a capture file. This is the ONLY ingress for a real
     capture.
 
@@ -539,7 +553,7 @@ def load_capture(path: str) -> Dict[str, Any]:
             f"{CAPABILITY_ID}: capture {path} is synthetic; "
             f"{SYNTHETIC_CAPTURE_WARNING}"
         )
-    problems = validate_capture(capture, capture_path=path)
+    problems = validate_capture(capture, capture_path=path, schema=schema)
     if problems:
         raise CaptureInvalid(
             f"{CAPABILITY_ID}: capture {path} fails the schema: {problems}"
@@ -619,7 +633,9 @@ class VariantPlan:
 
 def capability_state(capture: Optional[Dict[str, Any]] = None,
                      reviewed: bool = False,
-                     capture_path: str = "") -> Dict[str, Any]:
+                     capture_path: str = "",
+                     schema: Dict[str, Dict[str, Any]] = CAPTURE_SCHEMA,
+                     capability: str = CAPABILITY_ID) -> Dict[str, Any]:
     """Report the capability state, what is missing, and what is malformed.
 
     ``capture=None`` is the honest default: nothing has been captured, so the
@@ -638,16 +654,15 @@ def capability_state(capture: Optional[Dict[str, Any]] = None,
     flipping it without a receipt gets ``enabled=False`` and the receipt
     problems spelled out.
     """
-    missing = [f for f in REQUIRED_CAPTURE_FIELDS
-               if not _capture_field_present(capture, f)]
-    problems = validate_capture(capture, capture_path=capture_path) \
+    missing = [f for f in schema if not _capture_field_present(capture, f)]
+    problems = validate_capture(capture, capture_path=capture_path, schema=schema) \
         if not missing else []
     if not missing:
         schema_valid = not problems
         bound = schema_valid and bool(capture_path) and not validate_bindings(
-            capture, capture_path)
+            capture, capture_path, schema)
         return {
-            "capability": CAPABILITY_ID,
+            "capability": capability,
             "state": ENABLED_FOR_REVIEW,
             "enabled": bool(bound and reviewed),
             "missing_capture_fields": [],
@@ -676,7 +691,7 @@ def capability_state(capture: Optional[Dict[str, Any]] = None,
             ),
         }
     return {
-        "capability": CAPABILITY_ID,
+        "capability": capability,
         "state": PENDING_LIVE_SELECTOR_CAPTURE,
         "enabled": False,
         "missing_capture_fields": missing,
@@ -685,10 +700,9 @@ def capability_state(capture: Optional[Dict[str, Any]] = None,
         "bindings_valid": False,   # nothing to bind until every field is there
         "reviewed": bool(reviewed),
         "reason": (
-            "native split-test entity relation and traffic semantics have not "
-            "been captured under authorized staging; without them a variant "
-            "recipe would either fake A/B with two disconnected steps or move "
-            "live traffic on a guess"
+            "no approved live capture with its review receipt is on file for "
+            "this capability; nothing is guessed in its place, and the native "
+            "split is not yet proven live"
         ),
         "next_action": (
             "capture, against one authorized staging location: "
@@ -1133,19 +1147,12 @@ def is_synthetic_capture(capture: Optional[Dict[str, Any]]) -> bool:
     """Detect a shape fixture so a caller can never mistake one for evidence.
 
     Two independent tells: an explicit ``_fixture`` marker key (the offline
-    fixtures set it), or any value echoing the SYNTHETIC marker.
+    fixtures set it), or the SYNTHETIC marker anywhere in it, at any depth.
     """
     if not isinstance(capture, dict):
         return False
-    if capture.get("_fixture"):
-        return True
-    for key, value in capture.items():
-        if str(key) == "_fixture":
-            continue
-        for item in (value if isinstance(value, list) else [value]):
-            if isinstance(item, str) and "SYNTHETIC" in item.upper():
-                return True
-    return False
+    return bool(capture.get("_fixture")) or "SYNTHETIC" in json.dumps(
+        capture, default=str).upper()
 
 
 def plan_variant_from_real_capture(request: VariantRequest,
@@ -1190,7 +1197,8 @@ def write_capture_bundle(evidence_dir: str,
                          verdict: str = APPROVED_VERDICT,
                          artifact_name: str = CAPTURE_BUNDLE_ARTIFACT,
                          capture_name: str = CAPTURE_BUNDLE_CAPTURE,
-                         receipt_name: str = CAPTURE_BUNDLE_RECEIPT) -> Dict[str, Any]:
+                         receipt_name: str = CAPTURE_BUNDLE_RECEIPT,
+                         schema: Dict[str, Dict[str, Any]] = CAPTURE_SCHEMA) -> Dict[str, Any]:
     """Write one bound capture bundle and return its paths + digests.
 
     Layout under ``evidence_dir`` (0700 dirs, 0600 files):
@@ -1231,7 +1239,7 @@ def write_capture_bundle(evidence_dir: str,
     capture["capture_evidence"] = (
         f"evidence://{artifact_name} sha256:{artifact_sha}"
     )
-    capture["selector_results_sha256"] = selector_results_digest(capture)
+    capture["selector_results_sha256"] = selector_results_digest(capture, schema)
     capture_path = os.path.join(evidence_dir, capture_name)
     _ev.write_json_private(capture_path, capture)
 

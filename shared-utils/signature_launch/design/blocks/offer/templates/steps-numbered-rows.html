@@ -1,0 +1,14 @@
+<section class="sl-offer" data-block="{{block}}" data-section="{{section}}" data-ground="{{ground}}">
+{{>head}}
+<div class="sl-offer-inner">
+<ol class="sl-offer-list" role="list">
+{{#steps}}
+<li class="sl-offer-item">
+<span class="sl-offer-number">{{number}}</span>
+{{>entry}}
+</li>
+{{/steps}}
+</ol>
+{{>end}}
+</div>
+</section>

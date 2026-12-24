@@ -223,6 +223,7 @@ You never have to know these by name or type a command. Just say what you want i
 | If you say something like… | This department will… |
 |---|---|
 | "match this brand style" · "on-brand images" · "a style card" · "generate images in my brand look" | Design Intelligence Unit |
+| "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" · "improve my ad to booking results" | Plan, connect, measure and improve an ad-to-outcome campaign |
 
 You do not have to get the routing right or name the skill. The plain-language ask is enough. See `universal-sops/native-skill-invocation.md` for how your specialists reach for these from your intent.
 <!-- END DEPT_SKILLS_V1 -->

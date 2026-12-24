@@ -21,6 +21,10 @@ What this module owns (everything is data in that JSON file):
     colours come from the BRAND COLORS line (scripts/brand_colors.py).
   - refuse_colourless_prose(text): a request template that asks for "warm grey
     line work ... no colour fill" contradicts the SOP and is refused.
+  - layout_line(stage, section, request): D14. For design system 2 only, the one
+    LAYOUT line (references/wireframe-build-spec.json `layout_line`) carrying the
+    section design's own `drawing` text for the section from the chosen layout
+    (D07); empty for design system 1, so its prompts stay byte-identical.
 
 It never calls a provider and never reads a secret. scripts/stage_executor.py
 is the only caller.
@@ -28,12 +32,14 @@ is the only caller.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import brand_colors  # noqa: E402  the one resolved client brand file
 import copy_forms  # noqa: E402  the one registry of copy forms
 import page_role  # noqa: E402  a page type's own form: sections, layout, style references
 import page_kinds  # noqa: E402  SPF030: signature sales page vs signature landing (opt-in) page
@@ -42,6 +48,8 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 SPEC_FILE = SKILL_ROOT / "references" / "wireframe-build-spec.json"
 STANDARDS = SKILL_ROOT / "assets" / "visual-standards"
 WIREFRAME_STAGES = ("desktop-wireframe", "mobile-tablet")
+LAYOUT_STAGES = WIREFRAME_STAGES + ("visual-mockup", "final-mockups")  # D14: picture prompts that name the layout
+LAYOUT_MARK = "LAYOUT — "
 FORMS = copy_forms.FORMS
 FORM_LABEL = {"standard": "Standard", "long-form": "Long-Form", "product-selection": "Product Selection",
               "upsell": "Upsell", "downsell": "Downsell"}
@@ -82,6 +90,178 @@ def canon(value) -> str:
 def section_tag(section: dict, index: int) -> str:
     tag = canon(section.get("section_id", ""))
     return tag if re.fullmatch(r"\d+[A-Z]?", tag) else str(index)
+
+
+# ---- D14: the chosen layout named in the design system 2 picture prompts -------------------------
+def design_system(run_dir) -> int:
+    """The run's design system: 1 for no value or 1, 2 for 2, anything else refused (the same
+    reading scripts/visual_check.py and scripts/web_images.py give intake.json)."""
+    try:
+        intake = json.loads((Path(run_dir) / "intake.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        intake = {}
+    value = intake.get("design_system") if isinstance(intake, dict) else None
+    if value in (None, 1, "1"):
+        return 1
+    if value in (2, "2"):
+        return 2
+    raise SpecError(f"intake.json design_system is {value!r}; it is 1 or 2")
+
+
+def _shared_design() -> Path:
+    """The shared design folder shared-utils/signature_launch/design, found from this skill up
+    through the repository (onboarding checkout and installed layout alike)."""
+    for base in SKILL_ROOT.parents:
+        candidate = base / "shared-utils" / "signature_launch" / "design"
+        if (candidate / "recipes" / "recipes.py").is_file():
+            return candidate
+    raise SpecError(
+        "the shared design folder shared-utils/signature_launch/design (the D07 layouts and the "
+        "section library blocks) was not found beside this skill; design system 2 cannot name the layout")
+
+
+_MODULES = {}
+
+
+def _design_module(name: str, *parts):
+    key = (name,) + parts
+    if key not in _MODULES:
+        path = _shared_design().joinpath(*parts)
+        try:
+            spec_obj = importlib.util.spec_from_file_location(name, path)
+            module = importlib.util.module_from_spec(spec_obj)
+            spec_obj.loader.exec_module(module)
+        except (OSError, AttributeError, ImportError) as exc:
+            raise SpecError(f"cannot load {path.name}: {exc}")
+        _MODULES[key] = module
+    return _MODULES[key]
+
+
+_BLOCK_DRAWINGS = None
+
+
+def block_drawings() -> dict:
+    """{block id: its `drawing` line} from the section library's blocks files (blocks/<group>/blocks.json)."""
+    global _BLOCK_DRAWINGS
+    if _BLOCK_DRAWINGS is None:
+        root = _shared_design() / "blocks"
+        files = sorted(root.glob("*/blocks.json"))
+        if not files:
+            raise SpecError(f"no section library blocks file found under {root}")
+        found = {}
+        for path in files:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise SpecError(f"cannot read {path.name}: {exc}")
+            for block in (data or {}).get("blocks") or []:
+                if isinstance(block, dict) and block.get("id") and isinstance(block.get("drawing"), str):
+                    found[block["id"]] = block["drawing"]
+        if not found:
+            raise SpecError(f"no block drawing found under {root}")
+        _BLOCK_DRAWINGS = found
+    return _BLOCK_DRAWINGS
+
+
+def _answers_document(run_dir: Path, raw) -> dict:
+    """The client's answers file named by intake.json `answers_file`, or {} when none is named."""
+    if not raw:
+        return {}
+    named = Path(str(raw))
+    candidates = [named] if named.is_absolute() else [run_dir / named, named, SKILL_ROOT / named]
+    path = next((c for c in candidates if c.is_file()), None)
+    if path is None:
+        raise SpecError(f"intake.json answers_file {raw!r} cannot be found; design system 2 needs "
+                        "the client's answers to choose the layout")
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SpecError(f"cannot read answers file {raw!r}: {exc}")
+    if not isinstance(doc, dict):
+        raise SpecError(f"answers file {raw!r} is not a JSON object")
+    return doc
+
+
+def layout_lines(run_dir, request: dict) -> dict:
+    """The chosen layout's drawing for each section: {canonical section id: drawing text}.
+
+    D07's choose() picks the layout and D02's choose() the art direction, given the client's brand
+    file and the answers file merged under intake.json (intake.json wins). The drawing is the
+    library block's own text; 5A, 5B and 5C are drawn by why-three-beats in long-form."""
+    run_dir = Path(run_dir)
+    try:
+        intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SpecError(f"design system 2 needs a readable intake.json: {exc}")
+    if not isinstance(intake, dict):
+        raise SpecError("intake.json is not a JSON object")
+    merged = {**_answers_document(run_dir, intake.get("answers_file")), **intake}
+    metadata = request.get("metadata") if isinstance(request.get("metadata"), dict) else {}
+    for key, value in (("page_kind", request.get("page_kind")),
+                       ("copy_version", request.get("copy_version") or metadata.get("copy_version")),
+                       ("design_style", request.get("design_style"))):
+        if value:
+            merged[key] = value
+    if merged.get("page_kind"):
+        merged["page_kind"] = page_kinds.normalize(merged["page_kind"])
+    if merged.get("copy_version"):
+        merged["copy_version"] = copy_forms.norm(merged["copy_version"]) or merged["copy_version"]
+    res = brand_colors.resolve(run_dir)
+    if not res.ok:
+        raise SpecError("design system 2 needs the client's resolved brand file to choose the layout: "
+                        + brand_colors.failure(run_dir))
+    art = _design_module("sl_art_direction", "art_direction", "art_direction.py")
+    recipes = _design_module("sl_recipes", "recipes", "recipes.py")
+    try:
+        direction, _why = art.choose(res.brand, merged)
+        layout, _reason = recipes.choose(res.brand, merged, direction, merged.get("last_layout"))
+    except (OSError, ValueError, TypeError) as exc:
+        raise SpecError(f"design system 2 layout: {exc}")
+    form = merged.get("copy_version")
+    rows = (layout.get("forms") or {}).get(form)
+    if not rows:
+        raise SpecError(f"design system 2: the {layout.get('name')} layout has no {form!r} copy form rows")
+    drawings = block_drawings()
+    lines = {}
+    for row in rows:
+        drawing = drawings.get(row.get("block"))
+        if not drawing:
+            raise SpecError(f"design system 2: the block {row.get('block')!r} of layout "
+                            f"{layout.get('id')!r} has no drawing in the section library")
+        lines[canon(row.get("section"))] = drawing
+    if form == "long-form":  # D07 README: 5A, 5B and 5C are drawn with why-three-beats
+        drawing = drawings.get("why-three-beats")
+        if not drawing:
+            raise SpecError("design system 2: the why-three-beats block has no drawing in the section library")
+        for tag in ("5A", "5B", "5C"):
+            lines[tag] = drawing
+    if not lines:
+        raise SpecError(f"design system 2: the {layout.get('id')!r} layout has no sections")
+    return lines
+
+
+def layout_line(stage: str, section: dict, request: dict) -> str:
+    """The one LAYOUT line a design system 2 wireframe or mockup prompt carries: the chosen layout's
+    drawing text for this section. Design system 1 and every other stage return "", so their
+    prompts are unchanged byte for byte."""
+    if stage not in LAYOUT_STAGES or not isinstance(request, dict):
+        return ""
+    lines = request.get("_layout_lines")
+    if not lines:
+        metadata = request.get("metadata") if isinstance(request.get("metadata"), dict) else {}
+        if request.get("design_system") in (2, "2") or metadata.get("design_system") in (2, "2"):
+            raise SpecError(
+                "design system 2: the chosen layout's lines are not on this request; they are resolved "
+                "from the run's intake.json when the request is loaded (scripts/stage_executor.py "
+                "resolve_design_style)")
+        return ""
+    tag = canon(section.get("section_id", ""))
+    drawing = lines.get(tag)
+    if not drawing:
+        raise SpecError(f"design system 2: section {section.get('section_id')!r} is not in the chosen "
+                        f"layout's sections ({', '.join(sorted(lines))})")
+    mark = spec().get("layout_line") or (LAYOUT_MARK + "{drawing}")
+    return mark.replace("{drawing}", drawing)
 
 
 _NOTED = set()

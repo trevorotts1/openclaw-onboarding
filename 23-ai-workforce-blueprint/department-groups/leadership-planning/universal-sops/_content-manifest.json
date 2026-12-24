@@ -1,8 +1,8 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-20T18:13:56Z",
-  "file_count": 116,
+  "generated_at": "2026-12-23T20:15:19Z",
+  "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
       "sha256": "00bdd3ef66f2de3da977e2b36071c039bf9e9793fb69e1d006300dc74b78f4d5",
@@ -224,6 +224,34 @@
       "sha256": "7906cbc52f3e045ff0da9f334ce074200ab909fe98c196d2c112b641ccb18cb4",
       "bytes": 3101
     },
+    "funnel-optimization/README.md": {
+      "sha256": "8df6ae77c08b3dd9ae5491524ff4596156330c9b0ca154594c54f80c72d8d546",
+      "bytes": 4974
+    },
+    "funnel-optimization/UFA-01-CAMPAIGN-SETUP.md": {
+      "sha256": "bcf1fcf8d42b12a86b19c44f4ccc6fd853ce5f77e172cb38aaa350097b10c790",
+      "bytes": 6220
+    },
+    "funnel-optimization/UFA-02-ADS-AND-LAUNCH-GATE.md": {
+      "sha256": "a3d0e324a48debcdf5c9ae9b79b7a4928a4ef19a17c1ad40a43259a3832b9292",
+      "bytes": 5255
+    },
+    "funnel-optimization/UFA-03-PAGES-IN-CONVERT-AND-FLOW.md": {
+      "sha256": "e72ae503ed2daf6115f220df1e84ccace1fd987ad5e8a48918f568b4da4aae66",
+      "bytes": 7201
+    },
+    "funnel-optimization/UFA-04-FORMS-FIELDS-TAGS-WORKFLOWS.md": {
+      "sha256": "d6a1331692eee190a4e4d0871a53e22c201d1ac757468027309aefde9923275e",
+      "bytes": 5204
+    },
+    "funnel-optimization/UFA-05-TRACKING-TESTS-WEEKLY-REPORT.md": {
+      "sha256": "44991f3d7f216fdf8df196f26f18d89c3dd3b0eaf940b910595167674cffac7a",
+      "bytes": 5848
+    },
+    "funnel-optimization/UFA-06-ALERTS-UNDO-RECOVERY.md": {
+      "sha256": "807c84c13371e2f949882d0667adf101f4ab05f53ac65ee633a41b8af4190d4e",
+      "bytes": 5393
+    },
     "interdepartmental-communication-guidelines.md": {
       "sha256": "5b6f7ec3d6b00cc4c476729b49223ee49230d9f5f034cf889e0290e1204d6e94",
       "bytes": 3167
@@ -375,6 +403,18 @@
     "signature-page-craft/README.md": {
       "sha256": "58139e984f29a9e2f637b7f36a3f7fe8aa7e4ce52c80c64b904fb600d52a42b8",
       "bytes": 13423
+    },
+    "signature-page-craft/UFA-07-1-CHOOSE-THE-LOOK.md": {
+      "sha256": "b43839e403001c864ae3f0b9a447ef4e3678174863ec2df5cf7394d7f0ff98e3",
+      "bytes": 3266
+    },
+    "signature-page-craft/UFA-07-2-THE-LOOK-AND-REPAIR.md": {
+      "sha256": "acde6e32d1915d0e04a1a274d043e27b49acaae1efae438053939a684a4a57ee",
+      "bytes": 3834
+    },
+    "signature-page-craft/UFA-07-3-VERSION-B-AND-LEARNING.md": {
+      "sha256": "5f3469de753d1a3e77d3565e2d56796e1496bad92b8c8963cef6a5c179c1d4c6",
+      "bytes": 4766
     },
     "social-media-craft/MASTER-SOCIAL-QC-AUTOFAIL-RULESET.md": {
       "sha256": "a75217bafc536232eb846326159b0ef25954bc2a555f1b91582c15d79a600efa",
