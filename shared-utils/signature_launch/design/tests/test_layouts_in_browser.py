@@ -25,7 +25,7 @@ class LayoutsInABrowser(unittest.TestCase):
 
     def page_of(self, folder, layout, form, face=None):
         """One page of this layout with copy of a real length, its light fields left to the builder."""
-        run = made.Fixture(folder, form=form, layout_id=layout)
+        run = made.Fixture(folder, form=form, layout_id=layout["id"], style="A" if "A" in layout["suits_styles"] else "B")
         gone, new = set(), []
         for row in run.rows:
             spec, words = made._block(row["block"]), run.copy_map[row["section"]]
@@ -74,7 +74,7 @@ class LayoutsInABrowser(unittest.TestCase):
                 for layout in assemble.recipes.load()["layouts"]:
                     for form in ("standard", "long-form"):
                         name = f"{layout['id']}-{form}-{face.stem if face else 'plain'}"
-                        look(page, self.page_of(Path(folder) / name, layout["id"], form, face), name)
+                        look(page, self.page_of(Path(folder) / name, layout, form, face), name)
                 context.close()
             browser.close()
 
@@ -85,6 +85,7 @@ class LayoutsInABrowser(unittest.TestCase):
             for width in validate_page.DEFAULT_WIDTHS:
                 page.set_viewport_size({"width": width, "height": 800})
                 page.goto(address)
+                page.evaluate("document.querySelectorAll('[data-treatment]:not([data-treatment=band-light-field])').forEach(one => one.removeAttribute('data-treatment'))")
                 seen.append(page.locator(".sl-field-drawn").count())
                 refused.extend(f"{name} {width}: {line}" for line in validate_page.composition_pixel_failures(page) if "band-light-field" in line)
 
@@ -98,7 +99,15 @@ class LayoutsInABrowser(unittest.TestCase):
         rules, refused = design.design_rules(made.BRAND), []
 
         def look(page, address, name):
-            screens = {device: design.measure_screen(page, address, width) for device, width in rules["widths"].items()}
+            screens = {}
+            for device, width in rules["widths"].items():  # validate_design.py's measure_screen, without the pictures of the page
+                page.set_viewport_size({"width": width, "height": design.PHONE_HEIGHT})
+                page.goto(address)
+                page.evaluate("document.fonts.ready.then(() => true)")
+                screens[device] = page.evaluate(design.MEASURE_JS, design.GAPS)
+                screens[device]["sections"] = [section["rect"] for section in page.evaluate(validate_page.LAYOUT_JS)["sections"]]
+                for text in screens[device]["texts"]:
+                    text["behind"] = [(255, 255, 255)] * 2
             refused.extend(f"{name}: {line}" for line in design.measured_failures(screens, {}, rules, [])
                            if line.startswith(("line length", "gap")))
 
