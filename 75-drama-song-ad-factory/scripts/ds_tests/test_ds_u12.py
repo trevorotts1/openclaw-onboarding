@@ -507,7 +507,7 @@ def test_a_bad_request_and_a_failed_job_go_to_the_ladder_and_are_not_sent_again(
 def test_a_remake_is_judged_by_its_own_job_and_a_twin_can_win(studio):
     run = studio()
     run.kie.on("[clip-0]", fail=True, times=1)
-    run.kie.on("[clip-1]", never=True, times=1)
+    run.kie.on("[clip-1]", seconds=20, times=1)
     run.plan(("clip-0", "clip"), ("clip-1", "clip"))
     twin = []
 
@@ -516,6 +516,7 @@ def test_a_remake_is_judged_by_its_own_job_and_a_twin_can_win(studio):
             book.move("clip-0", "ready", error=None)
         if book.items["clip-1"]["status"] == "sent" and not twin:
             twin.append(run.kie._create({"input": {"prompt": "[clip-1]"}})["data"]["taskId"])
+            run.kie.jobs[twin[0]]["fail"] = True   # the twin fails; the first job is the one that lands
             book.note("clip-1", job={"task_id": twin[0], "twin": True, "sent_at": run.clock.now})
         return False
 
@@ -524,7 +525,8 @@ def test_a_remake_is_judged_by_its_own_job_and_a_twin_can_win(studio):
     assert [j["task_id"] for j in end.items["clip-0"]["jobs"]] == [
         t for t, j in run.kie.jobs.items() if "[clip-0]" in j["request"]] and end.items["clip-0"]["tries"] == 1
     assert end.items["clip-0"]["jobs"][-1]["task_id"] in end.items["clip-0"]["file"]
-    assert twin[0] in end.items["clip-1"]["file"]
+    assert end.items["clip-1"]["file"].endswith(end.items["clip-1"]["jobs"][0]["task_id"] + "_0.bin")
+    assert twin[0] != end.items["clip-1"]["jobs"][0]["task_id"]
 
 
 def test_an_answer_that_comes_at_once_lands_as_a_file(studio):
@@ -553,8 +555,9 @@ def test_trouble_that_is_not_the_items_fault_is_waited_out(studio, monkeypatch, 
     set_up(True)
     run.clock.on_tick = lambda: run.clock.since_start(run.clock.now) > 5 * MINUTE and set_up(False)
     end = run.engine()
-    assert end.finished() and run.kie.accepted() == 1
+    assert end.finished() and len(run.kie.sends) == 1 and run.kie.accepted() == 1
     assert run.clock.since_start(run.tries("clip-0")[-1]["at"]) < 6.5 * MINUTE
+    assert not end.items["clip-0"].get("possible_double_send")         # nothing was sent while it could not be
     assert end.items["clip-0"].get("trouble") is None                  # not a 429: other words are due
 
 

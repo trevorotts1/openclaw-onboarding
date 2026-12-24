@@ -221,7 +221,6 @@ class Sender:
                     self.line.pop(key)
                 good.clear()
                 continue
-            self._check_line(good)                 # a clip may have joined while we waited
             key = min((k for k in list(self.line) if k in good), key=lambda k: ORDER.index(
                 self.line[k][0].items[k[1]]["kind"]))
             run, request = self.line[key]
@@ -261,7 +260,9 @@ class Sender:
     def _refused(self, run, name, got):
         """Nothing was started. "Not now" is waited out and sent again, however long that takes. A
         request that KIE or Skill 74 cannot take is the ladder's to change."""
-        code, why = got["error"]["code"], got["error"]["msg"]
+        err = got.get("error") or {"code": got.get("state") or "no_answer",
+                                   "msg": "KIE gave no answer that names a reason"}
+        code, why = err["code"], err["msg"]
         item, now = run.items[name], run.clock()
         if code not in NOT_NOW:
             facts = {"error": "%s: %s" % (code, why), "refused": None, "send_again_at": None,
