@@ -289,7 +289,8 @@ class Desk:
         assemble, _intake, chosen, rows = self.layout()
         with tempfile.TemporaryDirectory(prefix="ufa-desk-") as kept:
             copy = Path(kept) / "run"
-            shutil.copytree(self.run, copy, ignore=shutil.ignore_patterns("private", "commands", "render", "*.png"))
+            # Where nothing else may be written, Python keeps its temporary folder in the run folder itself: never copied into itself.
+            shutil.copytree(self.run, copy, ignore=shutil.ignore_patterns("private", "commands", "render", "*.png", "ufa-desk-*"))
             if stage == "copy":
                 write(copy / "font-action-plan" / "font-map.json", {"fonts": TRIAL_FONTS, "families": {
                     role: {"family": name, "css2_request": f"https://fonts.googleapis.com/css2?family={name.replace(' ', '+')}&display=swap"}

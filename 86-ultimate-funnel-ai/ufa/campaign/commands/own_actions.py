@@ -219,7 +219,8 @@ class OwnActions:
                 found["page_id"] = installed["body"]["page_id"]
         schema = self._inputs[request["action"]]
         inputs = {key: value for key, value in found.items() if key in schema.get("properties", {})}
-        return inputs, [key for key in schema.get("required", ()) if key not in inputs]
+        needed = schema["properties"] if request["action"] == "offer.answer" else schema.get("required", ())  # it takes one of two shapes
+        return inputs, [key for key in needed if key not in inputs]
 
     # ---- what only the owner may decide ----------------------------------------------------------------------
     def on_the_owners_word(self, command, read, act):

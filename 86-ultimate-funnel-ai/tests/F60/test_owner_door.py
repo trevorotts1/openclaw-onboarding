@@ -80,6 +80,8 @@ class TestOwnerDoor(World):
         for words in ('price: "$97"', 'terms: "Pay once."'):
             self.assertIn(words, asked["plan"])
         self.host.inbox.owner_decides(asked["approval_id"], via="chat")
+        left = self.engine.dispatcher._inputs_of_a_yes(CLIENT, RUN, self.engine.approvals.read(CLIENT, asked["approval_id"])["request"])[1]
+        self.assertIn("answers", left, "a yes to words carries nothing out by itself: the agent sends them again")
         self.refused("offer.answer", {"answers": several["answers"][:1]}, asked["approval_id"])
         self.send("offer.answer", several, asked["approval_id"])
         self.assertEqual((["$97"], ["Pay once."]), (self.fact("price"), self.fact("terms")))
