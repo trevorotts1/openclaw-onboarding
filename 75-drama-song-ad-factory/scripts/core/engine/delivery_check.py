@@ -112,8 +112,8 @@ class DeliveryCheck:
         """True while a take is being listened to."""
         looks = {int(i["id"][11:]): i for i in list(run.items.values())
                  if re.fullmatch(r"check-take-\d+", i["id"]) and i["status"] != "done"}
-        if not looks:                              # a TV drama, or it is over
-            return False
+        if not looks:                              # a TV drama, over, or the card was answered
+            return self._change_it(run)
         # who is still out comes first: a song that lands after this line waits for the next turn
         songs = timings._songs(run)
         out = [s for s in songs if s["status"] not in timings.HERE]
@@ -202,15 +202,84 @@ class DeliveryCheck:
                                   options=["Yes", {"label": "No", "note": NO_NOTE}])
         return None if asked["status"] == "open" else ladder._yes_answer(asked)
 
-    def _hand_on(self, run, looks, takes):
-        """The song card, then the looks. The best score is used when the client did not want to see
-        the songs (R-DEC-3).
-        shortcut: "Change it" on this card has no part of the engine behind it yet."""
+    def _change_it(self, run):
+        """An answered "Change it" ends somewhere (R-SONG-10 never stops a run). By the time the
+        client answers, the song items are done, so timings.remake() (landed only) can not take
+        them back: like decisions._remake(), this asker makes a fresh copy of each request, with
+        the client's words on its note, behind the same money question as a delivery remake
+        (_may_pay) and at most timings.REMAKES tries in all for that request. When the new takes
+        are settled the card is asked again as its next round; nothing to remake (tries used up,
+        or the money answered No) asks again as-is with a plain line, and a picked song goes on.
+        shortcut: the words ride on the copy's note; song.py builds the request from the lyrics
+        item as it stands, so rewriting the words into the prompt is another unit's file."""
+        latest = run.decisions.get(CARD) or {}
+        while latest.get("remade"):
+            latest = run.decisions.get(latest["remade"][latest["id"]]) or {}
+        if latest.get("status") != "answered" or latest.get("answer") != "Change it":
+            return False
+        sources = timings._songs(run)
+        originals = [s for s in sources if not s.get("remakes")]
+        if not originals:
+            return False
+        words = latest.get("change_words") or ""
+
+        def tries(source):
+            return source.get("remade", 0) + sum(
+                1 for i in sources if i.get("remakes") == source["id"])
+
+        baseline = latest.get("change_from")
+        if baseline is None:
+            baseline = {s["id"]: tries(s) for s in originals}
+            run.decision(latest["id"], change_from=baseline)
+        waiting = False
+        for source in originals:
+            if tries(source) != baseline.get(source["id"], 0) \
+                    or tries(source) >= timings.REMAKES:
+                continue
+            may = self._may_pay(run, source)
+            if may is None:
+                waiting = True
+            elif may:
+                base = re.sub(r"-v\d+$", "", source["id"])
+                turn = 2
+                while "%s-v%d" % (base, turn) in run.items:
+                    turn += 1
+                note = ("%s. Your change: %s" % (source.get("note") or "Song request", words)
+                        if words else source.get("note"))
+                run.add([{"id": "%s-v%d" % (base, turn), "kind": "sound", "counted": True,
+                          "note": note, "waits_for": list(source.get("waits_for") or ()),
+                          "remakes": source["id"]}])
+        if waiting:
+            return False
+        song.Song()._takes(run)
+        takes = timings._takes(run)
+        if any(s["status"] not in timings.HERE for s in sources):
+            return self._listen(run, takes)
+        if not takes or self._listen(run, takes):
+            return bool(takes)
+        if not all(self._heard(run, take) for take in takes):
+            return False
+        if not all(self._settle(run, s, takes) for s in sources):
+            return False
+        remade = any(tries(s) > baseline.get(s["id"], 0) for s in originals)
+        run.decision(latest["id"], remade={latest["id"]: "%s-%d" % (
+            latest["card"], latest["round"] + 1)})
+        self._ask(run, takes, None if remade else NO_NOTE + " Which one?")
+        return False
+
+    def _ask(self, run, takes, ask_text):
         found = {take["n"]: self._heard(run, take) for take in takes}
         decisions.ask(run, CARD, options=[
             {"label": "Song %d" % n, "score": f["score"], "note": f["line"] and f["line"] + "."}
             for n, f in found.items()],
-            show=[{"label": "Song %d" % take["n"], "file": take["file"]} for take in takes])
+            show=[{"label": "Song %d" % take["n"], "file": take["file"]} for take in takes],
+            **({"ask": ask_text} if ask_text else {}))
+
+    def _hand_on(self, run, looks, takes):
+        """The song card, then the looks. The best score is used when the client did not want to see
+        the songs (R-DEC-3)."""
+        found = {take["n"]: self._heard(run, take) for take in takes}
+        self._ask(run, takes, None)
         for n, look in looks.items():
             f = found.get(n, {})
             run.land(look["id"], map_score=f.get("score"), right=f.get("right"),

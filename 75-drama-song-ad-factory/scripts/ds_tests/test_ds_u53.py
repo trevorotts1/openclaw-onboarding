@@ -478,6 +478,55 @@ def test_two_remakes_at_once_are_counted_together(studio):
     assert [d["status"] for d in money(end)] == ["open"] and len(run.kie.sent()) == 3
 
 
+# ── "Change it" on the song card ─────────────────────────────────────────────
+
+def test_change_it_remakes_the_songs_once_and_the_card_comes_back(studio):
+    run = studio((GOOD, GOOD), (GOOD, GOOD))
+    end = run.engine(song_choice="Change it: make the opening happier")
+    assert len(run.kie.sent()) == 4                                   # each request once more, bounded
+    assert sorted(i["id"] for i in end.items.values() if i["id"].startswith("song-")) == [
+        "song-01", "song-01-v2", "song-02", "song-02-v2"]
+    assert end.decisions["song-choice"]["status"] == "answered"
+    assert end.decisions["song-choice-2"]["status"] == "open"          # asked again, not stalled
+    assert [o["label"] for o in end.decisions["song-choice-2"]["options"]] == [
+        "Song 1", "Song 2", "Song 3", "Change it"]
+    assert [i["note"].endswith(". Your change: make the opening happier")
+            for i in end.items.values() if i.get("remakes")] == [True, True]
+    end = run.engine(song_choice_2="Song 2")                           # the run goes on from the new card
+    assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 4
+    sends = len(run.kie.sends)
+    run.engine()
+    assert len(run.kie.sends) == sends                                 # and never sends again
+
+
+def test_change_it_with_no_tries_left_asks_again_as_the_songs_are(studio):
+    run = studio((OPENER_SUNG, OPENER_SUNG))
+    end = run.engine(song_choice="Change it: make the opening happier")
+    assert len(run.kie.sent()) == 6 and remade(end) == [2, 2]          # the 2 tries are already used up
+    again = end.decisions["song-choice-2"]
+    assert again["status"] == "open" and "You get the songs as they are." in again["ask"]
+    assert missed(run, end) == []
+    end = run.engine(song_choice_2="Song 1")                           # a picked song goes on
+    assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 6
+
+
+def test_change_it_over_the_limit_is_a_money_question_first(studio):
+    run = studio((GOOD, GOOD), (GOOD, GOOD))
+    run.limit(billed(run, 0.9))
+    end = run.engine(song_choice="Change it: make the opening happier")
+    for _ in range(2):
+        end = run.engine()
+        assert len(run.kie.sent()) == 2 and "song-choice-2" not in end.decisions, [
+            (d["status"], d.get("answer")) for d in money(end)]
+        assert [(d["id"], d["status"]) for d in money(end)] == [("money-songs", "open")], money(end)
+    end = run.engine(money_songs="Yes")
+    assert len(run.kie.sent()) == 4 and sorted(
+        i["id"] for i in end.items.values() if i.get("remakes")) == ["song-01-v2", "song-02-v2"]
+    assert end.decisions["song-choice-2"]["status"] == "open"
+    end = run.engine(song_choice_2="Song 3", money_length="Yes")       # (U29 asks about the picked song)
+    assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 4
+
+
 @pytest.mark.parametrize("cut", ["heard", "sent back", "on its way"])
 def test_a_remake_survives_a_kill_and_is_never_paid_for_twice(studio, monkeypatch, cut):
     # the word times the dead engine was asking for, and its place in the line for KIE
