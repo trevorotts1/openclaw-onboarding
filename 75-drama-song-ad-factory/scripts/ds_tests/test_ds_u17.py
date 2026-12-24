@@ -8,7 +8,10 @@ copy of the skill's one questions file and the card reader that reads it.
 The last part runs a client's chat the way QUICKSTART.md shows it, through
 ``factory.py card`` and ``factory.py answer``, on a copy of the whole skill: with
 ``engine_enabled`` on the chat is asked from questions.json, and with it off
-(today's state) it keeps today's card, whose answers today's flow reads.
+(today's state) it keeps today's card, whose answers today's flow reads. There the
+client's own plan (R-INT-10, T04-23) is looked for on the computer itself: the shipped
+model list hides it, and a planted complete entry with the plan's key shows it. What this
+cannot prove: a real plan, whose entry is not complete yet, making a real video.
 
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u17.py
 No network, no key, no spend; writes only in pytest's own temp folder.
@@ -26,6 +29,7 @@ if _s75o.path.isfile(_s75f):
     _s75m.ensure_armed()
 del _s75u, _s75o
 # --- end s75 test isolation ---
+import contextlib
 import copy
 import hashlib
 import importlib.util
@@ -740,18 +744,23 @@ TODAY_SHA256 = "14728df8306951368f96655d5243d7b48d7aed6b98484e796cd8ffff42c5e7c0
 class Chat:
     """One client's chat on a clean install; every turn is a fresh process."""
 
-    def __init__(self, skill, run):
+    def __init__(self, skill, run, plan=None):
+        """plan: what this computer's environment holds of the client's own plan."""
         self.skill, self.run, self.sent = skill, Path(run), 0
+        self.plan, self.log = plan or {}, []
         self.home = skill.parent / "home"
         self.home.mkdir(exist_ok=True)
 
     def factory(self, *args):
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("OPEN", "DS_"))}
-        env.update(HOME=str(self.home), TMPDIR=str(self.home), PYTHONDONTWRITEBYTECODE="1")
-        return subprocess.run(
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("OPEN", "DS_", "AGNES"))}
+        env.update(self.plan, HOME=str(self.home), TMPDIR=str(self.home),
+                   PYTHONDONTWRITEBYTECODE="1")
+        out = subprocess.run(
             [sys.executable, str(self.skill / "scripts/core/intake_preflight/factory.py"),
              *map(str, args)], capture_output=True, text=True, timeout=180,
             cwd=str(self.skill), env=env)
+        self.log += [out.stdout, out.stderr]
+        return out
 
     def card(self, *more):
         out = self.factory("card", "--step", "--run-dir", self.run, *more)
@@ -771,10 +780,10 @@ class Chat:
     def order(self):
         return json.loads((self.run / "control/order.json").read_text(encoding="utf-8"))
 
-    def walk(self, say):
-        """Answer until the recap: [(question id, what the client was shown)] and the recap."""
+    def walk(self, say, stop="recap"):
+        """Answer until `stop`: [(question id, what the client was shown)] and what came then."""
         shown, screens = self.card(), []
-        while self.saved()["pending"]["id"] != "recap":
+        while self.saved()["pending"]["id"] != stop:
             qid = self.saved()["pending"]["id"]
             screens.append((qid, shown))
             assert len(screens) < 25, [q for q, _ in screens]
@@ -815,9 +824,12 @@ def live(tmp_path_factory):
 
 def _again(live, name, tmp_path):
     """The same chat at its recap, in its own copy of the run folder."""
-    chat = live[1][name][0]
-    shutil.copytree(chat.run, tmp_path / "run")
-    return Chat(chat.skill, tmp_path / "run")
+    return _copy_of(live[1][name][0], tmp_path / "run")
+
+
+def _copy_of(chat, run, plan=None):
+    shutil.copytree(chat.run, run)
+    return Chat(chat.skill, run, plan)
 
 
 def _said(chat):
@@ -1028,6 +1040,216 @@ def test_u17_the_live_chat_locks_in_and_help_and_not_yet_lose_nothing(live, tmp_
     assert chat.factory(*call).stdout.strip() == first
 
 
+# ── R-INT-10 / T04-23 in the live chat: "Use my own plan" ────────────────────
+#: A stand-in key of the plan, and the two facts its shipped entry still lacks. 12 is not the
+#: number in the questions file, so the line can only have it from the entry.
+PLAN = {"AGNES_AI_API_KEY": "sk-stand-in-plan-key-for-one-test-0001"}
+WHOLE = {"duration_window_seconds": [4, 12], "vendor_hard_cap_chars": 2500}
+CHANGED = "I did not save that, because the question changed. Please answer this one.\n\n"
+
+
+def _own_entry(skill, **facts):
+    """This install's list of video makers: the shipped one, with these facts in its own-plan entry."""
+    doc = json.loads(LIST67.read_text(encoding="utf-8"))
+    next(m for m in doc["models"] if m.get("own_plan") is True).update(facts)
+    (skill.parent / REL_LIST).write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _own_choice(skill):
+    """The file's own words for the choice, and the line about it with the entry's number."""
+    makers = _choice_data(_doc(skill), "quality")["which_tools"]["video_maker"]["choices"]
+    words = next(c["text"] for c in makers if c["id"] == "own-plan")
+    return words, words.replace("10-second", "12-second")
+
+
+def _next_number(shown):
+    """The number after the last choice of this question."""
+    return str(len(re.findall(r"(?m)^ \d+\. ", shown)) + 1)
+
+
+@pytest.fixture(scope="module")
+def planned(tmp_path_factory):
+    """A clean install with the switch on, a chat at question 14 where no plan is set up, and a whole
+    chat of a client whose own plan is ready and who picked it, with every screen of it."""
+    root = tmp_path_factory.mktemp("u17-own-plan")
+    skill = _whole_install(root)
+    _switch(skill, True)
+    at14 = Chat(skill, root / "at14")
+    at14.walk({"shape": "2"}, stop="quality")
+    _own_entry(skill, **WHOLE)
+    own = Chat(skill, root / "own", PLAN)
+    return at14, own, *own.walk({"shape": "2", "quality": _own_choice(skill)[0]})
+
+
+def check_hidden_on_the_shipped_list(planned, folder):
+    """The plan's key is here, but its entry has holes: the client sees what every client sees."""
+    at14 = planned[0]
+    _own_entry(at14.skill)
+    chat, before = _copy_of(at14, folder / "hidden", PLAN), at14.saved()["pending"]["message"]
+    assert chat.card() == before and "own plan" not in before.lower()
+    assert chat.answer(_next_number(before), code=2).endswith("\n\n" + before)
+
+
+def check_shown_when_whole(planned, folder):
+    """The entry is whole too: one more choice under "Which tools?", and the slower line on the recap
+    only for the client who picked it."""
+    at14 = planned[0]
+    _own_entry(at14.skill, **WHOLE)
+    chat, before = _copy_of(at14, folder / "shown", PLAN), at14.saved()["pending"]["message"]
+    (words, line), n = _own_choice(at14.skill), _next_number(before)
+    assert before.splitlines()[-1].startswith("Which tools?") and _count(before) == (14, 16)
+    assert chat.card() == "%s\n %s. %s" % (before, n, words)
+    assert _count(chat.answer("1")) == (15, 16)
+    recap = chat.walk({})[1]
+    assert "14. Video quality: Best\n" in recap and "Slower." not in recap
+    shown = chat.answer("14")
+    assert _count(shown) is None and shown.endswith("\n %s. %s" % (n, words))
+    recap = chat.answer(n)
+    assert "\n14. Video quality: %s\n" % line in recap and recap.count("Slower.") == 1
+
+
+def check_asked_again_when_the_plan_is_gone(planned, folder):
+    """A saved pick of a plan that lost a fact, or its key, is never used: only that question is asked
+    again, and every other answer stays."""
+    own = planned[1]
+    kept = {qid: ans for qid, ans in own.saved()["answers"].items() if qid != "quality"}
+    _own_entry(own.skill, vendor_hard_cap_chars=2500)
+    chat = _copy_of(own, folder / "gone", PLAN)
+    said = chat.answer("lock it in", code=2)
+    assert said.startswith(CHANGED + "Video quality\n") and "own plan" not in said.lower()
+    assert chat.saved()["answers"] == kept and not (chat.run / "control/order.json").exists()
+    assert CHANGED + chat.card() == said
+    assert "14. Video quality: Best\n" in chat.answer("recommended")
+    assert chat.answer("lock it in") == LOCKED
+    order = chat.order()
+    assert dict(zip(order["reply_ids"], order["replies"]))["quality"] == "1. Best"
+    # while an earlier line is open again: that one first, then the quality
+    _own_entry(own.skill, **WHOLE)
+    chat = _copy_of(own, folder / "earlier", PLAN)
+    assert chat.answer("3").startswith("Where should people go?\n")
+    chat.plan = {}
+    shown = chat.answer("recommended")
+    assert shown.startswith("Video quality\n") and "own plan" not in shown.lower()
+    assert chat.saved()["answers"] == kept
+
+
+def written_secrets(chat):
+    """Every place the plan's key, its name or its address was written down ([] = none)."""
+    texts = {str(p.relative_to(chat.run)): p.read_text(encoding="utf-8", errors="replace")
+             for p in chat.run.rglob("*") if p.is_file()}
+    texts["what the commands said"] = "\n".join(chat.log)
+    return [name for name, text in texts.items()
+            if any(word in text for word in (*PLAN, *PLAN.values(), "AGNES_API_KEY", "apihub."))]
+
+
+def test_u17_a6_r_int_10_the_live_chat_hides_the_own_plan_on_todays_list(live, planned, tmp_path):
+    check_hidden_on_the_shipped_list(planned, tmp_path)
+    # the whole chat of a client with the plan's key is word for word the chat of one without
+    chat, (_, screens, recap) = Chat(planned[0].skill, tmp_path / "whole", PLAN), live[1]["shortest"]
+    assert chat.walk({"shape": "2"}) == (screens, recap)
+    assert chat.saved()["profile"]["own_plan_ready"] is False and written_secrets(chat) == []
+
+
+def test_u17_a6_r_int_10_the_live_chat_offers_a_whole_own_plan_and_says_once_that_it_is_slower(
+        live, planned, tmp_path):
+    check_shown_when_whole(planned, tmp_path)
+    _, own, screens, recap = planned
+    words, line = _own_choice(own.skill)
+    # from the first question on: the same 16 screens, with one choice more on the 14th
+    same = list(live[1]["shortest"][1])
+    qid, shown = same[13]
+    same[13] = (qid, "%s\n %s. %s" % (shown, _next_number(shown), words))
+    assert qid == "quality" and screens == same
+    assert recap == live[1]["shortest"][2].replace("quality: Best", "quality: " + line)
+
+    _own_entry(own.skill, **WHOLE)
+    chat = _copy_of(own, tmp_path / "locked", PLAN)
+    assert chat.answer("lock it in") == LOCKED
+    order = chat.order()                             # as the mini app sends this pick
+    best, more = dict(zip(order["reply_ids"], order["replies"]))["quality"].split("\n")
+    assert best == "1. Best" and json.loads(more) == {"tools": {"video_maker": "own-plan"}}
+    # an order that is locked in stays as it is; the engine asks the same judge before it sends
+    _own_entry(own.skill)
+    assert chat.card() == LOCKED and chat.order() == order
+    # nothing of the plan but the yes and the line was written down, and the scan can go red
+    assert written_secrets(own) == written_secrets(chat) == []
+    assert (own.saved()["profile"]["own_plan_ready"], own.saved()["profile"]["own_plan_line"]) == (True, line)
+    (chat.run / "planted.txt").write_text(PLAN["AGNES_AI_API_KEY"], encoding="utf-8")
+    assert written_secrets(chat) == ["planted.txt"]
+    # the entry is whole but no plan is set up on this computer
+    chat, before = _copy_of(planned[0], tmp_path / "no-key"), planned[0].saved()["pending"]["message"]
+    _own_entry(own.skill, **WHOLE)
+    assert chat.card() == before
+
+
+def test_u17_a6_r_int_10_a_plan_that_comes_or_goes_loses_no_answer(planned, tmp_path):
+    check_asked_again_when_the_plan_is_gone(planned, tmp_path)
+    at14 = planned[0]
+    kept, before = at14.saved()["answers"], at14.saved()["pending"]["message"]
+
+    def begun_before(name):                          # by a version that never looked for a plan
+        chat, state = _copy_of(at14, tmp_path / name, PLAN), at14.saved()
+        for fact in ("own_plan_ready", "own_plan_line"):
+            del state["profile"][fact]
+        (chat.run / "control/intake-session.json").write_text(json.dumps(state), encoding="utf-8")
+        return chat
+
+    _own_entry(at14.skill)
+    chat = begun_before("same")
+    assert chat.card() == before and _count(chat.answer("recommended")) == (15, 16)
+    _own_entry(at14.skill, **WHOLE)
+    chat, n = begun_before("more"), _next_number(before)      # no choice yet on the screen it answers
+    assert chat.answer(n, code=2) == "%s%s\n %s. %s" % (CHANGED, before, n, _own_choice(at14.skill)[0])
+    assert chat.saved()["answers"] == kept
+    assert _count(chat.answer(n)) == (15, 16) and kept.items() <= chat.saved()["answers"].items()
+
+
+def test_u17_a6_r_int_10_a_list_that_cannot_be_read_never_stops_the_chat(planned, tmp_path):
+    at14 = planned[0]
+    where, before = at14.skill.parent / REL_LIST, at14.saved()["pending"]["message"]
+    for n, text in enumerate(("{broken", "[7]", '{"models": [7]}', None)):
+        where.unlink() if text is None else where.write_text(text, encoding="utf-8")
+        assert _count(Chat(at14.skill, tmp_path / ("new%d" % n), PLAN).card()) == (1, 16), text
+        chat = _copy_of(at14, tmp_path / ("old%d" % n), PLAN)
+        assert chat.card() == before and _count(chat.answer("recommended")) == (15, 16), text
+
+
+SESSION, CARD = "intake_preflight/card_session_cli.py", "choice_card/intake_card/questionnaire.py"
+FAULTS = {
+    "the fact is always yes": (
+        SESSION, "line = video_generic.plan_line(video_generic.OWN)",
+        'line = "Use my own plan. Slower. Scenes are cut into 10-second pieces."',
+        check_hidden_on_the_shipped_list),
+    "the fact is never set": (
+        SESSION, 'return {"own_plan_ready": bool(line), "own_plan_line": line}', "return {}",
+        check_shown_when_whole),
+    "the plan is looked for only once": (
+        SESSION, 'state["profile"].update(_own_plan())', "pass", check_asked_again_when_the_plan_is_gone),
+    "the slower line for every pick": (
+        CARD, 'if ans.get("tools"):            #', 'if item["id"] == "quality":  #', check_shown_when_whole),
+    "a saved pick is used without the plan": (
+        CARD, 'or ans.get("tools") and not q.own_plan_pick(item)', "", check_asked_again_when_the_plan_is_gone),
+}
+
+
+@contextlib.contextmanager
+def _broken(path, old, new):
+    code = path.read_text(encoding="utf-8")
+    assert code.count(old) == 1, "the planted fault no longer fits: %r" % old
+    path.write_text(code.replace(old, new), encoding="utf-8")
+    try:
+        yield
+    finally:
+        path.write_text(code, encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", FAULTS)
+def test_u17_a6_r_int_10_a_planted_fault_turns_the_own_plan_check_red(planned, tmp_path, name):
+    rel, old, new, check = FAULTS[name]
+    with _broken(planned[0].skill / "scripts/core" / rel, old, new), pytest.raises(AssertionError):
+        check(planned, tmp_path)
+
+
 def _todays_chat(chat, after=None, then=None):
     """The TODAY chat from its first screen to the engine; then() runs after that many answers."""
     screens = [chat.card()]
@@ -1059,7 +1281,8 @@ def _todays_chat(chat, after=None, then=None):
 def test_u17_with_the_switch_off_a_chat_is_todays_card_word_for_word_and_reaches_todays_flow(
         tmp_path):
     skill = _whole_install(tmp_path)                  # no settings file at all: off
-    assert _todays_chat(Chat(skill, tmp_path / "off")) == TODAY_SHA256
+    _own_entry(skill, **WHOLE)                        # and the client's own plan is ready here
+    assert _todays_chat(Chat(skill, tmp_path / "off", PLAN)) == TODAY_SHA256
     # the switch turns on in the middle of a chat: it goes on with its card, nothing is lost
     assert _todays_chat(Chat(skill, tmp_path / "middle"), 3,
                         lambda: _switch(skill, True)) == TODAY_SHA256

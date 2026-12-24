@@ -19,8 +19,8 @@ What this module adds to the data file:
     extra question is known - it never goes down;
   * "Which tools?" under question 14: the video maker, writing helper and
     picture maker this computer can use, the own-plan pick only on a computer
-    where a complete own-plan entry is set up, and the one OpenRouter tip on
-    OpenClaw without OpenRouter;
+    where a complete own-plan entry is set up (one more number in the chat),
+    and the one OpenRouter tip on OpenClaw without OpenRouter;
   * the quick test switch under question 14: one switch, off by default, with
     two sizes (15 or 30 seconds), never a new question;
   * "Not yet" on Permission saves the order and starts nothing until a later
@@ -119,12 +119,14 @@ def _is_link(value):
 
 
 def _load_list(profile):
-    """Skill 67's model list named by a profile, or the shipped one."""
+    """Skill 67's model list named by a profile, or the shipped one, without its damaged
+    rows; None when it cannot be read."""
     where = (profile or {}).get("models_list") or DEFAULT_VIDEO_LIST
     try:
         with open(str(where), encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
+            doc = json.load(fh)
+        return dict(doc, models=[row for row in doc["models"] if isinstance(row, dict)])
+    except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
@@ -455,6 +457,11 @@ class Questionnaire:
             return {"n": 1, "text": rec["text"], "value": rec["text"], "id": qid}
 
         if kind in ("choice", "upload"):
+            own = self.own_plan_pick(q)
+            if own and low in (str(len(opts) + 1), own["text"].lower()):
+                # kept as the mini app keeps it: a tool under the recommended quality
+                return dict(self.parse(q, "recommended", answers, context, quick_test),
+                            tools={"video_maker": own["id"]})
             n = None
             if low.isdigit() and 1 <= int(low) <= len(opts):
                 n = int(low)
@@ -485,6 +492,14 @@ class Questionnaire:
         return None
 
     # ---- Which tools? -----------------------------------------------------
+    def own_plan_pick(self, q):
+        """The "Use my own plan" choice under question 14, or None where it may not be
+        picked (T04-23)."""
+        if q["id"] != "quality" or not own_plan_available(self.profile):
+            return None
+        return next((c for c in q["which_tools"]["video_maker"]["choices"]
+                     if c.get("shown_when_own_plan")), None)
+
     def tip_applies(self, profile=None):
         profile = profile if profile is not None else self.profile
         if (profile or {}).get("runtime") != "openclaw":
@@ -541,7 +556,8 @@ def _reply_line(item, ans):
         return ans["text"]
     if item.get("kind") == "two-part":
         return ans["text"] + "\n" + json.dumps(ans["value"])
-    return "%d. %s" % (ans["n"], ans["text"])
+    tools = "\n" + json.dumps({"tools": ans["tools"]}) if ans.get("tools") else ""
+    return "%d. %s%s" % (ans["n"], ans["text"], tools)
 
 
 def _save_order(save_dir, q, status, answers):
@@ -580,7 +596,7 @@ def conversation(replies, questions=None, profile=None, context=None,
 
     questions: a loaded questions dict (or None to read the one file).
     profile: what this computer has (runtime, roads_answered, own_plan_ready,
-             ultra_priced, models_list).
+             own_plan_line, ultra_priced, models_list).
     context: page {"audience", "action", "has_price"} and mood_guess.
     quick_test: None/False (off, default) or 15/30 seconds (switch on).
     save_dir: where the saved order goes on lock-in or Permission "Not yet".
@@ -614,12 +630,13 @@ def conversation(replies, questions=None, profile=None, context=None,
     def on_hold(item):                  # "Not yet" waits here for a later "yes"
         return bool(item.get("not_yet_stops")) and q._answer_n(answers, item["id"]) == 2
 
-    def drop_what_no_longer_fits():     # a changed line can change a later question's choices
+    def drop_what_no_longer_fits():     # a changed line, or a plan that is gone, changes the choices
         for item in q.questions:
             ans = answers.get(item["id"])
             if ans and item.get("kind") in ("choice", "upload"):
                 offered = q.options_for(item, answers)[ans["n"] - 1:ans["n"]]
-                if [o["text"] for o in offered] != [ans["text"]]:
+                if ([o["text"] for o in offered] != [ans["text"]]
+                        or ans.get("tools") and not q.own_plan_pick(item)):
                     del answers[item["id"]]
 
     def render_question(item, path):
@@ -665,6 +682,9 @@ def conversation(replies, questions=None, profile=None, context=None,
                          % (qt.get("label", "Make a quick test first"), sizes))
             tools_label = (item.get("which_tools") or {}).get("label", "Which tools?")
             lines.append("%s Tap it to see the tools this computer can use." % tools_label)
+            own = q.own_plan_pick(item)
+            if own:
+                lines.append(" %d. %s" % (len(opts) + 1, own["text"]))
         for note in item.get("notes") or []:
             lines.append(note)
         if item["id"] == "quality" and not tip_shown and q.tip_applies(profile):
@@ -679,10 +699,15 @@ def conversation(replies, questions=None, profile=None, context=None,
     def render_recap():
         lines = ["Here is what you picked:"]
         for n, item in enumerate([x for x in q.path(answers) if x["id"] in answers], 1):
-            lines.append("%d. %s: %s" % (n, item["title"], answers[item["id"]].get("text", "")))
+            ans = answers[item["id"]]
+            text = ans.get("text", "")
+            if ans.get("tools"):            # R-VID-9: slower, and why, for this pick only
+                text = profile.get("own_plan_line") or q.own_plan_pick(item)["text"]
+            lines.append("%d. %s: %s" % (n, item["title"], text))
         lines += ["", "Reply \"lock it in\" to start, or the number of a line to change it."]
         return "\n".join(lines)
 
+    drop_what_no_longer_fits()
     for reply in replies or []:
         item, path = next_q()
         if item is None:
