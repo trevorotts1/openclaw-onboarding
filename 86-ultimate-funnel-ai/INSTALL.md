@@ -69,7 +69,7 @@ EXECUTION DISCIPLINE - MANDATORY BEFORE YOU START
 
 Skill folder name: `86-ultimate-funnel-ai`.
 Display name: Ultimate Funnel AI.
-Version: `1.0.0` (the same value as `skill-version.txt` and the `version:` line of
+Version: `1.0.1` (the same value as `skill-version.txt` and the `version:` line of
 `SKILL.md`).
 
 ## Where the skill lives
@@ -110,9 +110,10 @@ folder. Settings, secrets and other skills' folders are never written by this sk
    Exit 2 means installed with missing prerequisites and is informational. The
    prerequisites are listed by name, never by value, in `PREREQS.json`.
    Required: `python3`, `jsonschema`, Skills 6, 44 and 71 at minimum versions,
-   `GOHIGHLEVEL_API_KEY`, `GOHIGHLEVEL_LOCATION_ID`,
-   `GOHIGHLEVEL_ALLOWED_LOCATION_IDS` and `GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN`.
+   `GOHIGHLEVEL_API_KEY`, `GOHIGHLEVEL_LOCATION_ID` and
+   `GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN`.
    Optional, each with the job that needs it: the other skills in the table below,
+   `GOHIGHLEVEL_ALLOWED_LOCATION_IDS` (without it only the box's own location can be written),
    `KIE_API_KEY` for ad pictures, `MISSION_CONTROL_URL` with `MC_API_TOKEN` for
    Command Center's approvals and board cards, `COMPANY_SLUG` (Command Center's own company
    name for this client) for `follow_up.draft`, and `UFA_MODEL_ROLES` for the models.
@@ -132,7 +133,7 @@ folder. Settings, secrets and other skills' folders are never written by this sk
    head -6 86-ultimate-funnel-ai/SKILL.md
    ```
 
-   The `version:` line in `SKILL.md` must equal `skill-version.txt` (both `1.0.0`).
+   The `version:` line in `SKILL.md` must equal `skill-version.txt` (both `1.0.1`).
 5. **Apply the core updates.** Follow `CORE_UPDATES.md`: one pointer in `TOOLS.md`,
    an optional pointer in `AGENTS.md`, and nothing in `MEMORY.md` or the other core
    files.

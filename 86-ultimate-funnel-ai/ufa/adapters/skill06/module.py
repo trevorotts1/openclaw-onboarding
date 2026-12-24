@@ -26,9 +26,11 @@ class Skill06:
     """The `skill06` module: page installation, publishing gate, put-back and the other Skill 6 calls."""
     module = "skill06"
 
-    def __init__(self, host, store, approvals, authority, skill71=None, *, probes=None, now=None, bridge=None):
+    def __init__(self, host, store, approvals, authority, skill71=None, *, probes=None, now=None, bridge=None,
+                 page_read=None):
         self.host, self.store, self.approvals, self.authority = host, store, approvals, authority
         self.skill71, self.now = skill71, now or utcnow
+        self.page_read = page_read  # one address as a visitor gets it, the reader F45 and F46 use
         self.bridge = bridge or Skill6Bridge(host)
         if probes is not None:
             self.bridge._probes = probes
@@ -293,9 +295,9 @@ class Skill06:
                    "element_id": inner.get("element_id"), "section_id": inner.get("section_id")}
         return self._write_receipt(ctx, receipt_rel, receipt), inner["preview_url"]
 
-    def _read_back(self, command, ctx, preview_url, markers, evidence_rel, receipt_step):
+    def _read_back(self, command, ctx, preview_url, markers, evidence_rel, receipt_step, page_id):
         value = self.bridge.readback(ctx.client_id, ctx.run_id, preview_url, markers,
-                                     self._run_folder(ctx) / evidence_rel, receipt_step)
+                                     self._run_folder(ctx) / evidence_rel, receipt_step, page_id)
         problems = []
         if not isinstance(value, dict):
             problems.append("Skill 6 gave no read-back answer")
@@ -449,7 +451,7 @@ class Skill06:
                                   evidence_rel=f"{evidence_base}/putback-{tag}/{b['name']}",
                                   receipt_rel=f"skill06/receipts/{safe_name(tag)}-putback-{b['name']}.json")
             self._read_back(command, ctx, prior_body["preview_address"], [b["marker"] for b in prior_body["blocks"]],
-                            f"{evidence_base}/putback-{tag}/readback", safe_name(tag))
+                            f"{evidence_base}/putback-{tag}/readback", safe_name(tag), prior_body["page_id"])
             return True, f"the earlier revision's {len(prior_body['blocks'])} blocks were put back in the draft by name"
         except Skill6CallError as exc:
             notes.append(exc.message)
@@ -548,10 +550,10 @@ class Skill06:
                                       recovery="Read the page through Skill 6 before trying again.")
             readback_rel = f"{evidence_base}/readback"
             rb = self._read_back(command, ctx, preview_address, [b["marker"] for b in out_blocks],
-                                 readback_rel, f"{safe_name(page_key)}-{version}-r{revision}")
+                                 readback_rel, f"{safe_name(page_key)}-{version}-r{revision}", page_id)
             pictures = self._store_live_pictures(command, ctx, rb, page_key, version, revision)
             if body.get("design_system") == 2:
-                self._look(command, ctx, page_key, version, revision, look_only=False)
+                self._look(command, ctx, page_key, version, revision, look_only=True)  # this revision is installed: looked at, never repaired
         except Skill6CallError as exc:
             note = ""
             if live and current and same_version:
@@ -606,22 +608,22 @@ class Skill06:
         grant = self.authority.check(command, "publish", object_ref)
         approval_ref = grant["approval_id"]
         gate = self.approvals.copy_for_publish_gate(ctx.client_id, ctx.run_id, approval_ref, [page_id])
-        evidence_root = self._run_folder(ctx) / str(body.get("readback_evidence_dir") or "skill06/evidence/publish")
+        # Skill 6's gate takes only proof made on this machine, and the yes may come long after the install.
+        evidence_rel = f"skill06/evidence/{safe_name(command['command_id'])}/readback"
+        self._read_back(command, ctx, body["preview_address"], [b["marker"] for b in plan_blocks], evidence_rel,
+                        f"{safe_name(page_key)}-{version}-r{revision}", page_id)
         try:
             self.bridge.require_publish(ctx.client_id, ctx.run_id, gate["approval_ref"], command["location_id"], page_id,
-                                        evidence_root, gate["store_folder"])
+                                        self._run_folder(ctx) / evidence_rel, gate["store_folder"])
         except Skill6CallError as exc:
             if exc.state == "unknown":
                 raise
             raise Skill6CallError("refused", clip("Skill 6's publish gate refused: " + exc.message), failure_code="not_authorized",
                                   retry="after_owner",
-                                  recovery="If the owner's yes already names this page and location, the owner publishes the page by hand in Convert & Flow and "
-                                           "destination.save records it: Skill 6's publish gate stays shut until its first proof run.") from None
+                                  recovery="Settle the reason Skill 6 gives, then send page.publish again. Nobody publishes this page before the gate passes.") from None
         value = self.bridge.publish_page(ctx.client_id, ctx.run_id, page_id, command["location_id"], body.get("preview_address"))
         if isinstance(value, dict) and value.get("owner_proof_run_required"):
-            raise Skill6CallError("refused", clip(value.get("line") or "The first live publish is an owner-gated proof run on the owner's test list; it is not run by this build."),
-                                  failure_code="unavailable", retry="after_owner",
-                                  recovery="Run the first live publish as the owner-gated proof run on the owner's test list.")
+            value = self._served_live(ctx, body, at) or self._press_publish(ctx, command, body)
         address = value.get("address") if isinstance(value, dict) else None
         read_back_at = value.get("read_back_at") if isinstance(value, dict) else None
         if not https_ok(address) or not time_ok(read_back_at):
@@ -635,6 +637,27 @@ class Skill06:
                    "address": address, "read_back_at": read_back_at}
         return records.result_for(command, "done", "Published the page after the owner's decided yes and read it back.", at,
                                   details=details, object_refs=[object_ref])
+
+    def _served_live(self, ctx, body, at):
+        """The live address and time when a visitor already gets every code block of this revision there, or None."""
+        address = body["seo"]["canonical"]
+        got = self.page_read(address) if self.page_read else {}
+        served = "".join((got.get("body") or "").split())
+        codes = ["".join(self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"]).decode("utf-8").split()) for b in body["blocks"]]
+        return {"address": address, "read_back_at": at} if got.get("ok") and all(code in served for code in codes) else None
+
+    def _press_publish(self, ctx, command, body):
+        """Skill 6 has no publish operation until its first live proof run: the owner gets the exact clicks."""
+        builder, address = self._builder_url(command["location_id"], body["page_id"]), body["seo"]["canonical"]
+        by_hand = [clip(line) for line in (
+            f"Sign in to Convert & Flow as {ctx.location_name}, then open this page's editor: {builder}",
+            "Click the blue Publish button at the top right. If Convert & Flow asks you to confirm, confirm.",
+            f"Open {address} in a private browser window and check that the new page shows.",
+            "Tell your agent it is published. The agent sends page.publish again with the same yes; the engine then reads the address itself and records the page as live.")]
+        raise Skill6CallError("refused", f"Your yes is good and every check passed, but version {body['version']} of {body['page_key']} is not live yet: "
+                              "the engine cannot press Publish before an owner-gated proof run, so one click is yours.",
+                              failure_code="unavailable", retry="after_owner", details={"by_hand": by_hand},
+                              recovery=f"Open {builder} and click Publish at the top right. Then tell your agent, who sends page.publish again.")
 
     # ---- page.put_back -----------------------------------------------------------------------------------
     def _put_back(self, command, at):
@@ -675,7 +698,7 @@ class Skill06:
                                "marker": b["marker"], "receipt": receipt_ws, "file": b["file"]})
         readback_rel = f"{evidence_base}/readback"
         self._read_back(command, ctx, preview, [b["marker"] for b in out_blocks], readback_rel,
-                        f"{safe_name(page_key)}-{version}-r{revision}-putback")
+                        f"{safe_name(page_key)}-{version}-r{revision}-putback", page_id)
         updated = dict(target, blocks=out_blocks, readback_evidence_dir=readback_rel, order_ok=True,
                        page_revision=revision, page_id=page_id)
         self._save_current(ctx, command, page_key, version, updated)

@@ -925,6 +925,8 @@ class FragmentSkill6Accepts(CleanBuild):
             self.assertRegex(tag, r'height="\d+"')
         # D10 copies ride in <source> lines; the approved address stays in <img src>
         self.assertIn('<picture>', page)
+        # without this rule a section's grid places the wrapper, and the photo shrinks to its first column
+        self.assertRegex(page, r'picture:has\(> ?img\[data-image-slot\]\)\s*\{\s*display: contents')
         self.assertIn('<source media="%s" type="image/webp"' % assemble.DESKTOP_MEDIA, page)
 
     def test_a5_a_non_media_picture_address_is_refused_by_name(self):

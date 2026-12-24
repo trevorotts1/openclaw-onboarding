@@ -148,6 +148,10 @@ class TestLookOnlyAndOfferingA6(unittest.TestCase):
             self.assertEqual((True, True), (look_calls[0]["inputs"]["with_look"], look_calls[0]["inputs"]["look_only"]))
             self.assertEqual((rules.QUIZ_PAGE_KEY, rules.VERSION),
                              (look_calls[0]["inputs"]["page_key"], look_calls[0]["inputs"]["version"]))
+            kept = body["design"]["design_record"]["file"].removesuffix("design-record.json") + "words/copy/public-copy.md"
+            words = world.host.fetch_file(W.CLIENT, W.RUN, kept).decode("utf-8").splitlines()
+            for line in (body["title"], *(one["question"] for one in body["questions"]), *(o["label"] for one in body["questions"] for o in one["options"])):
+                self.assertIn(line, words, "page.check holds the quiz to its own words, not the landing page's")
             page_ref = body["page_revision"]
             stored = world.store.get(W.CLIENT, "page_revision", page_ref["record_id"], revision=page_ref["revision"])
             self.assertEqual("passed", stored["body"]["look_receipt"]["status"])

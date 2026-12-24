@@ -47,8 +47,11 @@ class WiringMixin:
         try:
             intake_bytes = self._fetch(client, run, handoff.INTAKE_PATH)
         except NotAvailable:
-            missing.append("intake.json is missing; the page's publish target is not known")
-            intake_bytes = None
+            if handoff_file != handoff.HANDOFF_PATH:  # a page Skill 56 or 49 built has no Skill 71 intake
+                intake_bytes = b"{}"
+            else:
+                missing.append("intake.json is missing; the page's publish target is not known")
+                intake_bytes = None
         if intake_bytes is not None:
             intake, problem = handoff.parse_json_bytes(intake_bytes)
             if problem:
