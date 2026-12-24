@@ -32,6 +32,7 @@ from pathlib import Path
 
 from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NotAvailable, Refusal
+from ufa.releases.history.history import write_note
 
 from . import asking, promise, question_block, skill71
 
@@ -603,6 +604,8 @@ class Skill71Adapter:
                              record_id=record_id, revision=next_rev, body=body)
         with self.store.transaction(client_id):
             self.store.put("page_revision", record)
+            write_note(self.store, command, record_id, body, next_rev, self._at(),
+                       "Built version B" if expect_version_b else "Built the page")
             self._emit_step_events(command, client_id, run_id, page_key, version, next_rev, design_record["sections"])
             blocked_lines = self._emit_look_events(command, client_id, run_id, record_id, next_rev, look_events)
             if final["status"] == "blocked":
@@ -871,6 +874,7 @@ class Skill71Adapter:
                                  record_id=record_id, revision=next_rev, body=new_body)
         with self.store.transaction(client_id):
             self.store.put("page_revision", new_record)
+            write_note(self.store, command, record_id, new_body, next_rev, self._at(), "Added a question under the first section")
         return records.result_for(
             command, "done", skill71.line_text(f"Added the question block under the first section as revision {next_rev} of page {page_key}; Skill 71's page check passed."),
             self._at(), details={"page_key": page_key, "version": version, "revision": next_rev, "added": True,

@@ -19,7 +19,6 @@ import copy
 import hashlib
 import html as html_lib
 
-from ufa.adapters.skill71.adapter import WORDS_FILES
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 
@@ -55,6 +54,16 @@ def _maker(command):
     if (command.get("origin") or {}).get("door") == "app":
         return "owner_app"
     return "owner_chat"
+
+
+def write_note(store, command, record_id, body, revision, at, description, change_kind="change"):
+    """Keep the time, maker and one-line description of a revision beside it (F69's history list reads it).
+    Whatever stores a page revision calls this in the same transaction."""
+    return store.put(NOTE_KIND, records.new(
+        "stored_record", **{k: command[k] for k in records.SCOPE}, kind=NOTE_KIND,
+        record_id=f"{record_id}:r{revision}", revision=1,
+        body={"page_key": body["page_key"], "version": body["version"], "revision": revision,
+              "at": at, "by": _maker(command), "change_kind": change_kind, "description": _one_line(description)}))
 
 
 class _NeedsLook(Exception):
@@ -175,13 +184,7 @@ class History:
         return self.store.emit(event)
 
     def _write_note(self, command, record_id, body, revision, description, change_kind):
-        """Keep the time, maker and one-line description of a revision beside it (F69's history list reads it)."""
-        note = records.new("stored_record", **{k: command[k] for k in records.SCOPE}, kind=NOTE_KIND,
-                           record_id=f"{record_id}:r{revision}", revision=1,
-                           body={"page_key": body["page_key"], "version": body["version"], "revision": revision,
-                                 "at": self._at(), "by": _maker(command), "change_kind": change_kind,
-                                 "description": _one_line(description)})
-        return self.store.put(NOTE_KIND, note)
+        return write_note(self.store, command, record_id, body, revision, self._at(), description, change_kind)
 
     def _write_release(self, command, before_body, after_body, component, prior_revision, new_revision, state):
         def refs(body, html_file):
@@ -197,6 +200,8 @@ class History:
     def _words_too(self, command, body, revision, before, after):
         """The approved words of the changed revision, kept beside its design record, where F22 finds a revision's
         own words for every later check and build of it. Empty for a page that has none (Skill 49's steps, a quiz)."""
+        from ufa.adapters.skill71.adapter import WORDS_FILES  # not at the top: that adapter imports write_note from here
+
         def fetch(path):
             try:
                 return self.host.fetch_file(command["client_id"], command["run_id"], path)
