@@ -4,6 +4,12 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.260 - 2026-12-24 - a redirect never carries a key to another address
+
+- Every request that carries a key, token, pairing code or signature now refuses a redirect with one plain sentence, so the second address receives nothing: the Drama Studio bridge (`shared-bridge/studio_bridge.py`, the same bytes as the 999 copy), the Command Center sender (`scripts/core/cc_sync.py`), the vision look (`scripts/core/engine/eyes.py`), the studio page and its approval cards (`mini-app/ui/`), the operator's admin page, and the Worker's page-reading call (`mini-app/service/src/page-read.js`).
+- A Command Center row met by a redirect is not lost: it stays queued and is checked with a GET before anything is sent again.
+- Test: `scripts/core/test_no_redirect_keys.py`.
+
 ## v2.9.233 - 2026-12-13 - Z18: an install that cannot prove preservation holds instead of replacing
 
 - `scripts/core/x11_install_gate.sh`: `preserve-list` now exits **3**, never 0, when no reviewed manifest could be read, so "no keep list" and "nothing to keep" are finally different answers. A readable manifest with an empty `files` list still exits 0 — that is a proof, not a bypass.

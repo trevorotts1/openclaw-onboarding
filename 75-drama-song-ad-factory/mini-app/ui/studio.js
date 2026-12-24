@@ -637,6 +637,7 @@ function readTheirPage(link) {
   const timer = setTimeout(() => { settle("failed"); stop.abort(); }, READ_LIMIT_MS);
   fetch("/api/studio/read-page", {
     method: "POST",
+    redirect: "error",   // a followed redirect would carry the key to another address
     headers: { "Content-Type": "application/json", "x-ds-key": readHash().key },
     body: JSON.stringify({ url: link, choices: (byId("action") || { options: [] }).options.map((o) => o.text) }),
     signal: stop.signal,
