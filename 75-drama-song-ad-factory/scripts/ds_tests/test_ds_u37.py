@@ -499,7 +499,10 @@ def test_r_join_1_step_2_the_delivery_file(film):
         film.file, "-select_streams", "v:0", "-show_entries", "packet=pts_time")["packets"])
     assert times == [pytest.approx(n / 24, abs=1e-4) for n in range(241)]      # constant, all the way
     long = 441017 / 44100
-    assert abs(float(video["duration"]) - float(sound["duration"])) <= 1 / 24
+    # in frames, not printed seconds: ffprobe prints 6 decimals (10.041667 for 241/24) and older
+    # builds drop the sound's sub-millisecond tail (10.000000), putting the printed gap a hair
+    # over float(1/24) when the true gap is one frame; a real extra/missing frame still fails
+    assert abs(round(float(sound["duration"]) * 24) - len(times)) <= 1
     assert 0 <= float(video["duration"]) - long < 1 / 24 and film.length_s == round(241 / 24, 3)
 
     master, heard = sound_of(film.master), sound_of(film.file)
