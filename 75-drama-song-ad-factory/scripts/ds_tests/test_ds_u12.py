@@ -59,22 +59,35 @@ class Clock(FakeClock):
 
     def __init__(self):
         super().__init__()
-        self.start, self.turn, self.wakes = self.now, threading.Condition(), []
-        self.on_tick = lambda: None
+        self.start, self.turn, self.parked = self.now, threading.Condition(), set()
+        self.on_tick, self.open_calls = lambda: None, lambda: 0
 
     def nap(self, seconds):                        # the sender's own threads sleep with this
+        ident = threading.get_ident()
         with self.turn:
             until = self.now + seconds
-            self.wakes.append(until)
-            assert self.turn.wait_for(lambda: self.now >= until, timeout=120)
+            self.parked.add(ident)
+            try:
+                assert self.turn.wait_for(lambda: self.now >= until, timeout=120)
+            finally:
+                self.parked.discard(ident)         # the wake entry ends with the nap
+                self.turn.notify_all()
+
+    def parked_senders(self):
+        return {t.ident for t in threading.enumerate()
+                if t.name == "kie-sender" and t.ident in self.parked}
+
+    def rest(self):
+        # Every call the sender has open is parked on this clock. `busy` is registered before a
+        # thread starts, so a sender that is starting still counts here, unlike enumeration.
+        return len(self.parked_senders()) >= self.open_calls()
 
     def sleep(self, seconds):                      # the engine sleeps with this
         patience = time.monotonic() + 120
         while True:
             with self.turn:
-                if sum(t.name == "kie-sender" for t in threading.enumerate()) <= len(self.wakes):
+                if self.rest():
                     self.now = round(self.now + seconds, 6)
-                    self.wakes = [w for w in self.wakes if w > self.now]
                     self.turn.notify_all()
                     break
             assert time.monotonic() < patience, "a call never came back"
@@ -112,6 +125,7 @@ class Studio:
     def engine(self, *parts):
         """Run the engine until nothing can move by itself; gives back the run as it is then."""
         part = sender.Sender(sleep=self.clock.nap)
+        self.clock.open_calls = lambda: len(part.busy)
         self.patch.setattr(ledger, "_workers", lambda: list(parts) + [part.work])
         told = ledger.engine(self.clock.time, self.clock.sleep)
         assert "error" not in told[str(self.folder)], told
@@ -147,6 +161,22 @@ def studio(tmp_path, monkeypatch):
 
 def kinds(sends):
     return [re.sub(r"[\W\d]", "", s["input"]["prompt"]) for s in sends]
+
+
+def test_the_clock_waits_for_a_sender_that_has_not_started_yet():
+    clock, calls = Clock(), {"open": 1}
+    clock.open_calls = lambda: calls["open"]       # busy is registered before the thread starts
+    threading.Timer(0.3, calls.update, args=({"open": 0},)).start()
+    began = time.monotonic()
+    clock.sleep(5)
+    assert time.monotonic() - began >= 0.25        # time did not move while that call was open
+    assert clock.now == clock.start + 5
+    parked = threading.Thread(target=lambda: clock.nap(10), name="kie-sender", daemon=True)
+    parked.start()
+    clock.open_calls = lambda: 1
+    clock.sleep(10)                                # a parked sender is the one case time may move
+    parked.join(timeout=5)
+    assert not parked.is_alive() and clock.parked == set()   # no wake entry outlives its nap
 
 
 # ── R-KIE-3: everything ready goes in the same window ───────────────────────

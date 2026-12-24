@@ -526,7 +526,8 @@ def test_in_a_container_too_the_order_is_started_at_once(computer, kie):
     for platform, root in (("hostinger", computer.home), ("contabo", computer.runs.parent)):
         assert bridge_every(computer, platform, root) == 60
     assert computer.run("keep-alive.sh", "--now").returncode == 0
-    assert wait_for(lambda: state(run)["done"] == state(run)["total"]), computer.log()
+    # wait for the finished-order line (ledger.next_line); the counted parts can all be done while the last uncounted item still runs
+    assert wait_for(lambda: state(run)["next"] == "Everything is done. Your video is ready."), computer.log()
     everything_once(run, kie)
 
 
