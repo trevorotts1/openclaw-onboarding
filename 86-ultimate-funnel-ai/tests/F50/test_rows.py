@@ -4,12 +4,13 @@ import sys
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import f50_fixtures as fx  # noqa: E402
 from f50_fixtures import CLIENT, OTHER, RUN, example, shape  # noqa: E402
 from ufa.core.contracts import records, stand_ins  # noqa: E402
-from ufa.core.contracts.interfaces import NoClient, Refusal  # noqa: E402
+from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal  # noqa: E402
 
 HEALTH, IMPORT, REPORT = ("health_check", "daily_import", "weekly_report")
 MONDAY = (2026, 12, 28, 14)  # 09:00 in New York
@@ -251,6 +252,17 @@ class TestReport(RowCase):
             world.decide(status)
             self.assertIn("was not sent", world.tick(*MONDAY, 15)["ran"][0])
             self.assertEqual(([], []), (world.delivery.sent, world.body["awaiting_yes"]))
+
+    def test_an_answer_that_could_not_be_read_is_said_and_read_again_at_the_next_run(self):
+        world = self.world(REPORT)
+        world.tick(*MONDAY)
+        world.decide()
+        with mock.patch.object(world.approvals, "read", side_effect=NotAvailable("not read")):
+            ran = world.tick(*MONDAY, 15)["ran"]
+        self.assertIn("the owner's answer could not be read", ran[0])
+        self.assertEqual(([], 1), (world.delivery.sent, len(world.body["awaiting_yes"])))
+        world.tick(*MONDAY, 30)
+        self.assertEqual(([WEEK], 1), (world.delivery.sent, len(world.approvals.handled)), "sent on the first yes, never asked again")
 
     def test_a_yes_after_the_week_is_too_late(self):
         world = self.world(REPORT)

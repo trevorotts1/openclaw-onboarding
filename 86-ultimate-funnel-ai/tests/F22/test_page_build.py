@@ -337,6 +337,28 @@ class TestTheClientsDesignStyleAndBrandFile(unittest.TestCase):
         argv = r.called("validate_page.py")[0]
         self.assertEqual(str(brand_file), argv[argv.index("--brand") + 1], "the page is checked against the client's brand file")
 
+    def test_a_sales_page_planned_again_for_other_visitors_is_built_with_the_clients_checkout(self):
+        r, run_dir, fixture, result, _resolution = self.answered_run()
+        self.assertEqual("done", result["state"], result["message"])
+        intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+        self.assertEqual(fixture.intake["checkout_url"], intake.get("checkout_url"))
+        for key in ("checkout_attestation", "approved_price"):
+            self.assertEqual(fixture.intake["funnel_handoff"][key], intake["funnel_handoff"].get(key), key)
+        self.assertEqual("missing_input", intake["funnel_handoff"]["status"], "what Skill 71 wrote anew stands")
+        sys.path.insert(0, str(SKILL71 / "scripts"))
+        self.addCleanup(sys.path.remove, str(SKILL71 / "scripts"))
+        spec = importlib.util.spec_from_file_location(
+            "f22_conversion_plan", REPO / "shared-utils/signature_launch/design/conversion/conversion_plan.py")
+        planner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(planner)
+        plan = json.loads((run_dir / "conversion-plan.json").read_text(encoding="utf-8"))
+        fixture.write("conversion-plan.json", {**plan, "action": planner.main_action(intake)})  # planned again, from the run's intake
+        command = rig.fresh_command("page.build", command_id="command-warm", request_key="request-warm")
+        command["inputs"].update(page_kind="sales", ad_match_brief=None, visitor_temperature="warm")
+        again = r.adapter.handle(command)
+        self.assertEqual("done", again["state"], again["message"])
+        self.assertIn(fixture.intake["checkout_url"], (Path(r.workspace) / again["details"]["html_file"]).read_text(encoding="utf-8"))
+
     def test_fu7_a_run_whose_intake_names_no_brand_file_fails_the_check_and_never_reads_the_house_brand(self):
         for name, kept in (("no intake.json", None), ("no brand_file", b'{"design_style": "A"}')):
             for action in ("page.check", "page.add_question"):

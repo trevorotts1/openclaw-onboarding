@@ -95,7 +95,7 @@ def _call(method, path, body, env, request):
         if not isinstance(parsed, dict):
             return {"state": "unreachable", "line": "Command Center gave no readable answer."}
         return {"state": "ok", "value": {"http": status, "body": parsed}}
-    if status == 404:
+    if status == 404 and isinstance(parsed, dict):  # Command Center's own answer, not a page of what stands before it
         return {"state": "not_found", "http": status}
     if 400 <= status < 500:
         reason = ""

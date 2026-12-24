@@ -119,6 +119,11 @@ def _refused(command, at, code, message, recovery, *, retry="never"):
     return records.result_for(command, "refused", message, at, failure_code=code, retry=retry, recovery_action=recovery)
 
 
+def _not_read(command, at, why):
+    """The yes could not be read: that is not a missing yes, and the owner is not asked again."""
+    return _refused(command, at, "unavailable", str(why), "Send the request again in a few minutes.", retry="same_request")
+
+
 def _failed(command, at, code, message, recovery, *, retry="never"):
     return records.result_for(command, "failed", message, at, failure_code=code, retry=retry, recovery_action=recovery)
 
@@ -218,6 +223,8 @@ class Forms:
                                   "Ask the owner for a yes for this form, then send the request again.", retry="after_owner")
         try:
             return read(command["client_id"], command["run_id"], grant["approval_id"]), None
+        except NotAvailable as exc:
+            return None, _not_read(command, at, exc)
         except Refusal as exc:
             return None, _refused(command, at, "not_authorized", " ".join(str(exc).split()),
                                   "Ask the owner for a yes for this form, then send the request again.", retry="after_owner")
@@ -268,6 +275,8 @@ class Forms:
             grant = self.authority.check(command, action["approval"], object_ref)
         except NotAuthorized as exc:
             return _refused(command, at, "not_authorized", f"This needs the owner's yes for this form first: {' '.join(str(exc).split())}", "Ask the owner for a yes for this form.", retry="after_owner")
+        except NotAvailable as exc:
+            return _not_read(command, at, exc)
         except Refusal as exc:
             return _refused(command, at, getattr(exc, "code", "not_authorized"), "The permission check refused this step.", "Check the owner's approval for this form.")
 

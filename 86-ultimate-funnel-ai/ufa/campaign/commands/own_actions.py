@@ -138,13 +138,16 @@ class OwnActions:
         target = {name: request["object"][name] for name in ("kind", "id")}
         kind = records.TARGET_RECORDS.get(target["kind"])  # a yes that names no version is for the one that stands now
         now = kind and "revision" not in request["object"] and self.store.get(client_id, kind, target["id"])
-        inner = records.new("command", **{name: command[name] for name in records.SCOPE}, command_id=f"command:{events.digest('yes', approval_id)}",
-                            request_key=f"yes:{events.digest(approval_id)}", source_channel="schedule" if command["source_channel"] == "command_center" else command["source_channel"],
+        attempt, result = (approval_id,), self.store.result_of(client_id, f"yes:{events.digest(approval_id)}")
+        while result and result["failure_code"] == "unavailable":  # it was not carried out, so the same yes may be tried again
+            attempt = (approval_id, result["command_id"])
+            result = self.store.result_of(client_id, f"yes:{events.digest(*attempt)}")
+        inner = records.new("command", **{name: command[name] for name in records.SCOPE}, command_id=f"command:{events.digest('yes', *attempt)}",
+                            request_key=f"yes:{events.digest(*attempt)}", source_channel="schedule" if command["source_channel"] == "command_center" else command["source_channel"],
                             principal=command["principal"],
                             binding_id=command["binding_id"], action=request["action"], target=target,
                             expected_revision=now["revision"] if now else request["object"].get("revision", 0), inputs=inputs, approval_refs=[approval_id],
                             **({"origin": command["origin"]} if "origin" in command else {}))
-        result = self.store.result_of(client_id, inner["request_key"])
         if not result:
             self.authority.check(inner, request["kind"], request["object"], amount=request["amount"])
             result = self.submit(inner)  # the owning feature's own gate checks the yes once more as it acts
