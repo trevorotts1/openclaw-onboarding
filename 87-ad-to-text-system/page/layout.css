@@ -1,0 +1,34 @@
+.ats-frame{max-width:520px;margin-inline:auto;height:auto;overflow-wrap:anywhere}
+.ats-hero{min-height:100svh;padding-block:max(6cqw,env(safe-area-inset-top)) max(6cqw,env(safe-area-inset-bottom))}
+.ats-hero .ats-portrait{object-fit:cover}.ats-hero .ats-product{width:50%;margin:0 auto 4cqw}
+.ats-hero .ats-scene,.ats-hero.ats-6:before{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.ats-hero.ats-6:before{content:"";background:linear-gradient(#0001,#000b 54%,#000e);z-index:-1}
+.ats-hero.ats-6{background:var(--bg)}
+.ats-hero details{font-size:4cqw;margin-top:4cqw}
+.ats-hero summary,.ats-hero button{cursor:pointer;padding:12px}
+.ats-hero pre{font:inherit;white-space:pre-wrap}
+.ats-hero .ats-qr{display:none}
+@media(min-width:850px) and (pointer:fine){.ats-hero .ats-qr{display:block;margin:1rem auto 0}.ats-qr img{background:white;width:140px}}
+@media(max-height:740px){.ats-frame .ats-hero h1{font-size:9cqw}.ats-frame .ats-hero p{margin-block:3cqw}}
+
+.ats-hero.ats-custom { gap: var(--custom-gap, 5cqw); text-align: center; }
+.ats-hero.ats-custom[data-align='left'] { text-align: left; }
+.ats-hero.ats-custom[data-layout='top'] { justify-content: flex-start; }
+.ats-hero.ats-custom[data-layout='bottom'] { justify-content: flex-end; }
+.ats-hero.ats-custom[data-spacing='tight'] { --custom-gap: 3cqw; }
+.ats-hero.ats-custom[data-spacing='roomy'] { --custom-gap: 8cqw; }
+.ats-frame .ats-hero.ats-custom h1 { font-size: var(--custom-title, 10cqw); margin: var(--custom-gap, 5cqw) 0 0; }
+.ats-hero.ats-custom[data-hierarchy='compact'] { --custom-title: 8cqw; }
+.ats-hero.ats-custom[data-hierarchy='display'] { --custom-title: 12cqw; }
+.ats-frame .ats-hero.ats-custom .ats-custom-copy p { margin: var(--custom-gap, 5cqw) 0 0; }
+.ats-hero.ats-custom[data-cta-shape='square'] .ats-link { border-radius: 0; }
+.ats-hero.ats-custom[data-cta-shape='pill'] .ats-link { border-radius: 999px; }
+.ats-hero.ats-custom[data-cta-position='bottom'] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+    grid-template-rows: minmax(min-content, 1fr) auto;
+}
+.ats-hero.ats-custom[data-cta-position='bottom'] .ats-custom-copy { align-self: center; }
+.ats-hero.ats-custom[data-cta-position='bottom'][data-layout='top'] .ats-custom-copy { align-self: start; }
+.ats-hero.ats-custom[data-cta-position='bottom'][data-layout='bottom'] .ats-custom-copy { align-self: end; }

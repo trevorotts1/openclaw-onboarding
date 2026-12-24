@@ -1,0 +1,246 @@
+{
+  "steps": [
+    {
+      "id": "offer",
+      "label": "Your offer",
+      "title": "What are you advertising?",
+      "help": "Give your offer a name and tell us what the customer gets.",
+      "example": "Free 15-minute brand review",
+      "script": "Start with the one thing you want someone to ask you about. If I’m offering a free fifteen-minute brand review, that’s what I’d put here. Tell us what they get, and we’ll carry that promise from your ad into the conversation.",
+      "seconds": 20,
+      "answerType": "text",
+      "when": "missing or requested edit",
+      "next": "audience",
+      "assetKey": "ad-to-text/guide/r2/offer"
+    },
+    {
+      "id": "audience",
+      "label": "Audience",
+      "title": "Who do you want to reach?",
+      "help": "Describe the person most likely to say yes to this offer.",
+      "example": "Business owners who struggle to explain their offer",
+      "script": "Think of one person who would be excited about this offer. What are they trying to do? What’s getting in their way? I might say business owners who struggle to explain their offer. A clear audience helps us write a much better ad.",
+      "seconds": 21,
+      "answerType": "text",
+      "when": "missing or requested edit",
+      "next": "goal",
+      "assetKey": "ad-to-text/guide/r2/audience"
+    },
+    {
+      "id": "goal",
+      "label": "Campaign goal",
+      "title": "Where should the conversation lead?",
+      "help": "Pick one main goal. We’ll tailor the conversation around it.",
+      "example": "Book an appointment",
+      "script": "Picture the conversation going well. What happened at the end? Did you book a call, qualify a lead, recommend an offer, or close a sale? Choose the one result you want us to work toward.",
+      "choices": [
+        "Book an appointment",
+        "Qualify a lead",
+        "Guide a sale",
+        "Close a sale"
+      ],
+      "seconds": 17,
+      "answerType": "choice",
+      "when": "missing or requested edit",
+      "next": "line",
+      "assetKey": "ad-to-text/guide/r2/goal"
+    },
+    {
+      "id": "line",
+      "label": "Texting number",
+      "title": "Which number should receive the text?",
+      "help": "Choose the connected business number that should receive this campaign.",
+      "example": "+1 (202) 555-0123",
+      "script": "Which number should show up when someone taps Text Me Now? Pick your connected business line. We will use it for this campaign and make sure the conversation reaches your team.",
+      "seconds": 20,
+      "answerType": "verified-line",
+      "when": "missing or requested edit",
+      "next": "draft",
+      "assetKey": "ad-to-text/guide/r2/line"
+    },
+    {
+      "id": "draft",
+      "label": "Customer message",
+      "title": "What should their text say?",
+      "help": "When someone taps “Text Me Now,” what message should they see already typed in their texting app, ready to send to you?",
+      "example": "Hi! I saw your ad. How do I book a free brand review?",
+      "script": "Imagine I just clicked your ad and tapped Text Me Now. My phone opens with your number filled in. What should I see ready to send to you? Maybe, Hi, I saw your ad. How do I book a free brand review? Write it in your customer’s words. We’ll add the Priority Code automatically.",
+      "seconds": 26,
+      "answerType": "text",
+      "when": "missing or requested edit",
+      "next": "reply",
+      "assetKey": "ad-to-text/guide/r2/draft"
+    },
+    {
+      "id": "reply",
+      "label": "AI’s first reply",
+      "title": "How should your AI respond?",
+      "help": "Give the customer a helpful answer first. Ask for a first name only when it’s missing.",
+      "example": "I can help you find a time for your free review. What first name should I use?",
+      "script": "Now imagine that text has arrived. What should your assistant say back? Answer the person’s question first. If their name is missing, ask naturally. Try, I can help you find a time for your review. What first name should I use?",
+      "seconds": 20,
+      "answerType": "text",
+      "when": "missing or requested edit",
+      "next": "voice",
+      "assetKey": "ad-to-text/guide/r2/reply"
+    },
+    {
+      "id": "voice",
+      "label": "Personality",
+      "title": "How should your assistant sound?",
+      "help": "Choose the voice customers should hear in every reply.",
+      "example": "Warm and friendly",
+      "script": "Think about your best conversation with a customer. Are you warm and friendly, calm and professional, or full of energy? Pick the voice that sounds like your business. You can also describe your own style.",
+      "choices": [
+        "Warm and friendly",
+        "Calm and professional",
+        "Energetic",
+        "Custom"
+      ],
+      "seconds": 17,
+      "answerType": "choice-or-custom",
+      "when": "missing or requested edit",
+      "next": "objection",
+      "assetKey": "ad-to-text/guide/r2/voice"
+    },
+    {
+      "id": "objection",
+      "label": "Objections",
+      "title": "How should the AI handle hesitation?",
+      "help": "Choose how directly it should address a concern. A clear no always ends the pitch.",
+      "example": "Consultative",
+      "script": "When someone says they need to think about it, a gentle reply gives them room. A consultative reply asks what’s holding them back. A direct reply addresses the concern and asks for a decision. Which approach fits you?",
+      "choices": [
+        "Gentle",
+        "Consultative",
+        "Direct"
+      ],
+      "seconds": 19,
+      "answerType": "choice",
+      "when": "missing or requested edit",
+      "next": "destination-by-goal",
+      "assetKey": "ad-to-text/guide/r2/objection"
+    },
+    {
+      "id": "destination",
+      "label": "Next step",
+      "title": "Which calendar should we book on?",
+      "help": "Choose a connected calendar or paste its public booking link.",
+      "example": "Brand review · 15 minutes",
+      "script": "If your goal is an appointment, choose your calendar or paste your booking link. We’ll match it to your account so your assistant can offer real times and book the call right in the conversation.",
+      "seconds": 17,
+      "answerType": "calendar-or-link",
+      "when": "goal=book",
+      "next": "style",
+      "assetKey": "ad-to-text/guide/r2/destination"
+    },
+    {
+      "id": "style",
+      "label": "Page design",
+      "title": "Choose your mobile page",
+      "help": "Pick one of ten styles or upload your own mockup. You can change styles without losing your answers.",
+      "example": "3",
+      "script": "Choose the look that fits your offer. Try a bold question, a personal introduction, or any of these ten designs. If you already have a design in mind, upload your mockup. Your customer will see one clear invitation to text you.",
+      "seconds": 20,
+      "answerType": "design-or-upload",
+      "when": "missing or requested edit",
+      "next": "review",
+      "assetKey": "ad-to-text/guide/r2/style"
+    },
+    {
+      "id": "review",
+      "label": "Review",
+      "title": "Ready to build your campaign?",
+      "help": "Review both messages, the page, who takes over and your four ad ideas. Choose what to approve.",
+      "example": "",
+      "script": "Review the page, the text your customer sends and the first reply. Check where the conversation should lead and who can take over. Look at your four ad ideas and any cost. Save a draft or approve the work you want. You decide when to run the ads.",
+      "seconds": 24,
+      "answerType": "scoped-owner-decision",
+      "when": "always",
+      "next": "submit-or-save",
+      "assetKey": "ad-to-text/guide/r2/review"
+    }
+  ],
+  "alternateDestination": [
+    {
+      "id": "qualify",
+      "title": "What makes someone a qualified lead?",
+      "help": "Enter one question, the answer that qualifies someone and who receives the lead.",
+      "script": "What is the one question you need answered? Tell us what makes someone a good fit and which person should get that lead. We will record the answer and route the next step.",
+      "seconds": 17,
+      "answerType": "qualification-rule-and-owner",
+      "when": "goal=qualify",
+      "next": "style",
+      "assetKey": "ad-to-text/guide/r2/qualify"
+    },
+    {
+      "id": "sale",
+      "title": "What should the AI recommend?",
+      "help": "For guidance, describe the next step. For closing, add the checkout or closer and the event that confirms payment.",
+      "script": "Are you helping someone choose or asking them to buy? Tell us what you sell, what it costs and where to send them. For a sale, tell us how to confirm payment. If a person should take over, choose who gets the conversation.",
+      "seconds": 23,
+      "answerType": "goal-specific-sales-destination",
+      "when": "goal=guide or goal=close",
+      "next": "style",
+      "assetKey": "ad-to-text/guide/r2/sale"
+    }
+  ],
+  "contract": "ad-to-text.v1",
+  "skillSlug": "ad-to-text-system",
+  "proposedSkill": 87,
+  "goalMap": {
+    "Book an appointment": "book",
+    "Qualify a lead": "qualify",
+    "Guide a sale": "guide",
+    "Close a sale": "close"
+  },
+  "destinationByGoal": {
+    "book": "destination",
+    "qualify": "qualify",
+    "guide": "sale",
+    "close": "sale"
+  },
+  "requiredDestinationFields": {
+    "book": [
+      "calendarId",
+      "timeZone",
+      "bookingLink",
+      "requiredFields",
+      "fallback"
+    ],
+    "qualify": [
+      "question",
+      "qualifyingAnswer",
+      "crmField",
+      "stage",
+      "owner"
+    ],
+    "guide": [
+      "recommendationRule",
+      "approvedPrice",
+      "nextStep",
+      "destination"
+    ],
+    "close": [
+      "approvedTerms",
+      "checkoutOrCloser",
+      "paymentSource",
+      "successEvent"
+    ]
+  },
+  "reviewScopes": [
+    "plan",
+    "nativeTranslation",
+    "crmWrites",
+    "publish",
+    "paidGeneration"
+  ],
+  "defaults": {
+    "intent": "draft",
+    "reentry": "once-per-campaign",
+    "publishApproved": false,
+    "paidGenerationCapMinorUnits": 0,
+    "skipKnownAnswers": true,
+    "videoInitiallyPaused": true
+  }
+}

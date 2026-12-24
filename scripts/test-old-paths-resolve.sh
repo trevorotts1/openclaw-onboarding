@@ -4,7 +4,7 @@
 # Walks all 2,667 onboarding rows of the committed baseline
 # 23-ai-workforce-blueprint/department-groups/_baseline/SOP-MAP.csv.gz, opens
 # each path_before, and compares sha256 with the baseline hash, or a change
-# listed in SOP-CHANGES.csv.gz, or the live bytes of the row's path_after when
+# listed in SOP-CHANGES.csv.gz, or a strictly proven promoted alias in a change fragment, or the live bytes of the row's path_after when
 # the old path resolves to that exact file. A deleted link, a retargeted link
 # or a missing MOVE-MAP (which leaves the old path dangling) fails.
 #
@@ -14,7 +14,7 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 PY=python3
 
-"$PY" -I - "$ROOT" <<'PY'
+"$PY" -I -B - "$ROOT" <<'PY'
 import csv
 import gzip
 import hashlib
@@ -23,6 +23,8 @@ import os
 import sys
 
 root = sys.argv[1]
+sys.path.insert(0, os.path.join(root, "scripts"))
+from wfc_alias_evidence import promoted_alias_is_proven
 baseline = os.path.join(root, "23-ai-workforce-blueprint", "department-groups", "_baseline")
 EXPECTED_ROWS = 2664
 fatal = []
@@ -57,13 +59,19 @@ for r in changes:
 # The hash must match the baseline row, so only the recorded bytes may vanish;
 # an unrecorded deletion still fails as MISSING below.
 deleted_rows = {}
+fragment_rows = []
 _frag_dir = os.path.join(baseline, "SOP-CHANGES.d")
 if os.path.isdir(_frag_dir):
     for _name in sorted(os.listdir(_frag_dir)):
         if not _name.endswith(".csv"):
             continue
         with open(os.path.join(_frag_dir, _name), encoding="utf-8", newline="") as _fh:
-            for _r in csv.DictReader(_fh):
+            _reader = csv.DictReader(_fh)
+            if _reader.fieldnames != ["key", "path", "old_sha256", "new_sha256", "ledger_row", "reason"]:
+                fatal.append("invalid change fragment header: %s" % _name)
+                continue
+            for _r in _reader:
+                fragment_rows.append(_r)
                 if (_r.get("new_sha256") or "").strip() == "DELETED" and (_r.get("ledger_row") or "").strip():
                     _path = (_r.get("path") or "").strip()
                     deleted_rows.setdefault(_path, set()).add((_r.get("old_sha256") or "").strip())
@@ -81,6 +89,7 @@ if len(rows) - _deleted_count != EXPECTED_ROWS:
 # MOVE-MAP must fail, not quietly shrink the alias table).
 dg = os.path.join(root, "23-ai-workforce-blueprint", "department-groups")
 declared = {}
+archived = {}
 move_maps = 0
 if os.path.isdir(dg):
     for name in sorted(os.listdir(dg)):
@@ -89,7 +98,9 @@ if os.path.isdir(dg):
             continue
         move_maps += 1
         with open(mm, encoding="utf-8") as fh:
-            declared.update(json.load(fh).get("aliases") or {})
+            contract = json.load(fh)
+            declared.update(contract.get("aliases") or {})
+            archived.update(contract.get("archived_as") or {})
 if move_maps != 10:
     fatal.append("MOVE-MAP files: expected 10, found %d" % move_maps)
 def _is_listed_deletion(r):
@@ -108,6 +119,10 @@ if undeclared:
     for old in undeclared[:10]:
         fatal.append("UNDECLARED %s" % old)
 
+baseline_by_after = {}
+for r in rows:
+    baseline_by_after.setdefault(r.get("path_after", ""), []).append(r)
+
 baseline_ok = listed_ok = live_ok = 0
 failures = []
 for r in rows:
@@ -124,6 +139,9 @@ for r in rows:
         baseline_ok += 1
         continue
     if digest in allowed.get(old, ()) or digest in allowed.get(r.get("path_after", ""), ()):
+        listed_ok += 1
+        continue
+    if promoted_alias_is_proven(root, r, declared, archived, baseline_by_after, fragment_rows):
         listed_ok += 1
         continue
     op_new = os.path.join(root, r.get("path_after", ""))

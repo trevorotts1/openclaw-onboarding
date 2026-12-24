@@ -1,0 +1,4 @@
+Pillow>=11.3,<13
+qrcode>=8.2,<9
+
+cryptography>=44

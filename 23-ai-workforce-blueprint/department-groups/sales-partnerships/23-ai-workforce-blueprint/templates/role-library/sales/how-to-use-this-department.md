@@ -161,6 +161,7 @@ You never have to know these by name or type a command. Just say what you want i
 | "look up a property" · "qualify a real estate lead" · "schedule a showing" | Real estate automation playbook |
 | "write my product bio" · "a master brain for my product" · "a product sales knowledge base" | Product Bio Engine |
 | "run my purple billboard" · "a giveaway post with a keyword" · "prepare my 30 days of billboard posts" · "turn my post comments into conversations" | Gets your monthly Purple Billboard posts ready for you to approve, then helps with the replies to comments and messages, sends people your free gift and helps them book a call with you |
+| "start an ad to text campaign" · "open my ad to text campaign" · "resume my ad to text campaign" · "export my ad to text campaign" | Opens a private Command Center interview to plan, build, and track a customer texting campaign |
 
 You do not have to get the routing right or name the skill. The plain-language ask is enough. See `universal-sops/native-skill-invocation.md` for how your specialists reach for these from your intent.
 <!-- END DEPT_SKILLS_V1 -->

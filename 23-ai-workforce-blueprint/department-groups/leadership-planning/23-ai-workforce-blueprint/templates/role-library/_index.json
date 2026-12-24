@@ -163,8 +163,8 @@
         "sop-writer",
         "tag--segmentation-specialist"
       ],
-      "content_sha": "sha256:22f431815ee2f9889d81cc68b0f166f95535dc2c1e8b3f71f6e9778bed85a3d1",
-      "content_hashed_at": "2026-12-23T11:32:17.258609+00:00"
+      "content_sha": "sha256:9eb9b61947aff51eb0f6ca6f24c190b9717bd0e5b89cfe2f12954a120cba6804",
+      "content_hashed_at": "2026-12-24T14:17:01.571265+00:00"
     },
     "customer-support": {
       "count": 17,
@@ -223,8 +223,8 @@
         "funnel-qa-conversion-verification-specialist",
         "ghl-funnel-build-specialist"
       ],
-      "content_sha": "sha256:68e67354a0b44876b2faa4eca79852e576dedc424ba8173316148dbcf7e18bf5",
-      "content_hashed_at": "2026-12-23T11:32:17.258609+00:00"
+      "content_sha": "sha256:2a52a2f940a4760cb678a5c39855086b8ac2fd55eeb42f63834604d4402b2b3b",
+      "content_hashed_at": "2026-12-24T14:17:01.571265+00:00"
     },
     "general-task": {
       "count": 9,
@@ -456,8 +456,8 @@
         "twitter-x-ads-specialist",
         "youtube-ads-specialist"
       ],
-      "content_sha": "sha256:a6e117099f4dd57f504514e89f5dff1f4b939996079ba23ec55da8c39d351db3",
-      "content_hashed_at": "2026-12-23T11:32:17.258609+00:00"
+      "content_sha": "sha256:304caf8c32714a4413654f606532345059a1a39ac3cb7607125d8f5359eadb78",
+      "content_hashed_at": "2026-12-24T14:17:01.571265+00:00"
     },
     "personal-assistant": {
       "count": 39,
@@ -647,8 +647,8 @@
         "sdr-sales-development-rep-phase2",
         "sop-writer"
       ],
-      "content_sha": "sha256:373a5ff68c1c34c38bc3c1373ad473c77f8d1bc94e138cec7856c20f95f3419a",
-      "content_hashed_at": "2026-12-23T11:32:17.258609+00:00"
+      "content_sha": "sha256:c49c626f87842d1dc54b5635396c2f3e9b3054bdf128dcb96257b53755d25e5d",
+      "content_hashed_at": "2026-12-24T14:17:01.571265+00:00"
     },
     "scheduling-dispatch": {
       "count": 4,
@@ -2368,10 +2368,10 @@
       "path": "templates/role-library/crm/automation-workflow-specialist.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:a5a1e1b7998d254741ea7063fce87b73308f02e204873198c7fa472cf162cee2",
-      "render_sha": "sha256:553f134c943875c8dd4840f384325d851a1840c01a77c2dcee07a9ff49fbdde5",
-      "content_version": "1.0.13",
-      "content_hashed_at": "2026-12-23T11:32:17.258609+00:00"
+      "content_sha": "sha256:551df76874d6266d3827f64103a3007c5ed5a49216ed878d3e48e9a7bb8220d8",
+      "render_sha": "sha256:d5289a94889d3a3855b6e5af8d41b376c622f2126b970a64aeee65917f541253",
+      "content_version": "1.0.14",
+      "content_hashed_at": "2026-12-24T14:17:01.571265+00:00"
     },
     {
       "slug": "crm-platform-administrator",
@@ -6384,10 +6384,10 @@
       "path": "templates/role-library/sales/appointment-setter.md",
       "capability_class": "CONVERSATIONAL",
       "vision_flag": false,
-      "content_sha": "sha256:a6dfb0efe4e3fb48f8a6b487983044aa9aebbc65a4f4a7fa04b7d5904ded3091",
-      "render_sha": "sha256:50522fb686922a3d7d28800be4abaaf37b23a197fbb35e7e431ac071260391cd",
-      "content_version": "1.0.5",
-      "content_hashed_at": "2026-12-23T11:32:17.258609+00:00"
+      "content_sha": "sha256:83a98fb34bf95ae75e7d322319f9b8b68f530192f027a0b9878258f1c8b7f3cb",
+      "render_sha": "sha256:6e1da63959545615d3e2cd5cdf3f5deee7c9734f19d145fdb5c3f67788d3c861",
+      "content_version": "1.0.6",
+      "content_hashed_at": "2026-12-24T14:17:01.571265+00:00"
     },
     {
       "slug": "chief-sales-officer",
@@ -7712,10 +7712,10 @@
       "path": "templates/role-library/paid-advertisement/facebook-instagram-ad-run-producer.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:de0573fca36f32cd0b3d0a0de1398ad202009aa99fa5039d38756aefb5bb3567",
-      "render_sha": "sha256:5636af0252be4df01101ffa0d92fdc8cfa4dfee838a3525f9f83018f8483edd5",
-      "content_version": "1.0.5",
-      "content_hashed_at": "2026-12-23T11:32:17.258609+00:00"
+      "content_sha": "sha256:9c22556e6171b8207019950a830a1436385731974b0b9635870173c52d852d17",
+      "render_sha": "sha256:5b8fcf2ac3d3cf2935fee2af9a9bb4c4da376818d130d9e594f7899a9309f43e",
+      "content_version": "1.0.6",
+      "content_hashed_at": "2026-12-24T14:17:01.571265+00:00"
     },
     {
       "slug": "attention-content-strategist",
@@ -7984,10 +7984,10 @@
       "path": "templates/role-library/funnels/ghl-funnel-build-specialist.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:71e51336ec16bc3f831d8c9feafaf8e61963d7d681bab2f57465e581ce76f86e",
-      "render_sha": "sha256:93203baa6050ba811f8d404f5f0b528b6384f5e30c129b78a18f9307cbeb5503",
-      "content_version": "1.0.4",
-      "content_hashed_at": "2026-12-23T11:32:17.258609+00:00"
+      "content_sha": "sha256:6a0a0f566d41f2e8fb8e759f5816b9c125f6f2c5d7b051e3e82b0fc7191654c4",
+      "render_sha": "sha256:9edbf51708869efe1d9b19610e82085e7de4b9e1e7058a1a57fee09edee8e02b",
+      "content_version": "1.0.5",
+      "content_hashed_at": "2026-12-24T14:17:01.571265+00:00"
     },
     {
       "slug": "image-grounding-steward",
@@ -10827,7 +10827,7 @@
     "neutral_config_sha": "sha256:e084d023d101ad89a8a1bda5f673fb3e997be2d56e09405afabd93ede944afe9",
     "neutral_date": "2000-01-01",
     "generator": "hash-content-manifest.py",
-    "generated_at": "2026-12-23T11:32:17.258609+00:00",
+    "generated_at": "2026-12-24T14:17:01.571265+00:00",
     "manifest_schema": "1.0"
   },
   "personas": [
@@ -12155,7 +12155,7 @@
       "path": "templates/role-library/_stage1_drafts/sales/appointment-setter.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:a6dfb0efe4e3fb48f8a6b487983044aa9aebbc65a4f4a7fa04b7d5904ded3091",
+      "hash": "sha256:83a98fb34bf95ae75e7d322319f9b8b68f530192f027a0b9878258f1c8b7f3cb",
       "status": "draft"
     },
     {
@@ -13636,7 +13636,7 @@
       "path": "templates/role-library/crm/how-to-use-this-department.md",
       "department": "technology-automation",
       "specialty": "crm",
-      "hash": "sha256:5019b4262f3601bdbb25d085257232a69d598bf1d75f041a18147e86cba37046",
+      "hash": "sha256:6eda40169de02fff0f6a2211314bed13956f40c8006d277fe19efb8fa372fb06",
       "status": "department-guide"
     },
     {
@@ -13671,7 +13671,7 @@
       "path": "templates/role-library/funnels/how-to-use-this-department.md",
       "department": "technology-automation",
       "specialty": "funnels",
-      "hash": "sha256:89c17fb504d1af6c8ac610bd9087338a0a52552d0016cb49f15b0134cb9c57f4",
+      "hash": "sha256:b9dcdf7daaf258e917bd0b073fa0474e485c9fa78389942f452d2009997909d2",
       "status": "department-guide"
     },
     {
@@ -13783,7 +13783,7 @@
       "path": "templates/role-library/paid-advertisement/how-to-use-this-department.md",
       "department": "marketing-growth",
       "specialty": "paid-advertisement",
-      "hash": "sha256:c1f692f30d45ed11ca9421346388d507dfe7ac60ec8139e050a1bf5008edab0c",
+      "hash": "sha256:f5be858be1abac6f2df846f2554aeb8dd3693454b6028e31e40bb1c5390ba87e",
       "status": "department-guide"
     },
     {
@@ -13888,7 +13888,7 @@
       "path": "templates/role-library/sales/how-to-use-this-department.md",
       "department": "sales-partnerships",
       "specialty": "sales",
-      "hash": "sha256:a50f4c8e72b79a8728bd96dd438aead58b0298177b097e9daff1992e80ae0845",
+      "hash": "sha256:8fbc1431739f6cf3137f97e6458883578a36597d74a250770c1337c4b7756f53",
       "status": "department-guide"
     },
     {
