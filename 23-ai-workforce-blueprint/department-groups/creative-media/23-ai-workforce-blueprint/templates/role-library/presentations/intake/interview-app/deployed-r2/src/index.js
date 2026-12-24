@@ -200,6 +200,17 @@ function newSessionQuestions(env) {
   return env && String(env.INTAKE_NEW_SESSION_SET || "").trim().toLowerCase() === "new" ? NEW_SESSION_QUESTIONS : null;
 }
 
+/** The engine word stamped on the payload by the box builder ("old"/"new"), else null. */
+function sessionEngineWord(payload) {
+  return payload && typeof payload.engine === "string" && payload.engine ? payload.engine : null;
+}
+
+/** M8: on the new engine the time question is never asked, so a "new" set
+ * carries no time_to_result row (the same omission the box builder makes). */
+function withoutTimeResultRow(payload) {
+  return { ...payload, questions: (payload.questions || []).filter((q) => q.id !== "time_to_result") };
+}
+
 /**
  * PRES-023 mint: the per-run active-session pointer is claimed under CAS
  * (create-if-not-exists semantics). Of N simultaneous mints for one run,
@@ -230,7 +241,12 @@ async function mintSession(request, env) {
   // R58 go-live switch: with INTAKE_NEW_SESSION_SET "new" every new session
   // gets pages/questions.json; while it is "old" (or unset) a new session gets
   // the caller's questions payload, exactly as the old worker did.
-  const payload = newSessionQuestions(env) || body.questions_payload;
+  // M8: a set built here from the imported questions carries the "new" word
+  // (the file itself has none), and any "new" set is stored without the
+  // time_to_result row, so what is stored is exactly what the page is handed.
+  const imported = newSessionQuestions(env);
+  let payload = imported ? { ...imported, engine: "new" } : body.questions_payload;
+  if (sessionEngineWord(payload) === "new") payload = withoutTimeResultRow(payload);
   const check = validateQuestionsPayload(payload);
   if (!check.ok) return errorResponse("questions_payload invalid: " + check.error, 400);
 
@@ -388,7 +404,12 @@ async function getSession(env, token) {
   const answersRec = await loadAnswersRecord(env.STORE, session.session_id || token);
   const answeredIds = answersIdList(answersRec.value);
   const answeredValues = answersValueMap(answersRec.value);
-  return jsonResponse({ status: session.status, run_id: session.run_id, company_id: session.company_id, installation_id: session.installation_id, presentation_id: session.presentation_id, intake_session_id: session.intake_session_id, question_set: session.question_set, questions: payload.questions, progress: progress(payload, answeredIds, answeredValues), answered: answeredIds, requires_confirm_code: !!session.confirm_code, expires_at: session.expires_at });
+  // M8: hand the stored engine word to the page (absent stays absent, and the
+  // page then behaves as old, as today); a "new" session handed out before
+  // this fix may still store the time row, so drop it here too.
+  const engine = sessionEngineWord(payload);
+  const handed = engine === "new" ? withoutTimeResultRow(payload) : payload;
+  return jsonResponse({ status: session.status, run_id: session.run_id, company_id: session.company_id, installation_id: session.installation_id, presentation_id: session.presentation_id, intake_session_id: session.intake_session_id, question_set: session.question_set, ...(engine ? { engine } : {}), questions: handed.questions, progress: progress(handed, answeredIds, answeredValues), answered: answeredIds, requires_confirm_code: !!session.confirm_code, expires_at: session.expires_at });
 }
 
 /**
