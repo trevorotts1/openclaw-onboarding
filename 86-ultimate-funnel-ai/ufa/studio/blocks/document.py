@@ -390,12 +390,20 @@ def _way_forward(element):
     return False
 
 
+def _off_page_link(element):
+    href = element["attrs"].get("href", "").strip()
+    return element["tag"] == "a" and bool(href) and not href.startswith("#")
+
+
 def delete_section(html, block_id):
     """Remove a top-level section unless it holds the page's only form or only way forward."""
     doc = Document(html)
     block = doc._require_section(block_id, "deleted")
     element = doc.element_for(block_id)
-    forms_total = forms_inside = ways_total = ways_inside = 0
+    forms_total = forms_inside = ways_total = ways_left = 0
+    onward, plain = [], []  # links off the page, by button or plain: is each one inside this section?
+    ids = [(item["attrs"].get("id"), block["start"] <= item["start"] < block["end"]) for item in doc.elements]
+    gone = {name for name, inside in ids if name and inside} - {name for name, inside in ids if not inside}
     for item in doc.elements:
         if not doc._in_body(item) or doc._excluded(item):
             continue
@@ -404,11 +412,18 @@ def delete_section(html, block_id):
             forms_total += 1
             forms_inside += inside
         elif _way_forward(item):
+            href = item["attrs"].get("href", "").strip() if item["tag"] == "a" else ""
             ways_total += 1
-            ways_inside += inside
+            ways_left += not inside and not (href.startswith("#") and href[1:] in gone)
+            if not href.startswith("#"):
+                onward.append(inside)
+        elif _off_page_link(item):
+            plain.append(inside)
     if forms_inside and forms_inside == forms_total:
         raise Refusal("This section holds the page's only form; deleting it would leave no way to sign up.")
-    if ways_inside and ways_inside == ways_total:
+    # With no form on the page, a jump inside it is no next step; plain links count when no button leads off it.
+    links = onward or plain
+    if (ways_total and not ways_left) or (not forms_total and links and all(links)):
         raise Refusal("This section holds the page's only way forward; deleting it would leave no next step.")
     new_html = html[:block["start"]] + html[block["end"]:]
     label = doc.section_label(element) or block_id

@@ -3,7 +3,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "F22"))
 import f66_fixtures as fx  # noqa: E402
+import rig  # noqa: E402  F22's scripted Skill 71
 from ufa.campaign.commands import Dispatcher  # noqa: E402
 from ufa.core.contracts import records, stand_ins, tables  # noqa: E402
 from ufa.core.contracts.interfaces import Conflict  # noqa: E402
@@ -226,6 +228,22 @@ class TestA3OriginTag(fx.World):
         self.assertTrue(any(e["event_type"] == "card" for e in events))
         self.assertTrue(all(e.get("origin") == fx.APP for e in events), [e["event_type"] for e in events])
         self.assertEqual([fx.APP], [e["origin"] for e in events if e["event_type"] == "card"])
+
+    def test_a_page_build_puts_its_own_origin_on_every_step_and_card_even_when_the_campaign_has_another(self):
+        for campaigns_own in (None, fx.CHAT):
+            with self.subTest(campaigns_own=campaigns_own):
+                made = rig.Rig(self)
+                if campaigns_own:
+                    campaign = made.store.get("client-a", "campaign", "run-a")
+                    made.store.put("campaign", {**campaign, "revision": campaign["revision"] + 1, "origin": campaigns_own})
+                seen = len(made.store.events("client-a", "run-a"))
+                answer = Dispatcher(made.store, made.clock, host=made.host, modules=[made.adapter]).submit(
+                    fx.command("page.build", expected_revision=1, origin=fx.APP))
+                self.assertEqual("done", answer["state"], answer["message"])
+                events = made.store.events("client-a", "run-a")[seen:]
+                self.assertTrue({"command.run", "page.section", "page.look"} <= {e.get("step") for e in events}, events)
+                self.assertIn("page", [e.get("card_kind") for e in events])
+                self.assertEqual([], [(e.get("step") or e["card_kind"], e.get("origin")) for e in events if e.get("origin") != fx.APP])
 
     def test_without_an_origin_a_studio_command_carries_no_origin(self):
         self.ask(None)

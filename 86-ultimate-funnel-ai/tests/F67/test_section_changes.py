@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixtures as fx  # noqa: E402
+from ufa.core.contracts.interfaces import Refusal  # noqa: E402
 from ufa.studio.blocks import document  # noqa: E402
 
 PAGE = "run-a:solo:A"
@@ -260,6 +261,29 @@ class TestDeleteAndRefusals(ChangeCase):
         new_html = world.host.fetch_file("client-a", "run-a", done["details"]["html_file"]).decode("utf-8")
         self.assertNotIn("Privacy", new_html)
         self.assertIn("pay.example.com/x", new_html)
+
+    def test_the_last_link_off_the_page_is_kept_when_only_a_plain_link_or_an_in_page_jump_is_left(self):
+        def page(first, second, third="<p>Words.</p>"):
+            return (f'<!doctype html><html><body><main><section id="first">{first}</section>'
+                    f'<section id="second">{second}</section><section id="third">{third}</section></main></body></html>')
+
+        pay, plain = '<a class="sl-cta" href="https://pay.example.com/x">Buy</a>', '<a href="https://pay.example.com/x">Buy</a>'
+        for name, html, refused in (
+                ("the only link is a plain one", page(plain, "<p>Words.</p>"), True),
+                ("a plain jump in the page is no next step", page(plain, '<a href="#third">See more</a>'), True),
+                ("the button left over jumps to the deleted section", page(pay, '<a class="sl-cta" href="#first">Order</a>'), True),
+                ("the button left over only jumps inside the page", page(pay, '<a class="sl-cta" href="#third">More</a>'), True),
+                ("the deleted section is where the only button jumps", page("<p>Order here.</p>", '<a class="sl-cta" href="#first">Order</a>'), True),
+                ("another plain link leaves the page", page(plain, plain), False),
+                ("another button leaves the page", page(pay, pay), False),
+                ("a jump goes and the pay button stays", page('<a class="sl-cta" href="#third">More</a>', pay), False),
+                ("a jump to a section that stays is still there", page('<a class="sl-cta" href="#third">A</a>', '<a class="sl-cta" href="#third">B</a>'), False)):
+            with self.subTest(name):
+                if refused:
+                    with self.assertRaisesRegex(Refusal, "only way forward"):
+                        document.delete_section(html, "block_section_1")
+                else:
+                    self.assertNotIn('id="first"', document.delete_section(html, "block_section_1")["html"])
 
     def test_delete_removes_a_plain_section_and_writes_one_revision_one_card(self):
         world = self.seed()
