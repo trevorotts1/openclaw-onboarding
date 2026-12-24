@@ -15,8 +15,9 @@ class FolderBinding(unittest.TestCase):
   self.account={k:self.profile[k] for k in ('companyId','workspaceId','locationId','tenantId','installationId','permissionRevision')}
   self.config={'installationId':'installation1','registration':{k:self.profile[k] for k in ('tenantId','companyId','installationId','ownerSubject')},'nonpilotSessionScope':self.scope,'nonpilotSessionSha256':registry.digest(self.f.review)}
   p=self.root/'provision-fields.json';p.write_text(json.dumps(self.config));p.chmod(0o600)
-  entry={'section':'skill44','value':{'principalBinding':self.f.review},'evidenceRef':self.f.review['evidenceRef'],'approvalRef':'synthetic-approved','observedAt':self.f.review['observedAt'],'approved':True}
+  entry={'section':'skill44','value':{'principalBinding':self.f.review},'evidenceRef':self.f.review['evidenceRef'],'approvalRef':self.f.approval,'observedAt':self.f.review['observedAt'],'approved':True}
   registry.assemble(self.registry,{'schema':registry.PATCH,'scope':self.scope,'permissionRevision':self.f.permission,'observations':[entry]})
+  ccenv=self.root/'command-center.env';ccenv.write_text(self.f.ccenv.read_text());ccenv.chmod(0o600)
   self.env={'AD_TO_TEXT_CRM_CAPTURE_REGISTRY':str(self.registry),'AD_TO_TEXT_CRM_PERMISSION_REVISION':self.f.permission,'GOHIGHLEVEL_LOCATION_ID':'location1'}
   p=patch.dict(os.environ,self.env);p.start();self.addCleanup(p.stop)
  def op(self):return type(self.f.helper.transport)()

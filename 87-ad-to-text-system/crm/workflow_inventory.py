@@ -80,7 +80,8 @@ def bounded_inventory(location, company, reference, binding, *, timeout=DEADLINE
                'CAF_FIREBASE_REFRESH_TOKEN', 'GHL_FIREBASE_REFRESH_TOKEN',
                'GOHIGHLEVEL_LOCATION_ID', 'CAF_LOCATION_ID', 'AD_TO_TEXT_TENANT_ID', 'AD_TO_TEXT_COMPANY_ID',
                'AD_TO_TEXT_WORKSPACE_ID', 'AD_TO_TEXT_INSTALLATION_ID', 'AD_TO_TEXT_CRM_PERMISSION_REVISION',
-               'AD_TO_TEXT_PILOT_GRANT_SHA256', 'AD_TO_TEXT_MANAGED_SESSION_SHA256', 'AD_TO_TEXT_PILOT_ONLY')
+               'AD_TO_TEXT_PILOT_GRANT_SHA256', 'AD_TO_TEXT_MANAGED_SESSION_SHA256', 'AD_TO_TEXT_PILOT_ONLY',
+               'AD_TO_TEXT_SESSION_BOARD_DB', 'AD_TO_TEXT_SESSION_APPROVAL_ID')
     env = {key: os.environ[key] for key in allowed if key in os.environ}
     try:
         done = subprocess.run([sys.executable, '-B', '-m', 'crm.workflow_inventory', '--child'], input=request,

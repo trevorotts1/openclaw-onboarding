@@ -205,7 +205,7 @@ def assemble(directory, packet, *, now=None):
     return path
 
 
-def approved_session_binding(directory, scope, permission, *, now=None):
+def approved_session_binding(directory, scope, permission, *, now=None, with_approval=False):
     """Return only an explicitly approved, current installation capture."""
     now=time.time() if now is None else now
     if identity(scope)!=scope:
@@ -223,7 +223,7 @@ def approved_session_binding(directory, scope, permission, *, now=None):
     if (not isinstance(binding,dict) or binding.get('scope')!=scope
             or binding.get('observedAt')!=entry['observedAt'] or binding.get('evidenceRef')!=entry['evidenceRef']):
         raise InstallationBlocked("Managed session evidence differs from approved capture")
-    return binding
+    return (binding,entry['approvalRef']) if with_approval else binding
 
 
 def profile(directory, scope, permission, command_revision=None, *, now=None, allow_empty=False):

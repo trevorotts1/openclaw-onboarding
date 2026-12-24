@@ -172,7 +172,10 @@ def reviewed_operator(registration, profile, account, company, transport):
         require(isinstance(selected,dict) and all(selected.get(k)==profile[k] for k in ('companyId','workspaceId','locationId')),
                 'missing reviewed campaign scope')
         registry=os.environ.get('AD_TO_TEXT_CRM_CAPTURE_REGISTRY','')
-        binding=approved_session_binding(Path(registry),selected,account['permissionRevision'])
+        binding,approval_id=approved_session_binding(Path(registry),selected,account['permissionRevision'],with_approval=True)
+        from .session_decision import verify
+        board=read_environment(registration/'command-center.env',pilot_pin=True)['DATABASE_PATH']
+        verify(board,approval_id,binding,account['tenantId'],profile['ownerSubject'])
         validate_session(binding,scope=selected,permission=account['permissionRevision'],company=company,
                          tenant=account['tenantId'],installation=account['installationId'],owner=profile['ownerSubject'])
         anchor='AD_TO_TEXT_MANAGED_SESSION_SHA256';mode='0';value=digest(binding)
@@ -184,6 +187,7 @@ def reviewed_operator(registration, profile, account, company, transport):
     updates={'AD_TO_TEXT_PILOT_ONLY':mode,anchor:value,'AD_TO_TEXT_COMPANY_ID':account['companyId'],
              'AD_TO_TEXT_WORKSPACE_ID':account['workspaceId'],'AD_TO_TEXT_TENANT_ID':account['tenantId'],
              'AD_TO_TEXT_INSTALLATION_ID':account['installationId']}
+    if mode=='0':updates.update(AD_TO_TEXT_SESSION_BOARD_DB=board,AD_TO_TEXT_SESSION_APPROVAL_ID=approval_id)
     saved={k:os.environ.get(k) for k in updates}
     try:
         os.environ.update(updates)

@@ -91,8 +91,11 @@ def validate_session(binding, *, scope, permission, company, tenant, installatio
 def validate(binding, *, scope, permission, company, tenant, installation, now=None):
     if isinstance(binding,dict) and binding.get('schema')=='ats.skill44.session-binding.v1':
         require(os.environ.get('AD_TO_TEXT_PILOT_ONLY')=='0')
-        return validate_session(binding,scope=scope,permission=permission,company=company,tenant=tenant,installation=installation,
+        result=validate_session(binding,scope=scope,permission=permission,company=company,tenant=tenant,installation=installation,
                                 anchor=os.environ.get('AD_TO_TEXT_MANAGED_SESSION_SHA256',''),now=now)
+        from .session_decision import verify
+        verify(os.environ.get('AD_TO_TEXT_SESSION_BOARD_DB',''),os.environ.get('AD_TO_TEXT_SESSION_APPROVAL_ID',''),result,tenant,result['ownerSubject'])
+        return result
     require(os.environ.get('AD_TO_TEXT_PILOT_ONLY')=='1')
     now = time.time() if now is None else now
     require(isinstance(binding,dict) and set(binding)=={'schema','scope','permissionRevision','ownerSubject','observed','observedAt','expiresAt','evidenceRef','grant','permissions'})
