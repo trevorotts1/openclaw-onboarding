@@ -32,10 +32,14 @@ from pathlib import Path
 
 from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NotAvailable, Refusal
+from ufa.releases.history.history import write_note
 
-from . import asking, promise, question_block, skill71
+from . import asking, promise, question_block, skill71, writing
 
 VERSION_A, VERSION_B = "A", "B"
+WRITE_SECONDS = 7200  # the swarm runner's own limits (900 seconds a writer, 600 a reviewer, one retry each) end it much sooner
+WRITTEN = ("copy/internal-manuscript.md", "copy/public-copy.md", "copy/copy-manifest.json",
+           "font-action-plan/font-map.json", "font-action-plan/action-plan.md")
 LOOK_SECONDS = 6000  # three rounds of two reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
 
 # the run's words, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
@@ -52,6 +56,19 @@ KEPT_WORDS = "private/run-words"  # the run's own, while a page's words stand in
 # page kinds that are never a run's landing page, in the words the check's Result says (F22FU3-A2)
 NOT_LANDING_KINDS = {"checkout": "a checkout page", "upsell": "an upsell page", "downsell": "a downsell page",
                      "thank_you": "a thank-you page", "quiz": "a quiz"}
+
+CHECKS_KIND = "page_checks"  # record_id is '<page record id>:r<revision>'
+CHECK_NAMES = {"validate_page.py": "Page check", "validate_design.py": "Measured design check",
+               "conversion_check.py": "Conversion check"}
+
+
+def _strings(value):
+    """Every text in one JSON value, in its order."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for one in value.values() if isinstance(value, dict) else value:
+            yield from _strings(one)
 
 
 class Skill71Adapter:
@@ -250,10 +267,11 @@ class Skill71Adapter:
         return [sys.executable, skill71.script(folder, "scripts", "validate_page.py"), html_path,
                 "--brand", brand_path, "--mode", "page", "--run-dir", str(run_dir)]
 
-    def _check_children(self, folder, client_id, run_id, run_dir, *, against_plan=True):
+    def _check_children(self, folder, client_id, run_id, run_dir, *, against_plan=True, measured=None):
         """Skill 71's page check and measured design checks on responsive-html/index.html, and its conversion
         check against the run's plan when against_plan: page.check leaves that one out for a page the stored
-        records say is not the landing page, and only there (F22FU3-A1). The two measured checks always run."""
+        records say is not the landing page, and only there (F22FU3-A1). The two measured checks always run.
+        Each check that ran is added to `measured` when a list is given."""
         html_path = str(run_dir / "responsive-html" / "index.html")
         steps = (
             ("validate_page.py", self._validate_page_argv(folder, run_dir, html_path,
@@ -264,11 +282,31 @@ class Skill71Adapter:
         failures = []
         for name, argv in steps:
             answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+            found = []
             if answer.get("exit_code"):
                 said = skill71.output_lines(answer)  # what failed is told, not the notes printed before it
                 lines = [skill71.line_text(f"{name}: {line}") for line in [one for one in said if one.startswith("FAIL")] or said]
-                failures += lines or [skill71.line_text(f"{name} refused the page (exit {answer.get('exit_code')}).")]
+                found = lines or [skill71.line_text(f"{name} refused the page (exit {answer.get('exit_code')}).")]
+            if measured is not None:
+                measured.append(self._measured(CHECK_NAMES[name], found))
+            failures += found
         return failures
+
+    @staticmethod
+    def _measured(name, failures):
+        return {"check_name": name, "passed": not failures, "detail": skill71.line_text(failures[0]) if failures else None}
+
+    def _keep_checks(self, command, record_id, inputs, measured):
+        """The checks of one stored revision, kept where the owner's yes and the editor's checks panel read them
+        (Design 8, F80-A7). Checking the revision again replaces what is shown, never the revision."""
+        key = f"{record_id}:r{inputs['revision']}"
+        body = {"page_key": inputs["page_key"], "version": inputs["version"], "revision": inputs["revision"],
+                "measured_checks": measured}
+        kept = self.store.get(command["client_id"], CHECKS_KIND, key)
+        if kept is None or kept["body"] != body:
+            self.store.put(CHECKS_KIND, records.new(
+                "stored_record", **{name: command[name] for name in records.SCOPE}, kind=CHECKS_KIND, record_id=key,
+                revision=kept["revision"] + 1 if kept else 1, body=body))
 
     def _look(self, folder, client_id, run_id, run_dir, *, look_only=False, pictures=(), builder=None):
         """Run Skill 71's look (D16's repair loop, at most three rounds). Exit 1 is a look that did not pass."""
@@ -357,6 +395,9 @@ class Skill71Adapter:
                                  "A paid picture needs the owner's yes first: picture_limit is above 0 and picture_approval_id is null.",
                                  "not_authorized", "Ask the owner to approve the paid pictures, then ask again.",
                                  retry="after_owner")
+        asked = self.page_questions(client_id, run_id, inputs["page_kind"])  # before Skill 71 is reached for: also asked where it is not installed
+        if asked:
+            return self._refused(command, **asked)
         folder, problem_result = self._require_skill71(command)
         if problem_result:
             return problem_result
@@ -381,7 +422,10 @@ class Skill71Adapter:
                   "--brand-owner", owner, "--image-cap", str(inputs["picture_limit"]),
                   "--design-system", "2", "--traffic-temperature", inputs["visitor_temperature"]]
         answers, style, brand = kept.get("answers_file"), kept.get("design_style"), kept.get("brand_file")
-        if isinstance(answers, str) and answers and (run_dir / answers).is_file():
+        writes = self._writes_here(client_id, run_id)
+        if writes:
+            intake += self._answered(folder, command, run_dir, kind71, form, brief)
+        elif isinstance(answers, str) and answers and (run_dir / answers).is_file():
             intake += ["--answers-file", str(run_dir / answers)]
         elif style in ("A", "B", "C") and isinstance(brand, str) and brand:
             intake += ["--design-style", style, "--design-style-source", kept.get("design_style_source") or "client_choice",
@@ -402,6 +446,8 @@ class Skill71Adapter:
         self._keep_client_choices(client_id, run_id, kept)
         if answer.get("exit_code"):
             raise skill71.SkillRefused("write_intake.py", skill71.output_lines(answer), answer.get("exit_code"))
+        if writes:
+            self._write_words(folder, client_id, run_id, run_dir)
         plan, ad_promise = self._run_plan(client_id, run_id), promise.ad_promise(brief)
         if plan is not None and plan.get("ad_promise") != ad_promise:  # the plan is written before the brief is known
             self.host.keep_file(client_id, run_id, "conversion-plan.json", (json.dumps(
@@ -426,6 +472,84 @@ class Skill71Adapter:
         return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
                                  page_key=page_key, version=version, inputs=inputs, brief=brief,
                                  expect_version_b=False)
+
+    # ---- the words, where this machine writes them itself -----------------------------------------------------
+
+    def _writes_here(self, client_id, run_id):
+        """True where the host hands Skill 71's swarm runner a page worker, for a run whose words nobody else wrote."""
+        return bool(getattr(self.host, "writes_pages", False)) and (
+            self._fetch(client_id, run_id, "writing/facts.json") is not None
+            or self._fetch(client_id, run_id, "font-action-plan/font-map.json") is None)
+
+    def page_questions(self, client_id, run_id, page_kind=None):
+        """What the owner has not answered yet, as the words of a refusal; None when the page can be written, or is not written here."""
+        if not self._writes_here(client_id, run_id):
+            return None
+        form = skill71.skill71_kind(page_kind)[1]
+        known = writing.answers(self._latest_body(client_id, run_id, "offer"))
+        asked = writing.missing(known, page_kind, form)
+        if not asked:
+            return None
+        count = sum(1 for one in asked if not one.keys() & {"optional", "only_when"})
+        return {"message": f"I need {count} answer{'s' if count > 1 else ''} before this page can be written. The first is: {asked[0]['question']}",
+                "code": "missing_prerequisite", "details": {"questions": asked},
+                "recovery": "Ask the owner every question in details.questions in one message. Send what the owner answers as one offer.answer with "
+                            "answers, and the pictures as one more when all of it is over 2,500 characters. After the owner's yes to those words, "
+                            "send this again."}
+
+    def _desk(self, what, folder, run_dir, *rest):
+        answer = skill71.call(self.host, [sys.executable, Path(__file__).with_name("desk.py"), what, folder, run_dir, *rest],
+                              folder=str(run_dir), timeout=self.timeout)
+        if answer.get("exit_code"):
+            raise skill71.SkillRefused("the page's preparation", skill71.output_lines(answer), code="missing_prerequisite")
+
+    def _answered(self, folder, command, run_dir, kind71, form, brief):
+        """The owner's stored answers as Skill 71's own answers file; returns what write_intake.py is told of them."""
+        inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
+        known = writing.answers(self._latest_body(client_id, run_id, "offer"))
+        facts = {"run_id": run_id, "location_id": command["location_id"], "page_key": inputs["page_key"], "page_kind": kind71, "form": form,
+                 "temperature": inputs["visitor_temperature"], "form_id": inputs["form_id"], "ad_promise": promise.ad_promise(brief),
+                 "fewest_pictures": writing.FEWEST_PICTURES, "answers": known}
+        raw = (json.dumps(facts, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+        again = self._fetch(client_id, run_id, "writing/facts.json") == raw
+        # Work that was cut off goes on from what is done. Other answers, or another page, are a new page: every old word goes.
+        # Emptied and not deleted, because a deleted file would come back from the company's files.
+        state = self._json_first(client_id, run_id, "private/runner-state.json")[2] or {}
+        nodes = {name: node for name, node in (state.get("nodes") or {}).items() if node.get("status") not in ("running", "blocked")}
+        self.host.keep_file(client_id, run_id, "private/runner-state.json",
+                            json.dumps({**state, "nodes": nodes} if again else {}).encode("utf-8"))
+        if not again:
+            self.host.keep_file(client_id, run_id, "private/state.json", b"{}")
+            for name in WRITTEN:
+                self.host.keep_file(client_id, run_id, name, b"\n")
+            self.host.keep_file(client_id, run_id, "writing/facts.json", raw)
+        self._desk("answers", folder, run_dir)
+        flags = ["--answers-file", "intake/answers.json"]  # from the run folder, which is in another place at every start
+        if kind71 == "sales":
+            price = json.loads(self._fetch(client_id, run_id, "writing/attestation.json"))["price"]
+            flags += ["--approved-price", f"{price['amount']}:{price['currency']}", "--checkout-attestation-json", "writing/attestation.json"]
+        return flags
+
+    def _write_words(self, folder, client_id, run_id, run_dir):
+        """Skill 71's copy and font stages through its own swarm runner, then its conversion plan."""
+        self._desk("brief", folder, run_dir)
+        answer = skill71.call(self.host, [sys.executable, skill71.script(folder, "scripts", "swarm_runner.py"), run_dir,
+                                          "--stages", "copy,font-action-plan", "--runtime", "generic-shell"],
+                              folder=str(run_dir), timeout=WRITE_SECONDS)
+        if answer.get("exit_code"):
+            stopped = [line for line in (answer.get("output") or "").splitlines() if line.strip().startswith("- ")]
+            raise skill71.SkillRefused("the writing of the page", self._why_stopped(client_id, run_id) or stopped or skill71.output_lines(answer))
+        self._desk("primary", folder, run_dir)
+        answer = skill71.call(self.host, [sys.executable, Path(folder).parent / "shared-utils/signature_launch/design/conversion/conversion_plan.py",
+                                          run_dir], folder=str(run_dir), timeout=self.timeout)
+        if answer.get("exit_code"):
+            raise skill71.SkillRefused("conversion_plan.py", skill71.output_lines(answer), answer.get("exit_code"))
+
+    def _why_stopped(self, client_id, run_id):
+        """What each stopped piece of writing said last: the runner itself keeps only that it stopped."""
+        nodes = (self._json_first(client_id, run_id, "private/runner-state.json")[2] or {}).get("nodes") or {}
+        return [skill71.line_text(f"{name}: {str(node.get('retry_context') or node.get('blocked_reason')).split('Stderr tail:')[-1]}")
+                for name, node in nodes.items() if node.get("status") == "blocked"]
 
     def _keep_client_choices(self, client_id, run_id, kept):
         """Put the client's checkout, imported launch plan and publishing target back in the intake Skill 71 wrote anew:
@@ -468,7 +592,10 @@ class Skill71Adapter:
         words = f"page/{page_key}/version-b-changes.json"
         approved = f"page/{page_key}/version-b-approved-copy.md"
         if idea in ("B0", "B3", "B4"):  # the builder refuses every other idea when it is handed a words file
-            if self._fetch(client_id, run_id, words) is None:
+            if self._writes_here(client_id, run_id):
+                with self._words_of(client_id, run_id, run_dir, base["body"]):
+                    self._version_b_words(folder, command, run_dir, words, approved)
+            elif self._fetch(client_id, run_id, words) is None:
                 return self._refused(
                     command, f"Idea {idea} changes words, and the approved words for this page are not written yet ({words}).",
                     "missing_prerequisite",
@@ -490,6 +617,35 @@ class Skill71Adapter:
             return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
                                      page_key=page_key, version=version, inputs=inputs, brief=None, expect_version_b=True,
                                      base_body=base["body"])
+
+    def _version_b_words(self, folder, command, run_dir, words, approved):
+        """Version B's own words, by a writer session and a reviewer session of the page worker; kept until another idea is asked for."""
+        inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
+        asked = json.dumps({name: inputs[name] for name in ("idea", "from_revision", "reason")}, sort_keys=True).encode("utf-8")
+        marker, scores = words.replace("-changes.json", "-asked.json"), "writing/version-b-review.json"
+        if self._fetch(client_id, run_id, marker) == asked:
+            return
+        self._desk("version_b", folder, run_dir, inputs["idea"], inputs["reason"])
+        brief, sent_back = self._fetch(client_id, run_id, "writing/version-b.md").decode("utf-8"), ""
+
+        def session(role, instructions):
+            worker = self.host.start_skill71_worker(client_id, run_id, role, instructions)
+            if worker.get("state") != "started":
+                raise skill71.SkillRefused("the writing of version B", [str(worker.get("line"))], code="unavailable")
+
+        for _ in range(2):  # the reviewer may send the words back once, as Skill 71's own runner does
+            session("builder", f"{brief}{sent_back}\n\ndraft_file={words}")
+            written = self._json_first(client_id, run_id, words)[2]
+            session("reviewer", f"{brief}\n\n## The new words\n\n{json.dumps(written, indent=1, ensure_ascii=False)}\n\nscores_file={scores}")
+            said = self._json_first(client_id, run_id, scores)[2] or {}
+            low = [name for name, one in (said.get("criteria") or {}).items() if one["score"] < 8]
+            if said.get("verdict") == "pass" and said.get("criteria") and not low:
+                lines = [line for line in _strings(written) if line.strip()]
+                self.host.keep_file(client_id, run_id, approved, ("\n".join(lines) + "\n").encode("utf-8"))
+                self.host.keep_file(client_id, run_id, marker, asked)
+                return
+            sent_back = "\n\n## What the reviewer sent back\n\n" + (said.get("defects") or "Too low: " + ", ".join(low))
+        raise skill71.SkillRefused("the review of version B's words", [sent_back.split("\n\n")[-1]], code="check_failed")
 
     # ---- the shared finish of a build: store the revision, report it, offer it only when it passed ----
 
@@ -598,6 +754,8 @@ class Skill71Adapter:
                              record_id=record_id, revision=next_rev, body=body)
         with self.store.transaction(client_id):
             self.store.put("page_revision", record)
+            write_note(self.store, command, record_id, body, next_rev, self._at(),
+                       "Built version B" if expect_version_b else "Built the page")
             self._emit_step_events(command, client_id, run_id, page_key, version, next_rev, design_record["sections"])
             blocked_lines = self._emit_look_events(command, client_id, run_id, record_id, next_rev, look_events)
             if final["status"] == "blocked":
@@ -766,7 +924,8 @@ class Skill71Adapter:
                                  "missing_prerequisite", "Build the page again.")
         html_text = html_raw.decode("utf-8", errors="replace")
         rel = asking.draft_file(page_key, version, revision)
-        instructions = asking.draft_instructions(page_key, version, revision, rel, inputs["instruction"])
+        instructions = (f"The words on the page now: {asking.visible_text(html_text)}\n\n"
+                        + asking.draft_instructions(page_key, version, revision, rel, inputs["instruction"]))
         try:
             worker = self.host.start_skill71_worker(client_id, run_id, "builder", instructions)
         except NotAvailable as exc:
@@ -774,7 +933,8 @@ class Skill71Adapter:
                                       self._at(), failure_code="unavailable",
                                       recovery_action="Check Skill 71 on this machine, then ask again.")
         if not isinstance(worker, dict) or worker.get("state") != "started":
-            return records.result_for(command, "failed", "Skill 71 could not start a worker session to draft the new words.",
+            why = (worker.get("line") if isinstance(worker, dict) else None) or ""
+            return records.result_for(command, "failed", skill71.line_text(f"Skill 71 could not start a worker session to draft the new words. {why}".strip()),
                                       self._at(), failure_code="unavailable",
                                       recovery_action="Check Skill 71 on this machine, then ask again.")
         draft_raw = self._fetch(client_id, run_id, rel)
@@ -866,6 +1026,7 @@ class Skill71Adapter:
                                  record_id=record_id, revision=next_rev, body=new_body)
         with self.store.transaction(client_id):
             self.store.put("page_revision", new_record)
+            write_note(self.store, command, record_id, new_body, next_rev, self._at(), "Added a question under the first section")
         return records.result_for(
             command, "done", skill71.line_text(f"Added the question block under the first section as revision {next_rev} of page {page_key}; Skill 71's page check passed."),
             self._at(), details={"page_key": page_key, "version": version, "revision": next_rev, "added": True,
@@ -900,16 +1061,19 @@ class Skill71Adapter:
         run_dir = self._run_dir(client_id, run_id)
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)
         not_landing = self._not_the_landing_page(client_id, run_id, body)
+        measured = []
         with self._words_of(client_id, run_id, run_dir, body):
-            failing = self._check_children(folder, client_id, run_id, run_dir, against_plan=not_landing is None)
+            failing = self._check_children(folder, client_id, run_id, run_dir, against_plan=not_landing is None, measured=measured)
             html_text = html_raw.decode("utf-8", errors="replace")
             brief = self._ad_match_from_run(client_id, run_id, page_key)
             offer = self._latest_body(client_id, run_id, "offer")
-            failing += promise.check(html_text, body, None if not_landing else brief,
-                                     None if not_landing else offer,
-                                     self._destination(client_id, run_id, page_key),
-                                     None if not_landing else self._run_plan(client_id, run_id),
-                                     proof_confirmed=bool(not_landing and promise.confirmed_proof(offer)))
+            broken = promise.check(html_text, body, None if not_landing else brief,
+                                  None if not_landing else offer,
+                                  self._destination(client_id, run_id, page_key),
+                                  None if not_landing else self._run_plan(client_id, run_id),
+                                  proof_confirmed=bool(not_landing and promise.confirmed_proof(offer)))
+            failing += broken
+            self._keep_checks(command, record_id, inputs, [*measured, self._measured("Promise check", broken)])
             receipt = None
             if with_look:
                 if look_only:

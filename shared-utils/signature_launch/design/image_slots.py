@@ -17,7 +17,8 @@ A renderer calls ``render_img`` (never hand-writes an ``<img>``): the slot id
 must be in the map and must carry its uploaded URL. ``validate_page.py --mode
 page`` calls ``check_page_images`` on the rendered page: every content image
 must map to an entry (by ``data-image-slot``, else by its src) with a matching
-src, and its bytes must hash to the QC'd file. Nothing is invented: an unknown
+src, and its bytes must hash to the QC'd file, or be one of that file's listed
+web copies and hash to that copy's own ``sha256``. Nothing is invented: an unknown
 slot, a missing URL, a missing hash or a changed byte is an error, never a
 fallback.
 
@@ -197,6 +198,15 @@ def apply_hosted_urls(html_text, slots):
     return _IMG_TAG.sub(lambda m: _rewrite(m.group(0)), html_text), changes
 
 
+def web_copy(slot, src):
+    """The entry's web copy (web_images.py) behind ``src``, or None. A copy made from another file than the QC'd one is not one."""
+    for copy in slot["entry"].get("derivatives") or []:
+        url = copy.get(URL_KEY) if isinstance(copy, dict) else None
+        if url and _strip(src) == _strip(url) and slot["sha256"] and copy.get("made_from") == slot["sha256"]:
+            return copy
+    return None
+
+
 def src_matches(slot, src):
     """True when ``src`` is the slot's uploaded URL or its QC'd file."""
     bare = _strip(src)
@@ -288,7 +298,9 @@ def check_page_images(slots, images, fetch):
             if slot is None:
                 errors.append("image src does not map to an image-map entry: %s (no data-image-slot and no entry's URL or file matches)" % src)
                 continue
-        if not src_matches(slot, src):
+        copy = web_copy(slot, src)  # what assemble.py puts on the page, and the browser picks from
+        wanted = copy.get(HASH_KEY) if copy else slot["sha256"]
+        if not copy and not src_matches(slot, src):
             errors.append("image %s src %s is neither the entry's %s nor its asset_file" % (slot["id"], src, URL_KEY))
             continue
         if slot["sha256"] is None:
@@ -301,7 +313,7 @@ def check_page_images(slots, images, fetch):
                 hashed[src] = None
                 errors.append("image %s could not be hashed: %s" % (slot["id"], exc))
         digest = hashed[src]
-        if digest is not None and digest != slot["sha256"]:
+        if digest is not None and digest != wanted:
             errors.append("image %s src bytes sha256 %s differ from the QC'd file sha256 %s" % (
-                slot["id"], digest, slot["sha256"]))
+                slot["id"], digest, wanted))
     return errors

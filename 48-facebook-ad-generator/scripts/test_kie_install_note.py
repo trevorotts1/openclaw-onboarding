@@ -71,10 +71,22 @@ class Note(unittest.TestCase):
         self.assertEqual(self._run({".env": "KIE_API_KEY=short\n"})[0], "missing")
 
     def test_container_roots_are_in_the_real_store_list(self):
+        # The container account's home is asked of the server now (F114-A3), and the list is made when the
+        # helper loads; so it is loaded once more on a server that answers as a client's container does.
+        import importlib
+        import pwd
+        from types import SimpleNamespace
+        from unittest import mock
         sh = abc._secret_helper()
+        try:
+            with mock.patch.object(sys, "platform", "linux"), \
+                    mock.patch.object(pwd, "getpwnam", lambda name: SimpleNamespace(pw_dir="/home/" + name)):
+                candidates = list(importlib.reload(sh).ENV_FILE_CANDIDATES)
+        finally:
+            importlib.reload(sh)
         for frag in ("/home/node/.openclaw/.env", "/data/.openclaw/secrets/.env",
                      "/workspace/.env", "/workspace/secrets/.env", "clawd/secrets/.env"):
-            self.assertTrue(any(p.endswith(frag) for p in sh.ENV_FILE_CANDIDATES), frag)
+            self.assertTrue(any(p.endswith(frag) for p in candidates), frag)
 
     def test_unchecked_when_helper_missing_never_claims_keyless(self):
         out = []

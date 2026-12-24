@@ -741,6 +741,28 @@ class BuiltPageTests(unittest.TestCase):
         self.assertEqual(comp.classify_section(data["sections"][0]), "OVERLAY")
         self.assertEqual(out, [])
 
+    def test_a_round_button_on_a_dark_photo_is_measured_behind_its_words(self):
+        def button(words, box="padding:14px 32px"):
+            return self.overlay("color:rgb(250,246,237)", treatment="overlay-dark-scrim", photo=self.photo_dark).replace(
+                "</section>", '<a style="position:relative;display:inline-flex;align-items:center;justify-content:center;'
+                f'margin:20px 0 0 90px;border-radius:999px;background:rgb(170,136,0);font-weight:700;{box};color:{words}">Begin step 2</a></section>')
+
+        self.assertEqual(self.checks(button("rgb(16,24,40)"))[1], [])
+        self.assertEqual(self.checks(button("rgb(16,24,40)", "width:190px;height:72px"))[1], [])  # a button sized without padding
+        out = self.checks(button("rgb(190,150,20)"))[1]
+        self.assertTrue(any("over its backdrop" in line for line in out), out)
+
+    def test_words_too_dark_for_their_dark_photo_still_fail(self):
+        out = self.checks(self.overlay("color:rgb(60,64,72)", treatment="overlay-dark-scrim", photo=self.photo_dark))[1]
+        self.assertTrue(any("over its backdrop" in line for line in out), out)
+
+    def test_a_button_over_a_face_fails_even_when_only_its_edge_is(self):
+        body = self.overlay(zone='data-subject-zone="62,5,98,95"').replace(
+            "</section>", '<a style="position:relative;display:inline-block;margin:20px 0 0 560px;padding:14px 130px;'
+            'background:rgb(16,24,40);color:rgb(250,246,237)">Go</a></section>')
+        out = self.checks(body)[1]
+        self.assertTrue(any("subject zone" in line for line in out), out)
+
     def test_text_over_a_face_fails(self):
         body = self.overlay(h1_style="margin-left:700px;width:400px;color:rgb(240,240,240)",
                             zone='data-subject-zone="62,5,98,95"')
@@ -787,6 +809,14 @@ class BuiltPageTests(unittest.TestCase):
 
     def test_a_field_too_far_from_the_surface_fails_on_the_ratio(self):
         out = self.checks(self.field("field_dark"), "light")[1]
+        self.assertTrue(any("field-to-surface contrast" in line for line in out), out)
+
+    def test_a_field_is_not_judged_by_the_section_above_it(self):
+        above = '<section style="height:300.98px;background:rgb(20,24,30)"></section>'
+        self.assertEqual(self.checks(above + self.field("field_light"))[1], [])
+        # a dark line of the field's own is still refused, in its very first rows
+        lined = self.field("field_light").replace("var(--brand-surface) url", "linear-gradient(rgb(20,24,30),rgb(20,24,30)) 0 0/100% 3px no-repeat, url")
+        out = self.checks(above + lined)[1]
         self.assertTrue(any("field-to-surface contrast" in line for line in out), out)
 
     def test_a_full_bleed_image_field_is_not_mistaken_for_foreground(self):

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from ufa.adapters.skill06 import placed
 from ufa.adapters.skill48.selection import Skill48Selection
 from ufa.campaign.admatch import build_brief
 from ufa.campaign.commands import events
@@ -32,7 +33,8 @@ ID, LINE, TAG, FILE = _ref("id"), _ref("line"), _ref("tag"), _ref("workspace_pat
 OBJECTS, OBJECT = {"type": "array", "items": {"type": "object"}, "minItems": 1}, {"type": "object"}
 INPUTS = {
     "campaign.start": _object(["goal"], goal=LINE, offer_name=LINE, visitor_temperature=_ref("visitor_temperature"), working_mode=_ref("working_mode")),
-    "offer.answer": _object(["name"], name=ID, value={"type": "string", "minLength": 1}),
+    "offer.answer": _object(name=ID, value={"type": "string", "minLength": 1}, answers={"type": "array", "minItems": 1, "items": _object(
+        ["name", "value"], name=ID, value={"type": "string", "minLength": 1})}),
     "audiences.propose": _object(request=LINE),
     "audiences.decide": _object(["decisions"], decisions={"type": "array", "minItems": 1, "items": _object(
         ["tag", "decision"], tag=TAG, decision={"enum": ["keep", "change", "drop"]}, new_tag=TAG, name=LINE, angle=LINE, button=LINE)}),
@@ -51,6 +53,7 @@ INPUTS = {
         "type": "array", "minItems": 2, "maxItems": 2, "items": _ref("test_numbers", "shapes.json")}),
     "test.decide": _object(["experiment_id"], experiment_id=ID),
     "page.unlock": _object(["page_key"], page_key=ID),
+    "page.picture": _object(["destination_id"], destination_id=ID),
     "follow_up.review": _object(["page_key", "review"], page_key=ID, review=OBJECT),
     "full_funnel.mark": _object(["stage", "status"], stage={"enum": list(sop07.STAGES)}, status={"enum": [*sop07.DONE_STATES, "failed"]},
                                 result_ref=_ref("result_ref"), reason=LINE),
@@ -156,13 +159,17 @@ class OwnActions:
                           object_refs=[{"kind": "campaign", "id": command["run_id"], "revision": 1}], observed_version=1)
 
     def _offer_answer(self, command):
-        """The owner's answer to one question about the offer; with no value, yes to what was found."""
+        """The owner's answer to one question about the offer (with no value, yes to what was found), or to several with one yes."""
+        if ("answers" in command["inputs"]) == ("name" in command["inputs"]) or {"answers", "value"} <= set(command["inputs"]):
+            raise Refusal("give either one name with its value, or answers: a list of names and values")
         return self.engine.dispatcher.on_the_owners_word(command, lambda: self._offer_words(command), lambda owner: self._offer_answered(command))
 
     def _offer_words(self, command):
         """The offer as it stands, and what the owner would be saying about it."""
         offer, asked = self.engine.intake.offer(command["client_id"], command["run_id"]), command["inputs"]
         thing = {"kind": "offer", "id": command["run_id"], **({"revision": offer["revision"]} if offer else {})}
+        if "answers" in asked:
+            return thing, "What the offer's page may say: " + "; ".join(f"{one['name'].replace('_', ' ')}: {quoted(one['value'])}" for one in asked["answers"])
         if "value" in asked:
             return thing, f"The offer's {asked['name']} is {quoted(asked['value'])}"
         found = [f for f in (offer["body"]["facts"] if offer else ()) if f["name"] == asked["name"] and f["state"] != "not_found"]
@@ -172,9 +179,9 @@ class OwnActions:
 
     def _offer_answered(self, command):
         intake, client_id, run_id, asked = self.engine.intake, command["client_id"], command["run_id"], command["inputs"]
-        if "value" in asked:
-            intake.answer(client_id, run_id, asked["name"], asked["value"], command=command)
-        else:
+        for one in asked.get("answers") or ([asked] if "value" in asked else []):
+            intake.answer(client_id, run_id, one["name"], one["value"], command=command)
+        if "name" in asked and "value" not in asked:
             intake.confirm(client_id, run_id, asked["name"], command=command)
         after, offer = intake.next_question(client_id, run_id), intake.offer(client_id, run_id)
         if offer["body"]["confirmed"]:
@@ -254,7 +261,8 @@ class OwnActions:
 
     # ---- the quiz ------------------------------------------------------------------------------------------------------
     def _quiz_build(self, command):
-        kept = self.engine.quiz.build(command["client_id"], command["run_id"], **self._who(command), **command["inputs"])
+        kept = self.engine.quiz.build(command["client_id"], command["run_id"], origin=command.get("origin"),
+                                      **self._who(command), **command["inputs"])
         return self._done(command, "The quiz is built and has passed its look. It is not installed.",
                           {"quiz_ref": kept["record_id"], "path_count": kept["body"]["path_count"]}, observed_version=kept["revision"])
 
@@ -320,6 +328,11 @@ class OwnActions:
             {"experiment_id": experiment["experiment_id"], "a": a, "b": b, "reconciliation": reconciliation, "split_read": read["details"]}).encode("utf-8"))
         kept = self.store.put("decision", {**decision, "evidence": evidence})
         return self._done(command, kept["reason"], {"verdict": kept["verdict"], "decision_id": kept["decision_id"]}, evidence=evidence)
+
+    # ---- a page that was placed, not made ------------------------------------------------------------------------------
+    def _page_picture(self, command):
+        """The pictures of the pages this destination names and nobody made here. It only reads, so it needs no yes."""
+        return placed.take(self.engine.skill06, command, self._at())
 
     # ---- after a restore that did not verify ---------------------------------------------------------------------------
     def _page_unlock(self, command):

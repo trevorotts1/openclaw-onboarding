@@ -74,6 +74,20 @@ class TestOwnerDoor(World):
         self.refused("offer.answer", NAME, asked["approval_id"])
         self.assertEqual([], self.ask("campaign.stop")["details"]["to_reconcile"], "an answered question is not left open")
 
+    def test_several_answers_take_one_yes_to_all_their_words(self):
+        several = {"answers": [{"name": "price", "value": "$97"}, {"name": "terms", "value": "Pay once."}]}
+        asked = self.waits("offer.answer", several)
+        for words in ('price: "$97"', 'terms: "Pay once."'):
+            self.assertIn(words, asked["plan"])
+        self.host.inbox.owner_decides(asked["approval_id"], via="chat")
+        left = self.engine.dispatcher._inputs_of_a_yes(CLIENT, RUN, self.engine.approvals.read(CLIENT, asked["approval_id"])["request"])[1]
+        self.assertIn("answers", left, "a yes to words carries nothing out by itself: the agent sends them again")
+        self.refused("offer.answer", {"answers": several["answers"][:1]}, asked["approval_id"])
+        self.send("offer.answer", several, asked["approval_id"])
+        self.assertEqual((["$97"], ["Pay once."]), (self.fact("price"), self.fact("terms")))
+        for wrong in ({}, {**several, "name": "price"}, {**several, "value": "$1"}):
+            self.assertIn("give either one name", self.refused("offer.answer", wrong))
+
     def test_what_was_found_is_confirmed_as_it_stands(self):
         self.ask("offer.answer", NAME)
         facts = [{**f, "state": "unconfirmed"} if f["name"] == "business_name" else f for f in self.offer()["body"]["facts"]]

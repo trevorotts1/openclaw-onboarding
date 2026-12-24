@@ -8,7 +8,8 @@
 #      whose skill-version.txt does not -> patch-bump skill-version.txt, keep
 #      the SKILL.md frontmatter `version:` equal to it (skill-frontmatter-version
 #      guard), keep the trailing newline (skill-version-newline guard), and move
-#      every other in-tree stamp that still holds the old value (VERSION,
+#      every other in-tree stamp that still holds the old value (VERSION, a
+#      nested version line in SKILL.md's frontmatter,
 #      skill.json, registration.json, launcher_core/constants.py) so the skill's
 #      own lockstep gate cannot see a split release.
 #   2. Library lockstep: register-library-additions.py, hash-content-manifest.py
@@ -105,6 +106,8 @@ if p.is_file():
 for name, pattern in (
     ('skill.json', r'("version"\s*:\s*")' + re.escape(old) + r'(")'),
     ('registration.json', r'("version"\s*:\s*")' + re.escape(old) + r'(")'),
+    # a version line nested under metadata: (Skill 6), which the frontmatter step above does not reach
+    ('SKILL.md', r'(?m)(\A---\r?\n(?:(?!---[ \t]*\r?$).*\n)*?[ \t]+version:[ \t]*["\']?[vV]?)' + re.escape(old) + r'(["\']?[ \t]*\r?$)'),
     ('launcher_core/constants.py', r'(SKILL_VERSION\s*=\s*["\'])' + re.escape(old) + r'(["\'])'),
 ):
     p = root / name

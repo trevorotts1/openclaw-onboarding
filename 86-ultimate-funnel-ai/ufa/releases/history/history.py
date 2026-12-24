@@ -19,13 +19,14 @@ import copy
 import hashlib
 import html as html_lib
 
-from ufa.adapters.skill71.adapter import WORDS_FILES
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 
 from . import markup
 
 LINE = 300
+# Stored_record kind of the time, maker and one-line description kept beside each revision (F69 reads it).
+NOTE_KIND = "page_history"
 
 
 def _named(client_id):
@@ -44,6 +45,25 @@ def _digest(*parts):
 
 def _scripts_text(scripts):
     return ", ".join(scripts) if scripts else None
+
+
+def _maker(command):
+    """Who made the change, in the history list's words: the agent, the owner in the app, the owner in chat."""
+    if (command.get("principal") or {}).get("kind") in ("agent", "engine"):
+        return "agent"
+    if (command.get("origin") or {}).get("door") == "app":
+        return "owner_app"
+    return "owner_chat"
+
+
+def write_note(store, command, record_id, body, revision, at, description, change_kind="change"):
+    """Keep the time, maker and one-line description of a revision beside it (F69's history list reads it).
+    Whatever stores a page revision calls this in the same transaction."""
+    return store.put(NOTE_KIND, records.new(
+        "stored_record", **{k: command[k] for k in records.SCOPE}, kind=NOTE_KIND,
+        record_id=f"{record_id}:r{revision}", revision=1,
+        body={"page_key": body["page_key"], "version": body["version"], "revision": revision,
+              "at": at, "by": _maker(command), "change_kind": change_kind, "description": _one_line(description)}))
 
 
 class _NeedsLook(Exception):
@@ -163,6 +183,9 @@ class History:
                             next_actions=[], **origin)
         return self.store.emit(event)
 
+    def _write_note(self, command, record_id, body, revision, description, change_kind):
+        return write_note(self.store, command, record_id, body, revision, self._at(), description, change_kind)
+
     def _write_release(self, command, before_body, after_body, component, prior_revision, new_revision, state):
         def refs(body, html_file):
             return {"page": html_file, "component": component, "form": body["form_id"],
@@ -177,6 +200,8 @@ class History:
     def _words_too(self, command, body, revision, before, after):
         """The approved words of the changed revision, kept beside its design record, where F22 finds a revision's
         own words for every later check and build of it. Empty for a page that has none (Skill 49's steps, a quiz)."""
+        from ufa.adapters.skill71.adapter import WORDS_FILES  # not at the top: that adapter imports write_note from here
+
         def fetch(path):
             try:
                 return self.host.fetch_file(command["client_id"], command["run_id"], path)
@@ -244,9 +269,11 @@ class History:
                              record_id=record_id, revision=new_revision, body=candidate)
         component = markup.Page(html).section_at(changes[0]["offset"])
         lines = [f"Words changed from {c['old_text'].strip()} to {c['new_text'].strip()}" for c in changes]
+        description = _one_line("; ".join(lines))
         try:
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", record)
+                self._write_note(command, record_id, candidate, new_revision, description, "change")
                 check = self._page_check(command, record_id, candidate, new_revision)
                 if not check["passed"]:
                     raise _NeedsLook(check)
@@ -261,6 +288,7 @@ class History:
                                  record_id=record_id, revision=new_revision, body=body)
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", record)
+                self._write_note(command, record_id, body, new_revision, description, "change")
                 failing = ["Needs the look: " + _one_line(line) for line in need.answer["failing_lines"][:10]] or \
                           ["Needs the look: Skill 71's check did not pass."]
                 self._emit_card(command, body, record_id, new_revision, "blocked", lines + failing)
@@ -314,9 +342,11 @@ class History:
                              record_id=record_id, revision=new_revision, body=candidate)
         component = markup.Page(html).section_at(_first_difference(current_html, html))
         lines = [f"Revision {undo_point} was put back as revision {new_revision}"]
+        description = _one_line("; ".join(lines))
         try:
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", record)
+                self._write_note(command, record_id, candidate, new_revision, description, "restore")
                 check = self._page_check(command, record_id, candidate, new_revision)
                 if not check["passed"]:
                     raise _NeedsLook(check)
@@ -331,6 +361,7 @@ class History:
                                  record_id=record_id, revision=new_revision, body=body)
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", record)
+                self._write_note(command, record_id, body, new_revision, description, "restore")
                 failing = ["Needs the look: " + _one_line(line) for line in need.answer["failing_lines"][:10]] or \
                           ["Needs the look: Skill 71's check did not pass."]
                 self._emit_card(command, body, record_id, new_revision, "blocked", lines + failing)
