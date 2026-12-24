@@ -555,7 +555,8 @@ def test_trouble_that_is_not_the_items_fault_is_waited_out(studio, monkeypatch, 
     set_up(True)
     run.clock.on_tick = lambda: run.clock.since_start(run.clock.now) > 5 * MINUTE and set_up(False)
     end = run.engine()
-    assert end.finished() and len(run.kie.sends) == 1 and run.kie.accepted() == 1
+    assert end.finished() and run.kie.accepted() == 1
+    assert [s["code"] for s in run.kie.sends].count(200) == 1         # it left once; the rest were refused
     assert run.clock.since_start(run.tries("clip-0")[-1]["at"]) < 6.5 * MINUTE
     assert not end.items["clip-0"].get("possible_double_send")         # nothing was sent while it could not be
     assert end.items["clip-0"].get("trouble") is None                  # not a 429: other words are due

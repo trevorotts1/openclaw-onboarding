@@ -145,22 +145,28 @@ class Sender:
     def _go(self, key, call, *args):
         """Start one call, unless this one is still open.
         shortcut: as wide as what is ready; the memory meter (meter.py) takes hold here."""
-        if key in self.busy:
-            return
+        with self.lock:
+            if key in self.busy:
+                return
+            self.busy.add(key)
+        self._start(key, call, *args)
 
+    def _start(self, key, call, *args):
+        """Run call on a thread of its own; key was put in self.busy by the caller."""
         def carry():
             try:
                 call(*args)
             except Exception as why:               # noqa: BLE001 - one bad call never stops the others
                 print("sender: %s: %r" % (key, why), file=sys.stderr)
             finally:
-                self.busy.discard(key)
+                with self.lock:
+                    self.busy.discard(key)
 
-        self.busy.add(key)
         try:
             threading.Thread(target=carry, name="kie-sender", daemon=True).start()
         except RuntimeError:                       # no room for one more thread: not started
-            self.busy.discard(key)
+            with self.lock:
+                self.busy.discard(key)
             raise
 
     def _ask(self, run, command, *args, **more):
@@ -183,7 +189,9 @@ class Sender:
             if not url:
                 self._go((here, file), self._upload, run, item["id"], file)
         if all(links.values()):
-            self.line[here, item["id"]] = run, _fill(item["request"], links.get)
+            with self.lock:
+                if (here, item["id"]) not in self.line and (here, item["id"]) not in self.busy:
+                    self.line[here, item["id"]] = run, _fill(item["request"], links.get)
 
     def _link(self, run, file):
         """A link to this file that is still good, whichever item it was uploaded for."""
@@ -213,20 +221,24 @@ class Sender:
             self._check_line(good)
             if not good:
                 continue
-            run = self.line[next(iter(good))][0]
+            with self.lock:
+                run = self.line[next(iter(good))][0]
             slot = self._ask(run, "slot")
             if slot["state"] == "fail":            # no counter, no job
-                for key in good:
-                    self._refused(self.line[key][0], key[1], slot)
-                    self.line.pop(key)
+                for key in list(good):
+                    with self.lock:
+                        queued = self.line.pop(key, None)
+                    if queued:
+                        self._refused(queued[0], key[1], slot)
                 good.clear()
                 continue
-            key = min((k for k in list(self.line) if k in good), key=lambda k: ORDER.index(
-                self.line[k][0].items[k[1]]["kind"]))
-            run, request = self.line[key]
-            self._go(key, self._send, run, key[1], request)
-            self.line.pop(key)
-            good.remove(key)
+            with self.lock:                        # one line: the claim and the taking are one step
+                key = min((k for k in self.line if k in good), key=lambda k: ORDER.index(
+                    self.line[k][0].items[k[1]]["kind"]))
+                run, request = self.line.pop(key)
+                self.busy.add(key)
+                good.remove(key)
+            self._start(key, self._send, run, key[1], request)
 
     def _check_line(self, good):
         for key, (run, request) in list(self.line.items()):
@@ -235,8 +247,10 @@ class Sender:
                 if got["state"] == "validated":
                     good.add(key)
                 else:
-                    self._refused(run, key[1], got)
-                    self.line.pop(key)
+                    with self.lock:
+                        queued = self.line.pop(key, None)
+                    if queued:
+                        self._refused(queued[0], key[1], got)
 
     def _send(self, run, name, request):
         def post():
@@ -249,8 +263,9 @@ class Sender:
                 if got["saved_paths"]:
                     return task
                 raise RuntimeError("KIE did the work and its answer could not be saved")
-            if got["error"]["code"] in NO_ANSWER:
-                raise RuntimeError("no answer from KIE: %s" % got["error"]["msg"])
+            err = got.get("error") or {"code": got.get("state") or "no_answer", "msg": "no reason"}
+            if err["code"] in NO_ANSWER:
+                raise RuntimeError("no answer from KIE: %s" % err["msg"])
             self._refused(run, name, got)
             return None
 
