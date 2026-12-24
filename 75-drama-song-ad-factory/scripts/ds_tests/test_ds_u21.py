@@ -1284,7 +1284,7 @@ def test_the_chat_was_first_and_the_card_is_put_right(board, root):
     assert run.decisions["money-01"]["status"] == "open" and board.closing("money-01") is None
 
 
-@pytest.mark.parametrize("trouble", ["lost", 500, 401, 429, "slow", "gone", "video"])
+@pytest.mark.parametrize("trouble", ["lost", 500, 401, 429, "slow", "gone", "typo", "video"])
 def test_a_board_in_trouble_never_holds_up_a_run_and_gets_its_one_card_later(
         board, root, monkeypatch, capfd, trouble):
     monkeypatch.setenv("MC_API_TOKEN", "not-a-real-token")
@@ -1292,8 +1292,8 @@ def test_a_board_in_trouble_never_holds_up_a_run_and_gets_its_one_card_later(
     board.trouble = lambda n, what: None if back.is_set() else (
         back.wait(60) and None if trouble == "slow" else trouble if trouble != "video" else
         500 if what == "POST" and "/api/tasks/" in board.log[n - 1][1] else None)
-    if trouble == "gone":
-        monkeypatch.setenv("CC_BASE_URL", "http://127.0.0.1:9")
+    if trouble in ("gone", "typo"):
+        monkeypatch.setenv("CC_BASE_URL", {"gone": "http://127.0.0.1:9", "typo": "no-scheme.example"}[trouble])
     with FakeKie() as kie:
         minutes = Minutes(run, monkeypatch, kie, asker(               # settled: see is empty
             "song-choice", TAKES, options=songs(0.9, 0.5, 0.2)))
@@ -1314,7 +1314,7 @@ def test_a_board_in_trouble_never_holds_up_a_run_and_gets_its_one_card_later(
     assert len(made) == 1 or trouble not in ("lost", "slow")          # the lost one was there already
     told = capfd.readouterr().err + "".join(p.read_text(encoding="utf-8") for p in (
         run.folder / "control").glob("*")) + (run.folder / "ledger.jsonl").read_text()
-    assert "not-a-real-token" not in told and board.url not in told
+    assert not any(x in told for x in ("not-a-real-token", board.url, "127.0.0.1", "no-scheme.example"))
     if trouble != "slow":                          # told once, and not at every look
         assert told.count("progress: r1:") == 1
 
@@ -1351,6 +1351,22 @@ def test_a_kill_between_the_post_and_its_note_makes_no_second_card(board, root, 
         clock.sleep(decisions.LOOK_EVERY_S)
         card_turn(later)
     assert board.card()["stage_slug"] == "questions" and board.closing("song-choice") is None
+
+
+def test_a_finished_run_that_has_work_again_keeps_its_card(board, root, monkeypatch):
+    with FakeKie() as kie:
+        run = Minutes(planner.plan(root[0] / "r1", TV), monkeypatch, kie).go()
+    assert board.card()["status"] == "done"
+    run.add([{"id": "clip-09", "kind": "clip", "note": "One more"}])  # the client wants a change
+    card_turn(run)
+    assert (board.card()["stage_slug"], board.card()["status"]) == ("delivered", "in_progress")
+
+    # the card is deleted while nothing is asked: the next move finds out, and it is made again
+    del board.runs["r1"]
+    run.move("clip-09", "ready")
+    for _ in range(2):
+        card_turn(run)
+    assert board.card()["status"] == "in_progress"
 
 
 def test_a_card_with_too_much_to_say_keeps_the_open_question(board, root):

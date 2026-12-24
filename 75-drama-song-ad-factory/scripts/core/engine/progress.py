@@ -379,7 +379,10 @@ def _card(run, out, job):
     block, kept = read(run.folder, run.clock()), _kept(path)
 
     def tell(method, where, body=None, fine=(200, 201)):
-        status, told = out.sender(method, where, body)
+        try:
+            status, told = out.sender(method, where, body)
+        except ValueError:                         # its own words would print the address
+            raise OSError("the board's address does not work") from None
         if status not in fine:
             if status == 404:                      # the card is gone: the next look makes it again
                 path.unlink(missing_ok=True)
