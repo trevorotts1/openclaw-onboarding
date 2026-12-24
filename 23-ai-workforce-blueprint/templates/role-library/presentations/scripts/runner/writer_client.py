@@ -561,8 +561,17 @@ def _router_ds_flash(ids: Sequence[str]) -> Optional[str]:
 
 
 def _router_or_flash(ids: Sequence[str]) -> Optional[str]:
+    """Router second writer (R49): an OpenRouter DeepSeek flash id, else empty."""
     pool = [mid for mid in _paid(ids) if not mid.lower().startswith("ds/")]
-    return _or_flash(pool) if pool else None
+    for mid in pool:
+        low = mid.lower()
+        if low.startswith(OPENROUTER + "/") and "deepseek" in low and "flash" in low:
+            return mid
+    for mid in pool:
+        low = mid.lower()
+        if low.startswith(DEEPSEEK + "/") and "flash" in low:
+            return mid
+    return None
 
 
 def _router_strong(ids: Sequence[str]) -> Optional[str]:
