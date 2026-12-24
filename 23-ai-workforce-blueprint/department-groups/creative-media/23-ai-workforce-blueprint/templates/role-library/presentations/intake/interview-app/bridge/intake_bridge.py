@@ -1000,6 +1000,129 @@ def _canonical_contract_bytes(contract: dict) -> bytes:
 _OPERATOR_ANSWER_ALIASES = {"brief": "client_notes"}
 _OPERATOR_ANSWER_IGNORED = {"mode"}
 
+# Compatibility table: answer ids a contract issued against the old bank
+# (deck-intake-questions.json / upsell-questions.json, deleted) may carry,
+# listed ONCE here. Command Center passes answers through word for word, so
+# a stored contract arrives with these ids; the branch driver accepts only
+# pages/questions.json rows. Each old id maps to (today's row id when a row
+# has the same meaning, else None) plus the reason. None means the answer
+# has no row today and goes word for word into client_notes -- never dropped
+# in silence. A mapped value that does not fit the row's choices is not
+# guessed either: the row takes the driver's recommended value and the
+# person's words go to client_notes. Ids in neither this table nor today's
+# rows are still refused before any write. The signed receipt keeps the
+# contract's original bytes; this translation is in memory only.
+_OPERATOR_ANSWER_COMPAT: dict[str, tuple[str | None, str]] = {
+    # same meaning as a row today (value still fit-checked)
+    "deck_type_source": ("presentation_type", "where the deck type came from"),
+    "duration_and_slide_count": ("duration_min", "talk length; slide count is no longer asked"),
+    "core_deliverables": ("deliverables", "what is delivered"),
+    "audio_settings": ("voice", "whose voice records the talk"),
+    "proof_assets": ("proof", "proof assets"),
+    "deliverable_set": ("deliverables", "deliverable set named in the contract"),
+    # pace axis: no row today (run_mode is a different axis)
+    "interview_depth": (None, "pace decision; no pace row today"),
+    "standard_mode": (None, "pace decision; no pace row today"),
+    # derived downstream today instead of asked
+    "audience_composition_note": (None, "derived from the audience answer today"),
+    "representation_mix": (None, "derived from audience/people answers today"),
+    "grounded_content": (None, "derived from the offer answer today"),
+    "hook_seed": (None, "derived from the transformation promise today"),
+    # asked by no row today
+    "target_feeling": (None, "no feelings row today"),
+    "primary_objection": (None, "no objection row today"),
+    "deadline": (None, "a date, not the duration row"),
+    "visual_mix": (None, "no visual-mix row today"),
+    "dark_ok": (None, "no dark-mode row today"),
+    "logo_on_slides": (None, "logo permission, not the logo-file row"),
+    "logo_placement": (None, "logo placement; no row today"),
+    "style_source": (None, "no style-source row today"),
+    "style_prefs": (None, "no style-preferences row today"),
+    "style_pick_auto": (None, "style auto-pick; pick_for_me covers all recommendations"),
+    "signature_source": (None, "no signature-source row today"),
+    "time_to_result": (None, "derived from the offer stack today"),
+    "event_price": (None, "no event-price row today"),
+    "price_anchor": (None, "no price-anchor row today"),
+    "price_mode": (None, "no price-mode row today"),
+    "vip_price": (None, "no VIP-price row today"),
+    "vip_spots": (None, "no VIP-spots row today"),
+    "access_free": (None, "no access row today"),
+    "slide_count": (None, "slide count is no longer asked"),
+    "target_wpm": (None, "no words-per-minute row today"),
+    "build_settings_choice": (None, "build settings are not a question row today"),
+    "deepseek_variant": (None, "model choice is not a question row today"),
+    "ollama_plan": (None, "model choice is not a question row today"),
+    "openrouter_model": (None, "model choice is not a question row today"),
+    "qc_model": (None, "model choice is not a question row today"),
+    "reasoning_model": (None, "model choice is not a question row today"),
+    "thinking_mode": (None, "model choice is not a question row today"),
+    "workhorse_model": (None, "secured by the contract field and resource profile, not a row"),
+    "want_teleprompter": (None, "a deliverables tick today, not an answer row"),
+    "want_speech_script": (None, "a deliverables tick today, not an answer row"),
+    "want_audio_deliverable": (None, "a deliverables tick today, not an answer row"),
+    "want_ghl_upload": (None, "no row today; kept in the signed receipt"),
+    "want_audio_demo": (None, "no row today; kept in the signed receipt"),
+    # merged turns: one old id carrying several labelled answers; no single
+    # row has that composite meaning, so the whole value is preserved
+    "audience_recipient_cast": (None, "merged audience/recipient turn; composite"),
+    "grounding_and_method": (None, "merged grounding/method turn; composite"),
+    "goal_cta_feeling": (None, "merged goal/cta/feeling turn; composite"),
+    "promise_objection_timing": (None, "merged promise/objection/timing turn; composite"),
+    "hook_and_tone": (None, "merged hook/tone turn; composite"),
+    "deadline_and_notes": (None, "merged deadline/notes turn; composite"),
+    "offer_and_stack": (None, "merged offer/stack turn; composite"),
+    "event_access": (None, "merged event-access turn; composite"),
+    "price_structure": (None, "merged price turn; composite"),
+    "payment_and_vip": (None, "merged payment/VIP turn; composite"),
+    "style_and_brand": (None, "merged style/brand turn; composite"),
+    "resource_plan": (None, "merged execution-plan turn; run_mode rides the contract field"),
+    "decline_context": (None, "merged decline-context turn; composite"),
+    # declined-reason rows dropped by spec; the toggles are derived today
+    "teleprompter_declined_reason": (None, "declined-reason row dropped; tick derives the toggle"),
+    "speech_script_declined_reason": (None, "declined-reason row dropped; tick derives the toggle"),
+    "ghl_upload_declined_reason": (None, "declined-reason row dropped; tick derives the toggle"),
+    "audio_declined_reason": (None, "declined-reason row dropped; tick derives the toggle"),
+    "sales_checkout_declined_reason": (None, "declined-reason row dropped; tick derives the toggle"),
+    "vsl_page_declined_reason": (None, "declined-reason row dropped; tick derives the toggle"),
+    "email_sequences_declined_reason": (None, "declined-reason row dropped; tick derives the toggle"),
+    "motion_graphics_declined_reason": (None, "declined-reason row dropped; tick derives the toggle"),
+}
+
+
+def _operator_value_fits(row: dict, value: str) -> bool:
+    """True when `value` is one of the choices `row` accepts, judged the way
+    the driver's _normalize_new_answer judges it (ids, labels, quick label)."""
+    raw = str(value).strip()
+    if not raw:
+        return False
+    kind = row.get("kind", "text")
+    if kind in ("text", "image_links", "logo"):
+        return True
+    allowed = [str(a) for a in (row.get("allowed_values") or [])]
+    labels = row.get("value_labels") or {}
+    quick = row.get("quick") or {}
+    if kind in ("enum", "look"):
+        return (raw.lower() in [a.lower() for a in allowed]
+                or raw.lower() in [str(v).strip().lower() for v in labels.values()]
+                or raw.lower() == str(quick.get("label", "")).strip().lower())
+    if kind == "integer":
+        if not allowed:
+            return raw.isdigit() or (raw.startswith("-") and raw[1:].isdigit())
+        return (raw in allowed
+                or raw.lower() in [str(v).strip().lower() for v in labels.values()])
+    if kind == "multi":
+        joiner = row.get("joiner") or ","
+        tokens = [t.strip() for t in (raw.split(joiner) if joiner in raw else raw.split(","))]
+        picked = [t for t in tokens if t]
+        if not picked:
+            return False
+        for tok in picked:
+            if not (tok.lower() in [a.lower() for a in allowed]
+                    or tok.lower() in [str(v).strip().lower() for v in labels.values()]):
+                return False
+        return True
+    return True
+
 
 def _operator_driver_answers(contract: dict, driver: pathlib.Path) -> dict[str, str]:
     # The one question file is the driver's answerable set: every row is one
@@ -1008,8 +1131,9 @@ def _operator_driver_answers(contract: dict, driver: pathlib.Path) -> dict[str, 
                    / "pages" / "questions.json")
     try:
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
-        driver_ids = {row["id"] for row in schema.get("questions", [])
-                      if isinstance(row, dict) and isinstance(row.get("id"), str)}
+        rows = [r for r in schema.get("questions", [])
+                if isinstance(r, dict) and isinstance(r.get("id"), str)]
+        driver_ids = {row["id"] for row in rows}
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise RuntimeError(f"canonical intake question schema is unavailable: {exc}") from exc
     # PD-927: a one-question-per-message bank answers ATOMIC subfield ids, and
@@ -1017,31 +1141,267 @@ def _operator_driver_answers(contract: dict, driver: pathlib.Path) -> dict[str, 
     # same ids here or a caller cannot supply the very turns the turn gate
     # requires -- the refusal at :1102 was this whitelist being too narrow, not
     # the gate being too broad. Merged parents stay answerable as well.
-    for row in schema.get("questions", []):
-        if not isinstance(row, dict):
-            continue
+    for row in rows:
         subfields = row.get("subfields")
         if isinstance(subfields, dict):
             driver_ids.update(k for k in subfields if isinstance(k, str))
     # The driver permits this typed merged-turn subfield directly.
     driver_ids.add("pitch_included")
+    row_by_id = {row["id"]: row for row in rows}
 
     supplied = contract["answers"]
     answers: dict[str, str] = {}
     unknown: list[str] = []
+    notes_lines: list[str] = []
+    # Pass 1: today's rows (and the brief alias) exactly as before, except a
+    # value that does not fit its row's choices (old contracts carry prose
+    # under ids that are enum rows today, e.g. goal): the row is left unset
+    # so the driver recommends, and the words go to client_notes.
     for key, value in supplied.items():
         if key in _OPERATOR_ANSWER_IGNORED:
             continue
         target = _OPERATOR_ANSWER_ALIASES.get(key, key)
         if target not in driver_ids:
-            unknown.append(key)
+            continue
+        row = row_by_id.get(target)
+        if row is not None and value is not None and str(value).strip() \
+                and not _operator_value_fits(row, str(value)):
+            notes_lines.append(f"{key}: {value}")
             continue
         prior = answers.get(target)
         if prior is not None and prior != value:
             raise ValueError(f"operator contract answers conflict after mapping: {key} -> {target}")
         answers[target] = value
+    # Pass 2: old-bank ids from the compatibility table. Today's rows win;
+    # an old answer that fits its row joins it, anything else is preserved
+    # word for word in client_notes under its old id as the plain label.
+    for key, value in supplied.items():
+        if key in _OPERATOR_ANSWER_IGNORED:
+            continue
+        if _OPERATOR_ANSWER_ALIASES.get(key, key) in driver_ids and key not in _OPERATOR_ANSWER_COMPAT:
+            continue
+        entry = _OPERATOR_ANSWER_COMPAT.get(key)
+        if entry is None:
+            unknown.append(key)
+            continue
+        text = "" if value is None else str(value)
+        if not text.strip():
+            continue
+        if key == "interview_depth":
+            # kept as a pseudo-answer so drive_operator_contract can still
+            # conflict-check it against the contract's interview_depth
+            answers.setdefault(key, value)
+            notes_lines.append(f"{key}: {text}")
+            continue
+        target, _reason = entry
+        if target is not None and target in row_by_id and _operator_value_fits(row_by_id[target], text):
+            prior = answers.get(target)
+            if prior is None:
+                answers[target] = value
+                continue
+            if prior == value:
+                continue
+        # Merged turns carry labelled parts ("audience: ...; goal: ..."): a
+        # part whose subkey is a row today fills that row when it fits and
+        # the row is still unset. The whole value still goes to the notes
+        # below, word for word -- filling a row never replaces preservation.
+        for segment in text.split(";"):
+            subkey, sep, subvalue = segment.partition(":")
+            if not sep:
+                continue
+            subkey = subkey.strip()
+            subvalue = subvalue.strip()
+            if not subvalue:
+                continue
+            sub_entry = _OPERATOR_ANSWER_COMPAT.get(subkey)
+            sub_target = sub_entry[0] if sub_entry else subkey
+            if sub_target in row_by_id and sub_target not in answers \
+                    and _operator_value_fits(row_by_id[sub_target], subvalue):
+                answers[sub_target] = subvalue
+        notes_lines.append(f"{key}: {text}")
     if unknown:
         raise ValueError("operator contract has unsupported answer keys: " + ", ".join(sorted(unknown)))
+    if notes_lines:
+        prior_notes = answers.get("client_notes")
+        head = str(prior_notes).rstrip("\n") + "\n" if prior_notes and str(prior_notes).strip() else ""
+        answers["client_notes"] = head + "\n".join(notes_lines)
+    return answers
+
+
+def _operator_question_rows(driver: pathlib.Path) -> list[dict]:
+    """The driver's rows, in the driver's order, from the one question file."""
+    schema_path = (driver.parent.parent / "intake" / "interview-app"
+                   / "pages" / "questions.json")
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError) as exc:
+        raise RuntimeError(f"canonical intake question schema is unavailable: {exc}") from exc
+    rows = [r for r in schema.get("questions", []) if isinstance(r, dict) and isinstance(r.get("id"), str)]
+    return sorted(rows, key=lambda r: r.get("order", 999))
+
+
+def _operator_truthy(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() not in ("", "no", "false", "none", "0")
+
+
+def _operator_row_active(row: dict, answers: dict) -> bool:
+    """should_ask() from the driver, against the simulated answers."""
+    cond = row.get("conditional_on")
+    if cond:
+        val = answers.get(cond.get("id", ""))
+        if "equals" in cond and val != cond.get("equals"):
+            return False
+        if "in" in cond and val not in cond.get("in", []):
+            return False
+        if "truthy" in cond and not _operator_truthy(val):
+            return False
+    ask_if = row.get("ask_if")
+    if ask_if and row.get("ask_only_if_previously_wanted"):
+        ask_if = None
+    if ask_if:
+        val = answers.get(ask_if.get("question_id", ""))
+        if "equals" in ask_if and val != ask_if["equals"]:
+            return False
+        if "contains" in ask_if and not (isinstance(val, str) and ask_if["contains"] in val):
+            return False
+        if "contains_any" in ask_if and not (isinstance(val, str) and any(t in val for t in ask_if["contains_any"])):
+            return False
+        if "truthy" in ask_if and not val:
+            return False
+    return True
+
+
+def _operator_rec_value(row: dict, answers: dict):
+    """_rec_state() from the driver: on_file/ready rules count as unmet in
+    chat (no helper source); an id rule's result stands for the whole rule."""
+    for rule in row.get("recommended_when") or []:
+        if not isinstance(rule, dict):
+            continue
+        ok = True
+        if rule.get("on_file"):
+            ok = False
+        if rule.get("ready"):
+            ok = False
+        if rule.get("id"):
+            val = str(answers.get(rule["id"], "") or "")
+            if rule.get("in"):
+                ok = val.lower() in [str(x).lower() for x in rule["in"]]
+            else:
+                ok = val.lower() == str(rule.get("equals", "")).lower()
+        if ok:
+            return rule.get("value")
+    recommended = row.get("recommended")
+    if isinstance(recommended, dict) or recommended is None:
+        return None
+    return recommended
+
+
+def _operator_mapped_deliverables(contract: dict, rows: list[dict]) -> str:
+    row = next((r for r in rows if r.get("id") == "deliverables"), None)
+    allowed = [str(a) for a in (row.get("allowed_values") or [])] if row else []
+    if not allowed:
+        return ""
+    tokens = set()
+    for part in str(contract.get("deliverable_set") or "").split(","):
+        token = part.strip().lower()
+        if token in allowed:
+            tokens.add(token)
+    # Pages labels: script is "Speaker script and teleprompter", voice is the
+    # audio recording. The remaining contract wants have no pages row and
+    # stay only in the signed receipt.
+    if contract.get("want_teleprompter") == "yes" or contract.get("want_speech_script") == "yes":
+        tokens.add("script")
+    if contract.get("want_audio_deliverable") == "yes":
+        tokens.add("voice")
+    if contract.get("want_sales_checkout") == "yes":
+        tokens.add("sales_checkout")
+    elif contract.get("want_sales_checkout") == "no":
+        tokens.discard("sales_checkout")
+    if contract.get("want_vsl_page") == "yes":
+        tokens.add("vsl_page")
+    elif contract.get("want_vsl_page") == "no":
+        tokens.discard("vsl_page")
+    return ", ".join(a for a in allowed if a in tokens)
+
+
+def _resolve_operator_rows(contract: dict, supplied: dict, rows: list[dict],
+                           seeded: dict) -> dict[str, str]:
+    """Resolve every row the driver will ask, before any write.
+
+    Priority per row: already-recorded (resume) > contract answer > contract
+    top-level mapping > the row's recommended value > empty for an optional
+    row. A required row with none of those is refused here, so a missing
+    answer leaves no receipt, ledger or intake behind. Hidden rows and
+    with-rows the driver fills itself are simulated the way the driver
+    fills them, because later conditionals read their values.
+    """
+    row_ids = {r["id"] for r in rows}
+    resolved: dict[str, str] = {}
+    for source in (
+        {"presentation_type": contract.get("presentation_type"),
+         "run_mode": contract.get("run_mode"),
+         "title": contract.get("title"),
+         # the old bank never asked a topic row; the contract's declared
+         # title is the topic source an old contract carries (a supplied
+         # topic answer still wins: `supplied` is applied after this map)
+         "topic": contract.get("title"),
+         "deliverables": _operator_mapped_deliverables(contract, rows) or None},
+        supplied,
+    ):
+        for key, value in (source or {}).items():
+            if key in row_ids and value is not None:
+                resolved[key] = str(value)
+    sim: dict[str, str] = {str(k): str(v) for k, v in (seeded or {}).items()}
+    answers: dict[str, str] = {}
+    missing: list[str] = []
+    by_id = {r["id"]: r for r in rows}
+    for row in rows:
+        qid = row["id"]
+        if qid in sim:
+            answers[qid] = sim[qid]
+            continue
+        if row.get("hidden"):
+            if qid == "needs_offer":
+                val = "yes" if (sim.get("goal") == "buy_offer"
+                                or sim.get("presentation_type") == "signature") else "no"
+            elif row.get("from_tick"):
+                ticks = [t.strip() for t in str(sim.get("deliverables") or "").split(",")]
+                val = "yes" if row["from_tick"] in ticks else "no"
+            else:
+                val = ""
+            sim[qid] = val
+            continue
+        if not _operator_row_active(row, sim):
+            continue
+        if row.get("with") and row.get("box_prompts"):
+            root_value = sim.get(row["with"])
+            if root_value is not None and not row["box_prompts"].get(str(root_value)):
+                if qid == "cta_action":
+                    labels = (by_id.get(row["with"]) or {}).get("value_labels") or {}
+                    val = str(labels.get(root_value, root_value))
+                else:
+                    val = ""
+                sim[qid] = val
+                continue
+        val = resolved.get(qid)
+        if val is None or (not val.strip() and row.get("required")):
+            rec = _operator_rec_value(row, sim)
+            if rec is not None and str(rec).strip() != "":
+                val = str(rec)
+            elif not row.get("required"):
+                val = ""
+            else:
+                missing.append(qid)
+                sim[qid] = ""
+                continue
+        answers[qid] = val
+        sim[qid] = val
+    if missing:
+        raise ValueError("operator contract missing required answers: " + ", ".join(missing))
     return answers
 
 
@@ -1256,9 +1616,9 @@ def drive_operator_contract(contract: dict, run_dir: pathlib.Path, *,
     # Validate every supplied answer against the installed canonical driver
     # before creating the receipt or any partial intake artifact.
     answers = _operator_driver_answers(contract, driver)
-    # PD-013: the pace decision is a separate axis from run_mode. Answer it
-    # FIRST so a QUICK contract records its defaults on this turn; an
-    # in-depth contract asks every question instead. Never inferred.
+    # PD-013: the pace decision is a separate axis from run_mode. Today's
+    # driver has no pace turn (recommended answers fill the rows), so the
+    # declaration is only checked for conflict here, never sent as an answer.
     depth = contract.get("interview_depth")
     if depth:
         depth_text = "QUICK" if depth == "quick" else "IN-DEPTH"
@@ -1271,7 +1631,22 @@ def drive_operator_contract(contract: dict, run_dir: pathlib.Path, *,
             if normalized != depth_text.upper().replace("-", ""):
                 raise ValueError(
                     "operator contract interview_depth conflicts with answers.interview_depth")
-        answers = {"interview_depth": depth_text, **answers}
+    # Resolve every row today's driver will ask, in its order, before the
+    # receipt or any ledger write: a missing required answer refuses here.
+    rows = _operator_question_rows(driver)
+    seeded: dict = {}
+    _seed_path = rd / "working" / "interview" / "intake_ledger.json"
+    if _seed_path.is_file():
+        try:
+            _seed_ledger = json.loads(_seed_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _seed_ledger = {}
+        _entries = _seed_ledger.get("entries") if isinstance(_seed_ledger, dict) else None
+        if isinstance(_entries, dict):
+            seeded = {k: (v.get("value") if isinstance(v, dict) else v)
+                      for k, v in _entries.items()
+                      if not str(k).startswith("_") and v is not None}
+    resolved_answers = _resolve_operator_rows(contract, answers, rows, seeded)
     acceptance = contract.get("default_acceptance")
     receipt_path = rd / "working" / "interview" / "operator_contract.json"
     contract_sha = hashlib.sha256(_canonical_contract_bytes(contract)).hexdigest()
@@ -1323,61 +1698,55 @@ def drive_operator_contract(contract: dict, run_dir: pathlib.Path, *,
     if not existing:
         receipt_path.parent.mkdir(parents=True, exist_ok=True)
         receipt_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
-    # The validated mapper already removes user-facing `mode` and converts
-    # semantic `brief` to canonical `client_notes`. A contract that supplies a
-    # complete canonical answer keeps it; the synthesized values only fill turns
-    # the contract did not answer.
-    synthesized = {
-        "deck_type_source": "presentation_type: from_scratch; pitch_included: false",
-        "resource_plan": "workhorse: deepseek-flash@deepseek-direct; mode: " + contract["run_mode"],
-        "core_deliverables": ("deliverable_set: " + contract["deliverable_set"] +
-                              "; want_teleprompter: " + contract["want_teleprompter"] +
-                              "; want_speech_script: " + contract["want_speech_script"] +
-                              "; want_audio_deliverable: " + contract["want_audio_deliverable"]),
-        "delivery_and_ghl": ("delivery_destinations: " + (", ".join(contract["delivery_destinations"])
-                             if isinstance(contract["delivery_destinations"], list) else contract["delivery_destinations"]) +
-                             "; want_ghl_upload: " + contract["want_ghl_upload"]),
-        "growth_assets": ("want_sales_checkout: " + contract["want_sales_checkout"] +
-                          "; want_vsl_page: " + contract["want_vsl_page"]),
-        "audio_settings": ("want_audio_demo: " + ("yes" if contract["want_audio_demo"] else "no") +
-                           "; speech_speed_preference: default"),
-        "duration_and_slide_count": "slide_count: " + str(contract["slide_count"]),
-    }
-    answers = {**synthesized, **answers}
+    # Answer the rows today's driver asks, in the driver's own order: ask
+    # --next, answer that one row from the pre-resolved contract answers,
+    # repeat until the driver reports every question answered. Resuming a
+    # partial transcript needs no bookkeeping here -- --next only ever asks
+    # for a row that is not recorded yet.
     if needs_initialization:
-        answered = ledger.get("entries", {}) if isinstance(ledger.get("entries", {}), dict) else {}
-        for question_id, text in answers.items():
-            # The driver records each question id atomically. Replaying only
-            # missing turns resumes a partial transcript without duplicate turns.
-            if question_id in answered:
-                continue
-            proc = _operator_driver_answer(driver, rd, question_id, text)
-            if proc.returncode:
-                raise RuntimeError("driver refused %s: %s" % (question_id, _driver_stderr(proc)))
-        _stamp_operator_contract_mirrors(rd, receipt_path)
-        # PD-013: a QUICK interview ends with one review turn listing every
-        # default. `--complete` will refuse the unproven defaults under
-        # `enforce`, so accept them through the real owner message the signed
-        # contract transported. No acceptance message -> refuse; never invent.
-        nxt = subprocess.run([sys.executable, str(driver), "--run-dir", str(rd), "--next"],
-                             text=True, capture_output=True, check=False)
-        pending = None
-        if nxt.returncode == 0:
+        for _turn in range(len(rows) + 10):
+            nxt = subprocess.run([sys.executable, str(driver), "--run-dir", str(rd), "--next"],
+                                 text=True, capture_output=True, check=False)
+            if nxt.returncode:
+                raise RuntimeError("driver refused next question: " + _driver_stderr(nxt))
             try:
                 pending = json.loads(nxt.stdout)
             except ValueError:
                 pending = None
-        pending_id = (pending.get("question_id") or pending.get("id")) if isinstance(pending, dict) else None
-        if pending_id == "defaults_review":
-            if not acceptance:
-                raise RuntimeError(
-                    "driver completion refused: QUICK defaults require a signed "
-                    "owner default_acceptance message; refusing to fabricate one")
-            accepted = _operator_default_acceptance(driver, rd, acceptance["msg_id"])
-            if accepted.returncode:
-                raise RuntimeError("driver refused defaults acceptance: " +
-                                   _driver_stderr(accepted))
-            _stamp_defaults_review_turn(rd)
+            pending_id = (pending.get("question_id") or pending.get("id")) if isinstance(pending, dict) else None
+            if not pending_id or (isinstance(pending, dict) and pending.get("status") == "complete"):
+                break
+            if pending_id == "defaults_review":
+                # PD-013: a QUICK interview on an older driver ends with one
+                # review turn listing every default. `--complete` will refuse
+                # the unproven defaults under `enforce`, so accept them
+                # through the real owner message the signed contract
+                # transported. No acceptance message -> refuse; never invent.
+                if not acceptance:
+                    raise RuntimeError(
+                        "driver completion refused: QUICK defaults require a signed "
+                        "owner default_acceptance message; refusing to fabricate one")
+                accepted = _operator_default_acceptance(driver, rd, acceptance["msg_id"])
+                if accepted.returncode:
+                    raise RuntimeError("driver refused defaults acceptance: " +
+                                       _driver_stderr(accepted))
+                _stamp_defaults_review_turn(rd)
+                continue
+            text = resolved_answers.get(pending_id)
+            if text is None:
+                rec = pending.get("recommended") if isinstance(pending, dict) else None
+                if rec is not None:
+                    text = str(rec)
+                else:
+                    raise RuntimeError(
+                        "driver asked %s but the operator contract has no answer for it"
+                        % pending_id)
+            proc = _operator_driver_answer(driver, rd, pending_id, text)
+            if proc.returncode:
+                raise RuntimeError("driver refused %s: %s" % (pending_id, _driver_stderr(proc)))
+        else:
+            raise RuntimeError("driver did not finish the interview within the question file")
+        _stamp_operator_contract_mirrors(rd, receipt_path)
         proc = subprocess.run([sys.executable, str(driver), "--run-dir", str(rd), "--complete"],
                               text=True, capture_output=True, check=False)
         if proc.returncode:

@@ -1491,6 +1491,19 @@ def write_ledger(run_dir: pathlib.Path, intake: dict) -> pathlib.Path:
     run_mode = _require_grounded_run_mode(intake)
     ledger_path = run_dir / "working" / "interview" / "intake_ledger.json"
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    # Preserve each existing entry's provenance stamp (source and, for the
+    # operator-contract class, contract_sha256 / owner message ids): this
+    # rewrite rebuilds entries from answer values alone, and dropping the
+    # stamp would leave a completed ledger nothing can prove under enforce.
+    prior_entries: dict = {}
+    try:
+        prior = json.loads(ledger_path.read_text(encoding="utf-8"))
+        if isinstance(prior, dict) and isinstance(prior.get("entries"), dict):
+            prior_entries = prior["entries"]
+    except (OSError, ValueError):
+        prior_entries = {}
+    prior_by_lower = {str(k).lower(): v for k, v in prior_entries.items()
+                      if isinstance(v, dict)}
     answers = intake.get("answers") or {}
     entries = {}
     for qid, value in answers.items():
@@ -1506,6 +1519,14 @@ def write_ledger(run_dir: pathlib.Path, intake: dict) -> pathlib.Path:
     # otherwise leave the client's raw, unnormalised word under the lowercase
     # id alone, with no RUN_MODE key for the poller's first candidate.
     _record_run_mode(run_mode, entries)
+    for qid, entry in entries.items():
+        prior_entry = prior_by_lower.get(str(qid).lower())
+        if not prior_entry:
+            continue
+        for stamp_key in ("source", "contract_sha256", "owner_msg_id",
+                          "defaulted", "default_accepted_msg_id"):
+            if prior_entry.get(stamp_key) is not None:
+                entry[stamp_key] = prior_entry[stamp_key]
     ledger = {
         "status": "complete",
         "complete": True,

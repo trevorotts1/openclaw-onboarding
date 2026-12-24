@@ -44,6 +44,11 @@ def _run_driver(run_dir, args, env_extra=None):
     env = os.environ.copy()
     for key in REQUESTER_ENV:
         env.pop(key, None)
+    # Scripted chat answers carry no client messages, so the PD-004b proof
+    # at --complete cannot prove them; warn is its documented opt-in for a
+    # walk with no real messages to resolve. The enforce refusal itself is
+    # proven by test_u46_operator_contract_compat.py (tampered stamp).
+    env.setdefault("PRESENTATION_INTAKE_PROVENANCE", "warn")
     if env_extra:
         env.update(env_extra)
     return subprocess.run(

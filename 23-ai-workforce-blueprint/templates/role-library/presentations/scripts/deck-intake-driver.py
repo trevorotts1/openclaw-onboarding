@@ -1067,6 +1067,13 @@ def _new_cmd_complete(args) -> int:
             "missing": [next_q["id"]],
         }))
         return 3
+    # PD-004b (same check main's cmd_complete runs): no answer reaches a
+    # "complete" intake without proof of where it came from. Runs BEFORE
+    # anything is written, so an `enforce` refusal leaves intake.json and
+    # the ledger exactly as they were.
+    prov_rc = _provenance_gate(run_dir, ledger, door="--complete")
+    if prov_rc:
+        return prov_rc
     answers = _answers_from_entries(entries)
     iw = _intake_writer_module()
     try:

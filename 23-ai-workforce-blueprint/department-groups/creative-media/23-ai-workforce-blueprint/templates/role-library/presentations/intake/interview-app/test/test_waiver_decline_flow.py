@@ -92,29 +92,28 @@ def _hosted_answers(**overrides) -> dict:
 
 class TestHostedPayloadAsksTheWaiverQuestions(unittest.TestCase):
     def test_both_reasons_minted_conditionally_with_canonical_storeon(self):
-        root = bqp._project_root(HERE)
-        specs, _, store_target = bqp.load_specs(root)
-        if not specs.get("questions"):
-            self.skipTest("canonical question JSONs not found")
-        payload = bqp.build_curated_payload("RUNW12", specs, bqp.DEFAULT_CURATED,
-                                            store_target)
+        # Spec removed the declined-reason rows: 04-INTERVIEW-AND-DECISIONS.md
+        # lines 376 and 378 ("Dropped (owner decision D4)"). Today's one
+        # question file carries the toggles as hidden rows derived from the
+        # deliverables ticks, at the same canonical storeOn paths.
+        doc = json.loads((APP / "pages" / "questions.json").read_text(encoding="utf-8"))
+        payload = bqp.build_pages_payload("RUNW12", doc)
         by_id = {q["id"]: q for q in payload["questions"]}
-        for rid, toggle, field, required in (
-                ("sales_checkout_declined_reason", "want_sales_checkout",
-                 "SALES_CHECKOUT_DECLINED_REASON", True),
-                ("vsl_page_declined_reason", "want_vsl_page",
-                 "VSL_PAGE_DECLINED_REASON", False)):
-            self.assertIn(rid, by_id)
-            q = by_id[rid]
-            self.assertEqual(q["conditional_on"], {"id": toggle, "equals": "no"})
+        for rid in ("sales_checkout_declined_reason", "vsl_page_declined_reason",
+                    "motion_graphics_declined_reason",
+                    "email_sequences_declined_reason"):
+            self.assertNotIn(rid, by_id)
+        for toggle, tick, field in (
+                ("want_sales_checkout", "sales_checkout", "WANT_SALES_CHECKOUT"),
+                ("want_vsl_page", "vsl_page", "WANT_VSL_PAGE")):
+            self.assertIn(toggle, by_id)
+            q = by_id[toggle]
+            self.assertTrue(q["hidden"])
+            self.assertEqual(q["from_tick"], tick)
             self.assertEqual(q["storeOn"], f"pre_presentation_capture.{field}")
-            self.assertEqual(q["required"], required)
-            if not required:
-                # PD-014: want_vsl_page defaults to "no", so declining it is
-                # not a waiver; the reason is optional and never a gate.
-                self.assertFalse(q["block_gate"])
-                self.assertTrue(q["ask_only_if_previously_wanted"])
-            self.assertTrue(q["prompt"])
+            self.assertTrue(q["required"])
+        self.assertIn("sales_checkout", by_id["deliverables"]["allowed_values"])
+        self.assertIn("vsl_page", by_id["deliverables"]["allowed_values"])
 
 
 # ===========================================================================

@@ -102,12 +102,24 @@ def test_atomic_subfield_answers_are_accepted_not_rejected_as_unknown():
 
     Before PD-927 every atomic id below raised
     `ValueError: operator contract has unsupported answer keys`, which is why
-    the required turns could never reach the gate.
+    the required turns could never reach the gate. Spec R57 (02-SPEC.md:422)
+    replaced the old bank with the one question file: every pages row is one
+    atomic answer now, and the old subfield ids are no longer answerable.
     """
-    parsed = bridge._operator_driver_answers(_contract(_FULL), DRIVER)
-    for qid in ('audience_composition_note', 'representation_mix',
-                'grounded_content', 'visual_mix', 'dark_ok', 'hook_seed'):
+    pages_answers = {
+        'topic': 'Why bees matter',
+        'audience': 'garden club',
+        'goal': 'just_learn',
+        'tone': 'Teacher + Storyteller',
+        'offer_name': 'The Momentum Method',
+        'client_notes': 'operator notes',
+    }
+    parsed = bridge._operator_driver_answers(_contract(pages_answers), DRIVER)
+    for qid in pages_answers:
         assert qid in parsed, f'{qid} was not accepted'
+    with pytest.raises(ValueError, match='unsupported answer keys'):
+        bridge._operator_driver_answers(
+            _contract({'audience_composition_note': 'no longer a row'}), DRIVER)
 
 
 def test_unknown_answer_key_is_still_rejected():
