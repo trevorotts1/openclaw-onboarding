@@ -26,6 +26,7 @@
 name               = "presentation-intake"
 main               = "src/index.js"
 compatibility_date = "2024-09-23"
+preview_urls       = true
 
 account_id = "<PLACEHOLDER_CF_ACCOUNT_ID>"
 
@@ -33,14 +34,31 @@ routes = [
   { pattern = "presentation-interview.<PLACEHOLDER_FLEET_DOMAIN>/*", zone_name = "<PLACEHOLDER_FLEET_DOMAIN>" }
 ]
 
+# U47: the interview page served here is pages/index.html. That page answers
+# both question sets: a session saved with the old set keeps the old flow, and
+# a new-set session gets the new flow. deployed-r2/public/index.html stays the
+# old copy and is no longer served.
 [assets]
-directory = "./public"
+directory = "../pages"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 
 [[r2_buckets]]
 binding     = "STORE"
 bucket_name = "presentation-intake"
+
+# U47: the go-live switch. New sessions get pages/questions.json only when this
+# value is "new"; while it is "old" the worker mints a new session exactly as
+# the old worker did (the caller's questions payload). Sessions already saved
+# keep the set they were saved with, on either value.
+#   Go live (only on the owner's go):  npx wrangler deploy --var INTAKE_NEW_SESSION_SET:new
+#   Go back  (one command):            npx wrangler deploy --var INTAKE_NEW_SESSION_SET:old
+#   Native rollback to the previous deployment (this config, value "old"):
+#                                      npx wrangler rollback
+# Try a copy first: npx wrangler versions upload returns a Version URL
+# (preview_urls above); test that URL, then npx wrangler versions deploy <id>@100% -y
+[vars]
+INTAKE_NEW_SESSION_SET = "old"
 
 [observability]
 enabled = true

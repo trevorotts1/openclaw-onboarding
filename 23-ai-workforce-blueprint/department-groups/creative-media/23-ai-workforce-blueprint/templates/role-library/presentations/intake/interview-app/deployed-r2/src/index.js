@@ -106,6 +106,10 @@ import {
 // tree (PRES/ paths are links into department-groups/creative-media/) back to
 // the real scripts/runner/messages.json, so the pages show the same words.
 import MESSAGE_FILE from "../../../../../../../../../../templates/role-library/presentations/scripts/runner/messages.json" with { type: "json" };
+// U47 (R58): the new question set, used for a new session once the go-live
+// switch INTAKE_NEW_SESSION_SET is "new". Sessions already saved keep the
+// questions_json they were saved with, so an old-set session finishes on it.
+import NEW_SESSION_QUESTIONS from "../../pages/questions.json" with { type: "json" };
 
 const SESSION_PREFIX = "sessions/";
 const INTAKE_PREFIX = "intakes/";
@@ -191,6 +195,11 @@ function tenantErrorResponse(errors) {
   return jsonResponse({ status: "error", error: "tenant identity invalid", details: errors }, 400);
 }
 
+/** U47 (R58): pages/questions.json when the go-live switch is "new"; null otherwise. */
+function newSessionQuestions(env) {
+  return env && String(env.INTAKE_NEW_SESSION_SET || "").trim().toLowerCase() === "new" ? NEW_SESSION_QUESTIONS : null;
+}
+
 /**
  * PRES-023 mint: the per-run active-session pointer is claimed under CAS
  * (create-if-not-exists semantics). Of N simultaneous mints for one run,
@@ -218,7 +227,10 @@ async function mintSession(request, env) {
   const presErr = opaqueIdError("presentation_id", body.presentation_id);
   if (presErr) return tenantErrorResponse([presErr]);
 
-  const payload = body.questions_payload;
+  // R58 go-live switch: with INTAKE_NEW_SESSION_SET "new" every new session
+  // gets pages/questions.json; while it is "old" (or unset) a new session gets
+  // the caller's questions payload, exactly as the old worker did.
+  const payload = newSessionQuestions(env) || body.questions_payload;
   const check = validateQuestionsPayload(payload);
   if (!check.ok) return errorResponse("questions_payload invalid: " + check.error, 400);
 
