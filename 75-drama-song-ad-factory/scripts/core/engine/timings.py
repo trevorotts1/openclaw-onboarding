@@ -20,6 +20,10 @@ words.json, the same shape tv_drama.py writes; times are seconds from the start 
      "words": [{"word", "start", "end", "line"}]}        `line` is null for a word not on the sheet
 A line nobody sang has no times, so it is not in `lines`; the ledger line names it.
 
+Word times that never come do not hold a run (R-SONG-10): the take's file then has an empty word
+list. That is when KIE did the job and gave no file, when it said nothing for as long as the ladder's
+last wait, or when the job still fails after that wait.
+
 For the delivery check: take_words(run_dir, take) and remake(run, song item, why). A length remake
 and a delivery remake come out of the same 2.
 """
@@ -255,13 +259,21 @@ class Timings:
 
     def _send_again(self, run):
         """The ladder has no steps for these two kinds. A job that worked and gave no file is not
-        sent again: it would be paid for again and give the same."""
+        sent again: it would be paid for again and give the same. Word times that will not come are
+        closed here without a file, and _save_times() does the rest."""
         for item in list(run.items.values()):
-            if (item["kind"] in ("timing", "split") and item["status"] == "retry"
-                    and not item.get("send_again_at")
-                    and not str(item.get("error")).startswith("no_file")):
+            if item["kind"] not in ("timing", "split") or item["status"] in HERE:
+                continue
+            times, no_file = item["kind"] == "timing", str(item.get("error")).startswith("no_file")
+            failed = item["status"] == "retry" and not item.get("send_again_at")
+            if times and (no_file or failed and item["tries"] > ladder.SAME_AGAIN + 1):
+                # Ledger.land() wants a job, and it may have none: an "add" line, as in replan()
+                run._write([{"event": "add", "items": [dict(item, status="done")]}])
+            elif failed and not no_file:
                 run.note(item["id"], send_again_at=run.clock() + (
                     AGAIN_S if item["tries"] <= ladder.SAME_AGAIN else ladder.RESTART_S))
+            elif times and item["status"] == "sent" and self._over(run, item):
+                self._tracks(run, item, "")
 
     def _length(self, file):
         if file not in self.lengths:
@@ -281,7 +293,22 @@ class Timings:
                               % (real, asked)) or back
         return back
 
-    # ── what KIE says about a finished job ──────────────────────────────────
+    # ── what KIE says about a job ───────────────────────────────────────────
+    @staticmethod
+    def _over(run, item):
+        """Has this item waited for KIE's answer as long as the ladder's last wait?"""
+        return run.clock() - item["since"] >= ladder.RESTART_S
+
+    def _track(self, run, take):
+        """What KIE calls this take, as a request names it; {} when KIE never said it, None while it
+        is being asked."""
+        source = run.items[take["item"]]
+        rows = self._tracks(run, source, take["file"])
+        if rows is None:
+            return None
+        row = dict(enumerate(rows, 1)).get(take["take_in_item"], {})
+        return {"task_id": source["tracks"]["job"], "audio_id": row["id"]} if row.get("id") else {}
+
     def _tracks(self, run, item, file):
         """[{id, url}] of the job this file came from, in the order of its files; None while KIE
         is being asked. Skill 74 saves the files and does not hand these on."""
@@ -298,12 +325,25 @@ class Timings:
 
     def _ask(self, run, name, job):
         try:
-            told = sender.Sender(sleep=time.sleep)._ask(run, "_info", job)
-            result = told.get("response") or json.loads(told.get("resultJson") or "{}")
-            rows = [{"url": u} for u in result.get("resultUrls") or []] + [
-                {"id": t.get("id"), "url": t["audio_url"]} for t in result.get("data") or []
-                if t.get("audio_url")]
-            if rows:
+            item, api = run.items[name], sender.Sender(sleep=time.sleep)
+            if item["kind"] == "timing":
+                # The time is up. One last look, for an answer that came while no engine ran.
+                got = api._ask(run, "cmd_save", job, api._made(run, name))
+                if got["data"].get("state_raw") in ("success", "fail"):    # sender.py takes it from here
+                    self.later[job] = run.clock() + ASK_AGAIN_S
+                elif item["status"] == "sent":
+                    run.move(name, "retry", error="no_file: KIE took the job and never answered",
+                             send_again_at=None)
+                return
+            told = api._ask(run, "_info", job)
+            try:
+                result = told.get("response") or json.loads(told.get("resultJson") or "{}")
+                rows = [{"url": u} for u in result.get("resultUrls") or []] + [
+                    {"id": t.get("id"), "url": t["audio_url"]} for t in result.get("data") or []
+                    if t.get("audio_url")]
+            except (ValueError, TypeError, AttributeError):      # nobody can read it: it names nothing
+                rows = []
+            if rows or item["kind"] == "sound" and self._over(run, item):
                 run.note(name, tracks={"job": job, "rows": rows})
             else:
                 self.later[job] = run.clock() + ASK_AGAIN_S
@@ -318,9 +358,8 @@ class Timings:
                              key=lambda i: i["id"])
             if any(i.get("take_file") == take["file"] for i in timings):
                 continue
-            source = run.items[take["item"]]
-            tracks = self._tracks(run, source, take["file"])
-            if tracks is None:
+            track = self._track(run, take)
+            if track is None:
                 going = True
                 continue
             free = next((i["id"] for i in timings if not i.get("take_file")), None)
@@ -328,9 +367,9 @@ class Timings:
                 free = "timing-%02d" % (len(timings) + 1)
                 run.add([{"id": free, "kind": "timing", "counted": True, "waits_for": [],
                           "note": "Word times for a song that was made again"}])
-            run.note(free, take_file=take["file"], waits_for=[take["item"]], request={
-                "model": TIMING, "input": {"task_id": source["tracks"]["job"],
-                                           "audio_id": tracks[take["take_in_item"] - 1].get("id")}})
+            run.note(free, take_file=take["file"], waits_for=[take["item"]], **(
+                {"request": {"model": TIMING, "input": track}} if track else
+                {"error": "no_file: KIE never said what it calls this song"}))
         return going
 
     def _save_times(self, run, takes):
@@ -340,6 +379,8 @@ class Timings:
             if timing and not take_words(run.folder, take):
                 words, why = [], None
                 try:
+                    if not timing["file"]:         # closed in _send_again()
+                        raise ValueError(timing.get("error"))
                     words = heard(_json(timing["file"]))
                 except ValueError as bad:
                     why = str(bad)
@@ -374,13 +415,11 @@ class Timings:
             return False
         split = run.items[VOICE]
         if not split.get("request"):
-            source = run.items[take["item"]]
-            tracks = self._tracks(run, source, take["file"])
-            if tracks is None:
+            track = self._track(run, take)
+            if track is None:
                 return True
-            run.note(VOICE, request={"model": SPLIT, "input": {
-                "task_id": source["tracks"]["job"], "type": SPLIT_TYPE,
-                "audio_id": tracks[take["take_in_item"] - 1].get("id")}})
+            run.note(VOICE, request={"model": SPLIT, "input": dict(    # KIE takes the file as well
+                track or {"audio_url": {"file": take["file"]}}, type=SPLIT_TYPE)})
         elif split["status"] in HERE:
             tracks = self._tracks(run, split, split["file"])
             if tracks is None:
