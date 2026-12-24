@@ -660,13 +660,13 @@ class DashboardTiles:
     def _emit_app_card(self, command, card_kind, payload, title):
         event = {
             "schema_version": records.SCHEMA_VERSION, **{key: command[key] for key in records.SCOPE},
-            "event_id": f"card:{_digest(command['client_id'], command['run_id'], card_kind, records.canonical(payload))}",
             "occurred_at": self._at(), "event_type": "card", "card_kind": card_kind,
             "record": {"kind": "campaign", "id": command["run_id"]}, "title": _line(title), "state": "done",
             "pictures": [], "content": copy.deepcopy(payload), "next_actions": [],
         }
         if "origin" in command:
             event["origin"] = copy.deepcopy(command["origin"])
+        event["event_id"] = f"card:{_digest(event)}"  # of the whole card, so the same content a moment later is a new card
         problems = validate.problems(event, _APP_CARD, "F64")
         if problems:
             raise ValueError(f"{card_kind}: " + "; ".join(map(str, problems)))
