@@ -667,8 +667,8 @@ class Skill06:
             "Click the blue Publish button at the top right. If Convert & Flow asks you to confirm, confirm.",
             f"Open {address} in a private browser window and check that the new page shows.",
             "Tell your agent it is published. The agent sends page.publish again with the same yes; the engine then reads the address itself and records the page as live.")]
-        raise Skill6CallError("refused", f"Your yes is good and every check passed, but version {body['version']} of {body['page_key']} is not live yet: "
-                              "the engine cannot press Publish before an owner-gated proof run, so one click is yours.",
+        raise Skill6CallError("refused", f"Your yes is good and every check passed. Version {body['version']} of {body['page_key']} now waits as a draft in "
+                              "Convert & Flow until you press Publish there. The engine does not press it before an owner-gated proof run.",
                               failure_code="unavailable", retry="after_owner", details={"by_hand": by_hand},
                               recovery=f"Open {builder} and click Publish at the top right. Then tell your agent, who sends page.publish again.")
 
