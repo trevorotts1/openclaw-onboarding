@@ -39,16 +39,23 @@ INBOUND = Path("working") / "interview" / "inbound_messages.jsonl"
 FINDINGS = Path("working") / "interview" / "provenance_findings.json"
 RECEIPT = Path("working") / "interview" / "operator_contract.json"
 
-# Eight standard text answers (A1's "eight standard answers").
+# Eight standard answers (A1's "eight standard answers") in the live
+# pages/questions.json order after presentation_type (orders 2, 3, 4, 5, 6, 7,
+# 8, 9). The old eight named rows the one-file interview no longer asks
+# (primary_objection, deadline), asks only on another path (recipient_name,
+# transformation_promise), or stores prefixed so a message text cannot match
+# it (cta_action). goal=just_learn makes cta_action a derived entry and
+# needs_offer "no"; audience carries the goal canonical so A4 can reuse the
+# audience message as the goal answer verbatim.
 EIGHT = {
-    "audience": "New business owners",
-    "goal": "Book paid calls",
-    "cta_action": "Book a call",
-    "transformation_promise": "From invisible to booked",
-    "primary_objection": "No time",
-    "tone": "Warm and direct",
-    "deadline": "December 15",
-    "recipient_name": "Jordan",
+    "topic": "Quarterly planning for owners",
+    "audience": "just_learn",
+    "goal": "just_learn",
+    "tone": "Teacher",
+    "duration_min": "20",
+    "source_kind": "start_fresh",
+    "people_in_pictures": "no_people",
+    "brand_primary": "none",
 }
 BASE = {"presentation_type": "from_scratch"}
 ALL = {**BASE, **EIGHT}
