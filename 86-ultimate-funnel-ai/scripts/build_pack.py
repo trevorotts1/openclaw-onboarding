@@ -144,7 +144,8 @@ def collect(repo: Path, manifest: dict) -> dict[str, Path]:
             target = repo / rel
             if not target.exists():
                 raise PackError(f"manifest path does not exist: {rel}")
-            if target.is_symlink():
+            # A link to a file of this repository is packed as that file's bytes, under the link's own path.
+            if target.is_symlink() and not (target.is_file() and repo in target.resolve().parents):
                 raise PackError(f"manifest path is a symlink, not packed: {rel}")
             if target.is_file():
                 if is_excluded(rel, rx_extra):
