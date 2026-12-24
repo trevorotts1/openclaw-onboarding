@@ -551,7 +551,7 @@ class Skill06:
                                  readback_rel, f"{safe_name(page_key)}-{version}-r{revision}")
             pictures = self._store_live_pictures(command, ctx, rb, page_key, version, revision)
             if body.get("design_system") == 2:
-                self._look(command, ctx, page_key, version, revision, look_only=False)
+                self._look(command, ctx, page_key, version, revision, look_only=True)  # this revision is installed: looked at, never repaired
         except Skill6CallError as exc:
             note = ""
             if live and current and same_version:
