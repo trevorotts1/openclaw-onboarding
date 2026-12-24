@@ -100,6 +100,24 @@ def _readback(a):
             "render_errors": list(result.get("render_errors") or []),
             "positions": positions, "missing_markers": missing, "duplicate_ids": sorted(ids.twice),
             "screenshots": shots, "dom_path": result.get("dom_path"), "png_path": result.get("png_path")}
+def _visit(a):
+    import browser_manager
+    shots = {}
+    # Skill 6's own browser with an empty profile: a visitor, not the signed-in account.
+    with browser_manager.PlaywrightSession("placed-page") as session:
+        page = session.pages[0] if session.pages else session.new_page()
+        # The page may load, and may send nothing: no form, no counter, no sign-up.
+        page.route("**/*", lambda route: route.continue_() if route.request.method in ("GET", "HEAD") else route.abort())
+        for view, width, height in (("phone", 390, 844), ("desktop", 1440, 900)):
+            page.set_viewport_size({"width": width, "height": height})
+            answer = page.goto(a["address"], wait_until="load", timeout=45000)
+            if not page.url.startswith(tuple(a["allowed"])):
+                raise RuntimeError("the page sends its visitors to another site")
+            if answer is None or not answer.ok:
+                raise RuntimeError("the page answered HTTP " + str(answer.status if answer else "nothing"))
+            shots[view] = os.path.join(a["folder"], view + ".png")
+            page.screenshot(path=shots[view])
+    return shots
 def _value(op, args):
     if op == "probe":
         import capability_probe
@@ -110,6 +128,8 @@ def _value(op, args):
                                input_dir=args.get("input_dir"))
     if op == "readback":
         return _readback(args)
+    if op == "visit":
+        return _visit(args)
     if op == "require_publish":
         import ghl_publish_approval
         rec = ghl_publish_approval.require_publish(args["approval_ref"], location_id=args["location_id"],
@@ -276,6 +296,11 @@ class Skill6Bridge:
                           {"preview_url": preview_url, "markers": list(markers), "run_dir": str(run_dir), "step": step,
                            "page_id": page_id},
                           timeout=600, optional_settings=BROWSER_SETTINGS, folder=folder)
+
+    def visit(self, client_id, run_id, address, allowed, folder):
+        """The phone and the desktop picture of one public page, opened with no setting and no sign-in at all."""
+        return self._call(client_id, run_id, "visit", {"address": address, "allowed": list(allowed), "folder": folder},
+                          timeout=180, folder=folder)
 
     def require_publish(self, client_id, run_id, approval_ref, location_id, page_id, evidence_root, store_dir):
         folder = str(self.host.run_folder(client_id, run_id))
