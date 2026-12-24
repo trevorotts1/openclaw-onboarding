@@ -172,7 +172,13 @@ For a new client the first two commands are `connect` and then `prove`, before `
 python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
 python3 -m ufa.campaign.commands.run prove --client <id>
 python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 ```
+
+`move` moves the company's campaigns from this box into the app, once, before the company is switched on
+there. It asks Command Center first, copies and never deletes, and is safe to run again after a cut. From
+then on this box reads those campaigns and never writes one, and starts no new one. Only campaign records
+move: when the box also holds pages or quizzes it says so and stops until `--campaigns-only` is added.
 
 `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the same
 record handed in twice is counted once.
