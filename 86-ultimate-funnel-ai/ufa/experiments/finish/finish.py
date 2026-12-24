@@ -579,7 +579,7 @@ class Finish:
         locked = getattr(self.recovery, "switches_locked", None)
         if callable(locked) and locked(client_id, run_id, page_key):
             raise _Refuse("conflict", "Further switches on this page are locked after a failed restore; read the live page and settle it first.",
-                          retry="after_reconcile", recovery="Read the live page and settle the failed restore before finishing the test.")
+                          retry="after_reconcile", recovery="Read the live page and settle the failed restore, then send page.unlock and finish the test.")
 
         if keep == "B":
             latest_a = self._page_revision(client_id, run_id, f"{run_id}:{page_key}:A")

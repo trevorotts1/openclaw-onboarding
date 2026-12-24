@@ -184,9 +184,9 @@ class JobQueue(Protocol):
         """Queue a job once per request key; a repeat returns the job already there."""
 
     def claim_job(self, client_id: str, runner: str, seconds: int, *, run_id: Optional[str] = None,
-                  doer: Optional[str] = None) -> Optional[Record]:
-        """The oldest queued job, now running for this runner alone. A claim not finished in time goes
-        back to the queue."""
+                  doer: Optional[str] = None, job_id: Optional[str] = None) -> Optional[Record]:
+        """The oldest queued job, or the one named, now running for this runner alone. A claim not finished
+        in time goes back to the queue."""
 
     def finish_job(self, client_id: str, job_id: str, runner: str, state: str, *, result_ref: Optional[str] = None) -> Record:
         """End a claimed job as done, failed or waiting. LostLease when the claim is no longer this runner's."""

@@ -62,6 +62,7 @@ def parse(argv):
     parser.add_argument("--action", required=True, metavar="NAME", help="a name from actions.json")
     parser.add_argument("--inputs-file", required=True, metavar="JSON", help="a JSON object: the action's inputs")
     parser.add_argument("--target-file", metavar="JSON", help='a JSON object such as {"kind": "page", "id": "..."}; the campaign unless named')
+    parser.add_argument("--agent", default=AGENT["id"], metavar="ID", help="the agent that asks; full_funnel.start is the ceo's alone")
     parser.add_argument("--approval", action="append", default=[], metavar="ID", help="the id of a yes the owner gave; may be given twice")
     return parser.parse_args(argv)
 
@@ -126,7 +127,7 @@ def make(engine, options):
     request_key = f"request:{uuid.uuid4().hex}"
     if campaign is not None:
         command = doors.command_for(
-            store, client, run_id, binding_id=binding["binding_id"] if binding else "not-found", principal=dict(AGENT),
+            store, client, run_id, binding_id=binding["binding_id"] if binding else "not-found", principal={**AGENT, "id": options.agent},
             source_channel="chat", request_key=request_key, action=options.action, inputs=inputs,
             target=named or default_target(options.action, run_id, inputs), approval_refs=options.approval, origin={"door": "chat"})
         if binding is None:
@@ -137,7 +138,7 @@ def make(engine, options):
     command = records.new(
         "command", client_id=client, workspace_id=binding["workspace_id"] if binding else client,
         location_id=binding["location_id"] if binding else "not-connected", run_id=run_id, command_id=f"command:{uuid.uuid4().hex}",
-        request_key=request_key, source_channel="chat", principal=dict(AGENT), binding_id=binding["binding_id"] if binding else "not-found",
+        request_key=request_key, source_channel="chat", principal={**AGENT, "id": options.agent}, binding_id=binding["binding_id"] if binding else "not-found",
         action=options.action, target=named or {"kind": "campaign", "id": run_id}, expected_revision=0, inputs=inputs,
         approval_refs=options.approval, origin={"door": "chat"})
     return engine.dispatcher, command, None

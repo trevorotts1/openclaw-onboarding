@@ -144,11 +144,25 @@ python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_
 ```
 
 - `connect` stores the client's one Convert & Flow account as its binding. It is the first command
-  for a new client.
+  for a new client. An ad draft also needs the client's own PLAi workspace and ad account: add
+  `--ad-workspace-id`, `--ad-account-id` and `--channel` (and `--page-id`, `--dataset-id` where the
+  channel has them), now or by running `connect` again.
 - `prove` runs the capability proof over Skill 6 and stores what each operation allows. It is the
   second command for a new client, before `campaign.start`.
 - `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the JSON
-  file holds the record, and the same record handed in twice is counted once.
+  file holds the record, and the same record handed in twice is counted once. The first booking of a
+  start brings it along as `event`: `{"title", "starts_at", "zone", "owner_id"}`.
+
+Three steps put an agent's own work on record, and the next step waits for them:
+
+- `full_funnel.start` is the CEO's alone: send it with `--agent ceo`.
+- `full_funnel.mark` says how one stage P0 to P5 ended (`stage`, `status`, and the `result_ref` file in
+  the run folder). The work order names the status the next stage waits for.
+- `follow_up.review` keeps the independent review of a drafted follow-up (`page_key`, `review`): a
+  different model from the builder's, and Skill 44's quality report. `follow_up.turn_on` needs it.
+
+A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
+`page.unlock` (`page_key`).
 
 ## Long-run rule
 

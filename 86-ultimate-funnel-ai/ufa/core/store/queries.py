@@ -47,7 +47,7 @@ INSERT_JOB = ("INSERT INTO jobs (client_id, job_id, request_key, run_id, doer, s
               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 EXPIRED_JOBS = "SELECT job_id, text FROM jobs WHERE client_id = ? AND state = 'running' AND claimed_until <= ?"
 CLAIMABLE_JOB = ("SELECT text FROM jobs WHERE client_id = ? AND state = 'queued' "
-                 "AND (? IS NULL OR run_id = ?) AND (? IS NULL OR doer = ?) ORDER BY seq LIMIT 1")
+                 "AND (? IS NULL OR run_id = ?) AND (? IS NULL OR doer = ?) AND (? IS NULL OR job_id = ?) ORDER BY seq LIMIT 1")
 UPDATE_JOB = "UPDATE jobs SET state = ?, runner = ?, claimed_until = ?, text = ? WHERE client_id = ? AND job_id = ?"
 STOPPABLE_JOBS = ("SELECT job_id, text FROM jobs WHERE client_id = ? AND run_id = ? AND state IN ('queued', 'waiting') "
                   "AND (? IS NULL OR doer = ?) ORDER BY seq")

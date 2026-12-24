@@ -11,6 +11,7 @@ from ufa.campaign.admatch import build_brief
 from ufa.campaign.commands import events
 from ufa.campaign.commands.connect import CONNECT_COMMAND
 from ufa.campaign.commands.own_actions import quoted
+from ufa.campaign.handoffs import sop07
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import Refusal
 
@@ -45,6 +46,10 @@ INPUTS = {
     "quiz.install": _object(funnel_id=ID, funnel_name=LINE, page_name=LINE, path=LINE, seo=OBJECT),
     "quiz.publish": _object(["page_id"], page_id=ID),
     "test.decide": _object(["experiment_id"], experiment_id=ID),
+    "page.unlock": _object(["page_key"], page_key=ID),
+    "follow_up.review": _object(["page_key", "review"], page_key=ID, review=OBJECT),
+    "full_funnel.mark": _object(["stage", "status"], stage={"enum": list(sop07.STAGES)}, status={"enum": [*sop07.DONE_STATES, "failed"]},
+                                result_ref=_ref("result_ref"), reason=LINE),
 }
 
 
@@ -259,3 +264,32 @@ class OwnActions:
             {"experiment_id": experiment["experiment_id"], "a": a, "b": b, "reconciliation": reconciliation, "split_read": read["details"]}).encode("utf-8"))
         kept = self.store.put("decision", {**decision, "evidence": evidence})
         return self._done(command, kept["reason"], {"verdict": kept["verdict"], "decision_id": kept["decision_id"]}, evidence=evidence)
+
+    # ---- after a restore that did not verify ---------------------------------------------------------------------------
+    def _page_unlock(self, command):
+        """The live page was read and settled, so the lock the failed page.restore left is lifted."""
+        page_key = command["inputs"]["page_key"]
+        lifted = self.engine.recovery.clear_restore_lock(command["client_id"], command["run_id"], page_key)
+        return self._done(command, f"The page {page_key} may be switched again." if lifted else f"The page {page_key} was not locked.", {"page_key": page_key})
+
+    # ---- work an agent did, put on record ----------------------------------------------------------------------------------
+    def _follow_up_review(self, command):
+        """The independent review of a drafted follow-up. F26 judges it when the follow-up is to be switched on."""
+        kept = self.engine.skill44.record_review(command["client_id"], command["run_id"], **command["inputs"])
+        return self._done(command, "The review of the follow-up is on record.",
+                          {"workflow_id": kept["body"]["workflow_id"], "passed": kept["body"]["passed"], "independent": kept["body"]["independent"]},
+                          observed_version=kept["revision"])
+
+    def _full_funnel_mark(self, command):
+        """How one stage of the whole funnel ended; the stages that waited for it are then written as due."""
+        client_id, run_id, asked, funnel = command["client_id"], command["run_id"], command["inputs"], self.engine.full_funnel
+        stage, status, file = asked["stage"], asked["status"], asked.get("result_ref")
+        if file and not file.startswith("https://"):
+            self.engine.host.fetch_file(client_id, run_id, file)  # a stage is not finished by a file nobody made
+        funnel.mark_stage(client_id, run_id, stage, status, result_ref=file, failure={"reason": asked.get("reason")})
+        due = [one["stage"] for one in funnel.advance(client_id, run_id) if one["queued"]]
+        if status != "failed":
+            self._step(command, sop07.row(stage)["step"], f"Stage {stage} is {status}.")
+        epic = funnel.epic(client_id, run_id)
+        return self._done(command, f"Stage {stage} is {status}. " + (f"Now due: {', '.join(due)}." if due else "No other stage became due."),
+                          {"stage": stage, "status": status, "due": due, "funnel": epic["body"]["status"]}, evidence=file, observed_version=epic["revision"])

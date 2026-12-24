@@ -23,6 +23,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ufa.campaign.handoffs.sop07 import finished_by
 from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import NotAvailable, StaleRevision
 from ufa.core.contracts.records import time_text
@@ -158,9 +159,10 @@ class WorkOrders:
         return f"{campaign['run_id']}:{stage}"
 
     def _message(self, campaign, stage, job):
+        asked = finished_by(job) or job
         description = WORK_ORDER_TEXT.format(
             department=job["department"], client_id=campaign["client_id"], run_id=campaign["run_id"], stage=stage,
-            job_id=job["job_id"], action=job["action"], inputs=records.canonical(job["inputs"]),
+            job_id=job["job_id"], action=asked["action"], inputs=records.canonical(asked["inputs"]),
             finished=STAGE_FINISHED[stage])
         return {
             "client_id": campaign["client_id"],
