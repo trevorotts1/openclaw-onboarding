@@ -203,15 +203,20 @@ class DeliveryCheck:
         return None if asked["status"] == "open" else ladder._yes_answer(asked)
 
     def _change_it(self, run):
-        """An answered "Change it" ends somewhere (R-SONG-10 never stops a run). By the time the
-        client answers, the song items are done, so timings.remake() (landed only) can not take
-        them back: like decisions._remake(), this asker makes a fresh copy of each request, with
-        the client's words on its note, behind the same money question as a delivery remake
-        (_may_pay) and at most timings.REMAKES tries in all for that request. When the new takes
-        are settled the card is asked again as its next round; nothing to remake (tries used up,
-        or the money answered No) asks again as-is with a plain line, and a picked song goes on.
-        shortcut: the words ride on the copy's note; song.py builds the request from the lyrics
-        item as it stands, so rewriting the words into the prompt is another unit's file."""
+        """An answered "Change it" ends somewhere (R-SONG-10 never stops a run).
+
+        This asker owns the change, not decisions._remake(): that machinery would copy the lyrics
+        sheet before the money question is asked (and would copy it again when the tries are used
+        up), and its _come_back() will not re-ask when every show row names the same sheet. So:
+        money and tries first (the same _may_pay question as a delivery remake); only then a copy
+        of the one lyric sheet behind the songs shown, with the client's words on its note, which
+        is the brief writers.py gives the writer; then a copy of each song request (the originals
+        are done, so timings.remake() cannot take them back), waiting for that new sheet. The
+        copies are heard and settled like any take, and only then is the card asked as its next
+        round showing the new takes. Tries used up, or the money answered No, asks again as-is
+        with a plain line and nothing is made or sent. The plan (change_lyrics, change_songs) is
+        written on the decision before the copies are added, so a kill anywhere resumes it once.
+        """
         latest = run.decisions.get(CARD) or {}
         while latest.get("remade"):
             latest = run.decisions.get(latest["remade"][latest["id"]]) or {}
@@ -223,37 +228,94 @@ class DeliveryCheck:
             return False
         words = latest.get("change_words") or ""
 
-        def tries(source):
+        def tries(source, pool=None):
             return source.get("remade", 0) + sum(
-                1 for i in sources if i.get("remakes") == source["id"])
+                1 for i in (pool or sources) if i.get("remakes") == source["id"])
+
+        def ask_as_is():
+            run.decision(latest["id"], remade={latest["id"]: "%s-%d" % (
+                latest["card"], latest["round"] + 1)})
+            song.Song()._takes(run)
+            self._ask(run, timings._takes(run), NO_NOTE + " Which one?")
+            return False
 
         baseline = latest.get("change_from")
         if baseline is None:
             baseline = {s["id"]: tries(s) for s in originals}
             run.decision(latest["id"], change_from=baseline)
+        planned_songs = dict(latest.get("change_songs") or {})
+
+        # Money and tries first: nothing is made, and nothing is sent, before both pass.
         waiting = False
         for source in originals:
-            if tries(source) != baseline.get(source["id"], 0) \
-                    or tries(source) >= timings.REMAKES:
+            if source["id"] in planned_songs or baseline.get(source["id"], 0) >= timings.REMAKES:
                 continue
             may = self._may_pay(run, source)
             if may is None:
                 waiting = True
-            elif may:
-                base = re.sub(r"-v\d+$", "", source["id"])
-                turn = 2
-                while "%s-v%d" % (base, turn) in run.items:
-                    turn += 1
-                note = ("%s. Your change: %s" % (source.get("note") or "Song request", words)
-                        if words else source.get("note"))
-                run.add([{"id": "%s-v%d" % (base, turn), "kind": "sound", "counted": True,
-                          "note": note, "waits_for": list(source.get("waits_for") or ()),
-                          "remakes": source["id"]}])
+            elif not may:
+                return ask_as_is()
         if waiting:
             return False
+        if not planned_songs and all(
+                baseline.get(s["id"], 0) >= timings.REMAKES for s in originals):
+            return ask_as_is()
+
+        # The one lyric sheet behind the songs shown, copied with the client's words on its note.
+        lyrics_id = latest.get("change_lyrics")
+        if lyrics_id is None:
+            sheet = song.Song._lyrics_item(run)
+            if sheet is None:
+                lyrics_id = ""
+                run.decision(latest["id"], change_lyrics="", change_sheet="")
+            else:
+                base, turn = re.sub(r"-v\d+$", "", sheet["id"]), 2
+                while "%s-v%d" % (base, turn) in run.items:
+                    turn += 1
+                lyrics_id = "%s-v%d" % (base, turn)
+                run.decision(latest["id"], change_lyrics=lyrics_id, change_sheet=sheet["id"])
+        if lyrics_id:
+            if lyrics_id not in run.items:
+                sheet = run.items[latest["change_sheet"]]
+                note = ("%s. Your change: %s" % (sheet.get("note") or "Song words", words)
+                        if words else sheet.get("note"))
+                run.add([{"id": lyrics_id, "kind": "text", "counted": True, "note": note,
+                          "waits_for": list(sheet.get("waits_for") or ()),
+                          "remakes": sheet["id"]}])
+            copy = run.items[lyrics_id]
+            if copy["status"] not in timings.HERE or not song.Song._lyrics_from_item(run, copy):
+                return copy["status"] in ("todo", "writing")
+
+        # A copy of each request that still has a try: planned on the decision first, added once.
+        if not planned_songs:
+            for source in originals:
+                if baseline.get(source["id"], 0) >= timings.REMAKES:
+                    continue
+                base, turn = re.sub(r"-v\d+$", "", source["id"]), 2
+                while "%s-v%d" % (base, turn) in run.items:
+                    turn += 1
+                planned_songs[source["id"]] = "%s-v%d" % (base, turn)
+            if planned_songs:
+                run.decision(latest["id"], change_songs=planned_songs)
+        made = []
+        for original_id, copy_id in planned_songs.items():
+            if copy_id not in run.items:
+                source = run.items[original_id]
+                waits = [lyrics_id if w == latest.get("change_sheet") else w
+                         for w in (source.get("waits_for") or ())]
+                if lyrics_id and lyrics_id not in waits:
+                    waits.append(lyrics_id)
+                note = ("%s. Your change: %s" % (source.get("note") or "Song request", words)
+                        if words else source.get("note"))
+                run.add([{"id": copy_id, "kind": "sound", "counted": True, "note": note,
+                          "waits_for": waits, "remakes": original_id}])
+            made.append(run.items[copy_id])
+
+        # Heard and settled, like any take; the card comes back only after that.
+        sources = timings._songs(run)
         song.Song()._takes(run)
         takes = timings._takes(run)
-        if any(s["status"] not in timings.HERE for s in sources):
+        if any(c["status"] not in timings.HERE for c in made):
             return self._listen(run, takes)
         if not takes or self._listen(run, takes):
             return bool(takes)
@@ -261,10 +323,9 @@ class DeliveryCheck:
             return False
         if not all(self._settle(run, s, takes) for s in sources):
             return False
-        remade = any(tries(s) > baseline.get(s["id"], 0) for s in originals)
         run.decision(latest["id"], remade={latest["id"]: "%s-%d" % (
             latest["card"], latest["round"] + 1)})
-        self._ask(run, takes, None if remade else NO_NOTE + " Which one?")
+        self._ask(run, takes, None if made else NO_NOTE + " Which one?")
         return False
 
     def _ask(self, run, takes, ask_text):
