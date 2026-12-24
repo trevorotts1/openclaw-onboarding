@@ -1293,7 +1293,8 @@ def test_a_board_in_trouble_never_holds_up_a_run_and_gets_its_one_card_later(
         back.wait(60) and None if trouble == "slow" else trouble if trouble != "video" else
         500 if what == "POST" and "/api/tasks/" in board.log[n - 1][1] else None)
     if trouble in ("gone", "typo"):
-        monkeypatch.setenv("CC_BASE_URL", {"gone": "http://127.0.0.1:9", "typo": "no-scheme.example"}[trouble])
+        monkeypatch.setenv("CC_BASE_URL", {
+            "gone": "http://127.0.0.1:9", "typo": "no-scheme.example"}[trouble])
     with FakeKie() as kie:
         minutes = Minutes(run, monkeypatch, kie, asker(               # settled: see is empty
             "song-choice", TAKES, options=songs(0.9, 0.5, 0.2)))
@@ -1314,7 +1315,8 @@ def test_a_board_in_trouble_never_holds_up_a_run_and_gets_its_one_card_later(
     assert len(made) == 1 or trouble not in ("lost", "slow")          # the lost one was there already
     told = capfd.readouterr().err + "".join(p.read_text(encoding="utf-8") for p in (
         run.folder / "control").glob("*")) + (run.folder / "ledger.jsonl").read_text()
-    assert not any(x in told for x in ("not-a-real-token", board.url, "127.0.0.1", "no-scheme.example"))
+    assert not any(x in told for x in (
+        "not-a-real-token", board.url, "127.0.0.1", "no-scheme.example"))
     if trouble != "slow":                          # told once, and not at every look
         assert told.count("progress: r1:") == 1
 
