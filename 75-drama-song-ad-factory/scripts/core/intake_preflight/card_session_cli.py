@@ -48,8 +48,9 @@ def _asks_from_file(a, card, purpose_flow):
     launch = saved(launch) if launch else {}
     if launch.get("intro_shown"):
         return launch.get("intake_card") == FILE_CARD
-    return (bool(purpose_flow) and getattr(a, "purpose_flow", None) is None
-            and card._run_history(getattr(a, "run_dir", "")) is None and engine_enabled())
+    run_dir = getattr(a, "run_dir", "")  # without one (SKILL.md), only the run state says new
+    return ((bool(purpose_flow) or not run_dir) and getattr(a, "purpose_flow", None) is None
+            and card._run_history(run_dir) is None and engine_enabled())
 
 
 def _error(code, detail):

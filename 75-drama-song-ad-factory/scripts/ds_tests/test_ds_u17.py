@@ -27,6 +27,7 @@ if _s75o.path.isfile(_s75f):
 del _s75u, _s75o
 # --- end s75 test isolation ---
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -730,6 +731,9 @@ TODAY = [("PURPOSE", "3"), ("OFFER", SAY["offer"]), ("AUDIENCE", SAY["audience"]
          ("CHARACTER", "Tasha, 34, a braider in a denim apron."), ("LENGTH", "recommended"),
          ("MUSIC STYLE", "recommended"), ("VIDEO STYLE", "recommended"), ("AGNES", "2"),
          ("CHECKPOINTS", "recommended"), ("BUDGET", "$25")]
+#: The ten screens of today's card for TODAY, as commit 2f1dc6b0 printed them before the
+#: chat could be asked from the file. Prices are left out: the price list owns them.
+TODAY_SHA256 = "PIN"
 
 
 class Chat:
@@ -1015,37 +1019,61 @@ def test_u17_the_live_chat_locks_in_and_help_and_not_yet_lose_nothing(live, tmp_
     launch = ("--run-state-file", hello.run / "control/run-state.json")
     assert "I'll ask about 16 short questions" in hello.card(*launch)
     assert _count(hello.card(*launch)) == (1, 16)
+    # SKILL.md's call names the run state and no run folder: the same questions
+    call = ("card", "--step", "--run-state-file", tmp_path / "state-only" / "run-state.json")
+    assert "I'll ask about 16 short questions" in chat.factory(*call).stdout
+    assert chat.factory(*call).stdout.strip() == first
 
 
-def test_u17_with_the_switch_off_a_chat_keeps_todays_card_and_todays_flow(tmp_path):
-    skill = _whole_install(tmp_path)
-    chat = Chat(skill, tmp_path / "off")
-    shown = chat.card()                               # no settings file at all: off
+def _todays_chat(chat, after=None, then=None):
+    """The TODAY chat from its first screen to the engine; then() runs after that many answers."""
+    screens = [chat.card()]
     for n, (label, words) in enumerate(TODAY, 1):
-        assert shown.splitlines()[0].endswith("- " + label), shown.splitlines()[0]
-        if n == 3:                                    # the switch turns on in the middle
-            _switch(skill, True)
-            kept = _said(chat)
-            assert sorted(kept) == ["offer", "purpose"]
-            assert chat.card() == shown
+        assert screens[-1].splitlines()[0].endswith("- " + label), screens[-1].splitlines()[0]
         if label == "BUDGET":                         # no recommended amount, no pick for you
-            assert "recommended" not in shown.lower()
-            for words_ in ("recommended", "you pick"):
-                assert "Type a dollar amount" in chat.answer(words_, code=2)
-        shown = chat.answer(words)
-    assert shown.startswith("Here is what you picked:")
-    assert {k: _said(chat)[k] for k in kept} == kept and len(_said(chat)) == len(TODAY)
+            assert "recommended" not in screens[-1].lower()
+            for refused in ("recommended", "you pick"):
+                assert "Type a dollar amount" in chat.answer(refused, code=2)
+        screens.append(chat.answer(words))
+        if n == after:
+            kept = _said(chat)
+            then()
+            assert chat.card() == screens[-1]         # the same question, word for word
+    recap = screens.pop()
+    said = _said(chat)
+    assert {qid: rec[0] for qid, rec in said.items()} == {
+        qid: words for qid, (_, words) in zip(said, TODAY)} and len(said) == len(TODAY)
+    if after:
+        assert len(kept) == after and {qid: said[qid] for qid in kept} == kept
+    assert recap.startswith("Here is what you picked:")
     assert chat.answer("yes") == LOCKED
     nxt = chat.factory("next", "--run-dir", chat.run)
     assert nxt.returncode == 0 and json.loads(nxt.stdout)["reason_code"] == "next-stage"
     assert not (chat.run / "control/order.json").exists()
+    words = re.sub(r"\$\d[\d.,]*", "$", "\n\n".join(screens))
+    return hashlib.sha256(words.encode("utf-8")).hexdigest()
 
-    # answers saved by an older version, with no session file: today's card too
+
+def test_u17_with_the_switch_off_a_chat_is_todays_card_word_for_word_and_reaches_todays_flow(
+        tmp_path):
+    skill = _whole_install(tmp_path)                  # no settings file at all: off
+    assert _todays_chat(Chat(skill, tmp_path / "off")) == TODAY_SHA256
+    # the switch turns on in the middle of a chat: it goes on with its card, nothing is lost
+    assert _todays_chat(Chat(skill, tmp_path / "middle"), 3,
+                        lambda: _switch(skill, True)) == TODAY_SHA256
+
+    # begun by an older version, only the answers or only the hello saved: today's card too
     older = Chat(skill, tmp_path / "older")
     older.run.mkdir()
     (older.run / "card-answers.json").write_text(json.dumps(
         {"schema_version": 2, "answers": [{"id": "purpose", "n": 1, "text": "Grow my business"}]}))
     assert "- PURPOSE" in older.card().splitlines()[0]
+    greeted = Chat(skill, tmp_path / "greeted")
+    (greeted.run / "control").mkdir(parents=True)
+    state = greeted.run / "control/run-state.json"
+    state.write_text(json.dumps({"intro_shown": True, "intake_purpose_flow": True}))
+    assert "- PURPOSE" in greeted.card("--run-state-file", state).splitlines()[0]
+
     # a new chat is asked from the file, and keeps it when the switch goes off again
     new = Chat(skill, tmp_path / "new")
     first = new.card()
