@@ -375,11 +375,17 @@ class TestBatchPollAndDownloadAsFinished:
         assert mock.submit_calls, "no createTask ever fired — the mock is not wired"
         assert mock.poll_calls, (
             "the stuck batch never polled — nothing exercised the poll cap")
-        # Every pass polls every still-pending task, and a stuck task is never
-        # removed, so the poll count is always a whole number of full passes.
-        assert len(mock.poll_calls) % n_slides == 0, (
-            f"{len(mock.poll_calls)} polls is not a whole number of "
-            f"{n_slides}-task passes")
+        # Due-based polling (U4): each task is looked at right away and then
+        # on its own cadence, and the cap check can end a pass mid-way, so
+        # the poll count is NOT a whole number of full passes. The D14
+        # promise is narrower: every stuck task was submitted once and
+        # looked at at least once, and surfaces FAIL at the cap (asserted
+        # by the callers below).
+        polled = {tid for _, tid in mock.poll_calls}
+        assert len(polled) == n_slides, (
+            f"only {len(polled)} of {n_slides} stuck tasks were ever polled")
+        assert len(mock.submit_calls) == n_slides, (
+            f"expected {n_slides} submit calls, got {len(mock.submit_calls)}")
         return {
             "result": result,
             "mock": mock,
