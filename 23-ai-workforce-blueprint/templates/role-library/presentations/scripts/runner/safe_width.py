@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """How many units this computer can safely hold at once, and the brake for when memory runs low.
 
-The run loop makes one SafeWidth at the start, with nothing in flight, and asks it on every pass:
+The run loop makes one SafeWidth at the start, with nothing in flight, and asks it on every pass, at
+least once a second:
 
     guard = SafeWidth(say)              # say(event, line): write the event down, show the line
     new = min(ready, provider_room, guard.room(in_flight))
@@ -203,7 +204,7 @@ class SafeWidth:
             "total_memory_bytes": self._box.get("ram_total_bytes"),
             "cushion_bytes": self._reading and self._reading[2],
             "cores": self._box.get("cores"),
-            "unit_cost_bytes": self.unit_cost,
+            "unit_cost_bytes": int(self.unit_cost),
             "unit_cost_measured": bool(self._costs),
             "heavy_cost_bytes": dict(self._heavy_costs),
             "highest_safe_width": self.highest_safe,

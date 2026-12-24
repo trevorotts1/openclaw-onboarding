@@ -134,6 +134,8 @@ def test_at47_c_a_4_gb_computer_finishes_100_slides(tmp_path):
     assert 0 < saved["peak_memory_bytes"] <= 4 * GB - 1 * GB
     assert saved["peak_memory_bytes"] == box.own + log.most * box.unit
     assert saved["total_memory_bytes"] == 4 * GB
+    assert saved["cushion_bytes"] == 2 * GB  # the larger of 2 GB and one quarter of 4 GB
+    assert saved["highest_safe_width"] == 16  # what fits above that cushion at 60 MB a unit
     assert log.least_usable > 1 * GB  # it leaned on the cushion a little and never used it up
 
 
@@ -154,13 +156,13 @@ def fixed_hold_backs(source):
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
             typed = (isinstance(node.right, ast.Constant) and node.right.value not in (0, 1)) or \
                     (isinstance(node.right, ast.Name) and node.right.id in numbers)
-            if typed and re.search(r"width|limit|slots|in_?flight|room", words(node.left), re.I):
+            if typed and re.search(r"width|limit|slots|in_?flight|room|fits", words(node.left), re.I):
                 found.append(node.lineno)
     return found
 
 
 @pytest.mark.parametrize("bad", ["n = provider_limit - 500", "KEEP = 500\nn = limits['ds'] - KEEP",
-                                 "HOLD_BACK = 500", "n = self.width - 20"])
+                                 "HOLD_BACK = 500", "n = self.width - 20", "fits = fits - 500"])
 def test_at47_d_the_search_catches_a_fixed_hold_back(bad):
     assert fixed_hold_backs(bad)
 
