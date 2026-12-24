@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -39,6 +40,8 @@ OPTIONAL_SETTINGS = ("CC_BOARD_TIMEOUT",)
 SPEND_KINDS = ("paid_asset_budget", "paid_launch")
 # Command Center's own name for whoever holds the machine's bearer: an agent or an operator, never the owner.
 MACHINE_SUBJECT = "operator:api"
+# Seconds between the tries of one read of the owner's answer. An ask is never tried again by itself.
+READ_PAUSES = (1, 3)
 _HELPER_STATES = ("ok", "refused", "not_found", "unreachable", "unavailable")
 
 
@@ -209,7 +212,8 @@ class Approvals:
         return self._read(client_id, approval_id)[0]
 
     def _read(self, client_id, approval_id):
-        """The approval as it stands, and the launch record Command Center minted for an owner's yes."""
+        """The approval as it stands, and the launch record Command Center minted for an owner's yes.
+        (None, None) only when Command Center answered and holds no such yes; NotAvailable when it could not be read."""
         client_id = _named(client_id)
         if not _is_id(approval_id):
             return None, None
@@ -219,11 +223,8 @@ class Approvals:
         request_id = stored["record_id"]
         if approval_id != request_id:
             return None, None
-        answer = self._call("request", {"request_id": request_id})
-        if answer["state"] != "ok" or not isinstance(answer["value"], dict):
-            return None, None
-        reply = answer["value"].get("body")
-        if not isinstance(reply, dict):
+        reply = self._fetch("request", {"request_id": request_id})
+        if reply is None:
             return None, None
         status = str(reply.get("status") or "").strip().lower()
         asked = stored["body"]["request"]
@@ -243,11 +244,8 @@ class Approvals:
         minted = reply.get("approval_id")
         if not _is_id(minted):
             return None, None
-        launch = self._call("approval", {"approval_id": minted})
-        if launch["state"] != "ok" or not isinstance(launch["value"], dict):
-            return None, None
-        record = launch["value"].get("body")
-        if not isinstance(record, dict):
+        record = self._fetch("approval", {"approval_id": minted})
+        if record is None:
             return None, None
         bound = {"kind": asked["kind"], "location_id": stored["location_id"], "action": asked["action"],
                  "object_key": asked["object"]["id"], "plan_sha256": stored["body"]["plan_sha256"]}
@@ -295,6 +293,23 @@ class Approvals:
         return publish_bridge.copy_publish_approval(
             self.host, approval, client_id=client_id, run_id=run_id, approval_id=approval_id,
             page_ids=page_ids, now=self.now())
+
+    def _fetch(self, op, args):
+        """What Command Center holds under this id, or None when it says it holds nothing. A read that fails is
+        tried again; NotAvailable when no try was answered, so it is never taken for a missing or another yes."""
+        for pause in (*READ_PAUSES, None):
+            answer = self._call(op, args)
+            body = answer["value"].get("body") if isinstance(answer.get("value"), dict) else None
+            if answer["state"] == "ok" and isinstance(body, dict):
+                return body
+            if answer["state"] == "not_found":
+                return None
+            if answer["state"] == "unavailable":
+                raise NotAvailable("The owner's answer could not be read: Command Center is not set up on this machine.")
+            if pause is not None:
+                time.sleep(pause)
+        raise NotAvailable(f"The owner's answer could not be read: Command Center did not give it in {len(READ_PAUSES) + 1} tries. "
+                           "Do not ask the owner again; send this request again in a few minutes.")
 
     # ---- the host's child runner ------------------------------------------------------------------------
     def _call(self, op, args):
