@@ -35,7 +35,8 @@
     "offer": [
       "deck_brief.OFFER_NAME",
       "deck_brief.FINAL_PRICE",
-      "deck_brief.OFFER_STACK"
+      "deck_brief.OFFER_STACK",
+      "deck_brief.NAMED_METHODOLOGY"
     ],
     "signature": [
       "intake.json.title",
@@ -74,7 +75,7 @@
     {
       "id": "named_methodology",
       "status": "derived",
-      "now": "A line on the plan screen. No longer required."
+      "now": "A line on the plan screen. Required for a deck with an offer: a name, or the no-name choice in the person's own words."
     },
     {
       "id": "transformation_promise",
@@ -83,8 +84,8 @@
     },
     {
       "id": "time_to_result",
-      "status": "derived",
-      "now": "Read from question 15 when the person stated a time, else left empty. No longer required."
+      "status": "kept",
+      "now": "Question 15.5, asked only for a deck with an offer while today's engine makes the decks and no time was stated in question 15."
     },
     {
       "id": "audience",
@@ -290,7 +291,7 @@
     },
     {
       "id": "time_to_result",
-      "question_set": "old",
+      "question_set": "both",
       "old_prompt": "How long does it typically take a client to see this result once they start — the real, honest timeframe?",
       "canonical_path": "deck_brief.TIME_TO_RESULT",
       "section": "deck_brief",

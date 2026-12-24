@@ -104,6 +104,7 @@ def worker_record(answers):
                       ("offer_stack", "OFFER_STACK"), ("proof", "PROOF_ASSETS"),
                       ("transformation_promise", "TRANSFORMATION_PROMISE"),
                       ("named_methodology", "NAMED_METHODOLOGY"),
+                      ("time_to_result", "TIME_TO_RESULT"),
                       ("brand_primary", "BRAND_PRIMARY")):
         if qid in answers:
             brief[flag] = answers[qid]
@@ -126,7 +127,7 @@ def page_run(tmp_path, name, answers):
     return run_dir
 
 
-def _run_driver(run_dir, args):
+def _run_driver(run_dir, args, env_extra=None):
     env = os.environ.copy()
     for key in ("PRESENTATION_REQUESTER_CHAT_ID", "ROUTE_PRES_REQUESTER_CHAT_ID",
                 "MC_ROUTE_REQUESTER_CHAT_ID", "PRESENTATION_REQUESTER_CHANNEL",
@@ -134,19 +135,29 @@ def _run_driver(run_dir, args):
         env.pop(key, None)
     env["PRESENTATION_REQUESTER_CHAT_ID"] = "test-chat"
     env.setdefault("PRESENTATION_INTAKE_PROVENANCE", "warn")
+    if env_extra:
+        env.update(env_extra)
     return subprocess.run([sys.executable, str(DRIVER), "--run-dir", str(run_dir), *args],
                           capture_output=True, text=True, env=env, timeout=90)
 
 
-def chat_run(tmp_path, name, answers):
+def chat_run(tmp_path, name, answers, env_extra=None):
+    run_dir, _seen = chat_seen(tmp_path, name, answers, env_extra)
+    return run_dir
+
+
+def chat_seen(tmp_path, name, answers, env_extra=None):
+    """Drive the chat door; returns (run_dir, [emitted question dicts])."""
     run_dir = tmp_path / name
     run_dir.mkdir(parents=True)
-    proc = _run_driver(run_dir, ["--next"])
+    proc = _run_driver(run_dir, ["--next"], env_extra)
     assert proc.returncode == 0, proc.stderr + proc.stdout
     q = json.loads(proc.stdout)
+    seen = []
     guard = 0
     while q.get("question_id") and guard < 60:
         guard += 1
+        seen.append(q)
         qid = q["question_id"]
         if qid in answers:
             answer = str(answers[qid])
@@ -154,13 +165,13 @@ def chat_run(tmp_path, name, answers):
             answer = str(q["recommended"])
         else:
             answer = ""
-        proc = _run_driver(run_dir, ["--answer", qid, answer])
+        proc = _run_driver(run_dir, ["--answer", qid, answer], env_extra)
         assert proc.returncode == 0, (qid, proc.stderr + proc.stdout)
         q = json.loads(proc.stdout)
-    proc = _run_driver(run_dir, ["--complete"])
+    proc = _run_driver(run_dir, ["--complete"], env_extra)
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert json.loads(proc.stdout)["status"] == "complete"
-    return run_dir
+    return run_dir, seen
 
 
 def add_fake_copy(run_dir):
@@ -254,3 +265,128 @@ def test_deck_without_offer_is_not_asked_for_a_name(tmp_path):
         assert intake["pitch_included"] is False, door
         assert not str(intake.get("named_methodology") or "").strip(), door
         assert build_deck._chk_pitch_flag(run_dir) == "", door
+
+
+# --- M8: "How soon does your buyer see the result?" ---------------------------
+# Asked only for a deck with an offer, only while the switch is on old, and
+# only when no time was stated in the offer list.
+
+OFFER_UNSTATED = dict(OFFER, offer_stack="The Momentum Method course and the template pack")
+
+
+def _counted(seen):
+    return [q["question_id"] for q in seen
+            if not q.get("with") and q.get("screen") != "plan"]
+
+
+def test_time_from_the_new_question_both_doors(tmp_path):
+    answers = base_answers(**OFFER_UNSTATED, named_methodology="The Momentum Method",
+                           time_to_result="about 2 weeks")
+    page_dir = page_run(tmp_path, "time-newq-page", answers)
+    chat_dir, seen = chat_seen(tmp_path, "time-newq-chat", answers)
+    assert [q["question_id"] for q in seen].count("time_to_result") == 1
+    for door, run_dir in (("page", page_dir), ("chat", chat_dir)):
+        intake = load_intake(run_dir)
+        assert intake.get("time_to_result") == "about 2 weeks", door
+        assert intake.get("named_methodology") == "The Momentum Method", door
+        assert_late_checks_clean(run_dir)
+
+
+@pytest.mark.parametrize("offer_stack,asked,derived", [
+    ("The Momentum Method course and the template pack", True, None),
+    ("The Momentum Method course. 8 weeks to your first client", False, "8 weeks"),
+    ("The Momentum Method course. Results after 30 days", False, "30 days"),
+    ("The Momentum Method course. See results in 8 weeks", False, "8 weeks"),
+    ("12 weeks of calls, plus the template pack", True, None),
+])
+def test_time_question_asked_only_when_no_time_stated_chat(tmp_path, offer_stack, asked, derived):
+    answers = base_answers(**dict(OFFER_UNSTATED, offer_stack=offer_stack),
+                           named_methodology="The Momentum Method",
+                           time_to_result="about 2 weeks")
+    run_dir, seen = chat_seen(tmp_path, "time-ask-chat", answers)
+    assert [q["question_id"] for q in seen].count("time_to_result") == (1 if asked else 0)
+    intake = load_intake(run_dir)
+    if derived is not None:
+        assert intake.get("time_to_result") == derived
+    elif asked:
+        assert intake.get("time_to_result") == "about 2 weeks"
+
+
+def test_time_question_not_asked_when_switch_is_new(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRESENTATION_ENGINE", "new")
+    answers = base_answers(**OFFER_UNSTATED, named_methodology="The Momentum Method")
+    chat_dir, seen = chat_seen(tmp_path, "time-new-chat", answers,
+                               {"PRESENTATION_ENGINE": "new"})
+    assert "time_to_result" not in [q["question_id"] for q in seen]
+    assert not str(load_intake(chat_dir).get("time_to_result") or "").strip()
+    # Page door (worker-shaped record through the real bridge + writer).
+    page_dir = tmp_path / "time-new-page"
+    page_dir.mkdir(parents=True)
+    assert bridge._record_run_dir_files(page_dir, worker_record(answers), False) is True
+    assert not str(load_intake(page_dir).get("time_to_result") or "").strip()
+
+
+def test_blank_or_timeless_time_answer_is_refused_chat(tmp_path):
+    answers = base_answers(**OFFER_UNSTATED, named_methodology="The Momentum Method")
+    chat_dir = tmp_path / "time-refused-chat"
+    chat_dir.mkdir(parents=True)
+    proc = _run_driver(chat_dir, ["--next"])
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    q = json.loads(proc.stdout)
+    refused = []
+    guard = 0
+    while q.get("question_id") and guard < 60:
+        guard += 1
+        qid = q["question_id"]
+        if qid == "time_to_result":
+            for bad in ("", "whenever"):
+                proc = _run_driver(chat_dir, ["--answer", qid, bad])
+                assert proc.returncode == 1, proc.stdout + proc.stderr
+                refused.append(proc.stdout)
+            proc = _run_driver(chat_dir, ["--answer", qid, "about 2 weeks"])
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            break
+        answer = str(answers[qid]) if qid in answers else (
+            str(q["recommended"]) if q.get("recommended") is not None else "")
+        proc = _run_driver(chat_dir, ["--answer", qid, answer])
+        assert proc.returncode == 0, (qid, proc.stderr + proc.stdout)
+        q = json.loads(proc.stdout)
+    assert len(refused) == 2
+    for text in refused:  # plain words saying why, both times
+        assert "rough time" in text
+        assert "about 2 weeks" in text
+
+
+def test_blank_time_is_incomplete_on_the_page_door(tmp_path):
+    answers = base_answers(**OFFER_UNSTATED, named_methodology="The Momentum Method",
+                           time_to_result="")
+    page_dir = tmp_path / "time-blank-page"
+    page_dir.mkdir(parents=True)
+    with pytest.raises(ValueError, match="TIME_TO_RESULT"):
+        bridge._record_run_dir_files(page_dir, worker_record(answers), False)
+    assert not (page_dir / "working" / "copy" / "intake.json").is_file()
+
+
+def test_counts_before_and_after_for_plain_and_stated_offer_decks(tmp_path):
+    # No offer: nothing more is asked than before (the 12 counted questions).
+    _d, seen = chat_seen(tmp_path, "counts-plain", base_answers())
+    assert _counted(seen) == ["presentation_type", "topic", "audience", "goal",
+                              "tone", "duration_min", "source_kind",
+                              "people_in_pictures", "brand_primary", "deliverables",
+                              "client_notes", "look"]
+    # Offer deck whose list already states a time: still the 16, no new ask.
+    answers = base_answers(**OFFER, named_methodology=NONE_WORDS)
+    _d, seen = chat_seen(tmp_path, "counts-offer-stated", answers)
+    assert _counted(seen) == ["presentation_type", "topic", "audience", "goal",
+                              "tone", "duration_min", "source_kind",
+                              "people_in_pictures", "brand_primary", "deliverables",
+                              "client_notes", "offer_name", "final_price",
+                              "offer_stack", "proof", "look"]
+    # Offer deck with nothing stated (old engine): the one new question,
+    # right after the offer list.
+    answers = base_answers(**OFFER_UNSTATED, named_methodology=NONE_WORDS,
+                           time_to_result="about 2 weeks")
+    _d, seen = chat_seen(tmp_path, "counts-offer-unstated", answers)
+    counted = _counted(seen)
+    assert len(counted) == 17
+    assert counted.index("time_to_result") == counted.index("offer_stack") + 1

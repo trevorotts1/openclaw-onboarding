@@ -85,6 +85,9 @@ OFFER = {
     "offer_name": "The Momentum Method", "final_price": "497",
     "offer_stack": "The Momentum Method course. See results in 8 weeks",
     "proof": "None yet. Use my story instead.",
+    # A deck with an offer must answer the method name (a name, or the
+    # no-name words); blank is refused at both doors now.
+    "named_methodology": "The Momentum Method",
 }
 
 ALL_TICKED = {

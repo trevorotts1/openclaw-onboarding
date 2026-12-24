@@ -315,20 +315,70 @@ def pages_questions_path(root: pathlib.Path) -> pathlib.Path | None:
     return None
 
 
+_ENGINE_MODULE = None
+_ENGINE_TRIED = False
+
+
+def _engine_name() -> str:
+    """Which engine makes the decks, via runner/engine_switch.py (called,
+    never edited). The payload hands it to the page: while the switch says
+    new, the time_to_result row is not in the payload at all, so the page
+    never shows it, never counts it and never requires it. A tree without
+    the switch file keeps today's default, old."""
+    global _ENGINE_MODULE, _ENGINE_TRIED
+    if not _ENGINE_TRIED:
+        _ENGINE_TRIED = True
+        try:
+            import importlib.util
+            # The switch lives under presentations/scripts/runner/ on the
+            # templates side; this file's canonical side has no scripts/, so
+            # walk up to the first ancestor that reaches it.
+            here = pathlib.Path(__file__).resolve().parent
+            path = None
+            for anc in (here, *here.parents):
+                for cand in (anc / "scripts" / "runner" / "engine_switch.py",
+                             anc / "templates" / "role-library" / "presentations"
+                             / "scripts" / "runner" / "engine_switch.py"):
+                    if cand.is_file():
+                        path = cand
+                        break
+                if path is not None:
+                    break
+            if path is None:
+                raise FileNotFoundError("engine_switch.py")
+            spec = importlib.util.spec_from_file_location(
+                "engine_switch_for_payload", str(path))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _ENGINE_MODULE = mod
+        except Exception:  # noqa: BLE001 -- missing switch file: old is the default
+            _ENGINE_MODULE = None
+    if _ENGINE_MODULE is None:
+        return "old"
+    return _ENGINE_MODULE.engine()
+
+
 def build_pages_payload(run_id: str, doc: dict) -> dict:
     """The standard payload from the one question file, rows verbatim.
 
     The worker and the page consume these rows as-is (extra fields ride
     through the worker's validator), and the rows' storeOn values are already
-    qualified, so no projection or id selection happens here.
+    qualified, so no projection or id selection happens here. The one
+    exception is M8's time_to_result row: with the engine switch on new it
+    leaves the payload (see _engine_name), and the payload names the engine
+    either way.
     """
     questions = list(doc.get("questions") or [])
     if not questions:
         raise ValueError("no questions produced — check pages/questions.json")
+    engine = _engine_name()
+    if engine == "new":
+        questions = [q for q in questions if q.get("id") != "time_to_result"]
     return {
         "run_id": run_id,
         "question_set": doc.get("question_set") or "standard",
         "source": "pages/questions.json",
+        "engine": engine,
         "questions": questions,
     }
 

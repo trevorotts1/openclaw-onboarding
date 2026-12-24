@@ -48,7 +48,11 @@ _SIMPLE = {
 }
 
 _SELLING = dict(_SIMPLE, goal="buy_offer", offer_name="Momentum",
-                final_price="97", offer_stack="course", proof="wins")
+                final_price="97", proof="wins",
+                # An offer deck answers the method name, and this offer list
+                # states its time, so M8 asks neither extra question here.
+                named_methodology="Momentum",
+                offer_stack="course. See results in 8 weeks")
 
 _SEED_PREFS = {
     "style_prefs": "clean", "brand_primary": "#123456", "dark_ok": False,
@@ -161,10 +165,11 @@ def test_driver_and_bank_present():
 
 def test_pages_shape_is_the_new_baseline():
     """R25/U46: one flat question file replaces the 23-turn/52-row bank.
-    51 rows, unique ids, no merged subfields and no legacy parents."""
+    52 rows (the 51 plus M8's time_to_result), unique ids, no merged
+    subfields and no legacy parents."""
     pages = json.loads(_BANK.read_text(encoding="utf-8"))
     rows = pages["questions"]
-    assert len(rows) == 51, [q["id"] for q in rows]
+    assert len(rows) == 52, [q["id"] for q in rows]
     assert len({q["id"] for q in rows}) == len(rows)
     assert all("subfields" not in q for q in rows)
     assert all("legacy_parent" not in q for q in rows)

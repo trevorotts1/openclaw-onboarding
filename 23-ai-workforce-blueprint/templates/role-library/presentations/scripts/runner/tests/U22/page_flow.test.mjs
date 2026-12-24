@@ -164,9 +164,12 @@ test("AT25 a selling deck walks 16 questions with the offer and proof", async ()
   });
   const ids = seen.map((s) => s.id);
   assert.equal(ids.length, 16, ids.join(","));
-  // the count is the true count once the goal answer is in; on the goal screen itself it is not known yet
-  assert.ok(seen.slice(4).every((s) => s.label.endsWith("of 16")), JSON.stringify(seen.map((s) => s.label)));
-  assert.equal(seen[4].label, "Question 5 of 16");
+  // the count is the true count once the goal answer is in; on the goal screen itself it is not known yet.
+  // M8: until the offer list is answered the planned total still carries the
+  // possible time question (17); once the list states a time it drops to 16.
+  assert.ok(seen.slice(14).every((s) => s.label.endsWith("of 16")), JSON.stringify(seen.map((s) => s.label)));
+  assert.equal(seen[4].label, "Question 5 of 17");
+  assert.equal(seen[13].label, "Question 14 of 17");
   assert.ok(ids.includes("offer_name") && ids.includes("final_price") && ids.includes("offer_stack") && ids.includes("proof"));
   assert.ok(!ids.includes("pain_points") && !ids.includes("signature_frame"));
   const status = await buildIt(p);
@@ -184,6 +187,57 @@ test("AT25 a selling deck walks 16 questions with the offer and proof", async ()
   assert.equal(JSON.parse(rec.answers.offer_name_tap).origin, "client_confirmed");
   assert.equal(JSON.parse(rec.answers.offer_name_tap).shown, "The Momentum Method");
   assert.equal(rec.pre_presentation_capture.VSL_PAGE_DECLINED_REASON, undefined);
+});
+
+test("M8 a selling deck with no time stated is asked how soon, once (17 questions)", async () => {
+  const helpers = helperDefaults();
+  helpers.on_file.offer_stack = "The Momentum Method course, weekly calls, and the template pack";
+  const { h, minted, p } = await bootSession(helpers, "u22-selling-notime");
+  const seen = await walkToPlan(p, {
+    topic: { type: "Why small shops lose good workers" },
+    presentation_type: { pick: "A brand-new talk" },
+    goal: { pick: "Buy my offer" },
+    time_to_result: { type: "about 2 weeks" },
+  });
+  const ids = seen.map((s) => s.id);
+  assert.equal(ids.length, 17, ids.join(","));
+  assert.equal(ids.filter((id) => id === "time_to_result").length, 1);
+  assert.equal(ids.indexOf("time_to_result"), ids.indexOf("offer_stack") + 1);
+  assert.ok(seen.slice(4).every((s) => s.label.endsWith("of 17")), JSON.stringify(seen.map((s) => s.label)));
+  const status = await buildIt(p);
+  assert.ok(status, "completed");
+  const rec = await fetchIntake(h, minted);
+  assert.equal(rec.answers.time_to_result, "about 2 weeks");
+  assert.equal(rec.deck_brief.TIME_TO_RESULT, "about 2 weeks");
+  assert.equal(rec.answers.named_methodology, "The Calm Home Method");
+});
+
+test("M8 tapping the no-name choice saves those exact words", async () => {
+  const helpers = helperDefaults();
+  const { h, minted, p } = await bootSession(helpers, "u22-noname-tap");
+  await walkToPlan(p, {
+    topic: { type: "Why small shops lose good workers" },
+    presentation_type: { pick: "A brand-new talk" },
+    goal: { pick: "Buy my offer" },
+  });
+  assert.ok(p.isPlan());
+  const nameRow = findIn(p.stage, (e) => hasClass(e, "plan-row") && e.textContent.includes("What you teach:"));
+  assert.ok(nameRow && nameRow.getAttribute("role") === "button", "name line is shown and tappable for an offer deck");
+  nameRow.click();
+  await until(() => p.promptEl() && p.promptEl().innerHTML.includes("call the way you teach"), "name editor");
+  const noneBtn = findIn(p.stage, (e) => e.tagName === "BUTTON" && e.textContent.includes("It has no name. Go on without one."));
+  assert.ok(noneBtn, "no-name choice on the editor: " + p.txt().slice(0, 400));
+  noneBtn.click();
+  findIn(p.stage, (e) => e.tagName === "BUTTON" && hasClass(e, "primary")).click();
+  await until(() => p.isPlan(), "plan again");
+  assert.ok(p.txt().includes("It has no name. Go on without one."), p.txt().slice(0, 600));
+  await buildIt(p);
+  const rec = await fetchIntake(h, minted);
+  assert.equal(rec.answers.named_methodology, "It has no name. Go on without one.");
+  const tap = JSON.parse(rec.answers.named_methodology_tap);
+  assert.equal(tap.origin, "client");
+  assert.equal(tap.value, "It has no name. Go on without one.");
+  assert.equal(tap.shown, "It has no name. Go on without one.");
 });
 
 const PY_RECORD = path.join(path.dirname(fileURLToPath(import.meta.url)), "sp_record.py");
@@ -205,7 +259,9 @@ test("AT26 + AT62(b)(c) a Signature interview finishes in the app and the prover
   });
   const ids = seen.map((s) => s.id);
   assert.equal(ids.length, 19, ids.join(","));
-  assert.ok(seen.slice(1).every((s) => s.label.endsWith("of 19")), JSON.stringify(seen.map((s) => s.label)));
+  // M8: the planned total carries the possible time question (20) until the
+  // offer list states a time; from pain_points on it is the true 19.
+  assert.ok(seen.slice(14).every((s) => s.label.endsWith("of 19")), JSON.stringify(seen.map((s) => s.label)));
   assert.ok(ids.includes("offer_name") && ids.includes("pain_points") && ids.includes("signature_frame"));
   assert.ok(ids.indexOf("offer_name") < ids.indexOf("pain_points"));
   assert.ok(p.isPlan());
@@ -265,7 +321,8 @@ test("a selling Signature talk walks 20 questions", async () => {
     story: { type: "I was broke and scared. I learned to plan. Now my house is calm." },
   });
   assert.equal(seen.length, 20);
-  assert.ok(seen.slice(4).every((s) => s.label.endsWith("of 20")), JSON.stringify(seen.map((s) => s.label)));
+  // M8: 21 until the offer list states its time, then the true 20.
+  assert.ok(seen.slice(14).every((s) => s.label.endsWith("of 20")), JSON.stringify(seen.map((s) => s.label)));
   assert.ok(seen.some((s) => s.id === "proof"));
 });
 

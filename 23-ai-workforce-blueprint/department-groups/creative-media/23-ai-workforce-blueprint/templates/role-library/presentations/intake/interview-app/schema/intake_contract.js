@@ -374,12 +374,13 @@ export const QUESTION_SET = [
     id: "extracted_substance", order: 7.1, kind: "text", required: true, with: "source_kind",
     label: "Your material", prompt: "Paste the link.",
     storeOn: "pre_presentation_capture.EXTRACTED_SUBSTANCE",
-    conditional_on: { id: "source_kind", in: ["upload_file", "paste_link", "talk_it_out"] },
+    conditional_on: { id: "presentation_type", in: ["content_personal", "content_general"] },
     // shortcut: no upload route exists yet, so a file comes as a link or in chat; the upload button is U23's.
     box_prompts: {
       upload_file: "Paste a link to your file. Or send the file to your assistant in chat, and type its name here.",
       paste_link: "Paste the link.",
       talk_it_out: "Tell me the main things you want to say.",
+      start_fresh: "Tell me the main things you want to say.",
     },
   },
   {
@@ -481,6 +482,18 @@ export const QUESTION_SET = [
     recommended: ON_FILE, why: "People buy when they can see all they get.",
   },
   tapRow("offer_stack", 15.1),
+  {
+    // M8 (2026-12-24): asked only for a deck with an offer, only while today's
+    // engine (switch old) makes the decks, and only when no time was stated in
+    // the offer list. Page and chat enforce that rule in code; the row stays
+    // required:false so no door blocks on it outside that rule.
+    id: "time_to_result", order: 15.2, kind: "text", short: true, required: false,
+    label: "How soon the result comes", prompt: "How soon does your buyer see the result?",
+    help: "A rough time is fine.",
+    storeOn: "deck_brief.TIME_TO_RESULT", conditional_on: OFFER,
+    no_recommendation: "Only you know how soon the result comes, so I show two examples.",
+    examples: ["about 2 weeks", "in 8 weeks"], why: "The deck states how long the result takes.",
+  },
   {
     id: "proof", order: 16, kind: "text", required: true,
     label: "Proof", prompt: "What proof do you have? Wins, numbers, kind words.",
@@ -643,8 +656,10 @@ export function canonicalPathFor(q) {
   return q.storeOn.replace(/^intake\./, "intake.json.");
 }
 
-/** What a new-set record must hold. Un-required next to the old set, with the
- *  reason in FIELD_MAP: the method name, the promise and the time to result. */
+/** What a new-set record must hold. For a deck with an offer the method name
+ *  is required again (a name, or the person's own no-name words); the time to
+ *  result is required only while today's engine makes the decks and no time
+ *  was stated, enforced box-side in intake_writer.validate_intake_completeness. */
 export const NEW_SET_REQUIRED = {
   always: [
     "pre_presentation_capture.PRESENTATION_TYPE",
@@ -660,7 +675,7 @@ export const NEW_SET_REQUIRED = {
     "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
     "pre_presentation_capture.WANT_MOTION_GRAPHICS",
   ],
-  offer: ["deck_brief.OFFER_NAME", "deck_brief.FINAL_PRICE", "deck_brief.OFFER_STACK"],
+  offer: ["deck_brief.OFFER_NAME", "deck_brief.FINAL_PRICE", "deck_brief.OFFER_STACK", "deck_brief.NAMED_METHODOLOGY"],
   signature: [
     "intake.json.title", "intake.json.pain_points", "intake.json.story",
     "intake.json.teaching_steps", "intake.json.signature_frame",
@@ -689,9 +704,9 @@ export const FIELD_MAP = [
   { id: "recipient_name", status: "kept", now: "The box \"Who is it for?\" on question 1." },
   { id: "extracted_substance", status: "merged", now: "The box on question 7." },
   { id: "offer_name", status: "kept", now: "Question 13." },
-  { id: "named_methodology", status: "derived", now: "A line on the plan screen. No longer required." },
+  { id: "named_methodology", status: "derived", now: "A line on the plan screen. Required for a deck with an offer: a name, or the no-name choice in the person's own words." },
   { id: "transformation_promise", status: "derived", now: "The promise line on the plan screen. No longer required." },
-  { id: "time_to_result", status: "derived", now: "Read from question 15 when the person stated a time, else left empty. No longer required." },
+  { id: "time_to_result", status: "kept", now: "Question 15.5, asked only for a deck with an offer while today's engine makes the decks and no time was stated in question 15." },
   { id: "audience", status: "kept", now: "Question 3." },
   { id: "cta_action", status: "kept", now: "Question 4: the button picked, plus the link or the typed words." },
   { id: "brand_primary", status: "kept", now: "Question 9." },

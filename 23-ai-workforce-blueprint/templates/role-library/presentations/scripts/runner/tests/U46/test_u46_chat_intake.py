@@ -120,6 +120,10 @@ def _counted_ids(kind, goal):
     for q in sorted(rows, key=lambda q: q["order"]):
         if q.get("with") or q.get("screen") or q.get("hidden"):
             continue
+        if q["id"] == "time_to_result":
+            # The AT60 plans state a time in the offer list (or carry no
+            # offer), so M8 never asks this one here.
+            continue
         cond = q.get("conditional_on")
         if cond:
             if "equals" in cond and said.get(cond["id"]) != cond["equals"]:
@@ -167,6 +171,7 @@ SELLING_PLAN = {
     "offer_name": {"type": "The Momentum Method"},
     "final_price": {"type": "497"},
     "offer_stack": {"type": "The Momentum Method course, weekly calls, and the template pack. See results in 8 weeks"},
+    "named_methodology": {"type": "The Momentum Method"},
 }
 
 
@@ -300,6 +305,8 @@ def test_chat_driver_asks_one_at_a_time_with_the_recommended_answer(tmp_path):
             ans = "1. one\n2. two\n3. three"
         elif qid == "audience":
             ans = "busy parents"
+        elif qid == "time_to_result":
+            ans = "about 2 weeks"
         elif q.get("recommended") is not None:
             ans = str(q["recommended"])
         else:
