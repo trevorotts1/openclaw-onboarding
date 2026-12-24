@@ -2386,6 +2386,40 @@ def _ingest_persona_selftest() -> int:
 # ---------------------------------------------------------------------------
 
 
+def _node_home() -> str:
+    """Home folder of the account named 'node', the user an OpenClaw container runs as, asked of this
+    server; "" when it has none. Without that account, a folder named 'node' beside a home folder
+    still counts. Linux only: a Mac has no such container and never looked there. The same function
+    stands in ghl_creds.py, secret_helper.py, llm_score.py and Skill 6's cc_board.py, and
+    86-ultimate-funnel-ai/tests/F114 holds the four to one answer."""
+    import sys
+    if not sys.platform.startswith("linux"):
+        return ""
+    try:
+        import pwd
+    except ImportError:
+        return ""
+    try:
+        home = pwd.getpwnam("node").pw_dir
+        if home:
+            return home
+    except Exception:
+        pass
+    homes = [os.path.expanduser("~")]
+    try:
+        homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+        # root's own home stands alone, so ask where the ordinary accounts live too
+        homes += sorted(p.pw_dir for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000)
+    except Exception:
+        pass
+    for home in homes:
+        parent = os.path.dirname((home or "").rstrip(os.sep))
+        folder = os.path.join(parent, "node")
+        if parent not in ("", os.sep) and os.path.isdir(folder):
+            return folder
+    return ""
+
+
 def resolve_evidence_base(env: Optional[dict] = None) -> str:
     """Resolve the Skill-6 evidence-root base directory to sweep.
 
@@ -2395,13 +2429,14 @@ def resolve_evidence_base(env: Optional[dict] = None) -> str:
          always persistent, so the default follows the volume:
            * Hostinger Docker (``/data/.openclaw`` exists, ``/data`` is not a
              symlink): ``/data/clawd/skill6-fix`` (``/data`` is the volume).
-           * Contabo Docker (``$HOME`` is ``/home/node`` and ``$HOME/.openclaw``
+           * Contabo Docker (``$HOME`` is the home of the account named ``node``,
+             which this server is asked for, and ``$HOME/.openclaw``
              exists): ``$HOME/.openclaw/clawd/skill6-fix`` -- only
              ``~/.openclaw`` survives a container recreate.
            * Mac and anything else: ``$HOME/clawd/skill6-fix`` (the convention in
              ``v2-autonomous-build-sop.md``).
          ``SKILL6_DATA_ROOT`` / ``SKILL6_CONTABO_HOME`` replace ``/data`` and
-         ``/home/node`` (tests only).
+         that account's home (tests only).
       3. ``""`` -- no resolvable base (CI / a bare checkout with no HOME); callers
          treat this as "not applicable", never as an error.
 
@@ -2423,8 +2458,8 @@ def resolve_evidence_base(env: Optional[dict] = None) -> str:
     data = (env.get("SKILL6_DATA_ROOT") or "/data").strip()
     if os.path.isdir(os.path.join(data, ".openclaw")) and not os.path.islink(data):
         return os.path.join(data, "clawd", "skill6-fix")
-    contabo_home = (env.get("SKILL6_CONTABO_HOME") or "/home/node").strip()
-    if os.path.normpath(home) == os.path.normpath(contabo_home) and os.path.isdir(os.path.join(home, ".openclaw")):
+    contabo_home = (env.get("SKILL6_CONTABO_HOME") or "").strip() or _node_home()
+    if contabo_home and os.path.normpath(home) == os.path.normpath(contabo_home) and os.path.isdir(os.path.join(home, ".openclaw")):
         return os.path.join(home, ".openclaw", "clawd", "skill6-fix")
     return os.path.join(home, "clawd", "skill6-fix")
 

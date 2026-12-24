@@ -483,7 +483,7 @@ def _selftest() -> int:
 
     # 1. classify_mount: darwin is always mac-native/persistent regardless of
     #    what a (never-consulted) mounts_reader would say.
-    c = classify_mount("/Users/fixture/.agent-browser", platform="darwin",
+    c = classify_mount("/fixture/.agent-browser", platform="darwin",
                         mounts_reader=lambda: (_ for _ in ()).throw(AssertionError("must not be called")))
     if c["mount_type"] != "mac-native" or c["is_persistent"] is not True:
         errors.append(f"darwin classify should be mac-native/persistent, got {c}")

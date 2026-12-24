@@ -410,6 +410,40 @@ def _alias_family(name: str) -> list:
 _ROOT_PIN_NAMES = ("OPENCLAW_ROOT", "OC_ROOT", "OC_CONFIG")
 
 
+def _node_home() -> str:
+    """Home folder of the account named 'node', the user an OpenClaw container runs as, asked of this
+    server; "" when it has none. Without that account, a folder named 'node' beside a home folder
+    still counts. Linux only: a Mac has no such container and never looked there. The same function
+    stands in ghl_creds.py, secret_helper.py, llm_score.py and Skill 6's cc_board.py, and
+    86-ultimate-funnel-ai/tests/F114 holds the four to one answer."""
+    import sys
+    if not sys.platform.startswith("linux"):
+        return ""
+    try:
+        import pwd
+    except ImportError:
+        return ""
+    try:
+        home = pwd.getpwnam("node").pw_dir
+        if home:
+            return home
+    except Exception:
+        pass
+    homes = [os.path.expanduser("~")]
+    try:
+        homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+        # root's own home stands alone, so ask where the ordinary accounts live too
+        homes += sorted(p.pw_dir for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000)
+    except Exception:
+        pass
+    for home in homes:
+        parent = os.path.dirname((home or "").rstrip(os.sep))
+        folder = os.path.join(parent, "node")
+        if parent not in ("", os.sep) and os.path.isdir(folder):
+            return folder
+    return ""
+
+
 def _root_pin(view) -> str:
     """The explicit client-root pin for this invocation, or "".
 
@@ -463,8 +497,9 @@ def _secret_store_files(environ=None) -> list:
         files.append(pin)
     import glob
     roots = list(_openclaw_roots(view))
-    if not _root_pin(view):
-        roots.append("/home/node/.openclaw")  # container root, as secret_helper (INF002)
+    node = "" if _root_pin(view) else _node_home()
+    if node:
+        roots.append(os.path.join(node, ".openclaw"))  # container root, as secret_helper (INF002)
     for root in roots:
         for relative in _STORE_RELATIVE_PATHS:
             files.append(os.path.join(root, relative))

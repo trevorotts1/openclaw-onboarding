@@ -41,7 +41,7 @@
 # reconcile also uses): $SKILL6_EVIDENCE_BASE_DIR, else the PERSISTENT path for
 # the platform: Mac $HOME/clawd/skill6-fix; Hostinger Docker
 # /data/clawd/skill6-fix; Contabo Docker $HOME/.openclaw/clawd/skill6-fix
-# (/home/node is thrown away on a container recreate, only ~/.openclaw
+# ($HOME is thrown away on a container recreate, only ~/.openclaw
 # survives). The directory is created if missing (the sweep itself also
 # creates it). An existing job whose command carries a flag (or nothing) after
 # --sweep-base, or on Docker a non-persistent $HOME path, is repaired in place

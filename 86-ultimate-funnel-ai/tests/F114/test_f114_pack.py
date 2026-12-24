@@ -3,6 +3,8 @@
 A1  Built twice from one commit, the two archives have the same digest.
 A2  Every file a skill's entry point imports is in the archive: each entry point's --help or self-check
     runs from the unpacked archive in an empty home folder.
+    Every repository file the packed code names by path is in the archive too: a file loaded by path fails
+    without a word when it is missing (test_a2_every_repository_file_...).
 A3  The archive holds no secret, no client name and no absolute path that starts with a home folder.
 A4  No file of Skill 6, 44 or 71 differs from the repository's copy at that commit.
 
@@ -11,6 +13,7 @@ Standard library only, no network, no browser. Manifest: 86-ultimate-funnel-ai/p
 from __future__ import annotations
 
 import ast
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -56,12 +59,11 @@ SECRET_PATTERNS = (
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
 )
-# The repository's path guard (tools/gate-added-paths.sh) bans the Mac user-home root and the
-# external-volume root, and allows /home/... container/VPS constants on purpose. The archive may
-# carry only those two documented system accounts under /home (the Docker user and Homebrew).
-OPERATOR_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|Volumes)/[A-Za-z0-9._<>-]+")
-LINUX_HOME = re.compile(r"(?<![A-Za-z0-9_.-])/home/([A-Za-z0-9._-]+)")
-ALLOWED_LINUX_HOMES = {"node", "linuxbrew"}
+# The row: no absolute path that starts with a home folder, the Mac's, Linux's or root's.
+HOME_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|Volumes|home|root)/[A-Za-z0-9._<>-]+")
+# Packages that are installed, never packed. Any other import with no file in the archive is a gap.
+INSTALLED = {"PIL", "click", "cv2", "docx", "jsonschema", "numpy", "playwright", "prompt_toolkit", "pypdf",
+             "requests", "setuptools"}
 WORD = re.compile(r"[A-Za-z0-9]+")
 
 
@@ -232,12 +234,8 @@ def load_roster_hashes() -> dict:
 
 
 def operator_path_hits(text: str) -> list[str]:
-    """Home-folder and external-volume paths in text; /home/... must be the documented system accounts."""
-    problems = [m.group(0) for m in OPERATOR_PATH.finditer(text)]
-    for match in LINUX_HOME.finditer(text):
-        if match.group(1) not in ALLOWED_LINUX_HOMES:
-            problems.append(match.group(0))
-    return problems
+    """Home-folder and external-volume paths in text."""
+    return HOME_PATH.findall(text)
 
 
 # ---------------------------------------------------------------------------
@@ -245,30 +243,18 @@ def operator_path_hits(text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def module_imports(source: str) -> list[tuple[str, int, list[str]]]:
-    """(module, relative level, imported names) for imports executed at module load time."""
-    tree = ast.parse(source)
+    """(module, relative level, imported names) for every import in the file, those inside functions too."""
     found: list[tuple[str, int, list[str]]] = []
-
-    def walk(stmts):
-        for node in stmts:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    found.append((alias.name, 0, []))
-            elif isinstance(node, ast.ImportFrom):
-                found.append((node.module or "", node.level, [a.name for a in node.names]))
-            elif isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):
-                for attr in ("body", "orelse", "finalbody"):
-                    walk(getattr(node, attr, None) or [])
-                for handler in getattr(node, "handlers", None) or []:
-                    walk(handler.body)
-    walk(tree.body)
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.extend((alias.name, 0, []) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.append((node.module or "", node.level, [a.name for a in node.names]))
     return found
 
 
 def entry_import_closure(entry_path: str, sources: dict[str, str], member_names: set[str], dirs: set[str]) -> tuple[set[str], list[str]]:
-    """Files reachable from one entry script's load-time imports, plus any unresolved module names."""
+    """Files reachable from one entry script's imports, plus the modules the archive has no file for."""
     resolved: set[str] = set()
     missing: list[str] = []
 
@@ -298,6 +284,9 @@ def entry_import_closure(entry_path: str, sources: dict[str, str], member_names:
                     return candidate
             if prefix.rstrip("/") + "/" in dirs:
                 return prefix  # namespace package: imported names resolve as submodules
+        if not level and parts:  # a script that puts another folder of the archive on its path first
+            tails = ("/" + "/".join(parts) + ".py", "/" + "/".join(parts) + "/__init__.py")
+            return min((name for name in member_names if name.endswith(tails)), default=None)
         return None
 
     stack = [entry_path]
@@ -309,7 +298,7 @@ def entry_import_closure(entry_path: str, sources: dict[str, str], member_names:
         seen.add(current)
         for module, level, names in module_imports(sources[current]):
             top = module.split(".")[0] if module else ""
-            if level == 0 and (not top or top in STDLIB):
+            if level == 0 and (not top or top in STDLIB or top in INSTALLED):
                 continue
             target = resolve(module, level, current)
             if target in member_names:
@@ -329,6 +318,181 @@ def entry_import_closure(entry_path: str, sources: dict[str, str], member_names:
             else:
                 missing.append(module or ".")
     return resolved, sorted(set(missing))
+
+
+# ---------------------------------------------------------------------------
+# A2 files named by path (no import statement names them)
+# ---------------------------------------------------------------------------
+
+NAMED_FILE = re.compile(r"^[\w.@/-]*[\w-]+\.(?:py|sh|json|md|ya?ml|txt|html|css|js|mjs|toml|csv)$")
+SHELL_WORD = re.compile(r"[\w.@/-]*[\w-]+\.(?:py|sh)\b")
+CODE_SUFFIXES = (".py", ".sh")
+PATH_CALLS = {"join", "joinpath", "Path", "PurePath", "PurePosixPath"}
+# Folders of stored runs. A run's own output (copy/public-copy.md) also ends the path of a run somebody stored in
+# the repository, so a data file is never matched by its end inside one of these.
+STORED_RUNS = re.compile(r"(?:^|/)(?:tests?|fixtures|examples?|evidence|working)/")
+
+# Repository files the packed code names that stay out of the archive ON PURPOSE, each with its reason. No other
+# missing file is accepted, and a line here that no longer names a missing file fails the test.
+LEFT_OUT = {
+    # The pack holds no skill's own tests (the manifest's exclude lists). Only a skill's QC script names them.
+    "06-ghl-install-pages/tests/test_*.py": "Skill 6's tests, run by qc-ghl-install-pages.sh in the repository",
+    "71-blackceo-signature-page/tests/*.py": "Skill 71's tests, run by a full verify.sh; --capabilities runs none",
+    "44-convert-and-flow-operator/tools/engine/tests/test_*.py":
+        "Skill 44's tests, listed as sources in Skill 6's checkpoint.py and opened by nothing there",
+    "48-facebook-ad-generator/scripts/test_ad_preflight.py":
+        "a test file; ad_sync_check.py compares it in the repository, and no engine test runs ad_sync_check.py",
+    "44-convert-and-flow-operator/tests/test_*.py": "Skill 44's tests, run by qc-convert-and-flow.sh in the repository",
+    "lib-shared.sh": "sourced by qc-ghl-install-pages.sh, Skill 6's QC of the repository; no entry point runs it",
+    "scripts/guard-ghl-*.sh": "run by qc-ghl-install-pages.sh, Skill 6's QC of the repository, as above",
+    # Named as words, never opened.
+    "05-ghl-setup/INSTRUCTIONS.md": "where a fact was read, in a capability table; no code opens it",
+    "29-ghl-convert-and-flow/references/*.md": "where a fact was read, in a capability table; no code opens it",
+    "36-ghl-mcp-setup/ghl-mcp-setup-full.md": "where a fact was read, in a capability table; no code opens it",
+    "49-signature-funnel/run_signature_funnel.py": "the name given to a made-up module in a self-check",
+    "49-signature-funnel/scripts/prove_sf_*.py": "phase labels in prove_sf_cert.py's table; it opens none of them",
+    "23-ai-workforce-blueprint/scripts/resume-workforce-build.sh": "named in a message to a box's operator",
+    "scripts/unpark-build.sh": "named in a message to a box's operator",
+    "scripts/ensure-pipeline-crons.sh": "named in a message to a box's operator",
+    "scripts/weekly-full-update.sh": "named in the description of a box's update cron, which runs from that box",
+    # Skill 44's and Skill 71's own QC of an installed box or of the repository; no entry point runs them.
+    "38-conversational-ai-system/scripts/*.sh":
+        "Skill 44's QC scripts look for Skill 38 and say FAIL WF-19 in words when it is absent; the engine never "
+        "asks for --conversational",
+    "docs/tools/check_lattice_citation.py": "qc-convert-and-flow.sh prints SKIP when the repository tool is absent",
+    "scripts/check-skill71-parity.py": "preflight_installed.py asks whether it sits in the repository: absent is "
+                                       "the true answer in the pack",
+    # Whole other skills. The specification packs the engine and Skills 6, 44 and 71; the engine runs these as
+    # children from the folder the host gives for that skill and answers NotAvailable when the skill is absent.
+    "49-signature-funnel/scripts/*_wrapper.py": "Skill 49's entry scripts, named by the stand-in child in tests/F23",
+    "49-signature-funnel/scripts/landing_bridge.py": "Skill 49's entry script, named by the stand-in in tests/F23",
+    "49-signature-funnel/scripts/translate_thank_you_result.py": "Skill 49's entry script, as above",
+    "50-email-engine/email-engine-entry.sh": "Skill 50's entry script, run from the host's folder for Skill 50",
+    "56-sales-page-assets/sales-page-assets-entry.sh": "Skill 56's entry script, named by the stand-in in tests/F23",
+    "23-ai-workforce-blueprint/scripts/send-dashboard-link.sh":
+        "Skill 23's script, run from the host's folder for Skill 23. It sources platform/common.sh, which names three "
+        "home folders (row A3). Engine tests F09 and F60 look for the repository's copy and cannot pass from the pack",
+    "83-black-friday-launcher/launcher_core/cli.py":
+        "Skill 83 whole: launcher_intake.py hands its command to Skill 83's own program, and prints 'Skill 83 not "
+        "found' and exits 2 when it is absent",
+    # Skill 6's check of a client's own server. Its self-test's made-up paths start with a home folder (row A3) and
+    # are left as they are; the pack has no server to provision, and browser_manager.sh passes over a missing file.
+    "06-ghl-install-pages/tools/ghl_vps_provision_check.py":
+        "Skill 6's provisioning check of a client's server; browser_manager.sh skips it when the file is absent",
+}
+
+
+def named_paths(name: str, source: str) -> list[str]:
+    """Every path text one packed file holds.
+
+    Python: each string, and the fixed end of a path put together from strings (a / "b" / "c.py",
+    os.path.join(a, "b", "c.py"), Path(a, "b", "c.py")). Shell: each word that ends in .py or .sh outside a comment.
+    """
+    if not name.endswith(".py"):
+        return [m.group(0) for line in source.splitlines() if not line.lstrip().startswith("#")
+                for m in SHELL_WORD.finditer(re.sub(r"\$\{?\w+\}?", " ", line))]  # "$ROOT/a/b.sh" names a/b.sh
+
+    def text(node):
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+    def operands(node):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return operands(node.left) + operands(node.right)
+        return [node]
+
+    tree, joined, found = ast.parse(source), set(), []
+    for node in ast.walk(tree):
+        parts = []
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            parts = operands(node)
+        elif isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) in PATH_CALLS:
+            parts = list(node.args)
+        tail = []
+        for part in reversed(parts):
+            if text(part) is None:
+                break
+            tail.insert(0, text(part))
+            joined.add(id(part))
+        if tail:
+            found.append("/".join(tail))
+    found.extend(text(n) for n in ast.walk(tree) if text(n) is not None and id(n) not in joined)
+    return found
+
+
+def path_ends(files) -> dict[str, set[str]]:
+    """Each file under every end of its path: a/b/c.py under a/b/c.py and b/c.py, and under c.py when it is code.
+    A data file in a folder of stored runs is left out."""
+    ends: dict[str, set[str]] = {}
+    for path in files:
+        parts = path.split("/")
+        if path.endswith(CODE_SUFFIXES):
+            ends.setdefault(parts[-1], set()).add(path)
+        if path.endswith(CODE_SUFFIXES) or not STORED_RUNS.search(path):
+            for i in range(len(parts) - 1):
+                ends.setdefault("/".join(parts[i:]), set()).add(path)
+    return ends
+
+
+def files_named_but_not_packed(name: str, source: str, repo_files: set, repo_ends: dict, packed: set) -> set[str]:
+    """Repository files this packed file names by path that the archive does not hold.
+
+    Also the modules a Python file imports that sit in its own folder, a folder above it or shared-utils: a helper
+    loaded by path is as lost when its own import has no file.
+
+    A path of two parts or more is tried from the file's own folder and from every folder above it; a bare file name
+    in the file's own folder. A path found neither way has its folder worked out at run time
+    (skill_folder / "scripts" / "x.py"): if it has two parts or more, or is a code file, it is matched by its end
+    against the whole repository, and counts as packed when the archive holds any file with that end.
+    """
+    missing: set[str] = set()
+    for raw in named_paths(name, source):
+        rel = "/".join(p for p in raw.replace("\\", "/").split("/") if p not in ("", ".", ".."))
+        if not NAMED_FILE.match(rel):
+            continue
+        folders = [posixpath.dirname(name)]
+        while "/" in rel and folders[-1]:
+            folders.append(posixpath.dirname(folders[-1]))
+        hits = {posixpath.join(folder, rel) for folder in folders} & repo_files
+        if not hits and not any(p.endswith("/" + rel) for p in packed):
+            hits = repo_ends.get(rel, set())
+        missing |= hits - packed
+    if name.endswith(".py"):  # and the modules it imports from its own folder, a folder above it, or shared-utils
+        here = posixpath.dirname(name)
+        for module, level, names in module_imports(source):
+            parts = [p for p in module.split(".") if p]
+            if not level and (not parts or parts[0] in STDLIB or parts[0] in INSTALLED):
+                continue
+            bases = [here]
+            for _ in range(max(level - 1, 0)):
+                bases = [posixpath.dirname(bases[0])]
+            while not level and bases[-1]:
+                bases.append(posixpath.dirname(bases[-1]))
+            bases += [] if level else ["shared-utils"]
+            stems = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)] + ["/".join(parts + [n]) for n in names]
+            for base in bases:
+                for stem in stems:  # a folder with __init__.py is the module when a file of the same name sits beside it
+                    found = [f for f in (posixpath.join(base, stem, "__init__.py"), posixpath.join(base, stem + ".py"))
+                             if f in repo_files]
+                    missing |= set(found[:1]) - packed
+    return missing
+
+
+def repository_files() -> tuple[set[str], set[str]]:
+    """(every file of the repository at this commit, those of them that are links), from git; the folder without it."""
+    try:
+        out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-s", "-z"], capture_output=True, text=True, check=True)
+        rows = [row.split("\t", 1) for row in out.stdout.split("\0") if row]
+        return {path for _, path in rows}, {path for meta, path in rows if meta.startswith("120000")}
+    except (OSError, subprocess.CalledProcessError):
+        files, links = set(), set()
+        for folder, folders, names in os.walk(ROOT):
+            folders[:] = [f for f in folders if f not in (".git", "node_modules", "__pycache__")]
+            for file_name in names:
+                rel = (Path(folder) / file_name).relative_to(ROOT).as_posix()
+                files.add(rel)
+                if (Path(folder) / file_name).is_symlink():
+                    links.add(rel)
+        return files, links
 
 
 # ---------------------------------------------------------------------------
@@ -434,6 +598,10 @@ class PackBuilderTests(unittest.TestCase):
                 needed |= closure
             needed_by_entry.append((ep, entry_rel, needed))
             needed_all |= needed
+        for name in sorted(sources):
+            if name.startswith(SKILL_PREFIXES) and name.endswith(".py") and "__main__" in sources[name]:
+                _, missing = entry_import_closure(name, sources, member_names, dirs)
+                self.assertEqual(missing, [], f"{name} imports modules missing from the archive: {missing}")
         needed_bytes: dict[str, bytes] = {}
         with tarfile.open(self.archive_a, "r:gz") as tar:
             for member in tar:
@@ -478,10 +646,118 @@ class PackBuilderTests(unittest.TestCase):
                                   text=True, timeout=120)
             output = (proc.stdout or "") + (proc.stderr or "")
             self.assertEqual(proc.returncode, 0, f"{entry_rel} exited {proc.returncode} from the unpacked archive: {output[-1500:]}")
+            self.assertNotIn("not found", output, f"{entry_rel} ran without a file it needs: {output[-1500:]}")
             if script.endswith(".py") and "--help" in argv:
                 self.assertIn("usage:", output.lower(), f"{entry_rel} --help printed no usage")
             if script.endswith(".sh"):
                 self.assertIn("CAP ", output, f"{entry_rel} self-check printed no capabilities")
+
+        # Its --help stops before Skill 82 is loaded, so it is also asked to refuse a map it can only judge after that.
+        proc = subprocess.run([sys.executable, "-c", "import thank_you_host as t; t.host({}, {}, 'out')"], env=env, text=True,
+                              cwd=str(unpacked / "44-convert-and-flow-operator/tools/siglaunch"), capture_output=True, timeout=120)
+        self.assertIn("HostRefused: map: expected the fulfillment-map envelope", proc.stderr)
+
+    def test_a2_files_loaded_by_path_from_neighbour_skills_load_from_the_unpacked_archive(self):
+        """No import statement names them and --help stops before them, so Skill 71's own loaders are called."""
+        unpacked, home = self.tmp / "whole", self.tmp / "whole-home"
+        home.mkdir()
+        with tarfile.open(self.archive_a, "r:gz") as tar:
+            tar.extractall(unpacked)
+        for ask in ("import stage_executor as s; s._kie74_receipt().delegation_receipt._cert_module().load_operator_key",
+                    "import stage_gate as s; s._kie74_receipt_module().binding_problems",
+                    "import no_pitch_scan as s; assert s.default_scanner().is_file()",
+                    "import run_page_role_stages as s; assert s.resolve_model('kie')",
+                    "import stage_executor as s; assert 'models.json' in s.prompt_budget('gpt-image-2-6')['source']"):
+            with self.subTest(ask):
+                proc = subprocess.run([sys.executable, "-c", ask], cwd=str(unpacked / "71-blackceo-signature-page/scripts"),
+                                      env={"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"},
+                                      capture_output=True, text=True, timeout=120)
+                self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        # Skill 23's persona selector and task splitter, which persona_blend.py loads by path and Skill 6's persona
+        # ladder passes over without a word when they are missing.
+        proc = subprocess.run([sys.executable, "-c", "import persona_blend as b; assert b._selector().__file__.endswith("
+                               "'persona-selector-v2.py'); assert b._decompose().__file__.endswith('decompose-task.py')"],
+                              cwd=str(unpacked / "23-ai-workforce-blueprint/scripts"), capture_output=True, text=True,
+                              env={"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        # These two pass over a missing helper without a word, so the helper itself is asked for.
+        for folder, module in (("06-ghl-install-pages/tools", "cc_board"),
+                               ("44-convert-and-flow-operator/tools/engine/cli_anything/gohighlevel/utils", "safety_gate")):
+            with self.subTest(module):
+                ask = (f"import {module} as m; m._cc_host_header('http://127.0.0.1:1'); "
+                       "assert m._cc_host_header._fn.__name__ == 'host_header_for', m._cc_host_header._fn")
+                proc = subprocess.run([sys.executable, "-c", ask], cwd=str(unpacked / folder), capture_output=True, text=True,
+                                      env={"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120)
+                self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+
+    def test_a2_every_repository_file_the_packed_code_names_by_path_is_in_the_archive(self):
+        """The whole kind, not one file: a file loaded by path is often tried, not found and passed over in silence."""
+        packed = set(archive_members(self.archive_a))
+        repo_files, links = repository_files()
+        repo_ends = path_ends(repo_files - links)  # a link repeats a real file under a second path
+        self.assertGreater(len(repo_files), len(packed), "the repository's own file list could not be read")
+        named: dict[str, set[str]] = {}
+        with tarfile.open(self.archive_a, "r:gz") as tar:
+            for member in tar:
+                if member.isfile() and member.name.endswith(CODE_SUFFIXES):
+                    source = tar.extractfile(member).read().decode("utf-8", errors="ignore")
+                    for target in files_named_but_not_packed(member.name, source, repo_files, repo_ends, packed):
+                        named.setdefault(target, set()).add(member.name)
+        allowed = {target for target in named if any(fnmatch.fnmatchcase(target, rule) for rule in LEFT_OUT)}
+        gaps = [f"{target}  <- {', '.join(sorted(named[target])[:3])}" for target in sorted(set(named) - allowed)]
+        self.assertEqual(gaps, [], "packed code names repository files the archive does not hold:\n" + "\n".join(gaps))
+        stale = [rule for rule in LEFT_OUT if not any(fnmatch.fnmatchcase(target, rule) for target in named)]
+        self.assertEqual(stale, [], "LEFT_OUT lines that name no missing file any more")
+
+    def test_a2_a_file_named_by_path_and_missing_from_the_archive_is_found_each_way_it_can_be_named(self):
+        repo = {"a/tools/run.py", "a/tools/near.json", "shared/helper.py", "shared/data.json", "b/scripts/far.py",
+                "b/structure/table.json", "c/tool.sh", "a/tools/kept.py", "b/scripts/kept.py", "z/README.md"}
+        ends = path_ends(repo)
+
+        def missing(source, packed=("a/tools/run.py",), name="a/tools/run.py"):
+            return files_named_but_not_packed(name, source, repo, ends, set(packed))
+
+        silent = ("def header():\n    for root in roots:\n        helper = root / 'shared' / 'helper.py'\n"
+                  "        if helper.is_file():\n            return load(helper)\n    return {}\n")
+        self.assertEqual(missing(silent), {"shared/helper.py"})                                # tried, then passed over
+        self.assertEqual(missing("p = os.path.join(REPO, 'shared', 'data.json')"), {"shared/data.json"})
+        self.assertEqual(missing("p = Path(HERE, 'near.json')"), {"a/tools/near.json"})        # beside the file
+        self.assertEqual(missing("p = folder_of(49) / 'scripts' / 'far.py'"), {"b/scripts/far.py"})  # folder at run time
+        self.assertEqual(missing("p = folder_of(49) / 'structure' / 'table.json'"), {"b/structure/table.json"})
+        self.assertEqual(missing("run(['bash', folder + '/' + 'tool.sh'])\nNAME = 'tool.sh'"), {"c/tool.sh"})
+        self.assertEqual(missing('bash "$ROOT/c/tool.sh"\n# python3 shared/helper.py\n', name="a/run.sh"), {"c/tool.sh"})
+        self.assertEqual(missing("p = HERE / 'kept.py'", packed=("a/tools/run.py", "a/tools/kept.py")), set())
+        self.assertEqual(missing("p = HERE / 'README.md'\nq = out / 'routing' / 'receipt.json'"), set())
+        self.assertEqual(missing("import near_mod\nfrom . import beside\nimport json, PIL",
+                                 packed=()), set())
+        with_modules = repo | {"a/tools/near_mod.py", "a/tools/beside.py", "shared-utils/common_mod.py", "a/pkg/__init__.py", "a/pkg/sub.py"}
+        self.assertEqual(files_named_but_not_packed("a/tools/run.py", "import near_mod, common_mod\nfrom . import beside\n"
+                                                    "def go():\n    from pkg import sub\n", with_modules, ends, set()),
+                         {"a/tools/near_mod.py", "a/tools/beside.py", "shared-utils/common_mod.py", "a/pkg/__init__.py", "a/pkg/sub.py"})
+        stored = path_ends(repo | {"b/tests/fixtures/run/copy/words.md"})
+        self.assertEqual(files_named_but_not_packed("a/x.py", "p = run / 'copy' / 'words.md'", repo, stored, set()), set())
+
+    def test_a2_a_link_is_packed_only_when_it_leads_to_a_file_of_this_repository(self):
+        spec = importlib.util.spec_from_file_location("f114_build_pack", BUILD_SCRIPT)
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        repo = (self.tmp / "link-repo").resolve()
+        (repo / "a").mkdir(parents=True)
+        (repo / "a" / "real.txt").write_text("words", encoding="utf-8")
+        (repo / "inside.txt").symlink_to("a/real.txt")
+        (self.tmp / "outside.txt").write_text("not ours", encoding="utf-8")
+        (repo / "outside.txt").symlink_to(self.tmp / "outside.txt")
+        (repo / "a" / "inner-link.txt").symlink_to("real.txt")
+        packed = builder.collect(repo, {"entries": [{"paths": ["inside.txt"]}]})
+        self.assertEqual(packed["inside.txt"].read_text(encoding="utf-8"), "words")
+        for refused in ("outside.txt", "a"):  # a link out of the repository; a link met inside a packed folder
+            with self.subTest(refused), self.assertRaises(builder.PackError):
+                builder.collect(repo, {"entries": [{"paths": [refused]}]})
+
+    def test_a2_an_import_inside_a_function_with_no_file_in_the_archive_is_named(self):
+        sources = {"a/run.py": "import json, PIL\ndef go():\n    import helper\n", "b/helper.py": "def go():\n    import gone\n"}
+        names, dirs = set(sources), {"", "a", "b"}
+        self.assertEqual(entry_import_closure("a/run.py", sources, names, dirs), ({"b/helper.py"}, ["gone"]))
 
     # -- F114-A3 -----------------------------------------------------------
     def test_a3_archive_holds_no_secret_client_name_or_home_path(self):
@@ -499,9 +775,13 @@ class PackBuilderTests(unittest.TestCase):
                 problems.append(f"{member.name}:{lineno}: secret shape ({category})")
             for lineno, category in scanner.hits(text):
                 problems.append(f"{member.name}:{lineno}: client name shape ({category})")
-            for _value in operator_path_hits(text):
-                problems.append(f"{member.name}: absolute home/volume path")
+            for value in operator_path_hits(text):
+                problems.append(f"{member.name}: absolute home/volume path {value}")
         self.assertEqual(problems, [], "archive cleanliness failures:\n" + "\n".join(problems[:40]))
+
+    def test_a3_no_packed_file_names_a_home_folder(self):
+        found = {member.name for member, text in archive_text_members(self.archive_a) if operator_path_hits(text)}
+        self.assertEqual(found, set())
 
     def test_a3_positive_controls_catch_planted_values(self):
         self.assertTrue(secret_hits("x = '" + "ghp_" + "A" * 36 + "'"))
@@ -523,7 +803,10 @@ class PackBuilderTests(unittest.TestCase):
         self.assertTrue(operator_path_hits("/" + "Users/someone/work/file.txt"))
         self.assertTrue(operator_path_hits("/" + "Volumes/disk/file.txt"))
         self.assertTrue(operator_path_hits("/" + "home/alice/file.txt"))
-        self.assertEqual(operator_path_hits("/" + "home/node/.openclaw"), [])
+        self.assertEqual(operator_path_hits("/" + "home/node/.openclaw"), ["/" + "home/node"])
+        self.assertTrue(operator_path_hits("/" + "root/work/file.txt"))
+        self.assertTrue(operator_path_hits("/" + "root/.openclaw/config"))
+        self.assertEqual(operator_path_hits("/" + "data/.openclaw/config"), [])
 
     # -- F114-A4 -----------------------------------------------------------
     def test_a4_skill_files_in_archive_equal_repository_copy(self):
