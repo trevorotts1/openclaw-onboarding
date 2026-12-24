@@ -43,8 +43,9 @@ def run_burst(submit_one, jobs, *, picture_gate_passed, balance=None,
                           "remake burst (N-83)"}
     if len(ready) > 1 and not batch_send:
         return {"ok": False, "code": "STAGGERED_SEND",
-                "detail": "%d ready jobs belong in one burst paced at 20 per "
-                          "15 s; never one by one (N-79)" % len(ready)}
+                "detail": "%d ready jobs belong in one burst at the pace in "
+                          "references/speed-limits.json; never one by one "
+                          "(N-79)" % len(ready)}
     warn = ""
     if estimate is not None:
         status, _ceiling, code = _S.spend_guard(balance, estimate)
@@ -54,9 +55,9 @@ def run_burst(submit_one, jobs, *, picture_gate_passed, balance=None,
                               "free work goes on - never a silent park (N-87)"}
         if status == "warn":
             warn = code
+    requests, window = _S.pacing()  # before the sends: no pace, nothing sent
     ordered = _S.slow_route_first(ready)
     submitted = [{"result": submit_one(job)} for job in ordered]
-    requests, window = _S.pacing()
     return {"ok": True, "code": "OK", "submitted": submitted,
             "receipt": {"max_at_once": requests,
                         "window_seconds": window,
