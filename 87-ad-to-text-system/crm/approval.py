@@ -1,0 +1,111 @@
+"""Expose one live, fenced Command Center decision to the unmodified Skill 44 reader."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hmac
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+import re
+import secrets
+import threading
+import time
+
+from .journal import InstallationBlocked, digest
+
+
+def decision(plan, intent, approval_id=None):
+    from connection import post
+    try:
+        result = post("workflow-approval", {
+            "runId": plan["runId"], "fence": plan["fence"],
+            "intent": json.dumps(intent, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
+        }, signed=True, timeout=6)
+        if result.get("status") == "pending" and approval_id is None:
+            return None
+        row = result["approval"]
+        if (result.get("status") == "approved" and row["active"] is True and row["revoked"] is False
+                and row["kind"] == "automation_write" and row["action"] == "workflow-create"
+                and row["object_key"] == plan["name"] and row["location_id"] == plan["locationId"]
+                and row["tenant_id"] == os.environ["AD_TO_TEXT_TENANT_ID"]
+                and row["plan_sha256"] == digest(intent)
+                and re.fullmatch(r"[a-zA-Z0-9_-]{8,128}", row["approval_id"])
+                and (approval_id is None or row["approval_id"] == approval_id)):
+            return row
+    except Exception:
+        pass
+    raise InstallationBlocked("Check the owner's current draft approval in Command Center")
+
+
+def request_draft(plan, packet):
+    if ("MC_API_TOKEN" in os.environ or os.environ.get("CAF_ALLOWED_LOCATION_IDS") != plan["locationId"]
+            or os.environ.get("CAF_DRY_RUN", "").lower() not in ("", "0", "false")):
+        raise InstallationBlocked("Use the isolated worker with this location's existing write grant")
+    # Never hold the shared Skill 44 lock while waiting for an owner. The worker
+    # renews the lease independently. A later Retry reopens the same request.
+    deadline = time.monotonic() + 90
+    while True:
+        row = decision(plan, packet["intent"])
+        if row:
+            return row["approval_id"]
+        if time.monotonic() >= deadline:
+            raise InstallationBlocked("Review the workflow draft in Command Center Approvals and retry")
+        time.sleep(5)
+
+
+@contextmanager
+def live_reader(plan, packet, approval_id):
+    """Short-lived loopback GET bridge. No master token, cached approvals or writes."""
+    token = secrets.token_hex(32)
+    target = "/api/launch-approvals/" + approval_id
+
+    class Reader(BaseHTTPRequestHandler):
+        def setup(self):
+            self.request.settimeout(3)
+            super().setup()
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if (self.path != target or self.headers.get_all("Authorization") is None
+                    or len(self.headers.get_all("Authorization")) != 1
+                    or not hmac.compare_digest(self.headers["Authorization"].encode(), ("Bearer " + token).encode())
+                    or "Origin" in self.headers or "Cookie" in self.headers):
+                self.send_error(403)
+                return
+            try:
+                payload = json.dumps(decision(plan, packet["intent"], approval_id)).encode()
+            except Exception:
+                self.send_error(403)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+
+    if "MC_API_TOKEN" in os.environ or threading.current_thread() is not threading.main_thread():
+        raise InstallationBlocked("Skill 44 requires an isolated foreground installer")
+    with HTTPServer(("127.0.0.1", 0), Reader) as server:
+        server.handle_error = lambda *_: None
+        worker = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
+        # This is a one-record bearer to the loopback reader only. Command
+        # Center never sends a master credential or grants access to its API.
+        settings = {**packet["operatorSettings"], "CAF_APPROVAL_ID": approval_id,
+                    "MISSION_CONTROL_URL": "http://127.0.0.1:" + str(server.server_port),
+                    "MC_API_TOKEN": token, "no_proxy": "127.0.0.1"}
+        old = {k: os.environ.get(k) for k in settings}
+        worker.start()
+        try:
+            os.environ.update(settings)
+            yield
+        finally:
+            for key, value in old.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+            server.shutdown()
+            worker.join()

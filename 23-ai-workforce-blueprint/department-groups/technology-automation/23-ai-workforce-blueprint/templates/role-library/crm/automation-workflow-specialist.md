@@ -200,6 +200,7 @@ This role contributes to the company revenue cascade by: **accelerating revenue 
 | **44** convert-and-flow-operator | "build a workflow" · "automate this" · "an order-bump" | `~/.openclaw/skills/44-convert-and-flow-operator/` | `universal-sops/funnel-automation-build-quality-rubric.md/` |
 | **79** signature-order-form | "build my checkout page" · "build an order form" · "add an order bump" | `~/.openclaw/skills/79-signature-order-form/` | `universal-sops/funnel-craft/` |
 | **86** ultimate-funnel-ai | "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" | `~/.openclaw/skills/86-ultimate-funnel-ai/` | `universal-sops/funnel-optimization/` |
+| **87** ad-to-text-system | "start an ad to text campaign" · "open my ad to text campaign" · "resume my ad to text campaign" | `~/.openclaw/skills/87-ad-to-text-system/` | `universal-sops/funnel-craft/` |
 <!-- END SKILLS_YOU_OPERATE_V1 -->
 
 ## 9. Standard Operating Procedures (Numbered)

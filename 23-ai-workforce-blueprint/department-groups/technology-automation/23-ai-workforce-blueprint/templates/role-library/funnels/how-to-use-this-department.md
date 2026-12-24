@@ -101,6 +101,7 @@ You never have to know these by name or type a command. Just say what you want i
 | "build a thank you page" · "order confirmation page" · "page customers see after buying" | Builds the final Signature thank-you and fulfillment page |
 | "build my black friday launch" · "run the launcher for my launch" · "compose my upsell and downsell pages" | Helps you get your Black Friday sale ready, with your sales page, order form, special offers, thank-you page and launch emails, all as drafts for you to look over first |
 | "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" · "improve my ad to booking results" | Plan, connect, measure and improve an ad-to-outcome campaign |
+| "start an ad to text campaign" · "open my ad to text campaign" · "resume my ad to text campaign" · "export my ad to text campaign" | Opens a private Command Center interview to plan, build, and track a customer texting campaign |
 
 You do not have to get the routing right or name the skill. The plain-language ask is enough. See `universal-sops/native-skill-invocation.md` for how your specialists reach for these from your intent.
 <!-- END DEPT_SKILLS_V1 -->
