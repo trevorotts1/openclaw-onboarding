@@ -112,7 +112,7 @@ def _live_browser_session(name):
     yield name
 '''
 # The browser that reads the draft back shows exactly the code the account was given; the adapter's own read-back judges it.
-BROWSER = f'''import shlex, sys
+BROWSER = f'''import os, shlex, sys
 from pathlib import Path
 from account import asked
 import importlib.util
@@ -120,12 +120,18 @@ spec = importlib.util.spec_from_file_location("real_ghl_builder", {str(REPO / SK
 real = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(real)
 strip_non_visible_html = real.strip_non_visible_html
-def render_check(url, marker, run_dir, step):
-    served = Path(run_dir) / "render/served.html"
+os.environ["GHL_VERIFY_NONCE_DIR"] = str(Path(__file__).parent / "nonces")  # the proof of a read-back stays on the scratch box
+def render_check(url, marker, run_dir, step, **_more):
+    render = Path(run_dir) / "render"
+    served, png, console = render / "served.html", render / "served.png", render / "console.json"
     served.write_text("".join(one["code"] or "" for one in asked()), encoding="utf-8")
-    return {{"ok": marker in strip_non_visible_html(served.read_text(encoding="utf-8")), "http": 200, "render_errors": [], "dom_path": str(served)}}
+    png.write_bytes(b"\\x89PNG")
+    console.write_text("[]")
+    seen = marker in strip_non_visible_html(served.read_text(encoding="utf-8"))
+    return {{"ok": seen, "marker_in_rendered_dom": seen, "http": 200, "render_errors": [], "visible_text_len": 500, "dom_bytes": served.stat().st_size,
+             "dom_path": str(served), "png_path": str(png), "console_path": str(console)}}
 def browser_cmd(*argv):
-    return shlex.join([sys.executable, "-c", "import sys; open(sys.argv[1], 'wb').write(b'PNG')", argv[-1]])
+    return shlex.join([sys.executable, "-c", "import sys; sys.argv[1] == 'screenshot' and open(sys.argv[2], 'wb').write(b'PNG')", *argv])
 '''
 
 

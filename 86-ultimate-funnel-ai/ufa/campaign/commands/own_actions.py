@@ -211,6 +211,9 @@ class OwnActions:
                    for v in p["versions"] if v["version"] == version and v["page_id"]}
             if len(ids) == 1:
                 found["page_id"] = ids.pop()
+            installed = self.store.get(client_id, "skill06_current", thing["id"])  # Skill 6 names the page it made; no command writes it to the destination
+            if installed and installed["body"].get("page_revision") == thing["revision"]:
+                found["page_id"] = installed["body"]["page_id"]
         schema = self._inputs[request["action"]]
         inputs = {key: value for key, value in found.items() if key in schema.get("properties", {})}
         return inputs, [key for key in schema.get("required", ()) if key not in inputs]

@@ -631,13 +631,13 @@ class Skill06:
                 raise
             raise Skill6CallError("refused", clip("Skill 6's publish gate refused: " + exc.message), failure_code="not_authorized",
                                   retry="after_owner",
-                                  recovery="If the owner's yes already names this page and location, the owner publishes the page by hand in Convert & Flow and "
-                                           "destination.save records it: Skill 6's publish gate stays shut until its first proof run.") from None
+                                  recovery="Have the owner decide a publish approval that names this page and location, then ask again.") from None
         value = self.bridge.publish_page(ctx.client_id, ctx.run_id, page_id, command["location_id"], body.get("preview_address"))
         if isinstance(value, dict) and value.get("owner_proof_run_required"):
             raise Skill6CallError("refused", clip(value.get("line") or "The first live publish is an owner-gated proof run on the owner's test list; it is not run by this build."),
                                   failure_code="unavailable", retry="after_owner",
-                                  recovery="Run the first live publish as the owner-gated proof run on the owner's test list.")
+                                  recovery="Run the first live publish as the owner-gated proof run on the owner's test list: the owner publishes the page by hand in "
+                                           "Convert & Flow and destination.save records it.")
         address = value.get("address") if isinstance(value, dict) else None
         read_back_at = value.get("read_back_at") if isinstance(value, dict) else None
         if not https_ok(address) or not time_ok(read_back_at):
