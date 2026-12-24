@@ -331,10 +331,11 @@ def test_r_del_2_the_three_links_are_equal(desk, monkeypatch):
     assert desk.engine().finished() and desk.board() == before and len(before) == 3
     assert desk.studio.board.card(u21.ORDER)["status"] == "done"
 
-    # the page takes one delivery for an order: its no is written down and holds nothing up
+    # a second delivery replaces the Premiere link, with nothing written down against it
     deliver._premiere(run, [{"label": "The video", "link": "https://media.example/9/video.mp4"}])
+    assert desk.premiere() == "https://media.example/9/video.mp4"
     assert [line["error"] for line in map(json.loads, (desk.dir / ledger.LEDGER).read_text().splitlines())
-            if line["event"] == "deliver"] == ["AF-DS-STATE-ILLEGAL"]
+            if line["event"] == "deliver"] == []
 
     # a place with another link is seen
     desk.studio.board.runs[u21.ORDER]["files"][0]["path"] = "https://media.example/9/video.mp4"
@@ -353,6 +354,64 @@ def test_a_second_delivery_sends_nothing_twice(desk):
     assert run.finished() and (desk.chat(), desk.board(), desk.uploads, desk.premiere()) == seen
     assert sum(line.get("item") == "delivery" and line.get("to") == "done" for line in map(json.loads, (
         desk.dir / ledger.LEDGER).read_text().splitlines())) == 2     # and it was really done again
+
+
+@u21.needs_node
+def test_a_second_delivery_from_done_replaces_the_premiere_link(desk):
+    """The client accepted (or downloaded, or the timer ran out) and then asked for a change: the
+    order reads done, and the new delivery still reaches Premiere as a fresh delivery."""
+    run = desk.engine()
+    assert desk.premiere() == "https://media.example/1/video.mp4"
+
+    def state(body):
+        asked = urllib.request.Request("%s/api/studio/orders/%s/state" % (desk.studio.url, u21.ORDER),
+                                       data=json.dumps(body).encode(), method="POST",
+                                       headers={"x-ds-key": "b" * 64, "content-type": "application/json"})
+        with urllib.request.urlopen(asked) as told:
+            return json.loads(told.read())
+
+    state({"event": "done"})
+    assert desk.service()["order"]["state"] == "done"
+    deliver._premiere(run, [{"label": "The video", "link": "https://media.example/9/video.mp4"}])
+    order = desk.service()["order"]
+    assert order["state"] == "delivered" and order["availability"] == "available"
+    assert desk.premiere() == "https://media.example/9/video.mp4"
+    assert [line["error"] for line in map(json.loads, (desk.dir / ledger.LEDGER).read_text().splitlines())
+            if line["event"] == "deliver"] == []
+    # and the same delivery once more changes nothing: no new stamps, no error
+    before = order["delivered_at"]
+    reply = state({"event": "deliver", "delivery": {"url": "https://media.example/9/video.mp4",
+                                                    "kind": "ghl"}})
+    assert desk.service()["order"]["delivered_at"] == before == reply["order"]["delivered_at"]
+    assert desk.premiere() == "https://media.example/9/video.mp4"
+
+
+@u21.needs_node
+def test_an_older_service_that_refuses_logs_once_and_the_new_link_still_reaches_the_card(desk, monkeypatch):
+    """A service that still takes one delivery per order refuses the second link. The refusal is
+    written down once for that link, the run goes on, and the list the card shows carries the new
+    link (that is what the chat message is made from)."""
+    run = desk.engine()
+    first = desk.premiere()
+    import studio_bridge
+
+    def old(method, url, key=None, body=None):
+        if body and body.get("event") == "deliver":
+            return 409, {"code": "AF-DS-STATE-ILLEGAL"}
+        if method == "GET":
+            return 200, {"order": desk.service()["order"]}
+        return 200, {}
+
+    monkeypatch.setattr(studio_bridge, "_http", old)
+    run = ledger.Ledger(desk.dir)
+    run.note("delivery", uploaded={})                # the next handing over uploads fresh links
+    deliver._deliver(run)
+    link = run.items["delivery"]["show"][0]["link"]
+    deliver._deliver(run)                            # a retry of the same handing over
+    assert link != first and desk.premiere() == first          # the old service kept the first link
+    assert run.items["delivery"]["show"][0]["link"] == link    # the card still shows the new one
+    assert [line["error"] for line in map(json.loads, (desk.dir / ledger.LEDGER).read_text().splitlines())
+            if line["event"] == "deliver"] == ["AF-DS-STATE-ILLEGAL"]
 
 
 @u21.needs_node
@@ -597,6 +656,7 @@ def test_r_del_3_a_change_with_pictures_of_the_library_is_one_video_job(delivere
         "delivery"]["show"][0]["link"]
     cards = [words for words, _ in run.said if "Your video is ready" in words and "Reply 1" in words]
     assert len(cards) == 2 and cards[1].startswith("Here it is again, with your change.")
+    assert re.findall(r"https://\S+", cards[1])[:1] == [d["show"][0]["link"]]   # the chat link is the card's
     assert not any("new place" in words for words, _ in run.said)
 
     # and a second change knows the first one
