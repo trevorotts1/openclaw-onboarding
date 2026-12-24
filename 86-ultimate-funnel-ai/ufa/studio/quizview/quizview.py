@@ -330,10 +330,11 @@ class QuizView:
 
     def _emit_steps_card(self, command, record, payload):
         origin_key = records.canonical(command["origin"]) if "origin" in command else ""
+        at = self._at()
         event = records.new(
             "card_event", **{key: command[key] for key in records.SCOPE},
-            event_id=f"card:{R.digest(command['client_id'], command['run_id'], 'quiz_steps', records.canonical(payload), origin_key)}",
-            occurred_at=self._at(), event_type="card", card_kind="quiz_steps",
+            event_id=f"card:{R.digest(command['client_id'], command['run_id'], 'quiz_steps', records.canonical(payload), origin_key, at)}",
+            occurred_at=at, event_type="card", card_kind="quiz_steps",
             record={"kind": "quiz", "id": record["record_id"], "revision": record["revision"]},
             title=R.one_line(f"Quiz steps: {record['body'].get('title') or record['record_id']}"),
             state="done", pictures=[], content=copy.deepcopy(payload), next_actions=[])

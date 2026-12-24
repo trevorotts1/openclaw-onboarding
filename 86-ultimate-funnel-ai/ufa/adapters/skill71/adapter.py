@@ -571,7 +571,9 @@ class Skill71Adapter:
                                self._next_revision(client_id, record_id), sections)
 
     def _emit_step_events(self, command, client_id, run_id, page_key, version, revision, sections):
-        """One step event per stage Skill 71 reported (its run events) and per section of its design record."""
+        """One step event per stage Skill 71 reported (its run events) and per section of its design record.
+        What an earlier try at this same revision already reported is not reported again."""
+        known = {event["event_id"] for event in self.store.events(client_id, run_id)}
         scope = {"client_id": client_id, "workspace_id": command["workspace_id"],
                  "location_id": command["location_id"], "run_id": run_id}
         for number, event in enumerate(skill71.read_run_events(self.host, client_id, run_id)):
@@ -587,14 +589,18 @@ class Skill71Adapter:
                 state = "failed"
                 failures = event.get("failures") if isinstance(event.get("failures"), list) else []
                 line = f"Skill 71 stage {stage} blocked" + (": " + "; ".join(str(x) for x in failures) if failures else ".")
+            event_id = skill71.event_id(run_id, page_key, version, revision, "run-event", event.get("event_id") or number, stage, kind)
+            if event_id in known:
+                continue
             self.store.emit(records.new(
-                "step_event", **scope,
-                event_id=skill71.event_id(run_id, page_key, version, revision, "run-event", event.get("event_id") or number, stage, kind),
+                "step_event", **scope, event_id=event_id,
                 occurred_at=self._at(), event_type="step", step=skill71.STAGE_STEPS[stage], state=state, line=skill71.line_text(line)))
         for number, name in enumerate(sections):
+            event_id = skill71.event_id(run_id, page_key, version, revision, "section", number, name)
+            if event_id in known:
+                continue
             self.store.emit(records.new(
-                "step_event", **scope,
-                event_id=skill71.event_id(run_id, page_key, version, revision, "section", number, name),
+                "step_event", **scope, event_id=event_id,
                 occurred_at=self._at(), event_type="step", step="page.section", state="done",
                 line=skill71.line_text(f"Section {name} is built.")))
 
