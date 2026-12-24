@@ -353,6 +353,32 @@ def test_u30_a1_r_score_1_script_is_scenes_and_lines():
     assert "120" in brief and "160" in brief and "speaker" in brief and "feeling" in brief
 
 
+def test_u30_a1_r_score_1_todo_script_items_carry_the_brief_after_work(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCLAW_HOME", str(tmp_path / "openclaw"))
+    items = [
+        {"id": "bible", "kind": "text", "note": "The story", "waits_for": []},
+        {"id": "script-01", "kind": "text", "note": "The script, version 1",
+         "waits_for": ["bible"]},
+        {"id": "script-02", "kind": "text", "note": "The script, version 2",
+         "waits_for": ["bible"], "brief": "keep me"},
+        {"id": "script-trim-01", "kind": "text", "note": "Trim", "waits_for": []},
+        {"id": "voice-track", "kind": "cut", "note": "All the spoken lines on one track",
+         "waits_for": ["script-01"], "counted": False},
+    ]
+    run = ledger.start((tmp_path / "brief-run"), {"video": "tv", "length_s": 60}, items)
+    assert run.items["script-01"]["status"] == "todo" and not run.items["script-01"].get("brief")
+
+    assert tv_drama.work(run) is True
+    assert run.items["script-01"]["brief"] == tv_drama.script_brief(60)
+    assert "120" in run.items["script-01"]["brief"]
+    assert run.items["script-02"]["brief"] == "keep me"          # an existing brief stands
+    assert not run.items["script-trim-01"].get("brief")          # trim items are not script-NN
+    assert not run.items["bible"].get("brief")
+
+    assert tv_drama.work(run) is False                           # nothing left to set
+    assert run.items["script-01"]["brief"] == tv_drama.script_brief(60)
+
+
 # ── U30-A2  R-SCORE-2 ───────────────────────────────────────────────────────
 
 def test_u30_a2_r_score_2_one_voice_per_character_one_file_per_line(tmp_path, monkeypatch):
