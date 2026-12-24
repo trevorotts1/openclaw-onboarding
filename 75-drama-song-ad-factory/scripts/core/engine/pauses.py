@@ -14,22 +14,24 @@ lets only what waits for the answer wait, and reminders.py asks again.
 
 Holding back. This file has its turn before the sender's. Every item KIE is paid for, and every
 twin the ladder may send, is held back first and let go once its file, the money and a balance read
-after that say yes. So nothing goes out on a balance of zero, and an engine that was killed holds
-back and looks again. What it writes on an item:
+after that say yes. When KIE says "not now" it is held back again. So nothing goes out on a balance
+of zero, and an engine that was killed holds back and looks again. What it writes on an item:
     send_again_at    HELD: a moment that never comes (twin_try_after for a twin)
-    held             what stood there before; it comes back when the item is let go
+    held             what stood there before: the item waits at least until then
+    twin_declined    it is too late for a twin: the ladder drops the first job and sends a new one
     trouble          KIE is down for 5 minutes: what the client reads, in the three plain parts
 
 One pause is one row of cards, <name>, <name>-2, <name>-3 ... (`remade` leads from each to the
-next). When a card is answered and the pause is still there, the next one opens without a second
-message in the chat, so the answer can still be changed. On a card:
-    stopped          the client said No to the money and nothing paid goes out
+next). When a card is answered and the pause is still there, the next one opens with the same words
+and no second message in the chat, so the answer can still be changed. On a card:
+    stopped, limit   the client said No to the money, with this limit, and nothing paid goes out
     over             answered, and what it was about is solved
     operator         the operator has been told: one line in operator-report.jsonl
 
-"No" to the price of the song (timings.py) or of the pictures (reference_planner.py) ends here too.
-Those two only wait for a Yes; this file tells the client what the No means and lets them come back
-to it. A "No" that carries a note says how the run goes on without the money, so it is no stop.
+A No to the price of the song (timings.py), of the pictures (reference_planner.py) or of a picture
+with no known price (pictures.py) ends here too. Those three only wait for a Yes; this file tells the
+client what the No means and lets them come back to it. A No that carries a note says how the run goes
+on without the money, so it is no stop; nor is the one to more songs (delivery_check.py).
 
 shortcut: what is already in the sender's line, or on its way to KIE, still goes out. Writing is not
 held back: it is not on KIE's bill and the spending limit does not count it.
@@ -42,18 +44,22 @@ import threading
 import time
 from types import SimpleNamespace
 
-from . import decisions, ladder, ledger, progress, reference_planner, roads, sender, story, timings
+from . import (decisions, ladder, ledger, pictures, progress, reference_planner, roads, sender, story,
+               timings)
 
 SLEEP = time.sleep             # the Skill 74 door sleeps through this; tests hand in the fake clock
 HELD = 10 ** 11
 SEND, TWIN = "send_again_at", "twin_try_after"
-NEAR_S = 2                     # a wait of the sender's own is left alone until this close to its end
 LOOK_S = 290                   # every 5 minutes, with 10 s of them to read the answer and to send
 AGAIN_S = 60                   # KIE did not say how much is left
 TOP_UP = "https://kie.ai/pricing"                  # 07-kie-setup/references/kie-common-rules.md, 6
 
 CREDITS, PHOTO, LINK, CHAT = "credits", "photo", "link", "chat-window"
 MORE, NO_PRICE, SONGS = "money-more", "money-price", "money-songs"      # the last one is not ours
+#: The questions of other parts whose No leaves no way on, and the item that waits for the Yes.
+ELSEWHERE = {timings.MONEY: timings.FILES, reference_planner.MONEY: reference_planner.LIBRARY,
+             pictures.PRICE: None}
+OK = "OK"                      # the button of a card with nothing to open
 
 
 # ── words ───────────────────────────────────────────────────────────────────
@@ -69,7 +75,7 @@ def _problem(run, code, done, link=None):
     """The card for something only the client can fix. Its first button is the one the words name."""
     parts = _parts(run, code)
     named = re.search(r'Tap "([^"]+)"', parts[1])
-    return {"kind": "problem", "parts": parts, "options": [named[1] if named else "OK", done],
+    return {"kind": "problem", "parts": parts, "options": [named[1] if named else OK, done],
             "show": [{"label": named[1], "link": link}] if named and link else []}
 
 
@@ -119,34 +125,37 @@ def _pause(run, base, why, code, card):
         elif on:
             run.decision(rec["id"], over=True)
         return None
-    if on and rec["status"] != "open" and not (rec["kind"] == "money" and not ladder._yes_answer(rec)):
-        return rec                                 # a problem answered: the pause goes on regardless
-    if not on or rec["status"] != "open":
-        card = card()
-        rec = _next_card(run, base, rec, on, card) if rec else decisions.ask(run, base, **card)
-    if rec["kind"] == "problem" or rec.get("stopped"):
-        if not rec.get("operator"):
-            _tell(run, rec["id"], code, rec["parts"])
-            run.decision(rec["id"], operator=True)
+    if on and rec["status"] != "open" and base == CREDITS:
+        return rec                                 # _balance() says when the client is told again
+    if not rec:
+        rec = decisions.ask(run, base, **card())
+    elif not on or rec["status"] != "open":
+        rec = _next_card(run, base, rec, on, card)
+    if (rec["kind"] == "problem" or rec.get("stopped")) and not rec.get("operator"):
+        _tell(run, rec["id"], code, rec["parts"])
+        run.decision(rec["id"], operator=True)
     return rec
 
 
 def _next_card(run, base, rec, on, card):
-    """The card after `rec`. The client who read the same words there gets no second message, and
-    nobody who said No to money is reminded of it. The new card is written first and led to second:
-    the asker of the old one never finds a card of its own missing, whenever we are killed."""
-    new, carry = "%s-%d" % (base, rec["round"] + 1), on or bool(rec.get("retry"))
+    """The card after `rec`. While the pause goes on it has the words the client has read, and the
+    amount in them, so the chat gets no second message; nobody who said No to money is reminded of
+    it. The new card is written first and led to second: the asker of the old one never finds a card
+    of its own missing, whenever we are killed."""
+    new, same = "%s-%d" % (base, rec["round"] + 1), on and rec["parts"]
     if new not in run.decisions:
-        more = {"operator": rec.get("operator")} if carry else {}       # one report line a pause
-        if carry and rec["kind"] == "money":
-            more.update(stopped=True, reminded_at=HELD)
-        if carry and not rec.get("retry") and rec["parts"]:
+        card, more = rec if same else card(), {}
+        if on or rec.get("retry"):
+            more["operator"] = rec.get("operator")                     # one report line a pause
+        if on and card["kind"] == "money":
+            more.update(stopped=True, limit=ladder.spend_limit_usd(run), reminded_at=HELD)
+        if same:
             chat = (rec.get("shown") or {}).get("chat") or {}
             more["shown"] = {"chat": dict(chat, says="open 0"), "phone notice": {"says": "open"}}
         options = [dict(o) if isinstance(o, dict) else {"label": o} for o in card["options"]]
         decisions._put(run, dict(
             dict.fromkeys(decisions.FIELDS), id=new, run=rec["run"], kind=card["kind"],
-            ask=card["parts"][0], parts=card["parts"], options=options, show=card.get("show", []),
+            ask=card["parts"][0], parts=card["parts"], options=options, show=card.get("show") or [],
             recommended=None if card["kind"] == "money" else options[0]["label"], status="open",
             opened_at=round(run.clock(), 3), reminders=0, card=base, round=rec["round"] + 1,
             number=len(run.decisions) + 1), **more)
@@ -168,16 +177,21 @@ def _tell(run, pause, code, parts):
 # ── one item ────────────────────────────────────────────────────────────────
 
 def _slot(run, item):
-    """(the fact that holds this item back, when it may go by itself), or None: nothing of it can
-    be sent now."""
+    """(the fact that holds this item back, when it may go by itself), or (None, 0): nothing of it
+    can be sent now."""
     if item["status"] == "ready" or item["status"] == "retry" and item.get(SEND):
         return SEND, 0
     if item["status"] == "sent" and not item.get("twin_declined"):
-        kind, jobs = ladder.ladder_kind(item), sender._jobs(item)
-        slow = kind and ladder.twin_after_s(run, kind)
+        slow, jobs = _slow(run, item), sender._jobs(item)
         if slow and len(jobs) == 1:
             return TWIN, jobs[0]["sent_at"] + slow
-    return None
+    return None, 0
+
+
+def _slow(run, item):
+    """After how many seconds the ladder sends a second copy of this job, or None: never."""
+    kind = ladder.ladder_kind(item)
+    return kind and ladder.twin_after_s(run, kind)
 
 
 def _try(item):
@@ -197,6 +211,11 @@ def _price(run, item, lists):
         told = (ladder._row(lists, "audio", asked["model"]) or {}).get("pricing") or {}
         usd = told.get("usd") or ((told.get("by_type") or {}).get(
             asked["input"].get("type")) or {}).get("usd")
+    if usd is None:                                # what one like it has really cost
+        rate, paid = ladder._credits_usd(), [i["cost"] for i in list(run.items.values()) if i["cost"]
+                                             and (i.get("request") or {}).get("model")
+                                             == item["request"]["model"]]
+        usd = max(paid) * rate if paid and rate else None
     return usd
 
 
@@ -233,10 +252,10 @@ class Pauses:
 
     def work(self, run):
         """True while something waits for the balance, or for a chat window to open."""
-        could = self._hold(run)
-        could = self._files(run, could)
-        could = self._money(run, could)
-        waits = self._balance(run, could)
+        wants = self._hold(run)
+        wants = self._files(run, wants)
+        wants = self._money(run, wants)
+        waits = wants is not None and self._balance(run, wants)
         self._say_down(run)
         return _chat_window(run) or waits
 
@@ -247,36 +266,45 @@ class Pauses:
         return self.gone.get(self._here(run, item)) == _try(item)
 
     def _hold(self, run):
-        """Hold back what would go out by itself. Gives back the items whose time has come."""
-        now, lines, could = run.clock(), [], []
+        """Hold back what would go out by itself. Gives back {item: may it go now?} of all that is
+        held; False is one that KIE told to wait a little."""
+        now, lines, wants = run.clock(), [], {}
         for item in list(run.items.values()):
-            slot = item["kind"] in ledger.KIE_KINDS and _slot(run, item)
-            if not slot:
+            field, due = _slot(run, item) if item["kind"] in ledger.KIE_KINDS else (None, 0)
+            if not field:
                 continue
-            (field, due), at, facts = slot, item.get(slot[0]) or 0, {}
-            if self._in_air(run, item):
-                if field == SEND or not str(item.get("twin_error")).startswith("402"):
-                    continue
-                facts = {"twin_error": None}       # no credits for the twin: it is held back again
-            if at != HELD:
-                if (at if field == SEND else max(at, due)) - now > NEAR_S:
-                    continue                       # the sender's or the ladder's own wait
-                lines.append(dict(facts, event="note", item=item["id"], held=at or None,
-                                  **{field: HELD}))
-            else:
+            at = item.get(field) or 0
+            asked = field == TWIN and (             # the ladder's own money question is open
+                run.decisions.get(item.get("twin_money")) or {}).get("status") == "open"
+            if at == HELD:
                 at = item.get("held") or 0
-            if item["status"] != "retry" and item.get("request") and now >= max(at, due):
-                could.append(item)
+            elif at or asked or not self._in_air(run, item):
+                lines.append({"event": "note", "item": item["id"], "held": at or None, field: HELD})
+            else:
+                continue                           # let go, and nobody has said "not now" since
+            may = item["status"] != "retry" and now >= max(at, due) and not asked
+            if item.get("request") and (may or field == SEND):
+                wants[item["id"]] = may
         if lines:
             run._write(lines)
             for line in lines:
                 self.gone.pop((str(run.folder), line["item"]), None)
-        return could
+        return wants
 
     def _let_go(self, run, items):
-        if items:
-            run._write([{"event": "note", "item": i["id"], _slot(run, i)[0]: i.get("held"),
-                         "held": None} for i in items])
+        """Its twin is held back in the same line, so no engine that starts late can send that one
+        by itself. A twin that is let go when the ladder gives up on the pair is money for nothing."""
+        lines = []
+        for item in items:
+            if item["status"] == "ready":
+                facts = {SEND: None, TWIN: HELD, "twin_declined": None}
+            else:
+                late = run.clock() - sender._jobs(item)[0]["sent_at"] >= (
+                    ladder.TWIN_WAIT_FACTOR * _slow(run, item))
+                facts = {"twin_declined": True} if late else {TWIN: None}
+            lines.append(dict(facts, event="note", item=item["id"], held=None))
+        if lines:
+            run._write(lines)
             for item in items:                     # after the write: what is not written is held
                 self.gone[self._here(run, item)] = _try(item)
 
@@ -290,48 +318,59 @@ class Pauses:
             self._hold(run)
 
     # ── a photo or a link ───────────────────────────────────────────────────
-    def _files(self, run, could):
+    def _files(self, run, wants):
         bad = _bad_photos(run)
         for base, code, those in (
                 (PHOTO, "problem-photo-unusable", [p for p in bad if "://" not in p]),
                 (LINK, "problem-link-dead", [p for p in bad if "://" in p])):
             _pause(run, base, bool(those), code, lambda: _problem(run, code, "I sent it"))
         if not bad:
-            return could
-        bad, fine = {run.folder / p for p in bad}, []
-        for item in could:
+            return wants
+        bad, fine = {run.folder / p for p in bad}, {}
+        for name, may in wants.items():
             files = []
-            sender._fill(item["request"], files.append)
+            sender._fill(run.items[name]["request"], files.append)
             if not bad & {run.folder / f for f in files}:
-                fine.append(item)
+                fine[name] = may
         return fine
 
     # ── money ───────────────────────────────────────────────────────────────
-    def _money(self, run, could):
-        """The items that may be paid for. shortcut: a twin is only stopped here; what it costs is
-        the ladder's own question."""
-        limit, stopped = ladder.spend_limit_usd(run), self._no_elsewhere(run)
-        mine = [_last(run, base) for base in (MORE, NO_PRICE)]
-        if limit is not None and (could or any(map(_on, mine))):
-            fits, price, may, unknown = self._fits(run, could, limit)
-            over = price > may + 1e-9              # one question at a time; the open one goes first
-            asked = _pause(run, NO_PRICE, unknown and (_on(mine[1]) or not over), "UNKNOWN_PRICE",
-                           lambda: _no_price(run, limit))
-            more = _pause(run, MORE, over and not asked, "problem-more-money",
-                          lambda: _more_money(run, price, may))
-            stopped = stopped or bool((asked or more or {}).get("stopped"))
-            could = fits
-        elif limit is None:                        # the client took the limit away
+    def _money(self, run, wants):
+        """The items that may be paid for, or None when the client has stopped the paying. shortcut:
+        a twin is only stopped here; what it costs is the ladder's own question."""
+        limit = ladder.spend_limit_usd(run)
+        for base in (MORE, NO_PRICE, *ELSEWHERE):  # a No stands for the limit it was said to
+            rec = _last(run, base)
+            if rec and rec["status"] == "open" and rec.get("stopped") and (
+                    limit is None or limit > rec["limit"]):
+                decisions.close(run, rec["id"])
+        other = _asked_elsewhere(run, limit)
+        stopped = bool(other and other.get("stopped"))
+        more_on, price_on = [_on(_last(run, base)) for base in (MORE, NO_PRICE)]
+        if stopped or limit is None:               # no use to ask, or the client took the limit away
             for base in (MORE, NO_PRICE):
                 _pause(run, base, False, None, None)
-        if stopped:
+        elif wants or more_on or price_on:
+            fits, price, may, unknown = self._fits(run, limit)
+            over = price > may + 1e-9              # one question at a time; the open one goes first
+            asked = _pause(run, NO_PRICE, unknown and (price_on or not (over or other)),
+                           "UNKNOWN_PRICE", lambda: _no_price(run, limit))
+            more = _pause(run, MORE, over and not asked and (more_on or not other),
+                          "problem-more-money", lambda: _more_money(run, price, may))
+            stopped = bool((asked or more or {}).get("stopped"))
+            wants = {name: go for name, go in wants.items()
+                     if name in fits or run.items[name]["status"] == "sent"}
+        if stopped:                                # nobody has to add credits for that either
             self._take_back(run)
-            return []
-        return could
+            _pause(run, CREDITS, False, None, None)
+            return None
+        return wants
 
-    def _fits(self, run, could, limit):
-        """(what fits, what it all comes to, what the client said OK to, has something no price?)"""
-        lists, may, price = ladder._catalogs(), [limit], 0
+    def _fits(self, run, limit):
+        """(what fits, what it all comes to, what the client said OK to, has something no price?).
+        Everything that still has to be paid for counts, in the order of the plan and also while it
+        waits or is on the ladder, so a question does not come and go with every try."""
+        lists, may = ladder._catalogs(), [limit]
         gates = {base: run.items.get(gate, {}).get(fact) for base, gate, fact in (
             (timings.MONEY, timings.FILES, "price_usd"),
             (reference_planner.MONEY, reference_planner.LIBRARY, "run_price_usd"))}
@@ -340,93 +379,86 @@ class Pauses:
             if rec.get("card") in (MORE, *gates) and _said(rec, True):
                 may += [o["ok_to"] for o in rec["options"] if o.get("ok_to")]
         may = max(may + [usd for base, usd in gates.items() if usd and _said(_last(run, base), True)])
-        blind = _said(_last(run, NO_PRICE), True) or planned and (      # a Yes to an unknown price
-            gates[reference_planner.MONEY] is None and _said(_last(run, reference_planner.MONEY), True))
-        songs_ok = _said(_last(run, SONGS), True)
-        spent, fits, over, unknown = self._spent(run, lists), [], 0, False
-        for item in sorted(could, key=lambda i: i["since"]):
-            if item["status"] == "sent" or songs_ok and item["kind"] in ("sound", "timing"):
-                fits.append(item)
+        blind = ()                                 # the kinds with a Yes to an unknown price
+        if _said(_last(run, NO_PRICE), True) or planned and (
+                gates[reference_planner.MONEY] is None
+                and _said(_last(run, reference_planner.MONEY), True)):
+            blind = ledger.KIE_KINDS
+        elif _said(_last(run, pictures.PRICE), True):
+            blind = ("picture",)
+        songs = ("sound", "timing") if _said(_last(run, SONGS), True) else ()
+        # one look at every item: the sender's threads move them while we count
+        items = [dict(i) for i in list(run.items.values()) if i["kind"] in ledger.KIE_KINDS]
+        spent, fits, over, unknown = self._spent(run, items, lists), set(), 0, False
+        for item in items:
+            if (item["status"] not in ("ready", "retry") or not item.get("request")
+                    or self._in_air(run, item) or (item.get("ladder") or {}).get("stopped")):
                 continue
             price = _price(run, item, lists)
-            if spent is None or price is None:
-                if blind:
-                    fits.append(item)
+            if item["kind"] in songs:
+                fits.add(item["id"])
+            elif spent is None or price is None:
+                if item["kind"] in blind:
+                    fits.add(item["id"])
                 else:
                     unknown = True
             elif spent + price <= may + 1e-9:
                 spent += price
-                fits.append(item)
+                fits.add(item["id"])
             else:
                 over += price
         whole = max([usd for usd in gates.values() if usd] or [0])     # so one question is enough
         return fits, max(spent + over, whole) if over else 0, may, unknown
 
-    def _spent(self, run, lists):
+    def _spent(self, run, items, lists):
         """Dollars paid for or on their way; None when it cannot be told. An estimate that stands on
         an item with no job is not spent."""
-        total = ladder.spent_usd(SimpleNamespace(items={
-            name: i for name, i in list(run.items.items()) if i["jobs"]}))
-        for item in list(run.items.values()) if total is not None else ():
-            if item["kind"] not in ledger.KIE_KINDS or not item.get("request"):
-                continue
+        total = ladder.spent_usd(SimpleNamespace(items={i["id"]: i for i in items if i["jobs"]}))
+        for item in items if total is not None else ():
             jobs = 0
             if item["status"] == "sent":           # spent_usd() has counted a price_usd once
                 jobs = len(sender._jobs(item)) - ladder._number(item.get("price_usd"))
             elif item["status"] == "sending" or item["status"] == "ready" and self._in_air(run, item):
                 jobs = 1
-            if jobs:
+            if jobs and item.get("request"):
                 total += jobs * (_price(run, item, lists) or 0)
         return total
 
-    def _no_elsewhere(self, run):
-        """Did the client say No to a price another part asked about, with no other way on?"""
-        limit, stopped = ladder.spend_limit_usd(run), False
-        for base, gate in ((timings.MONEY, timings.FILES),
-                           (reference_planner.MONEY, reference_planner.LIBRARY)):
-            rec = _last(run, base)
-            if not _on(rec) or rec["status"] == "open" and not rec.get("stopped"):
-                continue                           # not asked, or not answered, or Yes
-            if any(o.get("note") for o in rec["options"] if o["label"] == rec["answer"]):
-                continue
-            waits = limit is not None and run.items[gate]["status"] == "ready"
-            stopped = bool(_pause(run, base, waits, "problem-more-money",
-                                  lambda: _asked_again(run, base, limit))) or stopped
-        return stopped
-
     # ── credits ─────────────────────────────────────────────────────────────
-    def _balance(self, run, could):
+    def _balance(self, run, wants):
         """Let go what the balance allows. True while a balance is waited for."""
-        now, names = run.clock(), {self._here(run, i) for i in could}
+        now, could = run.clock(), [run.items[name] for name, may in wants.items() if may]
+        names = {self._here(run, i) for i in could}
         for key in [k for k in self.wants if k[0] == str(run.folder) and k not in names]:
             del self.wants[key]
         for key in names:
             self.wants.setdefault(key, now)
         (at, credits), rec = self.said, _last(run, CREDITS)
         read = [i for i in could if at >= self.wants[self._here(run, i)]]
-        on = _on(rec)
-        if on and rec["status"] == "answered" and not rec.get("resumed"):
-            run.decision(rec["id"], resumed=True, resumed_at=round(now, 3))   # "I added credits"
+        was = on = _on(rec)
+        since = on and (rec.get("resumed_at") or rec["opened_at"]) - .001      # it is kept rounded
+        told = on and rec["status"] == "answered" and rec["answer"] != OK      # "I added credits"
+        if told and not rec.get("resumed"):
+            run.decision(rec["id"], resumed=True, resumed_at=round(now, 3))
             self.said = at, credits = float("-inf"), None                 # looked at once
-        elif on and rec["status"] == "answered" and at >= (rec.get("resumed_at") or 0) and (
-                credits is not None and credits <= 0):
+        elif told and at >= since and credits is not None and credits <= 0:
             run.decision(rec["id"], over=True, retry=True)   # told it was done, and it is not
-            on = False
+            was = on = False
         if not on:
             on = any(credits is not None and credits <= 0 or _refused(i) == 402 and (
                 credits is None or i["refused"]["times"] > 1) for i in read)
-        elif at >= (rec.get("resumed_at") or rec["opened_at"]) - .001 and (
-                credits is not None and credits > 0):
+        elif at >= since and credits is not None and credits > 0:
             # there is something: everything is let go once, and what KIE takes ends the pause
             on = bool(read) or any(self._in_air(run, i) if i["status"] == "ready" else
-                                   i["status"] == "sending" for i in run.items.values()) or any(
-                _refused(i) == 402 and i["status"] in ("ready", "retry")
-                for i in run.items.values())
+                                   i["status"] == "sending" for i in list(run.items.values())) or any(
+                _refused(run.items[name]) == 402 for name in wants)
             self._let_go(run, read)
             read = []
-        was = _on(rec)
-        _pause(run, CREDITS, on, "problem-credits-out", lambda: _problem(
+        rec = _pause(run, CREDITS, on, "problem-credits-out", lambda: _problem(
             run, "problem-credits-out", "I added credits", TOP_UP))
+        if (rec and rec["status"] == "open" and rec.get("reminded_at") != HELD
+                and run.order.get("kie_key_owner") == "operator"):
+            run.decision(rec["id"], reminded_at=HELD)        # nothing the client can do about it
         if on:
             if not was:
                 self._take_back(run)
@@ -474,15 +506,41 @@ class Pauses:
             run.note(item["id"], trouble=dict(zip(factory.CLIENT_MESSAGE_PARTS, parts)))
 
 
-def _asked_again(run, base, limit):
-    """The card for the price the client said No to; nobody knows it when the lists have none."""
+def _asked_elsewhere(run, limit):
+    """The open money question of another part, one the client said No to first, or None."""
+    cards = []
+    for base, gate in ELSEWHERE.items():
+        rec, price = _last(run, base), None
+        if not rec:
+            continue
+        if _said(rec, True):
+            if not _said(run.decisions[base], True):         # pictures.py reads the first card only
+                run.decision(base, answer=rec["answer"])
+            continue
+        if any(o.get("note") for o in rec["options"] if o["label"] == rec["answer"]):
+            continue
+        waits = limit is not None and (run.items[gate]["status"] == "ready" if gate else any(
+            i["kind"] == "picture" and i["status"] == "ready" and not i.get("request")
+            for i in list(run.items.values())))
+        if waits and (base == timings.MONEY or rec["status"] != "open"):
+            price = _asked_price(run, base)                  # it may fit in a limit that went up
+            waits = not price or price > limit
+        if not waits or rec["status"] != "open":
+            rec = _pause(run, base, waits, "problem-more-money", lambda: _more_money(
+                run, price, limit) if price else _no_price(run, limit))
+        cards += [rec] if rec else []
+    return max(cards, key=lambda card: bool(card.get("stopped")), default=None)
+
+
+def _asked_price(run, base):
+    """The price that question is about; None when the lists have none."""
     if base == timings.MONEY:
-        price = run.items[timings.FILES]["price_usd"]
-    else:
-        price = reference_planner.price(run, reference_planner.library(
+        return run.items[timings.FILES]["price_usd"]
+    if base == reference_planner.MONEY:
+        return reference_planner.price(run, reference_planner.library(
             story._item_text(run.items[story.BIBLE]),
             story._item_text(run.items[reference_planner.PLAN]), run.order)[0])["usd"]
-    return _more_money(run, price, limit) if price else _no_price(run, limit)
+    return None
 
 
 # ── the session road ────────────────────────────────────────────────────────

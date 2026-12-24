@@ -8,11 +8,12 @@ R-FIN-2  the same run with the credit balance at zero for 10 minutes: nothing is
          zero, the client gets one three-part message, the run goes on within 5 minutes of credits
 and every other row of the pause table, one by one.
 
-Free: the real ledger, writers, meter, ladder, sender, questions and Skill 74 talk to the fake KIE and
-the fake writer on this computer. The clock is a fake one that stands still while the engine has a
-call open, so half an hour takes seconds and a slow computer changes nothing. In the two big runs
-the engine is a program of its own (this file with --engine) that is killed for real, by what the fakes
-see and never by a timer. The parts of the engine that are not built yet are played by rest().
+Free: the real ledger, writers, meter, ladder, sender, questions, reminders and Skill 74 talk to the fake
+KIE and the fake writer on this computer. The clock is a fake one that stands still while the engine
+has a call open, so half an hour takes seconds and a slow computer changes nothing. In the two big
+runs the engine is a program of its own (this file with --engine) that is killed for real, by what the
+fakes see and never by a timer. In those two, rest() plays the parts that write the requests, cut the
+sound, look at what came and join it: each of them has a test of its own, and needs FFmpeg.
 
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u14.py
 """
@@ -31,6 +32,7 @@ del _s75u, _s75o
 # --- end s75 test isolation ---
 import collections
 import functools
+import io
 import json
 import mmap
 import os
@@ -41,6 +43,7 @@ import subprocess
 import sys
 import threading
 import time
+import wave
 from pathlib import Path
 
 import pytest
@@ -51,8 +54,9 @@ SKILL_74 = SKILL.parent / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.
 sys.path[:0] = [str(CORE), str(SKILL.parent / "shared-utils")]
 
 from choice_card.intake_card import channel_send, delivery_outbox           # noqa: E402
-from engine import (decisions, ladder, ledger, meter, pauses, planner,      # noqa: E402
-                    progress, reference_planner, roads, sender, timings, writers)
+from engine import (decisions, ladder, ledger, meter, pauses, pictures,     # noqa: E402
+                    planner, progress, reference_planner, reminders, roads, sender, song, timings,
+                    writers)
 from engine.testing.fake_kie import FakeKie                                 # noqa: E402
 from engine.testing.fake_writer import FakeWriter                           # noqa: E402
 
@@ -60,6 +64,7 @@ pytestmark = pytest.mark.skipif(not SKILL_74.is_file(), reason="Skill 74 is not 
 MINUTE, HOUR = 60, 3600
 BEAT_S = 1.0
 JPEG = b"\xff\xd8\xff\xe0 a photo"
+AGAIN = "Still waiting on you."
 
 
 # ── the clock ───────────────────────────────────────────────────────────────
@@ -82,11 +87,11 @@ class Clock:
         me = threading.get_ident()
         with self.turn:
             until = self.parked[me] = self.time() + seconds
-            assert self.turn.wait_for(lambda: self.time() >= until, timeout=120)
+            assert self.turn.wait_for(lambda: self.time() >= until, timeout=600)
 
     def rest(self):
         """Wait until nothing of the engine is on its way."""
-        patience = time.monotonic() + 30
+        patience = time.monotonic() + 300
         while True:
             with self.turn:
                 if not [t for t in threading.enumerate() if t is not threading.current_thread()
@@ -176,8 +181,8 @@ class Kie(FakeKie):
 # ── the engine as a program of its own ──────────────────────────────────────
 
 def rest(run):
-    """The parts that are not built yet: they ask KIE for each piece, look at what came, cut the
-    sound, ask for the approvals, and join and hand over the video."""
+    """The parts that ask KIE for each piece, look at what came, cut the sound, ask for the
+    approvals, and join and hand over the video."""
     items = list(run.items.values())
 
     def done(*starts):
@@ -199,7 +204,7 @@ def rest(run):
             run.land(name, file=video)
         elif item["status"] == "ready" and name == "delivery":
             decisions.ask(run, "delivery", show=[{"file": run.items["join"]["file"]}])
-            if decisions.told(run, "delivery"):
+            if "chat" in (run.decisions["delivery"].get("shown") or {}):
                 run.land(name)
         elif item["status"] == "ready" and (kind == "cut" or kind == "check" and run.items[
                 item["checks"]]["kind"] != "text"):
@@ -276,7 +281,7 @@ def engine_program(config):
     pausing = dies_before(how["dies"], clock) if how.get("dies") else pauses.work
     ledger._workers = lambda: [client(how["client"], clock), rest, decisions.work, ladder.work,
                                meter.work] + ([pausing] if how["pauses"] else []) + [
-        sender.Sender(sleep=clock.nap).work, writers.work]
+        reminders.work, sender.Sender(sleep=clock.nap).work, writers.work]
     told = ledger.engine(clock.time, clock.sleep)
     sys.exit(0 if told and all(t.get("next", "").startswith("Everything is done")
                                for t in told.values()) else "the engine rests: %s" % json.dumps(told))
@@ -395,7 +400,7 @@ class Whole(Place):
                     [sys.executable, os.path.abspath(__file__), "--engine", str(config)],
                     env=dict(os.environ, TMPDIR=self.env["TMPDIR"]), stderr=errors)
             try:
-                code = self.program.wait(45)
+                code = self.program.wait(600)      # only for an engine that never rests
             except subprocess.TimeoutExpired:
                 self.program.kill()
                 self.program.wait(60)
@@ -535,13 +540,12 @@ class Desk(Place):
 
         monkeypatch.setattr(channel_send, "_run_send", send)
         self.order, self.kie.credits, self.kie.price = order, 1e6, 1800
-        self.others = ()
+        self.others = {}                           # more parts of the engine, by the name of the file
 
     def plan(self, *items):
-        """Every item is (id, kind, more facts)."""
-        ledger.start(self.folder, self.order, [dict({
-            "id": name, "kind": kind, "note": name}, **more) for name, kind, more in items],
-            self.clock.time)
+        """Every item is (id, kind, more facts), or a row of planner.py."""
+        ledger.start(self.folder, self.order, [i if isinstance(i, dict) else dict({
+            "id": i[0], "kind": i[1], "note": i[0]}, **i[2]) for i in items], self.clock.time)
         delivery_outbox.save_origin(str(self.folder), {
             "channel": "telegram", "conversation_id": "1001", "account_id": "main"})
         return self.start()
@@ -550,8 +554,10 @@ class Desk(Place):
         """A new engine takes the run over."""
         self.run = self.book()
         self.run.take_over()
-        self.parts = [decisions.work, ladder.work, pauses.Pauses().work,
-                      sender.Sender(sleep=self.clock.nap).work, *self.others]
+        parts = dict({"decisions": decisions.work, "ladder": ladder.work, "reminders": reminders.work,
+                      "pauses": pauses.Pauses().work,
+                      "sender": sender.Sender(sleep=self.clock.nap).work}, **self.others)
+        self.parts = [parts[name] for name in sorted(parts)]               # as the engine finds them
         return self.run
 
     def go(self, seconds):
@@ -580,8 +586,18 @@ class Desk(Place):
         return [d["id"] for d in self.run.decisions.values() if d["status"] == "open"]
 
     def messages(self):
-        """The new messages in the client's chat."""
-        return [said(a) for a in self.sent if said(a)]
+        """The new messages in the client's chat, without the reminders."""
+        return [said(a) for a in self.sent if said(a) and not said(a).startswith(AGAIN)]
+
+    def reminded(self):
+        return sum(said(a).startswith(AGAIN) for a in self.sent)
+
+    def write(self, name, words):
+        """A text item whose words are here."""
+        file = self.tmp / (name + ".txt")
+        file.write_text(words, encoding="utf-8")
+        self.run.move(name, "writing")
+        self.run.land(name, file=file)
 
 
 @pytest.fixture
@@ -599,9 +615,9 @@ def desk(tmp_path, monkeypatch):
         one.close()
 
 
-def clip(name, **more):
+def clip(name, seconds=45, **more):
     return name, "clip", dict({"request": {"model": ladder.VIDEO_BEST, "input": {
-        "prompt": "[%s]" % name, "duration": 45, "resolution": "1080P"}}}, **more)
+        "prompt": "[%s]" % name, "duration": seconds, "resolution": "1080P"}}}, **more)
 
 
 def picture(name, model=ladder.NANO, **more):
@@ -632,6 +648,7 @@ def test_a_burst_over_the_limit_is_one_money_question_and_a_yes_carries_on(desk)
     assert len(one.messages()) == 1 and three_parts(one.messages()[0])
     assert "$%d" % -(-4 * price() // 1) in card["parts"][1]            # rounded up to whole dollars
     assert one.lines(roads.RECORD) == []           # a question is no trouble for the operator
+    assert one.reminded() >= 3                     # and it is asked again on the usual clock
 
     one.start()                                    # an engine that is new asks nothing twice
     one.go(HOUR)
@@ -649,7 +666,7 @@ def test_a_no_to_money_stops_everything_paid_until_the_client_comes_back(desk, w
     one.go(5 * MINUTE)
     one.tap("money-more", "No")
     one.go(MINUTE)
-    one.run.decision("later", status="answered")   # it would fit, and still nothing is spent
+    one.run.decision("later", status="answered")   # one more that has to be paid for
     one.go(HOUR)
     assert one.status(*CLIPS[:3]) == ["done", "ready", "ready"] and len(one.kie.jobs) == 1
     assert Path(one.run.items["clip-01"]["file"]).is_file()            # what is made is kept
@@ -660,18 +677,78 @@ def test_a_no_to_money_stops_everything_paid_until_the_client_comes_back(desk, w
     one.go(HOUR)
     assert one.opened() == ["money-more-3"] and len(one.messages()) == 1
     assert len(one.lines(roads.RECORD)) == 1 and len(one.kie.jobs) == 1
+    assert one.reminded() == 0                     # nobody who said No is asked again and again
+    first, last = [one.run.decisions[n] for n in ("money-more", "money-more-3")]
+    assert (last["parts"], last["options"]) == (first["parts"], first["options"])
 
     if way == "the limit goes up":
         one.limit(10 * price())
     else:
-        one.tap("money-more-3", "Yes")
+        one.tap("money-more-3", "Yes")             # to the amount that was read, and no more
+        one.go(5 * MINUTE)
+        assert len(one.kie.jobs) == 2 and one.opened() == ["money-more-4"]
+        assert len(one.messages()) == 2
+        one.tap("money-more-4", "Yes")
     one.go(5 * MINUTE)
     assert one.run.finished() and len(one.kie.jobs) == 3
     assert one.opened() == []
 
 
-def test_a_price_nobody_knows_is_asked_before_it_is_paid(desk):
-    unknown = ladder.GPT_MODELS[0]
+def test_a_limit_that_goes_up_too_little_is_a_new_question(desk):
+    one = desk(spend_limit_usd=1.5 * price())
+    one.plan(*[clip("clip-%02d" % n) for n in range(1, 4)])
+    one.go(5 * MINUTE)
+    one.tap("money-more", "No")
+    one.go(5 * MINUTE)
+    one.limit(2.5 * price())
+    one.go(5 * MINUTE)
+    assert one.status(*CLIPS[:3]) == ["done", "done", "ready"]
+    assert one.opened() == ["money-more-3"] and len(one.messages()) == 2
+    assert not one.run.decisions["money-more-3"].get("stopped")
+
+
+def test_a_question_does_not_come_and_go_with_every_try(desk):
+    """Money for one clip and credits for none: the two take turns to ask KIE, and the client still
+    reads each question once. The question about credits ends when they are there."""
+    one = desk(spend_limit_usd=1.5 * price())
+    one.kie.credits = one.kie.price - 1
+    one.kie.on("[clip-01]", fail=True, times=2)
+    one.plan(clip("clip-01"), clip("clip-02"))
+    one.go(HOUR)
+    assert sorted(one.opened()) == ["credits", "money-more"] and len(one.messages()) == 2
+    one.kie.credits = 1e6
+    one.go(10 * MINUTE)
+    assert one.status("clip-01", "clip-02") == ["done", "ready"]
+    assert one.opened() == ["money-more"] and len(one.messages()) == 2
+
+
+def test_a_no_to_money_ends_the_question_about_credits(desk):
+    one = desk(spend_limit_usd=1.5 * price())
+    one.kie.credits = 0
+    one.plan(clip("clip-01"), clip("clip-02"))
+    one.go(MINUTE)
+    assert sorted(one.opened()) == ["credits", "money-more"]
+    one.tap("money-more", "No")
+    one.go(20 * MINUTE)
+    assert one.opened() == ["money-more-2"] and one.reminded() == 0 and one.kie.sends == []
+    one.kie.credits = 1e6
+    one.tap("money-more-2", "Yes")
+    one.go(5 * MINUTE)
+    assert one.run.finished() and len(one.kie.jobs) == 2
+
+
+@pytest.fixture
+def unknown(tmp_path, monkeypatch):
+    """A picture maker that is in the model list without a price."""
+    doc = json.loads(Path(ladder.LISTS["image"]).read_text(encoding="utf-8"))
+    row = ladder._row({"image": doc}, "image", ladder.GPT_MODELS[1])
+    row["pricing"] = None
+    (tmp_path / "image.json").write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setitem(ladder.LISTS, "image", tmp_path / "image.json")
+    return row["canonical_model_id"]
+
+
+def test_a_price_nobody_knows_is_asked_before_it_is_paid(desk, unknown):
     one = desk(spend_limit_usd=100)
     one.plan(picture("face-01", unknown), picture("face-02", unknown), picture("place-01"))
     one.go(HOUR)
@@ -688,65 +765,178 @@ def test_a_price_nobody_knows_is_asked_before_it_is_paid(desk):
     assert free.run.finished() and free.messages() == []
 
 
-BIBLE = """TITLE: Rise
-PEOPLE
-- ANNA: a singer, 30
-PLACES
-- THE ROOFTOP: at night
-LOOK: warm film"""
-
-
-def stopped_run(desk, base, gate, **facts):
-    """A run that waits at another part's money question: the picture is ready to go."""
-    one = desk(spend_limit_usd=10, length_s=100, takes_per_clip=1)
-    words = one.tmp / "words.txt"
-    words.write_text(BIBLE, encoding="utf-8")
-    one.plan((gate, "cut", dict(facts, waits_for=[])), ("bible", "text", {"file": str(words)}),
-             (reference_planner.PLAN, "text", {"file": str(words)}), picture("face-01"),
-             ("clip-01", "clip", {"waits_for": [gate]}))
-    one.run.move("bible", "writing", "ready", "sending", "sent", "landed")
-    one.run.move(reference_planner.PLAN, "writing", "ready", "sending", "sent", "landed")
-    decisions.ask(one.run, base, kind="money", ask="It would cost about $25.00. Is that OK?")
-    return one
-
-
-@pytest.mark.parametrize("base, gate", [(timings.MONEY, timings.FILES),
-                                        (reference_planner.MONEY, reference_planner.LIBRARY)])
-def test_a_no_to_another_parts_price_is_a_pause_the_client_can_see(desk, base, gate):
-    one = stopped_run(desk, base, gate, price_usd=25.0, length_s=100)
-    one.go(5 * MINUTE)
-    assert one.status("face-01") == ["done"]       # an open question holds up nothing that fits
-    one.run.add([dict({"id": "face-02", "kind": "picture", "waits_for": ["later"]},
-                      **picture("face-02")[2])])
-    one.tap(base, "No")
-    one.go(5 * MINUTE)
-    one.run.decision("later", status="answered")
-    one.go(HOUR)
-    assert one.status("face-02") == ["ready"] and len(one.kie.jobs) == 1
-    again = base + "-2"
-    assert one.opened() == [again]
-    # the plain question, and then once what the No means, in the three parts
-    assert [three_parts(m) for m in one.messages()] == [False, True]
-    assert "On No we stop here and keep what is made." in one.messages()[1]
-    assert [x["pause"] for x in one.lines(roads.RECORD)] == [again]
-    asked = decisions.ask(one.run, base, kind="money", ask="the same question again")
-    assert asked["id"] == again and asked["status"] == "open"          # the asker still waits
-    one.tap(again, "Yes")
-    one.go(5 * MINUTE)
-    asked = decisions.ask(one.run, base, kind="money", ask="the same question again")
-    assert ladder._yes_answer(asked) and one.status("face-02") == ["done"] and one.opened() == []
-
-
-def test_a_raised_limit_carries_a_stopped_song_on(desk):
-    one = stopped_run(desk, timings.MONEY, timings.FILES, price_usd=25.0, length_s=100)
-    one.tap(timings.MONEY, "No")
-    one.go(HOUR)
-    assert one.opened() == [timings.MONEY + "-2"] and not timings.Timings()._money(one.run)
-    one.limit(30)
-    assert timings.Timings()._money(one.run)       # timings.py goes on by itself ...
-    one.run.land(timings.FILES)
+def test_a_yes_to_an_unknown_price_is_no_yes_to_more_than_the_limit(desk, unknown):
+    one = desk(spend_limit_usd=100)
+    one.kie.price = 60 / ladder._credits_usd()     # what it turns out to cost
+    one.plan(picture("face-01", unknown), picture("face-02", unknown, waits_for=["face-01"]))
     one.go(MINUTE)
-    assert one.opened() == []                      # ... and the card goes away
+    one.tap("money-price", "Yes")
+    one.go(HOUR)
+    assert one.status("face-01", "face-02") == ["done", "ready"]
+    assert one.opened() == ["money-more"] and "$120" in one.messages()[-1]
+
+
+BIBLE = """## STORY
+1. ANNA sings on the ROOFTOP.
+
+## CHARACTERS
+### ANNA
+Age: 30
+Face: brown eyes, round face
+Hair: short and black
+Build: tall
+Voice: warm
+Outfits:
+- red coat
+
+## PLACES
+### ROOFTOP
+What it looks like: a flat roof over the city
+Night: neon light from below
+
+## LOOK
+Warm film."""
+LYRICS = "[Verse 1]\nI packed my bag and left the town\n\n[Chorus]\nWe rise above the noise tonight\n\n[End]"
+
+
+def tone(length_s):
+    """A real WAV of this length."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(1000)
+        f.writeframes(b"\1\0" * int(length_s * 1000))
+    return out.getvalue()
+
+
+def run_with_pictures_over_the_limit(desk, **order):
+    """reference_planner.py asks about the price of the whole video, and nothing it can leave out
+    makes that fit. Gives back (the desk, the question, is that part done?)."""
+    one = desk(**dict({"spend_limit_usd": 10, "length_s": 100, "takes_per_clip": 1}, **order))
+    one.others = {"reference_planner": reference_planner.work}
+    one.plan(("bible", "text", {}), (reference_planner.PLAN, "text", {"waits_for": ["bible"]}),
+             clip("clip-extra", 5, waits_for=["later"]))
+    one.write("bible", BIBLE)
+    one.go(5)
+    one.write(reference_planner.PLAN, "no extra pictures")
+    return one, reference_planner.MONEY, lambda: one.status(reference_planner.LIBRARY) == ["done"]
+
+
+def run_with_a_song_over_the_limit(desk):
+    """timings.py asks: the song came out longer, and the video for it costs more than the limit."""
+    one = desk(video="music", length_s=60, longest_clip_s=45, takes_per_clip=1, takes_per_request=2,
+               characters=0, places=0, products=0, see=["sound"], spend_limit_usd=5)
+    kie, info, one.kie.price = one.kie, one.kie._info, 1
+    words = [{"word": w, "success": True, "startS": n, "endS": n + 0.5}
+             for n, w in enumerate("I packed my bag and left the town".split())]
+    kie.on(timings.TIMING, sync={"alignedWords": words})
+    kie.on(song.sheet()["route_model"], songs=2, ext=".wav", data=tone(64))
+    kie.on(timings.SPLIT, data=tone(64))
+
+    def names(task):                               # KIE names the two files of a split
+        told = info(task)
+        if kie.jobs[task]["model"] == timings.SPLIT and told["data"].get("resultJson"):
+            told["data"]["resultJson"] = json.dumps({"resultUrls": [
+                "%s/files/%s/%s.wav" % (kie.url, task, n) for n in ("Instrumental", "Vocals")]})
+        return told
+
+    def words_and_looks(run):                      # writers.py and delivery_check.py
+        for item in list(run.items.values()):
+            if item["kind"] == "text" and item["status"] == "todo" and run.can_start(item):
+                one.write(item["id"], LYRICS)
+            elif item["kind"] == "check" and item["status"] == "ready":
+                run.land(item["id"])
+        if all(i["status"] == "done" for i in run.items.values() if i["id"].startswith("check-take")):
+            decisions.ask(run, "song-choice", options=["Song 1", "Song 2", "Song 3"])
+        return False
+
+    kie._info = names
+    one.others = {"song": song.work, "timings": timings.Timings().work, "delivery_check": words_and_looks}
+    one.order["song"] = {"lyrics": LYRICS, "title": "Rise", "style": "soul ballad, slow"}
+    one.plan(*planner.items(one.order), clip("clip-extra", 5, waits_for=["later"]))
+    one.go(5 * MINUTE)
+    one.tap("song-choice", "Song 1")
+    return one, timings.MONEY, lambda: (one.status(timings.FILES), len(
+        [j for j in kie.jobs.values() if j["model"] == timings.SPLIT])) == (["done"], 1)
+
+
+@pytest.mark.parametrize("way", ["the answer changes", "the limit goes up"])
+@pytest.mark.parametrize("build", [run_with_pictures_over_the_limit, run_with_a_song_over_the_limit])
+def test_a_no_to_another_parts_price_is_a_pause_the_client_can_see(desk, build, way):
+    one, base, over = build(desk)
+    one.go(5 * MINUTE)
+    assert one.opened() == [base] and not over()
+    messages, paid = len(one.messages()), len(one.kie.jobs)
+    one.tap(base, "No")
+    one.go(MINUTE)
+    one.run.decision("later", status="answered")   # there is one more thing to pay for, and it fits
+    one.go(20)
+    one.start()
+    one.go(20 * MINUTE)
+    again = base + "-2"
+    assert one.status("clip-extra") == ["ready"] and len(one.kie.jobs) == paid and not over()
+    assert one.opened() == [again] and one.reminded() == 0
+    # the plain question, and then once what the No means, in the three parts
+    assert len(one.messages()) == messages + 1 and three_parts(one.messages()[-1])
+    assert "On No we stop here and keep what is made." in one.messages()[-1]
+    assert [(x["pause"], x["code"]) for x in one.lines(roads.RECORD)] == [(again, "problem-more-money")]
+    assert all(Path(i["file"]).is_file() for i in one.run.items.values() if i["file"])
+
+    if way == "the limit goes up":
+        one.limit(500)
+    else:
+        one.tap(again, "Yes")
+    one.go(10 * MINUTE)
+    assert over() and one.status("clip-extra") == ["done"]
+    assert one.opened() == [] and len(one.messages()) == messages + 1
+    assert len(one.kie.taken("clip-extra")) == 1
+
+
+def test_a_no_to_an_unknown_total_can_be_taken_back(desk, monkeypatch, tmp_path):
+    doc = json.loads(Path(ladder.LISTS["video"]).read_text(encoding="utf-8"))
+    for row in doc["models"]:
+        row["pricing"] = None
+    (tmp_path / "video.json").write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setitem(ladder.LISTS, "video", tmp_path / "video.json")
+    one, base, over = run_with_pictures_over_the_limit(desk)
+    one.go(MINUTE)
+    one.tap(base, "No")
+    one.run.decision("later", status="answered")
+    one.go(5 * MINUTE)
+    assert one.opened() == [base + "-2"] and one.kie.sends == [] and not over()
+    assert "We do not know the price" in one.messages()[-1] and "$10.00" in one.messages()[-1]
+    one.limit(20)                                  # more room is no price: it is asked again
+    one.go(5 * MINUTE)
+    assert one.opened() == [base + "-3"] and "$20.00" in one.messages()[-1] and one.kie.sends == []
+    one.tap(base + "-3", "Yes")
+    one.go(5 * MINUTE)
+    assert over() and one.status("clip-extra") == ["done"] and one.opened() == []
+
+
+def test_a_no_to_the_price_of_a_picture_can_be_taken_back(desk, unknown):
+    one = desk(spend_limit_usd=100, picture_maker=unknown)
+    one.others = {"pictures": pictures.work}
+    one.plan(("bible", "text", {}), ("prompt-place-01", "text", {"waits_for": ["bible"]}),
+             ("place-01", "picture", {"shot": "place", "who": ["ROOFTOP"], "label": "the ROOFTOP",
+                                      "waits_for": ["prompt-place-01"]}),
+             clip("clip-01", waits_for=["later"]))
+    one.write("bible", BIBLE)
+    one.go(5)
+    one.write("prompt-place-01", "[place-01] a flat roof")
+    one.go(MINUTE)
+    assert one.opened() == [pictures.PRICE] and len(one.messages()) == 1
+    one.tap(pictures.PRICE, "No")
+    one.run.decision("later", status="answered")
+    one.go(20 * MINUTE)
+    assert one.opened() == [pictures.PRICE + "-2"] and one.kie.sends == []
+    assert len(one.messages()) == 1                # that question has said what a No means
+    assert [x["pause"] for x in one.lines(roads.RECORD)] == [pictures.PRICE + "-2"]
+    one.tap(pictures.PRICE + "-2", "Yes")
+    one.go(5 * MINUTE)
+    assert one.run.finished() and one.opened() == []
+    assert len(one.messages()) == 1                # a Yes there is not asked for again here
+    assert [len(one.kie.taken(n)) for n in ("place-01", "clip-01")] == [1, 1]
 
 
 @pytest.mark.parametrize("base, options", [
@@ -757,6 +947,7 @@ def test_a_no_the_run_can_go_on_with_is_no_pause(desk, base, options):
     one = desk(spend_limit_usd=100)
     one.plan((reference_planner.LIBRARY, "cut", {}), picture("face-01"))
     decisions.ask(one.run, base, kind="money", ask="May it cost more?", options=options)
+    one.go(5)
     one.tap(base, "No")
     one.go(5 * MINUTE)
     assert one.status("face-01") == ["done"] and one.opened() == []
@@ -810,12 +1001,19 @@ def test_too_few_credits_for_a_job_is_the_same_pause(desk):
     assert one.run.finished() and one.opened() == [] and len(one.kie.jobs) == 1
 
 
-def test_whose_kie_account_it_is_decides_the_words(desk):
+def test_credits_that_are_ours_to_add_ask_nothing_of_the_client(desk):
     one = desk(kie_key_owner="operator")
     one.kie.credits = 0
     one.plan(clip("clip-01"))
-    one.go(MINUTE)
+    one.go(HOUR)
     assert "Our team has been told." in one.messages()[0] and pauses.TOP_UP not in one.messages()[0]
+    assert one.reminded() == 0
+    one.tap("credits", "OK")
+    one.go(20 * MINUTE)
+    assert len(one.messages()) == 1 and one.kie.sends == [] and one.awake
+    one.kie.credits = 1e6
+    one.go(6 * MINUTE)
+    assert one.run.finished() and len(one.lines(roads.RECORD)) == 1
 
 
 def test_a_balance_that_can_not_be_read_stops_nothing(desk):
@@ -844,6 +1042,33 @@ def test_a_second_copy_waits_for_credits_too(desk):
     assert one.run.decisions["credits"]["over"] and one.opened() == []
 
 
+def test_a_second_copy_that_comes_too_late_is_not_paid_for(desk):
+    """After twice the slow time the ladder drops both copies: one new job, not a twin and then one."""
+    one = desk(slow_after_s={"picture": 100})
+    one.kie.on("[face-01]", seconds=10 ** 9, times=1)
+    one.plan(picture("face-01"))
+    one.go(90)
+    one.kie.credits = 0
+    one.go(10 * MINUTE)
+    assert len(one.kie.sends) == 1
+    one.kie.credits = 1e6
+    one.go(6 * MINUTE)
+    assert one.run.finished() and len(one.kie.sends) == 2
+    assert [j["twin"] for j in one.run.items["face-01"]["jobs"]] == [False, False]
+
+
+def test_an_engine_that_starts_late_sends_no_second_copy_before_it_has_looked(desk):
+    one = desk(slow_after_s={"picture": 100})
+    one.kie.on("[face-01]", seconds=10 ** 9, times=1)
+    one.plan(picture("face-01"))
+    one.go(20)
+    one.kie.credits = 0
+    one.clock.sleep(2 * MINUTE)                    # it was dead, or the computer slept
+    one.start()
+    one.go(MINUTE)
+    assert len(one.kie.sends) == 1 and one.opened() == ["credits"]
+
+
 # a photo or a link ────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("photo, base, code", [
@@ -861,6 +1086,13 @@ def test_a_photo_nobody_can_open_holds_only_what_needs_it(desk, photo, base, cod
     assert one.status("clip-01", "clip-02") == ["ready", "done"]
     assert one.opened() == [base] and len(one.messages()) == 1 and three_parts(one.messages()[0])
     assert [(x["pause"], x["code"]) for x in one.lines(roads.RECORD)] == [(base, code)]
+    before = one.reminded()
+    assert before >= 3
+    one.tap(base, "I sent it")                     # and it is not there: the question stays, quietly
+    one.go(10 * MINUTE)
+    assert one.opened() == [base + "-2"] and len(one.messages()) == 1
+    one.go(10 * MINUTE)
+    assert one.reminded() == before + 1 and len(one.lines(roads.RECORD)) == 1
     file.write_bytes(JPEG)                         # the client sends a new one
     one.go(5 * MINUTE)
     assert one.run.finished() and one.opened() == [] and len(one.kie.taken("clip-01")) == 1
@@ -912,7 +1144,7 @@ def test_a_key_kie_does_not_take_is_told_to_the_operator_once(desk):
 
 def test_a_closed_chat_window_is_said_and_opening_it_is_the_answer(desk):
     one = desk(writer={"session": True})
-    one.others = (roads.work,)
+    one.others = {"roads": roads.work}
     one.plan(("bible", "text", {}), ("lyrics-01", "text", {"waits_for": ["bible"]}))
     one.go(HOUR)
     wait = roads.load()["session_wait_line"]
@@ -941,8 +1173,8 @@ def test_an_engine_that_only_looks_leaves_nothing_behind(desk):
 
 
 def test_a_kill_before_every_line_this_part_writes_changes_nothing(whole):
-    """No credits, a photo that is not there yet, a No and then a Yes to money, with an engine that
-    dies before its second line of pauses.py every time: every state in between is seen."""
+    """No credits, a No and then a Yes to money, and a slow picture, with an engine that dies before
+    its second line of pauses.py every time: every state in between is seen."""
     order = {"spend_limit_usd": 1.5 * price()}
     place = whole(order=FULL, kills=(), workers=9, dies=2, script={
         "money-more": ["No", 60], "money-more-2": ["Yes", 60]})
@@ -967,6 +1199,8 @@ def test_a_kill_before_every_line_this_part_writes_changes_nothing(whole):
     assert {n: len(place.kie.taken(n)) for n in ("clip-01", "clip-02", "place-02")} == {
         "clip-01": 1, "clip-02": 1, "place-02": 2}
     assert not any(i.get("possible_double_send") for i in run.items.values())
-    assert sorted(run.decisions) == ["credits", "money-more", "money-more-2"]
-    assert [three_parts(said(a)) for a in place.chat() if said(a)] == [True, True]
-    assert sorted(x["pause"] for x in place.lines(roads.RECORD)) == ["credits", "money-more-2"]
+    # the No ends the question about credits, and after the Yes there are still none
+    assert sorted(run.decisions) == ["credits", "credits-2", "money-more", "money-more-2"]
+    assert [three_parts(said(a)) for a in place.chat() if said(a)] == [True] * 3
+    assert sorted(x["pause"] for x in place.lines(roads.RECORD)) == [
+        "credits", "credits-2", "money-more-2"]
