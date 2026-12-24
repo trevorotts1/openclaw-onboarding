@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 """test_model_plan.py -- the client's model choice is the client's.
 
+SUPERSEDED IN PART: no intake question asks the client for a model plan
+-- Presentation Dept spec R49 "The person is never asked which one", R25
+"No question that needs a model id typed in", R61 "No model id, limit or
+price is typed into the runner's code" (read live). The three real-driver
+merged-turn tests and the 23-turn bank test were removed with the bank;
+model names are still read live, proven in this file by
+`test_the_intake_variant_records_the_clients_own_wired_model` (the same
+word records a different client's own wired id) and by `_default_route_for`
+reading `CAPABILITY_CANDIDATES` itself.
+
+
 OPERATOR REQUIREMENT (2026-09-04, verbatim):
     "whatever is forcing this thing to use DeepSeek V4.1 Flash, I don't want to be
      forced to do anything. So as a client should be able to choose whatever
@@ -599,120 +610,23 @@ def _driver(run_dir, cfg, qid, text):
         capture_output=True, text=True, env=env)
 
 
-def test_the_real_driver_records_a_model_plan_from_one_merged_turn(tmp_path):
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
-    (cfg / resource_profile.PROFILE_FILENAME).write_text(
-        json.dumps({".schema_version": 1, "providers": {
-            "deepseek-direct": _wired("deepseek-direct",
-                                      ["deepseek-flash", "deepseek-v4.1-flash"]),
-            "ollama-cloud": _wired("ollama-cloud", ["glm-5.3-flash"]),
-        }}, indent=2), encoding="utf-8")
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    proc = _driver(run_dir, cfg, "resource_plan",
-                   "plan: v4-flash; workhorse: deepseek-flash@deepseek-direct; "
-                   "qc: glm-5.3-flash@ollama-cloud; thinking: max")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+def test_pages_carries_no_model_id_question():
+    """R49/R25/R61: the one question file asks nobody for a model id.
 
-    plan = json.loads((cfg / resource_profile.PROFILE_FILENAME)
-                      .read_text(encoding="utf-8"))["model_plan"]
-    assert plan["workhorse"] == {"provider": "deepseek-direct",
-                                 "model": "deepseek-flash"}
-    assert plan["judge"] == {"provider": "ollama-cloud", "model": "glm-5.3-flash"}
-    assert plan["thinking"] == "max"
-    assert plan["source"] == "interview"
-
-    ledger = json.loads((run_dir / "working" / "interview" /
-                         "intake_ledger.json").read_text(encoding="utf-8"))
-    entries = ledger["entries"]
-    for key, expected in (("WORKHORSE_MODEL", "deepseek-flash@deepseek-direct"),
-                          ("QC_MODEL", "glm-5.3-flash@ollama-cloud"),
-                          ("THINKING_MODE", "max")):
-        assert key in entries, sorted(entries)
-        assert entries[key]["value"] == expected, (key, entries[key])
-    assert entries["REASONING_MODEL"]["value"] == ""
-
-
-def test_the_real_driver_preserves_a_workhorse_across_separate_answers(tmp_path):
-    """PD-TEST-064 through the REAL driver and two SEPARATE process
-    invocations -- the shape production actually uses, where the intake asks
-    each model-plan subfield in its own turn. The second answer declares only
-    the judge; the workhorse the FIRST answer declared must still be retained
-    in the store, because that slot is what the Command Center operator
-    contract is re-validated against."""
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
-    (cfg / resource_profile.PROFILE_FILENAME).write_text(
-        json.dumps({".schema_version": 1, "providers": {
-            "deepseek-direct": _wired("deepseek-direct",
-                                      ["deepseek-flash", "deepseek-v4.1-flash"]),
-            "ollama-cloud": _wired("ollama-cloud", ["glm-5.3-flash"]),
-        }}, indent=2), encoding="utf-8")
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-
-    first = _driver(run_dir, cfg, "resource_plan",
-                    "workhorse: deepseek-flash@deepseek-direct")
-    assert first.returncode == 0, first.stdout + first.stderr
-    second = _driver(run_dir, cfg, "resource_plan",
-                     "qc: glm-5.3-flash@ollama-cloud; thinking: max")
-    assert second.returncode == 0, second.stdout + second.stderr
-
-    plan = json.loads((cfg / resource_profile.PROFILE_FILENAME)
-                      .read_text(encoding="utf-8"))["model_plan"]
-    assert plan["workhorse"] == {"provider": "deepseek-direct",
-                                 "model": "deepseek-flash"}, plan
-    assert plan["judge"] == {"provider": "ollama-cloud", "model": "glm-5.3-flash"}
-    assert plan["thinking"] == "max"
-
-
-def test_the_real_driver_refuses_an_unwired_model_at_intake(tmp_path):
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
-    (cfg / resource_profile.PROFILE_FILENAME).write_text(
-        json.dumps({".schema_version": 1, "providers": {
-            "deepseek-direct": _wired("deepseek-direct",
-                                      ["deepseek-flash", "deepseek-v4.1-flash"]),
-        }}, indent=2), encoding="utf-8")
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    proc = _driver(run_dir, cfg, "resource_plan",
-                   "workhorse: nope@deepseek-direct")
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    err = json.loads(proc.stdout.strip().splitlines()[-1])["error"]
-    assert "not in deepseek-direct's wired inventory" in err
-    assert "deepseek-flash" in err
-    stored = json.loads((cfg / resource_profile.PROFILE_FILENAME)
-                        .read_text(encoding="utf-8"))
-    assert "model_plan" not in stored, "a refused answer must not half-land"
-
-
-def test_the_bank_still_carries_exactly_twenty_three_turns():
-    """Trevor ruling, binding: the model-choice fields EXTEND the existing
-    resource_plan turn. They never add a 24th.
-
-    The client RUN MODE (FIX 11 ultra|standard|economy) joined this same turn
-    under the same ruling -- as a sixth labelled SUBFIELD of turn 9, not as a
-    turn of its own. max_turns and the merged-turn count below are the ceiling
-    that ruling pins, and they are unchanged."""
-    bank = json.loads((SCRIPTS.parent / "intake" / "deck-intake-questions.json")
-                      .read_text(encoding="utf-8"))
-    assert bank["conversation_contract"]["one_answer_field_per_question"] is True
-    turns = [q for q in bank["questions"] if q.get("kind") == "merged"]
-    assert len(turns) == 23, [q["id"] for q in turns]
-    rp = [q for q in bank["questions"] if q["id"] == "resource_plan"][0]
-    # FIX 61.2: deepseek_variant and openrouter_model join as subfields 7-8.
-    # PD-013: build_settings_choice leads the turn so the client answers ONE
-    # question about build settings instead of eight about models. It is a
-    # subfield of turn 9, never a 24th turn -- the ruling above still holds.
-    assert set(rp["subfields"]) == {"build_settings_choice", "resource_plan",
-                                    "workhorse_model",
-                                    "reasoning_model", "qc_model",
-                                    "thinking_mode", "run_mode",
-                                    "deepseek_variant", "openrouter_model", "ollama_plan"}
-    assert "model@provider" in rp["prompt"]
-    assert "API key" in rp["prompt"] and "endpoint" in rp["prompt"]
+    The old merged `resource_plan` turn (model subfields, FIX 61.2/PD-013)
+    is gone; `pages/questions.json` carries no model-choice row and no
+    subfields at all. `run_mode` survives as the Speed row -- an execution
+    axis, not a model declaration.
+    """
+    pages = json.loads((SCRIPTS.parent / "intake" / "interview-app" / "pages"
+                        / "questions.json").read_text(encoding="utf-8"))
+    rows = pages["questions"]
+    ids = {q["id"] for q in rows}
+    banned = {"resource_plan", "workhorse_model", "reasoning_model", "qc_model",
+              "thinking_mode", "deepseek_variant", "openrouter_model",
+              "ollama_plan", "provider_plan", "build_settings_choice"}
+    assert not (ids & banned), sorted(ids & banned)
+    assert all("subfields" not in q for q in rows)
 
 
 # ---------------------------------------------------------------------------
