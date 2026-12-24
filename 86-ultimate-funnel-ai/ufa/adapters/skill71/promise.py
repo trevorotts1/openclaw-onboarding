@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .asking import visible_text
 
+PLAIN_QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 TAG_RE = re.compile(r"<[^>]+>")
 CTA_RE = re.compile(
     r"<(a|button)\b([^>]*\bclass\s*=\s*[\"'][^\"']*\bsl-cta\b[^\"']*[\"'][^>]*)>(.*?)</\1\s*>", re.I | re.S)
@@ -29,6 +30,12 @@ PROOF_STRIP_RE = re.compile(r"\bdata-block\s*=\s*[\"']proof-strip[\"']", re.I)
 
 def _fold(text):
     return " ".join(str(text or "").replace("’", "'").replace("‘", "'").split()).casefold()
+
+
+def ad_promise(brief):
+    """The ad's promise as Skill 71's conversion_plan.py spells it: plain quotes, single spaces. None without one."""
+    said = (brief or {}).get("promise")
+    return (" ".join(said.translate(PLAIN_QUOTES).split()) or None) if isinstance(said, str) else None
 
 
 def words(text):
