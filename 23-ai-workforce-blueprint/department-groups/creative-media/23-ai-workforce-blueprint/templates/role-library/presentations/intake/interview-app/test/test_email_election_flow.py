@@ -71,52 +71,31 @@ def _assemble(answers):
 
 
 def _build_payload():
-    std_path = _PRESENTATIONS / "intake" / "deck-intake-questions.json"
-    ups_path = _PRESENTATIONS / "intake" / "upsell-questions.json"
-    std = json.loads(std_path.read_text(encoding="utf-8"))
-    questions = list(std.get("questions", []))
-    if ups_path.is_file():
-        questions += json.loads(ups_path.read_text(encoding="utf-8")).get("questions", [])
-    questions += list(bqp.APP_ONLY_QUESTIONS.values())
-    return bqp.build_curated_payload("RUNTEST", {"questions": questions},
-                                     bqp.DEFAULT_CURATED, std.get("storeTarget"))
+    # Today's one question file (spec R57, 02-SPEC.md:422); the old bank
+    # files are deleted on purpose.
+    doc = json.loads((_APP_DIR / "pages" / "questions.json").read_text(encoding="utf-8"))
+    return bqp.build_pages_payload("RUNTEST", doc)
 
 
 class TestPayloadMintsThePair(unittest.TestCase):
     def test_pair_present_in_lockstep(self):
+        # Spec removed the declined-reason follow-up:
+        # 04-INTERVIEW-AND-DECISIONS.md line 380 ("Dropped (owner decision
+        # D4)"). Today's toggle is a hidden row derived from the emails
+        # tick on deliverables, at the same canonical storeOn path. The
+        # writer/gate half below still carries a supplied reason verbatim.
         payload = _build_payload()
         ids = [q["id"] for q in payload["questions"]]
         self.assertIn("want_email_sequences", ids)
-        self.assertIn("email_sequences_declined_reason", ids)
-        self.assertEqual(ids.index("email_sequences_declined_reason"),
-                         ids.index("want_email_sequences") + 1)
+        self.assertNotIn("email_sequences_declined_reason", ids)
         by_id = {q["id"]: q for q in payload["questions"]}
         toggle = by_id["want_email_sequences"]
         self.assertEqual(toggle["storeOn"],
                          "pre_presentation_capture.WANT_EMAIL_SEQUENCES")
-        self.assertEqual(toggle["default"], "no")
-        followup = by_id["email_sequences_declined_reason"]
-        self.assertEqual(followup["storeOn"],
-                         "pre_presentation_capture.EMAIL_SEQUENCES_DECLINED_REASON")
-        self.assertEqual(followup["conditional_on"],
-                         {"id": "want_email_sequences", "equals": "no"})
-        # PD-933 / PD-014: an opt-in that DEFAULTS to "no" owes no reason,
-        # so the follow-up is optional and asked only after an earlier YES.
-        # The required canonical field is the election TOGGLE itself (see
-        # the module docstring), so the toggle is the owner the next line
-        # pins. The follow-up's new optional shape is pinned here so the
-        # change is proven, not silently dropped.
-        # Ask gating lives on the bank flag + driver validation (required false,
-        # block_gate false, ask_only_if_previously_wanted true) rather than a
-        # projected ask_if: an ask_if of equals-yes can never coexist with the
-        # conditional_on equals-no half, so it made the first-decline ask
-        # impossible. See test_one_question_intake PD-014 note.
-        self.assertFalse(followup["required"])
-        self.assertFalse(followup["block_gate"])
-        self.assertTrue(followup["ask_only_if_previously_wanted"])
-        self.assertNotIn("ask_if", followup)
-        reason = toggle
-        self.assertTrue(reason["required"])
+        self.assertTrue(toggle["hidden"])
+        self.assertEqual(toggle["from_tick"], "emails")
+        self.assertTrue(toggle["required"])
+        self.assertIn("emails", by_id["deliverables"]["allowed_values"])
 
 
 class TestHostedRoundTrip(unittest.TestCase):
