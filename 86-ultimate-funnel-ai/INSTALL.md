@@ -114,7 +114,8 @@ folder. Settings, secrets and other skills' folders are never written by this sk
    `GOHIGHLEVEL_ALLOWED_LOCATION_IDS` and `GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN`.
    Optional, each with the job that needs it: the other skills in the table below,
    `KIE_API_KEY` for ad pictures, `MISSION_CONTROL_URL` with `MC_API_TOKEN` for
-   Command Center's approvals and board cards, and `UFA_MODEL_ROLES` for the models.
+   Command Center's approvals and board cards, `COMPANY_SLUG` (Command Center's own company
+   name for this client) for `follow_up.draft`, and `UFA_MODEL_ROLES` for the models.
    A missing optional one switches off that job only, and the engine says so by name.
    Hosting is never a prerequisite: no hosting account, no hosting token and no Skill 8.
 

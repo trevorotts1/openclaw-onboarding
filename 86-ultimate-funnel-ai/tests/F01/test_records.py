@@ -246,6 +246,18 @@ class TestPlanAnswersField(RecordCase):
                 records.check_shape("approval_request", {**base, "plan_answers": answers})
 
 
+class TestPlanLength(RecordCase):
+    """F60FU4: a plan holds the owner's whole words, still on one line; the lines around it stay short."""
+
+    def test_a_plan_is_one_line_of_up_to_2500_characters(self):
+        base = shape("approval_request")
+        for plan in ("a" * 301, "a" * 2500):
+            self.assertEqual(plan, records.check_shape("approval_request", {**base, "plan": plan})["plan"])
+        for wrong in ({"plan": "a" * 2501}, {"plan": "two\nlines"}, {"plan": ""}, {"audience": "a" * 301}, {"undo": "a" * 301}):
+            with self.assertRaises(records.ContractError, msg=str(wrong)[:40]):
+                records.check_shape("approval_request", {**base, **wrong})
+
+
 class TestBoardFields(RecordCase):
     """F01-A7"""
     FIVE = {"stage": "pages", "stage_state": "working", "approval_id": "approval-1", "result_ref": "runs/run-a/solo/r1.html", "origin": {"door": "chat"}}

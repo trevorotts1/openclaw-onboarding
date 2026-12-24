@@ -7672,6 +7672,44 @@ def _repoint_dead_jobs(box, receipt):
     return len(moved_all)
 
 
+def _repoint_dead_bindings(box, receipt):
+    """U35: move every binding whose owner is not live to the live agent on record for it.
+
+    A fold moves only the bindings of the agent it folds, so a binding left on an id
+    that is already gone kept condition 4 red on every run. The target is the head this
+    receipt folded the id into, else ``_job_target_for`` (legacy CEO id, alias map); an
+    id with neither, or one the client owns, is left for the proof to name. The move is
+    undone with its retired row, or by a full rollback when the id has none
+    (``receipt['bindings_repointed']``). Never deletes a binding. Returns moved count."""
+    cfg = box.maybe_cfg() or {}
+    live = _live_ids_lower(cfg)
+    moved = 0
+    for owner in sorted({_binding_owner(b) for b in cfg.get("bindings") or []}):
+        low = owner.lower()
+        if not low or low in live or (
+                roster is not None and roster._client_owned_ids(box.st(), {low: (owner, None)})):
+            continue
+        row = next((r for r in receipt.get("retired") or [] if isinstance(r, dict) and r.get("done")
+                    and not r.get("restored") and str(r.get("id") or "").lower() == low), None)
+        head = str((row or {}).get("head") or "")
+        target = head if head.lower() in live else _job_target_for(owner, live, _ceo_id(cfg))
+        if not target:
+            continue
+        store, key = (receipt, "bindings_repointed") if row is None else (row, "bindings_moved")
+        kept = list(store.get(key) or [])
+
+        def journal(planned):  # on disk before the settings write (Z06-D4); a retried move is one record
+            again = {(r["key"], r["index"]) for r in planned}
+            store[key] = [r for r in kept if (r.get("key"), r.get("index")) not in again] + planned
+            flush_receipt(box, receipt)
+
+        ok, why, rows = _move_bindings(box, owner, target, journal=journal)
+        if not ok:
+            raise Failed(why)
+        moved += len(rows)
+    return moved
+
+
 def _board_path(box):
     """The Command Center board, or None when there is none or two boards cannot be told apart
     (the routing walk and the proof name them; nothing is written to either)."""
@@ -8133,6 +8171,9 @@ def _reconcile_receipt_rows_with_live(box, receipt):
             _mark_row_restored(row, now)
             _drop_obligation(box, aid, archived_to)
             changed.append(aid)
+    if changed:
+        print("%s live again with its own folder since it was retired, receipt row marked restored: %s"
+              % (P, ", ".join(changed)))
     return changed
 
 
@@ -8370,18 +8411,28 @@ def _reconcile_before_gate(box, receipt):
         cards and settles the head rows (receipt cc_tasks_moved / cc_rebound);
       * scheduled jobs: every job owned by a non-live id is re-pointed to its
         live successor (alias map / live CEO) through _move_jobs' own proof
-        (receipt jobs_moved).
-    Never deletes a card, task or job. Reconcile failures are named and left to
+        (receipt jobs_moved);
+      * bindings: every binding naming a non-live id follows its owner the same way
+        (_repoint_dead_bindings).
+    Never deletes a card, task, job or binding. Reconcile failures are named and left to
     the walk to report; they never raise out of the gate. Returns a summary
     dict (moved counts + errors)."""
-    out = {"cc_tasks_moved": 0, "jobs_moved": 0, "error": ""}
+    out = {"cc_tasks_moved": 0, "jobs_moved": 0, "bindings_moved": 0, "error": ""}
+    try:
+        out["bindings_moved"] = _repoint_dead_bindings(box, receipt)
+        if out["bindings_moved"]:
+            print("%s reconcile: re-pointed %d binding(s) off non-live ids"
+                  % (P, out["bindings_moved"]))
+    except Exception as exc:  # noqa: BLE001 - a binding write never raises out of the gate
+        out["error"] = "binding repoint: %s" % exc
+        print("%s warn: %s" % (P, out["error"]))
     if repair is None:
         return out
     try:
         db = repair.find_cc_db(box.root, box.st())
         if db:
             print("%s command center board: %s" % (P, _board_line(repair.board_choice(box.root) or {"path": db})))
-            res = repair.reconcile_cc(db, box.cfg(), box.st())
+            res = repair.reconcile_cc(db, box.cfg(), box.st(), receipt=receipt)
             for k, v in (res.get("was") or {}).items():
                 receipt.setdefault("cc_rebound", {}).setdefault(k, v)
             _record_cc_tasks(receipt, res)
@@ -8394,8 +8445,8 @@ def _reconcile_before_gate(box, receipt):
                       % (P, int(res.get("tasks_left") or 0)))
             flush_receipt(box, receipt)
     except Exception as exc:  # noqa: BLE001 - a board write never raises out of the gate
-        out["error"] = "cc reconcile: %s" % exc
-        print("%s warn: %s" % (P, out["error"]))
+        out["error"] = (out["error"] + "; " if out["error"] else "") + "cc reconcile: %s" % exc
+        print("%s warn: cc reconcile: %s" % (P, exc))
     try:
         out["jobs_moved"] = _repoint_dead_jobs(box, receipt)
         if out["jobs_moved"]:
@@ -8463,7 +8514,7 @@ def _routing_unresolved(box):
             if db:
                 out += ["board:%s" % s for s in repair.board_unresolved(db, cfg, state=box.st())]
                 if hasattr(repair, "cc_stale_refs"):
-                    stale = repair.cc_stale_refs(db, cfg, state=box.st())
+                    stale = repair.cc_stale_refs(db, cfg, state=box.st(), receipt=box.rc())
                     out += ["card:%s" % row[1] for row in stale.get("dead_bound") or ()]
                     out += ["task:%s" % row[1] for row in stale.get("tasks_on_dead_cards") or ()]
                     out += ["card:%s" % row[1] for row in (stale.get("live_id_on_two_cards") or ()) if isinstance(row, (list, tuple)) and len(row) > 1]
@@ -8594,7 +8645,7 @@ def _fix_board_link(box, receipt, slug):
     if str(slug).lower() == "ceo" or group.lower() == "ceo":
         # U2: the CEO row is answered by the live CEO card the reconcile binds (the
         # channel-bound agent, never the literal CEO_ID/main). Reconcile is the fix.
-        res = repair.reconcile_cc(db, box.cfg(), box.st())
+        res = repair.reconcile_cc(db, box.cfg(), box.st(), receipt=receipt)
         for k, v in (res.pop("was", None) or {}).items():
             receipt.setdefault("cc_rebound", {}).setdefault(k, v)
         _record_cc_tasks(receipt, res)
@@ -8617,7 +8668,7 @@ def _fix_board_link(box, receipt, slug):
         if not repair.group_row_archived(db, group):
             # Rule 6: the head is live, so bind the board's rows to it (the repair step that
             # normally does this may not have been reached).
-            res = repair.reconcile_cc(db, box.cfg(), box.st())
+            res = repair.reconcile_cc(db, box.cfg(), box.st(), receipt=receipt)
             for k, v in (res.pop("was", None) or {}).items():
                 receipt.setdefault("cc_rebound", {}).setdefault(k, v)
             _record_cc_tasks(receipt, res)
@@ -8930,7 +8981,7 @@ def _finish_repair(box, receipt):
         try:
             db = repair.find_cc_db(box.root, box.st())
             if db:
-                cc_result = repair.reconcile_cc(db, box.cfg(), box.st())
+                cc_result = repair.reconcile_cc(db, box.cfg(), box.st(), receipt=receipt)
                 done = ("grouped", "head_rows", "rebound", "ceo_card", "headed", "rehomed", "cards_made",
                         "cards_retired", "tasks_assigned")
                 cc_changed = bool(cc_result.get("tasks_moved") or any(cc_result.get(k) for k in done))
@@ -9651,6 +9702,9 @@ def _do_convert(box):
                          reason="retired-folder catch-up failed: %s" % exc,
                          plan=plan2)
         _state_update(box, lambda st: st.update({MARKER_KEY: MARKER, PHASE_KEY: "retired"}))
+        # U35: live == expected holds here, so a done row that is live names an agent put back since: it
+        # stays, exactly as in _finish_verified, or proof check 3 refuses this run and only the next one ends.
+        _reconcile_receipt_rows_with_live(box, receipt)
         _migrate_convert_retired(box, receipt)  # D2 one-time
         receipt["completed"] = True
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
@@ -10079,6 +10133,12 @@ def do_rollback(box, remove_heads=False, only=None):
             if jkey and old_owner and _openclaw() is not None:
                 _cron_repoint(jkey, old_owner, box)
         receipt.pop("jobs_repointed", None)
+        try:  # U35: the same for bindings
+            for moved_b in receipt.get("bindings_repointed") or []:
+                _bindings_undo(box, moved_b["from"], [moved_b])
+            receipt.pop("bindings_repointed", None)
+        except (Failed, ValueError) as exc:  # the record stays for a retry
+            print("%s warn: binding restore failed: %s" % (P, exc))
     flush_receipt(box, receipt)
     print("%s rolled-back restored=%d removed=%d" % (P, restored, removed))
     ok_gw, why = _prove_rollback(box, receipt, only)
@@ -10244,12 +10304,12 @@ def _prove_board(box):
     cfg = box.maybe_cfg() or {}
     try:
         if hasattr(repair, "cc_stale_refs"):
-            stale = repair.cc_stale_refs(db, cfg, state=box.st()) or {}
+            stale = repair.cc_stale_refs(db, cfg, state=box.st(), receipt=box.rc()) or {}
             out["dead_bound"] = list(stale.get("dead_bound") or [])
             out["tasks_on_dead_cards"] = list(stale.get("tasks_on_dead_cards") or [])
             out["live_id_on_two_cards"] = list(stale.get("live_id_on_two_cards") or [])
         out["board_unresolved"] = list(repair.board_unresolved(db, cfg, state=box.st()) or [])
-        out["gaps"] = repair.cc_head_gaps(db, cfg)
+        out["gaps"] = repair.cc_head_gaps(db, cfg, receipt=box.rc())
         out["checked"] = True
     except Exception as exc:  # noqa: BLE001 - an unreadable board cannot be proven
         out["case"], out["why"] = "unproven", "board unread: %s [%s]" % (exc, out["board"])
@@ -10386,8 +10446,9 @@ def _prove_checks(box):
       8 unknown_agents listed (does not fail);
       9 Command Center matches the roster, EVERY company counted: each live
         workspace is headed by an active card bound to a live agent, each live
-        agent has exactly one active card, and no active card the app itself
+        agent has exactly one active card, and no active card of ours the app itself
         would retire is left. The board's path and the rule that chose it are printed.
+        A card nothing proves ours (U35) fails neither 5 nor 9: it is printed as a warning.
 
     On a box PROVEN to have no Command Center (cc_presence "none") 5 and 9 do not apply: they
     carry ok None, are counted as not applicable and never as passed, and are left out of the
@@ -10498,7 +10559,8 @@ def prove_consolidated(box, as_json=False):
     condition 9 already fails on the inactive head or the duplicate -- so a roll
     can flag the limit per box even while the count is the only signal.
     Always prints which case applied too: no Command Center on this box, the board
-    and the rule that chose it, or present but unproven and why."""
+    and the rule that chose it, or present but unproven and why.
+    With a board it also prints the cards of unknown origin (U35): a warning, never a verdict."""
     passed, applicable, result, board = _prove_checks(box)
     if as_json:
         print(json.dumps(result, indent=2, sort_keys=True))
@@ -10509,6 +10571,9 @@ def prove_consolidated(box, as_json=False):
         print("command-center: %s" % _case_line(board))
         tw = result.get("two_workspace_cards") or []
         if board["checked"]:
+            unknown = board["gaps"]["unknown_cards"]
+            print("unknown-cards: %d%s" % (len(unknown), " WARNING: no live agent answers these and nothing proves "
+                  "they are ours, so they were left as they are: %s" % ", ".join(unknown) if unknown else ""))
             print("two-workspace-cards: %d%s" % (len(tw), (" " + "; ".join(
                 "%s: %s" % (agent, ", ".join("%s [%s] card=%s active=%d" % tuple(e) for e in entries))
                 for agent, entries in tw)) if tw else ""))

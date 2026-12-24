@@ -82,6 +82,22 @@ class TestNamesAndPlainNames(unittest.TestCase):
             update_calls = w.recipe_calls("pages.install_code")
             self.assertEqual(0, len(update_calls), "the block whose hash did not change is not sent again")
 
+    def test_the_pages_own_funnel_step_is_kept_as_skill6_read_it_and_never_guessed(self):
+        def install(w):
+            w.seed_page_revision(SMALL)
+            done = w.module.handle(w.install_ask())
+            self.assertEqual("done", done["state"], done["message"])
+            return done["message"], w.store.get("client-a", "funnel_step", "run-a:solo")
+        with World() as w:
+            message, kept = install(w)
+            self.assertEqual({"step_id": "step-1", "page_name": "Solo owners"}, kept["body"])
+            self.assertNotIn("could not be read", message)
+        with World() as w:
+            w.fake.page_step = {"step_id": None, "page_name": "Solo owners"}
+            message, kept = install(w)
+            self.assertIsNone(kept)
+            self.assertIn("no test can start on it", message)
+
     def test_a_form_step_with_an_activation_block_is_refused_before_any_skill6_call(self):
         with World() as w:
             base = w.ask("convert_flow.form_step")

@@ -333,6 +333,14 @@ class TestBeforeStateOwnershipAndScope(RestoreCase):
         self.assertEqual([], put_back["approval_refs"])
         self.assertEqual(["approval-1"], publish["approval_refs"])
 
+    def test_a_change_of_words_is_put_back_by_the_release_it_left(self):
+        # what page.change_text writes: the stored file it changed, and `applied`, though nothing was sent live
+        world = World(self)
+        world.store.put("release", {**world.release, "revision": 2, "state": "applied", "before": {**world.release["before"], "page": world.html_kept}})
+        result = world.restore()
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual(["page.put_back", "page.publish"], [c["action"] for c in world.skill06.handled])
+
     def test_a_restore_without_the_owners_yes_is_refused_and_sends_nothing(self):
         world = World(self)
         result = world.restore(approval_refs=[])

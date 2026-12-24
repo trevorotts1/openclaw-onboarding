@@ -11,16 +11,19 @@ import hmac
 import json
 import os
 import re
+import shutil
 import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 
 _COMMON = "common.json"
+WORKER_SECONDS = 900  # what Skill 71 gives its own reviewer
 _SECRET_SETTING = re.compile(r"(?i)(token|secret|password|passwd|api_?key|private_key|authorization|cookie)")
 
 
@@ -45,8 +48,10 @@ class OpenClawHost:
         self.view = view
         self._connector = connector
         self._http = http or _urllib_request
-        self._message_sender = message_sender
-        self._worker_starter = worker_starter
+        # `openclaw` is asked only on a box OpenClaw is set up on: a scratch folder reaches nobody.
+        ready = (self._home / "openclaw.json").is_file() and shutil.which("openclaw")
+        self._message_sender = message_sender or (self._tell_the_owner if ready else None)
+        self._worker_starter = worker_starter or (self._run_a_worker if ready else None)
         self._models = dict(models or {})
         self._cc_url = command_center_url
         self._store_path = Path(store_path) if store_path else None
@@ -162,6 +167,8 @@ class OpenClawHost:
             raise NotAvailable("these settings are missing on this machine: " + ", ".join(missing))
         given = {name: self._settings[name] for name in (*settings, *optional_settings) if self._settings.get(name)}
         env = {"PATH": os.environ.get("PATH", os.defpath)}
+        if self._settings.get("HOME"):  # the skills' own scripts find their tools and settings under it
+            env["HOME"] = self._settings["HOME"]
         env.update(environment or {})
         env.update(given)
         try:
@@ -237,6 +244,45 @@ class OpenClawHost:
                     "line": "The worker runner gave no new session; two workers never share one."})
             self._worker_sessions.add(session_id)
         return records.check_shape("worker", started)
+
+    def _openclaw(self, argv, *, folder=None, timeout_seconds=120, **environment):
+        """One `openclaw` command, with the box's own OpenClaw settings: it reads its keys itself."""
+        own = {name: value for name, value in self._settings.items() if name.startswith("OPENCLAW_") and isinstance(value, str)}
+        return self.run_child(["openclaw", *argv], environment={**own, **environment}, folder=folder, timeout_seconds=timeout_seconds)
+
+    def _run_a_worker(self, client_id, run_id, role, instructions):
+        """One Skill 71 worker session, the way Skill 71 starts its own reviewer. It has ended when this returns."""
+        session, folder = f"ufa-{role}-{uuid.uuid4().hex}", self.run_folder(client_id, run_id)
+        kept = self.keep_file(client_id, run_id, f"workers/{session}.md", f"The run folder is {folder}\n\n{instructions}\n".encode("utf-8"))
+        named = {"SKILL71_REVIEWER_SESSION": session} if role == "reviewer" else {}
+        done = self._openclaw(["agent", "--local", "--session-id", session, "--message-file", str(self._workspace() / kept)],
+                              folder=folder, timeout_seconds=WORKER_SECONDS, OPENCLAW_SESSION_ID=session, **named)
+        if done["timed_out"] or done["exit_code"]:
+            return {"session_id": None, "state": "unavailable",
+                    "line": "The worker session did not end in time." if done["timed_out"] else f"The worker session ended with code {done['exit_code']}."}
+        return session
+
+    def _tell_the_owner(self, client_id, text, message_key):
+        """The owner's own chat, found by the box's one resolver, which never answers with an operator's."""
+        resolver = Path(__file__).resolve().parents[4] / "shared-utils/resolve-owner-chat.sh"
+        found = self.run_child(["bash", "-c", 'source "$1" && resolve_owner_chat_id', "ufa", str(resolver)],
+                               optional_settings=("OPENCLAW_OWNER_CHAT_ID",), timeout_seconds=30)
+        chat = found["output"].strip()
+        if found["exit_code"] or not chat:
+            return {"state": "unavailable", "line": "This box names no chat of the owner."}
+        # Every command and tick is a process of its own, so what was said is kept on disk: one key is sent once.
+        said = self._home / "ufa/owner-messages" / hashlib.sha256(f"{client_id}\n{message_key}".encode("utf-8")).hexdigest()
+        said.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with said.open("x", encoding="utf-8") as mark:
+                mark.write("unknown")
+        except FileExistsError:
+            return said.read_text(encoding="utf-8") or "unknown"
+        done = self._openclaw(["message", "send", "--channel", "telegram", "--target", chat, "--message", text])
+        if done["timed_out"] or done["exit_code"]:
+            return "unknown"
+        said.write_text("sent", encoding="utf-8")
+        return "sent"
 
     def message_owner(self, client_id, text, *, message_key):
         _named(client_id)

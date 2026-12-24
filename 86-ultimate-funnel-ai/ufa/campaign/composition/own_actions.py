@@ -10,10 +10,13 @@ from datetime import timedelta
 from ufa.campaign.admatch import build_brief
 from ufa.campaign.commands import events
 from ufa.campaign.commands.connect import CONNECT_COMMAND
+from ufa.campaign.commands.own_actions import quoted
+from ufa.campaign.handoffs import sop07
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import Refusal
+from ufa.experiments.evaluate.decision import evidence_file
 
-from .joins import quality_cutoff
+from .joins import quality_cutoff, split_reading
 
 
 def _ref(name, file="common.json"):
@@ -43,7 +46,13 @@ INPUTS = {
     "quiz.build": _object(["questions", "brand_file"], questions=OBJECTS, brand_file=FILE, title=LINE, intro=LINE),
     "quiz.install": _object(funnel_id=ID, funnel_name=LINE, page_name=LINE, path=LINE, seo=OBJECT),
     "quiz.publish": _object(["page_id"], page_id=ID),
+    "test.give_numbers": _object(["experiment_id", "numbers"], experiment_id=ID, numbers={
+        "type": "array", "minItems": 2, "maxItems": 2, "items": _ref("test_numbers", "shapes.json")}),
     "test.decide": _object(["experiment_id"], experiment_id=ID),
+    "page.unlock": _object(["page_key"], page_key=ID),
+    "follow_up.review": _object(["page_key", "review"], page_key=ID, review=OBJECT),
+    "full_funnel.mark": _object(["stage", "status"], stage={"enum": list(sop07.STAGES)}, status={"enum": [*sop07.DONE_STATES, "failed"]},
+                                result_ref=_ref("result_ref"), reason=LINE),
 }
 
 
@@ -119,9 +128,21 @@ class OwnActions:
 
     def _offer_answer(self, command):
         """The owner's answer to one question about the offer; with no value, yes to what was found."""
+        return self.engine.dispatcher.on_the_owners_word(command, lambda: self._offer_words(command), lambda owner: self._offer_answered(command))
+
+    def _offer_words(self, command):
+        """The offer as it stands, and what the owner would be saying about it."""
+        offer, asked = self.engine.intake.offer(command["client_id"], command["run_id"]), command["inputs"]
+        thing = {"kind": "offer", "id": command["run_id"], **({"revision": offer["revision"]} if offer else {})}
+        if "value" in asked:
+            return thing, f"The offer's {asked['name']} is {quoted(asked['value'])}"
+        found = [f for f in (offer["body"]["facts"] if offer else ()) if f["name"] == asked["name"] and f["state"] != "not_found"]
+        if not found:
+            raise Refusal(f"nothing was found for {asked['name']}, so there is nothing to say yes to; ask the owner for its value")
+        return thing, f"The offer's {asked['name']} is " + " and ".join(f"{quoted(f['value'])} (from {quoted(f['source'])})" for f in found)
+
+    def _offer_answered(self, command):
         intake, client_id, run_id, asked = self.engine.intake, command["client_id"], command["run_id"], command["inputs"]
-        if command["principal"]["kind"] != "owner":
-            raise Refusal("only the owner says what is true about the offer")
         if "value" in asked:
             intake.answer(client_id, run_id, asked["name"], asked["value"], command=command)
         else:
@@ -137,8 +158,23 @@ class OwnActions:
         return self._audiences(command, kept, "audiences.propose", "These are the groups I would speak to. Keep, change or drop each one.")
 
     def _audiences_decide(self, command):
-        kept = self.engine.personas.decide(command["client_id"], command["run_id"], command["inputs"]["decisions"], principal=command["principal"])
-        return self._audiences(command, kept, "audiences.confirm", "Your groups are confirmed.")
+        def act(owner):
+            kept = self.engine.personas.decide(command["client_id"], command["run_id"], command["inputs"]["decisions"], principal=owner)
+            return self._audiences(command, kept, "audiences.confirm", "Your groups are confirmed.")
+        return self.engine.dispatcher.on_the_owners_word(command, lambda: self._audience_words(command), act)
+
+    def _audience_words(self, command):
+        """The proposed groups as they stand, and what the owner would be deciding about each one."""
+        kept, said = self.engine.personas.audience_set(command["client_id"], command["run_id"]), []
+        if not kept or kept["body"]["status"] != "proposed":
+            raise Refusal("there are no proposed audiences waiting for the owner; propose audiences first")
+        decisions = sorted(command["inputs"]["decisions"], key=lambda one: one["tag"])
+        if [one["tag"] for one in decisions] != sorted(a["tag"] for a in kept["body"]["audiences"]):
+            raise Refusal("give one keep, change or drop decision for each proposed audience, and for no other")
+        for one in decisions:
+            new = [f"{name.replace('_', ' ')} {quoted(one[name])}" for name in ("new_tag", "name", "angle", "button") if name in one]
+            said.append(f"{one['decision']} {one['tag']}" + (f" ({', '.join(new)})" if new else ""))
+        return {"kind": "audience_plan", "id": kept["record_id"], "revision": kept["revision"]}, "Audiences: " + "; ".join(said)
 
     def _audiences(self, command, kept, step, message):
         self._step(command, step, message)
@@ -201,12 +237,36 @@ class OwnActions:
                                                           **self._who(command), **command["inputs"]))
 
     # ---- one decision on one test ----------------------------------------------------------------------------------------
+    def _test_of(self, command):
+        experiment = self.store.get(command["client_id"], "experiment", command["inputs"]["experiment_id"])
+        if not experiment or experiment["run_id"] != command["run_id"]:
+            raise Refusal("there is no such test in this campaign")
+        return experiment
+
+    def _test_give_numbers(self, command):
+        """The two lines the owner read in Convert & Flow's Stats tab, kept by F42 with their date once the owner says they are right."""
+        lines = {line["version"]: line for line in command["inputs"]["numbers"]}
+
+        def read():
+            experiment = self._test_of(command)
+            if set(lines) != {"A", "B"} or any(None in line.values() for line in lines.values()):
+                raise Refusal("give the visits and the sign-ups of version A and of version B")
+            return ({"kind": "experiment", "id": experiment["experiment_id"], "revision": experiment["revision"]},
+                    f"Convert & Flow's Stats tab for the page {experiment['route']['page_key']} shows " + " and ".join(
+                        f"version {v}: {lines[v]['visits']} visits and {lines[v]['sign_ups']} sign-ups" for v in "AB"))
+
+        def act(owner):
+            experiment = read()[0]
+            kept = self.engine.split.owner_given_numbers(command["client_id"], command["run_id"], experiment["id"],
+                                                         [lines["A"], lines["B"]], given_at=self._at())
+            return self._done(command, "The two lines are kept, as given by the owner today.", {
+                "numbers": kept["body"]["numbers"], "given_at": kept["body"]["given_at"]}, observed_version=kept["revision"])
+        return self.engine.dispatcher.on_the_owners_word(command, read, act)
+
     def _test_decide(self, command):
         """F42's numbers and F37's check go to F44. A finished decision is kept once; `finish.promote` reads it."""
         engine, client_id = self.engine, command["client_id"]
-        experiment = self.store.get(client_id, "experiment", command["inputs"]["experiment_id"])
-        if not experiment or experiment["run_id"] != command["run_id"]:
-            raise Refusal("there is no such test in this campaign")
+        experiment = self._test_of(command)
         cohort = self.store.get(client_id, "test_cohort", f"{command['run_id']}:{experiment['experiment_id']}")
         cutoff = cohort["body"].get("cohort_cutoff") if cohort else None
         read = engine.split.handle(records.check("command", {
@@ -220,14 +280,43 @@ class OwnActions:
         now = self._at()
         # With no recorded start F44 answers `wait` before it reads a number, so any one day will do.
         period = {"start": started if started and started < now else records.time_text(engine.now() - timedelta(days=1)), "end": now}
-        reconciliation = engine.reconciliation.reconcile(client_id, command["run_id"], period)
+        reconciliation = engine.reconciliation.reconcile(client_id, command["run_id"], period, convert_and_flow=split_reading(read))
         decision = engine.decisions.decide(experiment, a, b, reconciliation, cutoff=cutoff, **({"started_at": started, "enrollment_ended_at": cutoff} if started and cutoff else {}))
         if decision["verdict"] in ("wait", "repair"):  # kept nowhere: a decision is written once, and this is not one yet
             return self._done(command, decision["reason"], {"verdict": decision["verdict"], "decision_id": None})
         known = self.store.get(client_id, "decision", decision["decision_id"])
         if known:
             return self._done(command, known["reason"], {"verdict": known["verdict"], "decision_id": known["decision_id"]}, evidence=known["evidence"])
-        evidence = engine.host.keep_file(client_id, command["run_id"], f"tests/{experiment['experiment_id']}.json", records.canonical(
+        evidence = engine.host.keep_file(client_id, command["run_id"], evidence_file(experiment), records.canonical(
             {"experiment_id": experiment["experiment_id"], "a": a, "b": b, "reconciliation": reconciliation, "split_read": read["details"]}).encode("utf-8"))
         kept = self.store.put("decision", {**decision, "evidence": evidence})
         return self._done(command, kept["reason"], {"verdict": kept["verdict"], "decision_id": kept["decision_id"]}, evidence=evidence)
+
+    # ---- after a restore that did not verify ---------------------------------------------------------------------------
+    def _page_unlock(self, command):
+        """The live page was read and settled, so the lock the failed page.restore left is lifted."""
+        page_key = command["inputs"]["page_key"]
+        lifted = self.engine.recovery.clear_restore_lock(command["client_id"], command["run_id"], page_key)
+        return self._done(command, f"The page {page_key} may be switched again." if lifted else f"The page {page_key} was not locked.", {"page_key": page_key})
+
+    # ---- work an agent did, put on record ----------------------------------------------------------------------------------
+    def _follow_up_review(self, command):
+        """The independent review of a drafted follow-up. F26 judges it when the follow-up is to be switched on."""
+        kept = self.engine.skill44.record_review(command["client_id"], command["run_id"], **command["inputs"])
+        return self._done(command, "The review of the follow-up is on record.",
+                          {"workflow_id": kept["body"]["workflow_id"], "passed": kept["body"]["passed"], "independent": kept["body"]["independent"]},
+                          observed_version=kept["revision"])
+
+    def _full_funnel_mark(self, command):
+        """How one stage of the whole funnel ended; the stages that waited for it are then written as due."""
+        client_id, run_id, asked, funnel = command["client_id"], command["run_id"], command["inputs"], self.engine.full_funnel
+        stage, status, file = asked["stage"], asked["status"], asked.get("result_ref")
+        if file and not file.startswith("https://"):
+            self.engine.host.fetch_file(client_id, run_id, file)  # a stage is not finished by a file nobody made
+        funnel.mark_stage(client_id, run_id, stage, status, result_ref=file, failure={"reason": asked.get("reason")})
+        due = [one["stage"] for one in funnel.advance(client_id, run_id) if one["queued"]]
+        if status != "failed":
+            self._step(command, sop07.row(stage)["step"], f"Stage {stage} is {status}.")
+        epic = funnel.epic(client_id, run_id)
+        return self._done(command, f"Stage {stage} is {status}. " + (f"Now due: {', '.join(due)}." if due else "No other stage became due."),
+                          {"stage": stage, "status": status, "due": due, "funnel": epic["body"]["status"]}, evidence=file, observed_version=epic["revision"])

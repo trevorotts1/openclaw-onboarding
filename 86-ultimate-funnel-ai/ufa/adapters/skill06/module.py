@@ -17,8 +17,8 @@ from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 from . import blocks, steps as step_actions
 from .bridge import Skill6Bridge, Skill6CallError, clip
-from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, SUCCESS, Ctx,
-                     check_direct, https_ok, id_ok, recipe_error, require_id, safe_name, seo_payload,
+from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, STEP_KIND, SUCCESS, Ctx,
+                     check_direct, https_ok, id_ok, read_back_split, recipe_error, require_id, safe_name, seo_payload,
                      steps_of, time_ok, utcnow)
 
 
@@ -134,6 +134,8 @@ class Skill06:
             raise Skill6CallError("failed", "Skill 6 gave no structured answer.", failure_code="provider_refused",
                                   retry="after_reconcile", recovery="Read what Skill 6 recorded before trying again.")
         status = result.get("status")
+        if read_back_split(operation, result):
+            return result
         if status not in SUCCESS:
             raise recipe_error(operation, result)
         inner = result.get("result", {}).get("status") if isinstance(result.get("result"), dict) else None
@@ -244,6 +246,17 @@ class Skill06:
         if editor_url and "/page-builder/" in editor_url:
             start_url = f"{urlsplit(editor_url).scheme}://{urlsplit(editor_url).netloc}{urlsplit(editor_url).path}"
         return funnel_id, page_id, start_url, funnel_name
+
+    def _store_step(self, command, ctx, page_key, funnel_id, page_id):
+        """Keep the page's own funnel step, which a split test opens. Returns what is wrong, or None."""
+        try:
+            step = self.bridge.page_step(ctx.client_id, ctx.run_id, funnel_id, page_id, command["location_id"])
+        except Skill6CallError as exc:
+            return exc.message
+        if not id_ok(step.get("step_id")) or not isinstance(step.get("page_name"), str) or not step["page_name"].strip():
+            return "Convert & Flow's page list does not name this page's step."
+        self._save_state(ctx, command, STEP_KIND, f"{ctx.run_id}:{page_key}", step)
+        return None
 
     def _html_step(self, result, block):
         step = next((s for s in steps_of(result) if s.get("action") == "html" and isinstance(s.get("result"), dict)), None)
@@ -557,13 +570,15 @@ class Skill06:
                       "design_system": body.get("design_system")}
         self._save_history(ctx, command, page_key, version, revision, state_body)
         self._save_current(ctx, command, page_key, version, state_body)
+        no_step = self._store_step(command, ctx, page_key, funnel_id, page_id) if version == "A" else None
 
         out_public = [{key: b[key] for key in ("name", "place", "bytes", "sha256", "receipt")} for b in out_blocks]
         details = {"page_key": page_key, "version": version, "revision": revision, "funnel_id": funnel_id,
                    "page_id": page_id, "preview_address": preview_address, "blocks": out_public,
                    "pictures": pictures, "published": False}
         message = clip(f"Installed {len(out_public)} code block(s) in Convert & Flow as a draft; the read-back passed"
-                       + (" and the live look passed." if body.get("design_system") == 2 else "."))
+                       + (" and the live look passed." if body.get("design_system") == 2 else ".")
+                       + (f" Its funnel step could not be read, so no test can start on it: install it again. {no_step}" if no_step else ""))
         return records.result_for(command, "done", message, at, details=details,
                                   object_refs=[{"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}])
 
@@ -600,7 +615,8 @@ class Skill06:
                 raise
             raise Skill6CallError("refused", clip("Skill 6's publish gate refused: " + exc.message), failure_code="not_authorized",
                                   retry="after_owner",
-                                  recovery="Have the owner decide a publish approval that names this page and location, then ask again.") from None
+                                  recovery="If the owner's yes already names this page and location, the owner publishes the page by hand in Convert & Flow and "
+                                           "destination.save records it: Skill 6's publish gate stays shut until its first proof run.") from None
         value = self.bridge.publish_page(ctx.client_id, ctx.run_id, page_id, command["location_id"], body.get("preview_address"))
         if isinstance(value, dict) and value.get("owner_proof_run_required"):
             raise Skill6CallError("refused", clip(value.get("line") or "The first live publish is an owner-gated proof run on the owner's test list; it is not run by this build."),

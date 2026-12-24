@@ -110,6 +110,11 @@ def _value(op, args):
                 "line": "The first live publish is an owner-gated proof run on the owner's test list; no publish operation exists in Skill 6 yet."}
     if op == "upload_media":
         return _upload(args)
+    if op == "page_step":
+        import ghl_funnels_read
+        rows = ghl_funnels_read.list_pages(args["funnel_id"], args["location_id"])
+        page = next((row for row in rows if row.get("id") == args["page_id"]), {})
+        return {"step_id": page.get("stepId"), "page_name": page.get("name")}
     if op == "record_ids":
         import ghl_id_handoff
         handoff = ghl_id_handoff.new_handoff(run_id=args.get("run_id"), location_ref=args.get("location_ref"))
@@ -279,6 +284,12 @@ class Skill6Bridge:
         folder = str(self.host.run_folder(client_id, run_id))
         return self._call(client_id, run_id, "upload_media", {"path": path, "location_id": location_id, "name": name},
                           timeout=300, optional_settings=PIT_SETTINGS, folder=folder)
+
+    def page_step(self, client_id, run_id, funnel_id, page_id, location_id):
+        """The funnel step a page belongs to and the page's name, read back from the account's own page list."""
+        folder = str(self.host.run_folder(client_id, run_id))
+        return self._call(client_id, run_id, "page_step", {"funnel_id": funnel_id, "page_id": page_id, "location_id": location_id},
+                          timeout=120, optional_settings=PIT_SETTINGS, folder=folder)
 
     def record_ids(self, client_id, run_id, run_dir, *, funnel_id, page_id, page_name, run_name, location_ref):
         folder = str(self.host.run_folder(client_id, run_id))

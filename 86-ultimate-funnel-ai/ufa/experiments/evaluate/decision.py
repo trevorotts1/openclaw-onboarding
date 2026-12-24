@@ -23,6 +23,11 @@ def _number(value):
     return f"{float(value):g}"
 
 
+def evidence_file(experiment):
+    """The decision's own file in the run folder: a planned test's id holds colons, and a path carries none."""
+    return f"tests/{experiment['experiment_id'].replace(':', '+')}.json"
+
+
 def _record(experiment, decided_at, cutoff, verdict, number_verdict, reason):
     return records.new(
         "decision",
@@ -39,7 +44,7 @@ def _record(experiment, decided_at, cutoff, verdict, number_verdict, reason):
         reason=_line(reason),
         cutoff=cutoff,
         decided_at=decided_at,
-        evidence=f"runs/{experiment['run_id']}/tests/{experiment['experiment_id']}.json",
+        evidence=f"runs/{experiment['run_id'].replace(':', '+')}/{evidence_file(experiment)}",
     )
 
 

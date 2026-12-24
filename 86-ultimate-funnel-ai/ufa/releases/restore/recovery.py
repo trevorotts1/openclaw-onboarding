@@ -285,7 +285,7 @@ class Recovery:
                                 "Read the present release first.")
         if self.switches_locked(client_id, run_id, page_key):
             return self._refuse(command, at, "conflict", "after_reconcile", "Further switches on this page are locked until the failed restore is checked.",
-                                "Read the live page and settle the failed restore first.")
+                                "Read the live page and settle the failed restore, then send page.unlock.")
 
         stored_revision = self._get_page_revision(client_id, run_id, page_record_id, revision)
         if stored_revision is None:
@@ -329,7 +329,9 @@ class Recovery:
         if release["before"]["page"] is None:
             return self._refuse(command, at, "missing_prerequisite", "never", "The release had no page before it; there is nothing to put back.",
                                 "Read the release that is live now.")
-        if release["before"]["page"] != page_id:
+        # A finished test names the page in Convert & Flow; a change of words (F39) names the stored file it changed.
+        by_words = release["before"]["page"] == body["html_file"]
+        if release["before"]["page"] != page_id and not by_words:
             return self._refuse(command, at, "conflict", "after_fresh_diff", "The release's before-state names another page.",
                                 "Read the present release and its before-state first.")
 
@@ -338,7 +340,7 @@ class Recovery:
                                 "Put the earlier revision back through Skill 6 first.")
         prior_release = dict(release)
         sent = {"put_back": "already", "publish": "already"}
-        if release["state"] == "verified":
+        if release["state"] == "verified" or by_words:
             for step, action_name, needs_yes in (("put_back", "page.put_back", False), ("publish", "page.publish", True)):
                 asked = self._skill06_command(command, action_name, page_key, version, revision, page_record_id,
                                               page_id, needs_yes)
@@ -508,7 +510,7 @@ class Recovery:
             problems.append("The restored revision's tracking script is not on the page that answered.")
 
         checks = (release["release_id"] == command["inputs"]["release_id"]
-                  and release["before"]["page"] == page_id
+                  and release["before"]["page"] in (page_id, body["html_file"])
                   and all(release[field] == command[field] for field in records.SCOPE))
         release_ok = bool(checks)
         if not release_ok:

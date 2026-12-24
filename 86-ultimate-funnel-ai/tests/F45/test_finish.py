@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from support import (CUTOFF, CODE, FakeSkill06, RecordingLedger, World, decision_record, ex,
-                     method_proof, page_body, shape, split_run_record)
+                     method_proof, page_body, shape, split_run_record, SKILL)
 
 from ufa.core.contracts import contract_tests, interfaces, records, stand_ins, tables, validate  # noqa: E402
 from ufa.core.contracts.interfaces import NotAvailable, Refusal  # noqa: E402
@@ -177,16 +178,26 @@ class TestNoFakeEndingOrUnprovenSelectors(Base):
         call = calls[0]
         self.assertEqual("funnels.split_finish", call["inputs"]["operation"])
         operations = call["inputs"]["operation_inputs"]
-        self.assertEqual({"request", "page_key", "control_page_id", "variant_page_id", "keep",
-                          "kept_page_id", "loser_stored_sha256"}, set(operations))
-        self.assertEqual(("stop_and_keep", "solo", "page-1", "page-2", "B", "page-2"),
-                         (operations["request"], operations["page_key"], operations["control_page_id"],
-                          operations["variant_page_id"], operations["keep"], operations["kept_page_id"]))
+        intake = SKILL.parent / "06-ghl-install-pages/tools"
+        with mock.patch.object(sys, "path", [str(intake), *sys.path]):
+            from playwright_recipes.intake import FIELDS
+        self.assertEqual(FIELDS["funnels.split_finish"] | {"start_url"}, set(operations), "exactly what Skill 6's own intake takes")
+        self.assertEqual(("funnel-1", "step-1", "page-1", "page-2", "B"),
+                         (operations["funnel_id"], operations["step_id"], operations["control_page_id"],
+                          operations["variant_page_id"], operations["keep"]))
         self.assertEqual(64, len(operations["loser_stored_sha256"]))
         lowered = {key.lower() for key in operations}
         self.assertFalse(any(any(word in key for word in ("selector", "percent", "traffic", "share"))
                              for key in lowered))
         self.assertNotIn("page.publish", [call["action"] for call in world.skill06.calls])
+
+    def test_with_no_approved_capture_nothing_is_sent_and_the_owner_gets_the_by_hand_steps(self):
+        world = World(self, capture=False)
+        world.ready()
+        answer = self.result(world.promote())
+        self.assertEqual(("waiting_on_owner", PATH_OPERATOR_REQUIRED), (answer["state"], answer["details"]["path"]))
+        self.assertEqual([], world.skill06.calls)
+        self.assertIsNone(world.latest("test_finish", "run-a:experiment-1"))
 
     def test_skill6_by_hand_answer_becomes_the_typed_operator_required_path(self):
         world = World(self)

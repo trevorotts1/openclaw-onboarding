@@ -94,7 +94,7 @@ class G1DeadBound(unittest.TestCase):
             INSERT INTO agents VALUES ('card-dead','ws-x','Dead','r',0,'dept-retired-ghost',1);
             INSERT INTO agents VALUES ('card-ok','ws-x','Live','r',0,'remote-rescue',1);
         """)
-        res = repair.reconcile_cc(db, CFG, {"companyId": "co"})
+        res = repair.reconcile_cc(db, CFG, {"companyId": "co"}, receipt={"retired": [{"id": "dept-retired-ghost", "done": True}]})
         self.assertEqual(res["was"].get("card-dead"), "dept-retired-ghost")
         c = sqlite3.connect(str(db))
         got = dict(c.execute("SELECT id, openclaw_agent_id FROM agents").fetchall())
@@ -226,11 +226,11 @@ class G4LegacyHeadAndStaleRefs(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         db = make_board(tmp / "m.db", """
             INSERT INTO workspaces VALUES ('ws-x','X','x','co',NULL,'creative-media',NULL);
-            INSERT INTO agents VALUES ('card-dead','ws-x','Dead','r',0,'dept-retired-ghost',0);
+            INSERT INTO agents VALUES ('card-dead','ws-x','Dead','r',0,'dept-audio',0);
             INSERT INTO tasks VALUES ('t-dead','ws-x','x','blocked','card-dead',0,NULL,NULL,NULL,NULL,NULL);
         """)
         stale = repair.cc_stale_refs(db, CFG, state={"companyId": "co"})
-        self.assertEqual(stale["dead_bound"], [["co", "card-dead", "dept-retired-ghost"]])
+        self.assertEqual(stale["dead_bound"], [["co", "card-dead", "dept-audio"]])
         self.assertEqual(stale["tasks_on_dead_cards"], [["co", "t-dead", "card-dead"]])
         self.assertEqual(stale["live_id_on_two_cards"], [])
         # G4c: the converter's routing walk adds card:<id> and task:<id>

@@ -19,6 +19,10 @@ kept-three settings proof.
   4  the settings proof: dept-podcast just registered/repaired by this run (kept
      label off a shipped placeholder, memory.search.enabled guard toggle) ->
      _prove_settings passes; real tamper (another name, a changed model) fails.
+  5  U35: a binding left on an id that is already gone follows its owner on the
+     next --apply (retired id -> its recorded head, legacy main -> the live CEO),
+     an undo puts it back, a second run changes nothing; a binding nobody has a
+     successor on record for, or one naming a client's own agent, stays and fails.
 
 Every fixture is a throwaway tree; the gateway is the shared fake; nothing live
 is read.
@@ -368,6 +372,89 @@ class G2CheckProofAgree(_BoxCase):
         self.assertIn("STATUS=consolidated", self.status_line(chk.stdout), chk.stdout)
         proof = self.run_conv(root, "--prove-consolidated", env_extra=env)
         self.assertEqual(proof.returncode, 0, proof.stdout)
+
+
+class U35DeadBindings(_BoxCase):
+    """5: a binding on a non-live id, on a converted box whose CEO is not ``main``."""
+
+    CEO = "dept-master-orchestrator"
+
+    def converted(self, name):
+        from test_core_ceo_routing import make_cc_db
+        from test_r1_retired_folders import make_agent_folder
+        root = self.clean_box(name)
+        cfg = self.cfg(root)
+        entries = cfg["agents"]["entries"]
+        entries[self.CEO] = dict(entries.pop("main"), name="", default=False)
+        for b in cfg["bindings"]:
+            if b["agentId"] == "main":
+                b["agentId"] = self.CEO
+        write_json(root / "openclaw.json", cfg)
+        for aid in entries:
+            if aid.startswith("dept-") and aid not in _roster().KEPT_THREE and aid != "dept-rescue-rangers":
+                make_agent_folder(root, aid)
+        make_cc_db(root)
+        proc = self.run_conv(root)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return root
+
+    def cfg(self, root):
+        return json.loads((root / "openclaw.json").read_text())
+
+    def bind(self, root, *owners):
+        """One extra binding per owner, each on its own account; the bindings as written."""
+        cfg = self.cfg(root)
+        cfg["bindings"] += [{"agentId": o, "match": {"channel": "telegram", "accountId": "extra-%d" % n}}
+                            for n, o in enumerate(owners)]
+        write_json(root / "openclaw.json", cfg)
+        proc = self.run_conv(root, "--prove-consolidated")
+        self.assertRegex(proc.stdout, r"(?m)^4\. FAIL .*bad=%d .*binding names a non-live id" % len(owners))
+        return cfg["bindings"]
+
+    def owners(self, root):
+        return {(b["match"] or {}).get("accountId"): b["agentId"] for b in self.cfg(root)["bindings"]
+                if str((b["match"] or {}).get("accountId") or "").startswith("extra-")}
+
+    def test_dead_bindings_follow_their_owner_and_an_undo_puts_them_back(self):
+        root = self.converted("u35-bind")
+        before = self.bind(root, "main", "dept-video")
+        proc = self.run_conv(root)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=consolidated", proc.stdout)
+        self.assertEqual(self.owners(root), {"extra-0": self.CEO, "extra-1": "dept-creative-media"})
+        strip = lambda rows: [{k: v for k, v in b.items() if k != "agentId"} for b in rows]
+        self.assertEqual(strip(self.cfg(root)["bindings"]), strip(before), "only agentId may change")
+        rc = self.receipt(root)
+        self.assertEqual([(m["from"], m["to"]) for m in rc.get("bindings_repointed") or []], [("main", self.CEO)])
+        row = next(r for r in rc["retired"] if r["id"] == "dept-video")
+        self.assertIn("extra-1", [m["match"].get("accountId") for m in row["bindings_moved"]])
+        proc = self.run_conv(root, "--prove-consolidated")
+        self.assertIn("PROVE-CONSOLIDATED: PASS (9/9)", proc.stdout)
+        # a second run changes nothing
+        files = [root / "openclaw.json", root / "workspace" / ".core-company-convert.receipt.json"]
+        held = [f.read_bytes() for f in files]
+        self.assertEqual(self.run_conv(root).returncode, 0)
+        self.assertEqual([f.read_bytes() for f in files], held)
+        # undo: one agent takes back its own binding, a full undo takes back the rest
+        self.run_conv(root, "--rollback", "--only", "dept-video")
+        self.assertEqual(self.owners(root), {"extra-0": self.CEO, "extra-1": "dept-video"})
+        self.run_conv(root, "--rollback")
+        self.assertEqual(self.owners(root), {"extra-0": "main", "extra-1": "dept-video"})
+        self.assertNotIn("bindings_repointed", self.receipt(root))
+
+    def test_binding_with_no_successor_or_a_client_agent_stays_and_still_fails(self):
+        root = self.converted("u35-bind-real")
+        state = root / "workspace" / ".workforce-build-state.json"
+        st = json.loads(state.read_text())
+        st["keptAgents"] = [{"id": "dept-billing", "reason": "the client's own"}]
+        write_json(state, st)
+        self.bind(root, "main", "client-helper", "dept-billing")
+        proc = self.run_conv(root)
+        self.assertEqual(self.owners(root), {"extra-0": self.CEO, "extra-1": "client-helper",
+                                             "extra-2": "dept-billing"})
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("STATUS=retire-pending", proc.stdout)
+        self.assertRegex(proc.stdout, r"4 bindings and jobs live: jobs=\d+ bad=2 ")
 
 
 class G2KeptThreeSettingsProof(unittest.TestCase):

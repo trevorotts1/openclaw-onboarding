@@ -87,6 +87,20 @@ def missing_for(stage, statuses):
     return missing
 
 
+def needed_status(stage):
+    """The state a finished stage has to be marked with before the stages that wait for it may start."""
+    return next((need for fixed in STAGE_ROWS.values() for dep, need in fixed["requires"] if dep == stage), "done")
+
+
+def finished_by(job):
+    """What closes a stage's job: the stage is a department's own work, so its row's action does not take the job's inputs.
+    None for a job that is one command."""
+    stage = job["inputs"].get("stage")
+    if stage not in STAGE_ROWS or job["inputs"].get("slug") != STAGE_ROWS[stage]["slug"]:
+        return None
+    return {"action": "full_funnel.mark", "inputs": {"stage": stage, "status": needed_status(stage), "result_ref": STAGE_ROWS[stage]["artifact"]}}
+
+
 def job_inputs(stage, campaign, offer_ref=None):
     """The inputs a stage's job carries: what stage it is, its artifact and the offer it builds for.
 
