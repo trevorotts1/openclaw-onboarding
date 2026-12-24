@@ -5433,6 +5433,28 @@ def _purpose_flow_for(run_dir, forced):
     return _run_is_new(run)
 
 
+def cmd_answer(a):
+    """answer --run-dir R --reply "<words>" --from <message id> (R-INT-7).
+
+    Saves one client reply to the question this run last showed and prints the
+    next message for the client. Everything else the card needs is read from the
+    run. Exit 0: saved. Exit 2: not saved, and the message says how to answer."""
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    from choice_card.intake_card import intake_session  # noqa: PLC0415
+    try:
+        from .card_session_cli import run as _card_session
+    except ImportError:                 # direct factory.py invocation
+        from card_session_cli import run as _card_session
+    shown = intake_session.asked_with(a.run_dir)
+    questions = shown.pop("questions", None)
+    return _card_session(
+        argparse.Namespace(run_dir=a.run_dir, reply=[a.reply],
+                           answer_source_ref=a.message_id, **shown),
+        questions, _purpose_flow_for(a.run_dir, None))
+
+
 def _card_help():
     """`card` subcommand help carrying the card's LIVE total.
 
@@ -5598,6 +5620,13 @@ def main(argv=None):
     ow.add_argument("--config", default=None,
                     help="Exact install config JSON (default "
                          "<install-home>/onboarding-identity.json).")
+    an = sub.add_parser("answer", help="Save the client's reply to the question now "
+                        "waiting and print the next message to send. Exit 0: saved. "
+                        "Exit 2: not saved; the message says how to answer.")
+    an.add_argument("--run-dir", required=True)
+    an.add_argument("--reply", required=True, help="The client's own words.")
+    an.add_argument("--from", dest="message_id", required=True, metavar="MESSAGE_ID",
+                    help="Id of the client's message the words came from.")
     c = sub.add_parser("card", help=_card_help())
     c.add_argument("--format", default="text",
                    choices=("text", "openclaw-json", "telegram-json", "studio-json", "session-json"),
@@ -5661,6 +5690,10 @@ def main(argv=None):
             sys.path.insert(0, core)
         from character_library import character_library as _cl  # noqa: PLC0415
         return _cl.main(a.rest)
+    if a.cmd == "answer":
+        if not a.message_id.strip():
+            ap.error("--from needs the id of the client's message")
+        return cmd_answer(a)
     if a.cmd == "card":
         import os
         core = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
