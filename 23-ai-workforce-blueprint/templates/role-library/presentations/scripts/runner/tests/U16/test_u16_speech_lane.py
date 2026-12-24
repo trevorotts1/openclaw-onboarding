@@ -152,9 +152,9 @@ def test_script_unit_failures_are_plain_and_keep_codes_in_detail(tmp_path):
 
 def test_stitch_writes_the_canonical_speech_and_applies_one_smoothing_pass(tmp_path):
     run_dir = make_run(tmp_path, count=30, asked=["speech"])
-    inputs, texts = slide_inputs(run_dir, words=190)
+    inputs, texts = slide_inputs(run_dir, words=240)
     plan = speech._plan(run_dir)
-    smoothed = "Smoothed opening words " + " ".join(["flow"] * 187) + "."
+    smoothed = "Smoothed opening words " + " ".join(["flow"] * 237) + "."
     strong = StrongWriter(changes=[{"slide": 2, "text": smoothed}])
     unit = unit_named("stitch/speech", run_dir)
     result, _ = run_unit(unit, run_dir, writer=strong, inputs=inputs)
