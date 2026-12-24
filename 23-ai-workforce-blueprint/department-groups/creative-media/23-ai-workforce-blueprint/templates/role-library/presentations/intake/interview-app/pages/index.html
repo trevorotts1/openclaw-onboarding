@@ -34,93 +34,94 @@
       background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
       background-attachment: fixed;
     }
-    /* TOP BRAND BAR */
+    /* TOP BRAND BAR — one thin row so the question owns the phone screen */
     header.brand {
       display: flex; align-items: center; justify-content: space-between;
       max-width: 1080px; width: 100%; margin: 0 auto;
-      padding: 22px clamp(18px, 5vw, 40px);
+      padding: 8px 14px;
     }
-    .brandmark { display: flex; align-items: center; gap: 10px; }
+    .brandmark { display: flex; align-items: center; gap: 8px; }
     .brandmark .glyph {
-      width: 30px; height: 30px; border: 1px solid var(--gold);
+      width: 22px; height: 22px; border: 1px solid var(--gold);
       border-radius: 50%; display: grid; place-items: center;
-      color: var(--gold-dark); font-size: 16px; font-weight: 700;
+      color: var(--gold-dark); font-size: 12px; font-weight: 700;
     }
-    .wordmark { font-weight: 800; letter-spacing: 0.06em; font-size: 14px; color: var(--ink); }
+    .wordmark { font-weight: 800; letter-spacing: 0.05em; font-size: 11.5px; color: var(--ink); }
     .wordmark em { font-style: normal; color: var(--crimson); }
     .exit {
       border: 1px solid var(--hairline); background: transparent; color: var(--muted);
-      border-radius: 999px; padding: 8px 18px; font: inherit; font-size: 13px;
+      border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 11.5px;
       font-weight: 600; cursor: pointer; letter-spacing: 0.04em;
     }
     .exit:hover { color: var(--ink); border-color: var(--stone); }
-    /* INTRO */
-    .intro { text-align: center; margin-bottom: 26px; }
-    .kicker {
-      font-weight: 700; letter-spacing: 0.32em; text-transform: uppercase;
-      color: var(--gold-dark); font-size: 12px; margin: 0 0 10px;
-    }
-    .intro h2 { margin: 0; font-weight: 800; font-size: clamp(18px, 3vw, 22px); color: var(--ink); }
+    /* INTRO: the prompt already says what the screen is; hidden to keep the question above the fold */
+    .intro { display: none; }
+    .kicker { display: none; }
     main {
       flex: 1; width: 100%; max-width: 640px; margin: 0 auto;
-      padding: 0 clamp(18px, 5vw, 32px) 40px;
+      padding: 0 12px 10px;
       display: flex; flex-direction: column;
     }
     /* CARD */
     .card {
       background: var(--card); border: 1px solid var(--hairline);
-      border-radius: 18px; box-shadow: var(--shadow);
-      padding: clamp(26px, 5vw, 40px) clamp(22px, 5vw, 44px);
+      border-radius: 14px; box-shadow: var(--shadow);
+      padding: 10px 12px;
     }
     /* SEGMENTED PROGRESS — 7-pill liquid-gold system */
     .progress-head {
       display: flex; align-items: baseline; justify-content: space-between;
-      margin-bottom: 12px;
+      gap: 8px; margin-bottom: 5px;
     }
     .progress-label {
-      font-weight: 800; font-size: 13px; letter-spacing: 0.06em;
+      font-weight: 800; font-size: 11.5px; letter-spacing: 0.04em;
       text-transform: uppercase; color: var(--ink);
     }
-    .progress-count { font-weight: 600; font-size: 12px; color: var(--muted); }
-    .segments { display: flex; gap: 6px; width: 100%; margin-bottom: 26px; }
+    .progress-minutes { font-weight: 600; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+    .progress-count { font-weight: 600; font-size: 11.5px; color: var(--muted); }
+    .segments { display: flex; gap: 3px; width: 100%; margin-bottom: 8px; }
     .seg {
-      flex: 1; height: 8px; border-radius: 999px;
+      flex: 1; height: 4px; border-radius: 999px;
       background: var(--track); transition: background .25s ease;
     }
     .seg.done { background: linear-gradient(90deg, var(--gold-dark), var(--gold-light)); }
     .seg.active { background: var(--crimson); }
     /* QUESTION */
     .prompt {
-      font-weight: 900; font-size: clamp(24px, 4.5vw, 34px);
-      line-height: 1.25; color: var(--ink); margin: 0 0 10px;
+      font-weight: 900; font-size: 19px;
+      line-height: 1.22; color: var(--ink); margin: 0 0 5px;
     }
     .prompt .emph { color: var(--crimson); }
-    .help { color: var(--muted); font-size: 15px; font-weight: 500; margin: 0 0 24px; line-height: 1.5; }
+    .help { color: var(--muted); font-size: 12.5px; font-weight: 500; margin: 0 0 6px; line-height: 1.32; }
     /* INPUTS */
     .field-label {
-      display: block; font-weight: 700; font-size: 12px;
-      letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink);
-      margin: 0 0 8px;
+      display: block; font-weight: 700; font-size: 11px;
+      letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink);
+      margin: 0 0 5px;
     }
     textarea, input[type="text"], input[type="number"], input[type="url"], input[type="email"] {
       width: 100%; background: #fff; color: var(--ink);
-      border: 1px solid var(--stone); border-radius: 14px; padding: 15px 18px;
-      font: inherit; font-size: 16px; resize: vertical;
+      border: 1px solid var(--stone); border-radius: 11px; padding: 8px 10px;
+      font: inherit; font-size: 14.5px; resize: none;
     }
-    textarea { min-height: 110px; }
+    textarea { height: 60px; min-height: 60px; }
     textarea:focus, input:focus { outline: none; border-color: var(--crimson); }
     ::placeholder { color: var(--field); }
-    /* CHOICE BUTTONS (enum / boolean) */
-    .opts { display: flex; flex-direction: column; gap: 10px; }
+    /* CHOICE BUTTONS (enum / boolean / multi) — two columns on a phone */
+    .opts { display: flex; flex-direction: column; gap: 5px; }
+    .opts.two { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
     .opt {
       text-align: left; background: #fff; color: var(--ink);
-      border: 1px solid var(--stone); border-radius: 14px; padding: 16px 18px;
-      font: inherit; cursor: pointer; transition: border-color .15s, background .15s;
+      border: 1px solid var(--stone); border-radius: 11px; padding: 8px 10px;
+      font: inherit; font-size: 13.5px; line-height: 1.22; width: 100%; min-height: 40px;
+      cursor: pointer; transition: border-color .15s, background .15s;
     }
+    .opts.two .opt { padding: 8px 9px; font-size: 12.5px; line-height: 1.2; }
     .opt:hover { border-color: var(--crimson); }
-    .opt[aria-pressed="true"] {
+    .opt[aria-checked="true"], .opt[aria-pressed="true"] {
       border-color: var(--crimson);
-      background: linear-gradient(0deg, rgba(200,16,78,0.06), rgba(200,16,78,0.06)), #fff;
+      background: linear-gradient(0deg, rgba(200,16,78,0.08), rgba(200,16,78,0.08)), #fff;
+      font-weight: 700;
     }
     /* LOGO CAPTURE — upload/drop zone + "no logo" escape */
     .logo-zone {
@@ -172,33 +173,43 @@
       text-align: left; padding: 6px 0;
     }
     .add-link:hover { color: var(--crimson-deep); }
-    /* NAV ROW */
-    .row { display: flex; align-items: center; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
+    /* NAV ROWS: tools (Back / Upload / Hold to talk) sit at thumb height, then the one big action */
+    .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .row.tools { margin-top: 6px; flex-wrap: nowrap; }
+    .row.tools button { flex: 1 1 0; min-width: 0; }
+    .row.primary-row { margin-top: 6px; }
+    .row.primary-row button.primary { flex: 1 1 100%; width: 100%; }
+    .row.primary-row.with-back { flex-wrap: nowrap; }
+    .row.primary-row.with-back button.primary { flex: 1 1 0; width: auto; min-width: 0; }
+    .row.primary-row.with-back > button:not(.primary) { flex: 0 0 auto; width: 76px; }
     button.primary {
       background: var(--crimson); color: #fff; border: none;
-      border-radius: 999px; padding: 16px 34px; font: inherit;
-      font-weight: 800; font-size: 15px; cursor: pointer;
-      min-width: 140px; letter-spacing: 0.02em;
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      border-radius: 999px; padding: 10px 16px; font: inherit;
+      font-weight: 800; font-size: 14.5px; cursor: pointer;
+      min-height: 42px; letter-spacing: 0.02em;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       box-shadow: 0 6px 18px rgba(200,16,78,0.22);
     }
     button.primary:hover { background: var(--crimson-deep); }
     button.primary:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
-    button.primary .arrow { font-size: 15px; }
-    button.ghost {
-      background: transparent; color: var(--muted); border: 1px solid var(--stone);
-      border-radius: 999px; padding: 15px 22px; font: inherit; font-size: 14px;
-      font-weight: 600; cursor: pointer;
+    button.primary .arrow { font-size: 14px; }
+    button.ghost, button.tool {
+      background: #fff; color: var(--ink); border: 1px solid var(--stone);
+      border-radius: 999px; padding: 6px 8px; font: inherit; font-size: 12px;
+      font-weight: 700; cursor: pointer; min-height: 36px; line-height: 1.1;
+      display: inline-flex; align-items: center; justify-content: center; text-align: center;
     }
-    button.ghost:hover { color: var(--ink); border-color: var(--gold); }
-    .msg { min-height: 20px; font-size: 14px; margin-top: 14px; font-weight: 500; }
+    button.ghost:hover, button.tool:hover { color: var(--ink); border-color: var(--gold); }
+    button.tool:disabled { opacity: .45; cursor: not-allowed; }
+    button.tool.link { border-style: dashed; }
+    .msg { min-height: 12px; font-size: 12px; margin-top: 4px; font-weight: 500; line-height: 1.28; }
     .msg.err { color: var(--err); }
     .msg.ok { color: var(--ok); }
     .center { text-align: center; }
-    .big { font-size: clamp(26px, 5vw, 36px); font-weight: 900; margin: 10px 0; color: var(--ink); }
+    .big { font-size: 24px; font-weight: 900; margin: 8px 0; color: var(--ink); }
     .privacy {
-      text-align: center; color: var(--muted); font-size: 12.5px;
-      padding: 22px 18px 30px; font-weight: 500;
+      text-align: center; color: var(--muted); font-size: 11px;
+      padding: 6px 12px 12px; font-weight: 500;
     }
     .spin {
       width: 28px; height: 28px; border: 3px solid var(--stone);
@@ -206,30 +217,35 @@
       animation: sp .8s linear infinite; margin: 40px auto;
     }
     @keyframes sp { to { transform: rotate(360deg); } }
-    /* NEW SET: recommended tag, plan lines, boxes */
-    .rec { margin: 0 0 16px; font-size: 14px; color: var(--muted); font-weight: 600; }
-    .rec-tag { display: inline-block; background: var(--crimson); color: #fff; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+    /* NEW SET: recommended tag, plan lines, boxes, upload */
+    .rec { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; line-height: 1.25; }
+    .rec-tag { display: inline-block; background: var(--crimson); color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; vertical-align: 1px; }
     .rec-val { color: var(--ink); font-weight: 700; }
-    .nbox { margin-top: 16px; }
-    .plan-row { cursor: default; border-radius: 8px; padding: 2px 4px; margin: 0 -4px; }
+    .rec-why { color: var(--muted); }
+    .nbox { margin-top: 6px; }
+    .upload-panel { margin-top: 8px; border: 1px dashed var(--stone); border-radius: 12px; padding: 8px 10px; font-size: 12.5px; line-height: 1.35; color: var(--muted); }
+    .upload-panel button { margin-top: 6px; }
+    .file-input { display: none; }
+    .plan-row { cursor: default; border-radius: 6px; padding: 0 2px; margin: 0 -2px; }
     .plan-row[role="button"] { cursor: pointer; }
     .plan-row[role="button"]:hover { background: rgba(201,162,75,0.10); }
-    .plan-row .rq { display: inline; }
+    .plan-row .rq { display: inline; font-weight: 700; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .02em; }
     .plan-row .ra { color: var(--ink); }
+    .plan-row .rec-tag { font-size: 9px; padding: 0 6px; margin-left: 4px; }
     .decisions .card .opt { padding: 10px 14px; }
     :focus-visible { outline: 3px solid var(--crimson); outline-offset: 2px; }
     .hidden { display: none !important; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
-    /* REVIEW + DONE */
-    .review-list { list-style: none; margin: 0 0 6px; padding: 0; }
+    /* REVIEW + PLAN + DONE */
+    .review-list { list-style: none; margin: 0 0 2px; padding: 0; }
     .review-list li {
-      border-bottom: 1px solid var(--hairline); padding: 10px 0;
-      font-size: 14px; text-align: left;
+      border-bottom: 1px solid var(--hairline); padding: 1px 0;
+      font-size: 12px; line-height: 1.22; text-align: left;
     }
-    .review-list .rq { font-weight: 700; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+    .review-list .rq { font-weight: 700; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
     .review-list .ra { margin-top: 2px; color: var(--ink); }
     .check { display: inline-block; margin-right: 8px; color: var(--crimson); font-weight: 900; }
-    .thanks { font-size: 15px; color: var(--muted); line-height: 1.6; }
+    .thanks { font-size: 14px; color: var(--muted); line-height: 1.45; }
   </style>
 </head>
 <body>
@@ -1210,16 +1226,28 @@
     function recShown(q, rec) {
       if (!rec) return "";
       if (q.quick && rec.value === q.quick.value) return q.quick.label;
-      if (q.kind === "multi" || q.kind === "enum" || q.kind === "integer" || q.kind === "logo" || q.kind === "look") return labelOf(q, rec.value);
+      if (q.kind === "logo") {
+        return rec.value === "on_file"
+          ? ("On file: " + onFile("brand_primary") + ". Use these.")
+          : (q.recommended_label || "No logo, pick colors for me.");
+      }
+      if (q.kind === "multi" || q.kind === "enum" || q.kind === "integer" || q.kind === "look") return labelOf(q, rec.value);
       return nstr(rec.value);
+    }
+
+    /* "about N minutes left": the starting value is 20 seconds for each question
+       still to answer (04, look and feel). The current question counts as still to answer. */
+    function minutesLeft(total, done) {
+      var left = Math.max(0, total - done) * 20;
+      var mins = Math.max(1, Math.ceil(left / 60));
+      return "about " + mins + (mins === 1 ? " minute left" : " minutes left");
     }
 
     function nProgress(done, total) {
       var shown = Math.min(done + 1, total);
       var head = el("div", { class: "progress-head" });
       head.appendChild(el("span", { class: "progress-label", text: "Question " + shown + " of " + total }));
-      var pct = total ? Math.round((done / total) * 100) : 0;
-      head.appendChild(el("span", { class: "progress-count", text: pct + "%" }));
+      head.appendChild(el("span", { class: "progress-minutes", text: minutesLeft(total, done) }));
       var wrap = el("div");
       wrap.innerHTML = '<div class="segments" role="progressbar" aria-valuemin="1" aria-valuemax="' + total + '" aria-valuenow="' + shown + '" aria-label="Interview progress"></div>';
       var segs = wrap.firstChild;
@@ -1231,6 +1259,38 @@
         segs.appendChild(el("span", { class: c }));
       }
       return [head, wrap];
+    }
+
+    /* Counted question helpers for the count, the minutes line and the Back button. */
+    function countedActive() {
+      return rowsSorted().filter(function (q) { return isCounted(q) && activeIn(q, NEW.answers); });
+    }
+    function doneBefore(q) {
+      var list = countedActive(), n = 0;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === q.id) return n;
+        if (NEW.answers[list[i].id] !== undefined) n++;
+      }
+      return n;
+    }
+    function prevCounted(qid) {
+      var list = countedActive(), prev = null;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === qid) return prev;
+        if (NEW.answers[list[i].id] !== undefined) prev = list[i];
+      }
+      return null;
+    }
+    function lastCounted() {
+      var list = countedActive(), last = null;
+      for (var i = 0; i < list.length; i++) if (NEW.answers[list[i].id] !== undefined) last = list[i];
+      return last;
+    }
+    function planRowRecommended(row) {
+      if (!row) return false;
+      var r = recState(row);
+      if (!r) return false;
+      return nstr(planDisplay(row)) === nstr(r.value);
     }
 
     function emitRow(q, value) {
@@ -1273,19 +1333,24 @@
       return Promise.resolve();
     }
 
-    /* ---- render one counted question and the boxes on its screen ---- */
-    function renderQuestion(root) {
+    /* ---- render one counted question and the boxes on its screen ----
+       mode "back": the person pressed Back. An answer already on file is
+       edited here and saved through the worker's correction door. */
+    function renderQuestion(root, mode) {
       clear();
-      NEW.editing = null;
-      NEW.askedAt[root.id] = isoNow();
-      var answered = NEW.answers[root.id] !== undefined;
-      nProgress(countedDone(), plannedTotal()).forEach(function (p) { stage.appendChild(p); });
+      var isBack = mode === "back";
+      NEW.editing = isBack ? root.id : null;
+      if (!isBack || !NEW.askedAt[root.id]) NEW.askedAt[root.id] = isoNow();
+      var answered = !isBack && NEW.answers[root.id] !== undefined;
+      nProgress(isBack ? doneBefore(root) : countedDone(), plannedTotal()).forEach(function (p) { stage.appendChild(p); });
       stage.appendChild(el("h1", { class: "prompt", html: root.prompt }));
       if (root.help) stage.appendChild(el("p", { class: "help", html: root.help }));
+      if (root.signature_note) stage.appendChild(el("p", { class: "help sig-note", text: root.signature_note }));
 
       var rec = recState(root);
       var sel = answered ? { value: NEW.answers[root.id], touched: true } : { value: undefined, touched: false };
-      if (!answered && rec) sel.value = rec.value;
+      if (isBack) sel.value = nstr(NEW.answers[root.id]);
+      else if (!answered && rec) sel.value = rec.value;
       var draftText = null;
       if (!answered && root.accept_label && rec && rec.value !== undefined && !rec.ideas) draftText = nstr(rec.value);
       var quickOn = !answered && root.quick && sel.value === root.quick.value;
@@ -1308,6 +1373,15 @@
       stage.appendChild(boxWrap);
       var boxVals = {}; /* box id -> {text, on, seen} */
       var rootValue = sel.value;
+      var rootTa = null;
+      var holdBtn = null;
+      if (isBack) {
+        boxesOf(root.id).forEach(function (b) {
+          if (NEW.answers[b.id] === undefined) return;
+          var raw = nstr(NEW.answers[b.id]);
+          boxVals[b.id] = { text: raw, on: b.switch ? !!raw : true, seen: true };
+        });
+      }
 
       function setRoot(v, touched) {
         rootValue = v;
@@ -1319,6 +1393,7 @@
 
       function buildRoot() {
         while (fieldWrap.firstChild) fieldWrap.removeChild(fieldWrap.firstChild);
+        rootTa = null;
         if (answered) {
           fieldWrap.appendChild(el("p", { class: "ra", text: labelOf(root, sel.value) }));
           return;
@@ -1331,6 +1406,7 @@
           fieldWrap.appendChild(qg);
           var ta0 = el("textarea", { "aria-label": root.label || root.prompt, placeholder: root.placeholder || "Type your answer…" });
           ta0.oninput = function () { var v = ta0.value.trim(); setRoot(v || root.quick.value, true); };
+          rootTa = ta0;
           fieldWrap.appendChild(ta0);
           return;
         }
@@ -1342,7 +1418,7 @@
             if (sel.value !== undefined) initVals = nstr(sel.value).split(root.joiner || ",").map(nstr);
             initVals.forEach(function (v) { picked[v] = true; });
           }
-          var g = el("div", { class: "opts", role: "radiogroup", "aria-label": root.label || root.prompt });
+          var g = el("div", { class: "opts" + ((root.allowed_values || []).length >= 3 ? " two" : ""), role: "radiogroup", "aria-label": root.label || root.prompt });
           (root.allowed_values || []).forEach(function (v) {
             var b = el("button", { class: "opt", role: "radio", "aria-checked": "false",
               text: labelOf(root, v) + (root.value_help && root.value_help[v] ? " — " + root.value_help[v] : "") });
@@ -1413,10 +1489,11 @@
           if (draftText !== null && v === draftText) setRoot(v, false);
           else setRoot(v, true);
         };
+        rootTa = ta;
         fieldWrap.appendChild(ta);
       }
       var gInput = el("div");
-      function refreshQuick() { buildRoot(); updateNext(); }
+      function refreshQuick() { buildRoot(); updateNext(); updateWords(); }
 
       function viewAnswers() {
         var a = Object.assign({}, NEW.answers);
@@ -1440,6 +1517,7 @@
             var brec = el("p", { class: "rec" });
             brec.appendChild(el("span", { class: "rec-tag", text: "Recommended" }));
             brec.appendChild(el("span", { class: "rec-val", text: " " + labelOf(b, b.recommended) }));
+            if (b.why) brec.appendChild(el("span", { class: "rec-why", text: " — " + b.why }));
             wrap.appendChild(brec);
           }
           if (b.switch) {
@@ -1451,7 +1529,7 @@
             var promptText = b.box_prompts ? b.box_prompts[rootValue] : b.prompt;
             wrap.appendChild(el("p", { class: "help", text: promptText }));
             if (b.allowed_values) {
-              var bg = el("div", { class: "opts", role: "radiogroup", "aria-label": b.label || promptText });
+              var bg = el("div", { class: "opts" + (b.allowed_values.length >= 3 ? " two" : ""), role: "radiogroup", "aria-label": b.label || promptText });
               b.allowed_values.forEach(function (v) {
                 var bb = el("button", { class: "opt", role: "radio", "aria-checked": st.text === v ? "true" : "false", text: labelOf(b, v) });
                 bb.onclick = function () {
@@ -1471,6 +1549,22 @@
           }
           boxWrap.appendChild(wrap);
         });
+        updateWords();
+      }
+
+      function wordTarget() {
+        if (rootTa) return rootTa;
+        var ins = boxWrap.querySelectorAll("textarea, input");
+        for (var i = 0; i < ins.length; i++) {
+          var x = ins[i];
+          if (x.getAttribute("type") === "file") continue;
+          if (String(x.className || "").split(/\s+/).indexOf("hidden") !== -1) continue;
+          return x;
+        }
+        return null;
+      }
+      function updateWords() {
+        if (holdBtn) holdBtn.className = wordTarget() ? "tool" : "tool hidden";
       }
 
       function boxValue(b) {
@@ -1498,14 +1592,14 @@
       }
 
       var msg = el("div", { class: "msg", role: "alert", "aria-live": "polite" });
-      var next = el("button", { class: "primary", "aria-keyshortcuts": "Enter", html: 'Continue <span class="arrow">&#8594;</span>' });
+      var next = el("button", { class: "primary", "aria-keyshortcuts": "Enter", html: (isBack ? "Save" : "Continue") + ' <span class="arrow">&#8594;</span>' });
       currentMsg = msg; currentNext = next;
       function updateNext() {
         var v = rootValue === undefined ? "" : nstr(rootValue);
         var needRoot = !answered && root.required !== false && !v;
         next.disabled = needRoot || !boxesOk();
-        next.innerHTML = (!answered && draftText !== null && nstr(rootValue) === draftText
-          ? (root.accept_label || "Yes, use this") : "Continue") + ' <span class="arrow">&#8594;</span>';
+        next.innerHTML = (isBack ? "Save" : (!answered && draftText !== null && nstr(rootValue) === draftText
+          ? (root.accept_label || "Yes, use this") : "Continue")) + ' <span class="arrow">&#8594;</span>';
       }
 
       buildRoot();
@@ -1545,6 +1639,51 @@
         return rowsOut;
       }
 
+      /* The row of thumb-height tools: Back on every screen, Upload on any
+         question, and Hold to talk on every question that takes words.
+         Hold to talk opens the phone keyboard's own microphone: the service
+         that turns voice into words is UNDETERMINED and no service is named
+         in 05 (Models and limits), so the page sends no voice anywhere. */
+      var toolsRow = el("div", { class: "row tools" });
+      var backBtn = el("button", { class: "tool", type: "button", text: "Back", "aria-label": "Back to the question before this one" });
+      var prevQ = prevCounted(root.id);
+      if (prevQ) backBtn.onclick = function () { renderQuestion(prevQ, "back"); };
+      else backBtn.disabled = true;
+      var fileInput = el("input", { type: "file", class: "file-input", accept: "image/*,audio/*,.pdf,.doc,.docx,.txt", tabindex: "-1", "aria-hidden": "true" });
+      var uploadBtn = el("button", { class: "tool", type: "button", text: "Upload", "aria-label": "Upload a file, a photo or a voice note" });
+      holdBtn = el("button", { class: "tool", type: "button", text: "Hold to talk", "aria-label": "Hold to talk: opens your phone keyboard's microphone" });
+      var note = el("p", { class: "help upload-note hidden", role: "status" });
+      uploadBtn.onclick = function () { if (typeof fileInput.click === "function") fileInput.click(); };
+      fileInput.onchange = function () {
+        var f = fileInput.files && fileInput.files[0];
+        var nm = f ? (f.name || "") : "";
+        if (!nm) return;
+        var wt = wordTarget();
+        note.className = "help upload-note";
+        if (wt) {
+          var cur = nstr(wt.value);
+          var add = "File: " + nm;
+          if (cur.indexOf(add) === -1) wt.value = cur ? (cur + "\n" + add) : add;
+          if (typeof wt.oninput === "function") wt.oninput();
+          note.textContent = "Added " + nm + " to your answer. Send the file itself to your assistant in chat too.";
+        } else {
+          note.textContent = "You picked " + nm + ". Send this file to your assistant in chat, or paste a link on an answer that takes words.";
+        }
+      };
+      holdBtn.onclick = function () {
+        var wt = wordTarget();
+        if (!wt) return;
+        if (typeof wt.focus === "function") wt.focus();
+        note.className = "help upload-note";
+        note.textContent = "Tap the microphone on your phone's keyboard and talk. Your words appear in the box so you can fix them.";
+      };
+      toolsRow.appendChild(backBtn);
+      toolsRow.appendChild(uploadBtn);
+      toolsRow.appendChild(holdBtn);
+      stage.appendChild(toolsRow);
+      stage.appendChild(fileInput);
+      updateWords();
+
       next.onclick = function () {
         if (NEW.busy) return;
         var rowsOut = finalize();
@@ -1552,19 +1691,38 @@
         NEW.busy = true; next.disabled = true;
         msg.className = "msg"; msg.textContent = "Saving…";
         var chain = Promise.resolve();
-        rowsOut.forEach(function (item) {
-          chain = chain.then(function () {
-            if (item.tap) NEW.taps[item.q.id] = item.tap;
-            return postRow(item.q, item.value);
+        if (isBack) {
+          var tapItem = null;
+          rowsOut.forEach(function (item) { if (item.tap) tapItem = item; });
+          if (tapItem) {
+            var tapRow = rowById(tapItem.q.id + "_tap");
+            if (tapRow && NEW.answers[tapRow.id] !== undefined) rowsOut.push({ q: tapRow, value: JSON.stringify(tapItem.tap) });
+          }
+          rowsOut.forEach(function (item) {
+            chain = chain.then(function () {
+              if (item.tap) NEW.taps[item.q.id] = item.tap;
+              var v = nstr(item.value);
+              if (!SESSION) { NEW.answers[item.q.id] = v; return; }
+              return apiJson("POST", "/api/sessions/" + SESSION.token + "/corrections", { question_id: item.q.id, value: v })
+                .then(function () { NEW.answers[item.q.id] = v; });
+            });
           });
-        });
+        } else {
+          rowsOut.forEach(function (item) {
+            chain = chain.then(function () {
+              if (item.tap) NEW.taps[item.q.id] = item.tap;
+              return postRow(item.q, item.value);
+            });
+          });
+        }
         chain.then(function () { NEW.busy = false; return pump(); })
           .catch(function () { saveFailed(msg, next); });
       };
 
-      var row = el("div", { class: "row" });
+      var row = el("div", { class: "row primary-row" });
       row.appendChild(next);
       stage.appendChild(row);
+      stage.appendChild(note);
       stage.appendChild(msg);
       setTimeout(function () { var f = stage.querySelector("textarea, input, [role=radio]"); if (f) f.focus(); }, 60);
     }
@@ -1617,9 +1775,16 @@
       var pt = NEW.answers.presentation_type, dur = NEW.answers.duration_min;
       return (kinds[pt] || "") + ", " + dur + " minutes, " + (slides[dur] || "");
     }
+    function planRowShown(row) {
+      if (row.id === "look" || row.id === "deliverables") return nstr(NEW.answers[row.id] || "");
+      return nstr(planDisplay(row));
+    }
     function planLines() {
       var lines = [];
-      var add = function (label, text, row) { lines.push({ label: label, text: text, row: row || null }); };
+      var add = function (label, text, row) {
+        row = row || null;
+        lines.push({ label: label, text: text, row: row, tag: !!(row && recState(row) && planRowShown(row) === nstr((recState(row) || {}).value)) });
+      };
       var r;
       add("Talk", talkLine());
       r = rowById("title");
@@ -1731,8 +1896,6 @@
       clear();
       NEW.planShown = true;
       NEW.editing = null;
-      var total = plannedTotal();
-      nProgress(total, total).forEach(function (p) { stage.appendChild(p); });
       stage.appendChild(el("h1", { class: "prompt", html: "Your plan. Change anything, or tap <span class=\"emph\">BUILD IT</span>." }));
       var ul = el("ul", { class: "review-list plan-list" });
       planLines().forEach(function (line) {
@@ -1741,6 +1904,7 @@
         var rowEl = el("div", { class: "plan-row", role: editable ? "button" : "text", tabindex: editable ? "0" : "-1" });
         rowEl.appendChild(el("span", { class: "rq", text: line.label + ": " }));
         rowEl.appendChild(el("span", { class: "ra", text: line.text }));
+        if (line.tag) rowEl.appendChild(el("span", { class: "rec-tag", text: "Recommended" }));
         if (editable) {
           rowEl.onclick = function () { openEditor(line.row); };
           rowEl.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openEditor(line.row); } };
@@ -1755,7 +1919,14 @@
       var go = el("button", { class: "primary", html: 'BUILD IT <span class="arrow">&#8594;</span>' });
       go.disabled = !!blocker || NEW.busy;
       go.onclick = function () { buildIt(msg, go); };
-      stage.appendChild(el("div", { class: "row", style: "justify-content:center" }, [go]));
+      var back = el("button", { class: "tool", type: "button", text: "Back", "aria-label": "Back to the last question" });
+      var lastQ = lastCounted();
+      if (lastQ) back.onclick = function () { renderQuestion(lastQ, "back"); };
+      else back.disabled = true;
+      var act = el("div", { class: "row primary-row with-back" });
+      act.appendChild(back);
+      act.appendChild(go);
+      stage.appendChild(act);
       if (blocker) stage.appendChild(el("p", { class: "help", text: blocker }));
       stage.appendChild(msg);
       currentMsg = msg; currentNext = go;
@@ -1769,7 +1940,7 @@
       if (row.screen === "plan") renderPlanEditor(row); else renderCorrection(row);
     }
     function choiceOptions(row, current, onPick) {
-      var g = el("div", { class: "opts", role: "radiogroup", "aria-label": row.label || row.prompt });
+      var g = el("div", { class: "opts" + ((row.allowed_values || []).length >= 3 ? " two" : ""), role: "radiogroup", "aria-label": row.label || row.prompt });
       (row.allowed_values || []).forEach(function (v) {
         if (row.needs_ready && row.needs_ready[v] && !isReady(row.needs_ready[v])) return;
         var b = el("button", { class: "opt", role: "radio", "aria-checked": current === v ? "true" : "false",
@@ -1789,8 +1960,10 @@
       var rec = recState(row);
       var cur = planDisplay(row);
       var sel = { value: cur, tap: NEW.planTaps[row.id] || null };
-      var total = plannedTotal();
-      nProgress(total, total).forEach(function (p) { stage.appendChild(p); });
+      var head = el("div", { class: "progress-head" });
+      head.appendChild(el("span", { class: "progress-label", text: "Your plan" }));
+      head.appendChild(el("span", { class: "progress-minutes", text: "Change one line" }));
+      stage.appendChild(head);
       stage.appendChild(el("h1", { class: "prompt", html: row.prompt }));
       if (row.why) stage.appendChild(el("p", { class: "help", text: row.why }));
       if (rec) {
@@ -1851,7 +2024,10 @@
         renderPlan();
       };
       back.onclick = function () { renderPlan(); };
-      stage.appendChild(el("div", { class: "row" }, [save, back]));
+      var act = el("div", { class: "row primary-row with-back" });
+      act.appendChild(back);
+      act.appendChild(save);
+      stage.appendChild(act);
       stage.appendChild(msg);
       setTimeout(function () { var f = stage.querySelector("textarea, [role=radio]"); if (f) f.focus(); }, 60);
     }
@@ -1862,9 +2038,18 @@
       var picked = {};
       nstr(cur).split(row.joiner || ",").map(nstr).forEach(function (v) { picked[v] = true; });
       var sel = { value: cur };
-      var total = plannedTotal();
-      nProgress(total, total).forEach(function (p) { stage.appendChild(p); });
+      var rec = recState(row);
+      var head = el("div", { class: "progress-head" });
+      head.appendChild(el("span", { class: "progress-label", text: "Your plan" }));
+      head.appendChild(el("span", { class: "progress-minutes", text: "Change one line" }));
+      stage.appendChild(head);
       stage.appendChild(el("h1", { class: "prompt", html: row.prompt }));
+      if (rec) {
+        var tag = el("p", { class: "rec" });
+        tag.appendChild(el("span", { class: "rec-tag", text: "Recommended" }));
+        tag.appendChild(el("span", { class: "rec-val", text: " " + recShown(row, rec) }));
+        stage.appendChild(tag);
+      }
       var field = el("div");
       field.appendChild(choiceOptions(row, row.kind === "multi" ? "" : cur, function (v) {
         if (row.kind === "multi") {
@@ -1902,7 +2087,10 @@
         chain.then(function () { renderPlan(); }).catch(function () { saveFailed(msg, save); });
       };
       back.onclick = function () { renderPlan(); };
-      stage.appendChild(el("div", { class: "row" }, [save, back]));
+      var act = el("div", { class: "row primary-row with-back" });
+      act.appendChild(back);
+      act.appendChild(save);
+      stage.appendChild(act);
       stage.appendChild(msg);
     }
 
