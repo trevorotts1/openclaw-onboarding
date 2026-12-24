@@ -104,6 +104,7 @@ REQUIRED_FILES = [
 # the allowlist names them instead of failing on them.
 ALLOWED_TOP = {
     "SKILL.md", "INSTRUCTIONS.md", "INSTALL.md", "EXAMPLES.md", "QC.md",
+    "QUICKSTART.md",
     "CORE_UPDATES.md", "CHANGELOG.md", "PREREQS.json",
     "DEPENDENCY-MANIFEST.md", "THIRD_PARTY_NOTICES.md", "skill-version.txt",
     "PACKAGING-DECISION.md", "drama-song-ad-factory.skill",
