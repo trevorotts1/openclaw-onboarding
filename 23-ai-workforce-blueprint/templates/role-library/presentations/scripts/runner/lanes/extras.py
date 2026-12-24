@@ -515,7 +515,7 @@ def _wb_start(given, manifest, index, key, tag, event):
     try:
         given.send("submitting", tag=tag)
         try:
-            task_id = wb.submit_page(payload, key)
+            task_id = wb.submit_page(payload, key, turn_taken=True)
         except Exception as exc:
             raise UnitFailed(_kie_failure(exc, "workbook picture", tag))
     finally:
@@ -941,7 +941,7 @@ def _inf_start(given, prompt, key, tag, event):
     try:
         given.send("submitting", tag=tag)
         try:
-            task_id = bi.submit_task(prompt, key, logo_url=logo)
+            task_id = bi.submit_task(prompt, key, logo_url=logo, turn_taken=True)
         except Exception as exc:
             raise UnitFailed(_kie_failure(exc, "infographic", tag))
     finally:

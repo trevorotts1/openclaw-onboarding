@@ -128,7 +128,7 @@ def test_a_bad_workbook_page_picture_fails_and_is_rebuilt(tmp_path, monkeypatch)
     counter = {"submits": 0}
     lock = threading.Lock()
 
-    def submit(payload, key):
+    def submit(payload, key, turn_taken=False):
         with lock:
             counter["submits"] += 1
             return "task-%d" % counter["submits"]
@@ -169,7 +169,7 @@ def test_runner_builds_the_whole_workbook_lane_and_rebuilds_a_short_workbook(tmp
     monkeypatch.setattr(extras, "_release_turn", lambda lease: None)
     monkeypatch.setattr(wb, "_load_api_key", lambda: "fake-kie-key")
 
-    def submit(payload, key):
+    def submit(payload, key, turn_taken=False):
         with lock:
             state["submits"] += 1
             return "task-%d" % state["submits"]
@@ -230,7 +230,7 @@ def test_refused_workbook_start_carries_tag_and_next_try_never_double_pays(tmp_p
     monkeypatch.setattr(wb, "_load_api_key", lambda: "fake-kie-key")
     state = {"refuse": True}
 
-    def submit(payload, key):
+    def submit(payload, key, turn_taken=False):
         if state["refuse"]:
             raise RuntimeError("HTTP 402 balance gone")
         return "task-1"

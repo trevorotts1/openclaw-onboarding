@@ -55,8 +55,8 @@ kie:
   # (https://docs.kie.ai/1973359m0; 07-kie-setup/references/kie-common-rules.md).
   # Owner decision P10: use all of it, and count it in ONE place for every skill
   # on the computer. That place is shared-utils/kie_counter.py; governor.acquire
-  # asks it for every KIE start. The two numbers below say the same thing and
-  # pace this process alone only if that counter cannot be used.
+  # asks it for every KIE start. The two numbers below say the same thing; an
+  # unusable counter refuses the start — it never paces this process alone.
   # KIE publishes no hard cap on running tasks ("typically allows 100+") and none
   # per day, so none is set here. A 429 means "not queued": the job goes back to
   # the front of the line and is never failed for it.
