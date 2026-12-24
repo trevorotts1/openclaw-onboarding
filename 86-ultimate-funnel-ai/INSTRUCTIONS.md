@@ -148,7 +148,9 @@ first, then do what the owner asked. The `mode` value is the stored way of worki
 only when the owner asks for one.
 
 When Command Center reports that this company's app is on, hand every campaign command to the cloud door and
-say the app's answer. Do not run the same campaign job here beside it; the app's keeper is the one clock for
+say the app's answer. The command of section 8 does that by itself once the campaigns were moved: it prints the
+app's own answer. `"ok": true` means the app has the request and works on it in the chat named there; tell the
+owner that. `"ok": false` carries the app's reason in `message`. Do not run the same campaign job here beside it; the app's keeper is the one clock for
 that company, and the box's engine is read-only for its campaigns.
 
 ## 8. How to ask the engine
@@ -172,13 +174,17 @@ For a new client the first two commands are `connect` and then `prove`, before `
 python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
 python3 -m ufa.campaign.commands.run prove --client <id>
 python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
-python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
+python3 -m ufa.campaign.commands.run move --client <id> [--back] [--campaigns-only]
 ```
 
 `move` moves the company's campaigns from this box into the app, once, before the company is switched on
 there. It asks Command Center first, copies and never deletes, and is safe to run again after a cut. From
 then on this box reads those campaigns and never writes one, and starts no new one. Only campaign records
 move: when the box also holds pages or quizzes it says so and stops until `--campaigns-only` is added.
+
+`move --back` is the same move the other way: the app gives the campaigns up, is switched off for the company,
+and this box writes them again with every change the app made. Until the app has given them up nothing changes
+here. After a cut run the same command again.
 
 `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the same
 record handed in twice is counted once.

@@ -38,6 +38,7 @@ import urllib.error
 from datetime import datetime, timezone
 
 from ufa.campaign.commands.doors import PHRASES
+from ufa.campaign.move.move import COMPANY_MARK
 from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import NoClient, Refusal
 
@@ -375,3 +376,29 @@ class CloudDoor:
         if self.scheduler is None:
             return None
         return self.scheduler.tick(client_id)
+
+
+class MovedAccess:
+    """Says the app is on once this box's own record says the company's campaigns moved there (F116).
+
+    Command Center reports the app as on from the pairing, and between the pairing and the move this box is
+    still the one writer; a command handed over then would leave two."""
+
+    def __init__(self, move):
+        self.move = move
+
+    def _app(self, client_id):
+        mark = self.move.stamp(client_id, COMPANY_MARK)
+        return self.move.side == "box" and bool(mark) and (mark["state"], mark["to"]) == ("moved", "app")
+
+    def run_view(self, client_id, run_id):
+        return {"app": self._app(client_id)}
+
+    def report(self, client_id, binding_id):
+        return {"command_center": "available", "app": {"turned_on": self._app(client_id)}}
+
+
+def door_for(engine):
+    """This machine's one door: the app's for a company that moved there, the box's own engine for every other."""
+    return CloudDoor(dispatcher=engine.dispatcher, access=MovedAccess(engine.move), host=engine.host,
+                     scheduler=engine.scheduler, now=engine.now)

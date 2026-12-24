@@ -21,6 +21,10 @@ move is the same three steps with the sides swapped. A move that is still
 `moving` on both sides may be cancelled with `cancel_move` while the other
 side has not imported it.
 
+The app cannot reach the box, so the move back is asked for by the box: it takes
+the app's file, which locks nothing, and `hand_over` gives the campaigns up in one
+transaction. Until that commits the app writes as before; the box writes only after it.
+
 A side that a campaign left still reads it but refuses every write through
 this module with the plain reason, for example: "This campaign moved to the
 app. The box no longer writes it." The dispatcher and the scheduler take the
@@ -414,12 +418,35 @@ class Move:
                                             move_file["exported_at"], at)
                 self._put_stamp(campaign, new_body, record)
                 imported += 1
-            if imported and self._stamp_record(client_id, COMPANY_MARK):  # the company came back
+            if (imported or not campaigns) and self._stamp_record(client_id, COMPANY_MARK):  # the company came back
                 self.mark_company("moved", move_file)
         return {"state": "done", "from": move_file["from"], "to": self.side, "company_id": client_id,
                 "digest": move_file["digest"], "run_ids": [campaign["run_id"] for campaign in campaigns],
                 "imported": imported, "already": already, "moved_to": self.side,
                 "message": f"Imported {len(campaigns)} campaign(s) to the {self.side}; {already} were already there."}
+
+    def hand_over(self, move_file):
+        """Give up the campaigns of a file the other side holds: in one transaction this side stops writing them.
+
+        Refused, with nothing changed, when a campaign has changed or was started since the file was made, or
+        has a job running. A company already handed over answers done again."""
+        move_file = check_move_file(move_file)
+        client_id, to = _named(move_file["company_id"]), move_file["to"]
+        if move_file["from"] != self.side:
+            raise Refusal(f"This move starts on {_side_words(move_file['from'])}; the {self.side} cannot hand it over.")
+        with self.store.transaction(client_id):
+            campaigns = self.campaigns(client_id)
+            if campaigns != sorted(move_file["campaigns"], key=lambda item: item["run_id"]):
+                raise Refusal("The campaigns changed since the move file was made. Nothing was changed; run the move again.")
+            mark = self.stamp(client_id, COMPANY_MARK)
+            if not (mark and mark["state"] == "moved" and mark["to"] == to):
+                busy = self._busy_jobs(client_id, campaigns)
+                if busy is not None:
+                    raise Refusal(f"Campaign {busy[0]} has a job running ({busy[1]['job_id']}, {busy[1]['state']}). "
+                                  "Wait for the job to end or stop it before moving.")
+                self._lock_source(client_id, to, move_file, campaigns)
+                self.finish_move(move_file)
+                self.mark_company("moved", move_file)
 
     def finish_move(self, move_file):
         """Stamp the source's campaigns moved to the destination after the import committed."""

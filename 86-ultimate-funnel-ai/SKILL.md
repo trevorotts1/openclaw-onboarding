@@ -124,7 +124,7 @@ Four other forms of the same command:
 python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
 python3 -m ufa.campaign.commands.run prove --client <id>
 python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
-python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
+python3 -m ufa.campaign.commands.run move --client <id> [--back] [--campaigns-only]
 ```
 
 - `connect` stores the client's one Convert & Flow account as its binding. It is the first command
@@ -135,6 +135,7 @@ python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
   file holds the record, and the same record handed in twice is counted once.
 - `move` moves the company's campaigns from this box into the app, once, before the company is switched
   on there. It copies and never deletes, and is safe to run again; afterwards this box writes none of them.
+  `move --back` is the same move the other way.
 
 ## Long-run rule
 

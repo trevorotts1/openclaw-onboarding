@@ -227,5 +227,6 @@ def dispatcher_for(client_id):
 
 
 def scheduler():
-    """What the tick script runs (F50)."""
-    return compose().scheduler
+    """What the tick script runs (F50): the timed work of a company that moved to the app is the app's (F115)."""
+    from ufa.doors.cloud import door_for
+    return door_for(compose())

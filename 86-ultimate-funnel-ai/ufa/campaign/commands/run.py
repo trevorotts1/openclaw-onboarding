@@ -4,12 +4,13 @@
     python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
     python3 -m ufa.campaign.commands.run prove --client <id>
     python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
-    python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
+    python3 -m ufa.campaign.commands.run move --client <id> [--back] [--campaigns-only]
 
 The first command builds `ufa.campaign.composition.compose()`, makes the Command with `commands/doors.py` command_for
 (door 'chat'), gives it to `engine.dispatcher.submit` and prints the Result as one JSON line. An action that needs no
 campaign yet (campaign.start) works without --run. The other four words are each carried out by their own file,
-imported only when the word is given; run.py holds no logic for them. Exit 0: done or waiting. 3: refused, or the
+imported only when the word is given; run.py holds no logic for them. For a company whose campaigns moved to the
+app the Command goes to the cloud door (F115) instead, and the app's answer is printed. Exit 0: done or waiting. 3: refused, or the
 request was not one this script can send. 4: failed, or any outcome that is not known to be done.
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ import json
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 if __package__ in (None, ""):  # started as a file: the skill folder is not on the path yet
     sys.path[0] = str(Path(__file__).resolve().parents[3])
@@ -27,13 +29,14 @@ from ufa.campaign.commands import doors  # noqa: E402
 from ufa.campaign.commands.dispatcher import target_of  # noqa: E402
 from ufa.core.contracts import records, tables, validate  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
+from ufa.doors.cloud import door_for  # noqa: E402
 
 WORDS = {"connect": "connect", "prove": "connect", "count": "count", "move": "move"}
 FORM = "python3 -m ufa.campaign.commands.run"
 FORMS = (f"{FORM} --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]",
          f"{FORM} connect --client <id> --location <id> --domain <host>", f"{FORM} prove --client <id>",
          f"{FORM} count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>",
-         f"{FORM} move --client <id> [--campaigns-only]")
+         f"{FORM} move --client <id> [--back] [--campaigns-only]")
 DONE = ("done", "waiting_on_owner", "running")
 AGENT = {"kind": "agent", "id": "run-script"}
 # A broken field is said in these words, never in the client's own, which a check's message may quote.
@@ -106,7 +109,7 @@ def default_target(action, run_id, inputs):
 
 
 def make(engine, options):
-    """(the Dispatcher, the one Command, a Result already known when nothing may be sent)."""
+    """(what sends the one Command, the Command, a Result already known when nothing may be sent)."""
     store, client = engine.store, options.client
     inputs = read("--inputs-file", options.inputs_file)
     named = read("--target-file", options.target_file) if options.target_file else None
@@ -115,6 +118,9 @@ def make(engine, options):
         if broken:
             raise records.ContractError("command", broken)
     run_id = options.run
+    door = door_for(engine) if getattr(engine, "move", None) else None
+    if door and door.app_on(client, run_id=run_id or "run-new"):  # the app's campaign: this box's copy may be old or missing
+        return for_the_app(door, store, options, inputs, named)
     campaign = store.get(client, "campaign", run_id) if run_id else None
     if run_id is None:
         campaigns = store.find(client, "campaign")
@@ -145,6 +151,23 @@ def make(engine, options):
     return engine.dispatcher, command, None
 
 
+def for_the_app(door, store, options, inputs, named):
+    """The same three for a company whose campaigns are in the app: nothing here is read from this box's copy but its only id."""
+    runs = [found["run_id"] for found in store.find(options.client, "campaign")]
+    run_id = options.run or (runs[0] if len(runs) == 1 else None)
+    if run_id is None and options.action != "campaign.start":
+        raise Said("give the campaign with --run")
+    target = named or default_target(options.action, run_id or "run-new", inputs)
+    command = records.new(
+        "command", client_id=options.client, workspace_id=options.client, location_id="not-connected", run_id=run_id or "run-new",
+        command_id=f"command:{uuid.uuid4().hex}", request_key=f"request:{uuid.uuid4().hex}", source_channel="chat",
+        principal=dict(AGENT), binding_id="not-found", action=options.action, target=target, expected_revision=0, inputs=inputs,
+        approval_refs=options.approval, origin={"door": "chat"})
+    # The app opens the chat on the campaign this names.
+    page_ref = None if options.action == "campaign.start" else target["id"] if target["kind"] == "page" else run_id
+    return SimpleNamespace(submit=lambda asked: door.submit(asked, page_ref=page_ref)), command, None
+
+
 def main(argv=None, compose=None):
     """Run one word of the script and return its exit code. `compose` is handed in by tests only."""
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -169,6 +192,8 @@ def main(argv=None, compose=None):
         print(f"Failed: {type(why).__name__}; whether anything was done is not known", file=sys.stderr)
         return 4
     print(records.canonical(result))
+    if "state" not in result:  # the app's own answer
+        return 0 if result.get("ok") is True else 3
     return 0 if result["state"] in DONE else 3 if result["state"] == "refused" else 4
 
 
