@@ -13,7 +13,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from test_real_entry import B_WORDS, CLIENT, LOCATION, REPO, RUN, SKILL71, TESTS, Walk
+from test_real_entry import B_WORDS, CLIENT, LOCATION, REPO, RUN, SKILL6, SKILL71, TESTS, Walk
+from test_whole_path import DAYS, VERIFIER
 
 CHECKS = "shared-utils/signature_launch/design/conversion"
 REAL = '''import runpy, sys
@@ -36,6 +37,14 @@ class TestTheOfferTheAudiencesAndThePages(Walk):
             for name in names:
                 (self.box / "skills" / folder / name).write_text(REAL.format(
                     real=str(REPO / folder), browser=str(TESTS / "F60/played_browser"), name=name), encoding="utf-8")
+        verifier = self.box / "skills" / SKILL6 / "tools/ghl_verify.py"  # Skill 6's own, so its own publish gate answers
+        verifier.unlink()
+        verifier.write_text(VERIFIER, encoding="utf-8")
+        (self.folder / "clock").mkdir()
+        (self.folder / "clock/sitecustomize.py").write_text(DAYS, encoding="utf-8")
+        live = self.folder / "live.html"  # what a visitor gets: the page is not live yet
+        live.write_text("<html><body>Nothing is here yet.</body></html>", encoding="utf-8")
+        self.env.update(PYTHONPATH=str(self.folder / "clock"), WALK_LIVE_PAGE=str(live), WALK_DAYS="0")
         self.typed("connect", "--client", CLIENT, "--location", LOCATION, "--domain", "www.example.com",
                    "--timezone", "America/New_York", "--currency", "USD")
         self.ask("campaign.start", {"goal": "Fill the steady week."})
@@ -169,8 +178,8 @@ class TestTheOfferTheAudiencesAndThePages(Walk):
             "amount": None, "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "undo": "The page goes back to a draft."}})
         inbox.owner_decides(asked["approval_id"], via="chat")
         told = self.refused("page.publish", {"page_key": "solo", "version": "A", "revision": 1, "page_id": page_id}, "--approval", asked["approval_id"])
-        self.assertIn("publish", told["message"].lower())
-        self.assertIn("by hand", told["recovery_action"])
+        self.assertIn(f"/page-builder/{page_id} and click Publish at the top right", told["recovery_action"], told["message"])
+        self.assertEqual(4, len(told["details"]["by_hand"]))
 
 
 if __name__ == "__main__":
