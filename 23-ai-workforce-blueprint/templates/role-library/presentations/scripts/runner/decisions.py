@@ -198,7 +198,7 @@ class Decisions:
                 "offset": offset,
             }
             _save_file(self.run_dir, TOKENS_FILE, json.dumps(entries, indent=1))
-        self._say("decision_opened", record, id=decision_id)
+        self._say("decision_opened", record, offset, id=decision_id)
         return Opened(record, token)
 
     def answer(self, decision_id: str, unit: str, choice: str, *, answered_from: str,
@@ -213,14 +213,14 @@ class Decisions:
             found = _load(self.run_dir).get((decision_id, unit))
             if found is None:
                 raise ValueError(f"there is no decision {decision_id!r} for {unit}")
-            rec = found[0]
+            rec, offset = found
             if rec["state"] != "open":
                 raise AlreadyAnswered(rec)
             answer = _check_answer(rec, choice)
             updated = dict(rec, state="answered", answer=answer, answered_at=stamp,
                            answered_by=answered_by, answered_from=answered_from)
             _append(self.run_dir / DECISIONS_FILE, updated)
-        self._say("decision_answered", updated, id=decision_id, answer=answer)
+        self._say("decision_answered", updated, offset, id=decision_id, answer=answer)
         return updated
 
     def answer_by_token(self, token: str, choice: str, *, answered_from: str = "page",
@@ -264,9 +264,9 @@ class Decisions:
         events: List[Dict[str, Any]] = []
         new_picks: List[Dict[str, Any]] = []
         with _locked(self.run_dir):
-            records = {key: rec for key, (rec, _) in _load(self.run_dir).items()}
+            records = _load(self.run_dir)
             if self._pick:
-                for key, rec in list(records.items()):
+                for key, (rec, offset) in list(records.items()):
                     if rec["state"] != "open" or not timer_may_answer(rec):
                         continue
                     age = (when - _parse(rec["opened_at"])).total_seconds()
@@ -275,31 +275,36 @@ class Decisions:
                     picked = dict(rec, state="picked_for_you", answer=rec["recommended"], answered_at=stamp,
                                   answered_by="timer", answered_from="timer")
                     _append(self.run_dir / DECISIONS_FILE, picked)
-                    records[key] = picked
+                    records[key] = (picked, offset)
                     new_picks.append(picked)
             if self.ledger is None:
                 return [{"event": "picked_for_you", "id": rec["id"], "unit": rec["unit"],
                          "answer": rec["answer"], "note": PICKED_NOTE, "at": rec["answered_at"]}
                         for rec in new_picks]
             lines = _ledger.read_lines(self.run_dir / _ledger.LEDGER_FILE)
-            for rec in records.values():
+            for rec, offset in records.values():
+                if not any(line.get("open_offset") == offset and line["event"] == "decision_opened"
+                           for line in lines):
+                    events.append({"event": "decision_opened", "id": rec["id"], "unit": rec["unit"],
+                                   "open_offset": offset})
                 if rec["state"] == "picked_for_you":
-                    if not _logged(lines, rec, "picked_for_you"):
+                    if not _logged(lines, offset, "picked_for_you"):
                         events.append({"event": "picked_for_you", "id": rec["id"], "unit": rec["unit"],
-                                       "answer": rec["answer"], "note": PICKED_NOTE,
+                                       "open_offset": offset, "answer": rec["answer"], "note": PICKED_NOTE,
                                        "at": rec.get("answered_at") or stamp})
                 elif rec["state"] == "answered":
-                    if not _logged(lines, rec, "decision_answered"):
+                    if not _logged(lines, offset, "decision_answered"):
                         events.append({"event": "decision_answered", "id": rec["id"], "unit": rec["unit"],
-                                       "answer": rec["answer"], "at": rec.get("answered_at") or stamp})
+                                       "open_offset": offset, "answer": rec["answer"],
+                                       "at": rec.get("answered_at") or stamp})
                 else:
                     age = (when - _parse(rec["opened_at"])).total_seconds()
                     due = sum(1 for seconds in REMINDER_SECONDS if seconds <= age)
-                    sent = _reminders_sent(lines, rec)
+                    sent = _reminders_sent(lines, offset)
                     while sent < due:
                         sent += 1
                         events.append({"event": "reminder_sent", "id": rec["id"], "unit": rec["unit"],
-                                       "n": sent, "at": stamp})
+                                       "open_offset": offset, "n": sent, "at": stamp})
         for event in events:
             self._emit(event)
         return events
@@ -341,8 +346,8 @@ class Decisions:
             lane = self.ledger.units[unit].get("lane")
         return (lane, unit) if lane else (None, None)
 
-    def _say(self, event: str, rec: Mapping[str, Any], **fields: Any) -> None:
-        self._emit({"event": event, "id": rec["id"], "unit": rec["unit"], **fields})
+    def _say(self, event: str, rec: Mapping[str, Any], offset: int, **fields: Any) -> None:
+        self._emit({"event": event, "id": rec["id"], "unit": rec["unit"], "open_offset": offset, **fields})
 
     def _emit(self, event: Mapping[str, Any]) -> None:
         if self.ledger is None:
@@ -511,20 +516,20 @@ def _append(path: Path, record: Mapping[str, Any]) -> int:
         os.close(fd)
 
 
-def _since_open(lines: Sequence[Mapping[str, Any]], rec: Mapping[str, Any]) -> List[Mapping[str, Any]]:
-    """Decision lines for this open, newest first, back to its decision_opened line."""
+def _since_open(lines: Sequence[Mapping[str, Any]], offset: int) -> List[Mapping[str, Any]]:
+    """Ledger lines for this open, newest first, back to its decision_opened line."""
     seen = []
     for line in reversed(lines):
-        if line.get("id") == rec["id"] and line.get("decision_unit") == rec["unit"]:
+        if line.get("open_offset") == offset:
             if line["event"] == "decision_opened":
                 break
             seen.append(line)
     return seen
 
 
-def _logged(lines: Sequence[Mapping[str, Any]], rec: Mapping[str, Any], event: str) -> bool:
-    return any(line["event"] == event for line in _since_open(lines, rec))
+def _logged(lines: Sequence[Mapping[str, Any]], offset: int, event: str) -> bool:
+    return any(line["event"] == event for line in _since_open(lines, offset))
 
 
-def _reminders_sent(lines: Sequence[Mapping[str, Any]], rec: Mapping[str, Any]) -> int:
-    return sum(1 for line in _since_open(lines, rec) if line["event"] == "reminder_sent")
+def _reminders_sent(lines: Sequence[Mapping[str, Any]], offset: int) -> int:
+    return sum(1 for line in _since_open(lines, offset) if line["event"] == "reminder_sent")

@@ -678,7 +678,7 @@ def test_ledger_lines_for_open_answer_timer_and_reminders(tmp_path, clock):
         opened_line = read_lines(root / "ledger.jsonl")[-1]
         assert opened_line["event"] == "decision_opened" and opened_line["id"] == "picture_fix"
         assert opened_line["unit"] == BLOCKED and opened_line["lane"] == "deck"
-        assert opened_line["decision_unit"] == BLOCKED
+        assert opened_line["decision_unit"] == BLOCKED and isinstance(opened_line["open_offset"], int)
         clock.to(15)
         book.tick()
         pick_line = read_lines(root / "ledger.jsonl")[-1]
@@ -698,6 +698,25 @@ def test_ledger_lines_for_open_answer_timer_and_reminders(tmp_path, clock):
         assert last["event"] == "decision_answered" and last["answer"] == "B"
         assert last["unit"] == "copy/slide-001" and last["lane"] == "deck"
         assert folder.ledger.units["copy/slide-001"]["state"] == "ready"
+
+
+def test_a_decision_in_the_file_is_replayed_into_the_ledger_after_a_restart(tmp_path, clock):
+    root = make_run(tmp_path / "run")
+    opened = d.Decisions(root).open("copy_fix", BLOCKED, "Which words?",
+                                    [{"key": "A", "label": "Use this"}, {"key": "B", "label": "Try again"}],
+                                    "A", blocks=[BLOCKED])
+    d.Decisions(root).answer_by_token(opened.token, "B", answered_from="page", now=clock.at)
+    assert not (root / "ledger.jsonl").exists() or read_lines(root / "ledger.jsonl") == []
+    with RunFolder(root) as folder:
+        folder.resume([("deck", BLOCKED)])
+        book = d.Decisions(root, folder.ledger)
+        events = book.tick()
+        assert [event["event"] for event in events] == ["decision_opened", "decision_answered"]
+        lines = read_lines(root / "ledger.jsonl")
+        assert [line["event"] for line in lines] == ["decision_opened", "decision_answered"]
+        assert lines[0]["open_offset"] == lines[1]["open_offset"]
+        assert folder.ledger.units[BLOCKED]["state"] == "ready"
+        assert book.tick() == []
 
 
 def test_tick_without_a_ledger_still_picks_once(tmp_path, clock):
