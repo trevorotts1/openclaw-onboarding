@@ -4,10 +4,11 @@ Every step is a process of its own, started from the skill folder on a scratch b
 page.install, and one payment counted twice. The test holds no engine, so only the store and the workspace on disk carry
 the campaign from one command to the next, and it reads both only after a command has ended.
 
-Real: the run script, the composition, the OpenClaw host, the store, Skill 71's write_intake.py and assemble_page.py, and
+Real: the run script, the composition, the OpenClaw host, the store, Skill 71's write_intake.py and assemble_page.py, its
+page checks but for what they measure in a browser, and
 Skill 6's page classifier, lane chooser and id record. F60FU3 adds the way from a new campaign to a planned page, where the
 agent answers for nobody: each decision waits for the owner's yes in Command Center's inbox. Played by small files in the box's own skill folders, because they
-are the client's account, a browser or a second model: Skill 6's browser steps, and Skill 71's three measured checks and its look.
+are the client's account, a browser or a second model: Skill 6's browser steps, and Skill 71's browser measurements and its look.
 """
 from __future__ import annotations
 
@@ -38,19 +39,50 @@ CLIENT, RUN, LOCATION, PAGE = "client-a", "run-a", "location-a", "run-a:solo:A"
 OWNER = "Fixture Own Your Week"  # the client's business: the design fixture's brand is filed under it, not under the client id
 FIXTURE = REPO / "shared-utils/signature_launch/design/version_b/tests/support.py"
 SKILL71, SKILL6 = "71-blackceo-signature-page", "06-ghl-install-pages"
+CONVERSION = "shared-utils/signature_launch/design/conversion"
 
-# A measured check needs a browser. The two that read the client's brand still open it: the page check the file it is
-# handed, the design check the one Skill 71's own resolver picks.
-PASSES = "print('PASS')\n"
-BRANDED = "import sys\nopen(sys.argv[sys.argv.index('--brand') + 1]).close()\n" + PASSES
-RESOLVED = "import sys, brand_colors\nopen(brand_colors.brand_path(sys.argv[1])).close()\n" + PASSES
-LOOK = '''import json, sys
+# Skill 71's three page checks are its own, but for what only a browser can measure. The page check is left with its
+# comparison of the page's words with the approved copy, and the brand file it is handed.
+REAL_CHECKS = f"import sys\nsys.path[:0] = {[str(REPO / SKILL71 / 'scripts'), str(REPO / CONVERSION)]!r}\n"
+PAGE_CHECK = REAL_CHECKS + '''import validate_page as real
 from pathlib import Path
-look = Path(sys.argv[1]) / "private/visual-check/responsive-html"
-for role, width in (("full-390", 390), ("full-1440", 1440)):
+from conversion_check import flow, read_page
+real.load_brand(sys.argv[sys.argv.index("--brand") + 1])
+page = real.norm_text(" ".join(flow(read_page(Path(sys.argv[1]).read_text(encoding="utf-8")))))
+approved = (Path(sys.argv[sys.argv.index("--run-dir") + 1]) / "copy/public-copy.md").read_text(encoding="utf-8")
+missing = [line for line in real.copy_candidates(approved) if real.norm_text(line) not in page]
+for line in missing:
+    print(f"FAIL: copy parity: public copy line missing from page: {line}")
+sys.exit(1 if missing else print("PASS"))
+'''
+DESIGN_CHECK = REAL_CHECKS + '''import validate_design as real
+real.measure = lambda page, widths: ({"phone": {"hidden_controls": 0, "embeds": 0}}, {}, {"not_read": "played"})
+real.measured_failures = lambda *measured: []
+sys.exit(real.main())
+'''
+PLAN_CHECK = REAL_CHECKS + '''import conversion_check as real
+real.measure_phone = lambda page: None
+real.PageCheck.check_phone = lambda self, phone: None
+sys.exit(real.main())
+'''
+LOOK = '''import hashlib, json, sys
+from pathlib import Path
+only = "--look-only" in sys.argv
+run, seen = Path(sys.argv[1]), [sys.argv[n + 1].split("=") for n, word in enumerate(sys.argv) if word == "--picture"]
+look = run / "private/visual-check" / ("look-only" if only else "responsive-html")
+look.mkdir(parents=True, exist_ok=True)
+for role, width in (("full-390", 390), ("full-1440", 1440)) if not only else ():
     (look / "render" / role).mkdir(parents=True, exist_ok=True)
     (look / "render" / role / f"{width}.png").write_bytes(b"\\x89PNG " + role.encode())
-(look / "round-1.json").write_text(json.dumps({"status": "passed", "average": 8.8, "failing_lines": [], "automatic_fails": []}))
+(look / "round-1.json").write_text(json.dumps({"status": "passed", "average": 8.8, "failing_lines": [], "automatic_fails": [],
+    "pictures": [{"role": role, "sha256": hashlib.sha256((run / path).read_bytes()).hexdigest()} for role, path in seen]}))
+'''
+PICTURED = '''from pathlib import Path
+VIEWPORT_HEIGHT = 0
+def main(argv):
+    out = Path(argv[argv.index("--out") + 1]); out.mkdir(parents=True, exist_ok=True)
+    (out / (argv[argv.index("--widths") + 1] + ".png")).write_bytes(b"\\x89PNG " + out.name.encode())
+    return 0
 '''
 # The client's account. It writes down each thing it is asked, and answers as F25's stand-in does.
 ACCOUNT = f'''import json, sys
@@ -112,8 +144,9 @@ class Walk(unittest.TestCase):
         (self.folder / "home").mkdir()
         self.env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.folder / "home"),
                     "OPENCLAW_ROOT": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
-        self.lay(f"{SKILL71}/scripts", {"validate_page.py": BRANDED, "validate_design.py": RESOLVED, "visual_repair.py": LOOK})
-        self.lay("shared-utils/signature_launch/design/conversion", {"conversion_check.py": PASSES})
+        self.lay(f"{SKILL71}/scripts", {"validate_page.py": PAGE_CHECK, "validate_design.py": DESIGN_CHECK, "visual_repair.py": LOOK, "render_page.py": PICTURED,
+                                        "visual_check.py": (REPO / SKILL71 / "scripts/visual_check.py").read_text(encoding="utf-8")})  # the real one, beside the played pictures
+        self.lay(CONVERSION, {"conversion_check.py": PLAN_CHECK})
         self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": SESSION, "ghl_builder.py": BROWSER})
         self.lay(f"{SKILL6}/tools/playwright_recipes", {"host.py": RECIPES})
 

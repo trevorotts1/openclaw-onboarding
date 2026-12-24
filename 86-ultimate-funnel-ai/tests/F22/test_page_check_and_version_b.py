@@ -13,9 +13,18 @@ from ufa.core.contracts import records, stand_ins  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
 SKILL71 = REPO / "71-blackceo-signature-page"
+CONVERSION = REPO / "shared-utils/signature_launch/design/conversion"
 SHARED_SUPPORT = REPO / "shared-utils" / "signature_launch" / "design" / "version_b" / "tests" / "support.py"
 WORDS_FILES = ("copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json", "image-map-upload/image-map.json",
                "image-map.json")
+
+
+def out_of_date(run_dir):
+    """What Skill 71's own conversion_check.py says changed in the run since its plan was written."""
+    with mock.patch.object(sys, "path", [str(CONVERSION), *sys.path]):
+        import conversion_check
+    plan, intake = (json.loads((Path(run_dir) / name).read_text(encoding="utf-8")) for name in ("conversion-plan.json", "intake.json"))
+    return conversion_check.stale(plan, intake)
 
 
 def words_in(folder):
@@ -267,12 +276,14 @@ class RealPagesHost(RealBuilderHost):
 
     def __init__(self, folder, **more):
         super().__init__(folder, **more)
-        self.words_seen, self.dies_at = [], None
+        self.words_seen, self.dies_at, self.out_of_date = [], None, []
 
     def _child(self, argv, environment, folder, input_text, timeout_seconds):
         name = Path(argv[1]).name
         if folder:
             self.words_seen.append((name, words_in(folder)))
+        if name == "conversion_check.py":
+            self.out_of_date += out_of_date(argv[-1])
         if name == self.dies_at:
             raise KeyboardInterrupt
         if name in self.real and "--help" not in argv:
@@ -306,16 +317,16 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
     def words_now(self):
         return words_in(self.run_dir)
 
-    def build(self, page_key, version):
+    def build(self, page_key, version, brief=None):
         if version == "B":
             return version_b(self.r, page_key=page_key)
         command = rig.fresh_command("page.build")
         command["inputs"].update(page_key=page_key, page_kind="sales", picture_limit=0, picture_approval_id=None,
-                                 ad_match_brief=None, form_id=None)
+                                 ad_match_brief=brief, form_id=None)
         return self.r.adapter.handle(command)
 
-    def built(self, page_key, version):
-        result = self.build(page_key, version)
+    def built(self, page_key, version, brief=None):
+        result = self.build(page_key, version, brief)
         self.assertEqual("done", result["state"], result["message"])
         return (Path(self.r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
 
@@ -423,6 +434,17 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
                     else:
                         self.assertEqual([True] * 5, self.holds(key, words["copy/public-copy.md"].decode("utf-8")))
                 self.assertEqual(self.own_words, self.words_now())
+
+    def test_version_b_keeps_the_ad_it_was_built_for_when_another_page_is_built_without_one(self):
+        headline = json.loads(self.own_words["copy/copy-manifest.json"])["copy"]["1"]["headline"]
+        self.built("solo", "A", {**rig.fresh_command("page.build")["inputs"]["ad_match_brief"], "promise": headline,
+                                 "image": None, "destination_kind": "offer_page"})
+        result = version_b(self.r, idea="B6")  # an idea that leaves the headline, and so the ad promise, on the page
+        self.assertEqual("done", result["state"], result["message"])
+        self.built("creators", "A")
+        for version in ("B", "A"):
+            page_check(self.r, version=version, with_look=False)
+        self.assertEqual([], self.r.host.out_of_date)
 
     def test_a_promoted_version_b_is_checked_with_its_own_words_and_is_the_base_of_the_next_version_b(self):
         self.built("solo", "A")

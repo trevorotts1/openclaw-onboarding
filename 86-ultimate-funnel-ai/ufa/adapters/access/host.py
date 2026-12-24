@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,6 +22,14 @@ from pathlib import Path
 
 from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
+
+# On a box with a register of tenants, a call to Command Center on this machine must carry its public Host.
+sys.path.append(str(Path(__file__).resolve().parents[4] / "shared-utils"))
+try:
+    from cc_loopback_host import host_header_for
+except ImportError:  # a box whose shared tools are older
+    def host_header_for(_url):
+        return {}
 
 _COMMON = "common.json"
 WORKER_SECONDS = 900  # what Skill 71 gives its own reviewer
@@ -394,7 +403,7 @@ def _openclaw_root(settings):
 
 
 def _urllib_request(method, url, headers, body, timeout=15):
-    req = urllib.request.Request(url, data=body if body is not None else None, headers=dict(headers), method=method)
+    req = urllib.request.Request(url, data=body if body is not None else None, headers={**headers, **host_header_for(url)}, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", "replace")

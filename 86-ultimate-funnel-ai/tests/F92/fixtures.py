@@ -300,7 +300,8 @@ class World:
         html_file = self.host.keep_file(CLIENT, RUN, f"{page_key}/{version}/r{revision}.html", html.encode("utf-8"))
         body = copy.deepcopy(tables.examples()["shapes"]["page_revision"])
         body.update(page_key=page_key, version=version, page_kind="opt_in", html_file=html_file,
-                    paste_ready_file=f"{page_key}/{version}/r{revision}-paste.html", pictures=[],
+                    paste_ready_file=self.host.keep_file(CLIENT, RUN, f"{page_key}/{version}/r{revision}-paste.html",
+                                                         html.encode("utf-8")), pictures=[],
                     copy_revision=1, creative_ids=[], form_id="form-1", scripts=[], destination_id="destination-1",
                     design_system=2, design_record=None, look_receipt=copy.deepcopy(LOOK_PASSED),
                     version_b=None, undo_point=revision - 1 if revision > 1 else None, needs_look=False)

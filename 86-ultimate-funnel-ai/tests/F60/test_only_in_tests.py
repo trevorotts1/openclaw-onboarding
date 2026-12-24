@@ -5,16 +5,20 @@ on the PATH, and the Python that Skill 44's real `caf` starts, in the folder its
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_real_entry as entry  # noqa: E402
 
 from ufa.adapters.access.host import OpenClawHost  # noqa: E402
+from ufa.campaign.creative_matrix import combinations  # noqa: E402
 from ufa.core.contracts import contract_tests, records  # noqa: E402
 from ufa.core.store import Store  # noqa: E402
 
@@ -59,6 +63,35 @@ else:
 kept.write_text(json.dumps(world))
 print(json.dumps(answer))
 '''
+
+# The picture service and its model limit, played by F13's stand-in for Skill 74.
+KIE = f'''import os, sys
+sys.path.insert(0, {str(entry.TESTS / "F13")!r})
+from support import FakeChild
+said = FakeChild()._kie(sys.argv[1], sys.argv[2:], os.getcwd(), sys.stdin.read() if sys.argv[1] == "prompt-budget" else None)
+print(said["output"])
+sys.exit(said["exit_code"])
+'''
+# The client's media library: it takes the picture, and its public address serves the same bytes back.
+GHL_MEDIA = '''import io, urllib.request
+def create_media_folder(name, location_id, pit):
+    return {"folderId": "folder-1"}
+def upload_media(path, location_id, name, pit, parent_id=None):
+    data = open(path, "rb").read()
+    def served(request, timeout=None):
+        answer = io.BytesIO(data)
+        answer.getcode, answer.headers = lambda: 200, {"Content-Type": "image/png"}
+        return answer
+    urllib.request.urlopen = served
+    return {"fileId": "media-1", "url": "https://media.example.com/media-1.png", "http": 200}
+'''
+
+
+def neighbour(path):
+    spec = importlib.util.spec_from_file_location(f"f60_{Path(path).stem}", entry.TESTS / path)
+    found = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(found)
+    return found
 
 
 class TestWhatOnlyATestWroteBefore(entry.TestARealClientsWalk):
@@ -197,11 +230,12 @@ class TestWhatOnlyATestWroteBefore(entry.TestARealClientsWalk):
         fixture = self.built()
         self.installed()
         self.live()
-        self.ask("page.change_text", {"page_key": "solo", "version": "A", "revision": 1, "offset": None,
-                                      "old_text": fixture.copy_map["1"]["headline"], "new_text": "Own the week you want."})
-        [release] = self.kept("release")
-        page = {"page_key": "solo", "version": "A", "revision": 1, "release_id": release["release_id"]}
-        target = ("--target-file", self.file("release.json", {"kind": "release", "id": release["release_id"]}))
+        said = self.typed("--client", entry.CLIENT, "--run", entry.RUN, "--action", "page.change_text", "--inputs-file", self.file("change.json", {
+            "page_key": "solo", "version": "A", "revision": 1, "offset": None,
+            "old_text": fixture.copy_map["1"]["headline"], "new_text": "Own the week you want."}))
+        [release_id] = [ref["id"] for ref in said["object_refs"] if ref["kind"] == "release"]  # an agent knows it from the answer alone
+        page = {"page_key": "solo", "version": "A", "revision": 1, "release_id": release_id}
+        target = ("--target-file", self.file("release.json", {"kind": "release", "id": release_id}))
         yes = self.yes(inbox, "publish", "page.restore", {"kind": "page", "id": "run-a:solo:A", "revision": 1})
         self.refused("page.restore", page, *yes, *target, code=4)  # this box reaches no live page to read back
         self.assertEqual("locked", self.locked())
@@ -239,6 +273,99 @@ class TestWhatOnlyATestWroteBefore(entry.TestARealClientsWalk):
         self.assertEqual([1, 0], [count("booking", "one.json", **first), count("booking", "again.json", **first)])
         self.assertEqual(1, count("booking", "two.json", **booking, booking_record_id="booking-2", contact_id="contact-b"), "the start is known now")
         self.assertEqual(["booking", "booking"], [line["outcome_kind"] for line in self.kept("assignment_outcome")])
+
+    def reviewer(self, overlay):
+        """The second model that looks at a picture: it reads `overlay` in it."""
+        said = json.dumps({"choices": [{"message": {"content": json.dumps(
+            {"pass": True, "average": 9.1, "triggered_autofails": [], "overlay_seen": overlay, "scores": {}, "notes": []})}}]}).encode("utf-8")
+
+        class Door(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(said)))
+                self.end_headers()
+                self.wfile.write(said)
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Door)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env["UFA_MODEL_ROLES"] = json.dumps({"reviewer": {
+            "address": f"http://127.0.0.1:{server.server_port}", "wire_format": "openai_chat", "model": "reviewer-model", "key_name": None, "local": True}})
+
+    def test_an_ad_goes_from_the_owners_pick_to_a_draft_that_carries_its_picture(self):
+        """Ideas, the owner's pick and yes, Skill 48's words and prompt, one picture ordered, stored and drafted. Real: Skills 45, 48 and 66."""
+        self.lay("74-kie-live-adapter/scripts", {"kie_live_adapter.py": KIE})
+        self.lay("74-kie-live-adapter/references", {})
+        for whole in ("45-design-intelligence-library", "48-facebook-ad-generator", "66-kie-image"):
+            (self.box / "skills" / whole).symlink_to(entry.REPO / whole)
+        media = self.box / "skills" / entry.SKILL6 / "tools/ghl_media.py"
+        media.unlink()
+        media.write_text(GHL_MEDIA, encoding="utf-8")
+        inbox, skill48, graphics = self.owners_inbox(), neighbour("F12/_helpers.py"), neighbour("F13/support.py")
+        self.answered_intake()
+        self.connect("--ad-workspace-id", "plai-1", "--ad-account-id", "account-1", "--channel", "meta")
+        self.ask("campaign.start", {"goal": "Fill the steady week."})
+        self.ask("offer.read_profile", {})
+        # an offer whose own words name one playbook, as ads.propose asks
+        answers = {"offer_name": "The steady week online class", "primary_action": "Register", "quality_outcome": "Attended", "terms": "No card needed today.",
+                   "start_date": "2027-02-04"}
+        name, value = "audience_profile", "Solo"
+        while name:
+            after = self.decided(inbox, "offer.answer", {"name": name, "value": value}, f'The offer\'s {name} is "{value}"')["next_question"]
+            name = after and after["name"]
+            value = answers.get(name)
+
+        # Skill 48's own run, as its stages leave it; the ad set, the pick and the choice are made below
+        run = skill48.run_data()
+        cid, overlay = skill48.record_id(entry.RUN, skill48.PICKS[0]), skill48.overlay_line(skill48.PICKS[0])
+        prompt = graphics.compliant_prompt().replace(graphics.COPY, overlay)
+        written = run["briefs"]["prompts"][0].pop("text")
+        for path, content in {"job-manifest.json": run["job"], "s1-overlays.md": run["overlays_text"], "inputs/audience.md": run["audience_text"],
+                              "checkpoints/s1-receipt.json": run["s1_receipt"], "checkpoints/s2-receipt.json": run["bodies"],
+                              "checkpoints/s3-receipt.json": run["headlines"], "checkpoints/s4-receipt.json": run["briefs"]}.items():
+            file = self.run_dir / "working" / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+        self.assertTrue(written)
+        ad_set = self.ask("ads.propose", {"goal": "Registrations", "promise_ids": ["promise-1"]})["ad_set_id"]
+        choice, asked = {"ad_set_id": ad_set, "creative_ids": [f"creative-{skill48.PICKS[0]}"]}, len(inbox.requests)
+        self.assertIn("has not replied with a PICK-10", self.refused("ads.choose", choice))
+        self.assertEqual(asked, len(inbox.requests), "the owner is not asked for a yes that could not be carried out")
+        subprocess.run([sys.executable, str(self.box / "skills/48-facebook-ad-generator/scripts/ad_selection.py"), "--run-dir", str(self.run_dir),
+                        "--reply", run["pick10"]["human_reply"], "--ad-set-id", ad_set, "--ad-set-revision", "1"], env=self.env, check=True, capture_output=True)
+        self.decided(inbox, "ads.choose", choice, f"Make the ads of ad set {ad_set} from these ideas: {choice['creative_ids'][0]}", "owner_word")
+        self.assertEqual({"ad_set_id": ad_set, "creative_ids": [cid]}, self.ask("ads.write", {"ad_set_id": ad_set}))
+
+        # the picture is ordered with Skill 48's prompt for it, and without one nothing is ordered
+        cost = {"amount_minor": 50, "currency": "USD"}
+        order = ({"creative_id": cid, "width": 1500, "height": 1500, "cost_limit": cost},
+                 *self.yes(inbox, "paid_asset_budget", "picture.make", {"kind": "creative", "id": cid, "revision": 1}, amount=cost))
+        self.assertIn("kept no image prompt", self.refused("picture.make", *order))
+        run["briefs"]["prompts"][0]["text"] = prompt
+        (self.run_dir / "working/checkpoints/s4-receipt.json").write_text(json.dumps(run["briefs"]), encoding="utf-8")
+        self.ask("ads.write", {"ad_set_id": ad_set})
+        self.ask("picture.make", *order)
+        self.assertEqual("picture.collect", self.ask("campaign.go", {})["action"])
+        [job] = self.kept("picture_job")
+        self.assertEqual((prompt, "ready"), ((self.run_dir / f"pictures/{job['record_id']}/prompt.txt").read_text(encoding="utf-8"), job["body"]["state"]))
+
+        # it is checked, stored, and from then on the creative carries it
+        self.reviewer(overlay)
+        store = {"file": job["body"]["file"], "sha256": job["body"]["sha256"], "usage_rights": "Made for this client", "placement": "Square feed ad"}
+        picture = self.ask("picture.store", store)["picture"]
+        [creative] = self.kept("creative")
+        self.assertEqual((2, picture), (creative["revision"], creative["image"]))
+        self.ask("picture.store", store)
+        self.assertEqual([creative], self.kept("creative"), "the same picture again changes nothing")
+        self.assertEqual([cid], [one["picture_from"] for one in combinations.allowed_combinations([creative], "promise-1")])
+        draft = self.ask("ads.draft", {"channel": "meta", "ad_set_id": ad_set, "creative_ids": [cid], "links": [
+            {"page_key": "solo", "audience_tag": "solo", "place": "meta", "address": "https://www.example.com/solo?aud=solo"}]})
+        self.assertIn(picture["address"], self.workspace(draft["brief_file"]).decode("utf-8"))
 
     def test_an_ad_draft_comes_out_as_an_export_once_the_ad_accounts_are_named(self):
         self.connect()
