@@ -377,6 +377,67 @@ class TestCountingRealRecords(World):
         self.assertEqual((1, 1, 1.0), (figures["show_rate"]["count"], figures["show_rate"]["denominator"], figures["show_rate"]["value"]))
         self.assertEqual((1, 5000, "USD"), (figures["net_sales"]["count"], figures["net_sales"]["value"], figures["net_sales"]["currency"]))
 
+    def test_a5_a_test_of_every_playbook_reaches_a_recommendation_and_thin_data_does_not(self):
+        offers = neighbour("F10", "test_playbooks")
+        self.at(2027, 2, 4, 9, 0)
+        self.ask("campaign.start", {"goal": SENTENCE})
+        self.engine.events.create_event({**SCOPE, "event_id": "event-1", "owner_id": "owner-1", "title": "Evening class",
+                                         "starts_at": EVENT_START, "zone": "America/New_York"})
+        for version in "AB":
+            self.form_copy("solo", version)
+
+        def counted(kind, given):
+            code, said = self.count(kind, given)
+            self.assertEqual((0, len(given)), (code, said["counted"]), said)
+
+        def paid(who):
+            counted("payment", [{**SCOPE, "event_id": f"evt-{one}", "source": "stripe", "event_type": "payment", "occurred_at": "2027-02-04T09:10:00Z",
+                                 "environment": "live", "transaction_id": f"txn-{one}", "order_id": f"order-{one}", "contact_id": one,
+                                 "status": "succeeded", "amount": {"amount_minor": 5000, "currency": "USD"}} for one in who])
+
+        def came(who, status="attended"):
+            counted("attendance", [{**SCOPE, "booking_record_id": f"booking-{one}", "attendance_source": "check_in", "source_record_id": f"att-{one}",
+                                    "status": status, "occurred_at": "2027-02-04T19:00:00Z"} for one in who])
+
+        counts_of_b = {}
+
+        def verdicts(visits=1000, mature_before="2027-02-05T00:00:00Z"):
+            """What the test of each playbook's own offer says of the same counted records."""
+            said = {}
+            for path, offer in {**offers.TestEachPath.OFFERS, "two playbooks": offers.offer("Coaching and a team workshop")}.items():
+                rules = offers.rules_for(offer)
+                experiment = neighbour("F42", "split_fixtures").experiment(state="collecting")
+                experiment = {**experiment, "outcome": {**experiment["outcome"], "metric": rules["primary_record"]},
+                              "quality": {**experiment["quality"], "metric": rules["quality_event"]}}
+                a, b = self.engine.counting.arms(experiment, [{"version": "A", "visits": visits, "sign_ups": visits // 10},
+                                                              {"version": "B", "visits": visits, "sign_ups": visits * 17 // 100}], mature_before=mature_before)
+                counts_of_b[path] = b["mature_by_kind"].get(rules["quality_event"])
+                said[path] = self.engine.decisions.decide(experiment, a, b, trusted(WEEK), started_at="2026-11-01T00:00:00Z")["verdict"]
+            self.assertEqual("generic", offers.rules_for(offers.offer("Coaching and a team workshop"))["path"])
+            return said
+
+        def all_say(verdict, said):
+            self.assertEqual(dict.fromkeys([*offers.PLAYBOOKS, "two playbooks"], verdict), said)
+
+        a, b = ([f"{version}-{n}" for n in range(60)] for version in "ab")
+        counted("sign_up", [self.submission("solo", one[0].upper(), one, f"sub-{one}") for one in a + b])
+        counted("booking", [{**SCOPE, "event_id": "event-1", "contact_id": one, "calendar_id": "calendar-1", "booking_source": "gcal",
+                             "booking_record_id": f"booking-{one}", "occurred_at": "2027-02-04T09:20:00Z"} for one in a + b])
+        self.at(2027, 2, 4, 19, 0)
+        all_say("wait", verdicts())  # a booking alone shows no quality
+        # of A's sixty 30 pay and 30 come, 10 of them do both; of B's far fewer do
+        paid(a[:30] + b[:20])
+        came(a[20:50] + b[20:40])
+        all_say("repair", verdicts())
+        paid(b[20:30])
+        came(b[40:50])
+        came(b[50:], "absent")
+        all_say("recommend_b", verdicts())
+        self.assertEqual((30, 50, 50), (counts_of_b["workshop"], counts_of_b["generic"], counts_of_b["two playbooks"]), "who came and paid is one person")
+        # the same results do not name a winner on too few visitors, or while no result is old enough
+        all_say("wait", verdicts(visits=50))
+        all_say("wait", verdicts(mature_before="2027-02-04T00:00:00Z"))
+
     def test_a5_the_unconnected_source_has_no_total_and_the_report_says_so_in_plain_words(self):
         self.ask("campaign.start", {"goal": SENTENCE})
         reconciled = self.engine.reconciliation.reconcile(CLIENT, RUN, WEEK)
