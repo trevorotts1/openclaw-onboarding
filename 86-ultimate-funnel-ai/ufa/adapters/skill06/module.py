@@ -654,7 +654,10 @@ class Skill06:
     def _served_live(self, ctx, body, at):
         """The live address and time when a visitor already gets every code block of this revision there, or None."""
         address = body["seo"]["canonical"]
-        got = self.page_read(address) if self.page_read else {}
+        try:
+            got = self.page_read(address) if self.page_read else {}
+        except Exception:  # as in F45 and F46: an address that cannot be read is not live yet
+            got = {}
         served = "".join((got.get("body") or "").split())
         codes = ["".join(self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"]).decode("utf-8").split()) for b in body["blocks"]]
         return {"address": address, "read_back_at": at} if got.get("ok") and all(code in served for code in codes) else None
