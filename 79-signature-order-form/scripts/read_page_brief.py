@@ -3,7 +3,7 @@
 
 The presentation runner hands one page brief to each Signature skill under
 <run>/working/skills/<skill>/page-brief.json. The shared reader and the shape
-check live in the presentations scripts' page_brief.py.
+check live in the presentations scripts' signature_page_brief.py.
 
 Usage:
   python3 scripts/read_page_brief.py <run_dir or work_dir>
@@ -22,12 +22,12 @@ SKILL = "79-signature-order-form"
 def _shared():
     for parent in Path(__file__).resolve().parents:
         candidate = parent / "23-ai-workforce-blueprint/templates/role-library/presentations/scripts"
-        if (candidate / "page_brief.py").is_file():
+        if (candidate / "signature_page_brief.py").is_file():
             if str(candidate) not in sys.path:
                 sys.path.insert(0, str(candidate))
             break
-    import page_brief
-    return page_brief
+    import signature_page_brief
+    return signature_page_brief
 
 
 def read_page_brief(work_dir):
