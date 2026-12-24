@@ -826,6 +826,7 @@
        timeout. Every POST now races an abort timer (20 s) and retries twice
        with backoff before surfacing a retryable error message. */
     var FETCH_TIMEOUT_MS = 20000;
+    var HELPERS_WAIT_MS = 1000;
     var FETCH_RETRIES = 2;
 
     function fetchWithTimeout(url, opts, retriesLeft) {
@@ -979,7 +980,7 @@
         }
         OLD_MODE = !QUESTIONS.some(function (q) { return q.screen || q.with || q.hidden; });
         if (!OLD_MODE) {
-          loadHelpers().then(function () {
+          afterHelpers(function () {
             if (res.requires_confirm_code) { SESSION.needsCode = true; renderConfirm(""); return; }
             resumeSession();
           });
@@ -1045,7 +1046,7 @@
           return;
         }
         SESSION.confirmCode = code;
-        resumeSession();
+        afterHelpers(resumeSession);
       };
       input.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); go.click(); } };
       stage.appendChild(el("div", { class: "row" }, [go]));
@@ -1323,14 +1324,20 @@
     }
 
     /* Post whatever the worker expects with nobody to ask (the hidden rows),
-       then show the next screen: a question, the plan, or the done screen. */
+       then show the next screen: a question, the plan, or the done screen.
+       Helpers refresh first, before the screen is drawn and never after, so a
+       draft made since the last screen shows here and a late answer can only
+       set what the next screen shows. The draw waits HELPERS_WAIT_MS at most
+       for the load, then draws with what the page already has; a late answer
+       is kept (loadHelpers still stores it) for the next draw and never
+       redraws the screen in front of the person. The load never rejects. */
     function pump() {
       var q = expected();
-      if (!q) { NEW.editing = null; renderPlan(); return Promise.resolve(); }
+      if (!q) { NEW.editing = null; return afterHelpers(renderPlan); }
       if (q.hidden) return postRow(q, autoValue(q)).then(pump).catch(function () { saveFailed(currentMsg, currentNext); });
-      if (q.screen === "plan") { NEW.editing = null; renderPlan(); return Promise.resolve(); }
-      renderQuestion(q.with ? rowById(q.with) : q);
-      return Promise.resolve();
+      if (q.screen === "plan") { NEW.editing = null; return afterHelpers(renderPlan); }
+      var root = q.with ? rowById(q.with) : q;
+      return afterHelpers(function () { renderQuestion(root); });
     }
 
     /* ---- render one counted question and the boxes on its screen ----
@@ -2145,14 +2152,37 @@
     }
 
     /* ---- session + standalone entry into the new flow ---- */
+    var helpersLoading = null;
+    /* Run draw once the helpers load settles, or HELPERS_WAIT_MS after the
+       tap, whichever comes first. The load keeps running either way, so a
+       late answer lands in NEW.helpers for the next draw; draw runs once. */
+    function afterHelpers(draw) {
+      var timer = null;
+      var wait = new Promise(function (res) { timer = setTimeout(res, HELPERS_WAIT_MS); });
+      return Promise.race([loadHelpers(), wait]).then(function () {
+        if (timer) clearTimeout(timer);
+        return draw();
+      });
+    }
     function loadHelpers() {
       if (!SESSION) return Promise.resolve();
-      return apiJson("GET", "/api/sessions/" + SESSION.token + "/helpers").then(function (h) {
+      if (helpersLoading) return helpersLoading;
+      helpersLoading = apiJson("GET", "/api/sessions/" + SESSION.token + "/helpers").then(function (h) {
         if (h && typeof h === "object") {
+          var local = NEW.decisions;
           NEW.helpers = h;
-          NEW.decisions = (h.decisions || []).slice();
+          NEW.decisions = (h.decisions || local).slice();
+          /* a decision answered or picked on this page stays answered */
+          local.forEach(function (d) {
+            if (d.state === "open") return;
+            for (var i = 0; i < NEW.decisions.length; i++) {
+              if (NEW.decisions[i].id === d.id && NEW.decisions[i].state === "open") NEW.decisions[i] = d;
+            }
+          });
         }
-      }).catch(function () { /* no helper: the page works without it */ });
+      }).catch(function () { /* no helper: the page works without it */ })
+        .then(function () { helpersLoading = null; });
+      return helpersLoading;
     }
     function resetNew() {
       NEW.answers = {}; NEW.taps = {}; NEW.askedAt = {}; NEW.plan = {}; NEW.planTaps = {};
@@ -2172,7 +2202,7 @@
         }
       });
       var prog = res.progress || {};
-      if (prog.complete) { renderPlan(); return; }
+      if (prog.complete) { return afterHelpers(renderPlan); }
       return pump();
     }
 
