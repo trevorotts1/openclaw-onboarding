@@ -81,38 +81,39 @@ async function postOrder(store, objects, key, body) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. the ids are the card's first five questions
+// 1. the ids are the card's own questions
 // ---------------------------------------------------------------------------
 
 test('brief: the ids this service reads are the card\'s own questions', () => {
   const committed = JSON.parse(readFileSync(QUESTIONS_JSON, 'utf8'));
-  // U-Z11 — the brief is no longer the LEADING five answers: U-E01 put PURPOSE
-  // first and moved PHOTOS to the recap, and every answer now travels with the
-  // id of the question it answers. What must still hold is that each id the
-  // service reads as the brief is a question the card actually asks.
+  // U-Z11 — every answer travels with the id of the question it answers, so
+  // what must hold is that the card still asks what the brief is read from.
+  // U19 — the 16-question card asks the first three in the client's own words;
+  // who stars and the character rows took the place of `character` and
+  // `photos`, which only an order from the older card still carries.
   const asked = committed.questions.map((q) => q.id);
-  for (const id of BRIEF_QUESTION_IDS) {
-    assert.ok(asked.includes(id),
-      `questions.json no longer asks "${id}"; the brief would lose that answer`);
+  const typed = committed.questions.filter((q) => q.kind === 'text').map((q) => q.id);
+  assert.deepEqual(typed, ['offer', 'link', 'audience']);
+  for (const id of BRIEF_REQUIRED_IDS) {
+    assert.ok(asked.includes(id === 'character' ? 'who_stars' : id),
+      `questions.json no longer asks for "${id}"; the brief would lose that answer`);
   }
   assert.equal(committed.question_count, committed.questions.length);
-  assert.ok(committed.questions.length > BRIEF_QUESTION_IDS.length);
-
-  // and the page is told which screens are typed, so it shows a text box and
-  // never a menu, without sniffing the option wording
-  const typed = committed.questions.filter((q) => q.typed).map((q) => q.id);
-  assert.deepEqual(typed, BRIEF_QUESTION_IDS);
-  // S75-074 (U-Z10) — a typed screen carries no option row at all. Until the
-  // re-export lands (U-E02), an older export still carries the single
-  // "reply with" row; the page draws the box directly for both shapes, so this
-  // pins that a typed screen can never offer alternatives to pick between.
-  for (const q of committed.questions.filter((x) => x.typed)) {
-    const rows = q.options || [];
-    const legacyFreeTextRow = rows.length === 1
-      && /^reply with/i.test(String(rows[0].detail || "").trim());
-    assert.ok(rows.length === 0 || legacyFreeTextRow,
-      `${q.id}: a typed screen must carry no option row`);
+  // a typed screen can never offer alternatives to pick between
+  for (const q of committed.questions.filter((x) => x.kind === 'text')) {
+    assert.deepEqual(q.options, [], `${q.id}: a typed screen must carry no option row`);
   }
+});
+
+test('brief: an order from the 16-question card is complete without a typed character line', () => {
+  const ids = ['video_kind', 'offer', 'link', 'audience', 'who_stars', ''];
+  const replies = ['1. Music-video drama.', BRIEF_ANSWERS.offer, 'nothing yet', BRIEF_ANSWERS.audience,
+    '1. Make up the characters for me.', 'yes'];
+  const read = readBrief(replies, ids);
+  assert.deepEqual(read.missing, []);
+  assert.deepEqual(read.brief, { offer: BRIEF_ANSWERS.offer, link: 'nothing yet', audience: BRIEF_ANSWERS.audience });
+  // who stars left open is still a brief that is missing its people
+  assert.deepEqual(readBrief(replies.with(4, ''), ids).missing, ['character']);
 });
 
 test('brief: readBrief takes the typed answers, trims them and names what is missing', () => {

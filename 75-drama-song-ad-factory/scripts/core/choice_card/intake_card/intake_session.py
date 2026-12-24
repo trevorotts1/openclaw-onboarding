@@ -53,8 +53,14 @@ REFUSAL_TEXT = {
     "VIDEO_MODEL_LOCK_CONFLICT": _VIDEO_MODEL_REFUSED,
     "VIDEO_MODEL_LOCK_NOT_PERSISTED": _VIDEO_MODEL_REFUSED,
 }
-INVALID_REPLY_PREFIX = ("Sorry, I didn't catch that. Reply with the number or the "
-                        "name of one of these:")
+#: R-INT-8: a reply that does not fit gets the way to answer, then the question.
+INVALID_REPLY_PREFIX = "I did not catch that. Tap one, or say recommended."
+NEEDS_WORDS_TEXT = "This one needs your words. One sentence is enough."
+INVALID_RECAP_TEXT = ("I did not catch that. Say yes to start, or send the number of "
+                      "a line to change it.")
+QUESTION_CHANGED_TEXT = ("I did not save that, because the question changed. Please "
+                         "answer this one.")
+SEED_MISSED_TEXT = "An earlier answer did not fit, so I will ask again."
 
 
 def _refusal_text(code):
@@ -66,6 +72,20 @@ def _refusal_text(code):
         return REFUSAL_TEXT[code]
     print("intake refusal reason code: %s" % code, file=sys.stderr)
     return REFUSAL_OTHER_TEXT
+
+
+def _how_to_answer(q):
+    """R-INT-8: the one line that says how to answer this question.
+
+    It never offers "recommended" on a question that has no recommended answer."""
+    if q.get("free_text"):
+        return NEEDS_WORDS_TEXT
+    if q["id"] == "spend":              # "A different maximum" alone is no amount
+        return "I did not catch that. Type a dollar amount, like $25%s." % (
+            "" if q.get("recommended") is None else ", or say recommended")
+    if q.get("recommended") is None:
+        return "I did not catch that. Tap one."
+    return INVALID_REPLY_PREFIX
 
 
 @contextmanager
@@ -132,6 +152,28 @@ def _session_path(run_dir, run_state_file):
     return None
 
 
+def _int_keys(value):
+    """JSON turned option numbers into strings; the card looks them up as numbers."""
+    if isinstance(value, dict):
+        return {int(k) if k.isdigit() else k: _int_keys(v) for k, v in value.items()}
+    return [_int_keys(v) for v in value] if isinstance(value, list) else value
+
+
+def asked_with(run_dir):
+    """What a plain reply to this run needs, read from the run (R-INT-7).
+
+    The card, client folder and chat target of the last call, and the identity
+    of the question it showed. {} when nothing was shown yet or the session
+    cannot be read; ``process`` then answers for that itself."""
+    try:
+        state = json.loads(_session_path(run_dir, None).read_text(encoding="utf-8"))
+        return dict(_int_keys(state.get("asked_with") or {}),
+                    question_id=state["pending"]["id"],
+                    question_digest=state["pending"]["digest"])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
 def _shape(base, answers, flow, client_dir):
     return (card._shaped(base, answers, client_dir) if flow
             else card._priced(base, answers))
@@ -160,6 +202,16 @@ def _active(state, base, client_dir):
             return answers, qs, q["id"]
         answers.append(_checked_parsed(rec, q))
     raise ValueError("question flow did not converge")
+
+
+def _confirmed(state):
+    """A confirmed card as the client confirmed it: (answers, questions, None).
+
+    It is never shaped again. Confirming saves the client's Agnes answer, and a
+    card shaped from that new memory is not the one that was confirmed."""
+    asked = [state["answer_records"][qid] for qid in state["active_question_ids"]]
+    qs = [_int_keys(rec["question"]) for rec in asked]
+    return ([_checked_parsed(rec, q) for rec, q in zip(asked, qs)], qs, None)
 
 
 def _default_rows(state, qs, answers, client_dir):
@@ -601,7 +653,16 @@ def _process_locked(path, replies, questions, run_dir, run_state_file, target,
                         "reason": "Prior answers need explicit raw client provenance; no numeric menu mapping was imported."}
                 except (OSError, ValueError):
                     state["legacy_answers"] = {"status": "unreadable_preserved", "path": str(legacy)}
-    answers, qs, drift = _active(state, base, client_dir)
+    #: R-INT-7: a plain ``answer`` carries no card options, so the run keeps the
+    #: ones it was last shown with (a BUDGET price, a saved character, a chat).
+    shown = {"questions": base, "client_dir": client_dir, "target": target}
+    if not state["done"] and _dump(state.get("asked_with")) != _dump(shown):
+        state["asked_with"] = shown
+        if existed:
+            _write(path, state)
+    settled = state["done"] and (state.get("pending") or {}).get("id") == "recap"
+    answers, qs, drift = (_confirmed(state) if settled
+                          else _active(state, base, client_dir))
     if existed:
         # S75-018 C05: a resumed run applies the answers it already holds. Every
         # reusable saved answer is written back through the one answer writer; a
@@ -623,8 +684,9 @@ def _process_locked(path, replies, questions, run_dir, run_state_file, target,
         if (bound_runtime and runtime != bound_runtime) or (requested and runtime != requested):
             return _result(state, path, answers, qs, "AI_MODEL_BINDING_CONFLICT", "waiting")
         state["requested_runtime"] = runtime
-    current = _pending(answers, qs, state.get("editing_question_id"),
-                       _default_rows(state, qs, answers, client_dir), client_dir)
+    current = (state["pending"] if settled else
+               _pending(answers, qs, state.get("editing_question_id"),
+                        _default_rows(state, qs, answers, client_dir), client_dir))
     _progress(state, answers, qs)
     old_pending = state.get("pending")
     changed = bool(old_pending and old_pending.get("digest") != current["digest"])
@@ -639,18 +701,22 @@ def _process_locked(path, replies, questions, run_dir, run_state_file, target,
         _write(path, state)
     if not existed and replies:
         return _result(state, path, answers, qs, "QUESTION_NOT_PRESENTED", "waiting")
+    other_question = QUESTION_CHANGED_TEXT + "\n\n" + current["message"]
     if changed:
         return _result(state, path, answers, qs, "CARD_REVISION_CHANGED", "waiting",
-                       "The saved answers remain intact. The changed question must be answered against this exact menu.")
+                       "The saved answers remain intact. The changed question must be answered against this exact menu.",
+                       message=other_question if replies else None)
     if not replies:
         return _result(state, path, answers, qs,
                        "INTAKE_CONFIRMED" if state["done"] else "INTAKE_WAITING")
     if source != "client":
         return _result(state, path, answers, qs, "ANSWER_SOURCE_REQUIRED", "waiting")
     if question_id is not None and question_id != current["id"]:
-        return _result(state, path, answers, qs, "QUESTION_ID_MISMATCH", "waiting")
+        return _result(state, path, answers, qs, "QUESTION_ID_MISMATCH", "waiting",
+                       message=other_question)
     if question_digest is not None and question_digest != current["digest"]:
-        return _result(state, path, answers, qs, "QUESTION_DIGEST_MISMATCH", "waiting")
+        return _result(state, path, answers, qs, "QUESTION_DIGEST_MISMATCH", "waiting",
+                       message=other_question)
     history = [e["raw_answer"] for e in state["events"]]
     new = list(replies)
     if len(new) > 1:
@@ -682,7 +748,8 @@ def _process_locked(path, replies, questions, run_dir, run_state_file, target,
                            "waiting", message=guided["message"])
     if (raw.strip().isdigit() and state["pending"].get("requires_identity") and
             (question_id != current["id"] or question_digest != current["digest"])):
-        return _result(state, path, answers, qs, "QUESTION_IDENTITY_REQUIRED", "waiting")
+        return _result(state, path, answers, qs, "QUESTION_IDENTITY_REQUIRED", "waiting",
+                       message=other_question)
     if state["done"]:
         return _result(state, path, answers, qs, "INTAKE_ALREADY_CONFIRMED", "waiting")
     event = {"sequence": len(state["events"]) + 1, "raw_answer": raw,
@@ -692,7 +759,7 @@ def _process_locked(path, replies, questions, run_dir, run_state_file, target,
     state["events"].append(event)
     code, outcome = "INTAKE_ANSWER_SAVED", "ok"
     refusal = None          # plain sentence when a "yes" could not start the run
-    missed = False          # the reply matched no offered option
+    missed = None           # how to answer, when the reply did not fit
     if current["id"] == "recap":
         low = raw.strip().lower()
         #: S75-006: the recap is reached once no question is left to ASK; the
@@ -710,17 +777,24 @@ def _process_locked(path, replies, questions, run_dir, run_state_file, target,
             else:
                 state["done"] = True
                 code = "INTAKE_CONFIRMED"
-        elif low.isdigit() and 1 <= int(low) <= len(qs):
-            state["editing_question_id"] = qs[int(low) - 1]["id"]
-            event["accepted"] = True
         else:
-            code, outcome = "INVALID_RECAP_REPLY", "waiting"
+            rows = card._recap_rows(answers, qs, _default_rows(state, qs, answers, client_dir),
+                                    client_dir)
+            if low.isdigit() and 1 <= int(low) <= len(rows):
+                # The recap numbers its own lines. The web address has a line but
+                # no question: it was answered with the offer, so that one opens.
+                kind, at = rows[int(low) - 1]["target"]
+                state["editing_question_id"] = "offer" if kind == "link" else qs[at]["id"]
+                event["accepted"] = True
+            else:
+                code, outcome = "INVALID_RECAP_REPLY", "waiting"
+                missed = INVALID_RECAP_TEXT
     else:
         q = current["definition"]
         parsed = _parse(raw, q)
         if not parsed or parsed.get("error"):
             code, outcome = "INVALID_OPTION", "waiting"
-            missed = True
+            missed = (parsed or {}).get("error") or _how_to_answer(q)
         else:
             parsed["id"] = q["id"]
             option = _option(q, parsed)
@@ -734,20 +808,21 @@ def _process_locked(path, replies, questions, run_dir, run_state_file, target,
     # Persist the raw event/accepted answer before constructing the next turn.
     state["updated_at"] = _now()
     _write(path, state)
-    answers, qs, drift = _active(state, base, client_dir)
+    if not state["done"]:       # a confirmed card keeps the recap it was confirmed on
+        answers, qs, drift = _active(state, base, client_dir)
+        next_pending = _pending(answers, qs, state.get("editing_question_id"),
+                                _default_rows(state, qs, answers, client_dir), client_dir)
+        if state["pending"].get("requires_identity") and next_pending["digest"] == state["pending"]["digest"]:
+            next_pending["requires_identity"] = True
+        state["pending"] = next_pending
     _progress(state, answers, qs)
-    next_pending = _pending(answers, qs, state.get("editing_question_id"),
-                            _default_rows(state, qs, answers, client_dir), client_dir)
-    if state["pending"].get("requires_identity") and next_pending["digest"] == state["pending"]["digest"]:
-        next_pending["requires_identity"] = True
-    state["pending"] = next_pending
     _write(path, state)
     message = None
     if refusal is not None:
         # The reason comes first, then the recap the client can still change.
-        message = refusal + "\n\n" + next_pending["message"]
+        message = refusal + "\n\n" + state["pending"]["message"]
     elif missed:
-        message = INVALID_REPLY_PREFIX + "\n\n" + next_pending["message"]
+        message = missed + "\n\n" + state["pending"]["message"]
     return _result(state, path, answers, qs, code, outcome, message=message)
 
 
@@ -935,7 +1010,9 @@ def seed_answers(records, questions=None, *, run_dir=None, run_state_file=None,
                     return _result(state, path, answers, qs, "SEED_MENU_IDENTITY_REQUIRED", "waiting")
                 parsed = _parse(raw, q)
                 if not parsed or parsed.get("error"):
-                    return _result(state, path, answers, qs, "INVALID_OPTION", "waiting")
+                    return _result(state, path, answers, qs, "INVALID_OPTION", "waiting",
+                                   "the earlier answer for %s is not an offered option" % qid,
+                                   SEED_MISSED_TEXT + "\n\n" + current["message"])
                 at = next(i for i, entry in enumerate(qs) if entry["id"] == qid)
                 rendered = card.render_step(at + 1, qs)
                 record = _answer_record(q, raw, source="client",

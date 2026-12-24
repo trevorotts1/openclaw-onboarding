@@ -121,7 +121,7 @@ const radios = (tree) => byTag(tree, 'INPUT').filter((n) => n.attrs.type === 'ra
 test('studio render: the served typed brief question draws a textarea and no option row', () => {
   const offer = committed.questions.find((q) => q.id === 'offer');
   assert.ok(offer, 'questions.json no longer carries the offer question');
-  assert.equal(offer.typed, true, 'the contract must say this one is typed');
+  assert.equal(offer.kind, 'text', 'the contract must say this one is typed');
 
   const tree = renderQuestion(offer);
   const areas = byTag(tree, 'TEXTAREA');
@@ -263,7 +263,7 @@ test('studio render: a choice screen with no typeable option draws radios only',
 // ── 5. every question the page is served is drawn from the contract ──────────
 
 test('studio render: all served brief questions draw exactly one textarea', () => {
-  const brief = committed.questions.filter((q) => q.typed);
+  const brief = committed.questions.filter((q) => q.kind === 'text');
   assert.ok(brief.length > 0, 'the card no longer marks its brief questions as typed');
   for (const q of brief) {
     const tree = renderQuestion(q);

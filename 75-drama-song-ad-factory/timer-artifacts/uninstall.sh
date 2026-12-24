@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# uninstall.sh - remove the skill 75 run keepalive cron, durably.
+# uninstall.sh - take the keep-alives off this computer: the engine's, and the old
+# skill75-keepalive job it replaces, durably.
 #
 # WHAT THIS DOES
-#   1. Writes the durable tombstone marker FIRST
+#   0. Where install-keep-alive.sh switched the engine's keep-alive on, takes its one
+#      entry off the timer (LaunchAgent or crontab line) and then the mark that lets an
+#      update put it back. Orders stay saved. The order bridge's timer is not touched:
+#      it carries the orders. Skipped with --old-only.
+#   1. Writes the old job's durable tombstone marker FIRST
 #      (<OC_ROOT>/workspace/.cron-tombstones/skill75-keepalive), so
 #      install-keepalive-cron.sh can never resurrect the job on its next run -
 #      the same oc_cron_tombstone / oc_cron_tombstoned discipline as
@@ -16,15 +21,17 @@
 #   never prints a secret.
 #
 # CLI
-#   bash uninstall.sh [--dry-run|--apply]
+#   bash uninstall.sh [--dry-run|--apply] [--old-only]
 #
 #   --dry-run (DEFAULT) prints the plan: the tombstone path and the removal
 #   command it would run. Writes nothing.
 #   --apply   writes the tombstone and removes the job.
+#   --old-only  only the old job (install-keep-alive.sh uses this).
 #
 # EXIT
 #   0  removed, already absent, or dry-run printed the plan
-#   3  no removal subcommand on this CLI build, or removal failed - the
+#   3  the engine's entry did not come off (nothing else was tried), or
+#      no removal subcommand on this CLI build, or removal failed - the
 #      tombstone is still written, so the job stays removed after the next
 #      gateway restart; the manual command is printed
 set -u
@@ -32,18 +39,46 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAME="skill75-keepalive"
 MODE="dry-run"
+OLD_ONLY=0
 OPENCLAW_BIN="${OPENCLAW_BIN:-openclaw}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) MODE="dry-run"; shift ;;
     --apply)   MODE="apply"; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    --old-only) OLD_ONLY=1; shift ;;
+    -h|--help) sed -n '2,/^set -u$/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
 _log() { echo "[uninstall-keepalive-cron] $*"; }
+
+# 0. The engine's keep-alive. No mark under this HOME: it was never switched on from here.
+ENGINE_MARK="${OPENCLAW_HOME:-$HOME/.openclaw}/drama-runs/.keep-alive-on"
+if [ "$OLD_ONLY" -eq 0 ] && [ -f "$ENGINE_MARK" ]; then
+  if [ "$MODE" = "dry-run" ]; then
+    _log "DRY-RUN: --apply takes the engine's keep-alive off the timer"
+  else
+    if [ "$(uname -s)" = Darwin ]; then
+      JOB="gui/$(id -u)/com.blackceo.drama-studio.engine"
+      launchctl bootout "$JOB" >/dev/null 2>&1
+      for _ in 1 2 3 4 5; do launchctl print "$JOB" >/dev/null 2>&1 || break; sleep 1; done
+      if launchctl print "$JOB" >/dev/null 2>&1; then _log "FAIL the engine's keep-alive is still loaded"; exit 3; fi
+      rm -f "$HOME/Library/LaunchAgents/com.blackceo.drama-studio.engine.plist"
+    else
+      CRON="$(crontab -l 2>&1)" || case "$CRON" in
+        *"no crontab"*|*"No such file"*|*"not found"*) CRON="" ;;
+        *) _log "FAIL the crontab could not be read, so it was not touched: $CRON"; exit 3 ;;
+      esac
+      if [ -n "$CRON" ] && ! printf '%s\n' "$CRON" | sed '/# drama-studio-engine$/d' | crontab -; then
+        _log "FAIL the engine's crontab line did not come off"; exit 3
+      fi
+    fi
+    rm -f "$ENGINE_MARK"
+    _log "DONE the engine's keep-alive is off"
+  fi
+fi
 
 _tombstone_dir() {
   local root
