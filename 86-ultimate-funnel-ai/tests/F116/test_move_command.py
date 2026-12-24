@@ -22,6 +22,7 @@ from ufa.core.contracts import records  # noqa: E402
 
 CLIENT = "client-a"
 NO = {"ok": False, "refusal": "not_paired", "message": "This box is not paired with the app."}
+LATER = {"ok": False, "refusal": "door_unavailable", "message": "The app is getting its records ready. Try again in a minute."}
 
 
 class Box(OpenClawHost):
@@ -116,6 +117,7 @@ class TestMoveCommand(unittest.TestCase):
     def test_nothing_is_locked_until_command_center_says_yes(self):
         self.seed()
         for answer, code, words in (((409, NO), 3, NO["message"]), ("cut before", 4, "Nothing was changed"),
+                                    ((503, LATER), 4, "in a minute. Nothing was changed"),
                                     ((401, None), 4, "Nothing was changed"), ((404, {"error": "Not found"}), 4, "Nothing was changed")):
             self.host.answers = {"GET": answer}
             self.assertIn(words, self.ask(code=code)["message"])
@@ -134,6 +136,9 @@ class TestMoveCommand(unittest.TestCase):
                 self.assertEqual("conflict", self.start()["failure_code"])
                 self.host.answers = {"POST": (409, NO)}
                 self.assertIn("stay locked", self.ask(code=3)["message"], "a later no does not undo a move that may have landed")
+                self.assertFalse(self.writes())
+                self.host.answers = {"POST": (503, LATER)}
+                self.assertIn("getting its records ready", self.ask(code=4)["message"])
                 self.assertFalse(self.writes())
                 self.host.answers = {}
                 self.assertEqual("done", self.ask()["state"])

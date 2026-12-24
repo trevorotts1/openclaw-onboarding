@@ -67,9 +67,10 @@ def _ask(host, method, path, body=None):
         raise NotAvailable(NO_ANSWER) from None
     if status == 200 and isinstance(answer, dict) and answer.get("ok") is True:
         return answer, None
+    said = isinstance(answer, dict) and answer.get("refusal") and answer.get("message")
     if isinstance(status, int) and 400 <= status < 500 and isinstance(answer, dict) and answer.get("refusal"):
-        return None, str(answer.get("message") or "Command Center refused the move.")
-    raise NotAvailable(NO_ANSWER)
+        return None, str(said or "Command Center refused the move.")
+    raise NotAvailable(str(said or NO_ANSWER))
 
 
 def _done(client_id, run_ids, digest, message):
