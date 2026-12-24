@@ -1,0 +1,738 @@
+#!/usr/bin/env python3
+"""The new interview card (U17): 16 questions plus 2 that only show when needed.
+
+One file holds every question: ``mini-app/ui/questions.json``. The mini app
+reads that file from its service (``/questions.json``) and this card reads the
+same file, so the two can never ask different words. There is no second
+question list in this module.
+
+What this module adds to the data file:
+  * the path: the 16 main questions in four parts, plus Permission (when
+    question 6 or 7 needs it) and Where will it run (when question 11 is Tall
+    or Both);
+  * the recommended answer for every choice, stored as data or worked out from
+    an earlier answer (length, page, mood guess, character);
+  * plain replies: "recommended" takes the recommended answer on a choice, and
+    on the three questions with no recommended answer it gets one kind line
+    and exit code 2;
+  * the count: "Question 7 of 16", and "of 17" or "of 18" from the moment an
+    extra question is known - it never goes down;
+  * "Which tools?" under question 14: the video maker, writing helper and
+    picture maker this computer can use, the own-plan pick only on a computer
+    where a complete own-plan entry is set up, and the one OpenRouter tip on
+    OpenClaw without OpenRouter;
+  * the quick test switch under question 14: one switch, off by default, with
+    two sizes (15 or 30 seconds), never a new question;
+  * "Not yet" on Permission saves the order and starts nothing.
+
+Stdlib only. No network, no key, no paid call.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+KIND_REPLY = "This one needs your words. One sentence is enough."
+UNCAUGHT_REPLY = "Sorry, I did not catch that. Tap one, or say recommended."
+LOCK_WORDS = ("lock it in", "lock in", "yes", "start", "go ahead", "go", "ok")
+PICK_WORDS = ("recommended", "recommend", "rec")
+MAX_TYPED_ANSWER_CHARS = 2000
+
+_SKILL = Path(__file__).resolve().parents[4]
+DEFAULT_QUESTIONS = _SKILL / "mini-app" / "ui" / "questions.json"
+DEFAULT_VIDEO_LIST = _SKILL.parent / "67-kie-video" / "models.json"
+
+
+def load_questions(path=None):
+    """The one questions file, as a dict."""
+    where = path or os.environ.get("DS_QUESTIONS_FILE") or DEFAULT_QUESTIONS
+    with open(str(where), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _address_in(text):
+    """The first token in ``text`` that looks like a web address, or None."""
+    for token in re.split(r"[\s,;]+", text or ""):
+        word = token.strip("()[]<>\"'")
+        if not word or "." not in word or not any(c.isalpha() for c in word):
+            continue
+        try:
+            parts = urlsplit(word if "://" in word else "//" + word)
+        except ValueError:
+            continue
+        host = parts.hostname or ""
+        last = host.rsplit(".", 1)[-1]
+        if "." in host and last.isalpha() and len(last) >= 2 and all(host.split(".")):
+            return word
+    return None
+
+
+def _words(text):
+    return re.findall(r"[a-z0-9]+(?:'[a-z]+)?", (text or "").lower())
+
+
+def _has_hint(text, hints):
+    low = " " + " ".join(_words(text)) + " "
+    return any(" %s " % h.strip().lower() in low for h in hints)
+
+
+def _nonempty(value):
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple, dict)):
+        return len(value) > 0
+    return True
+
+
+def _is_link(value):
+    return isinstance(value, str) and value.strip().startswith(("http://", "https://"))
+
+
+def _load_list(profile):
+    """Skill 67's model list named by a profile, or the shipped one."""
+    where = (profile or {}).get("models_list") or DEFAULT_VIDEO_LIST
+    try:
+        with open(str(where), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def own_plan_problems(entry):
+    """R-REG-4 facts and links an own-plan entry still lacks (U50's rule)."""
+    facts = ("model_id", "longest_clip", "sizes", "prompt_limit",
+             "picture_inputs", "sound_inputs", "price_or_plan_rule")
+
+    def held(fact):
+        if fact == "model_id":
+            return _nonempty(entry.get("canonical_model_id"))
+        if fact == "longest_clip":
+            return _nonempty(entry.get("duration_window_seconds"))
+        if fact == "sizes":
+            return isinstance(entry.get("resolutions"), list) and len(entry["resolutions"]) > 0
+        if fact == "prompt_limit":
+            cap = entry.get("vendor_hard_cap_chars")
+            return isinstance(cap, int) and not isinstance(cap, bool) and cap > 0
+        if fact == "picture_inputs":
+            n = entry.get("max_reference_images")
+            return isinstance(n, int) and not isinstance(n, bool) and n >= 0
+        if fact == "sound_inputs":
+            n = entry.get("max_reference_audios")
+            return (isinstance(n, int) and not isinstance(n, bool) and n >= 0
+                    and not (entry.get("native_audio") is None or entry.get("native_audio") == ""))
+        pricing = entry.get("pricing") if isinstance(entry.get("pricing"), dict) else {}
+        rows = pricing.get("usd_per_second")
+        priced = isinstance(rows, dict) and any(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+            for v in rows.values())
+        plan = entry.get("plan_rule") if isinstance(entry.get("plan_rule"), dict) else {}
+        ruled = any(isinstance(plan.get(k), str) and plan.get(k).strip()
+                    for k in ("agent_plan", "token_plan"))
+        return priced or ruled
+
+    sources = entry.get("sources") if isinstance(entry.get("sources"), dict) else {}
+    return [f for f in facts if not (held(f) and _is_link(sources.get(f)))]
+
+
+def ultra_priced(profile):
+    """R-VID-6: True when the Prime price (4K or 1080P) and its link are listed."""
+    profile = profile or {}
+    if "ultra_priced" in profile:
+        return bool(profile["ultra_priced"])
+    doc = _load_list(profile)
+    if not doc:
+        return False
+    row = next((m for m in doc.get("models", [])
+                if m.get("canonical_model_id") == "happywan/video-prime"), None)
+    if row is None:
+        return False
+    pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+    if not _is_link(pricing.get("source_url")):
+        return False
+    usd = pricing.get("usd_per_second") or {}
+    credits = pricing.get("credits_per_second") or {}
+    return any(isinstance(usd.get(size), (int, float)) and isinstance(credits.get(size), (int, float))
+               for size in ("4K", "1080P"))
+
+
+def own_plan_available(profile):
+    """R-INT-10 / R-REG-4: the own-plan choice shows only with a complete entry."""
+    profile = profile or {}
+    if "own_plan_ready" in profile:
+        return bool(profile["own_plan_ready"])
+    doc = _load_list(profile)
+    if not doc:
+        return False
+    entry = next((m for m in doc.get("models", []) if m.get("own_plan") is True), None)
+    return entry is not None and not own_plan_problems(entry)
+
+
+class Questionnaire:
+    """The new questions file, read into the path, recommendations and tools."""
+
+    def __init__(self, data, profile=None):
+        self.data = data
+        self.profile = dict(profile or {})
+        self.questions = list(data.get("questions") or [])
+        self.by_id = {q["id"]: q for q in self.questions}
+
+    # ---- the path ---------------------------------------------------------
+    def _answer_n(self, answers, qid):
+        a = answers.get(qid) if isinstance(answers, dict) else None
+        if isinstance(a, dict):
+            return a.get("n")
+        return a if isinstance(a, int) else None
+
+    def video_kind(self, answers):
+        return "tv" if self._answer_n(answers, "video_kind") == 2 else "music"
+
+    def _cond(self, cond, answers):
+        n = self._answer_n(answers, cond.get("question"))
+        if n is None:
+            return False
+        return n in [int(x) for x in cond.get("in", [])]
+
+    def needed(self, q, answers):
+        rule = q.get("shows_when") or {}
+        if not rule:
+            return True
+        if "any" in rule:
+            return any(self._cond(c, answers) for c in rule["any"])
+        if "all" in rule:
+            return all(self._cond(c, answers) for c in rule["all"])
+        return self._cond(rule, answers)
+
+    def path(self, answers=None):
+        """The questions shown for the answers so far, in order.
+
+        The two extras sit where they belong: Permission right after question 7
+        (who stars), Where right after question 11 (shape). Both are already in
+        the count the moment their answer is known.
+        """
+        answers = answers or {}
+        out = []
+        for q in self.questions:
+            if q.get("extra"):
+                continue
+            out.append(q)
+            if q["id"] == "who_stars":
+                perm = self.by_id.get("permission")
+                if perm is not None and self.needed(perm, answers):
+                    out.append(perm)
+            if q["id"] == "shape":
+                where = self.by_id.get("where")
+                if where is not None and self.needed(where, answers):
+                    out.append(where)
+        return out
+
+    def total(self, answers=None):
+        return len(self.path(answers or {}))
+
+    def step_number(self, qid, answers=None):
+        ids = [q["id"] for q in self.path(answers or {})]
+        return ids.index(qid) + 1 if qid in ids else None
+
+    def progress_line(self, qid, answers=None):
+        return "Question %d of %d" % (self.step_number(qid, answers), self.total(answers))
+
+    # ---- the question's own words for this path --------------------------
+    def question_text(self, q, answers):
+        if q["id"] in ("sound", "voice") and self.video_kind(answers) == "tv":
+            return q.get("variants", {}).get("tv", {}).get("question", q["question"])
+        return q["question"]
+
+    def options_for(self, q, answers):
+        opts = list(q.get("options") or [])
+        if q["id"] in ("sound", "voice") and self.video_kind(answers) == "tv":
+            opts = list(q.get("variants", {}).get("tv", {}).get("options") or [])
+        if q["id"] == "quality" and not ultra_priced(self.profile):
+            opts = [o for o in opts if o.get("requires_price") != "ultra"]
+        return opts
+
+    # ---- recommended answers ---------------------------------------------
+    def _static_option(self, opts, q):
+        for n, o in enumerate(opts, 1):
+            if o.get("recommended"):
+                return {"n": n, "text": o["text"]}
+        return None
+
+    def _page(self, context):
+        return (context or {}).get("page") or {}
+
+    def has_link(self, answers):
+        """Has the client pasted a page link yet (question 2 or question 3)?"""
+        offer = answers.get("offer") or {}
+        if offer.get("address") or _address_in(offer.get("text", "")):
+            return True
+        link = answers.get("link") or {}
+        text = link.get("text", "") if isinstance(link, dict) else str(link or "")
+        return bool(_address_in(text))
+
+    def _page_action(self, q, opts, context):
+        page = self._page(context)
+        action = page.get("action")
+        if action is not None:
+            if isinstance(action, int):
+                return action if 1 <= action <= len(opts) else None
+            low = str(action).strip().lower()
+            for n, o in enumerate(opts, 1):
+                if low == o["text"].lower() or low in o["text"].lower():
+                    return n
+        if page.get("has_price"):
+            for n, o in enumerate(opts, 1):
+                if o["text"].lower() == "buy now":
+                    return n
+        return None
+
+    def chosen_length_s(self, answers):
+        a = answers.get("length") if isinstance(answers, dict) else None
+        if isinstance(a, dict):
+            if isinstance(a.get("seconds"), int):
+                return a["seconds"]
+            n = a.get("n")
+            q = self.by_id.get("length")
+            opts = q.get("options") or [] if q else []
+            if isinstance(n, int) and 1 <= n <= len(opts):
+                return opts[n - 1].get("seconds")
+        return None
+
+    def recommended_answer(self, q, answers, context=None):
+        """The recommended answer as {"n", "text"} (or {"text"} for typed), or None."""
+        answers = answers or {}
+        context = context or {}
+        qid = q["id"]
+        kind = q.get("kind")
+        opts = self.options_for(q, answers)
+
+        if kind == "two-part":
+            items = [o["text"] for o in opts if o.get("recommended")]
+            return {"n": 1, "text": "Leave as shown",
+                    "value": {"items": items, "spend": "recommended"}}
+
+        if qid == "link":
+            offer = answers.get("offer") or {}
+            text = offer.get("address") or _address_in(offer.get("text", ""))
+            return {"text": text or q.get("fallback_recommendation") or "nothing yet"}
+
+        if qid == "audience":
+            page = self._page(context)
+            if page.get("audience") and self.has_link(answers):
+                return {"text": page["audience"]}
+            return None
+
+        if qid == "action":
+            n = self._page_action(q, opts, context) if self.has_link(answers) else None
+            if n is None:
+                n = 1
+            return {"n": n, "text": opts[n - 1]["text"]}
+
+        if qid == "shape":
+            seconds = self.chosen_length_s(answers)
+            table = q.get("recommended_by_length_s") or {}
+            n = table.get(str(seconds)) if seconds is not None else None
+            if not n:
+                static = self._static_option(opts, q)
+                n = static["n"] if static else 1
+            return {"n": n, "text": opts[n - 1]["text"]}
+
+        if qid == "sound":
+            guess = context.get("mood_guess")
+            if isinstance(guess, int) and 1 <= guess <= len(opts):
+                return {"n": guess, "text": opts[guess - 1]["text"]}
+            if isinstance(guess, str) and guess.strip():
+                low = guess.strip().lower()
+                for n, o in enumerate(opts, 1):
+                    if o["text"].lower() == low or low in o["text"].lower():
+                        return {"n": n, "text": o["text"]}
+            fallback = (q.get("recommended_fallback") or {}).get(self.video_kind(answers))
+            if fallback and 1 <= fallback <= len(opts):
+                return {"n": fallback, "text": opts[fallback - 1]["text"]}
+            return self._static_option(opts, q)
+
+        if qid == "voice":
+            if self.video_kind(answers) == "music":
+                chosen = answers.get("characters") or {}
+                rows = chosen.get("rows") if isinstance(chosen, dict) else None
+                first = ""
+                if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                    first = " ".join(str(rows[0].get(k, "")) for k in ("name", "about"))
+                hints = q.get("character_hints") or {}
+                woman = _has_hint(first, hints.get("woman") or [])
+                man = _has_hint(first, hints.get("man") or [])
+                if woman and man:
+                    return {"n": 3, "text": opts[2]["text"]}
+                if woman:
+                    return {"n": 1, "text": opts[0]["text"]}
+                if man:
+                    return {"n": 2, "text": opts[1]["text"]}
+            fallback = (q.get("recommended_fallback") or {}).get(self.video_kind(answers), 1)
+            return {"n": fallback, "text": opts[fallback - 1]["text"]}
+
+        if kind in ("choice", "upload"):
+            if qid == "permission":
+                return None
+            return self._static_option(opts, q)
+        return None
+
+    def recommended_option(self, q, answers, context=None):
+        ans = self.recommended_answer(q, answers, context)
+        return ans.get("n") if ans else None
+
+    # ---- replies ----------------------------------------------------------
+    def parse(self, q, reply, answers, context=None, quick_test=None):
+        """One reply -> an answer dict, {"error": ...}, or None (not caught)."""
+        raw = (reply or "").strip()
+        low = raw.lower()
+        qid = q["id"]
+        kind = q.get("kind")
+        opts = self.options_for(q, answers)
+
+        if qid == "permission":
+            if low in PICK_WORDS:
+                return {"error": KIND_REPLY, "code": "NEEDS_WORDS", "exit": 2, "id": qid}
+            if low in ("yes", "y", "1"):
+                return {"n": 1, "text": opts[0]["text"], "value": "yes", "id": qid}
+            if low in ("not yet", "not_yet", "no", "n", "2"):
+                return {"n": 2, "text": opts[1]["text"], "value": "not_yet", "id": qid}
+            return None
+
+        if kind == "two-part":
+            if low in PICK_WORDS or low in LOCK_WORDS:
+                rec = self.recommended_answer(q, answers, context)
+                return {"n": 1, "text": rec["text"], "value": rec["value"], "id": qid}
+            return None
+
+        if low in PICK_WORDS:
+            rec = self.recommended_answer(q, answers, context)
+            if rec is None:
+                return {"error": KIND_REPLY, "code": "NEEDS_WORDS", "exit": 2, "id": qid}
+            if kind in ("choice", "upload"):
+                ans = {"n": rec["n"], "text": rec["text"], "value": rec["text"], "id": qid}
+                if qid == "length":
+                    ans["seconds"] = opts[rec["n"] - 1].get("seconds")
+                if qid == "quality":
+                    on = quick_test in (15, 30)
+                    ans["quick_test"] = {"on": on, "seconds": int(quick_test) if on else None}
+                return ans
+            return {"n": 1, "text": rec["text"], "value": rec["text"], "id": qid}
+
+        if kind in ("choice", "upload"):
+            n = None
+            if low.isdigit() and 1 <= int(low) <= len(opts):
+                n = int(low)
+            else:
+                for i, o in enumerate(opts, 1):
+                    if low == o["text"].lower():
+                        n = i
+                        break
+            if n is None:
+                return None
+            ans = {"n": n, "text": opts[n - 1]["text"], "value": opts[n - 1]["text"], "id": qid}
+            if qid == "length":
+                ans["seconds"] = opts[n - 1].get("seconds")
+            if qid == "quality":
+                on = quick_test in (15, 30)
+                ans["quick_test"] = {"on": on, "seconds": int(quick_test) if on else None}
+            return ans
+
+        if kind == "text":
+            if len(raw) < 2 or low in ("yes", "no", "ok", "y", "n") or len(raw) > MAX_TYPED_ANSWER_CHARS:
+                return None
+            ans = {"n": 1, "text": raw, "value": raw, "id": qid}
+            if qid == "offer":
+                addr = _address_in(raw)
+                if addr:
+                    ans["address"] = addr
+            return ans
+        return None
+
+    # ---- Which tools? -----------------------------------------------------
+    def tip_applies(self, profile=None):
+        profile = profile if profile is not None else self.profile
+        if (profile or {}).get("runtime") != "openclaw":
+            return False
+        roads = profile.get("roads_answered")
+        if roads is None:
+            roads = []
+        return "openrouter" not in [str(r).lower() for r in roads] and not profile.get("openrouter")
+
+    def which_tools(self, profile=None, tip_shown=False):
+        """R-INT-10: what this computer can use, in plain words. No stop in it."""
+        profile = profile if profile is not None else self.profile
+        profile = profile or {}
+        wt = self.by_id["quality"]["which_tools"]
+        vm = wt["video_maker"]
+        video_choices = []
+        for c in vm["choices"]:
+            if c.get("shown_when_priced") and not ultra_priced(profile):
+                continue
+            if c.get("shown_when_own_plan") and not own_plan_available(profile):
+                continue
+            video_choices.append(dict(c))
+        rec_vm = next((c["id"] for c in video_choices if c.get("recommended")), None)
+
+        wh = wt["writing_helper"]
+        roads = profile.get("roads_answered")
+        roads = [] if roads is None else [str(r).lower() for r in roads]
+        writing = [dict(wh["fastest"])] + [dict(r) for r in wh["roads"] if r["id"] in roads]
+
+        pm = wt["picture_maker"]
+        picture_choices = [dict(c) for c in pm["choices"]]
+
+        tip = None
+        if not tip_shown and self.tip_applies(profile):
+            tip = dict(wh["openrouter_tip"])
+
+        return {
+            "label": wt.get("label", "Which tools?"),
+            "video_maker": {"heading": vm.get("heading"), "choices": video_choices,
+                            "recommended": rec_vm},
+            "writing_helper": {"heading": wh.get("heading"), "choices": writing,
+                               "recommended": "fastest"},
+            "picture_maker": {"heading": pm.get("heading"), "choices": picture_choices,
+                              "recommended": next((c["id"] for c in picture_choices
+                                                   if c.get("recommended")), None)},
+            "tip": tip,
+            "note": wt.get("note", ""),
+        }
+
+
+def _save_order(save_dir, q, status, replies, answers):
+    """Write the order to the save folder; nothing outside it is touched."""
+    if not save_dir:
+        return {"saved": False, "path": None, "status": status}
+    folder = Path(save_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "order.json"
+    order = {
+        "status": status,
+        "format": q.data.get("format"),
+        "version": q.data.get("version"),
+        "replies": list(replies),
+        "answers": [answers[x["id"]] for x in q.path(answers) if x["id"] in answers],
+        "answers_by_id": answers,
+    }
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(order, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+    return {"saved": True, "path": str(path), "status": status}
+
+
+def _tip_line(tip):
+    return "%s %s: %s" % (tip["text"], tip["link_text"], tip["link"])
+
+
+def conversation(replies, questions=None, profile=None, context=None,
+                 save_dir=None, quick_test=None, questions_path=None):
+    """Replay replies from the start; return the next message and the state.
+
+    questions: a loaded questions dict (or None to read the one file).
+    profile: what this computer has (runtime, roads_answered, own_plan_ready,
+             ultra_priced, models_list).
+    context: page {"audience", "action", "has_price"} and mood_guess.
+    quick_test: None/False (off, default) or 15/30 seconds (switch on).
+    save_dir: where the saved order goes on lock-in or Permission "Not yet".
+    """
+    data = questions if isinstance(questions, dict) else load_questions(questions_path)
+    profile = dict(profile or {})
+    ctx = dict(context or {})
+    q = Questionnaire(data, profile=profile)
+    answers = {}
+    asked = []
+    taken_replies = []
+    tips = []
+    tip_shown = False
+    saved = None
+    done = False
+    started = False
+    outcome = "asking"
+    exit_code = 0
+    last_message = ""
+    last_error = False
+    steps = []
+
+    def next_q():
+        p = q.path(answers)
+        for item in p:
+            if item["id"] not in answers:
+                return item, p
+        return None, p
+
+    def render_question(item, path):
+        nonlocal tip_shown
+        idx = [x["id"] for x in path].index(item["id"]) + 1
+        not_now_yet = len(path) - idx
+        lines = ["Question %d of %d - %s" % (idx, len(path), item["title"]),
+                 "Why we ask: %s" % item["why"],
+                 q.question_text(item, answers)]
+        opts = q.options_for(item, answers)
+        rec = q.recommended_answer(item, answers, ctx)
+        rec_n = rec.get("n") if rec else None
+        if item.get("kind") in ("choice", "upload"):
+            for n, o in enumerate(opts, 1):
+                detail = (" - " + o["detail"]) if o.get("detail") else ""
+                mark = " (recommended)" if n == rec_n else ""
+                lines.append(" %d. %s%s%s" % (n, o["text"], detail, mark))
+        elif item.get("kind") == "two-part":
+            for n, o in enumerate(opts, 1):
+                state = "on" if o.get("recommended") else "off"
+                lines.append(" %s: %s" % (o["text"], state))
+            lines.append("The most we may spend: the estimate plus 25 percent. Leave as shown.")
+        else:
+            if item.get("placeholder"):
+                lines.append(item["placeholder"])
+            if item.get("example"):
+                lines.append("Example: %s" % item["example"])
+            if rec and rec.get("text"):
+                lines.append("Recommended: %s" % rec["text"])
+        if item["id"] == "who_stars":
+            up = item.get("upload") or {}
+            lines.append("Upload box, every choice: %s" % up.get("label", "Add a logo or product photo"))
+        if item["id"] == "characters":
+            lines.append("For each character you can add a name, a few words, and a photo.")
+        if item["id"] == "quality":
+            qt = item.get("quick_test") or {}
+            sizes = " or ".join(s["text"] for s in qt.get("sizes", []))
+            lines.append("%s is off by default. When it is on, pick %s."
+                         % (qt.get("label", "Make a quick test first"), sizes))
+            tools_label = (item.get("which_tools") or {}).get("label", "Which tools?")
+            lines.append("%s Tap it to see the tools this computer can use." % tools_label)
+        for note in item.get("notes") or []:
+            lines.append(note)
+        if item["id"] == "quality" and not tip_shown and q.tip_applies(profile):
+            tip = q.which_tools(profile, tip_shown=False).get("tip")
+            if tip:
+                tip_shown = True
+                tips.append({"question": "quality", "text": tip["text"],
+                             "link_text": tip["link_text"], "link": tip["link"]})
+                lines.append(_tip_line(tip))
+        return "\n".join(lines)
+
+    def render_recap():
+        lines = ["Here is what you picked:"]
+        for n, item in enumerate([x for x in q.path(answers) if x["id"] in answers], 1):
+            lines.append("%d. %s: %s" % (n, item["title"], answers[item["id"]].get("text", "")))
+        lines += ["", "Reply \"lock it in\" to start, or the number of a line to change it."]
+        return "\n".join(lines)
+
+    for reply in replies or []:
+        taken_replies.append(reply)
+        item, path = next_q()
+        if item is None:
+            low = (reply or "").strip().lower()
+            if low in LOCK_WORDS:
+                saved = _save_order(save_dir, q, "started", taken_replies, answers)
+                started = True
+                done = True
+                outcome = "started"
+                exit_code = 0
+                last_message = "Locked in. We are starting now."
+                last_error = False
+            else:
+                last_message = render_recap()
+                outcome = "recap"
+                exit_code = 0
+                last_error = False
+            continue
+        ans = q.parse(item, reply, answers, ctx, quick_test=quick_test)
+        if ans and ans.get("error"):
+            last_message = ans["error"]
+            last_error = True
+            exit_code = ans.get("exit", 2)
+            outcome = "needs_words"
+            continue
+        if not ans:
+            last_message = UNCAUGHT_REPLY
+            last_error = True
+            exit_code = 2
+            outcome = "unclear"
+            continue
+        answers[item["id"]] = ans
+        asked.append(item["id"])
+        exit_code = 0
+        last_error = False
+        if item["id"] == "quality" and not tip_shown and q.tip_applies(profile):
+            tip = q.which_tools(profile, tip_shown=False).get("tip")
+            if tip:
+                tip_shown = True
+                tips.append({"question": "quality", "text": tip["text"],
+                             "link_text": tip["link_text"], "link": tip["link"]})
+        if item["id"] == "permission" and ans.get("n") == 2:
+            saved = _save_order(save_dir, q, "waiting_permission", taken_replies, answers)
+            done = False
+            started = False
+            outcome = "waiting_permission"
+            last_message = "Your order is saved. Nothing starts until you have this person's OK."
+            break
+        last_message = ""
+
+    item, path = next_q()
+    if not last_message:
+        if item is None and not done:
+            last_message = render_recap()
+            outcome = "recap"
+        elif item is not None:
+            last_message = render_question(item, path)
+            steps.append({"id": item["id"],
+                          "step": len([x for x in path if x["id"] in answers]) + 1,
+                          "total": len(path),
+                          "message": last_message})
+            outcome = "asking"
+        elif done:
+            last_message = "Locked in. We are starting now."
+
+    ordered = [answers[x["id"]] for x in q.path(answers) if x["id"] in answers]
+    return {
+        "answers": ordered,
+        "answers_by_id": answers,
+        "asked": asked,
+        "path": [x["id"] for x in q.path(answers)],
+        "total": q.total(answers),
+        "done": done,
+        "started": started,
+        "outcome": outcome,
+        "saved": saved,
+        "message": last_message,
+        "exit_code": exit_code,
+        "tips": tips,
+        "tip_shown": tip_shown,
+        "steps": steps,
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="The new interview card (16 + 2 questions).")
+    ap.add_argument("--step", action="store_true",
+                    help="one question at a time from the --reply list")
+    ap.add_argument("--reply", action="append", default=[],
+                    help="a client reply, in order (repeat the flag)")
+    ap.add_argument("--questions", default=None, help="path to questions.json")
+    ap.add_argument("--profile", default=None, help="JSON: what this computer has")
+    ap.add_argument("--context", default=None, help="JSON: page and mood guess")
+    ap.add_argument("--save-dir", default=None, help="folder the saved order goes in")
+    ap.add_argument("--quick-test", type=int, default=None, choices=(15, 30),
+                    help="turn the quick-test switch on for 15 or 30 seconds")
+    ap.add_argument("--format", choices=("questions",), default=None,
+                    help="questions: print the one questions file as JSON")
+    args = ap.parse_args(argv)
+    if args.format == "questions":
+        sys.stdout.write(json.dumps(load_questions(args.questions), indent=2) + "\n")
+        return 0
+    profile = json.loads(args.profile) if args.profile else {}
+    context = json.loads(args.context) if args.context else {}
+    state = conversation(args.reply, profile=profile, context=context,
+                         save_dir=args.save_dir, quick_test=args.quick_test,
+                         questions_path=args.questions)
+    sys.stdout.write(state["message"] + "\n")
+    return state["exit_code"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
