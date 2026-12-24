@@ -1,0 +1,11 @@
+{
+  "name": "ad-to-text-owner",
+  "private": true,
+  "version": "1.2.0",
+  "type": "module",
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ]
+  }
+}

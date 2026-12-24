@@ -1,0 +1,367 @@
+"""Bind an existing connected host to one newly journaled Skill 6 funnel.
+
+All evidence is scoped to the approved revision. Watch the app's own GETs on
+a full settings reload. Never synthesize a private request, edit a domain,
+take over a route, or treat an editor's canonical metadata as a route.
+"""
+from __future__ import annotations
+
+from contextlib import ExitStack
+from datetime import datetime
+import re
+import time
+
+from .fence import require_fence
+from .highlevel import native_id
+from .journal import InstallationBlocked, digest
+from .plan import FOLDER, https, identity
+
+
+_IDS = ("funnelFolderId", "funnelId", "stepId", "pageId")
+_OPERATION = "funnel-domain"
+
+
+def write_intent(capture):
+    """Stable across refreshed evidence. Keep every mutation control pinned."""
+    fields = {key: value for key, value in capture.items()
+              if key not in ("observedAt", "evidenceRef", "routeChecks", "readback")}
+    if isinstance(fields.get("inventory"), dict):
+        fields["inventory"] = {k: v for k, v in fields["inventory"].items() if k != "evidenceRef"}
+    return digest(fields)
+
+
+def domain_capture(client, plan, bindings):
+    capture = client._section("pageOperations").get(_OPERATION)
+    scope = identity(plan)
+    url = https(plan.get("url"))
+    if (not isinstance(capture, dict) or digest(capture.get("scope")) != digest(scope) or scope != client.scope
+            or scope["locationId"] != client.location or plan.get("folder") != FOLDER
+            or any(capture.get(key) != native_id(bindings.get(key)) for key in _IDS)
+            or digest(capture.get("commandRevision")) != digest(plan.get("commandRevision"))
+            or (plan.get("commandRevision") is not None and "mutation" in capture)
+            or capture.get("permissionRevision") != plan.get("permissionRevision")
+            or capture.get("installationId") != plan.get("installationId")
+            or not plan.get("permissionRevision") or not plan.get("installationId")
+            or capture.get("approved") is not True
+            or any(not isinstance(capture.get(k), str) or not capture[k].strip()
+                   for k in ("approvalRef", "evidenceRef"))
+            or capture.get("url") != plan["url"] or bindings.get("url", plan["url"]) != plan["url"]
+            or capture.get("host") != url.hostname or capture.get("path") != url.path
+            or plan["url"] != f"https://{url.hostname}{url.path}"
+            or not re.fullmatch(r"/[A-Za-z0-9_-]+", url.path)
+            or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", url.hostname)):
+        raise InstallationBlocked("Skill 6 needs an approved exact folder, funnel, step, page and connected domain")
+    stamp = capture.get("observedAt")
+    if type(stamp) not in (int, float) or not 0 <= time.time() - stamp <= 86400:
+        raise InstallationBlocked("Refresh the scoped Skill 6 domain evidence")
+    native_id(capture.get("domainId"))
+    expected = f"{client.origin}/v2/location/{client.location}/funnels-websites/funnels/{bindings['funnelId']}/settings"
+    if (capture.get("settingsUrl") != expected or not isinstance(capture.get("fields"), dict)
+            or not isinstance(capture.get("inventory"), dict)):
+        raise InstallationBlocked("Domain controls must target the exact funnel settings and complete route inventory")
+    return capture
+
+
+def _options(client, ui, capture, name):
+    actions = capture.get(name)
+    if not isinstance(actions, list) or not actions or any(not isinstance(item, dict) for item in actions):
+        raise InstallationBlocked("Missing observed Skill 6 domain controls")
+    workspace = {"location_id": client.location, "location_name": client.location_name,
+                 "start_url": capture["settingsUrl"]}
+    step = {"action": "options", "id": "ats-domain", "capture_source": capture["evidenceRef"], "steps": actions}
+    approved = ui.validate_job({**workspace, "publish": False, "steps": [step]}, client.state_root)["steps"][0]
+    edits = [a for a in approved["steps"] if not a["action"].startswith("expect_")]
+    if name != "mutation":
+        if edits:
+            raise InstallationBlocked("The domain precondition and independent readback must be assertions only")
+    else:
+        _selection(edits, capture)
+    return {**approved, "_context": workspace}
+
+
+def _selection(edits, capture):
+    # Only an observed existing-domain picker followed by its observed Save.
+    # No arbitrary navigation, typed URL, add/connect, replace or confirmation.
+    if len(edits) not in (2, 3):
+        raise InstallationBlocked("Expected a single connected domain choice and save")
+    picker, save = edits[0], edits[-1]
+    last = save["target"]
+    exact_save = (last.get("by") == "role" and last.get("role") == "button" and last.get("value") == "Save"
+                  or last.get("by") == "css" and last.get("value") == "button#save-funnel")
+    if (save["action"] != "click" or not exact_save
+            or any("index" in action["target"] for action in edits)):
+        raise InstallationBlocked("Domain changes must end at a unique observed settings save control")
+    control = picker["target"]
+    if (control.get("scope") != "#add-remove-domain"
+            and not (control.get("by") == "css" and control.get("value", "").startswith("#add-remove-domain "))):
+        raise InstallationBlocked("The captured picker must be inside the observed domain field")
+    if len(edits) == 2:
+        if picker["action"] != "select" or picker["value"] not in (capture["host"], capture["domainId"]):
+            raise InstallationBlocked("Domain selection differs from the approved host")
+    else:
+        choice = edits[1]["target"]
+        if (picker["action"] != "click" or edits[1]["action"] != "click"
+                or choice.get("by") not in ("role", "text") or choice.get("value") != capture["host"]
+                or choice.get("by") == "role" and choice.get("role") != "option"):
+            raise InstallationBlocked("Choose the exact observed host from the connected domain picker")
+
+
+def _tenant(page, ui, workspace):
+    ui.assert_tenant(page, workspace)
+    if page.url != workspace["start_url"]:
+        raise InstallationBlocked("Native domain control left the approved funnel settings")
+
+
+def _load(page, ui, workspace, sources):
+    # Reopening the exact native settings discards all unsaved UI state.
+    with ExitStack() as stack:
+        pending = {
+            key: stack.enter_context(page.expect_response(
+                lambda response, url=url: response.request.method == "GET" and response.url == url, timeout=45000))
+            for key, url in sources.items()
+        }
+        page.goto(workspace["start_url"], wait_until="domcontentloaded", timeout=45000)
+        _tenant(page, ui, workspace)
+    result = {}
+    for name, event in pending.items():
+        response = event.value
+        if (response.status != 200 or response.request.redirected_from or response.from_service_worker
+                or response.url != sources[name] or response.request.method != "GET"):
+            raise InstallationBlocked("Domain evidence did not come directly from the approved native GET")
+        result[name] = response.json()
+    _tenant(page, ui, workspace)
+    return result
+
+
+def read_domain(client, page, ui, plan, bindings):
+    capture = domain_capture(client, plan, bindings)
+    readback = _options(client, ui, capture, "readback")
+    workspace = readback["_context"]
+    record = _load(page, ui, workspace, _sources(client, capture))
+    assigned = _reconcile(client, plan, capture, record)
+    ui.options(page, readback if assigned else _options(client, ui, capture, "before"))
+    _tenant(page, ui, workspace)
+    if assigned:
+        _lookup(page, ui, client, capture)
+        return {"id": capture["funnelId"], "domainId": capture["domainId"], "url": capture["url"]}
+    return None
+
+
+def bind_domain(client, page, ui, plan, bindings, state):
+    capture = domain_capture(client, plan, bindings)
+    if plan.get("commandRevision") is not None or state.state.get("scope") != identity(plan):
+        raise InstallationBlocked("Domain assignment requires the original campaign installation journal")
+    mutation = _options(client, ui, capture, "mutation")
+    operations = state.state["operations"]
+    for name, key in (("step", "stepId"), ("page-shell", "pageId"), ("page-content", "pageId")):
+        entry = operations.get(name, {})
+        if entry.get("state") != "observed" or entry.get("id") != bindings[key]:
+            raise InstallationBlocked("Only a newly journaled campaign page can be connected to a domain")
+    intent = write_intent(capture)
+
+    def observe(_expected, _key):
+        found = read_domain(client, page, ui, plan, bindings)
+        if found and _OPERATION not in operations:
+            raise InstallationBlocked("A prior domain assignment has no matching installation intent")
+        return found
+
+    def write(_key):
+        require_fence()
+        if observe(None, _key) is not None:
+            raise InstallationBlocked("Domain assignment changed before save. Reconcile the private journal.")
+        workspace = mutation["_context"]
+        for action in mutation["steps"]:
+            _tenant(page, ui, workspace)
+            if not action["action"].startswith("expect_"):
+                domain_capture(client, plan, bindings)
+                require_fence()
+                target = ui.option_locator(page, action["target"])
+                if target.count() != 1 or not target.is_visible() or not target.is_enabled():
+                    raise InstallationBlocked("Domain control is missing, ambiguous or disabled")
+            ui.options(page, {**mutation, "steps": [action]})
+        _tenant(page, ui, workspace)
+        return bindings["funnelId"]
+
+    return state.apply(_OPERATION, intent, write, observe, ("url", "domainId"), known_id=bindings["funnelId"])
+
+
+_BACKEND = "https://backend.leadconnectorhq.com/funnels/"
+
+
+def _sources(client, capture):
+    location = native_id(client.location)
+    funnel = native_id(capture["funnelId"])
+    sources = {"domains": f"{_BACKEND}domain/?locationId={location}",
+               "funnel": f"{_BACKEND}funnel/fetch/{funnel}"}
+    inventory = capture["inventory"]
+    if (inventory.get("domains") != sources["domains"] or capture.get("canonicalRead") != sources["funnel"]
+            or inventory.get("lookup") != f"{_BACKEND}lookup/list?funnelId={funnel}&locationId={location}"
+            or capture["fields"].get("routes") != ["data"] or capture["fields"].get("funnel") != ["data"]
+            or inventory.get("complete") is not True or inventory.get("redirectsClear") is not True
+            or inventory.get("noReplacement") is not True or inventory.get("draftSafe") is not True
+            or not inventory.get("evidenceRef")):
+        raise InstallationBlocked("Review the exact connected domain, redirects and safe draft assignment first")
+    return sources
+
+
+def _inventory(client, *, redirects=False):
+    # Include both websites and funnels. A name, type or parent filter could
+    # hide an occupied route in another folder.
+    route, key, limit = (("/funnels/lookup/redirect/list", "data", 20) if redirects
+                         else ("/funnels/funnel/list", "funnels", 100))
+    seen = {}
+    total = None
+    while len(seen) < 10000:
+        data = client.api.request("GET", route,
+                                  query={"locationId": client.location, "limit": limit, "offset": len(seen)})
+        count, rows = data.get("count"), data.get(key)
+        if (type(count) is not int or not 0 <= count <= 10000 or total is not None and count != total
+                or not isinstance(rows, list) or len(rows) > limit or (count and not rows) or len(seen) + len(rows) > count):
+            raise InstallationBlocked("The location route inventory is incomplete or changed during the read")
+        total = count
+        for row in rows:
+            if (not isinstance(row, dict) or row.get("locationId") != client.location
+                    or row.get("deleted") is not False
+                    or row.get("type") not in (("redirect",) if redirects else ("funnel", "website", "blog", "webinar"))
+                    or native_id(row.get("_id")) in seen):
+                raise InstallationBlocked("Ambiguous or out-of-scope native funnel inventory")
+            seen[row["_id"]] = row
+        if len(seen) == count:
+            return seen
+    raise InstallationBlocked("The location route inventory exceeds the approved read limit")
+
+
+def _connected(client, capture, raw):
+    domains = raw.get("domains") if isinstance(raw, dict) else None
+    if not isinstance(domains, list) or not all(isinstance(row, dict) for row in domains):
+        raise InstallationBlocked("Connected domain inventory is unavailable")
+    matches = [row for row in domains if row.get("id") == capture["domainId"]
+               or str(row.get("url", "")).rstrip(".").lower() == capture["host"]]
+    if (len(matches) != 1 or matches[0].get("url") != capture["host"]
+            or matches[0].get("id") != capture["domainId"] or matches[0].get("deleted") is not False
+            or matches[0].get("locationId") != client.location
+            or matches[0].get("companyId") != native_id(client._section("target").get("providerCompanyId"))):
+        raise InstallationBlocked("The chosen host does not uniquely identify a connected domain in this account")
+
+
+def _conflicts(row, capture):
+    from urllib.parse import unquote
+    steps = row.get("steps")
+    if not isinstance(steps, list):
+        raise InstallationBlocked("Connected site inventory is missing its steps")
+    for step in steps:
+        if (not isinstance(step, dict) or step.get("routeAllRequests") not in (None, False)
+                or step.get("additionalRoutes") not in (None, [])):
+            raise InstallationBlocked("Independently resolve all aliases or catch-all routes on this host")
+    for path in [row.get("url")] + [step.get("url") for step in steps]:
+        if not isinstance(path, str):
+            raise InstallationBlocked("A connected route cannot be safely identified")
+        clean = unquote(path).strip().strip("/").casefold()
+        if (clean == capture["path"][1:].casefold() or any(c in clean for c in ("*", "?", "#", "%", "\\"))
+                or any(part in (".", "..") for part in clean.split("/"))):
+            raise InstallationBlocked("A native route conflicts with the approved path or needs independent review")
+
+
+def _reconcile(client, plan, capture, record):
+    _connected(client, capture, record.get("domains"))
+    rows = _inventory(client)
+    target = rows.get(capture["funnelId"])
+    if not target or target.get("parentId") != capture["funnelFolderId"]:
+        raise InstallationBlocked("The approved funnel is missing from the exact campaign folder")
+    # The native fetch may omit parentId. Independently require that evidence
+    # in the complete public inventory above and compare both step identities.
+    canonical = record.get("funnel", {}).get("data")
+    for row in (canonical, target):
+        if (not isinstance(row, dict) or row.get("_id") != capture["funnelId"]
+                or row.get("parentId", capture["funnelFolderId"]) != capture["funnelFolderId"]
+                or row.get("locationId") != client.location or row.get("name") != plan["name"]
+                or row.get("deleted") is not False or row.get("type") != "funnel"
+                or row.get("domainId") != target.get("domainId")
+                or row.get("domainId") not in (None, "", capture["domainId"])
+                or not isinstance(row.get("steps"), list) or len(row["steps"]) != 1):
+            raise InstallationBlocked("Native funnel identity, domain or step inventory changed")
+        step = row["steps"][0]
+        if (not isinstance(step, dict) or step.get("id") != capture["stepId"]
+                or step.get("url") != capture["path"] or step.get("pages") != [capture["pageId"]]
+                or step.get("additionalRoutes") not in (None, []) or step.get("routeAllRequests") not in (None, False)):
+            raise InstallationBlocked("The exact single campaign step, page and route are required")
+    # Funnel settings can bind the funnel's own root route as well as the
+    # step. Neither route may displace anything on the selected domain.
+    root = target.get("url")
+    if (not isinstance(root, str) or not re.fullmatch(r"/?[a-zA-Z0-9_-]+", root)
+            or canonical.get("url") != root or capture["fields"].get("funnelPath") != root):
+        raise InstallationBlocked("Capture the native funnel's own non-root path before attaching a domain")
+    root = "/" + root.lstrip("/")
+    linked = [row for key, row in rows.items()
+              if key != capture["funnelId"] and row.get("domainId") == capture["domainId"]]
+    for row in linked:
+        _conflicts(row, capture)
+        _conflicts(row, {"path": root})
+    if not target.get("domainId"):
+        _clearance(client, capture, linked, root)
+    for redirect in _inventory(client, redirects=True).values():
+        host = redirect.get("domain")
+        if not isinstance(host, str) or not host or "*" in host:
+            raise InstallationBlocked("Redirect host is missing or ambiguous")
+        if host.rstrip(".").casefold() == capture["host"]:
+            path = redirect.get("path")
+            if not isinstance(path, str) or not re.fullmatch(r"/[a-zA-Z0-9_./-]*", path):
+                raise InstallationBlocked("Review redirect patterns before connecting the host")
+            _conflicts({"url": path, "steps": []}, capture)
+            _conflicts({"url": path, "steps": []}, {"path": root})
+    return target.get("domainId") == capture["domainId"]
+
+
+def _lookup(page, ui, client, capture):
+    # The settings view does not emit the route lookup. Independently reopen
+    # the approved step overview and observe its location-scoped native GET.
+    funnel, step = capture["funnelId"], capture["stepId"]
+    overview = capture["settingsUrl"].removesuffix("/settings") + f"/steps/{step}/overview"
+    source = f"{_BACKEND}lookup/list?funnelId={funnel}&locationId={client.location}"
+    if capture["inventory"].get("lookup") != source:
+        raise InstallationBlocked("The native route lookup must be captured for this exact funnel")
+    workspace = {"location_id": client.location, "location_name": client.location_name, "start_url": overview}
+    record = _load(page, ui, workspace, {"routes": source})
+    rows = record["routes"].get("data")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) or row.get("locationId") != client.location
+                                        or row.get("funnelId") != funnel for row in rows):
+        raise InstallationBlocked("The independently reopened campaign route is unavailable")
+    selected = [row for row in rows if row.get("type") == "step" and (row.get("typeId") == step or (
+        str(row.get("domain", "")).lower() == capture["host"]
+        and str(row.get("path", "")).rstrip("/").lower() == capture["path"].lower()))]
+    if (len(selected) != 1 or selected[0].get("deleted") is not False or selected[0].get("typeId") != step
+            or selected[0].get("domain") != capture["host"] or selected[0].get("path") != capture["path"]):
+        raise InstallationBlocked("Native step lookup did not return the exact selected hostname and path")
+
+
+def _clearance(client, capture, linked, root):
+    # A live legacy alias can exist even when additionalRoutes is absent.
+    # Require independent, complete lookup evidence for BOTH routes before
+    # touching the picker. Refresh this evidence without changing write intent.
+    checks = capture.get("routeChecks")
+    paths = {root, capture["path"]}
+    if not isinstance(checks, dict) or set(checks) != paths:
+        raise InstallationBlocked("Reconcile funnel and step paths against all linked native lookups")
+    for path in paths:
+        check = checks[path]
+        if not isinstance(check, dict):
+            raise InstallationBlocked("Missing scoped domain route observation")
+        try:
+            stamp = datetime.fromisoformat(check["observedAt"].replace("Z", "+00:00"))
+            if not stamp.tzinfo or not 0 <= time.time() - stamp.timestamp() <= 86400:
+                raise ValueError
+        except (AttributeError, KeyError, ValueError, TypeError, OverflowError, OSError):
+            raise InstallationBlocked("Refresh the independent native route observation") from None
+        steps = sum(len(row["steps"]) for row in linked)
+        if (check.get("schema") != "ats.ghl.route-observation.v1" or check.get("locationId") != client.location
+                or check.get("providerCompanyId") != client._section("target").get("providerCompanyId")
+                or check.get("domainId") != capture["domainId"] or check.get("domain") != capture["host"]
+                or check.get("path") != path or check.get("collisionObserved") is not False
+                or check.get("allLinkedObjectIdsCovered") is not True or check.get("matchingRouteCount") != 0
+                or check.get("domainRegexCount") != 0 or check.get("additionalRoutesCount") != 0
+                or check.get("inventorySteps") != steps or check.get("stepsWithIdenticalLookupPath") != steps
+                or check.get("linkedInventory") != {kind: sum(row["type"] == kind for row in linked)
+                                                   for kind in ("website", "funnel")}
+                or not re.fullmatch("[a-f0-9]{64}", str(check.get("lookupIdsDigest")))
+                or not check.get("evidenceRef")):
+            raise InstallationBlocked("The connected site inventory or route evidence requires reconciliation")
