@@ -1,0 +1,132 @@
+"""Read-only HighLevel SMS and authenticated private policy/history reads."""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import time
+from urllib.request import Request, ProxyHandler, build_opener
+
+from connection import RefuseRedirect
+from crm.highlevel import HighLevel, native_id
+from crm.journal import digest
+from crm.inbound import sms_kind
+from crm.registered_lines import registered_number
+from crm.plan import https
+from provider_feed import MAX_PAYLOAD, allowed_contact, parse, pilot_contacts, require, scope_of, signed, take_snapshot, verified
+
+
+def request_read(scope, operation, params):
+    """Send only scoped lookup keys to the installed source. Never send GHL/CC credentials."""
+    require(scope_of(scope) == scope)
+    if operation == "page":
+        if scope["pilot"]:
+            params = {**params, "contactIds": pilot_contacts()}
+    else:
+        require(operation in ("policy", "snapshot") and allowed_contact(params))
+    if operation in ("policy", "snapshot") and not os.environ.get("AD_TO_TEXT_READBACK_URL"):
+        return take_snapshot(scope, operation, params)
+    url = os.environ["AD_TO_TEXT_READBACK_URL"]
+    origin = https(url)
+    require(not origin.query and origin.path and "@" not in origin.netloc)
+    payload = {**scope, "operation": operation, "lookup": params,
+               "sentAt": int(time.time()), "nonce": secrets.token_hex(24)}
+    request = Request(url, data=json.dumps(signed(payload)).encode(),
+                      headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with build_opener(ProxyHandler({}), RefuseRedirect()).open(request, timeout=12) as response:
+        require(response.status == 200)
+        raw = response.read(2 * MAX_PAYLOAD + 1)
+    require(len(raw) <= 2 * MAX_PAYLOAD)
+    answer = verified(parse(raw))
+    require(scope_of(answer) == scope and answer["kind"] == operation
+            and answer["requestNonce"] == payload["nonce"])
+    return answer
+
+
+def read_page(scope, cursor, overlap_seconds):
+    return request_read(scope, "page", {"previous": cursor, "overlapSeconds": overlap_seconds,
+                                      "throughMs": int(time.time() * 1000) - 180000, "limit": 250})
+
+
+def evidence(label, raw, **projection):
+    return {"evidenceRef": "ghl:" + label + ":" + digest(raw),
+            "observedAtMs": int(time.time() * 1000), **projection}
+
+
+def message_read(api, identity, method):
+    # Only approved reads. Require one exact stable provider ID even if two
+    # different people received identical text on the same line.
+    require(allowed_contact(identity))
+    mid = native_id(identity["messageId"])
+    thread = native_id(identity["conversationId"])
+    if method == "message":
+        result = api.request("GET", "/conversations/messages/" + mid)
+        record = result.get("message", result)
+    elif method == "conversation":
+        page = api.request("GET", "/conversations/" + thread + "/messages")
+        rows = page["messages"]
+        if isinstance(rows, dict):
+            rows = rows["messages"]
+        matches = [row for row in rows if row.get("id") == mid]
+        require(len(matches) == 1)
+        record = matches[0]
+    else:
+        raise ValueError("No approved message read")
+    require(record["id"] == mid and record["conversationId"] == thread
+            and record["contactId"] == identity["contactId"]
+            and record["locationId"] == identity["locationId"] and record["to"] == identity["to"])
+    require(sms_kind(record, webhook=False) is not None)
+    # Preserve source evidence while keeping provider extras out of the local envelope.
+    fields = ("id", "locationId", "contactId", "conversationId", "messageType", "direction",
+              "from", "to", "dateAdded", "body", "status", "conversationProviderId",
+              "messageTypeId", "messageTypeString", "type")
+    return evidence("message", record, record={k: record[k] for k in fields if k in record})
+
+
+def snapshot(identity, route):
+    scope = scope_of({**route, "provider": "ghl"})
+    require(allowed_contact(identity) and identity["locationId"] == scope["locationId"] and identity["to"] == route["number"])
+    registration = registered_number(scope["locationId"], identity["to"], pilot=route["pilot"])
+    request = {**identity, "revision": route["revision"]}
+    mode = route["messageRead"]
+    if mode == "managed":
+        # Official MCP or a client-owned authorized readback service may
+        # supply the full set if the v3 response omits a required field.
+        answer = request_read(scope, "snapshot", request)
+        require(answer["lookup"] == request)
+        return answer["readback"]
+
+    contact_id = native_id(identity["contactId"])
+    api = HighLevel(scope["locationId"])
+    message = message_read(api, identity, mode)
+    number = registration or api.active_number(route["number"], pilot=route["pilot"])
+    require(number["phoneNumber"] == route["number"])
+    line_source = number
+    if registration is not None:
+        # Owner designation binds the number. This independently fetched SMS
+        # confirms actual delivery to it. Webhook and record must still match.
+        record = message["record"]
+        require(number["locationId"] == scope["locationId"] and record["to"] == number["phoneNumber"]
+                and record["direction"] == "inbound" and sms_kind(record, webhook=False) is not None)
+        line_source = {"registration": number["registrationDigest"], "sms": message["evidenceRef"]}
+    else:
+        require(number["capabilities"]["sms"] is True)
+    line = evidence("line", line_source, locationId=scope["locationId"], phoneNumber=number["phoneNumber"],
+                    active=True, smsCapable=True)
+    raw = api.request("GET", "/contacts/" + contact_id)["contact"]
+    require(raw["id"] == contact_id and raw["locationId"] == scope["locationId"])
+    contact = evidence("contact", raw, locationId=raw["locationId"], contactId=raw["id"],
+                       verifiedSender=raw["phone"])
+    answer = request_read(scope, "policy", request)
+    require(answer["lookup"] == request)
+    permission = dict(answer["readback"]["permission"])
+    # The policy source must cover location suppression, actual consent and
+    # live human/bot ownership. A contact read alone cannot establish these.
+    require(type(raw["dnd"]) is bool and type(permission["globalDnd"]) is bool)
+    permission["globalDnd"] = raw["dnd"] or permission["globalDnd"]
+    if "SMS" in raw.get("dndSettings", {}):
+        status = raw["dndSettings"]["SMS"]["status"]
+        require(status in ("active", "permanent", "inactive") and type(permission["smsDnd"]) is bool)
+        permission["smsDnd"] = status != "inactive" or permission["smsDnd"]
+    return {"message": message, "line": line, "contact": contact, "permission": permission,
+            "ownership": answer["readback"]["ownership"]}

@@ -1,0 +1,95 @@
+{
+  "id": "ad-to-text-owner",
+  "name": "Ad to Text owner commands",
+  "version": "1.2.0",
+  "description": "Open Skill 87 from private owner requests, voice transcripts and commands",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "accountId",
+      "privateFrom",
+      "ownerChatId",
+      "origin",
+      "senderId",
+      "dispatchFile",
+      "dispatchSha256"
+    ],
+    "properties": {
+      "accountId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      },
+      "privateFrom": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      },
+      "ownerChatId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      },
+      "origin": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      },
+      "senderId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+      },
+      "privateSessions": {
+        "type": "array",
+        "maxItems": 64,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "channel",
+            "senderId",
+            "sessionKey"
+          ],
+          "properties": {
+            "channel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "senderId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "sessionKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "accountId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          }
+        }
+      },
+      "dispatchFile": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "dispatchSha256": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    }
+  },
+  "contracts": {
+    "tools": [
+      "open_ad_to_text"
+    ]
+  }
+}

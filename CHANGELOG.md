@@ -11,6 +11,12 @@
 - `update-skills.sh`: the converter can run before this run's shared files have reached every department. When the comparison of those copies (the heads proof) was the only thing that stopped it, the same step runs once more, right after the copies are made equal. Its result replaces the first one, and the run record keeps the first one under `core-company-first-pass`. Any other failure gets no second pass, and a second failure still ends the run with exit 2. The deferred gate is judged once, after that pass.
 - Tests: `i45-convert-before-cc-gate`, `core-company-updater-contract` (both now run in `updater-traps-1-and-3-guard`), `dec22-u26-workspace-heads`, `dec21-fable-g2-reconcile-before-gate`, `dec21-fable-l-converter-faults`, `test_core_convert_verified_finish`, `fable-f4-ready-check`. Risk: MEDIUM (updater order after a failed refresh, and which cards are switched off).
 
+## [Unreleased] - Ad to Text System (Skill 87)
+
+- Add Ad to Text System with the public label **Ad to Text System** and the stable key `ad-to-text-system`. Open the private campaign interview, save answers, approve the plan, and follow the build, reporting and four-ad delivery in Command Center.
+- Add specialist routing and onboarding discovery. Set up Skill 87 after Skill 85 and only enable it with a compatible Command Center and the approved client connection.
+- Existing installations keep their current versions and pins until the paired release. Each owner chooses when to publish their campaign and place its ads.
+
 ## [Unreleased]  -  2026-12-22  -  retire-agent.py: a channel account a live agents.list agent also uses is never removed (U31)
 
 - `scripts/retire-agent.py`: on a box whose roster is a legacy `agents.list`, the shared-account check saw no live agent at all, because it read `agents.entries` only. `--force` removed a channel account another agent was still using and exited 0. It now refuses with exit 3, with or without `--force`, before anything is touched, and names the channel, the account and the other agent, as it already did for `agents.entries`.
