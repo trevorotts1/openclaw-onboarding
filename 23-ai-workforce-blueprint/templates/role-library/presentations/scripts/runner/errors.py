@@ -2,7 +2,7 @@
 
 Every door calls one function to show an error:
 
-    shown = show_error("E01", detail="KIE said 402: credits_out", run_dir=run_dir, place="chat")
+    shown = show_error("E01", detail="the picture service said the credits are out", run_dir=run_dir, place="chat")
     print(shown.text)
 
 The person sees the three parts from messages.json and a next step. The code and the full

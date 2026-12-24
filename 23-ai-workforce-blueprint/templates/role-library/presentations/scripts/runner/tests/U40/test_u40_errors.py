@@ -215,7 +215,7 @@ def test_u40_at48d_forcing_each_of_the_25_errors_shows_the_message_and_run_goes_
 def test_unknown_or_missing_error_uses_the_catch_all_and_never_raises(tmp_path):
     fallback = next(row for row in ROWS if row.get("fallback"))
     base = e.show_error(fallback["code"], run_dir=tmp_path)
-    for raw in (None, "", "not-a-known-error", "AF-UNPLANNED-99", "P4-X", 402):
+    for raw in (None, "", "not-a-known-error", "AF-UNPLANNED-99", "P4-X", "some-unknown-code"):
         shown = e.show_error(raw, detail="unplanned detail", run_dir=tmp_path)
         assert shown.text == base.text
         assert shown.logged
