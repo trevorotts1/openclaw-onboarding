@@ -118,7 +118,9 @@ def _file_turn(a, session):
     before the next message goes out.
 
     The file is kept with the chat, so an update cannot change the choices under
-    a question the client is looking at."""
+    a question the client is looking at. Only the client's own plan is looked at
+    again on every turn: when it came or went, what the client sees because of it
+    is shown again before a reply counts."""
     from choice_card.intake_card import questionnaire
     if getattr(a, "seed_answers_file", None):
         raise ValueError("earlier answers cannot be loaded into this card; ask the client")
@@ -141,8 +143,15 @@ def _file_turn(a, session):
             pending = {"id": turn["next"] or "recap", "message": turn["message"]}
             state["pending"] = dict(pending, digest=session._digest(pending))
 
+        before = None
+        if not (new or state["done"]):
+            state["profile"].setdefault("own_plan_ready", False)      # begun before the chat had it
+            before = talk([])["message"]
+            state["profile"].update(_own_plan())
         turn = talk([])
-        if new:
+        changed = before not in (None, turn["message"])
+        if new or changed:
+            state["answers"] = turn["answers_by_id"]
             show(turn)
         shown, reason = state["pending"], None
         if replies:
@@ -151,7 +160,7 @@ def _file_turn(a, session):
                       "QUESTION_NOT_PRESENTED" if new else
                       "ONE_REPLY_AT_A_TIME" if len(replies) > 1 else
                       "ANSWER_SOURCE_REQUIRED" if getattr(a, "reply_source", "client") != "client" else
-                      "QUESTION_ID_MISMATCH" if given[0] not in (None, shown["id"])
+                      "QUESTION_ID_MISMATCH" if changed or given[0] not in (None, shown["id"])
                       or given[1] not in (None, shown["digest"]) else None)
         message = questionnaire.LOCKED_IN if state["done"] else shown["message"]
         if reason == "QUESTION_ID_MISMATCH":
@@ -170,7 +179,7 @@ def _file_turn(a, session):
                 show(talk([]) if turn["outcome"] == "waiting_permission" else turn)
             else:                        # R-INT-8: how to answer, then the same question
                 reason, message = "INVALID_OPTION", turn["message"] + "\n\n" + shown["message"]
-        if new or replies:
+        if new or changed or replies:
             session._write(path, state)
     return {"done": state["done"], "answers": turn["answers"], "message": message,
             "outcome": "waiting" if reason else "ok",
@@ -188,7 +197,21 @@ def _profile(a, questionnaire):
     key = roads.load()["roads"]["openrouter"]["key_env"]
     return {"runtime": getattr(a, "runtime", None) or roads.profile_for(),
             "openrouter": bool(os.environ.get(key)),
-            "ultra_priced": questionnaire.ultra_priced({})}
+            "ultra_priced": questionnaire.ultra_priced({}), **_own_plan()}
+
+
+def _own_plan():
+    """May the client's own plan be picked here, and the one line about it (T04-23, R-VID-9).
+
+    The engine's `video_generic` is the one judge, as for the mini app
+    (studio_bridge.own_plan_line). Any fault in it is a no: the chat goes on. Only the yes
+    or no and that line are kept: never the plan's key, its name or an address."""
+    try:
+        from engine import video_generic
+        line = video_generic.plan_line(video_generic.OWN)
+    except Exception:  # noqa: BLE001 - never stop a chat on this
+        line = None
+    return {"own_plan_ready": bool(line), "own_plan_line": line}
 
 
 def _emit(a, state, stdout):
