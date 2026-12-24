@@ -36,11 +36,23 @@ def engine() -> str:
 
 
 def running(run_dir) -> bool:
-    """True when the runner started on this folder is still alive."""
+    """True when the runner started on this folder is still alive.
+
+    The pid file holds the first spawn only, so after the watchdog twin has
+    restarted the runner it is stale. The runner's own live pid (its run lock,
+    watchdog.runner_alive) also counts. The old engine's pid file still counts
+    exactly as before.
+    """
     try:
         os.kill(int((Path(run_dir) / PID_FILE).read_text()), 0)
         return True
     except (OSError, ValueError):
+        pass
+    try:
+        from .watchdog import runner_alive
+
+        return bool(runner_alive(Path(run_dir)))
+    except Exception:  # noqa: BLE001 -- no watchdog copy beside this switch: the pid file is all there is
         return False
 
 
