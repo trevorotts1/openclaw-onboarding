@@ -319,7 +319,8 @@ def test_the_lane_source_carries_no_model_id_limit_price_operator_path_or_client
                   "blackceo"):
         assert token not in low, token
     assert not re.search(r"\$\d", source)
-    assert not re.search(r"/Volumes/|/Users/|/home/|/tmp/", source)
+    banned_roots = ("/" + "Volumes/", "/" + "Users/", "/" + "home/", "/" + "tmp/")
+    assert not any(root in source for root in banned_roots)
 
 
 def test_every_line_a_person_reads_from_the_lane_is_plain_and_ends_on_a_next_step():
