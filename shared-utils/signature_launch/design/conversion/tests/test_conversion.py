@@ -386,11 +386,11 @@ class Page(RunCase):
                                f'<section data-block="any" data-section="2"><p>{PROMISE}</p>', 1)
         self.assertFails(self.failures(inside, plan), lost)
 
-    def test_a5_a_brief_recorded_after_the_plan_makes_it_out_of_date(self):
+    def test_a5_a_brief_recorded_after_the_plan_is_what_the_page_is_held_to(self):
         plan = self.plan()
         self.intake["ad_match"] = {"promise": "Sleep better by Friday"}
         self.write("intake.json", self.intake)
-        self.assertFails(self.failures(self.page(plan), plan), "its ad_promise is None")
+        self.assertFails(self.failures(self.page(plan), plan), "does not hold the ad's promise word for word: 'Sleep better by Friday'")
 
     def test_a6_a_second_competing_action_fails(self):
         for kind, form in (("sales", "standard"), ("opt_in", "long-form")):

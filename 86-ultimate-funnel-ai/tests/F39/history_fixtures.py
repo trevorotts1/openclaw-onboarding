@@ -145,11 +145,13 @@ def add_revision(world, html, *, page_key="solo", version="A", revision=1, clien
                  paste_ready_file=None):
     html_file = world.host.keep_file(client_id, run_id, html_inner or f"{page_key}/{version}/r{revision}.html",
                                      html.encode("utf-8"))
+    if paste_ready_file is None:
+        paste_ready_file = world.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{revision}-paste.html", html.encode("utf-8"))
     if look_receipt is None and not needs_look:
         look_receipt = copy.deepcopy(LOOK_PASSED)
     body = copy.deepcopy(tables.examples()["shapes"]["page_revision"])
     body.update(page_key=page_key, version=version, page_kind=page_kind, html_file=html_file,
-                paste_ready_file=paste_ready_file or f"{page_key}/{version}/r{revision}-paste.html",
+                paste_ready_file=paste_ready_file,
                 pictures=copy.deepcopy(pictures or []), design_system=design_system,
                 look_receipt=copy.deepcopy(look_receipt), undo_point=undo_point, needs_look=needs_look,
                 scripts=list(scripts or []), form_id=form_id, destination_id=destination_id)

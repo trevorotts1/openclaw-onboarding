@@ -79,15 +79,8 @@ def question_links(html):
 
 
 def offer_terms(brief, offer):
-    terms = (brief or {}).get("terms")
-    if not terms:
-        terms = (offer or {}).get("terms")
-    if not terms:
-        for fact in (offer or {}).get("facts") or []:
-            if (isinstance(fact, dict) and fact.get("state") == "confirmed"
-                    and str(fact.get("name", "")).lower() in ("terms", "offer_terms")):
-                terms = fact.get("value")
-                break
+    # The offer record holds None when the owner said there are none; its facts keep the owner's word "none".
+    terms = (brief or {}).get("terms") or (offer or {}).get("terms")
     return terms if isinstance(terms, str) and terms.strip() else None
 
 

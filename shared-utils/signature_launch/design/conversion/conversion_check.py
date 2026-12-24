@@ -430,12 +430,11 @@ class PageCheck:
         self.check_phone(phone)
 
 
-def stale(plan, run_dir, intake):
+def stale(plan, intake):
     """What changed in the run since the plan was written."""
     kind, form = cp.page_kinds.normalize(intake.get("page_kind")), intake.get("copy_version")
     now = {"page_kind": kind, "copy_version": form, "sections": cp.canonical_sections(kind, form),
-           "temperature": cp.temperature_of(intake),
-           "ad_promise": cp.ad_promise(run_dir, intake)}
+           "temperature": cp.temperature_of(intake)}
     return [f"the plan is out of date: its {name} is {plan.get(name)!r}, the run's is {value!r}"
             for name, value in now.items() if plan.get(name) != value]
 
@@ -471,9 +470,11 @@ def check_page(run_dir, html, phone):
     """(every failure of the built page, by name; notes). No failure is a pass."""
     intake = cp.read_json(Path(run_dir) / "intake.json")
     plan = cp.read_json(Path(run_dir) / cp.PLAN_FILE)
+    # an ad matched to the page after the plan was written: the page is held to that ad's promise
+    plan["ad_promise"] = cp.ad_promise(run_dir, intake)
     check = PageCheck(html, plan, cp.approved_text(run_dir))
     check.run(phone)
-    return stale(plan, run_dir, intake) + check.failures, check.notes
+    return stale(plan, intake) + check.failures, check.notes
 
 
 def main(argv=None):
