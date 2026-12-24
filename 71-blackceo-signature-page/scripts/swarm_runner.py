@@ -70,6 +70,7 @@ DEFAULT_CONTRACT = SKILL_ROOT / "references" / "stage-contract.json"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import browser_sessions  # Item 33 session registry (scripts/browser_sessions.py)
+import openclaw_worker  # how this box's OpenClaw starts a worker
 import governed_runner  # F14 item 2: the one admission caller (entry, resume, delegation)
 
 # Item 33: for browser-using stages (contract flag "uses_browser": true)
@@ -105,8 +106,7 @@ TRANSPORT_STAGES = {"image-generation-qc"}
 # session: claude takes nothing else, and refuses a UUID it has used before.
 RUNTIME_TEMPLATES = {
     "generic-shell": None,  # requires --worker-cmd / SKILL71_WORKER_CMD
-    "openclaw": "openclaw agent --local --session-id swarm-{stage}-{item} "
-                "--message-file {brief}",
+    "openclaw": openclaw_worker.EXEC % "{session_uuid}",  # main() asks the box: an older OpenClaw gets LOCAL
     "claude-nine": "claude --print --session-id {session_uuid} {brief_text}",
     "claude-code": "claude --print --session-id {session_uuid} {brief_text}",
     "sequential": None,  # same template machinery at concurrency 1
@@ -1412,7 +1412,12 @@ def main(argv=None):
               f"in references/runtime-adapters.md (known: "
               f"{sorted(RUNTIME_TEMPLATES)}); refusing to spawn", file=sys.stderr)
         return 2
-    worker_cmd = args.worker_cmd or RUNTIME_TEMPLATES[args.runtime]
+    try:
+        worker_cmd = args.worker_cmd or (openclaw_worker.command("{session_uuid}") if args.runtime == "openclaw"
+                                         else RUNTIME_TEMPLATES[args.runtime])
+    except openclaw_worker.TooOld as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 2
     if not worker_cmd:
         print("FAIL: runtime generic-shell/sequential needs --worker-cmd or "
               "SKILL71_WORKER_CMD (see references/runtime-adapters.md)",

@@ -1,3 +1,8 @@
+## [1.3.47] - 2026-12-24 - a worker starts while OpenClaw's Gateway is running
+
+- `scripts/openclaw_worker.py` (new), `scripts/visual_repair.py`, `scripts/swarm_runner.py`: a worker and a reviewer start with `openclaw agent exec`, which runs beside the box's Gateway. `openclaw agent --local` refuses there since OpenClaw 2026.8.1. An older OpenClaw, which has no `agent exec`, still gets `--local`, and one that can do neither is told to update.
+- `scripts/swarm_runner.py`: under OpenClaw the worker and its reviewer no longer share one session name.
+
 ## [1.3.46] - 2026-12-24 - four repairs of the page check, so a right page can pass
 
 - `scripts/validate_page.py`: the check reads the client's design style, so a style A page is no longer asked for the shaped photos its style forbids.

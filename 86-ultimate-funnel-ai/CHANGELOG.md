@@ -2,6 +2,12 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.3] - December 24, 2026
+
+### Fixed
+- The page builder and the page reviewer start while the box's OpenClaw Gateway is running. An OpenClaw older than
+  2026.8.1 keeps its own way, and one that can start neither says it must be updated.
+
 ## [v1.0.1] - December 23, 2026
 
 ### Fixed
