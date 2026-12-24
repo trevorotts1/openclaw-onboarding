@@ -1,0 +1,2233 @@
+{
+ "description": "Every action a Command may name today: the module that carries it out, the approval it needs at the moment it acts, and its input and output schemas. covered_by names the larger actions whose yes also covers this one, because this is a step of them. A later feature adds an action by registering it with the dispatcher (F09), never by editing this file.",
+ "actions": {
+  "campaign.set_mode": {
+   "module": "dispatcher",
+   "owner": "F09",
+   "words": "Switch between 'do it for me' and 'let me drive'",
+   "approval": null,
+   "covered_by": [],
+   "no_model": true,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["working_mode"],
+    "properties": {"working_mode": {"$ref": "common.json#/$defs/working_mode"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["working_mode"],
+    "properties": {"working_mode": {"$ref": "common.json#/$defs/working_mode"}}
+   },
+   "example": {
+    "target": {"kind": "campaign", "id": "run-a"},
+    "inputs": {"working_mode": "drive_it_myself"},
+    "outputs": {"working_mode": "drive_it_myself"}
+   }
+  },
+  "page.change_text": {
+   "module": "history",
+   "owner": "F39",
+   "words": "Change words on a page to exactly these words",
+   "approval": null,
+   "covered_by": [],
+   "no_model": true,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "offset", "old_text", "new_text"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "offset": {
+      "description": "Where the old text starts in the stored HTML file; null: find it, and refuse when it stands there more than once.",
+      "anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]
+     },
+     "old_text": {"type": "string", "minLength": 1},
+     "new_text": {"type": "string", "minLength": 1}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "html_file", "undo_point", "needs_look", "changes"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "html_file": {"$ref": "common.json#/$defs/workspace_path"},
+     "undo_point": {"type": "integer", "minimum": 1},
+     "needs_look": {"type": "boolean"},
+     "changes": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["offset", "old_text", "new_text"],
+       "properties": {
+        "offset": {"type": "integer", "minimum": 0},
+        "old_text": {"type": "string", "minLength": 1},
+        "new_text": {"type": "string", "minLength": 1}
+       }
+      },
+      "minItems": 1
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {"page_key": "solo", "version": "A", "revision": 1, "offset": null, "old_text": "Start today", "new_text": "Save my seat"},
+    "outputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 2,
+     "html_file": "runs/run-a/solo/r2.html",
+     "undo_point": 1,
+     "needs_look": false,
+     "changes": [{"offset": 120, "old_text": "Start today", "new_text": "Save my seat"}]
+    }
+   }
+  },
+  "page.undo": {
+   "module": "history",
+   "owner": "F39",
+   "words": "Go back to an earlier version of a page",
+   "approval": null,
+   "covered_by": [],
+   "no_model": true,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "undo_point"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "undo_point": {"type": "integer", "minimum": 1}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "html_file", "undo_point"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "html_file": {"$ref": "common.json#/$defs/workspace_path"},
+     "undo_point": {"type": "integer", "minimum": 1}
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {"page_key": "solo", "version": "A", "revision": 2, "undo_point": 1},
+    "outputs": {"page_key": "solo", "version": "A", "revision": 3, "html_file": "runs/run-a/solo/r3.html", "undo_point": 2}
+   }
+  },
+  "approval.ask": {
+   "module": "approvals",
+   "owner": "F53",
+   "words": "Ask the owner for a yes",
+   "approval": null,
+   "covered_by": [],
+   "no_model": true,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["request"],
+    "properties": {"request": {"$ref": "shapes.json#/$defs/approval_request"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["approval_id", "status"],
+    "properties": {"approval_id": {"$ref": "common.json#/$defs/id"}, "status": {"enum": ["pending", "approved"]}}
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {
+     "request": {
+      "kind": "publish",
+      "action": "page.publish",
+      "object": {"kind": "page", "id": "run-a:solo:A", "revision": 1},
+      "plan": "Publish the page for solo owners.",
+      "audience": "Solo owners who clicked the ad",
+      "amount": null,
+      "expires_at": "2027-01-01T00:00:00Z",
+      "undo": "The page goes back to a draft."
+     }
+    },
+    "outputs": {"approval_id": "approval-1", "status": "pending"}
+   }
+  },
+  "approval.act": {
+   "module": "dispatcher",
+   "owner": "F09",
+   "words": "Carry out what the owner already said yes to",
+   "approval": null,
+   "covered_by": [],
+   "no_model": true,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["approval_id"],
+    "properties": {"approval_id": {"$ref": "common.json#/$defs/id"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["approval_id", "action", "command_id"],
+    "properties": {
+     "approval_id": {"$ref": "common.json#/$defs/id"},
+     "action": {"$ref": "common.json#/$defs/action_name"},
+     "command_id": {"$ref": "common.json#/$defs/id"}
+    }
+   },
+   "example": {
+    "target": {"kind": "approval", "id": "approval-1"},
+    "inputs": {"approval_id": "approval-1"},
+    "outputs": {"approval_id": "approval-1", "action": "page.publish", "command_id": "command-2"}
+   }
+  },
+  "campaign.open_workspace": {
+   "module": "dispatcher",
+   "owner": "F09",
+   "words": "Open my campaign, or let me drive",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {"type": "object", "additionalProperties": false, "required": [], "properties": {}},
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["app_turned_on", "open_path", "say"],
+    "properties": {
+     "app_turned_on": {"type": "boolean"},
+     "open_path": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+     "say": {"$ref": "common.json#/$defs/line"}
+    }
+   },
+   "example": {
+    "target": {"kind": "campaign", "id": "run-a"},
+    "inputs": {},
+    "outputs": {
+     "app_turned_on": false,
+     "open_path": "/funnel-runs/run-a",
+     "say": "The app is not turned on for you yet. I can do it here."
+    }
+   }
+  },
+  "offer.read_profile": {
+   "module": "intake",
+   "owner": "F06",
+   "words": "Read what is already known about the offer",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["offer_facts"],
+   "inputs": {"type": "object", "additionalProperties": false, "required": [], "properties": {}},
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["facts"],
+    "properties": {"facts": {"type": "array", "items": {"$ref": "shapes.json#/$defs/fact"}}}
+   },
+   "example": {
+    "target": {"kind": "offer", "id": "run-a"},
+    "inputs": {},
+    "outputs": {"facts": [{"name": "offer_name", "value": "Evening class", "source": "product-bio.md", "state": "confirmed"}]}
+   }
+  },
+  "offer.scan_page": {
+   "module": "intake",
+   "owner": "F06",
+   "words": "Read one page of a website and keep what it says, with its address",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["address", "own_site"],
+    "properties": {
+     "address": {"$ref": "common.json#/$defs/https_url"},
+     "own_site": {
+      "description": "false: another company's page, of which only the order and kind of sections is kept.",
+      "type": "boolean"
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["facts", "section_order", "refused"],
+    "properties": {
+     "facts": {"type": "array", "items": {"$ref": "shapes.json#/$defs/fact"}},
+     "section_order": {"type": "array", "items": {"type": "string", "minLength": 1}},
+     "refused": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "offer", "id": "run-a"},
+    "inputs": {"address": "https://www.example.com/class", "own_site": true},
+    "outputs": {
+     "facts": [{"name": "brand_colour", "value": "#112233", "source": "https://www.example.com/class", "state": "unconfirmed"}],
+     "section_order": ["hero", "form"],
+     "refused": null
+    }
+   }
+  },
+  "page.build": {
+   "module": "skill71",
+   "owner": "F22",
+   "words": "Build one landing page",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["landing_page"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "page_key", "page_kind", "promise_id", "offer_revision", "design_system", "visitor_temperature", "ad_match_brief",
+     "form_id", "picture_limit", "picture_approval_id"
+    ],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "page_kind": {"$ref": "common.json#/$defs/landing_kind"},
+     "promise_id": {"$ref": "common.json#/$defs/id"},
+     "offer_revision": {"type": "integer", "minimum": 1},
+     "design_system": {"$ref": "common.json#/$defs/design_system"},
+     "visitor_temperature": {"$ref": "common.json#/$defs/visitor_temperature"},
+     "ad_match_brief": {"anyOf": [{"$ref": "shapes.json#/$defs/ad_match_brief"}, {"type": "null"}]},
+     "form_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "picture_limit": {"description": "The most paid pictures it may order; 0 orders none.", "type": "integer", "minimum": 0},
+     "picture_approval_id": {
+      "description": "The yes that pays for them; needed when picture_limit is above 0.",
+      "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "html_file", "pictures", "design_record", "look_receipt", "version_b"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "html_file": {"$ref": "common.json#/$defs/workspace_path"},
+     "pictures": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["view", "file"],
+       "properties": {
+        "view": {"enum": ["phone", "desktop", "form"]},
+        "file": {"$ref": "common.json#/$defs/workspace_path"}
+       }
+      }
+     },
+     "design_record": {"$ref": "shapes.json#/$defs/design_record"},
+     "look_receipt": {"$ref": "shapes.json#/$defs/look_receipt"},
+     "version_b": {"anyOf": [{"$ref": "shapes.json#/$defs/version_b_record"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {
+     "page_key": "solo",
+     "page_kind": "opt_in",
+     "promise_id": "promise-1",
+     "offer_revision": 1,
+     "design_system": 2,
+     "visitor_temperature": "cold",
+     "ad_match_brief": {
+      "promise": "Outline your book in one evening.",
+      "offer": "Free evening class",
+      "terms": null,
+      "offer_style": null,
+      "colours": ["#112233"],
+      "image": {
+       "media_id": "media-1",
+       "file": "runs/run-a/pictures/ad-1.png",
+       "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+       "address": "https://media.example.com/ad-1.png"
+      },
+      "destination_kind": "lead_form",
+      "destination_reason": "The ad speaks to people who are interested but not ready.",
+      "section_order": [],
+      "source": "creative:creative-1"
+     },
+     "form_id": null,
+     "picture_limit": 0,
+     "picture_approval_id": null
+    },
+    "outputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 1,
+     "html_file": "runs/run-a/solo/r1.html",
+     "pictures": [
+      {"view": "phone", "file": "runs/run-a/solo/r1-390.png"},
+      {"view": "desktop", "file": "runs/run-a/solo/r1-1440.png"}
+     ],
+     "design_record": {
+      "layout": "cover-story",
+      "direction": "bold-stage",
+      "token_version": "1",
+      "sections": ["hero", "close"],
+      "file": "runs/run-a/solo/design-record.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     "look_receipt": {
+      "status": "passed",
+      "round": 1,
+      "average": 8.8,
+      "failing_lines": [],
+      "automatic_fails": [],
+      "file": "runs/run-a/solo/look.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     "version_b": null
+    }
+   }
+  },
+  "page.build_version_b": {
+   "module": "skill71",
+   "owner": "F22",
+   "words": "Build version B of a page as one named idea",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["landing_page"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "from_revision", "idea", "reason", "number_to_move", "picture_approval_id"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "from_revision": {"type": "integer", "minimum": 1},
+     "idea": {"$ref": "common.json#/$defs/idea"},
+     "reason": {"$ref": "common.json#/$defs/line"},
+     "number_to_move": {"$ref": "common.json#/$defs/id"},
+     "picture_approval_id": {
+      "description": "Needed only by the idea that makes one paid picture.",
+      "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "html_file", "pictures", "design_record", "look_receipt", "version_b"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "html_file": {"$ref": "common.json#/$defs/workspace_path"},
+     "pictures": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["view", "file"],
+       "properties": {
+        "view": {"enum": ["phone", "desktop", "form"]},
+        "file": {"$ref": "common.json#/$defs/workspace_path"}
+       }
+      }
+     },
+     "design_record": {"$ref": "shapes.json#/$defs/design_record"},
+     "look_receipt": {"$ref": "shapes.json#/$defs/look_receipt"},
+     "version_b": {"anyOf": [{"$ref": "shapes.json#/$defs/version_b_record"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:B"},
+    "inputs": {
+     "page_key": "solo",
+     "from_revision": 1,
+     "idea": "B0",
+     "reason": "The second angle speaks to time, not money.",
+     "number_to_move": "registration",
+     "picture_approval_id": null
+    },
+    "outputs": {
+     "page_key": "solo",
+     "version": "B",
+     "revision": 1,
+     "html_file": "runs/run-a/solo/r1.html",
+     "pictures": [
+      {"view": "phone", "file": "runs/run-a/solo/r1-390.png"},
+      {"view": "desktop", "file": "runs/run-a/solo/r1-1440.png"}
+     ],
+     "design_record": {
+      "layout": "cover-story",
+      "direction": "bold-stage",
+      "token_version": "1",
+      "sections": ["hero", "close"],
+      "file": "runs/run-a/solo/design-record.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     "look_receipt": {
+      "status": "passed",
+      "round": 1,
+      "average": 8.8,
+      "failing_lines": [],
+      "automatic_fails": [],
+      "file": "runs/run-a/solo/look.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     "version_b": {
+      "idea": "B0",
+      "reason": "The second angle speaks to time, not money.",
+      "number_to_move": "registration",
+      "unchanged": ["the look", "the form", "every picture"],
+      "file": "runs/run-a/solo/version-b.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "page.change_by_asking": {
+   "module": "skill71",
+   "owner": "F22",
+   "words": "Change a page by asking in words",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["landing_page"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "instruction"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "instruction": {"type": "string", "minLength": 1}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["answer", "changes", "say"],
+    "properties": {
+     "answer": {"enum": ["text_changes", "needs_rebuild"]},
+     "changes": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["old_text", "new_text"],
+       "properties": {
+        "old_text": {"type": "string", "minLength": 1},
+        "new_text": {"type": "string", "minLength": 1}
+       }
+      }
+     },
+     "say": {"$ref": "common.json#/$defs/line"}
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {"page_key": "solo", "version": "A", "revision": 1, "instruction": "Shorten the second section."},
+    "outputs": {
+     "answer": "text_changes",
+     "changes": [{"old_text": "Start today", "new_text": "Save my seat"}],
+     "say": "Here are the new words."
+    }
+   }
+  },
+  "page.add_question": {
+   "module": "skill71",
+   "owner": "F22",
+   "words": "Put the one question on the default page",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["landing_page"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "question", "choices"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "question": {"$ref": "common.json#/$defs/line"},
+     "choices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["label", "address"],
+       "properties": {
+        "label": {"$ref": "common.json#/$defs/line"},
+        "address": {"$ref": "common.json#/$defs/https_url"}
+       }
+      },
+      "minItems": 2
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "added", "why_not", "html_file"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "added": {"type": "boolean"},
+     "why_not": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]},
+     "html_file": {"$ref": "common.json#/$defs/workspace_path"}
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 1,
+     "question": "Which sounds most like you?",
+     "choices": [
+      {"label": "I work alone", "address": "https://www.example.com/solo?aud=solo&pick=1"},
+      {"label": "I make videos", "address": "https://www.example.com/creators?aud=creators&pick=1"}
+     ]
+    },
+    "outputs": {"page_key": "solo", "version": "A", "revision": 2, "added": true, "why_not": null, "html_file": "runs/run-a/solo/r2.html"}
+   }
+  },
+  "page.check": {
+   "module": "skill71",
+   "owner": "F22",
+   "words": "Check a stored page, and look at it when asked",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["landing_page"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "with_look", "look_only"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "with_look": {"type": "boolean"},
+     "look_only": {"description": "true for a page Skill 71 did not build (a step page, a quiz).", "type": "boolean"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "passed", "failing_lines", "look_receipt"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "passed": {"type": "boolean"},
+     "failing_lines": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+     "look_receipt": {"anyOf": [{"$ref": "shapes.json#/$defs/look_receipt"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {"page_key": "solo", "version": "A", "revision": 1, "with_look": true, "look_only": false},
+    "outputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 1,
+     "passed": true,
+     "failing_lines": [],
+     "look_receipt": {
+      "status": "passed",
+      "round": 1,
+      "average": 8.8,
+      "failing_lines": [],
+      "automatic_fails": [],
+      "file": "runs/run-a/solo/look.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     }
+    }
+   }
+  },
+  "page.install": {
+   "module": "skill06",
+   "owner": "F25",
+   "words": "Put a page into Convert & Flow as a draft",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["pages_and_forms"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "funnel_id", "funnel_name", "page_id", "page_name", "path", "seo", "chooser_file"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "funnel_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "funnel_name": {
+      "description": "The name of a new funnel; null when funnel_id names one.",
+      "anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]
+     },
+     "page_id": {"description": "null makes a new page.", "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "page_name": {"$ref": "common.json#/$defs/line"},
+     "path": {"type": "string", "minLength": 1},
+     "seo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "description", "keywords", "author", "canonical"],
+      "properties": {
+       "title": {"$ref": "common.json#/$defs/line"},
+       "description": {"$ref": "common.json#/$defs/line"},
+       "keywords": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+       "author": {"$ref": "common.json#/$defs/line"},
+       "canonical": {"$ref": "common.json#/$defs/https_url"}
+      }
+     },
+     "chooser_file": {
+      "description": "The main page only: the script that goes first in the first block (F43).",
+      "anyOf": [{"$ref": "common.json#/$defs/workspace_path"}, {"type": "null"}]
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "funnel_id", "page_id", "preview_address", "blocks", "pictures", "published"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "funnel_id": {"$ref": "common.json#/$defs/id"},
+     "page_id": {"$ref": "common.json#/$defs/id"},
+     "preview_address": {"$ref": "common.json#/$defs/https_url"},
+     "blocks": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["name", "place", "bytes", "sha256", "receipt"],
+       "properties": {
+        "name": {"$ref": "common.json#/$defs/id"},
+        "place": {"type": "integer", "minimum": 1},
+        "bytes": {"type": "integer", "minimum": 1},
+        "sha256": {"$ref": "common.json#/$defs/sha256"},
+        "receipt": {"$ref": "common.json#/$defs/result_ref"}
+       }
+      },
+      "minItems": 1
+     },
+     "pictures": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["view", "file"],
+       "properties": {
+        "view": {"enum": ["phone", "desktop"]},
+        "file": {"$ref": "common.json#/$defs/workspace_path"}
+       }
+      }
+     },
+     "published": {"enum": [false]}
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 1,
+     "funnel_id": null,
+     "funnel_name": "Evening class",
+     "page_id": null,
+     "page_name": "Solo owners",
+     "path": "/solo",
+     "seo": {
+      "title": "Evening class",
+      "description": "Outline your book in one evening.",
+      "keywords": ["book class"],
+      "author": "Example Company",
+      "canonical": "https://www.example.com/solo"
+     },
+     "chooser_file": null
+    },
+    "outputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 1,
+     "funnel_id": "funnel-1",
+     "page_id": "page-1",
+     "preview_address": "https://www.example.com/preview/page-1",
+     "blocks": [
+      {
+       "name": "solo-b01",
+       "place": 1,
+       "bytes": 90000,
+       "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+       "receipt": "runs/run-a/solo/b01-receipt.json"
+      }
+     ],
+     "pictures": [{"view": "phone", "file": "runs/run-a/solo/draft-390.png"}],
+     "published": false
+    }
+   }
+  },
+  "page.publish": {
+   "module": "skill06",
+   "owner": "F25",
+   "words": "Make a page live",
+   "approval": "publish",
+   "covered_by": ["page.restore"],
+   "no_model": false,
+   "jobs": ["pages_and_forms"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "page_id"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "page_id": {"$ref": "common.json#/$defs/id"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "page_id", "address", "read_back_at"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "page_id": {"$ref": "common.json#/$defs/id"},
+     "address": {"$ref": "common.json#/$defs/https_url"},
+     "read_back_at": {"$ref": "common.json#/$defs/time"}
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {"page_key": "solo", "version": "A", "revision": 1, "page_id": "page-1"},
+    "outputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 1,
+     "page_id": "page-1",
+     "address": "https://www.example.com/solo",
+     "read_back_at": "2026-12-22T14:30:00Z"
+    }
+   }
+  },
+  "page.put_back": {
+   "module": "skill06",
+   "owner": "F25",
+   "words": "Put an earlier version's code back into the draft, block by block",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["pages_and_forms"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "page_id"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "page_id": {"$ref": "common.json#/$defs/id"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "page_id", "blocks"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "page_id": {"$ref": "common.json#/$defs/id"},
+     "blocks": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["name", "place", "bytes", "sha256", "receipt"],
+       "properties": {
+        "name": {"$ref": "common.json#/$defs/id"},
+        "place": {"type": "integer", "minimum": 1},
+        "bytes": {"type": "integer", "minimum": 1},
+        "sha256": {"$ref": "common.json#/$defs/sha256"},
+        "receipt": {"$ref": "common.json#/$defs/result_ref"}
+       }
+      },
+      "minItems": 1
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "page", "id": "run-a:solo:A"},
+    "inputs": {"page_key": "solo", "version": "A", "revision": 1, "page_id": "page-1"},
+    "outputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 1,
+     "page_id": "page-1",
+     "blocks": [
+      {
+       "name": "solo-b01",
+       "place": 1,
+       "bytes": 90000,
+       "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+       "receipt": "runs/run-a/solo/b01-receipt.json"
+      }
+     ]
+    }
+   }
+  },
+  "convert_flow.form_step": {
+   "module": "skill06",
+   "owner": "F25",
+   "words": "One step on a native form, survey or quiz",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["pages_and_forms"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["operation", "operation_inputs"],
+    "properties": {
+     "operation": {
+      "enum": [
+       "forms.create", "forms.configure", "forms.submission", "forms.settings", "surveys.create", "surveys.configure",
+       "quizzes.create", "quizzes.configure"
+      ]
+     },
+     "operation_inputs": {"type": "object"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["objects", "receipt", "by_hand"],
+    "properties": {
+     "objects": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["kind", "id"],
+       "properties": {"kind": {"$ref": "common.json#/$defs/id"}, "id": {"$ref": "common.json#/$defs/id"}}
+      }
+     },
+     "receipt": {"anyOf": [{"$ref": "common.json#/$defs/result_ref"}, {"type": "null"}]},
+     "by_hand": {
+      "description": "The exact steps for the owner when the program cannot do it yet; empty when it could.",
+      "type": "array",
+      "items": {"$ref": "common.json#/$defs/line"}
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "form", "id": "run-a:solo"},
+    "inputs": {"operation": "forms.create", "operation_inputs": {"name": "Class sign-up"}},
+    "outputs": {"objects": [{"kind": "form", "id": "form-1"}], "receipt": "runs/run-a/forms/create.json", "by_hand": []}
+   }
+  },
+  "convert_flow.split_step": {
+   "module": "skill06",
+   "owner": "F25",
+   "words": "Start or finish Convert & Flow's own split",
+   "approval": "traffic_routing",
+   "covered_by": ["split.start", "split.finish"],
+   "no_model": false,
+   "jobs": ["pages_and_forms"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["operation", "operation_inputs"],
+    "properties": {"operation": {"enum": ["funnels.split_variant", "funnels.split_finish"]}, "operation_inputs": {"type": "object"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["objects", "receipt", "by_hand"],
+    "properties": {
+     "objects": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["kind", "id"],
+       "properties": {"kind": {"$ref": "common.json#/$defs/id"}, "id": {"$ref": "common.json#/$defs/id"}}
+      }
+     },
+     "receipt": {"anyOf": [{"$ref": "common.json#/$defs/result_ref"}, {"type": "null"}]},
+     "by_hand": {
+      "description": "The exact steps for the owner when the program cannot do it yet; empty when it could.",
+      "type": "array",
+      "items": {"$ref": "common.json#/$defs/line"}
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "experiment", "id": "experiment-1"},
+    "inputs": {"operation": "funnels.split_variant", "operation_inputs": {"page_id": "page-1"}},
+    "outputs": {"objects": [{"kind": "page", "id": "page-2"}], "receipt": "runs/run-a/split/start.json", "by_hand": []}
+   }
+  },
+  "convert_flow.split_read": {
+   "module": "skill06",
+   "owner": "F25",
+   "words": "Read what Convert & Flow counted for each version",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["pages_and_forms"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["operation", "operation_inputs"],
+    "properties": {"operation": {"enum": ["funnels.split_stats"]}, "operation_inputs": {"type": "object"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["objects", "receipt", "by_hand", "numbers"],
+    "properties": {
+     "objects": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["kind", "id"],
+       "properties": {"kind": {"$ref": "common.json#/$defs/id"}, "id": {"$ref": "common.json#/$defs/id"}}
+      }
+     },
+     "receipt": {"anyOf": [{"$ref": "common.json#/$defs/result_ref"}, {"type": "null"}]},
+     "by_hand": {
+      "description": "The exact steps for the owner when the program cannot do it yet; empty when it could.",
+      "type": "array",
+      "items": {"$ref": "common.json#/$defs/line"}
+     },
+     "numbers": {"type": "array", "items": {"$ref": "shapes.json#/$defs/test_numbers"}}
+    }
+   },
+   "example": {
+    "target": {"kind": "experiment", "id": "experiment-1"},
+    "inputs": {"operation": "funnels.split_stats", "operation_inputs": {"page_id": "page-1"}},
+    "outputs": {
+     "objects": [],
+     "receipt": "runs/run-a/split/stats.json",
+     "by_hand": [],
+     "numbers": [{"version": "A", "visits": 10, "sign_ups": 1}, {"version": "B", "visits": 11, "sign_ups": null}]
+    }
+   }
+  },
+  "records.read": {
+   "module": "skill44",
+   "owner": "F26",
+   "words": "Read records from Convert & Flow",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["records"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["what", "filter"],
+    "properties": {
+     "what": {"enum": ["contacts", "custom_fields", "tags", "forms", "form_submissions", "workflows", "workflow"]},
+     "filter": {"type": "object"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["rows", "read_at", "complete"],
+    "properties": {
+     "rows": {"type": "array", "items": {"type": "object"}},
+     "read_at": {"$ref": "common.json#/$defs/time"},
+     "complete": {"description": "false: there is more than was read.", "type": "boolean"}
+    }
+   },
+   "example": {
+    "target": {"kind": "campaign", "id": "run-a"},
+    "inputs": {"what": "form_submissions", "filter": {"form_id": "form-1"}},
+    "outputs": {"rows": [{"id": "submission-1"}], "read_at": "2026-12-22T14:30:00Z", "complete": true}
+   }
+  },
+  "records.write": {
+   "module": "skill44",
+   "owner": "F26",
+   "words": "Write one record in Convert & Flow",
+   "approval": "automation_write",
+   "covered_by": ["form.prerequisites"],
+   "no_model": false,
+   "jobs": ["records"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["what", "values"],
+    "properties": {"what": {"enum": ["custom_field", "contact_tag", "contact_field"]}, "values": {"type": "object"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["objects", "read_back"],
+    "properties": {
+     "objects": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["kind", "id"],
+       "properties": {"kind": {"$ref": "common.json#/$defs/id"}, "id": {"$ref": "common.json#/$defs/id"}}
+      }
+     },
+     "read_back": {"type": "boolean"}
+    }
+   },
+   "example": {
+    "target": {"kind": "field", "id": "run-a:audience"},
+    "inputs": {"what": "custom_field", "values": {"name": "zhc_ufa_audience"}},
+    "outputs": {"objects": [{"kind": "field", "id": "field-1"}], "read_back": true}
+   }
+  },
+  "follow_up.write": {
+   "module": "skill44",
+   "owner": "F26",
+   "words": "Write the follow-up emails",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["follow_up_emails"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["offer_revision", "emails", "audience"],
+    "properties": {
+     "offer_revision": {"type": "integer", "minimum": 1},
+     "emails": {"type": "integer", "minimum": 1},
+     "audience": {"$ref": "common.json#/$defs/line"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["emails"],
+    "properties": {
+     "emails": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["subject", "body_file"],
+       "properties": {
+        "subject": {"$ref": "common.json#/$defs/line"},
+        "body_file": {"$ref": "common.json#/$defs/workspace_path"}
+       }
+      },
+      "minItems": 1
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "campaign", "id": "run-a"},
+    "inputs": {"offer_revision": 1, "emails": 1, "audience": "Solo owners"},
+    "outputs": {"emails": [{"subject": "Your seat is saved", "body_file": "runs/run-a/emails/1.html"}]}
+   }
+  },
+  "follow_up.draft": {
+   "module": "skill44",
+   "owner": "F26",
+   "words": "Build the follow-up as a draft that is switched off",
+   "approval": "automation_write",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["records"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "form_id", "start_tag", "emails", "re_entry"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "form_id": {"$ref": "common.json#/$defs/id"},
+     "start_tag": {"$ref": "common.json#/$defs/id"},
+     "emails": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["subject", "body_file"],
+       "properties": {
+        "subject": {"$ref": "common.json#/$defs/line"},
+        "body_file": {"$ref": "common.json#/$defs/workspace_path"}
+       }
+      }
+     },
+     "re_entry": {"enum": ["once", "multiple"]}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["workflow_id", "switched_on", "export_file"],
+    "properties": {
+     "workflow_id": {"$ref": "common.json#/$defs/id"},
+     "switched_on": {"enum": [false]},
+     "export_file": {"$ref": "common.json#/$defs/workspace_path"}
+    }
+   },
+   "example": {
+    "target": {"kind": "workflow", "id": "run-a:solo"},
+    "inputs": {
+     "page_key": "solo",
+     "form_id": "form-1",
+     "start_tag": "ufa-solo-a",
+     "emails": [{"subject": "Your seat is saved", "body_file": "runs/run-a/emails/1.html"}],
+     "re_entry": "once"
+    },
+    "outputs": {"workflow_id": "workflow-1", "switched_on": false, "export_file": "runs/run-a/workflows/1.json"}
+   }
+  },
+  "follow_up.turn_on": {
+   "module": "skill44",
+   "owner": "F26",
+   "words": "Switch the follow-up on",
+   "approval": "publish",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["records"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["workflow_id"],
+    "properties": {"workflow_id": {"$ref": "common.json#/$defs/id"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["workflow_id", "switched_on"],
+    "properties": {"workflow_id": {"$ref": "common.json#/$defs/id"}, "switched_on": {"enum": [true]}}
+   },
+   "example": {
+    "target": {"kind": "workflow", "id": "run-a:solo"},
+    "inputs": {"workflow_id": "workflow-1"},
+    "outputs": {"workflow_id": "workflow-1", "switched_on": true}
+   }
+  },
+  "follow_up.restore": {
+   "module": "skill44",
+   "owner": "F26",
+   "words": "Put an earlier follow-up back",
+   "approval": "automation_write",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["records"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["workflow_id", "snapshot_file"],
+    "properties": {"workflow_id": {"$ref": "common.json#/$defs/id"}, "snapshot_file": {"$ref": "common.json#/$defs/workspace_path"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["workflow_id", "read_back"],
+    "properties": {"workflow_id": {"$ref": "common.json#/$defs/id"}, "read_back": {"type": "boolean"}}
+   },
+   "example": {
+    "target": {"kind": "workflow", "id": "run-a:solo"},
+    "inputs": {"workflow_id": "workflow-1", "snapshot_file": "runs/run-a/workflows/1.json"},
+    "outputs": {"workflow_id": "workflow-1", "read_back": true}
+   }
+  },
+  "form.prerequisites": {
+   "module": "forms",
+   "owner": "F24",
+   "words": "Settle the fields and tags a form needs",
+   "approval": "automation_write",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["records"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "fields", "tags"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "fields": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["key", "label", "type"],
+       "properties": {
+        "key": {"$ref": "common.json#/$defs/id"},
+        "label": {"$ref": "common.json#/$defs/line"},
+        "type": {"enum": ["text", "email", "phone", "choice", "hidden"]}
+       }
+      }
+     },
+     "tags": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["plan_file", "fields", "tags"],
+    "properties": {
+     "plan_file": {"$ref": "common.json#/$defs/workspace_path"},
+     "fields": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["key", "field_id"],
+       "properties": {
+        "key": {"$ref": "common.json#/$defs/id"},
+        "field_id": {"$ref": "common.json#/$defs/id"}
+       }
+      }
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["name", "state"],
+       "properties": {
+        "name": {"$ref": "common.json#/$defs/id"},
+        "state": {
+         "description": "planned: it comes into being on first use, which is an owner proof.",
+         "enum": ["read_back", "planned"]
+        }
+       }
+      }
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "form", "id": "run-a:solo"},
+    "inputs": {"page_key": "solo", "fields": [{"key": "visit_ref", "label": "Visit", "type": "hidden"}], "tags": ["ufa-solo-a"]},
+    "outputs": {
+     "plan_file": "runs/run-a/routing/form-dependency-plan.json",
+     "fields": [{"key": "visit_ref", "field_id": "field-1"}],
+     "tags": [{"name": "ufa-solo-a", "state": "planned"}]
+    }
+   }
+  },
+  "destination.save": {
+   "module": "routes",
+   "owner": "F21",
+   "words": "Set where one ad promise leads, and which page fits which click",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["destination_id", "promise_id", "target", "approved_tags", "default_page_key", "default_approval_id", "pages"],
+    "properties": {
+     "destination_id": {
+      "description": "null makes a new one.",
+      "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+     },
+     "promise_id": {"$ref": "common.json#/$defs/id"},
+     "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref"],
+      "properties": {
+       "kind": {"enum": ["page", "form", "chat", "booking"]},
+       "ref": {"type": "string", "minLength": 1}
+      }
+     },
+     "approved_tags": {"type": "array", "items": {"$ref": "common.json#/$defs/tag"}, "uniqueItems": true},
+     "default_page_key": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "default_approval_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "pages": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["page_key", "address", "rules", "state", "versions"],
+       "properties": {
+        "page_key": {"$ref": "common.json#/$defs/id"},
+        "address": {"anyOf": [{"$ref": "common.json#/$defs/https_url"}, {"type": "null"}]},
+        "rules": {
+         "description": "A rule section that is not one, such as place, is refused with the reason.",
+         "type": "object"
+        },
+        "state": {"enum": ["draft", "published", "retired"]},
+        "versions": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "revision", "page_id"],
+          "properties": {
+           "version": {
+            "$ref": "common.json#/$defs/version"
+           },
+           "revision": {"type": "integer", "minimum": 1},
+           "page_id": {
+            "anyOf": [
+             {
+              "$ref": "common.json#/$defs/id"
+             },
+             {"type": "null"}
+            ]
+           }
+          }
+         },
+         "minItems": 1,
+         "maxItems": 2
+        }
+       }
+      }
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["destination_id", "revision", "links"],
+    "properties": {
+     "destination_id": {"$ref": "common.json#/$defs/id"},
+     "revision": {"type": "integer", "minimum": 1},
+     "links": {"type": "array", "items": {"$ref": "shapes.json#/$defs/link"}}
+    }
+   },
+   "example": {
+    "target": {"kind": "destination", "id": "destination-1"},
+    "inputs": {
+     "destination_id": null,
+     "promise_id": "promise-1",
+     "target": {"kind": "page", "ref": "page-0"},
+     "approved_tags": ["solo"],
+     "default_page_key": "main",
+     "default_approval_id": null,
+     "pages": [
+      {
+       "page_key": "main",
+       "address": "https://www.example.com/class",
+       "rules": {},
+       "state": "draft",
+       "versions": [{"version": "A", "revision": 1, "page_id": null}]
+      },
+      {
+       "page_key": "solo",
+       "address": "https://www.example.com/solo",
+       "rules": {"audience_tag": "solo"},
+       "state": "draft",
+       "versions": [{"version": "A", "revision": 1, "page_id": null}]
+      }
+     ]
+    },
+    "outputs": {
+     "destination_id": "destination-1",
+     "revision": 1,
+     "links": [
+      {"page_key": "solo", "audience_tag": "solo", "place": "meta", "address": "https://www.example.com/solo?aud=solo"}
+     ]
+    }
+   }
+  },
+  "form.build": {
+   "module": "form_builder",
+   "owner": "F27",
+   "words": "Build one version's own copy of the form",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "plan_file"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "plan_file": {"$ref": "common.json#/$defs/workspace_path"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["form_id", "page_key", "version", "version_tag"],
+    "properties": {
+     "form_id": {"$ref": "common.json#/$defs/id"},
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "version_tag": {"$ref": "common.json#/$defs/id"}
+    }
+   },
+   "example": {
+    "target": {"kind": "form", "id": "run-a:solo"},
+    "inputs": {"page_key": "solo", "version": "A", "plan_file": "runs/run-a/routing/form-dependency-plan.json"},
+    "outputs": {"form_id": "form-1", "page_key": "solo", "version": "A", "version_tag": "ufa-solo-a"}
+   }
+  },
+  "ads.propose": {
+   "module": "skill48_selection",
+   "owner": "F11",
+   "words": "Offer ten ad ideas",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["social_ads"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["promise_ids", "goal"],
+    "properties": {
+     "promise_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}, "minItems": 1},
+     "goal": {"$ref": "common.json#/$defs/line"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ad_set_id", "ideas"],
+    "properties": {
+     "ad_set_id": {"$ref": "common.json#/$defs/id"},
+     "ideas": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["creative_id", "overlay", "fit"],
+       "properties": {
+        "creative_id": {"$ref": "common.json#/$defs/id"},
+        "overlay": {"type": "string", "minLength": 1},
+        "fit": {"$ref": "common.json#/$defs/line"}
+       }
+      },
+      "minItems": 1
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "ad_set", "id": "ads-1"},
+    "inputs": {"promise_ids": ["promise-1"], "goal": "Registrations"},
+    "outputs": {
+     "ad_set_id": "ads-1",
+     "ideas": [{"creative_id": "creative-1", "overlay": "Outline it tonight", "fit": "Says the promise in four words."}]
+    }
+   }
+  },
+  "ads.choose": {
+   "module": "skill48_selection",
+   "owner": "F11",
+   "words": "Keep the ads the owner picked",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["social_ads"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ad_set_id", "creative_ids"],
+    "properties": {
+     "ad_set_id": {"$ref": "common.json#/$defs/id"},
+     "creative_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}, "minItems": 1, "uniqueItems": true}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ad_set_id", "creative_ids", "owner_choice"],
+    "properties": {
+     "ad_set_id": {"$ref": "common.json#/$defs/id"},
+     "creative_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}},
+     "owner_choice": {"$ref": "common.json#/$defs/result_ref"}
+    }
+   },
+   "example": {
+    "target": {"kind": "ad_set", "id": "ads-1"},
+    "inputs": {"ad_set_id": "ads-1", "creative_ids": ["creative-1"]},
+    "outputs": {"ad_set_id": "ads-1", "creative_ids": ["creative-1"], "owner_choice": "runs/run-a/ads/s1-selection.json"}
+   }
+  },
+  "ads.write": {
+   "module": "skill48_creative",
+   "owner": "F12",
+   "words": "Write the chosen ads in full; each is stored as a Creative",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["social_ads"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ad_set_id"],
+    "properties": {"ad_set_id": {"$ref": "common.json#/$defs/id"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ad_set_id", "creative_ids"],
+    "properties": {
+     "ad_set_id": {"$ref": "common.json#/$defs/id"},
+     "creative_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}, "minItems": 1}
+    }
+   },
+   "example": {
+    "target": {"kind": "ad_set", "id": "ads-1"},
+    "inputs": {"ad_set_id": "ads-1"},
+    "outputs": {"ad_set_id": "ads-1", "creative_ids": ["creative-1"]}
+   }
+  },
+  "picture.make": {
+   "module": "graphics",
+   "owner": "F13",
+   "words": "Order one picture; the cost is held once",
+   "approval": "paid_asset_budget",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["picture_direction", "picture_model", "picture_job"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["creative_id", "width", "height", "cost_limit"],
+    "properties": {
+     "creative_id": {"$ref": "common.json#/$defs/id"},
+     "width": {"type": "integer", "minimum": 1},
+     "height": {"type": "integer", "minimum": 1},
+     "cost_limit": {"$ref": "common.json#/$defs/money"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["task_id", "ready", "file", "sha256", "cost"],
+    "properties": {
+     "task_id": {"$ref": "common.json#/$defs/id"},
+     "ready": {"type": "boolean"},
+     "file": {"anyOf": [{"$ref": "common.json#/$defs/workspace_path"}, {"type": "null"}]},
+     "sha256": {"anyOf": [{"$ref": "common.json#/$defs/sha256"}, {"type": "null"}]},
+     "cost": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "creative", "id": "creative-1"},
+    "inputs": {"creative_id": "creative-1", "width": 1500, "height": 1500, "cost_limit": {"amount_minor": 50, "currency": "USD"}},
+    "outputs": {"task_id": "task-1", "ready": false, "file": null, "sha256": null, "cost": null}
+   }
+  },
+  "picture.collect": {
+   "module": "graphics",
+   "owner": "F13",
+   "words": "Fetch an ordered picture; it is never ordered again",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["picture_job"],
+   "inputs": {"type": "object", "additionalProperties": false, "required": ["task_id"], "properties": {"task_id": {"$ref": "common.json#/$defs/id"}}},
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["task_id", "ready", "file", "sha256", "cost"],
+    "properties": {
+     "task_id": {"$ref": "common.json#/$defs/id"},
+     "ready": {"type": "boolean"},
+     "file": {"anyOf": [{"$ref": "common.json#/$defs/workspace_path"}, {"type": "null"}]},
+     "sha256": {"anyOf": [{"$ref": "common.json#/$defs/sha256"}, {"type": "null"}]},
+     "cost": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "creative", "id": "creative-1"},
+    "inputs": {"task_id": "task-1"},
+    "outputs": {
+     "task_id": "task-1",
+     "ready": true,
+     "file": "runs/run-a/pictures/ad-1.png",
+     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+     "cost": {"amount_minor": 12, "currency": "USD"}
+    }
+   }
+  },
+  "picture.store": {
+   "module": "media",
+   "owner": "F14",
+   "words": "Check a picture and store it in the media library",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["file", "sha256", "usage_rights", "placement"],
+    "properties": {
+     "file": {"$ref": "common.json#/$defs/workspace_path"},
+     "sha256": {"$ref": "common.json#/$defs/sha256"},
+     "usage_rights": {"$ref": "common.json#/$defs/line"},
+     "placement": {"$ref": "common.json#/$defs/line"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["picture", "checked_by"],
+    "properties": {"picture": {"$ref": "common.json#/$defs/picture_ref"}, "checked_by": {"$ref": "common.json#/$defs/id"}}
+   },
+   "example": {
+    "target": {"kind": "picture", "id": "media-1"},
+    "inputs": {
+     "file": "runs/run-a/pictures/ad-1.png",
+     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+     "usage_rights": "Made for this client",
+     "placement": "Square feed ad"
+    },
+    "outputs": {
+     "picture": {
+      "media_id": "media-1",
+      "file": "runs/run-a/pictures/ad-1.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "address": "https://media.example.com/ad-1.png"
+     },
+     "checked_by": "reviewer-1"
+    }
+   }
+  },
+  "ads.draft": {
+   "module": "plai",
+   "owner": "F16",
+   "words": "Prepare the ad drafts",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["social_ads"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["channel", "ad_set_id", "creative_ids", "links"],
+    "properties": {
+     "channel": {"$ref": "common.json#/$defs/channel"},
+     "ad_set_id": {"$ref": "common.json#/$defs/id"},
+     "creative_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}},
+     "links": {"type": "array", "items": {"$ref": "shapes.json#/$defs/link"}}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["mode", "draft_ref", "brief_file", "differences"],
+    "properties": {
+     "mode": {
+      "description": "review_only_export until the owner has proven a connection for this exact action.",
+      "enum": ["review_only_export", "saved_draft"]
+     },
+     "draft_ref": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+     "brief_file": {"$ref": "common.json#/$defs/workspace_path"},
+     "differences": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}}
+    }
+   },
+   "example": {
+    "target": {"kind": "ad_set", "id": "ads-1"},
+    "inputs": {
+     "channel": "meta",
+     "ad_set_id": "ads-1",
+     "creative_ids": ["creative-1"],
+     "links": [{"page_key": "solo", "audience_tag": "solo", "place": "meta", "address": "https://www.example.com/solo?aud=solo"}]
+    },
+    "outputs": {"mode": "review_only_export", "draft_ref": null, "brief_file": "runs/run-a/ads/brief.json", "differences": []}
+   }
+  },
+  "ads.launch": {
+   "module": "plai",
+   "owner": "F16",
+   "words": "Launch the approved ads",
+   "approval": "paid_launch",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["draft_ref", "budget"],
+    "properties": {"draft_ref": {"$ref": "common.json#/$defs/id"}, "budget": {"$ref": "common.json#/$defs/money"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["platform_status", "provider_ref"],
+    "properties": {
+     "platform_status": {"enum": ["submitted", "under_review", "live", "rejected", "unknown"]},
+     "provider_ref": {"$ref": "common.json#/$defs/id"}
+    }
+   },
+   "example": {
+    "target": {"kind": "ad_set", "id": "ads-1"},
+    "inputs": {"draft_ref": "draft-1", "budget": {"amount_minor": 5000, "currency": "USD"}},
+    "outputs": {"platform_status": "submitted", "provider_ref": "campaign-1"}
+   }
+  },
+  "ads.read_delivery": {
+   "module": "plai",
+   "owner": "F16",
+   "words": "Read what the ad platform reports",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["channel", "period"],
+    "properties": {"channel": {"$ref": "common.json#/$defs/channel"}, "period": {"$ref": "common.json#/$defs/period"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["platform_status", "reading"],
+    "properties": {
+     "platform_status": {"enum": ["absent", "draft", "submitted", "under_review", "live", "paused", "rejected", "unknown"]},
+     "reading": {"$ref": "shapes.json#/$defs/source_reading"}
+    }
+   },
+   "example": {
+    "target": {"kind": "ad_set", "id": "ads-1"},
+    "inputs": {"channel": "meta", "period": {"start": "2026-12-14T05:00:00Z", "end": "2026-12-21T05:00:00Z"}},
+    "outputs": {
+     "platform_status": "unknown",
+     "reading": {"read_at": "2026-12-22T14:30:00Z", "total": null, "spend": null, "ids": [], "given_by_owner": false}
+    }
+   }
+  },
+  "page_set.build": {
+   "module": "skill49",
+   "owner": "F23",
+   "words": "Build a funnel of several steps",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["funnel_of_steps", "direct_response_stack"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["set_key", "style", "offer_revision", "steps"],
+    "properties": {
+     "set_key": {"$ref": "common.json#/$defs/id"},
+     "style": {"enum": ["signature", "direct_response"]},
+     "offer_revision": {"type": "integer", "minimum": 1},
+     "steps": {
+      "type": "array",
+      "items": {"enum": ["main", "checkout", "upsell", "downsell", "upsell_2", "downsell_2", "thank_you"]},
+      "minItems": 2,
+      "uniqueItems": true
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["steps", "finished"],
+    "properties": {
+     "steps": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["step", "page_key", "revision", "look_receipt"],
+       "properties": {
+        "step": {"$ref": "common.json#/$defs/id"},
+        "page_key": {"$ref": "common.json#/$defs/id"},
+        "revision": {"type": "integer", "minimum": 1},
+        "look_receipt": {"$ref": "shapes.json#/$defs/look_receipt"}
+       }
+      }
+     },
+     "finished": {"description": "false while any step has not passed the look.", "type": "boolean"}
+    }
+   },
+   "example": {
+    "target": {"kind": "funnel", "id": "run-a:class"},
+    "inputs": {"set_key": "class", "style": "signature", "offer_revision": 1, "steps": ["main", "thank_you"]},
+    "outputs": {
+     "steps": [
+      {
+       "step": "main",
+       "page_key": "class-main",
+       "revision": 1,
+       "look_receipt": {
+        "status": "passed",
+        "round": 1,
+        "average": 8.8,
+        "failing_lines": [],
+        "automatic_fails": [],
+        "file": "runs/run-a/solo/look.json",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      },
+      {
+       "step": "thank_you",
+       "page_key": "class-thanks",
+       "revision": 1,
+       "look_receipt": {
+        "status": "passed",
+        "round": 1,
+        "average": 8.8,
+        "failing_lines": [],
+        "automatic_fails": [],
+        "file": "runs/run-a/solo/look.json",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     ],
+     "finished": true
+    }
+   }
+  },
+  "conversation.assign": {
+   "module": "skill38",
+   "owner": "F28",
+   "words": "Give one conversation one responder",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["conversations"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["conversation_id", "message_id", "channel", "source_precision"],
+    "properties": {
+     "conversation_id": {"$ref": "common.json#/$defs/id"},
+     "message_id": {"$ref": "common.json#/$defs/id"},
+     "channel": {"enum": ["messenger", "instagram"]},
+     "source_precision": {"$ref": "common.json#/$defs/source_precision"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["responder", "next_action"],
+    "properties": {
+     "responder": {"enum": ["person", "agent", "none"]},
+     "next_action": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "contact_record", "id": "conversation-1"},
+    "inputs": {"conversation_id": "conversation-1", "message_id": "message-1", "channel": "messenger", "source_precision": "ad"},
+    "outputs": {"responder": "person", "next_action": "Offer the free chapter."}
+   }
+  },
+  "full_funnel.start": {
+   "module": "full_funnel",
+   "owner": "F08",
+   "words": "Start a whole funnel as one order of work",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": ["whole_funnel"],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["offer_revision"],
+    "properties": {"offer_revision": {"type": "integer", "minimum": 1}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["epic_id", "steps"],
+    "properties": {
+     "epic_id": {"$ref": "common.json#/$defs/id"},
+     "steps": {"type": "array", "items": {"enum": ["P0", "P1", "P2", "P2e", "P3", "P4", "P5"]}}
+    }
+   },
+   "example": {
+    "target": {"kind": "campaign", "id": "run-a"},
+    "inputs": {"offer_revision": 1},
+    "outputs": {"epic_id": "epic-1", "steps": ["P0", "P1", "P2", "P2e", "P3", "P4", "P5"]}
+   }
+  },
+  "test.register": {
+   "module": "experiments",
+   "owner": "F40",
+   "words": "Register one test on one page",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "page_key", "baseline_revision", "challenger_revision", "version_b", "metric", "min_gain_points", "target_total",
+     "min_days", "max_enrollment_days", "outcome_window_days", "baseline_rate", "spend_limit", "quality"
+    ],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "baseline_revision": {"type": "integer", "minimum": 1},
+     "challenger_revision": {"type": "integer", "minimum": 1},
+     "version_b": {"$ref": "shapes.json#/$defs/version_b_record"},
+     "metric": {"$ref": "common.json#/$defs/id"},
+     "min_gain_points": {"type": "number"},
+     "target_total": {"type": "integer", "minimum": 1},
+     "min_days": {"type": "integer", "minimum": 1},
+     "max_enrollment_days": {"type": "integer", "minimum": 1},
+     "outcome_window_days": {"type": "integer", "minimum": 0},
+     "baseline_rate": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+     "spend_limit": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
+     "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "window_days", "max_loss_points", "min_mature_per_arm"],
+      "properties": {
+       "metric": {"$ref": "common.json#/$defs/id"},
+       "window_days": {"type": "integer", "minimum": 0},
+       "max_loss_points": {"type": "number"},
+       "min_mature_per_arm": {"type": "integer", "minimum": 0}
+      }
+     }
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["experiment_id", "page_key"],
+    "properties": {"experiment_id": {"$ref": "common.json#/$defs/id"}, "page_key": {"$ref": "common.json#/$defs/id"}}
+   },
+   "example": {
+    "target": {"kind": "experiment", "id": "experiment-1"},
+    "inputs": {
+     "page_key": "solo",
+     "baseline_revision": 1,
+     "challenger_revision": 1,
+     "version_b": {
+      "idea": "B0",
+      "reason": "The second angle speaks to time, not money.",
+      "number_to_move": "registration",
+      "unchanged": ["the look", "the form", "every picture"],
+      "file": "runs/run-a/solo/version-b.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     "metric": "registration",
+     "min_gain_points": 5,
+     "target_total": 1400,
+     "min_days": 14,
+     "max_enrollment_days": 42,
+     "outcome_window_days": 7,
+     "baseline_rate": 0.1,
+     "spend_limit": null,
+     "quality": {"metric": "attendance", "window_days": 7, "max_loss_points": 5, "min_mature_per_arm": 50}
+    },
+    "outputs": {"experiment_id": "experiment-1", "page_key": "solo"}
+   }
+  },
+  "split.start": {
+   "module": "split",
+   "owner": "F42",
+   "words": "Start the split between a page's two versions",
+   "approval": "traffic_routing",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["experiment_id"],
+    "properties": {"experiment_id": {"$ref": "common.json#/$defs/id"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["experiment_id", "page_ids", "proven_live", "by_hand"],
+    "properties": {
+     "experiment_id": {"$ref": "common.json#/$defs/id"},
+     "page_ids": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["A", "B"],
+      "properties": {"A": {"$ref": "common.json#/$defs/id"}, "B": {"$ref": "common.json#/$defs/id"}}
+     },
+     "proven_live": {"type": "boolean"},
+     "by_hand": {
+      "description": "The exact steps for the owner when the program cannot do it yet; empty when it could.",
+      "type": "array",
+      "items": {"$ref": "common.json#/$defs/line"}
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "experiment", "id": "experiment-1"},
+    "inputs": {"experiment_id": "experiment-1"},
+    "outputs": {"experiment_id": "experiment-1", "page_ids": {"A": "page-1", "B": "page-2"}, "proven_live": false, "by_hand": []}
+   }
+  },
+  "split.read_numbers": {
+   "module": "split",
+   "owner": "F42",
+   "words": "Read each version's visits and sign-ups",
+   "approval": null,
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["experiment_id"],
+    "properties": {"experiment_id": {"$ref": "common.json#/$defs/id"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["experiment_id", "numbers", "source", "read_at", "by_hand"],
+    "properties": {
+     "experiment_id": {"$ref": "common.json#/$defs/id"},
+     "numbers": {"type": "array", "items": {"$ref": "shapes.json#/$defs/test_numbers"}, "minItems": 2, "maxItems": 2},
+     "source": {"enum": ["convert_and_flow", "given_by_owner", "not_counted"]},
+     "read_at": {"$ref": "common.json#/$defs/time"},
+     "by_hand": {
+      "description": "The exact steps for the owner when the program cannot do it yet; empty when it could.",
+      "type": "array",
+      "items": {"$ref": "common.json#/$defs/line"}
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "experiment", "id": "experiment-1"},
+    "inputs": {"experiment_id": "experiment-1"},
+    "outputs": {
+     "experiment_id": "experiment-1",
+     "numbers": [{"version": "A", "visits": 700, "sign_ups": 70}, {"version": "B", "visits": 700, "sign_ups": 112}],
+     "source": "convert_and_flow",
+     "read_at": "2026-12-22T14:30:00Z",
+     "by_hand": []
+    }
+   }
+  },
+  "split.finish": {
+   "module": "split",
+   "owner": "F42",
+   "words": "Stop the split and keep one version",
+   "approval": "traffic_routing",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["experiment_id", "keep"],
+    "properties": {"experiment_id": {"$ref": "common.json#/$defs/id"}, "keep": {"$ref": "common.json#/$defs/version"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["experiment_id", "kept", "stopped", "by_hand"],
+    "properties": {
+     "experiment_id": {"$ref": "common.json#/$defs/id"},
+     "kept": {"$ref": "common.json#/$defs/version"},
+     "stopped": {"type": "boolean"},
+     "by_hand": {
+      "description": "The exact steps for the owner when the program cannot do it yet; empty when it could.",
+      "type": "array",
+      "items": {"$ref": "common.json#/$defs/line"}
+     }
+    }
+   },
+   "example": {
+    "target": {"kind": "experiment", "id": "experiment-1"},
+    "inputs": {"experiment_id": "experiment-1", "keep": "B"},
+    "outputs": {"experiment_id": "experiment-1", "kept": "B", "stopped": true, "by_hand": []}
+   }
+  },
+  "page.restore": {
+   "module": "recovery",
+   "owner": "F46",
+   "words": "Put the last good page back live, and prove it",
+   "approval": "publish",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "release_id"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "release_id": {"$ref": "common.json#/$defs/id"}
+    }
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["page_key", "version", "revision", "release_id", "verified", "read_back_at"],
+    "properties": {
+     "page_key": {"$ref": "common.json#/$defs/id"},
+     "version": {"$ref": "common.json#/$defs/version"},
+     "revision": {"type": "integer", "minimum": 1},
+     "release_id": {"$ref": "common.json#/$defs/id"},
+     "verified": {"enum": [true]},
+     "read_back_at": {"$ref": "common.json#/$defs/time"}
+    }
+   },
+   "example": {
+    "target": {"kind": "release", "id": "release-1"},
+    "inputs": {"page_key": "solo", "version": "A", "revision": 1, "release_id": "release-1"},
+    "outputs": {
+     "page_key": "solo",
+     "version": "A",
+     "revision": 1,
+     "release_id": "release-1",
+     "verified": true,
+     "read_back_at": "2026-12-22T14:30:00Z"
+    }
+   }
+  },
+  "report.send": {
+   "module": "report_delivery",
+   "owner": "F49",
+   "words": "Send a report to the approved recipient",
+   "approval": "report_delivery",
+   "covered_by": [],
+   "no_model": false,
+   "jobs": [],
+   "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["report_id"],
+    "properties": {"report_id": {"$ref": "common.json#/$defs/id"}}
+   },
+   "outputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["report_id", "provider_status", "provider_message_id"],
+    "properties": {
+     "report_id": {"$ref": "common.json#/$defs/id"},
+     "provider_status": {"enum": ["sent", "delivered"]},
+     "provider_message_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]}
+    }
+   },
+   "example": {
+    "target": {"kind": "report", "id": "report-1"},
+    "inputs": {"report_id": "report-1"},
+    "outputs": {"report_id": "report-1", "provider_status": "sent", "provider_message_id": "message-1"}
+   }
+  }
+ }
+}

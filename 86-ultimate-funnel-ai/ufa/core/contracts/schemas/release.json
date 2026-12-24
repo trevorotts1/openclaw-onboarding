@@ -1,0 +1,55 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "release.json",
+ "title": "Release",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "release_id", "revision", "before", "after",
+  "expected_version", "observed_version", "restore_ref", "state"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "release_id": {"$ref": "common.json#/$defs/id"},
+  "revision": {"type": "integer", "minimum": 1},
+  "before": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["page", "component", "form", "script", "destination"],
+   "properties": {
+    "page": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "component": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "form": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "script": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "destination": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]}
+   }
+  },
+  "after": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["page", "component", "form", "script", "destination"],
+   "properties": {
+    "page": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "component": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "form": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "script": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+    "destination": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]}
+   }
+  },
+  "expected_version": {"$ref": "common.json#/$defs/observed_version"},
+  "observed_version": {"$ref": "common.json#/$defs/observed_version"},
+  "restore_ref": {
+   "description": "Where the put-back copy is; null only when there was nothing before.",
+   "anyOf": [{"$ref": "common.json#/$defs/result_ref"}, {"type": "null"}]
+  },
+  "state": {"enum": ["prepared", "applied", "verified", "restored", "unknown"]}
+ },
+ "description": "One change to what visitors get, with what was there before."
+}

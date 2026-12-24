@@ -1,0 +1,132 @@
+{
+  "schema_version": "1.0",
+  "description": "Internal event dictionary for the Ultimate Funnel AI Google Tag Manager kit. Each event names its proof, its policy, the server or browser sender that owns it on each platform, and the small opaque set of data layer fields it may carry. It holds no client value, account ID, token or personal detail.",
+  "approved_environments": ["preview", "live"],
+  "allowed_data_layer_fields": [
+    "event", "promise", "release", "experiment", "arm", "event_id", "environment",
+    "value", "currency", "transaction_id", "calendar_id", "occurrence_id", "status",
+    "conversation_id", "message_id"
+  ],
+  "events": [
+    {
+      "event": "ufa_page_view",
+      "proof": "Observe a permitted interface action once.",
+      "policy": "Use for drop-off only; it cannot trigger the confirmed-lead metric; suppress duplicate automatic page views.",
+      "on_page": true,
+      "verified_outcome": false,
+      "confirmed_lead_metric": false,
+      "senders": ["gtm"],
+      "default_sender": "gtm",
+      "gtm_tags": ["GA4 - Event page_view"],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment"]
+    },
+    {
+      "event": "ufa_form_open",
+      "proof": "Observe a permitted interface action once.",
+      "policy": "Use for drop-off only; it cannot trigger the confirmed-lead metric; emit once when the form becomes visible.",
+      "on_page": true,
+      "verified_outcome": false,
+      "confirmed_lead_metric": false,
+      "senders": ["gtm"],
+      "default_sender": "gtm",
+      "gtm_tags": ["GA4 - Event form_open"],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment"]
+    },
+    {
+      "event": "ufa_cta_click",
+      "proof": "Observe a permitted interface action once.",
+      "policy": "Use for drop-off only; it cannot trigger the confirmed-lead metric; a click never asserts a completed outcome.",
+      "on_page": true,
+      "verified_outcome": false,
+      "confirmed_lead_metric": false,
+      "senders": ["gtm"],
+      "default_sender": "gtm",
+      "gtm_tags": ["GA4 - Event cta_click"],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment"]
+    },
+    {
+      "event": "ufa_registration_confirmed",
+      "proof": "A verified event-specific submission mapped to the selected lead or registration action once; for an embedded form use a verified completion path or the server record.",
+      "policy": "Never trust an arbitrary window message; keep one sender per platform and event; carry the stable event_id once.",
+      "on_page": true,
+      "verified_outcome": true,
+      "confirmed_lead_metric": true,
+      "senders": ["gtm", "convert_and_flow", "meta_native"],
+      "default_sender": "gtm",
+      "gtm_tags": ["GA4 - Event registration_confirmed", "Ads - Conversion registration_confirmed"],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment"]
+    },
+    {
+      "event": "ufa_appointment_booked",
+      "proof": "Use the confirmed calendar ID and the booking occurrence from the calendar record.",
+      "policy": "Keep the confirmed calendar occurrence separate from attendance; for approved offline imports retain eligible click references server-side.",
+      "on_page": false,
+      "verified_outcome": true,
+      "confirmed_lead_metric": true,
+      "senders": ["convert_and_flow"],
+      "default_sender": "convert_and_flow",
+      "gtm_tags": [],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment", "calendar_id", "occurrence_id"]
+    },
+    {
+      "event": "ufa_attended",
+      "proof": "Use the confirmed calendar ID and the actual attendance status from the attendance record.",
+      "policy": "Attendance requires a source separate from booking; never infer it from a page view or a reminder click.",
+      "on_page": false,
+      "verified_outcome": true,
+      "confirmed_lead_metric": false,
+      "senders": ["convert_and_flow"],
+      "default_sender": "convert_and_flow",
+      "gtm_tags": [],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment", "calendar_id", "occurrence_id", "status"]
+    },
+    {
+      "event": "ufa_purchase",
+      "proof": "A successful transaction with its exact value and currency from the payment record.",
+      "policy": "Deduplicate on transaction_id and event kind; do not send a sale from a page refresh, retry or thank-you view.",
+      "on_page": true,
+      "verified_outcome": true,
+      "confirmed_lead_metric": true,
+      "senders": ["gtm", "convert_and_flow", "meta_native"],
+      "default_sender": "gtm",
+      "gtm_tags": ["GA4 - Event purchase", "Ads - Conversion purchase"],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment", "value", "currency", "transaction_id"]
+    },
+    {
+      "event": "ufa_refund",
+      "proof": "A later refund or status correction against the original transaction.",
+      "policy": "Keep refund handling separate from the sale; deduplicate on transaction_id and event kind; never send a negative purchase as a new conversion.",
+      "on_page": false,
+      "verified_outcome": true,
+      "confirmed_lead_metric": false,
+      "senders": ["convert_and_flow"],
+      "default_sender": "convert_and_flow",
+      "gtm_tags": [],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment", "value", "currency", "transaction_id"]
+    },
+    {
+      "event": "ufa_native_lead",
+      "proof": "Ingest directly from the native platform or CRM record, using its own lead ID and consent.",
+      "policy": "A web tag must not claim an in-app view; prefer HighLevel native Meta events; disable competing importers.",
+      "on_page": false,
+      "verified_outcome": true,
+      "confirmed_lead_metric": true,
+      "senders": ["convert_and_flow", "meta_native", "tiktok_native"],
+      "default_sender": "convert_and_flow",
+      "gtm_tags": [],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment"]
+    },
+    {
+      "event": "ufa_chat_reply",
+      "proof": "Ingest directly from the native conversation record; the first real inbound reply only.",
+      "policy": "A web tag must not claim an in-app view; skip echoes, opens and delivery notices; carry no message text.",
+      "on_page": false,
+      "verified_outcome": false,
+      "confirmed_lead_metric": false,
+      "senders": ["convert_and_flow"],
+      "default_sender": "convert_and_flow",
+      "gtm_tags": [],
+      "fields": ["promise", "release", "experiment", "arm", "event_id", "environment", "conversation_id", "message_id"]
+    }
+  ]
+}

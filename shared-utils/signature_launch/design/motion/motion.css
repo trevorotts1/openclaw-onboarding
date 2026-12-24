@@ -1,0 +1,77 @@
+/*
+ * Signature Launch motion kit (owner: S71, design system 2). See README.md.
+ *
+ * A rule that hides something always needs the class sl-motion-wait, and only
+ * motion.js puts that class on an element: with no script, nothing is hidden.
+ * Everything that moves sits inside prefers-reduced-motion: no-preference.
+ * Every color is a brand token, and nothing here fights the page builder.
+ */
+
+/* ---------- Hover and keyboard focus: the same at every motion level */
+
+@media (hover: hover) {
+  .sl-cta:hover,
+  .sl-popup-submit:enabled:hover {
+    box-shadow: var(--sl-shadow-3);
+  }
+
+  .sl-cta:hover,
+  .sl-popup-submit:enabled:hover,
+  [data-block] a:hover,
+  [data-block] button:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 0.12em;
+    text-underline-offset: 0.2em;
+  }
+}
+
+/* Two rings, dark then light: one of them shows on every ground. */
+.sl-cta:focus-visible,
+[data-block] a:focus-visible,
+[data-block] button:focus-visible {
+  outline: 3px solid var(--sl-color-ground-dark, currentColor);
+  box-shadow: 0 0 0 6px var(--sl-color-ground-light, transparent);
+}
+
+/* ---------- Stay-on-screen phone button: out of reach on the first screen */
+
+[data-block="sticky-phone-button"].sl-motion-wait {
+  visibility: hidden;
+}
+
+/* ---------- Motion */
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .sl-motion-soft,
+  .sl-motion-lively {
+    transition:
+      opacity var(--sl-duration-steady) var(--sl-ease-enter),
+      translate var(--sl-duration-slow) var(--sl-ease-enter);
+  }
+
+  .sl-motion-wait {
+    opacity: 0;
+    transition: none;
+  }
+
+  .sl-motion-soft.sl-motion-wait {
+    translate: 0 var(--sl-space-4);
+  }
+
+  .sl-motion-lively.sl-motion-wait {
+    translate: 0 var(--sl-space-6);
+  }
+
+  .sl-motion-soft .sl-cta,
+  .sl-motion-lively .sl-cta {
+    transition:
+      box-shadow var(--sl-duration-quick) var(--sl-ease-standard),
+      translate var(--sl-duration-quick) var(--sl-ease-standard);
+  }
+}
+
+@media screen and (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .sl-motion-lively .sl-cta:hover {
+    translate: 0 -2px;
+  }
+}

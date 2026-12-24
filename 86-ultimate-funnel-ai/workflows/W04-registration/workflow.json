@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "id": "W04",
+  "name": "Registration",
+  "channels": ["web_form", "survey", "quiz", "meta_lead", "tiktok_lead"],
+  "triggers": [
+    {"type": "form_submitted", "title": "Form Submitted", "restrict_to": "selected_form"},
+    {"type": "survey_submitted", "title": "Survey Submitted", "restrict_to": "selected_survey"},
+    {"type": "facebook_lead_form", "title": "Facebook Lead Form Submitted", "restrict_to": "page_and_form"},
+    {"type": "tiktok_form", "title": "TikTok Form Submitted", "restrict_to": "selected_form"}
+  ],
+  "restrictions": {
+    "by_source": "One integration per source; only the selected form or survey of the selected page is followed.",
+    "by_channel": ["web_form", "survey", "quiz", "meta_lead", "tiktok_lead"]
+  },
+  "steps": [
+    {
+      "id": "set-event-start",
+      "type": "set_event_start",
+      "name": "Set the event start before relative waits",
+      "attributes": {"required": ["event_id", "starts_at", "zone"]}
+    },
+    {
+      "id": "record-registration",
+      "type": "webhook",
+      "name": "Record the single completed registration",
+      "attributes": {"method": "POST", "url": "{events_webhook}", "event": "registration.completed",
+                     "fields": ["channel", "source_record_id", "contact_id", "event_id"]}
+    },
+    {
+      "id": "reuse-owner",
+      "type": "reuse_assigned_owner",
+      "name": "Reuse the owner already assigned to this contact",
+      "attributes": {"fallback": "event_owner"}
+    },
+    {
+      "id": "send-confirmation",
+      "type": "send_now",
+      "name": "Send the registration confirmation",
+      "attributes": {"respect_consent": true, "respect_stop": true, "respect_quiet_hours": true,
+                     "zone": "recipient", "never_for_test": true}
+    },
+    {
+      "id": "remind-24h",
+      "type": "wait_until",
+      "name": "Send the 24 hour reminder",
+      "attributes": {"anchor": "event_start", "offset_minutes": 1440, "respect_consent": true,
+                     "respect_stop": true, "respect_quiet_hours": true, "zone": "recipient",
+                     "never_after_event": true, "never_for_test": true, "cancel_on": ["cancelled"]}
+    },
+    {
+      "id": "remind-1h",
+      "type": "wait_until",
+      "name": "Send the 1 hour reminder",
+      "attributes": {"anchor": "event_start", "offset_minutes": 60, "respect_consent": true,
+                     "respect_stop": true, "respect_quiet_hours": true, "zone": "recipient",
+                     "never_after_event": true, "never_for_test": true, "cancel_on": ["cancelled"]}
+    }
+  ],
+  "stops": [
+    "A registration is one per contact and event; a repeat is the same registration, never a second.",
+    "A reminder is never sent at or after the event start, inside quiet hours, or to a stopped, unwilling or test contact.",
+    "A cancelled registration cancels every scheduled reminder."
+  ]
+}

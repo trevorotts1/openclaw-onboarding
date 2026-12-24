@@ -1,0 +1,626 @@
+"""The slow-screen stand-in on a fake clock: late workspace menu, late Blank Section, named SEO waits."""
+import contextlib
+import json
+import re
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import skill6_playwright as runner
+
+BASE = 'https://app.convertandflow.com/v2/location/FIXTURE/'
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.t += seconds
+
+
+@contextlib.contextmanager
+def clocked(clock):
+    with patch.object(time, 'monotonic', clock.monotonic), patch.object(time, 'sleep', clock.sleep):
+        yield clock
+
+
+def _wait(loc, clock, timeout_ms, label):
+    start = clock.t
+    while not loc.available():
+        if clock.t - start >= timeout_ms / 1000.0:
+            raise TimeoutError(f'Timeout {timeout_ms}ms SECRET-PAGE-TEXT {label}')
+        clock.sleep(0.25)
+
+
+# ── assert_tenant: the workspace menu drawn late ─────────────────────────────
+class Locator:
+    """A Playwright-like locator whose availability is a function of the fake clock."""
+
+    def __init__(self, clock, available, label, frame=None, key=None, attribute=None):
+        self.clock, self._available, self.label = clock, available, label
+        self.frame, self.key, self.attribute = frame, key or label, attribute
+
+    def available(self):
+        return bool(self._available())
+
+    def count(self):
+        return 1 if self.available() else 0
+
+    def is_visible(self):
+        return self.available()
+
+    def get_attribute(self, name):
+        return self.attribute() if self.available() and self.attribute else None
+
+    def wait_for(self, **kwargs):
+        _wait(self, self.clock, kwargs.get('timeout', 30000), self.label)
+
+    def click(self, **kwargs):
+        _wait(self, self.clock, kwargs.get('timeout', 30000), self.label)
+        if self.frame is not None:
+            self.frame.clicks.append(self.key)
+
+    def fill(self, value):
+        _wait(self, self.clock, 30000, self.label)
+        if self.frame is not None:
+            self.frame.fills[self.key] = value
+
+
+class Workspace:
+    def __init__(self, page):
+        self.page = page
+
+    def get_by_role(self, role, **kwargs):
+        page = self.page
+        if role == 'group':
+            return Locator(page.clock, lambda: page.group_shown(kwargs.get('name')), 'workspace group')
+        if role == 'button':
+            return Locator(page.clock, lambda: page.switcher_shown(), 'workspace switcher',
+                           attribute=lambda: page.switcher_label)
+        return Locator(page.clock, lambda: False, 'unknown workspace role')
+
+
+class Dashboard:
+    """kind: 'group' arrives at group_at (when group_name is set); switcher arrives at switcher_at."""
+
+    def __init__(self, clock, *, group_at=None, group_name='Fixture', switcher_at=None, switcher_label=None):
+        self.clock, self.url = clock, BASE + 'dashboard'
+        self.group_at, self.group_name = group_at, group_name
+        self.switcher_at, self.switcher_label = switcher_at, switcher_label
+        self.clicks = []
+
+    def group_shown(self, name):
+        return self.group_at is not None and self.clock.t >= self.group_at and name == self.group_name
+
+    def switcher_shown(self):
+        return self.switcher_at is not None and self.clock.t >= self.switcher_at
+
+    def get_by_role(self, role, **kwargs):
+        if role == 'region':
+            return Workspace(self)
+        return Locator(self.clock, lambda: False, role)
+
+
+class TenantWaitTests(unittest.TestCase):
+    def spec(self, page):
+        return {'location_id': 'FIXTURE', 'location_name': 'Fixture', 'start_url': page.url}
+
+    def test_late_menu_waits_for_the_right_group_and_an_early_wrong_switcher_does_not_end_it(self):
+        for label in ('Switch account from ', 'Switch account from Other', None):
+            with self.subTest(switcher_label=label):
+                clock = Clock()
+                page = Dashboard(clock, group_at=3.0, switcher_at=1.0, switcher_label=label)
+                with clocked(clock):
+                    runner.assert_tenant(page, self.spec(page))
+                self.assertEqual(3.0, clock.t)
+                self.assertEqual([], page.clicks)
+
+    def test_switcher_with_the_right_name_passes_when_no_group_is_drawn(self):
+        clock = Clock()
+        page = Dashboard(clock, switcher_at=3.0, switcher_label='Switch account from Fixture')
+        with clocked(clock):
+            runner.assert_tenant(page, self.spec(page))
+        self.assertEqual(3.0, clock.t)
+
+    def test_menu_showing_another_account_still_stops_within_45_seconds(self):
+        for page in (Dashboard(Clock(), group_at=0.0, group_name='Other'),
+                     Dashboard(Clock(), switcher_at=0.0, switcher_label='Switch account from Other'),
+                     Dashboard(Clock())):
+            with self.subTest(page=page.switcher_label):
+                clock = page.clock
+                with clocked(clock), self.assertRaisesRegex(runner.Stop, 'Workspace menu never showed'):
+                    runner.assert_tenant(page, self.spec(page))
+                self.assertEqual(45.0, clock.t)
+                self.assertEqual([], page.clicks)
+
+    def test_manager_route_still_asks_the_switcher_only(self):
+        clock = Clock()
+        page = Dashboard(clock, group_at=0.0, switcher_at=0.0, switcher_label='Switch account from Fixture')
+        page.url = BASE + 'memberships/courses/course-creator-studio'
+        with clocked(clock):
+            runner.assert_tenant(page, self.spec(page))
+        self.assertEqual(0.0, clock.t)
+
+
+# ── install_html: the editor drawn late ──────────────────────────────────────
+class EvalLocator:
+    def __init__(self, frame, selector):
+        self.frame, self.selector = frame, selector
+
+    def count(self):
+        return 1
+
+    def is_visible(self):
+        return True
+
+    def evaluate_all(self, script):
+        self.frame.reads.append((self.selector, self.frame.clock.t))
+        if not (self.frame.blank_ready() or self.frame.section_count() > 0):
+            self.frame.read_before_ready += 1
+        if self.selector == '.c-custom-code':
+            return list(self.frame.code_blocks) + (['new1'] if self.frame.blank_ready() else [])
+        return []
+
+    def get_attribute(self, name):
+        return 'https://www.example.com/preview/p1'
+
+
+class CountLocator:
+    def __init__(self, count_fn):
+        self.count_fn = count_fn
+
+    def count(self):
+        return self.count_fn()
+
+    def is_visible(self):
+        return self.count_fn() == 1
+
+
+class PreviewPage:
+    def __init__(self, marker):
+        self.url, self.marker, self.closed = 'https://www.example.com/preview/p1', marker, False
+
+    def goto(self, url, **kwargs):
+        return SimpleNamespace(status=200)
+
+    def get_by_text(self, text, exact=False):
+        return SimpleNamespace(first=SimpleNamespace(wait_for=lambda **kw: None))
+
+    def close(self):
+        self.closed = True
+
+
+class Context:
+    def __init__(self, marker):
+        self.marker, self.pages = marker, []
+
+    def new_page(self):
+        page = PreviewPage(self.marker)
+        self.pages.append(page)
+        return page
+
+
+class InstallPage:
+    def __init__(self, marker='Welcome'):
+        self.url = BASE + 'page-builder/page-1'
+        self.context = Context(marker)
+
+
+class Modal:
+    def __init__(self, clock, frame):
+        self.clock, self.frame = clock, frame
+
+    def get_by_role(self, role, name=None, **kwargs):
+        return Locator(self.clock, lambda: True, f'modal {role} {name}', frame=self.frame, key=f'modal {role} {name}')
+
+    def wait_for(self, **kwargs):
+        return None
+
+
+class InstallFrame:
+    def __init__(self, clock, *, blank_at=None, sections_at=None, section_count_after=0, code_blocks=()):
+        self.clock, self.blank_at, self.sections_at = clock, blank_at, sections_at
+        self.section_count_after, self.code_blocks = section_count_after, list(code_blocks)
+        self.clicks, self.fills, self.reads = [], {}, []
+        self.read_before_ready = 0
+
+    def blank_ready(self):
+        return self.blank_at is not None and self.clock.t >= self.blank_at
+
+    def section_count(self):
+        return self.section_count_after if self.sections_at is not None and self.clock.t >= self.sections_at else 0
+
+    def get_by_role(self, role, name=None, exact=True, **kwargs):
+        if role == 'button' and name == 'Blank Section':
+            return Locator(self.clock, self.blank_ready, 'Blank Section', frame=self, key='Blank Section')
+        if role == 'dialog' and name == 'UI Modal':
+            return Modal(self.clock, self)
+        if role == 'button' and isinstance(name, str) and name.startswith('ZHC Code'):
+            return Locator(self.clock, lambda: name in self.code_blocks, name, frame=self, key=name)
+        return Locator(self.clock, lambda: False, str(name))
+
+    def locator(self, selector):
+        if selector == '.c-section':
+            return CountLocator(self.section_count)
+        if selector == '.c-custom-code':
+            return EvalLocator(self, '.c-custom-code')
+        if selector == '.c-order-form':
+            return EvalLocator(self, '.c-order-form')
+        if selector.startswith('a[href'):
+            return EvalLocator(self, selector)
+        if selector.startswith('#pg-'):
+            return Locator(self.clock, lambda: True, 'save', frame=self, key='save')
+        return CountLocator(lambda: 0)
+
+
+def html_step():
+    html = '<p>Welcome to the page</p>'
+    return {'id': 'main_code', 'action': 'html', 'file': 'x.html', 'marker': 'Welcome', 'html': html,
+            'html_sha256': runner.sha(html)}
+
+
+class InstallWaitTests(unittest.TestCase):
+    def seen_harness(self, clock, frame):
+        seen = {'click': [], 'fill': [], 'full_width': [], 'add_tile': [], 'save': []}
+        stack = contextlib.ExitStack()
+        stack.enter_context(clocked(clock))
+        stack.enter_context(patch.object(runner, 'builder', return_value=frame))
+        stack.enter_context(patch.object(runner, 'click', side_effect=lambda loc: seen['click'].append(clock.t)))
+        stack.enter_context(patch.object(runner, 'fill', side_effect=lambda loc, value: seen['fill'].append((clock.t, value))))
+        stack.enter_context(patch.object(runner, 'full_width', side_effect=lambda *a, **k: seen['full_width'].append(clock.t)))
+        stack.enter_context(patch.object(runner, 'add_tile', side_effect=lambda *a, **k: seen['add_tile'].append(clock.t)))
+        stack.enter_context(patch.object(runner, 'save_page', side_effect=lambda *a, **k: seen['save'].append(clock.t)))
+        return stack, seen
+
+    def test_editor_waits_for_the_button_before_reading_or_clicking_anything(self):
+        clock = Clock()
+        frame = InstallFrame(clock, blank_at=3.0)
+        stack, seen = self.seen_harness(clock, frame)
+        with stack:
+            result = runner.install_html(InstallPage(), html_step())
+        self.assertEqual(0, frame.read_before_ready, 'lists were read before the editor was ready')
+        self.assertTrue(frame.reads and all(when >= 3.0 for _, when in frame.reads), frame.reads)
+        self.assertTrue(seen['click'] and min(seen['click']) >= 3.0, seen['click'])
+        self.assertTrue(seen['fill'] and min(when for when, _ in seen['fill']) >= 3.0)
+        self.assertEqual(3.0, min(seen['click']))
+        self.assertEqual([3.0], seen['save'])
+        self.assertEqual('RENDERED', result['status'])
+        self.assertEqual('Welcome', result['rendered_marker'])
+        self.assertEqual('ZHC Code main_code', seen['fill'][0][1], 'the code block name is ZHC Code plus its id')
+        self.assertEqual([3.0, 3.0], seen['add_tile'])
+
+    def test_late_first_section_also_ends_the_wait_and_then_the_same_checks_run(self):
+        clock = Clock()
+        frame = InstallFrame(clock, sections_at=3.0, section_count_after=1)
+        with clocked(clock), patch.object(runner, 'builder', return_value=frame), \
+             self.assertRaisesRegex(runner.Stop, 'exact code block'):
+            runner.install_html(InstallPage(), html_step())
+        self.assertEqual(3.0, clock.t)
+        self.assertEqual([], frame.clicks)
+        self.assertEqual(0, frame.read_before_ready)
+
+    def test_old_page_with_several_sections_and_no_named_target_still_stops(self):
+        clock = Clock()
+        frame = InstallFrame(clock, sections_at=3.0, section_count_after=3)
+        with clocked(clock), patch.object(runner, 'builder', return_value=frame), \
+             self.assertRaisesRegex(runner.Stop, 'multi-section'):
+            runner.install_html(InstallPage(), html_step())
+        self.assertEqual(3.0, clock.t)
+        self.assertEqual(0, frame.read_before_ready)
+        self.assertEqual([], frame.clicks)
+
+    def test_a_thing_that_never_comes_ends_in_the_same_safe_stop_after_45_seconds(self):
+        clock = Clock()
+        frame = InstallFrame(clock)
+        with clocked(clock), patch.object(runner, 'builder', return_value=frame), \
+             self.assertRaisesRegex(runner.Stop, 'did not show Blank Section'):
+            runner.install_html(InstallPage(), html_step())
+        self.assertEqual(45.0, clock.t)
+        self.assertEqual([], frame.reads, 'nothing was read from the page')
+        self.assertEqual([], frame.clicks)
+
+
+# ── seo: named waits ─────────────────────────────────────────────────────────
+SEO_STEP = {'id': 'seo', 'action': 'seo', 'title': 'Evening class',
+            'description': 'Outline your book in one evening.',
+            'keywords': ['book class', 'evening class', 'outline'],
+            'author': 'Example Company', 'canonical': 'https://www.example.com/solo',
+            'canonical_host': 'www.example.com',
+            'page_copy': 'book class evening class outline', 'author_source': 'fixture:founder',
+            'keyword_source': 'fixture:keywords'}
+
+
+def expected_metadata(step=SEO_STEP):
+    return {'title': step['title'], 'description': step['description'],
+            'keywords': ', '.join(step['keywords']), 'author': step['author'],
+            'canonical': step['canonical'], 'language': 'en'}
+
+
+class SeoLocator:
+    def __init__(self, clock, key, available, page):
+        self.clock, self.key, self._available, self.page = clock, key, available, page
+
+    @property
+    def first(self):
+        return self
+
+    @property
+    def last(self):
+        return self
+
+    def available(self):
+        return bool(self._available())
+
+    def count(self):
+        return 1 if self.available() else 0
+
+    def is_visible(self):
+        return self.available()
+
+    def wait_for(self, **kwargs):
+        _wait(self, self.clock, kwargs.get('timeout', 30000), str(self.key))
+
+    def click(self, **kwargs):
+        _wait(self, self.clock, kwargs.get('timeout', 30000), str(self.key))
+        self.page.clicked.append(self.key)
+        if self.key == ('text', 'Language'):
+            self.page.lang_open = True
+
+    def fill(self, value):
+        _wait(self, self.clock, 30000, str(self.key))
+        self.page.filled[self.key] = value
+
+    def inner_text(self):
+        return ''
+
+    def get_attribute(self, name):
+        _wait(self, self.clock, 30000, str(self.key))
+        return self.page.href
+
+    def nth(self, index):
+        return SeoLocator(self.clock, (self.key[0], index), lambda: self.page.seo_available((self.key[0], index)),
+                          self.page)
+
+
+class LangCollection:
+    """The language control: before a choice one menu option shows; after choosing, the label and the menu item both do."""
+
+    def __init__(self, clock, page):
+        self.clock, self.page = clock, page
+
+    @property
+    def last(self):
+        return self.nth(1)
+
+    @property
+    def first(self):
+        return self.nth(0)
+
+    def count(self):
+        return 2 if self.page.lang_chosen and self.page.lang_open else 1
+
+    def is_visible(self):
+        return self.page.lang_open or self.page.lang_chosen
+
+    def wait_for(self, **kwargs):
+        if not (self.page.lang_open or self.page.lang_chosen):
+            _wait(self, self.clock, kwargs.get('timeout', 30000), 'en - English')
+
+    def nth(self, index):
+        if index == 0:
+            return SeoLocator(self.clock, ('choose-language',), lambda: self.page.lang_open or self.page.lang_chosen,
+                              self.page)
+        return SeoLocator(self.clock, ('confirm-language',), lambda: self.page.lang_chosen
+                          and 'confirm-language' not in self.page.config.get('never', set()), self.page)
+
+    def click(self, **kwargs):
+        if not self.page.lang_open or 'choose-language' in self.page.config.get('never', set()):
+            _wait(SeoLocator(self.clock, ('choose-language',), lambda: False, self.page), self.clock, 30000, 'en - English')
+        self.page.clicked.append('en - English')
+        self.page.lang_chosen = True
+
+
+class SeoAdd:
+    def __init__(self, page):
+        self.page = page
+
+    def count(self):
+        return 2
+
+    def nth(self, index):
+        return SeoLocator(self.page.clock, ('Add', index),
+                          lambda: self.page.seo_available(('Add', index)), self.page)
+
+
+class SeoModal:
+    def __init__(self, page):
+        self.page = page
+
+    def get_by_role(self, role, **kwargs):
+        key = ('modal-' + role, kwargs.get('name', ''))
+        return SeoLocator(self.page.clock, key, lambda: self.page.seo_available(key), self.page)
+
+
+class SeoFrame:
+    def __init__(self, clock, page, config):
+        self.clock, self.page, self.config = clock, page, config
+
+    def get_by_text(self, text, exact=True):
+        if text == 'en - English':
+            return LangCollection(self.clock, self.page)
+        key = ('text', text)
+        return SeoLocator(self.clock, key, lambda: self.page.seo_available(key), self.page)
+
+    def get_by_role(self, role, name=None, exact=True, **kwargs):
+        if role == 'textbox':
+            key = ('textbox', name)
+            return SeoLocator(self.clock, key, lambda: self.page.seo_available(key), self.page)
+        if role == 'button' and name == 'Add':
+            return SeoAdd(self.page)
+        if role == 'dialog' and name == 'UI Modal':
+            return SeoModal(self.page)
+        key = (role, name)
+        return SeoLocator(self.clock, key, lambda: self.page.seo_available(key), self.page)
+
+    def locator(self, selector):
+        if selector.startswith('a[href'):
+            return SeoLocator(self.clock, ('href',), lambda: self.page.seo_available(('href',)), self.page)
+        if 'btn--save' in selector:
+            return SeoLocator(self.clock, ('save-button',), lambda: True, self.page)
+        return SeoLocator(self.clock, ('css', selector), lambda: False, self.page)
+
+
+class SeoCheckPage:
+    def __init__(self, clock, config):
+        self.clock, self.config, self.closed = clock, config, False
+
+    def goto(self, href, **kwargs):
+        if self.config.get('load_never'):
+            self.clock.t += kwargs.get('timeout', 45000) / 1000.0
+            raise TimeoutError('load timeout SECRET-PAGE-TEXT')
+        return SimpleNamespace(status=self.config.get('load_status', 200))
+
+    def evaluate(self, script):
+        return {**expected_metadata(self.config.get('step', SEO_STEP)), **self.config.get('metadata', {})}
+
+    def close(self):
+        self.closed = True
+
+
+class SeoContext:
+    def __init__(self, clock, config):
+        self.clock, self.config, self.checks = clock, config, []
+
+    def new_page(self):
+        page = SeoCheckPage(self.clock, self.config)
+        self.checks.append(page)
+        return page
+
+
+class SeoPage:
+    def __init__(self, clock, config):
+        self.url = BASE + 'page-builder/page-1'
+        self.clock, self.config = clock, config
+        self.clicked, self.filled = [], {}
+        self.href = 'https://www.example.com/preview/solo'
+        self.context = SeoContext(clock, config)
+        self.top_visible, self.lang_open, self.lang_chosen = config.get('top_visible', True), False, False
+
+    def seo_available(self, key):
+        if key in self.config.get('never', set()):
+            return False
+        if key == ('text', 'SEO & AI search optimization'):
+            return self.top_visible
+        if key[0] == 'text' and key[1] not in ('Content', 'Keywords', 'Author', 'Links & tags', 'Language', 'en - English'):
+            return False  # the canonical text is not on the page: Add opens the dialog
+        return True
+
+
+def fake_save(frame):
+    frame.config.setdefault('saves', []).append(frame.clock.t)
+    if frame.config.get('save_never'):
+        frame.clock.t += 45.0
+        raise TimeoutError('save timeout SECRET-PAGE-TEXT')
+
+
+class SeoTests(unittest.TestCase):
+    def run_seo(self, clock, config, step=None):
+        page = SeoPage(clock, config)
+        frame = SeoFrame(clock, page, config)
+        with clocked(clock), patch.object(runner, 'builder', return_value=frame), \
+             patch.object(runner, 'save_page', side_effect=fake_save):
+            try:
+                result = runner.seo(page, step or SEO_STEP)
+            except runner.Stop as exc:
+                return page, frame, str(exc)
+            return page, frame, result
+
+    def test_every_wait_in_seo_has_a_name_and_runs_out_in_the_safe_stop_with_no_page_text(self):
+        cases = {
+            'save-before-seo': {'top_visible': False, 'save_never': True},
+            'open-title-panel': {'never': {('text', 'Content'), ('textbox', 'Title')}},
+            'fill-title': {'never': {('textbox', 'Title')}},
+            'open-description-panel': {'never': {('text', 'Content'), ('textbox', 'Description')}},
+            'fill-description': {'never': {('textbox', 'Description')}},
+            'open-keywords-panel': {'never': {('text', 'Keywords'), ('textbox', 'Keywords')}},
+            'fill-keywords': {'never': {('textbox', 'Keywords')}},
+            'open-author-panel': {'never': {('text', 'Author'), ('textbox', 'Author')}},
+            'fill-author': {'never': {('textbox', 'Author')}},
+            'open-links-and-tags': {'never': {('text', 'Links & tags')}},
+            'open-canonical-add': {'never': {('Add', 1)}},
+            'fill-canonical': {'never': {('modal-textbox', 'https://example.com')}},
+            'add-canonical': {'never': {('modal-button', 'Add')}},
+            'open-language': {'never': {('text', 'Language')}},
+            'choose-language': {'never': {'choose-language'}},
+            'confirm-language': {'never': {'confirm-language'}},
+            'save-seo': {'save_never': True},
+            'preview-link': {'never': {('href',)}},
+            'preview-load': {'load_never': True},
+            'preview-metadata': {'metadata': {'title': 'Wrong title'}},
+        }
+        for name, config in cases.items():
+            with self.subTest(wait=name):
+                clock = Clock()
+                page, frame, result = self.run_seo(clock, config)
+                self.assertIsInstance(result, str, f'{name} should have stopped: {result}')
+                self.assertEqual('Wait ' + name + ' did not finish', result)
+                self.assertNotIn('SECRET-PAGE-TEXT', result)
+                self.assertNotIn('Wrong title', result)
+                self.assertTrue(page.context.checks[0].closed if page.context.checks else True)
+
+    def test_the_last_comparison_of_all_six_preview_fields_stays(self):
+        for field, wrong in (('title', 'Wrong'), ('description', 'Wrong'), ('keywords', 'Wrong'),
+                             ('author', 'Wrong'), ('canonical', 'https://wrong.example/x'), ('language', 'fr')):
+            with self.subTest(field=field):
+                clock = Clock()
+                page, frame, result = self.run_seo(clock, {'metadata': {field: wrong}})
+                self.assertEqual('Wait preview-metadata did not finish', result)
+                self.assertEqual(45.0, clock.t)
+
+    def test_a_matching_preview_finishes_and_fills_all_fields(self):
+        clock = Clock()
+        page, frame, result = self.run_seo(clock, {})
+        self.assertEqual({'status': 'SEO_RENDERED', 'canonical': SEO_STEP['canonical']}, result)
+        self.assertEqual(SEO_STEP['title'], page.filled[('textbox', 'Title')])
+        self.assertEqual(SEO_STEP['description'], page.filled[('textbox', 'Description')])
+        self.assertEqual(', '.join(SEO_STEP['keywords']), page.filled[('textbox', 'Keywords')])
+        self.assertEqual(SEO_STEP['author'], page.filled[('textbox', 'Author')])
+        self.assertEqual(SEO_STEP['canonical'], page.filled[('modal-textbox', 'https://example.com')])
+        self.assertTrue(page.context.checks[0].closed)
+        self.assertEqual(1, len(page.context.checks))
+
+    def test_a_step_that_stopped_is_never_counted_as_done_and_its_result_names_the_wait(self):
+        clock = Clock()
+        config = {'metadata': {'title': 'Wrong SECRET-PAGE-TEXT'}}
+        page = SeoPage(clock, config)
+        frame = SeoFrame(clock, page, config)
+        job = {'location_id': 'FIXTURE', 'location_name': 'Fixture Account', 'start_url': BASE + 'dashboard',
+               'steps': [SEO_STEP]}
+        with tempfile.TemporaryDirectory() as folder:
+            with clocked(clock), \
+                 patch.object(runner, 'assert_tenant'), \
+                 patch.object(runner, 'builder', return_value=frame), \
+                 patch.object(runner, 'save_page', side_effect=fake_save), \
+                 self.assertRaises(runner.Stop) as caught:
+                runner._run_on_page(page, job, folder)
+            state = json.loads((Path(folder) / 'state.json').read_text())
+        self.assertIn('needs browser recovery', str(caught.exception))
+        self.assertIn('wait preview-metadata did not finish', str(caught.exception))
+        self.assertNotIn('SECRET-PAGE-TEXT', str(caught.exception))
+        self.assertEqual('NEEDS_BROWSER_RECOVERY', state['status'])
+        self.assertEqual(('seo', 'preview-metadata', 'Stop'),
+                         (state['failed_step'], state['failed_wait'], state['error_type']))
+        self.assertEqual('INTENT_RECORDED', state['current_step_status'])
+        self.assertEqual([], state['results'])
+        self.assertNotIn('SECRET-PAGE-TEXT', json.dumps(state))
+
+
+if __name__ == '__main__':
+    unittest.main()

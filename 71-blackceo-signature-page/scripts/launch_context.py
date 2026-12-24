@@ -88,7 +88,7 @@ POPUP_EVENT = "sl:interest-capture"
 # produced pages under the profile include design.css and the tokens
 # component's CSS output for the run's brand.
 DESIGN_CSS_REF = "shared-utils/signature_launch/design/design.css"
-DESIGN_CSS_SHA256 = "68f6084ba8e86cb32622bbf799b49b16a518c4c348481dcbe2f992200cda2cce"
+DESIGN_CSS_SHA256 = "ab176727a92913d7e20d8fb9cbab630189800fcdd9db729e03e2a6f5f8a9b1f6"
 TOKENS_COMPONENT_REF = "shared-utils/signature_launch/design/tokens/tokens.py"
 TOKENS_COMPONENT_VERSION = "1.0.0"
 # The image-slot contract every renderer shares; validate_page.py loads it.

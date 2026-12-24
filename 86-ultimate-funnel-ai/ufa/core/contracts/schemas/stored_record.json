@@ -1,0 +1,23 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "stored_record.json",
+ "title": "Stored record",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["schema_version", "client_id", "workspace_id", "location_id", "run_id", "kind", "record_id", "revision", "body"],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "kind": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,39}$"},
+  "record_id": {"$ref": "common.json#/$defs/id"},
+  "revision": {"type": "integer", "minimum": 1},
+  "body": {"type": "object"}
+ },
+ "description": "Anything else a feature keeps in the one store, always with the client's id. The body of a kind named in shapes.json is checked against it."
+}

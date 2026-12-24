@@ -1,3 +1,25 @@
+## [1.3.43] - 2026-12-23 - blind comparison kit (claim not yet proven), claude sessions that start, and an earlier look that no longer counts
+
+- D19 `scripts/blind_compare.py` (`prepare`, `vote`, `report`): takes one finished run of each design system for each of three frozen briefs, refuses them unless both were built from the same frozen copy, brand file and pictures, runs the measured checks on all six pages, pictures them at phone and desktop width, shuffles them into six pairs and six look packets, and seals the answer key with its fingerprint recorded before the first vote. The key is opened only when every vote and every look is in.
+- D19 `references/blind-compare-protocol.md`: how the proof run is done, the four conditions, how it stays blind and what it does not show. D19 `tests/fixtures/blind_briefs/`: the three frozen briefs, fictional and TEST-ONLY. Tests in `tests/test_blind_compare.py`.
+- **The comparison claim is not yet proven.** D19 adds the kit only; Trevor's proof run has not happened, and a rehearsal can never print the claim. Nothing here says that design system 2 pages are better.
+- D16FU2 `scripts/visual_repair.py`: under claude-nine and claude-code every reviewer start now gets its own new session ID in the form claude accepts (a UUID); before, claude refused the start. Each round's record lists the reviewer sessions it used. The OpenClaw command and custom commands are unchanged. `repo-integration/skill71-999-route-section.md` now says that the 999 installer provides `caf`. `tests/test_design_system_switch.py` compares the version markers with each other instead of with a fixed number.
+- D16FU3 `scripts/visual_repair.py`: a new look starts by removing the records an earlier run left for the same stage, so an old pass can never be read as this run's result. If they cannot be removed, the look stops with exit 2. Pictures, reviewer receipts and other stages are not touched. A look that is refused at the start also ends the earlier one: closing the stage then asks for a new look.
+- D16FU4 `scripts/swarm_runner.py`: a claude-nine or claude-code worker gets a new UUID session at every start, and that ID is the recorded session, also after a timeout. The OpenClaw command and custom commands are unchanged. Known limit, not fixed here: the claude worker command still hands over the text `$(cat` and the path of the brief instead of the brief itself. Tests in `tests/test_swarm_runner_session_id.py`.
+- `VERSION`, `skill-version.txt`, the `SKILL.md` version line and this entry move together to 1.3.43.
+
+## [1.3.42] - 2026-12-23 - design system 2: look and repair loop, measured design checks, web pictures, page assembler and Version B
+
+- D10 `scripts/web_images.py`, `references/image-web-rules.md`: small, fast web copies of the approved pictures, recorded as derivatives of the source picture.
+- D11 `references/visual-standard.json`, `references/visual-standard.md`, `scripts/visual_check.py`, `assets/visual-standards/sight-test/`: written visual standard, sight test and scoring packet for the look; a look whose sight-test picture was changed or removed is refused.
+- D12 `scripts/validate_design.py`: measured design checks, no model asked: heading order, alternative text and size on every picture and code size per section from the source; the page measured at 390 and 1440 wide against the client's own design foundation.
+- D13 `scripts/assemble_page.py`: builds the responsive page, the paste-ready text, the mockup page and the design record from one run; design system 2 only.
+- D14 `scripts/wireframe_spec.py`: layout named in the design system 2 wireframe and mockup prompts.
+- D15 `scripts/build_version_b.py`, `shared-utils/signature_launch/design/version_b/` and `learning/`: Version B builder, diff receipt and Skill 71 caller.
+- D16 `scripts/visual_repair.py`, `references/design-system-2.md`, `scripts/write_intake.py`, `references/stage-contract.json`, `SKILL.md`: look and repair loop with written rules, repair bounds, paid picture approval, and Skill 71 wiring (`--design-system`, `--traffic-temperature`, `--ad-match`).
+- `scripts/launch_context.py`: the recorded `design.css` hash follows the shared file.
+- `VERSION`, `skill-version.txt` and the `SKILL.md` frontmatter already carry 1.3.42; this entry brings the changelog in step with them.
+
 ## [1.3.40] - 2026-12-13 - the preflight dry run follows the spec CTA map (B20)
 
 - `scripts/preflight_installed.py` `check_dry_run`: the generated manuscript carried one `[CTA BUTTON: Continue]` in every section, including standard-v6 sections 6, 7, 8, 9, 11 and 12 whose `cta.standalone` is `forbidden`. `build_production_request.py` correctly refused section 6, so the dry run GAPed on every fresh install before it could prove the runtime. The manuscript now adds the button only where the spec does not forbid it, read from `references/copy-specs/standard-v6.json`. Section 6 copy is unchanged: the standard forbids a button there and the completed example carries none. Test added in `tests/test_preflight_dry_run_cta_map.py` (fails on 1.3.39).

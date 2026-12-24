@@ -1,0 +1,86 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "assignment_outcome.json",
+ "title": "Assignment and outcome",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version", "client_id", "workspace_id", "location_id", "run_id", "record_id", "record_type", "unit_id", "experiment_id",
+  "arm", "assigned_at", "consent", "release_id", "page_key", "audience_tag", "event_source", "first_source", "latest_source",
+  "provider_key", "outcome_key", "outcome_kind", "event_at", "arrived_at", "status", "value", "environment"
+ ],
+ "properties": {
+  "schema_version": {"enum": ["1.0"]},
+  "client_id": {
+   "description": "The client, the id Command Center calls the company id.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "workspace_id": {"$ref": "common.json#/$defs/id"},
+  "location_id": {"description": "The client's Convert & Flow location.", "$ref": "common.json#/$defs/id"},
+  "run_id": {"description": "The campaign this belongs to.", "$ref": "common.json#/$defs/id"},
+  "record_id": {"$ref": "common.json#/$defs/id"},
+  "record_type": {"enum": ["assignment", "exposure", "outcome", "status_change"]},
+  "unit_id": {
+   "description": "The distinct visitor or contact, as an opaque reference.",
+   "$ref": "common.json#/$defs/id"
+  },
+  "experiment_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "arm": {"anyOf": [{"$ref": "common.json#/$defs/version"}, {"type": "null"}]},
+  "assigned_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]},
+  "consent": {"enum": ["granted", "denied", "unknown"]},
+  "release_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "page_key": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+  "audience_tag": {"anyOf": [{"$ref": "common.json#/$defs/tag"}, {"type": "null"}]},
+  "event_source": {"description": "The system that reported it.", "$ref": "common.json#/$defs/id"},
+  "first_source": {
+   "description": "Where the person first came from.",
+   "anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]
+  },
+  "latest_source": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+  "provider_key": {
+   "description": "The provider's own id for this delivery. Stops one callback counting twice.",
+   "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+  },
+  "outcome_key": {
+   "description": "The business result itself, whoever reports it. Stops two reports counting twice.",
+   "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
+  },
+  "outcome_kind": {
+   "anyOf": [
+    {
+     "enum": ["registration", "contact", "gift", "booking", "attendance", "sale", "refund"]
+    },
+    {"type": "null"}
+   ]
+  },
+  "event_at": {"$ref": "common.json#/$defs/time"},
+  "arrived_at": {"$ref": "common.json#/$defs/time"},
+  "status": {
+   "enum": [
+    "received", "confirmed", "cancelled", "rescheduled", "attended", "missed", "refunded", "unknown"
+   ]
+  },
+  "value": {
+   "description": "null means not known, never nought.",
+   "anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]
+  },
+  "environment": {"enum": ["live", "test"]}
+ },
+ "allOf": [
+  {
+   "if": {"properties": {"record_type": {"enum": ["assignment"]}}, "required": ["record_type"]},
+   "then": {
+    "properties": {
+     "experiment_id": {"type": "string"},
+     "arm": {"type": "string"},
+     "assigned_at": {"type": "string"}
+    }
+   }
+  },
+  {
+   "if": {"properties": {"record_type": {"enum": ["outcome", "status_change"]}}, "required": ["record_type"]},
+   "then": {"properties": {"outcome_key": {"type": "string"}, "outcome_kind": {"type": "string"}}}
+  }
+ ],
+ "description": "One line of the outcome ledger. The four record types are kept apart and nothing already written is changed."
+}

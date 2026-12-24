@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "id": "W02",
+  "name": "Native lead",
+  "channels": ["meta_lead", "tiktok_lead"],
+  "trigger": {
+    "type": "contact_tag",
+    "title": "Tag Added",
+    "field": "tagsAdded",
+    "source": "hidden_tags_field",
+    "source_field": "Tags",
+    "value": "ufa-{page_key}-{version}"
+  },
+  "restrictions": {
+    "by_page": "Only the page whose version tag the native lead form carries.",
+    "by_form": "A Meta lead form is restricted by Page Is and Form Is; a TikTok lead form is restricted to its form. Each maps to one page and version.",
+    "by_channel": ["meta_lead", "tiktok_lead"]
+  },
+  "steps": [
+    {
+      "id": "hand-to-intake",
+      "type": "webhook",
+      "name": "Hand the lead to the shared intake",
+      "attributes": {"method": "POST", "url": "{intake_webhook}", "customData": [], "headers": []}
+    }
+  ],
+  "stops": [
+    "Disable competing importers: only this import path runs.",
+    "No duplicate sequence and no fabricated page view: a native form is filled on the platform, never on a page."
+  ]
+}

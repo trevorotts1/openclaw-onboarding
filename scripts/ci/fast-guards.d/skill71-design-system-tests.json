@@ -1,0 +1,29 @@
+{
+ "name": "skill71-design-system-tests",
+ "was": "none (new test, 2026-12-22)",
+ "script": "scripts/ci/fast-guards.d/skill71-design-system-tests.sh",
+ "python311": true,
+ "suite": "node-skills",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "shared-utils/signature_launch/design/**",
+    "71-blackceo-signature-page/**",
+    "06-ghl-install-pages/tools/ghl_method.py",
+    "06-ghl-install-pages/tools/ghl_rest_canvas.py",
+    "scripts/ci/fast-guards.d/skill71-design-system-tests.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "shared-utils/signature_launch/design/**",
+    "71-blackceo-signature-page/**",
+    "06-ghl-install-pages/tools/ghl_method.py",
+    "06-ghl-install-pages/tools/ghl_rest_canvas.py",
+    "scripts/ci/fast-guards.d/skill71-design-system-tests.sh"
+   ]
+  }
+ }
+}
