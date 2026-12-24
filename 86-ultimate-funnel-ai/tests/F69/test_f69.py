@@ -3,12 +3,15 @@ import copy
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import history_fixtures as fx  # noqa: E402
 from ufa.core.contracts import records  # noqa: E402
-from ufa.core.contracts.interfaces import Conflict  # noqa: E402
+from ufa.core.contracts.interfaces import Conflict, Refusal  # noqa: E402
 from ufa.studio.blocks.blocks import Blocks  # noqa: E402
+from ufa.campaign.composition.own_actions import OwnActions  # noqa: E402
 from ufa.campaign.composition.looks import Skill71WithStoredLook  # noqa: E402
 from ufa.studio.history import PageHistory  # noqa: E402
 from ufa.studio.style.style import PageStyler  # noqa: E402
@@ -149,6 +152,50 @@ class TestHistoryListF69A2(unittest.TestCase):
         page = finish.latest("page_revision", "run-a:solo:A")
         note = finish.latest("page_history", f"run-a:solo:A:r{page['revision']}")["body"]
         self.assertEqual("Version B won its test and became version A", note["description"])
+
+    def test_a_new_quiz_page_lists_who_built_it_and_when(self):
+        quiz_world = fx.neighbour("F63", "_world")
+        app = {"door": "app", "ref": "studio:chat-1"}
+        for look, who, origin, by, line in (
+                ("passed", {"kind": "agent", "id": "agent-1"}, app, "agent", "The look passed on revision 1"),
+                ("passed", {"kind": "owner", "id": "owner-1"}, app, "owner_app", "The look passed on revision 1"),
+                ("failed", {"kind": "owner", "id": "owner-1"}, None, "owner_chat", "The look did not pass on revision 1")):
+            with self.subTest(look=look, by=by), quiz_world.World(look=look) as world:
+                handle = world.skill71.handle
+
+                def later(command):
+                    world.now.forward(600)
+                    return handle(command)
+
+                world.skill71.handle = later
+                brand = world.host.keep_file("client-a", "run-a", "brand.json",
+                                             records.canonical(world.brand()).encode("utf-8"))
+                command = fx.make_command("quiz.build", {"questions": world.questions, "brand_file": brand}, principal=who,
+                                          **({"origin": origin} if origin else {}))
+                actions = OwnActions(SimpleNamespace(store=world.store, quiz=world.quiz, now=world.now))
+                if look == "passed":
+                    self.assertEqual("done", actions._quiz_build(command)["state"])
+                else:
+                    with self.assertRaises(Refusal):
+                        actions._quiz_build(command)
+                store = fx.StudioStore(host=world.host, now=world.now)
+                store._state = world.store._state  # the same records, with F64's two read cards allowed
+                answer = PageHistory(store, world.host, world.now).handle(
+                    fx.read_command("page.history", page="run-a:quiz-page:A"))
+                self.assertEqual("done", answer["state"], answer["message"])
+                self.assertEqual([(2, by, "2026-12-22T14:40:00Z", line),
+                                  (1, by, "2026-12-22T14:30:00Z", "Built the quiz page")],
+                                 [(e["revision"], e["by"], e["at"], e["description"]) for e in answer["details"]["entries"]])
+
+    def test_a_quiz_page_revision_is_not_stored_without_its_note(self):
+        quiz_world = fx.neighbour("F63", "_world")
+        for kept, answers in ((0, [RuntimeError("no note")]), (1, [mock.DEFAULT, RuntimeError("no note")])):
+            with self.subTest(kept=kept), quiz_world.World() as world, \
+                    mock.patch("ufa.journeys.quiz.module.write_note", side_effect=answers):
+                with self.assertRaisesRegex(RuntimeError, "no note"):
+                    world.build()
+                newest = world.store.get("client-a", "page_revision", "run-a:quiz-page:A")
+                self.assertEqual(kept, newest["revision"] if newest else 0)
 
     def test_history_list_without_any_stored_time_is_refused_and_writes_nothing(self):
         world = fx.World(self)
