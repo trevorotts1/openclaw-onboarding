@@ -802,7 +802,8 @@ class Skill71Adapter:
                                       self._at(), failure_code="unavailable",
                                       recovery_action="Check Skill 71 on this machine, then ask again.")
         if not isinstance(worker, dict) or worker.get("state") != "started":
-            return records.result_for(command, "failed", "Skill 71 could not start a worker session to draft the new words.",
+            why = (worker.get("line") if isinstance(worker, dict) else None) or ""
+            return records.result_for(command, "failed", skill71.line_text(f"Skill 71 could not start a worker session to draft the new words. {why}".strip()),
                                       self._at(), failure_code="unavailable",
                                       recovery_action="Check Skill 71 on this machine, then ask again.")
         draft_raw = self._fetch(client_id, run_id, rel)

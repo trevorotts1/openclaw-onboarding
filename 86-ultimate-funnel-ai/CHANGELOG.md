@@ -2,7 +2,7 @@
 
 All notable changes to this skill are documented here.
 
-## [v1.0.3] - December 24, 2026
+## [v1.0.4] - December 24, 2026
 
 ### Added
 - The engine pack the Funnel Studio app runs in the cloud, with the page editor, design import, history, map and quiz view.
@@ -13,6 +13,12 @@ All notable changes to this skill are documented here.
 - After the yes to publish, the owner is told that the page waits as a draft in Convert & Flow until they press Publish there.
 - A quiz installs with search details Skill 6 takes, also with one question or a long title.
 - A page or quiz with search keywords Skill 6 would refuse no longer leaves an empty page in the account.
+
+## [v1.0.3] - December 24, 2026
+
+### Fixed
+- The page builder and the page reviewer start while the box's OpenClaw Gateway is running. An OpenClaw older than
+  2026.8.1 keeps its own way, and one that can start neither says it must be updated.
 
 ## [v1.0.1] - December 23, 2026
 

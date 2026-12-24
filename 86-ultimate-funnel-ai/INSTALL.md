@@ -69,7 +69,7 @@ EXECUTION DISCIPLINE - MANDATORY BEFORE YOU START
 
 Skill folder name: `86-ultimate-funnel-ai`.
 Display name: Ultimate Funnel AI.
-Version: `1.0.3` (the same value as `skill-version.txt` and the `version:` line of
+Version: `1.0.4` (the same value as `skill-version.txt` and the `version:` line of
 `SKILL.md`).
 
 ## Where the skill lives
@@ -133,7 +133,7 @@ folder. Settings, secrets and other skills' folders are never written by this sk
    head -6 86-ultimate-funnel-ai/SKILL.md
    ```
 
-   The `version:` line in `SKILL.md` must equal `skill-version.txt` (both `1.0.3`).
+   The `version:` line in `SKILL.md` must equal `skill-version.txt` (both `1.0.4`).
 5. **Apply the core updates.** Follow `CORE_UPDATES.md`: one pointer in `TOOLS.md`,
    an optional pointer in `AGENTS.md`, and nothing in `MEMORY.md` or the other core
    files.

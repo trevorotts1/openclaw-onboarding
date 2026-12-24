@@ -28,6 +28,11 @@ SKILL44 = "44-convert-and-flow-operator/tools/engine"
 OPENCLAW = '''import json, os, re, sys
 from pathlib import Path
 argv = sys.argv[1:]
+older = Path(__file__).with_name("older-help.txt")  # there: the box's OpenClaw is older than 2026.8.1
+if argv == ["agent", "exec", "--help"]:
+    sys.exit(print(older.read_text() if older.is_file() else "Usage: openclaw agent exec [options] [message]"))
+if argv[0] == "agent" and ("--local" in argv) != older.is_file():
+    sys.exit("refused: agent --local beside a running Gateway, or agent exec on an older OpenClaw")
 with (Path(__file__).parent / "openclaw.jsonl").open("a") as book:
     book.write(json.dumps({"argv": argv, "session": os.environ.get("OPENCLAW_SESSION_ID"), "reviewer": os.environ.get("SKILL71_REVIEWER_SESSION")}) + "\\n")
 if argv[0] == "agent":
@@ -222,7 +227,8 @@ class TestWhatOnlyATestWroteBefore(entry.TestARealClientsWalk):
         said = self.ask("page.change_by_asking", {"page_key": "solo", "version": "A", "revision": 1, "instruction": "Make the headline shorter."})
         self.assertEqual(("text_changes", ["Own the week you want."]), (said["answer"], [one["new_text"] for one in said["changes"]]))
         [asked] = self.openclaw()
-        self.assertEqual(["agent", "--local", "--session-id", asked["session"], "--message-file"], asked["argv"][:5])
+        self.assertEqual(["agent", "exec", "--cwd", str(self.run_dir), "--message-file"], asked["argv"][:5])
+        self.assertTrue(asked["session"].startswith("ufa-builder-"))
         self.assertIsNone(asked["reviewer"])
 
     def test_changed_words_can_be_put_back_live_and_the_lock_of_a_restore_that_did_not_verify_is_lifted(self):
@@ -259,6 +265,17 @@ class TestWhatOnlyATestWroteBefore(entry.TestARealClientsWalk):
         sent, first, second = self.openclaw()
         self.assertEqual(["message", "send", "--channel", "telegram", "--target", OWNER_CHAT, "--message", "Your page is ready."], sent["argv"])
         self.assertTrue(first["reviewer"] == first["session"] != second["session"], "a reviewer can name its own new session")
+
+    def test_an_openclaw_without_agent_exec_starts_a_worker_its_own_way_or_says_it_is_too_old(self):
+        ask = ("from ufa.adapters.access.host import OpenClawHost\n"
+               "print(OpenClawHost().start_skill71_worker('client-a', 'run-a', 'reviewer', 'Score the page.')['line'])")
+        for options, line in (("--local\n--message-file <path>", "The page reviewer has started."),
+                              ("--local", "This box's OpenClaw is too old to start a page worker; update OpenClaw to 2026.8.1 or newer.")):
+            self.program("bin/older-help.txt", f"Usage: openclaw agent [options]\n{options}")
+            done = subprocess.run([sys.executable, "-c", ask], cwd=entry.ENGINE, env=self.env, capture_output=True, text=True, timeout=120)
+            self.assertEqual((line + "\n", ""), (done.stdout, done.stderr))
+        [asked] = self.openclaw()
+        self.assertEqual(["agent", "--local", "--session-id", asked["session"], "--message-file"], asked["argv"][:5])
 
     def test_a_booking_brings_its_start_and_an_attendance_follows(self):
         self.connect()

@@ -17,7 +17,8 @@ A renderer calls ``render_img`` (never hand-writes an ``<img>``): the slot id
 must be in the map and must carry its uploaded URL. ``validate_page.py --mode
 page`` calls ``check_page_images`` on the rendered page: every content image
 must map to an entry (by ``data-image-slot``, else by its src) with a matching
-src, and its bytes must hash to the QC'd file. Nothing is invented: an unknown
+src, and its bytes must hash to the QC'd file, or be one of that file's listed
+web copies and hash to that copy's own ``sha256``. Nothing is invented: an unknown
 slot, a missing URL, a missing hash or a changed byte is an error, never a
 fallback.
 

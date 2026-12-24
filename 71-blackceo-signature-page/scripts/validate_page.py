@@ -61,6 +61,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import re
 import shutil
 import sys
@@ -529,10 +530,10 @@ COMPOSITION_JS = """() => {
     const texts = Array.from(el.querySelectorAll('h1,h2,h3,h4,h5,h6,p,figcaption,a,button,span,li'))
       .filter(t => vis(t) && Array.from(t.childNodes).some(n => n.nodeType === 3 && n.textContent.trim()))
       .slice(0, 8).map(t => { const st = getComputedStyle(t);
-        // the words' own place: a button's rounded corners show what is around it, never behind its label
-        const r = rect(t), pad = k => parseFloat(st['padding' + k]) || 0;
-        const left = r.left + pad('Left'), right = r.right - pad('Right'), top = r.top + pad('Top'), bottom = r.bottom - pad('Bottom');
-        return {rect: r, behind: {left, right, top, bottom}, color: rgbOf(st.color), fontSize: parseFloat(st.fontSize),
+        // a button's words are judged on the button: its round corners show what is around it, never behind the label
+        const words = document.createRange(); words.selectNodeContents(t);
+        return {rect: rect(t), behind: rect(['A', 'BUTTON'].includes(t.tagName) ? words : t),
+                color: rgbOf(st.color), fontSize: parseFloat(st.fontSize),
                 bold: parseInt(st.fontWeight, 10) >= 700, onField: !t.closest('[data-comp-fg]'),
                 words: (t.innerText || '').trim().split(/\\s+/).filter(Boolean).length}; });
     return {treatment: el.getAttribute('data-treatment'), frame: rect(el),
@@ -560,9 +561,10 @@ def composition_pixel_failures(page):
         return []
 
     def shot(box):
-        clip = {"x": max(0, int(box["left"])), "y": max(0, int(box["top"])),
-                "width": max(1, int(box["right"] - box["left"])),
-                "height": max(1, min(4000, int(box["bottom"] - box["top"])))}
+        # whole pixels inside the box only: a box that starts at 735.98 took one row of the section above it
+        left, top = max(0, math.ceil(box["left"])), max(0, math.ceil(box["top"]))
+        clip = {"x": left, "y": top, "width": max(1, math.floor(box["right"]) - left),
+                "height": max(1, min(4000, math.floor(box["bottom"]) - top))}
         return Image.open(io.BytesIO(page.screenshot(full_page=True, clip=clip))).convert("RGB")
 
     out = []
@@ -1938,7 +1940,8 @@ def main():
                             exemptions=declared_exemptions)
                         width_results[width]["layout"] = layout_report
                         errors.extend(layout_report["failures"])
-                        comp_lines = (composition.page_failures(layout_data, composition.composition_cues(brand, intake.get("design_style")))
+                        comp_lines = (composition.page_failures(
+                                          layout_data, composition.composition_cues(brand, intake.get("design_style")))
                                       + composition_pixel_failures(page))
                         width_results[width]["composition"] = {"failures": comp_lines}
                         errors.extend(comp_lines)
