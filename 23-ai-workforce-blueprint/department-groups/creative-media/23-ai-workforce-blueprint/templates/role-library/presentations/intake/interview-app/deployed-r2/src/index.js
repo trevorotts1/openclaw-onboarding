@@ -43,6 +43,9 @@
 //   POST /api/progress                            -> push the run's bars for the progress page (box auth)
 //   GET  /s/<token>                               -> interview page; after Submit, the progress page
 //   GET  /api/sessions/<token>/progress           -> the progress page's live refresh (JSON)
+//   POST /api/sessions/<token>/helpers            -> the box shows on-file answers, drafts and the
+//                                                    cost guess on the open interview (U45; box auth)
+//   GET  /api/sessions/<token>/helpers            -> the interview page reads them (capability)
 //
 // PRES-005: the hosted UI is the canonical capability-token session UI. It
 // never mints identity client-side, never POSTs /api/intake itself, and never
@@ -158,6 +161,8 @@ async function routeSessions(request, env, parts, method, url) {
   if (parts.length === 4 && parts[3] === "review" && method === "GET") return reviewAnswers(request, env, token);
   if (parts.length === 4 && parts[3] === "corrections" && method === "POST") return postCorrection(request, env, token);
   if (parts.length === 4 && parts[3] === "progress" && method === "GET") return sessionProgress(env, token);
+  if (parts.length === 4 && parts[3] === "helpers" && method === "POST") return postHelpers(request, env, token);
+  if (parts.length === 4 && parts[3] === "helpers" && method === "GET") return getHelpers(request, env, token);
   return errorResponse("not found", 404);
 }
 
@@ -2130,3 +2135,65 @@ async function sessionProgress(env, token) {
     error: view.error,
   });
 }
+
+// ---- U45: interview helpers (04 Part 2 rules 5 and 9; Part 3 review screen) ------------------
+// On-file answers, drafts and the cost guess for an interview that is still open. They are only
+// SHOWN: nothing here writes an answer. A draft becomes an answer when the person taps it and the
+// page posts it to /answers with the tap record. One record per session id, so a renewed link
+// keeps its drafts and no other session can read them.
+
+const HELPERS_PREFIX = "helpers/";
+const HELPER_FIELDS = {
+  on_file: ["audience", "offer_name", "final_price", "offer_stack", "brand_primary"],
+  drafts: ["pain_points", "teaching_steps", "title", "named_methodology"],
+  plan: ["cost_guess"],
+};
+const HELPER_TEXT_MAX = 4000;
+const HELPER_IDEAS_MAX = 3;
+
+const helperText = (v) => typeof v === "string" && v.trim() !== "" && v.length <= HELPER_TEXT_MAX;
+
+/** { value } holding only known fields, or { error } naming the first bad one. */
+function normalizeHelpers(body) {
+  const value = {};
+  for (const [part, fields] of Object.entries(body)) {
+    if (!Object.hasOwn(HELPER_FIELDS, part)) return { error: "unknown helper part" };
+    if (!fields || typeof fields !== "object" || Array.isArray(fields)) return { error: part + " must be an object" };
+    value[part] = {};
+    for (const [id, v] of Object.entries(fields)) {
+      if (!HELPER_FIELDS[part].includes(id)) return { error: "unknown field in " + part };
+      const ideas = part === "drafts" && Array.isArray(v) && v.length > 0 && v.length <= HELPER_IDEAS_MAX && v.every(helperText);
+      if (!ideas && !helperText(v)) return { error: "bad text for " + id };
+      value[part][id] = v;
+    }
+  }
+  return { value };
+}
+
+/** Box auth, inside the box's own company and installation only. A part that is sent replaces that
+ *  part; a part that is not sent stays, so two senders never wipe each other. */
+async function postHelpers(request, env, token) {
+  const auth = await authenticate(request, env);
+  if (!auth) return errorResponse("unauthorized", 401);
+  const row = await loadOpenSession(env, token); if (row.error) return row.error;
+  const { session } = row;
+  const scopeErr = boxScopeError(auth, session.company_id, session.installation_id);
+  if (scopeErr) return errorResponse(scopeErr, 403);
+  let body; try { body = await request.json(); } catch { return errorResponse("invalid JSON body", 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return errorResponse("helpers object required", 400);
+  const made = normalizeHelpers(body);
+  if (made.error) return errorResponse(made.error, 400);
+  const res = await casUpdate(env.STORE, helpersKey(session, token), (cur) => ({ ...cur, ...made.value }));
+  if (!res) return errorResponse("helpers conflict — retry", 503);
+  return jsonResponse({ status: "stored" });
+}
+
+/** The page's read. PD-106: a session with a confirmation code guards this read too, because
+ *  on-file answers are the business's own data. */
+async function getHelpers(request, env, token) {
+  const row = await loadOpenSession(env, token); if (row.error) return row.error;
+  const codeErr = confirmCodeError(request, row.session); if (codeErr) return codeErr;
+  return jsonResponse((await storeGetJson(env, helpersKey(row.session, token))) || {});
+}
+
+function helpersKey(session, token) { return HELPERS_PREFIX + (session.session_id || token) + ".json"; }
