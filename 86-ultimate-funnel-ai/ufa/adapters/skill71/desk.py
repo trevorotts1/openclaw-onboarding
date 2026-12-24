@@ -119,9 +119,13 @@ class Desk:
 
     def brand(self):
         """The run's own brand file says what Skill 71 asks it to say of a page made only from the owner's photos."""
+        import assemble
+
         intake = read(self.run / "intake.json")
         brand = read(self.run / intake["brand_file"])
         brand["logo_only_colors"] = self.logo_colours()
+        limits = brand.setdefault("layout_thresholds", {})
+        limits["card_grid_allowlist"] = sorted({*(limits.get("card_grid_allowlist") or ()), *assemble.CARD_GRID_ALLOWLIST})
         write(self.run / intake["brand_file"], brand)
 
     def layout(self):
