@@ -158,7 +158,7 @@ def test_r_prog_1_the_same_counts_in_all_four_places_at_every_moment(new_run, cl
     run.move("clip-01", "sent", job={"task_id": "t"})
     assert look(run, now)["command_center"] == {
         "run": "run", "done": 27, "total": 44, "bar": "[############--------]", "next": QUIET,
-        "why": None, "steps": [
+        "why": None, "decisions": [], "steps": [
             {"name": "Story and words", "says": "done"},
             {"name": "Song", "says": "done - you picked song 2"},
             {"name": "Pictures", "says": "8 of 8"},

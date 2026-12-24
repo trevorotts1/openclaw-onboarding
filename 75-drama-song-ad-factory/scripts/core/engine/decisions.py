@@ -21,7 +21,6 @@ so whoever asks "delivery" keeps an item of its own open until told().
 from __future__ import annotations
 
 import argparse
-import datetime
 import hashlib
 import json
 import mimetypes
@@ -536,61 +535,6 @@ def _chat(folder, d, mark):
     return {"messages": sent}
 
 
-#: Until the board has one card per run, a question sits on the stage card it is about.
-STAGE = {"script-ok": "script-lyrics", "song-choice": "music", "sound-ok": "music",
-         "pictures-ok": "image-keyframes", "quick-test": "final-qc", "delivery": "delivery",
-         "problem": "qc-retakes"}
-
-
-def _stage(d):
-    return STAGE.get(d["card"]) or STAGE.get(d["kind"], "video-generation")
-
-
-def _on_board(d):
-    return ("%s\n%s" % (words(d), numbered(d)))[:500]
-
-
-def _board(folder, d, mark):
-    """The Command Center: the card stands on "blocked, needs you" with the question on it."""
-    import approval_send
-    import media_campaign_adapter as board
-    from batch_mode.batch import STAGES
-    out, job = approval_send._card_outbox(str(folder))
-    if out is None:
-        return None
-    try:
-        if d["status"] == "open":
-            board.ensure(out, job, approval_send._run_title(str(folder)),
-                         [{"slug": s[0]} for s in STAGES], run_dir=str(folder))
-            board.park(out, job, _stage(d), "drama-studio", _on_board(d),
-                       reason="waiting for the client: " + d["id"])
-        else:
-            board.release(out, job, _stage(d), "drama-studio", "%s: %s" % (d["id"], closing(d)))
-        if board.flush(out)["pending"]:
-            raise OSError("the board did not take it yet")
-    finally:
-        out.db.close()
-    return {}
-
-
-def _board_answer(folder, d, mark):
-    import approval_send
-    import media_campaign_adapter as board
-    out, job = approval_send._card_outbox(str(folder))
-    try:
-        for row in board.card_answers(out, job):
-            if (row.get("stage_slug") == _stage(d) and row.get("answer") and row.get("answered_at")
-                    and str(row.get("question")).split() == _on_board(d).split()):
-                at = datetime.datetime.fromisoformat(row["answered_at"].replace("Z", "+00:00"))
-                if at.tzinfo is None:
-                    at = at.replace(tzinfo=datetime.timezone.utc)
-                if at.timestamp() + 0.002 >= d["opened_at"]:   # not an answer to an older question
-                    return row["answer"]
-    finally:
-        out.db.close()
-    return None
-
-
 #: A function (run folder, words) that sends one notice to the client's phone. None: off, as today.
 phone_notice = None
 
@@ -603,9 +547,9 @@ def _notice(folder, d, mark):
 
 
 #: place -> (show it, or its end, there; look for an answer there). The question box is not here:
-#: an agent has to pop it up, so the agent asks for it with question_box().
-FACES = {"mini app": (_page, _page_answer), "chat": (_chat, None),
-         "Command Center": (_board, _board_answer), "phone notice": (_notice, None)}
+#: an agent has to pop it up, so the agent asks for it with question_box(). Nor is the Command
+#: Center: a question is on the run's own card there, and progress.py keeps that card.
+FACES = {"mini app": (_page, _page_answer), "chat": (_chat, None), "phone notice": (_notice, None)}
 
 
 # ── the agent's side ────────────────────────────────────────────────────────
