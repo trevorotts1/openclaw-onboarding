@@ -125,9 +125,9 @@ class Ladder:
         question = self.open_question
         if question is None:
             raise RuntimeError("there is no open question for this unit")
+        self.open_question = None  # cleared first, so a typed answer that raises leaves no stale question
         chosen = self._chosen(question, choice)
         label = chosen["label"].strip().lower()
-        self.open_question = None
         if label == "try again":
             if self.passes >= MAX_TRY_AGAIN:
                 raise ValueError("this question has no Try again choice")

@@ -244,8 +244,8 @@ class Runner:
         if isinstance(guess, (int, float)) and not isinstance(guess, bool):
             rate = self._folder.run.get("usd_per_credit", self._usd_per_credit) or 0.0
             return MoneyGuard(float(guess), usd_per_credit=float(rate))
-        self._warn("No cost guess was found in this run folder, so the runner will ask before any new "
-                   "paid work starts.")
+        self._warn("No cost guess was found in this run folder, so the run goes on and the money guard "
+                   "will not ask about cost.")
         return MoneyGuard(0.0, usd_per_credit=self._usd_per_credit)
 
     def _say_busy(self, event: str, line: str) -> None:
@@ -348,6 +348,7 @@ class Runner:
         yes_over: int = 0
         paused_over = False
         last_dec: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+        last_open: Dict[str, Dict[str, Any]] = {}
         for dec in decisions:
             key = (str(dec.get("id") or ""), dec.get("unit"))
             last_dec[key] = dec
@@ -358,6 +359,7 @@ class Runner:
                     paused_over = True
             if dec.get("unit") and dec.get("state") == "open":
                 opened_count[dec["unit"]] = opened_count.get(dec["unit"], 0) + 1
+                last_open[dec["unit"]] = dec
         for name, unit in self._units.items():
             rec = self._ledger.units.get(name, {})
             state = rec.get("state", "waiting")
@@ -380,14 +382,22 @@ class Runner:
             if failed_lines:
                 self._last_reason[name] = str(failed_lines[-1].get("reason") or "")
         for dec in last_dec.values():
-            if dec.get("state") != "open":
-                continue
             unit = dec.get("unit")
             if unit in self._units:
-                self._open_decisions[unit] = dec
+                rec = self._ledger.units.get(unit, {})
+                if dec.get("state") == "open":
+                    question = dec
+                elif dec.get("state") in ("answered", "picked_for_you") and rec.get("state") == "asking":
+                    question = last_open.get(unit)  # answered while stopped: _poll_answers applies it once
+                else:
+                    continue
+                if question is None:
+                    continue
+                self._open_decisions[unit] = question
+                self._ladders[unit].open_question = question
                 if asked_person.get(unit):
                     self._ask_units.add(unit)
-            elif dec.get("id") == "over_budget":
+            elif dec.get("id") == "over_budget" and dec.get("state") == "open":
                 self._over_budget_decision = dec
                 self._money.asking = True
         self._money.line_index = yes_over
@@ -837,11 +847,12 @@ class Runner:
             if quiet < limit:
                 continue
             if unit.kind == "picture":
-                if resent == 0 and has_task:
+                if not has_task:
+                    self._give_up(try_, now)  # silent before any submit: lost at the limit, no rung used
+                elif resent == 0:
                     if quiet >= 2 * limit:
                         self._give_up(try_, now, rung_up_to=3)
-                    continue
-                if resent >= 1:
+                else:
                     self._give_up(try_, now, rung_up_to=3)
                 continue
             self._give_up(try_, now)
@@ -895,6 +906,7 @@ class Runner:
         self._answers[name] = line
         if name in self._ask_units:
             self._ask_units.discard(name)
+            self._ladders[name].open_question = None
             self._ready_at[name] = self._clock()
             return
         ladder = self._ladders[name]

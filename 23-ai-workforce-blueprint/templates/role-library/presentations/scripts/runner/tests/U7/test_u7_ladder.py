@@ -120,3 +120,17 @@ def test_the_strong_writer_ladder_has_the_same_bound_as_the_bulk_writer():
     ladder = Ladder("strong", "plan/outline", run_id="run-1")
     calls, _ = walk(ladder)
     assert len(calls) == 1 + RETRIES_ON_RUNG_1 + 3  # 1 first, 2 retries, repair, next writer, strong
+
+
+def test_a_typed_answer_that_is_not_a_choice_still_clears_the_open_question():
+    ladder = Ladder("bulk", "copy/slide-001", run_id="run-1")
+    walk(ladder)  # ends at the rung 5 question
+    assert ladder.open_question is not None
+    try:
+        ladder.answer("make the words shorter please")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a typed free-text answer is not one of the choices")
+    assert ladder.open_question is None
+    assert ladder.start().action == "try"  # the next failed() must not raise "already open"

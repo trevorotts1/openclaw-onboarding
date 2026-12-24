@@ -588,3 +588,139 @@ def test_a_check_can_send_the_unit_it_checked_back_once(tmp_path):
     assert back["redo"] == "picture/slide-001" and back["rung"] == 1
     assert (run_dir / "renders/slide-001.png").read_text() == "second try"
     assert (run_dir / "checks/picture-slide-001.json").read_text() == "passed"
+
+
+# --- repair round 2 (check 1 defects D1-D5) ----------------------------------------------------------------
+
+def _failing_copy_unit(bad, work=None):
+    def write_copy(given):
+        return given.save(given.writer.write("You write one slide.", "Slide 5").text)
+    return Unit(bad, "deck", "bulk", "copy/slide-005.json", work or write_copy)
+
+
+def test_a_typed_answer_does_not_crash_the_next_failure_cycle(tmp_path):
+    clock = FakeClock(0.0)
+    run_dir = make_run(tmp_path)
+    writer = FakeWriter(fail=True)
+    bad = "copy/slide-005"
+    other = Unit("plan/outline", "plan", "strong", "plan/outline.json", lambda given: given.save("outline"))
+    runner = Runner(run_dir, modules=[lane([_failing_copy_unit(bad), other])], writer=writer,
+                    provider_limit=20, safe_width=FakeRoom(100), money=MoneyGuard(100.0), clock=clock)
+    thread = start(runner)
+    try:
+        wait_for(lambda: len(open_questions(run_dir)) == 1 and writer.calls == 6)
+        answer(run_dir, bad, "make the words shorter please")  # typed free text, not a choice label
+        wait_for(lambda: len(events(run_dir, "decision_opened")) == 2)
+        assert thread.is_alive(), "the runner must not crash on the next failed try"
+        assert writer.calls == 12  # a fresh pass: 1 + 2 retries, repair, next writer, strong writer
+        assert [line["rung"] for line in events(run_dir, "started", bad)[6:]] == [1, 1, 1, 2, 3, 4]
+        assert unit_states(run_dir)["plan/outline"] == "done"
+    finally:
+        runner.stop()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def test_a_question_open_at_restart_can_be_answered_after_restart(tmp_path):
+    clock = FakeClock(0.0)
+    run_dir = make_run(tmp_path)
+    writer = FakeWriter(fail=True)
+    bad = "copy/slide-005"
+    units = [_failing_copy_unit(bad)]
+    runner = Runner(run_dir, modules=[lane(units)], writer=writer, provider_limit=20,
+                    safe_width=FakeRoom(100), money=MoneyGuard(100.0), clock=clock)
+    thread = start(runner)
+    wait_for(lambda: len(open_questions(run_dir)) == 1 and writer.calls == 6)
+    runner.stop()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    runner2 = Runner(run_dir, modules=[lane(units)], writer=writer, provider_limit=20,
+                     safe_width=FakeRoom(100), money=MoneyGuard(100.0), clock=clock)
+    thread2 = start(runner2)
+    try:
+        answer(run_dir, bad, "Try again")
+        wait_for(lambda: len(events(run_dir, "decision_opened")) == 2)
+        assert thread2.is_alive()
+        assert writer.calls == 11  # passes restored: the repeat pass is 5 calls, not 6
+        assert [line["rung"] for line in events(run_dir, "started", bad)[6:]] == [1, 1, 2, 3, 4]
+    finally:
+        runner2.stop()
+        thread2.join(timeout=5)
+    assert not thread2.is_alive()
+
+
+def test_an_answer_given_while_the_runner_was_stopped_is_applied_on_restart(tmp_path):
+    clock = FakeClock(0.0)
+    run_dir = make_run(tmp_path)
+    writer = FakeWriter(fail=True)
+    bad = "copy/slide-005"
+    seen_answers = []
+
+    def work(given):
+        seen_answers.append(given.answer)
+        if given.answer is None:
+            return given.save(given.writer.write("You write one slide.", "Slide 5").text)
+        return given.save("fixed with the person's words")
+
+    units = [_failing_copy_unit(bad, work)]
+    runner = Runner(run_dir, modules=[lane(units)], writer=writer, provider_limit=20,
+                    safe_width=FakeRoom(100), money=MoneyGuard(100.0), clock=clock)
+    thread = start(runner)
+    wait_for(lambda: len(open_questions(run_dir)) == 1 and writer.calls == 6)
+    runner.stop()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    answer(run_dir, bad, "Let me tell you what to change")  # answered while no runner is running
+    runner2 = Runner(run_dir, modules=[lane(units)], writer=writer, provider_limit=20,
+                     safe_width=FakeRoom(100), money=MoneyGuard(100.0), clock=clock)
+    thread2 = start(runner2)
+    thread2.join(timeout=10)
+    assert not thread2.is_alive() and run_state(run_dir) == "done"
+    assert writer.calls == 6, "the rerun used the answer instead of a new writer call"
+    assert seen_answers and seen_answers[-1] is not None and seen_answers[-1].get("state") == "answered"
+    assert unit_states(run_dir)[bad] == "done"
+
+
+def test_a_picture_silent_before_any_submit_is_marked_lost_and_still_ends_done(tmp_path):
+    clock = FakeClock(0.0)
+    run_dir = make_run(tmp_path, asked=("deck",))
+    calls, lock = [], threading.Lock()
+
+    def work(given):
+        with lock:
+            calls.append(1)
+            number = len(calls)
+        if number == 1:
+            clock.advance(601)  # 10 minutes of silence, and nothing was ever submitted
+            time.sleep(0.3)
+            return given.save(b"too late")
+        return given.save(b"png")
+
+    unit = Unit("picture/slide-001", "deck", "picture", "renders/slide-001.png", work)
+    runner = Runner(run_dir, modules=[lane([unit])], provider_limit=10, safe_width=FakeRoom(100),
+                    money=MoneyGuard(100.0), clock=clock, tick_seconds=0.01)
+    thread = start(runner)
+    thread.join(timeout=10)
+    assert not thread.is_alive() and run_state(run_dir) == "done"
+    assert len(events(run_dir, "lost", "picture/slide-001")) == 1
+    assert len(events(run_dir, "done", "picture/slide-001")) == 1
+    assert not events(run_dir, "submitted") and not events(run_dir, "resent")
+    assert [line["rung"] for line in events(run_dir, "started", "picture/slide-001")] == [1, 1], \
+        "a pre-submit loss uses no rung"
+    wait_for(lambda: len(calls) == 2, timeout=2)
+
+
+def test_no_cost_guess_warning_says_the_run_goes_on_and_paid_work_still_runs(tmp_path):
+    run_dir = make_run(tmp_path)  # no plan/cost.json and no cost guess in RUN.json
+    notes = []
+    writer = FakeWriter()
+    unit = Unit("copy/slide-001", "deck", "bulk", "copy/slide-001.json",
+                lambda given: given.save(given.writer.write("shared", "own").text))
+    runner = Runner(run_dir, modules=[lane([unit])], writer=writer, provider_limit=10,
+                    safe_width=FakeRoom(100), warn=notes.append)  # money=None: no guess found
+    thread = start(runner)
+    thread.join(timeout=10)
+    assert not thread.is_alive() and run_state(run_dir) == "done" and writer.calls == 1
+    assert any("will not ask about cost" in note for note in notes)
+    assert not any("will ask before any new paid work" in note for note in notes)
+    assert not events(run_dir, "decision_opened")
