@@ -106,10 +106,11 @@ PROBE = '''from account import FakeSkill6
 def run_probe():
     return FakeSkill6().raw_probe
 '''
-SESSION = '''import contextlib
-@contextlib.contextmanager
-def _live_browser_session(name):
-    yield name
+# Skill 6's own verifier, and so its own publish gate; only the browser session it opens is played.
+VERIFIER = f'''import contextlib
+from pathlib import Path
+exec(compile(Path({str(REPO / SKILL6 / "tools/ghl_verify.py")!r}).read_text(encoding="utf-8"), "ghl_verify.py", "exec"))
+_live_browser_session = contextlib.nullcontext
 '''
 # The browser that reads the draft back shows exactly the code the account was given; the adapter's own read-back judges it.
 BROWSER = f'''import os, shlex, sys
@@ -153,7 +154,7 @@ class Walk(unittest.TestCase):
         self.lay(f"{SKILL71}/scripts", {"validate_page.py": PAGE_CHECK, "validate_design.py": DESIGN_CHECK, "visual_repair.py": LOOK, "render_page.py": PICTURED,
                                         "visual_check.py": (REPO / SKILL71 / "scripts/visual_check.py").read_text(encoding="utf-8")})  # the real one, beside the played pictures
         self.lay(CONVERSION, {"conversion_check.py": PLAN_CHECK})
-        self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": SESSION, "ghl_builder.py": BROWSER})
+        self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": VERIFIER, "ghl_builder.py": BROWSER})
         self.lay(f"{SKILL6}/tools/playwright_recipes", {"host.py": RECIPES})
 
     def lay(self, folder, played):

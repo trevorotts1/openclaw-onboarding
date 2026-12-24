@@ -64,12 +64,6 @@ def account(request, timeout):
 list_funnels = partial(real.list_funnels, pit="played", opener=account)
 list_pages = partial(real.list_pages, pit="played", opener=account)
 '''
-# Skill 6's own verifier, and so its own publish gate; only the browser session it opens is played.
-VERIFIER = f'''import contextlib
-from pathlib import Path
-exec(compile(Path({str(REPO / SKILL6 / "tools/ghl_verify.py")!r}).read_text(encoding="utf-8"), "ghl_verify.py", "exec"))
-_live_browser_session = contextlib.nullcontext
-'''
 CAF = '''#!/usr/bin/env bash
 exec python3 - "$0.json" "$@" <<'PY'
 import json, sys
@@ -108,7 +102,7 @@ class TestFromTheOwnersYesToAPromotedWinner(Walk):
         self.days = 0
         super().setUp()
         tools = self.box / "skills" / SKILL6 / "tools"
-        for name, text in {"account.py": OWN_IDS, "ghl_funnels_read.py": LISTS, "ghl_verify.py": VERIFIER, "playwright_recipes/host.py": CHECKED}.items():
+        for name, text in {"account.py": OWN_IDS, "ghl_funnels_read.py": LISTS, "playwright_recipes/host.py": CHECKED}.items():
             (tools / name).unlink()
             (tools / name).write_text(text, encoding="utf-8")
         self.lay(f"{SKILL44}/tools/engine", {"caf": CAF})
