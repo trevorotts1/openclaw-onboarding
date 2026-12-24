@@ -315,6 +315,7 @@ def refresh(session: Mapping[str, str], *, http: Callable[..., Tuple[int, Mappin
     One look at a time per folder: a second one gives "busy" and calls no writer.
     """
     notes_dir = Path(notes_dir)
+    notes_dir.mkdir(parents=True, exist_ok=True)
     with open(notes_dir / ("." + NOTES_FILE + ".lock"), "w", encoding="utf-8") as gate:
         try:
             fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -367,7 +368,7 @@ def _look(session, http, box_token, writers, notes_dir, profiles, material, cost
     def make(name: str) -> str:
         draft, inputs = wanted[name]
         before = drafts.get(name, {})
-        calls = before.get("calls", 0)
+        calls = before.get("calls", 0) if before.get("inputs") == inputs else 0
         for rung in (1, 3):  # the draft's writer, then the next writer (02 R3, R49)
             if calls >= MOST_CALLS:
                 break
@@ -391,7 +392,7 @@ def _look(session, http, box_token, writers, notes_dir, profiles, material, cost
 
     ok = show()
     due = [name for name, (_d, inputs) in wanted.items() if name not in answers
-           and (drafts.get(name, {}).get("inputs") != inputs or drafts[name]["state"] == "waiting")]
+           and (drafts.get(name, {}).get("inputs") != inputs or drafts[name]["state"] != "done")]
     results: List[str] = []
     if due:
         with ThreadPoolExecutor(max_workers=len(due)) as pool:
