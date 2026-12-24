@@ -178,9 +178,12 @@ def should_ask(question: Dict[str, Any],
 
     Returns (should_ask, skip_reason).
     """
-    # conditional_on: {id, equals} or {id, in: [...]}
+    # conditional_on: {id, equals}, {id, in: [...]} or {any: [cond, ...]}
+    # (one of several is enough; _condition_met owns that shape).
     cond = question.get("conditional_on")
     if cond:
+        if "any" in cond and not _condition_met(cond, answers):
+            return False, f"conditional_on none of {cond.get('any')}"
         cond_id = cond.get("id", "")
         cond_val = answers.get(cond_id)
         if "equals" in cond:
@@ -1468,6 +1471,10 @@ def _truthy_value(cval: Any) -> bool:
     return str(cval).strip().lower() not in ("", "no", "false", "none", "0")
 
 def _condition_met(cond: Dict[str, Any], answers: Dict[str, Any]) -> bool:
+    if "any" in cond:
+        # One of several conditions is enough ({any: [cond, ...]}, the
+        # material box): every conditional_on reader reads this shape alike.
+        return any(_condition_met(c, answers) for c in cond.get("any") or [])
     cid = cond.get("id", "")
     cval = answers.get(cid)
     if "equals" in cond:

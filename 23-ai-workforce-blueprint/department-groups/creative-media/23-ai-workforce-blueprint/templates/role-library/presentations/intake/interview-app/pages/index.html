@@ -284,7 +284,7 @@
       {"id":"tone","order":5,"kind":"multi","max_picks":2,"joiner":" + ","required":true,"label":"Feel","prompt":"How should it feel?","storeOn":"deck_brief.TONE","allowed_values":["Inspirational","Tough Love","Challenger","Teacher","Storyteller","High-Energy","Calm Premium"],"recommended":"Teacher + Storyteller","help":"You may pick 2.","why":"People remember a lesson best when it comes with a story."},
       {"id":"duration_min","order":6,"kind":"integer","required":true,"label":"Length","prompt":"How long will you talk?","storeOn":"deck_brief.DURATION_MIN","allowed_values":["10","20","45","60","90"],"value_labels":{"10":"10 minutes","20":"20 minutes","45":"45 minutes","60":"60 minutes","90":"90 minutes"},"value_help":{"10":"10 to 15 slides","20":"20 to 28 slides","45":"45 to 60 slides","60":"60 to 80 slides","90":"100 or more slides"},"recommended":"45","recommended_when":[{"id":"presentation_type","equals":"signature","value":"90"}],"why":"This sets how many slides I make."},
       {"id":"source_kind","order":7,"kind":"enum","required":true,"label":"Build from","prompt":"Do you have something I should build from?","storeOn":"intake.source_kind","allowed_values":["upload_file","paste_link","talk_it_out","start_fresh"],"value_labels":{"upload_file":"Upload a file","paste_link":"Paste a link","talk_it_out":"Talk it out","start_fresh":"No, start fresh"},"recommended":"start_fresh","recommended_when":[{"id":"presentation_type","in":["content_personal","content_general"],"value":"upload_file"}],"why":"Your own words and facts make the talk stronger."},
-      {"id":"extracted_substance","order":7.1,"kind":"text","required":true,"with":"source_kind","label":"Your material","prompt":"Paste the link.","storeOn":"pre_presentation_capture.EXTRACTED_SUBSTANCE","conditional_on":{"id":"presentation_type","in":["content_personal","content_general"]},"box_prompts":{"upload_file":"Paste a link to your file. Or send the file to your assistant in chat, and type its name here.","paste_link":"Paste the link.","talk_it_out":"Tell me the main things you want to say.","start_fresh":"Tell me the main things you want to say."}},
+      {"id":"extracted_substance","order":7.1,"kind":"text","required":true,"with":"source_kind","label":"Your material","prompt":"Paste the link.","storeOn":"pre_presentation_capture.EXTRACTED_SUBSTANCE","conditional_on":{"any":[{"id":"source_kind","in":["upload_file","paste_link","talk_it_out"]},{"id":"presentation_type","in":["content_personal","content_general"]}]},"box_prompts":{"upload_file":"Paste a link to your file. Or send the file to your assistant in chat, and type its name here.","paste_link":"Paste the link.","talk_it_out":"Tell me the main things you want to say.","start_fresh":"Tell me the main things you want to say."}},
       {"id":"people_in_pictures","order":8,"kind":"enum","required":true,"label":"People in pictures","prompt":"Who should be in the pictures?","storeOn":"intake.people_in_pictures","allowed_values":["me","audience","me_and_audience","no_people"],"value_labels":{"me":"Me (add 1 to 3 photos)","audience":"People who look like my audience","me_and_audience":"Me and people like my audience","no_people":"No people, just design"},"recommended":"me_and_audience","why":"People trust a talk when they can see you and see themselves."},
       {"id":"image_links","order":8.1,"kind":"image_links","max_links":3,"required":false,"with":"people_in_pictures","label":"Your photos","prompt":"Paste links to 1 to 3 photos of you.","storeOn":"deck_brief.IMAGE_LINKS","conditional_on":{"id":"people_in_pictures","in":["me","me_and_audience"]}},
       {"id":"people_who","order":8.2,"kind":"enum","required":true,"with":"people_in_pictures","label":"Who are they?","prompt":"Who are they?","storeOn":"intake.people_who","conditional_on":{"id":"people_in_pictures","in":["audience","me_and_audience"]},"allowed_values":["mostly_women","mostly_men","even_mix","match_audience"],"value_labels":{"mostly_women":"Mostly women","mostly_men":"Mostly men","even_mix":"An even mix","match_audience":"Match the audience I described"},"recommended":"match_audience","why":"The pictures should look like the people in the room."},
@@ -637,8 +637,11 @@
        waivers appear only after their yes/no question was answered "no").
        The generated QUESTIONS carry the condition; the flow honors it. */
     function conditionMet(q) {
-      var c = q.conditional_on;
+      return condOk(q.conditional_on);
+    }
+    function condOk(c) {
       if (!c) return true;
+      if (c.any) return c.any.some(condOk); /* one of several is enough */
       var a = answers[c.id];
       if (!a) return false;
       var got = String(a.value == null ? "" : a.value).trim().toLowerCase();
@@ -1146,6 +1149,7 @@
        controller has no answer yet does not make a row inactive. */
     function condMet(c, a) {
       if (!c) return true;
+      if (c.any) return c.any.some(function (sub) { return condMet(sub, a); });
       var v = a[c.id];
       if (v === undefined) return true;
       var got = nlow(v);

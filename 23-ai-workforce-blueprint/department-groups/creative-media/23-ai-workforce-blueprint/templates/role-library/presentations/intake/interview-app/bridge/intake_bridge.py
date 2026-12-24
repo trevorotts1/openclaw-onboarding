@@ -1252,13 +1252,20 @@ def _operator_row_active(row: dict, answers: dict) -> bool:
     """should_ask() from the driver, against the simulated answers."""
     cond = row.get("conditional_on")
     if cond:
-        val = answers.get(cond.get("id", ""))
-        if "equals" in cond and val != cond.get("equals"):
-            return False
-        if "in" in cond and val not in cond.get("in", []):
-            return False
-        if "truthy" in cond and not _operator_truthy(val):
-            return False
+        if "any" in cond:
+            # One of several conditions is enough (the material box); every
+            # conditional_on reader handles this shape the same way.
+            if not any(_operator_row_active({"conditional_on": c}, answers)
+                       for c in cond.get("any") or []):
+                return False
+        else:
+            val = answers.get(cond.get("id", ""))
+            if "equals" in cond and val != cond.get("equals"):
+                return False
+            if "in" in cond and val not in cond.get("in", []):
+                return False
+            if "truthy" in cond and not _operator_truthy(val):
+                return False
     ask_if = row.get("ask_if")
     if ask_if and row.get("ask_only_if_previously_wanted"):
         ask_if = None

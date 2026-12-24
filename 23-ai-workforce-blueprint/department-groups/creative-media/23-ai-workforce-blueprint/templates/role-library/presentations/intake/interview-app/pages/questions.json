@@ -245,10 +245,22 @@
       "prompt": "Paste the link.",
       "storeOn": "pre_presentation_capture.EXTRACTED_SUBSTANCE",
       "conditional_on": {
-        "id": "presentation_type",
-        "in": [
-          "content_personal",
-          "content_general"
+        "any": [
+          {
+            "id": "source_kind",
+            "in": [
+              "upload_file",
+              "paste_link",
+              "talk_it_out"
+            ]
+          },
+          {
+            "id": "presentation_type",
+            "in": [
+              "content_personal",
+              "content_general"
+            ]
+          }
         ]
       },
       "box_prompts": {

@@ -95,6 +95,55 @@ test("M8 no engine word: GET is exactly the base answer with no engine key", asy
   assert.equal(g.body.progress.current_id, "offer_name");
 });
 
+// The material box (extracted_substance): shown and required whenever the
+// person picks upload_file / paste_link / talk_it_out for ANY deck kind, and
+// for a content deck also when they pick start_fresh. Never otherwise.
+const MATERIAL_QUESTIONS = [
+  { id: "presentation_type", order: 1, kind: "enum", required: true, prompt: "Kind?", storeOn: "pre_presentation_capture.PRESENTATION_TYPE", allowed_values: ["from_scratch", "content_personal", "content_general", "signature"] },
+  { id: "source_kind", order: 7, kind: "enum", required: true, prompt: "Build from?", storeOn: "intake.source_kind", allowed_values: ["upload_file", "paste_link", "talk_it_out", "start_fresh"] },
+  { id: "extracted_substance", order: 7.1, kind: "text", required: true, prompt: "Paste the link.", storeOn: "pre_presentation_capture.EXTRACTED_SUBSTANCE",
+    conditional_on: { any: [{ id: "source_kind", in: ["upload_file", "paste_link", "talk_it_out"] }, { id: "presentation_type", in: ["content_personal", "content_general"] }] } },
+  { id: "people_in_pictures", order: 8, kind: "enum", required: true, prompt: "Pictures?", storeOn: "intake.people_in_pictures", allowed_values: ["me", "audience", "me_and_audience", "no_people"] },
+];
+const materialPayload = () => ({ question_set: "standard", questions: MATERIAL_QUESTIONS.map((q) => ({ ...q })) });
+const complete = (h, token) => h.handle("POST", `/api/sessions/${token}/complete`, { body: {} });
+
+test("material box: a Signature paste_link session must answer extracted_substance next", async () => {
+  const h = new WorkerHarness(worker, makeEnv());
+  const s = await mint(h, "run-material-sig-paste", materialPayload());
+  assert.equal((await answer(h, s.token, "presentation_type", "signature")).status, 200);
+  assert.equal((await answer(h, s.token, "source_kind", "paste_link")).status, 200);
+  const early = await answer(h, s.token, "people_in_pictures", "me");
+  assert.equal(early.status, 409, JSON.stringify(early.body));
+  assert.ok(early.body.error.includes("extracted_substance"), JSON.stringify(early.body));
+  assert.equal((await answer(h, s.token, "extracted_substance", "https://example.com/talk.pdf")).status, 200);
+  assert.equal((await answer(h, s.token, "people_in_pictures", "me")).status, 200);
+  assert.equal((await complete(h, s.token)).status, 200);
+});
+
+test("material box: a Signature start_fresh session is never asked for extracted_substance", async () => {
+  const h = new WorkerHarness(worker, makeEnv());
+  const s = await mint(h, "run-material-sig-fresh", materialPayload());
+  assert.equal((await answer(h, s.token, "presentation_type", "signature")).status, 200);
+  assert.equal((await answer(h, s.token, "source_kind", "start_fresh")).status, 200);
+  assert.equal((await answer(h, s.token, "people_in_pictures", "me")).status, 200,
+    "people_in_pictures must not be stuck behind an unasked material box");
+  assert.equal((await complete(h, s.token)).status, 200);
+});
+
+test("material box: a content deck that starts fresh still owes its material", async () => {
+  const h = new WorkerHarness(worker, makeEnv());
+  const s = await mint(h, "run-material-content-fresh", materialPayload());
+  assert.equal((await answer(h, s.token, "presentation_type", "content_general")).status, 200);
+  assert.equal((await answer(h, s.token, "source_kind", "start_fresh")).status, 200);
+  const blocked = await complete(h, s.token);
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+  assert.ok(blocked.body.missing.includes("extracted_substance"), JSON.stringify(blocked.body));
+  assert.equal((await answer(h, s.token, "extracted_substance", "the main things from my notes")).status, 200);
+  assert.equal((await answer(h, s.token, "people_in_pictures", "me")).status, 200);
+  assert.equal((await complete(h, s.token)).status, 200);
+});
+
 test("M8 legacy stored session stamped new after mint: GET still drops the time row", async () => {
   const env = makeEnv();
   const h = new WorkerHarness(worker, env);
