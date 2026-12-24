@@ -56,6 +56,24 @@ class TestPageCheck(unittest.TestCase):
         self.assertEqual((1, "A"), (details["revision"], details["version"]))
         records.check("result", result)
 
+    def test_the_checks_of_a_revision_are_kept_for_the_owner_and_read_again_after_a_new_check(self):
+        r = rig.Rig(self)
+        names = ["Page check", "Measured design check", "Conversion check", "Promise check"]
+
+        def kept():
+            return r.store.get(rig.CLIENT, "page_checks", f"{rig.RUN}:solo:A:r1")
+
+        page_check(r)
+        first = kept()
+        self.assertEqual([{"check_name": name, "passed": True, "detail": None} for name in names],
+                         first["body"]["measured_checks"])
+        page_check(r, with_look=False)
+        self.assertEqual(first, kept(), "the same answer is not stored twice")
+        r.host.check_failures = {"validate_design.py": (1, "FAIL: section 2 body text contrast is 2.0 to 1")}
+        page_check(r)
+        self.assertEqual([True, False, True, True], [c["passed"] for c in kept()["body"]["measured_checks"]])
+        self.assertIn("contrast is 2.0 to 1", kept()["body"]["measured_checks"][1]["detail"])
+
     def test_without_a_look_no_receipt_is_reported(self):
         r = rig.Rig(self)
         result = page_check(r, with_look=False)
