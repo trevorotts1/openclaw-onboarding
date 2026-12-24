@@ -416,7 +416,10 @@ REQUIRED_CANONICAL_FIELDS = (
 NEW_SET_GOALS = ("buy_offer", "book_call", "sign_up", "just_learn", "something_else")
 
 #: What a new-set record must hold, by path (NEW_SET_REQUIRED in the contract).
-#: The method name, the promise and the time to result are no longer required.
+#: For a deck with an offer the method name is required (a name, or the
+#: person's own no-name words). The time to result is required only while
+#: today's engine makes the decks and no time was stated -- see
+#: validate_intake_completeness().
 NEW_SET_REQUIRED = {
     "always": (
         "pre_presentation_capture.PRESENTATION_TYPE",
@@ -432,7 +435,8 @@ NEW_SET_REQUIRED = {
         "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
         "pre_presentation_capture.WANT_MOTION_GRAPHICS",
     ),
-    "offer": ("deck_brief.OFFER_NAME", "deck_brief.FINAL_PRICE", "deck_brief.OFFER_STACK"),
+    "offer": ("deck_brief.OFFER_NAME", "deck_brief.FINAL_PRICE", "deck_brief.OFFER_STACK",
+              "deck_brief.NAMED_METHODOLOGY"),
     "signature": (
         "intake.json.title", "intake.json.pain_points", "intake.json.story",
         "intake.json.teaching_steps", "intake.json.signature_frame",
@@ -559,10 +563,86 @@ def _same_answer(a, b) -> bool:
 
 
 #: "in 8 weeks": a time the person stated in the offer list, never a guess.
-_STATED_TIME_RE = re.compile(
-    r"\b(?:in|within)\s+((?:(?:just|only|about|under)\s+)?"
-    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)"
-    r"[\s-]+(?:day|week|month|hour|session)s?)\b", re.IGNORECASE)
+_TIME_NUM = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)"
+_TIME_UNIT = r"(?:day|week|month|hour|session)s?"
+_DURATION = (r"(?:(?:just|only|about|under)\s+)?"
+             + _TIME_NUM + r"[\s-]+" + _TIME_UNIT)
+_STATED_TIME_RE = re.compile(r"\b(?:in|within)\s+(" + _DURATION + r")\b",
+                             re.IGNORECASE)
+#: "8 weeks to your first client": a bare duration tied to the result by "to".
+#: A programme or access length ("12 weeks of calls") has no "to <result>", so
+#: it never matches here.
+_STATED_TIME_TO_RE = re.compile(
+    r"\b(" + _DURATION + r")\s+(?:to|until)\s+[^.\n]{0,40}?"
+    r"\b(?:clients?|results?|outcomes?|sales?|bookings?)\b", re.IGNORECASE)
+#: "results after 30 days": the result named first, then "after <duration>".
+_STATED_TIME_AFTER_RE = re.compile(
+    r"\b(?:results?|outcomes?|first\s+client)\b[^.\n]{0,40}?"
+    r"\bafter\s+(" + _DURATION + r")\b", re.IGNORECASE)
+
+#: A duration in a direct answer to "How soon ...?" ("8 weeks", "about 2
+#: weeks", "30 days", "three sessions"). Mirrors the copy check's duration
+#: token, plus the word numbers a person naturally types.
+_DURATION_RE = re.compile(
+    r"\b" + _TIME_NUM + r"[\s-]*(?:day|week|month|hour|minute|session)s?\b",
+    re.IGNORECASE)
+
+
+def stated_time_duration(text):
+    """The duration the person stated in `text`, or None. Only wordings that
+    tie the time to the result count -- "12 weeks of calls" (programme or
+    access length) is not a time to result and returns None."""
+    s = str(text or "")
+    for rx in (_STATED_TIME_RE, _STATED_TIME_TO_RE, _STATED_TIME_AFTER_RE):
+        m = rx.search(s)
+        if m:
+            return m.group(1)
+    return None
+
+
+def has_time_duration(text) -> bool:
+    """True when `text` holds a duration at all (the direct-answer check)."""
+    return bool(_DURATION_RE.search(str(text or "")))
+
+
+_ENGINE_SWITCH_MOD = None
+_ENGINE_SWITCH_TRIED = False
+
+
+def _engine_is_old() -> bool:
+    """True while today's engine makes the decks, via runner/engine_switch.py
+    (called, never edited). A box without that file keeps today's default:
+    old -- the same default engine() itself applies when unset."""
+    global _ENGINE_SWITCH_MOD, _ENGINE_SWITCH_TRIED
+    if not _ENGINE_SWITCH_TRIED:
+        _ENGINE_SWITCH_TRIED = True
+        try:
+            # The switch lives under presentations/scripts/runner/ on the
+            # templates side; this file's canonical side has no scripts/, so
+            # walk up to the first ancestor that reaches it.
+            here = pathlib.Path(__file__).resolve().parent
+            path = None
+            for anc in (here, *here.parents):
+                for cand in (anc / "scripts" / "runner" / "engine_switch.py",
+                             anc / "templates" / "role-library" / "presentations"
+                             / "scripts" / "runner" / "engine_switch.py"):
+                    if cand.is_file():
+                        path = cand
+                        break
+                if path is not None:
+                    break
+            if path is None:
+                raise FileNotFoundError("engine_switch.py")
+            spec = importlib.util.spec_from_file_location(
+                "engine_switch_for_writer", str(path))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _ENGINE_SWITCH_MOD = mod
+        except Exception:  # noqa: BLE001 -- missing switch file: old is the default
+            _ENGINE_SWITCH_MOD = None
+    if _ENGINE_SWITCH_MOD is None:
+        return True
+    return _ENGINE_SWITCH_MOD.engine() != "new"
 
 _PEOPLE_WHO_WORDS = {"mostly_women": "Mostly women", "mostly_men": "Mostly men",
                      "even_mix": "An even mix of women and men"}
@@ -652,9 +732,9 @@ def _settle_new_set(intake: dict) -> None:
         pre["REPRESENTATION_MIX"] = _PEOPLE_WHO_WORDS[said["people_who"]]
         derived["REPRESENTATION_MIX"] = {"source": "people_who", "rule": (
             "The person's own pick for who is in the pictures.")}
-    stated = _STATED_TIME_RE.search(str(said.get("offer_stack") or ""))
+    stated = stated_time_duration(said.get("offer_stack"))
     if stated and not brief.get("TIME_TO_RESULT"):
-        brief["TIME_TO_RESULT"] = stated.group(1)
+        brief["TIME_TO_RESULT"] = stated
         derived["TIME_TO_RESULT"] = {"source": "offer_stack", "rule": (
             "The time the person stated in what the buyer gets.")}
 
@@ -746,6 +826,20 @@ def validate_intake_completeness(intake: dict) -> list:
     for path in required_fields_for(intake):
         if read_canonical(intake, path) is None:
             missing.append(path)
+    # M8: the time to result is required only for a deck with an offer, only
+    # while today's engine makes the decks, and only when no time was stated
+    # (a stated time was already derived into TIME_TO_RESULT by
+    # _settle_new_set; the offer_stack check covers a record validated
+    # before migration). With the switch on new it is never required.
+    goal = read_canonical(intake, "intake.json.goal")
+    if goal in NEW_SET_GOALS:
+        signature = read_canonical(
+            intake, "pre_presentation_capture.PRESENTATION_TYPE") == "signature"
+        if (goal == "buy_offer" or signature) and _engine_is_old() \
+                and read_canonical(intake, "deck_brief.TIME_TO_RESULT") is None \
+                and not stated_time_duration(
+                    read_canonical(intake, "deck_brief.OFFER_STACK")):
+            missing.append("deck_brief.TIME_TO_RESULT")
     return missing
 
 
@@ -1206,6 +1300,18 @@ def _promote_anti_fabrication_fields(intake: dict) -> dict:
             val = raw.get("value") if isinstance(raw, dict) else raw
         if val:
             intake[qid] = val
+    # extracted_substance rides the same way: build_deck's _chk_mode reads it
+    # at the record root, while the intake files the person's answer nested
+    # under pre_presentation_capture. Relocate the person's own words (never
+    # invent one) beside the fields above.
+    if not intake.get("extracted_substance"):
+        pre = intake.get("pre_presentation_capture") or {}
+        val = pre.get("EXTRACTED_SUBSTANCE") or brief.get("EXTRACTED_SUBSTANCE")
+        if not val:
+            raw = answers.get("extracted_substance")
+            val = raw.get("value") if isinstance(raw, dict) else raw
+        if val:
+            intake["extracted_substance"] = val
     return intake
 
 

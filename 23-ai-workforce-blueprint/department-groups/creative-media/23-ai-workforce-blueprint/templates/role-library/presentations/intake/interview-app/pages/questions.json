@@ -245,17 +245,17 @@
       "prompt": "Paste the link.",
       "storeOn": "pre_presentation_capture.EXTRACTED_SUBSTANCE",
       "conditional_on": {
-        "id": "source_kind",
+        "id": "presentation_type",
         "in": [
-          "upload_file",
-          "paste_link",
-          "talk_it_out"
+          "content_personal",
+          "content_general"
         ]
       },
       "box_prompts": {
         "upload_file": "Paste a link to your file. Or send the file to your assistant in chat, and type its name here.",
         "paste_link": "Paste the link.",
-        "talk_it_out": "Tell me the main things you want to say."
+        "talk_it_out": "Tell me the main things you want to say.",
+        "start_fresh": "Tell me the main things you want to say."
       }
     },
     {
@@ -596,6 +596,27 @@
       "required": true,
       "prompt": "When and how this answer was given",
       "storeOn": "intake.offer_stack_tap"
+    },
+    {
+      "id": "time_to_result",
+      "order": 15.2,
+      "kind": "text",
+      "short": true,
+      "required": false,
+      "label": "How soon the result comes",
+      "prompt": "How soon does your buyer see the result?",
+      "help": "A rough time is fine.",
+      "storeOn": "deck_brief.TIME_TO_RESULT",
+      "conditional_on": {
+        "id": "needs_offer",
+        "equals": "yes"
+      },
+      "no_recommendation": "Only you know how soon the result comes, so I show two examples.",
+      "examples": [
+        "about 2 weeks",
+        "in 8 weeks"
+      ],
+      "why": "The deck states how long the result takes."
     },
     {
       "id": "proof",

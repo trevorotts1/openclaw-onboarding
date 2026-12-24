@@ -24,6 +24,9 @@ async function mint(worker, env, { runId, presentationId, payload }) {
   return invoke(worker, env, "POST", "/api/sessions", { token: ADMIN, body });
 }
 
+// M8: a new-set session is handed the imported rows minus time_to_result.
+const handedNew = (set) => set.questions.filter((q) => q.id !== "time_to_result");
+
 async function readIntake(worker, env, minted) {
   const res = await invoke(worker, env, "GET",
     "/api/intake?id=" + encodeURIComponent(minted.intake_session_id)
@@ -60,7 +63,7 @@ test("U47-AT61: an old-set session stays on its old questions, a new session get
   const oldQs = await oldQuestions();
   const newSet = newQuestionSet();
   assert.equal(oldQs.length, 28);
-  assert.equal(newSet.questions.length, 51);
+  assert.equal(newSet.questions.length, 52);
   assert.equal(newQuestionSet().questions.some((q) => q.id === "look"), true);
   try {
     // ---- before the change: the safe deployment (plain deploy, var "old") ----
@@ -121,7 +124,8 @@ test("U47-AT61: an old-set session stays on its old questions, a new session get
     g = await invoke(worker, env, "GET", "/api/sessions/" + newTok);
     assert.equal(g.status, 200);
     assert.equal(g.json.questions.length, 51);
-    assert.deepEqual(g.json.questions, newSet.questions, "a new session gets pages/questions.json");
+    assert.equal(g.json.engine, "new", "the new-set session hands its engine word to the page");
+    assert.deepEqual(g.json.questions, handedNew(newSet), "a new session gets pages/questions.json minus the M8 time row");
     assert.ok(g.json.questions.some((q) => q.id === "look"));
     page = await invoke(worker, env, "GET", "/s/" + newTok);
     assert.equal(page.status, 200);
@@ -155,7 +159,7 @@ test("U47-AT61: an old-set session stays on its old questions, a new session get
     // (b) the new-set session: still shows the new set and submits through the page.
     g = await invoke(worker, env, "GET", "/api/sessions/" + newTok);
     assert.equal(g.status, 200);
-    assert.deepEqual(g.json.questions, newSet.questions, "the new-set session keeps its new questions after rollback");
+    assert.deepEqual(g.json.questions, handedNew(newSet), "the new-set session keeps its new questions after rollback");
     page = await invoke(worker, env, "GET", "/s/" + newTok);
     assert.equal(page.status, 200);
     assert.ok(page.text.includes("data-look-sig"));
@@ -207,7 +211,7 @@ test("U47 copy first: a version upload is tried as a copy without touching the l
     const copyMint = await mint(copyWorker, copyEnv, { runId: "u47-copy", presentationId: "pres-copy", payload: oldPayload(oldQs) });
     assert.equal(copyMint.status, 201, copyMint.text);
     const copyG = await invoke(copyWorker, copyEnv, "GET", "/api/sessions/" + copyMint.json.token);
-    assert.deepEqual(copyG.json.questions, newSet.questions, "the copy already behaves like go-live");
+    assert.deepEqual(copyG.json.questions, handedNew(newSet), "the copy already behaves like go-live");
 
     // The live deployment was not touched by the copy test.
     const liveWorker = await loadWorker(liveBefore);
@@ -225,7 +229,7 @@ test("U47 copy first: a version upload is tried as a copy without touching the l
     let env = makeEnv(currentDeployment(stateDir), store);
     const promoted = await mint(worker, env, { runId: "u47-promoted", presentationId: "pres-promoted", payload: oldPayload(oldQs) });
     assert.equal(promoted.status, 201);
-    assert.deepEqual((await invoke(worker, env, "GET", "/api/sessions/" + promoted.json.token)).json.questions, newSet.questions);
+    assert.deepEqual((await invoke(worker, env, "GET", "/api/sessions/" + promoted.json.token)).json.questions, handedNew(newSet));
 
     // The other one-command go-back (deploy with the switch old) restores old behaviour.
     r = runWrangler(stateDir, workerCwd, ["deploy", "--var", "INTAKE_NEW_SESSION_SET:old"]);
@@ -239,7 +243,7 @@ test("U47 copy first: a version upload is tried as a copy without touching the l
     // the already-promoted new-set session still opens on the rolled-back worker
     const still = await invoke(worker, env, "GET", "/api/sessions/" + promoted.json.token);
     assert.equal(still.status, 200);
-    assert.deepEqual(still.json.questions, newSet.questions);
+    assert.deepEqual(still.json.questions, handedNew(newSet));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -280,13 +284,14 @@ test("U47 failure paths: old mode still refuses a bad payload, new mode does not
     res = await mint(worker, env, { runId: "u47-nopayload", presentationId: "pres-nopayload" });
     assert.equal(res.status, 201, res.text);
     const g = await invoke(worker, env, "GET", "/api/sessions/" + res.json.token);
-    assert.deepEqual(g.json.questions, newSet.questions);
-    assert.equal(newSet.questions.length, 51);
+    assert.deepEqual(g.json.questions, handedNew(newSet));
+    assert.equal(g.json.questions.length, 51, "handed out minus the M8 time row");
+    assert.equal(newSet.questions.length, 52);
     // and an old payload is simply replaced, not merged
     res = await mint(worker, env, { runId: "u47-old2", presentationId: "pres-old2", payload: oldPayload(oldQs) });
     assert.equal(res.status, 201);
     const g2 = await invoke(worker, env, "GET", "/api/sessions/" + res.json.token);
-    assert.deepEqual(g2.json.questions, newSet.questions);
+    assert.deepEqual(g2.json.questions, handedNew(newSet));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

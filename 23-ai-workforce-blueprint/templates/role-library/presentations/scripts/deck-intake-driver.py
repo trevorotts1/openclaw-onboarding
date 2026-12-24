@@ -572,6 +572,51 @@ def _intake_writer_module():
     return _INTAKE_WRITER_MODULE
 
 
+_ENGINE_SWITCH_MODULE = None
+_ENGINE_SWITCH_TRIED = False
+
+
+def _engine_is_old() -> bool:
+    """True while today's engine makes the decks -- runner/engine_switch.py,
+    called not edited. Loading the file directly avoids importing the runner
+    package (and everything its __init__ might pull in) for one env read."""
+    global _ENGINE_SWITCH_MODULE, _ENGINE_SWITCH_TRIED
+    if not _ENGINE_SWITCH_TRIED:
+        _ENGINE_SWITCH_TRIED = True
+        try:
+            import importlib.util as _ilu
+            path = SCRIPTS_DIR / "runner" / "engine_switch.py"
+            spec = _ilu.spec_from_file_location("engine_switch_for_driver", str(path))
+            mod = _ilu.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _ENGINE_SWITCH_MODULE = mod
+        except Exception:  # noqa: BLE001 -- no switch file: old is today's default
+            _ENGINE_SWITCH_MODULE = None
+    if _ENGINE_SWITCH_MODULE is None:
+        return True
+    return _ENGINE_SWITCH_MODULE.engine() != "new"
+
+
+def _has_offer(answers: Dict[str, Any]) -> bool:
+    """The one offer rule (the same predicate that sets pitch_included)."""
+    return (answers.get("needs_offer") == "yes"
+            or answers.get("goal") == "buy_offer"
+            or answers.get("presentation_type") == "signature")
+
+
+def _stated_offer_time(answers: Dict[str, Any]) -> Optional[str]:
+    iw = _intake_writer_module()
+    return iw.stated_time_duration(answers.get("offer_stack"))
+
+
+def _time_question_active(answers: Dict[str, Any]) -> bool:
+    """M8: the time question is shown and required only when all three hold:
+    a deck with an offer, today's engine making the decks, and no time
+    already stated in the offer list."""
+    return (_has_offer(answers) and _engine_is_old()
+            and not _stated_offer_time(answers))
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -672,6 +717,8 @@ def _auto_row_value(row: Dict[str, Any], answers: Dict[str, Any],
 
 
 def _row_is_active(row: Dict[str, Any], answers: Dict[str, Any]) -> bool:
+    if row.get("id") == "time_to_result":
+        return _time_question_active(answers)
     should, _reason = should_ask(row, answers)
     return should
 
@@ -698,6 +745,20 @@ def _next_visible_row(entries: Dict[str, Any], rows: List[Dict[str, Any]],
                                 "source": "derived", "answered_at": now,
                                 "normalized": val, "answer": str(val)}
                 answers[qid] = val
+                progressed = True
+                changed = True
+                continue
+            if qid == "time_to_result" and _has_offer(answers) \
+                    and _engine_is_old() and _stated_offer_time(answers):
+                # A time was already stated in the offer list: the question is
+                # not asked. Record the same empty answer the page posts for
+                # this row, so both doors write the same intake file; the
+                # writer derives the stated time from the offer list.
+                now = _now_iso()
+                entries[qid] = {"value": "", "validated": True,
+                                "source": "derived", "answered_at": now,
+                                "normalized": "", "answer": ""}
+                answers[qid] = ""
                 progressed = True
                 changed = True
                 continue
@@ -793,9 +854,24 @@ def _normalize_new_answer(row: Dict[str, Any], text: Any,
         rec = _rec_state(row, answers)
         raw = str(rec["value"]) if rec else "none"
     if raw == "":
+        if qid == "named_methodology" and _has_offer(answers):
+            return None, ("For a deck with an offer I need the name of what "
+                          "you teach -- type a name, or type \"It has no "
+                          "name. Go on without one.\" if it has no name.")
+        if qid == "time_to_result" and _time_question_active(answers):
+            return None, ("I need a rough time here -- for example, about "
+                          "2 weeks. How soon your buyer sees the result is "
+                          "written on the deck, and without a time the "
+                          "build stops later.")
         if required:
             return None, "an answer is required"
         return "", None
+    if qid == "time_to_result" and _time_question_active(answers) \
+            and not _intake_writer_module().has_time_duration(raw):
+        return None, ("I need a rough time here -- for example, about "
+                      "2 weeks. How soon your buyer sees the result is "
+                      "written on the deck, and without a time the "
+                      "build stops later.")
     if qid == "cta_action":
         goal = answers.get("goal")
         parent = rows_by_id.get("goal") or {}

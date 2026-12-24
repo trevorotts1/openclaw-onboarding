@@ -51,6 +51,17 @@ for (let i = 0; i < 100; i++) {
   if (err) throw new Error("page error at " + q.id + ": " + err.textContent);
 }
 if (!p.isPlan()) throw new Error("did not reach the plan screen");
+/* A plan-screen answer the plan names (the method name for an offer deck):
+   open its line, type, and save, exactly as a person would. */
+if (plan.named_methodology && plan.named_methodology.type !== undefined) {
+  const nameRow = findIn(p.stage, (e) => hasClass(e, "plan-row") && e.textContent.includes("What you teach:"));
+  if (!nameRow || nameRow.getAttribute("role") !== "button") throw new Error("method name line is not tappable on the plan: " + p.txt().slice(0, 300));
+  nameRow.click();
+  await until(() => promptEl() && promptEl().innerHTML.includes("call the way you teach"), "name editor");
+  p.typeInto(plan.named_methodology.type);
+  findIn(p.stage, (e) => e.tagName === "BUTTON" && hasClass(e, "primary")).click();
+  await until(() => p.isPlan(), "plan again");
+}
 const go = findIn(p.stage, (e) => e.tagName === "BUTTON" && hasClass(e, "primary")
   && e.textContent.includes("BUILD IT"));
 if (!go) throw new Error("no BUILD IT button: " + p.txt().slice(0, 300));

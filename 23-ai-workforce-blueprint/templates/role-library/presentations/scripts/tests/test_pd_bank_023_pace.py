@@ -43,6 +43,7 @@ OVERRIDES = {
     "offer_stack": "course",
     "proof": "wins",
     "run_mode": "standard",
+    "time_to_result": "about 2 weeks",  # M8 selling deck with no stated time
 }
 
 

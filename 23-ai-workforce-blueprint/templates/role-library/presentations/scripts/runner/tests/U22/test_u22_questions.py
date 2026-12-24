@@ -13,13 +13,17 @@ REASONS = ("sales_checkout_declined_reason", "vsl_page_declined_reason",
            "email_sequences_declined_reason", "motion_graphics_declined_reason")
 
 
-def counted(kind, goal):
-    """The counted questions one person is asked, in order."""
+def counted(kind, goal, stated=True):
+    """The counted questions one person is asked, in order. `stated` says
+    whether the offer list already states a time (M8): with no stated time
+    and today's engine, an offer deck is asked the one extra question."""
     said = {"presentation_type": kind, "goal": goal,
             "needs_offer": "yes" if goal == "buy_offer" or kind == "signature" else "no"}
     out = []
     for q in sorted(QUESTIONS, key=lambda q: q["order"]):
         if q.get("with") or q.get("screen") or q.get("hidden"):
+            continue
+        if q["id"] == "time_to_result" and stated:
             continue
         cond = q.get("conditional_on")
         if cond and said[cond["id"]] != cond["equals"]:
@@ -33,6 +37,14 @@ def test_at25_four_paths_have_12_16_19_and_20_questions():
     assert len(counted("from_scratch", "buy_offer")) == 16
     assert len(counted("signature", "just_learn")) == 19
     assert len(counted("signature", "buy_offer")) == 20
+    # M8: no time stated in the offer list adds the one question to the
+    # three paths that carry an offer; the simple deck is unchanged.
+    assert len(counted("from_scratch", "book_call", stated=False)) == 12
+    assert len(counted("from_scratch", "buy_offer", stated=False)) == 17
+    assert len(counted("signature", "just_learn", stated=False)) == 20
+    assert len(counted("signature", "buy_offer", stated=False)) == 21
+    assert counted("from_scratch", "buy_offer", stated=False).index(
+        "time_to_result") == counted("from_scratch", "buy_offer").index("offer_stack") + 1
 
 
 def test_at25_the_look_is_always_the_last_question():
@@ -47,7 +59,7 @@ def test_at25_every_question_is_recommended_or_says_why_not():
                 and not q.get("recommended") and not q.get("no_recommendation")]
     assert unmarked == []
     no_rec = [q for q in QUESTIONS if q.get("no_recommendation")]
-    assert [q["id"] for q in no_rec] == ["topic", "story"]
+    assert [q["id"] for q in no_rec] == ["topic", "time_to_result", "story"]
     assert all(len(q["examples"]) == 2 for q in no_rec)
     assert all(q.get("why") for q in QUESTIONS if q.get("recommended"))
 
@@ -118,7 +130,10 @@ def test_at62a_each_old_id_is_in_the_map_exactly_once():
 def test_nothing_derived_or_dropped_is_still_required():
     rules = FIELDS["new_set_required"]
     required = {p for group in rules.values() for p in group}
-    for path in ("deck_brief.NAMED_METHODOLOGY", "deck_brief.TRANSFORMATION_PROMISE",
+    # NAMED_METHODOLOGY is required again for a deck with an offer; the time
+    # to result stays out of the static sets (its requirement is conditional
+    # on the engine switch and a stated time, enforced box-side).
+    for path in ("deck_brief.TRANSFORMATION_PROMISE",
                  "deck_brief.TIME_TO_RESULT", "pre_presentation_capture.EXTRACTED_SUBSTANCE"):
         assert path not in required
     assert not [p for p in required if "DECLINED" in p]

@@ -131,10 +131,21 @@ class TestPagesAntiFabricationQuestions:
         assert q.get("none_label") == "It has no name. Go on without one."
         assert q.get("recommended") == {"from": "draft"}
 
-    def test_there_is_no_time_to_result_question(self):
+    def test_time_to_result_is_the_one_m8_question(self):
+        # M8 (2026-12-24): exactly one time question, right after the offer
+        # list, in the owner's words. When it is asked (offer deck, switch
+        # on old, no stated time) is enforced by the doors + writer.
         pages = _load_pages()
-        ids = {q.get("id") for q in pages.get("questions", [])}
-        assert "time_to_result" not in ids
+        rows = pages.get("questions", [])
+        times = [q for q in rows if q.get("id") == "time_to_result"]
+        assert len(times) == 1
+        q = times[0]
+        assert q.get("prompt") == "How soon does your buyer see the result?"
+        assert q.get("storeOn") == "deck_brief.TIME_TO_RESULT"
+        assert q.get("required") is False
+        assert q.get("conditional_on") == {"id": "needs_offer", "equals": "yes"}
+        stack = _question(pages, "offer_stack")
+        assert stack.get("order") < q.get("order") < _question(pages, "proof").get("order")
 
     def test_named_methodology_store_target_is_the_row_storeon(self):
         pages = _load_pages()

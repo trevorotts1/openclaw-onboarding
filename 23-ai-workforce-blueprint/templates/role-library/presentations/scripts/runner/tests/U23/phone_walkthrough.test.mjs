@@ -362,7 +362,8 @@ test("AT52 simple deck (12 questions): every screen fits 375 x 667 and carries t
 test("AT52 selling deck (16 questions): every screen fits 375 x 667 and carries the look rules", async () => {
   await walkPath({
     name: "selling", runId: "u23-selling", expectedIds: SELLING_IDS, steps: SELLING_STEPS,
-    totalFor: (ans) => (ans.has("goal") ? 16 : 12),
+    // M8: 17 until the offer list (which states a time) is answered, then 16.
+    totalFor: (ans) => (!ans.has("goal") ? 12 : ans.has("offer_stack") ? 16 : 17),
     recVals: { ...COMMON_REC, duration_min: "45 minutes",
       deliverables: "Speaker script and teleprompter, Voice recording of the talk, Workbook, Video of the talk (also your video sales letter), Sales page and checkout page, Video sales letter page" },
     planTagged: [...COMMON_PLAN_TAGGED, "Pages", "Voice", "Pace"],
@@ -375,7 +376,8 @@ test("AT52 selling deck (16 questions): every screen fits 375 x 667 and carries 
 test("AT52 Signature talk that does not sell (19 questions): every screen fits 375 x 667 and carries the look rules", async () => {
   await walkPath({
     name: "signature-19", runId: "u23-sig19", expectedIds: SIG_IDS, steps: SIG_STEPS,
-    totalFor: (ans) => (ans.has("presentation_type") ? 19 : 12),
+    // M8: 20 until the offer list states its time, then the true 19.
+    totalFor: (ans) => (!ans.has("presentation_type") ? 12 : ans.has("offer_stack") ? 19 : 20),
     recVals: { ...COMMON_REC, duration_min: "90 minutes", deliverables: "Speaker script and teleprompter, Workbook" },
     planTagged: COMMON_PLAN_TAGGED,
     expectAnswers: { presentation_type: "signature", goal: "just_learn", duration_min: "90",
@@ -390,7 +392,10 @@ test("AT52 Signature talk that does not sell (19 questions): every screen fits 3
 test("AT52 Signature talk that sells (20 questions): every screen fits 375 x 667 and carries the look rules", async () => {
   await walkPath({
     name: "signature-20", runId: "u23-sig20", expectedIds: SIG_SELL_IDS, steps: SIG_SELL_STEPS,
-    totalFor: (ans) => (!ans.has("presentation_type") ? 12 : ans.has("goal") ? 20 : 19),
+    // M8: before the goal, the planned Signature path carries the possible
+    // time question (20); after a selling goal it is 21 until the offer list
+    // states its time, then the true 20.
+    totalFor: (ans) => (!ans.has("presentation_type") ? 12 : !ans.has("goal") ? 20 : ans.has("offer_stack") ? 20 : 21),
     recVals: { ...COMMON_REC, duration_min: "90 minutes",
       deliverables: "Speaker script and teleprompter, Voice recording of the talk, Workbook, Video of the talk (also your video sales letter), Sales page and checkout page, Video sales letter page" },
     planTagged: [...COMMON_PLAN_TAGGED, "Pages", "Voice", "Pace"],

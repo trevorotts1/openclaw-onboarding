@@ -140,7 +140,7 @@ test("AT62(b)(c) + AT7: the box drafts, the person taps once each, the prover pa
       presentation_type: { pick: "My Signature talk" },
       topic: { type: "A calm home for busy families" }, audience: { type: "busy parents, 30 to 50" },
       goal: { pick: "Just learn" },
-      source_kind: { pick: "Talk it out", box: "I teach parents to set one goal, build one habit, and check it weekly." },
+      source_kind: { pick: "Talk it out" },  // no substance box for Signature (see SIG_STEPS)
     }, "people_in_pictures");
     const first = await box(ask);
     assert.deepEqual(first.made.sort(), ["pain_points", "teaching_steps", "title"]);
@@ -167,7 +167,8 @@ test("AT62(b)(c) + AT7: the box drafts, the person taps once each, the prover pa
 
     // second sitting: one tap on every draft and every on-file answer; only the story is typed
     const taps = await walk(await open(h, token), {
-      story: { type: "I was broke and scared. I learned to plan. Now my house is calm." } }, "signature_frame");
+      story: { type: "I was broke and scared. I learned to plan. Now my house is calm." },
+      time_to_result: { type: "about 2 weeks" } }, "signature_frame");  // M8, after offer_stack
     assert.deepEqual(Object.keys(taps).filter((id) => taps[id].typed), ["story"]);
     assert.ok(taps.pain_points.button.includes("Yes, use these") && taps.teaching_steps.button.includes("Yes, use these"));
     assert.ok(taps.offer_name.screen.includes("The Momentum Method") && taps.brand_primary.screen.includes("On file: navy and gold"));
@@ -308,10 +309,14 @@ const SIG_STEPS = {
   topic: { type: "A calm home for busy families" },
   audience: { type: "busy parents, 30 to 50" },
   goal: { pick: "Just learn" },
-  source_kind: { pick: "Talk it out", box: "I teach parents to set one goal, build one habit, and check it weekly." },
+  // No extracted_substance box here: that box is content-deck only since
+  // 8664f24c0 (canonical condition intake_fields.js:147), never drawn for a
+  // Signature talk -- the story/pain/steps answers carry the material.
+  source_kind: { pick: "Talk it out" },
   offer_name: { type: "The Momentum Method" },
   final_price: { type: "497" },
   offer_stack: { type: "The course and weekly calls" },
+  time_to_result: { type: "about 2 weeks" },  // M8: Signature offer, no stated time
 };
 
 test("helpers reload before drafted questions, the look screen and the plan screen", async () => {
@@ -328,7 +333,8 @@ test("helpers reload before drafted questions, the look screen and the plan scre
       { key: "a", label: "Warm calm" }, { key: "b", label: "Bright bold" }, { key: "c", label: "Dark moody" }] },
     plan: { cost_guess: "about 42 dollars" },
   };
-  await walk(p, { offer_stack: { type: "The course and weekly calls" } }, "pain_points");
+  await walk(p, { offer_stack: { type: "The course and weekly calls" },
+    time_to_result: { type: "about 2 weeks" } }, "pain_points");  // M8, after offer_stack
   assert.ok(p.txt().includes("Late worry one"), "the late pain-points draft shows when its question is drawn: " + p.txt());
   assert.ok(p.primaryBtn().textContent.includes("Yes, use these"), p.primaryBtn().textContent);
   await walk(p, { story: { type: "I was broke and scared. I learned to plan." } }, "teaching_steps");

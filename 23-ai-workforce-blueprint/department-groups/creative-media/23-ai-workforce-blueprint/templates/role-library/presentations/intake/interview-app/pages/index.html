@@ -284,7 +284,7 @@
       {"id":"tone","order":5,"kind":"multi","max_picks":2,"joiner":" + ","required":true,"label":"Feel","prompt":"How should it feel?","storeOn":"deck_brief.TONE","allowed_values":["Inspirational","Tough Love","Challenger","Teacher","Storyteller","High-Energy","Calm Premium"],"recommended":"Teacher + Storyteller","help":"You may pick 2.","why":"People remember a lesson best when it comes with a story."},
       {"id":"duration_min","order":6,"kind":"integer","required":true,"label":"Length","prompt":"How long will you talk?","storeOn":"deck_brief.DURATION_MIN","allowed_values":["10","20","45","60","90"],"value_labels":{"10":"10 minutes","20":"20 minutes","45":"45 minutes","60":"60 minutes","90":"90 minutes"},"value_help":{"10":"10 to 15 slides","20":"20 to 28 slides","45":"45 to 60 slides","60":"60 to 80 slides","90":"100 or more slides"},"recommended":"45","recommended_when":[{"id":"presentation_type","equals":"signature","value":"90"}],"why":"This sets how many slides I make."},
       {"id":"source_kind","order":7,"kind":"enum","required":true,"label":"Build from","prompt":"Do you have something I should build from?","storeOn":"intake.source_kind","allowed_values":["upload_file","paste_link","talk_it_out","start_fresh"],"value_labels":{"upload_file":"Upload a file","paste_link":"Paste a link","talk_it_out":"Talk it out","start_fresh":"No, start fresh"},"recommended":"start_fresh","recommended_when":[{"id":"presentation_type","in":["content_personal","content_general"],"value":"upload_file"}],"why":"Your own words and facts make the talk stronger."},
-      {"id":"extracted_substance","order":7.1,"kind":"text","required":true,"with":"source_kind","label":"Your material","prompt":"Paste the link.","storeOn":"pre_presentation_capture.EXTRACTED_SUBSTANCE","conditional_on":{"id":"source_kind","in":["upload_file","paste_link","talk_it_out"]},"box_prompts":{"upload_file":"Paste a link to your file. Or send the file to your assistant in chat, and type its name here.","paste_link":"Paste the link.","talk_it_out":"Tell me the main things you want to say."}},
+      {"id":"extracted_substance","order":7.1,"kind":"text","required":true,"with":"source_kind","label":"Your material","prompt":"Paste the link.","storeOn":"pre_presentation_capture.EXTRACTED_SUBSTANCE","conditional_on":{"id":"presentation_type","in":["content_personal","content_general"]},"box_prompts":{"upload_file":"Paste a link to your file. Or send the file to your assistant in chat, and type its name here.","paste_link":"Paste the link.","talk_it_out":"Tell me the main things you want to say.","start_fresh":"Tell me the main things you want to say."}},
       {"id":"people_in_pictures","order":8,"kind":"enum","required":true,"label":"People in pictures","prompt":"Who should be in the pictures?","storeOn":"intake.people_in_pictures","allowed_values":["me","audience","me_and_audience","no_people"],"value_labels":{"me":"Me (add 1 to 3 photos)","audience":"People who look like my audience","me_and_audience":"Me and people like my audience","no_people":"No people, just design"},"recommended":"me_and_audience","why":"People trust a talk when they can see you and see themselves."},
       {"id":"image_links","order":8.1,"kind":"image_links","max_links":3,"required":false,"with":"people_in_pictures","label":"Your photos","prompt":"Paste links to 1 to 3 photos of you.","storeOn":"deck_brief.IMAGE_LINKS","conditional_on":{"id":"people_in_pictures","in":["me","me_and_audience"]}},
       {"id":"people_who","order":8.2,"kind":"enum","required":true,"with":"people_in_pictures","label":"Who are they?","prompt":"Who are they?","storeOn":"intake.people_who","conditional_on":{"id":"people_in_pictures","in":["audience","me_and_audience"]},"allowed_values":["mostly_women","mostly_men","even_mix","match_audience"],"value_labels":{"mostly_women":"Mostly women","mostly_men":"Mostly men","even_mix":"An even mix","match_audience":"Match the audience I described"},"recommended":"match_audience","why":"The pictures should look like the people in the room."},
@@ -304,6 +304,7 @@
       {"id":"final_price_tap","order":14.3,"kind":"text","with":"final_price","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.final_price_tap"},
       {"id":"offer_stack","order":15,"kind":"text","required":true,"label":"What the buyer gets","prompt":"What does the buyer get? List it.","signature_note":"A Signature talk always ends with your offer, so I need three quick answers about it.","storeOn":"deck_brief.OFFER_STACK","conditional_on":{"id":"needs_offer","equals":"yes"},"recommended":{"from":"on_file"},"why":"People buy when they can see all they get."},
       {"id":"offer_stack_tap","order":15.1,"kind":"text","with":"offer_stack","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.offer_stack_tap"},
+      {"id":"time_to_result","order":15.2,"kind":"text","short":true,"required":false,"label":"How soon the result comes","prompt":"How soon does your buyer see the result?","help":"A rough time is fine.","storeOn":"deck_brief.TIME_TO_RESULT","conditional_on":{"id":"needs_offer","equals":"yes"},"no_recommendation":"Only you know how soon the result comes, so I show two examples.","examples":["about 2 weeks","in 8 weeks"],"why":"The deck states how long the result takes."},
       {"id":"proof","order":16,"kind":"text","required":true,"label":"Proof","prompt":"What proof do you have? Wins, numbers, kind words.","storeOn":"deck_brief.PROOF_ASSETS","conditional_on":{"id":"goal","equals":"buy_offer"},"quick":{"value":"None yet. Use my story instead.","label":"None yet. Use my story instead."},"recommended":"None yet. Use my story instead.","why":"A true story is proof too."},
       {"id":"pain_points","order":17,"kind":"text","required":true,"label":"What keeps them up","prompt":"What keeps your audience up at night? Give me 3.","storeOn":"intake.pain_points","conditional_on":{"id":"presentation_type","equals":"signature"},"recommended":{"from":"draft"},"accept_label":"Yes, use these","why":"I drafted these from what you told me."},
       {"id":"pain_points_tap","order":17.1,"kind":"text","with":"pain_points","hidden":true,"required":true,"prompt":"When and how this answer was given","storeOn":"intake.pain_points_tap"},
@@ -978,6 +979,7 @@
           QUESTIONS = res.questions;
           TOTAL = QUESTIONS.length;
         }
+        if (res.engine) NEW.engine = res.engine;
         OLD_MODE = !QUESTIONS.some(function (q) { return q.screen || q.with || q.hidden; });
         if (!OLD_MODE) {
           afterHelpers(function () {
@@ -1136,7 +1138,8 @@
 
     var NEW = {
       answers: {}, taps: {}, askedAt: {}, plan: {}, planTaps: {}, helpers: {},
-      decisions: [], editing: null, moreLooks: 0, busy: false, planShown: false, tickTimer: null
+      decisions: [], editing: null, moreLooks: 0, busy: false, planShown: false, tickTimer: null,
+      engine: "old"
     };
 
     /* Mirrors the worker's isQuestionActive (lib.js): a condition whose
@@ -1161,9 +1164,37 @@
       return true;
     }
     function activeIn(q, a) {
+      if (q.id === "time_to_result") return timeActive(a);
       if (q.ask_if && !askIfMet(q.ask_if, a)) return false;
       if (q.conditional_on && !condMet(q.conditional_on, a)) return false;
       return true;
+    }
+
+    /* M8, the same rule the chat driver and the box writer enforce: a deck
+       with an offer (needs_offer was filled from the goal / talk kind), today's
+       engine making the decks (NEW.engine, handed over in the session payload;
+       "old" until told otherwise), and no time already stated in the offer
+       list. A programme or access length ("12 weeks of calls") is not a stated
+       time, so the question is still asked there. */
+    function hasOffer(a) {
+      return !!a && (a.needs_offer === "yes" || a.goal === "buy_offer" || a.presentation_type === "signature");
+    }
+    function statedTime(text) {
+      var s = String(text || "");
+      var dur = "(?:(?:just|only|about|under)\\s+)?(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)[\\s-]+(?:day|week|month|hour|session)s?";
+      var res = [
+        new RegExp("\\b(?:in|within)\\s+(" + dur + ")\\b", "i"),
+        new RegExp("\\b(" + dur + ")\\s+(?:to|until)\\s+[^.\\n]{0,40}?\\b(?:clients?|results?|outcomes?|sales?|bookings?)\\b", "i"),
+        new RegExp("\\b(?:results?|outcomes?|first\\s+client)\\b[^.\\n]{0,40}?\\bafter\\s+(" + dur + ")\\b", "i")
+      ];
+      for (var i = 0; i < res.length; i++) if (res[i].test(s)) return true;
+      return false;
+    }
+    function hasDuration(v) {
+      return /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)[\s-]*(?:day|week|month|hour|minute|session)s?\b/i.test(String(v || ""));
+    }
+    function timeActive(a) {
+      return hasOffer(a) && (NEW.engine || "old") === "old" && !statedTime(a && a.offer_stack);
     }
 
     /* The next row the worker expects, in its own order. */
@@ -1189,7 +1220,12 @@
     }
     function countedDone() {
       var n = 0;
-      rowsSorted().forEach(function (q) { if (isCounted(q) && NEW.answers[q.id] !== undefined) n++; });
+      rowsSorted().forEach(function (q) {
+        if (!isCounted(q) || NEW.answers[q.id] === undefined) return;
+        /* The silent empty time answer is posted for order, not counted. */
+        if (q.id === "time_to_result" && !timeActive(NEW.answers)) return;
+        n++;
+      });
       return n;
     }
 
@@ -1332,6 +1368,17 @@
        is kept (loadHelpers still stores it) for the next draw and never
        redraws the screen in front of the person. The load never rejects. */
     function pump() {
+      /* M8 silent skip: a time was already stated in the offer list (or the
+         switch says the new engine), so nobody is asked -- but the empty
+         answer is still posted, in order, so the worker and the chat door
+         (which records the same empty answer) stay in step. */
+      var tq = rowById("time_to_result");
+      if (tq && NEW.answers.time_to_result === undefined && NEW.answers.offer_stack !== undefined
+          && NEW.answers.offer_stack_tap !== undefined
+          && hasOffer(NEW.answers)
+          && ((NEW.engine || "old") !== "old" || statedTime(NEW.answers.offer_stack))) {
+        return postRow(tq, "").then(pump).catch(function () { saveFailed(currentMsg, currentNext); });
+      }
       var q = expected();
       if (!q) { NEW.editing = null; return afterHelpers(renderPlan); }
       if (q.hidden) return postRow(q, autoValue(q)).then(pump).catch(function () { saveFailed(currentMsg, currentNext); });
@@ -1618,6 +1665,11 @@
         if (!answered) {
           var v = nstr(rootValue);
           if (root.required !== false && !v) return null;
+          if (root.id === "time_to_result" && timeActive(viewAnswers()) && !hasDuration(v)) {
+            msg.className = "msg err";
+            msg.textContent = "I need a rough time here — for example, about 2 weeks. How soon your buyer sees the result is written on the deck, and without a time the build stops later.";
+            return null;
+          }
           rowsOut.push({ q: root, value: v });
         }
         var view = viewAnswers();
@@ -1819,7 +1871,7 @@
       r = rowById("transformation_promise");
       if (r) add("The promise", planDisplay(r) ? planDisplay(r) + " (tap to change)" : "(tap to write one)", r);
       r = rowById("named_methodology");
-      if (r && (NEW.answers.presentation_type === "signature" || planDisplay(r))) add("What you teach", planDisplay(r) || "(tap to name it)", r);
+      if (r && (NEW.answers.presentation_type === "signature" || hasOffer(NEW.answers) || planDisplay(r))) add("What you teach", planDisplay(r) || "(tap to name it)", r);
       return lines;
     }
 
@@ -2018,7 +2070,7 @@
       }
       if (row.id === "named_methodology" && row.none_label) {
         var nb = el("button", { class: "ghost", text: row.none_label });
-        nb.onclick = function () { sel.value = "It has no formal name."; sel.tap = { origin: "client", value: sel.value, shown: sel.value, asked_at: isoNow(), at: isoNow() }; if (ta) ta.value = sel.value; };
+        nb.onclick = function () { sel.value = row.none_label; sel.tap = { origin: "client", value: row.none_label, shown: row.none_label, asked_at: isoNow(), at: isoNow() }; if (ta) ta.value = sel.value; };
         field.appendChild(nb);
       }
       var msg = el("div", { class: "msg", role: "alert", "aria-live": "polite" });
@@ -2026,6 +2078,11 @@
       var back = el("button", { class: "ghost", text: "Back" });
       save.onclick = function () {
         if (row.required && !nstr(sel.value)) { msg.className = "msg err"; msg.textContent = "Pick an option first."; return; }
+        if (row.id === "named_methodology" && hasOffer(NEW.answers) && !nstr(sel.value)) {
+          msg.className = "msg err";
+          msg.textContent = "Name what you teach, or tap \"It has no name. Go on without one.\" — I need one of those for a deck with an offer.";
+          return;
+        }
         NEW.plan[row.id] = nstr(sel.value);
         NEW.planTaps[row.id] = sel.tap || { origin: "client", value: nstr(sel.value), shown: nstr(sel.value), asked_at: isoNow(), at: isoNow() };
         renderPlan();
@@ -2112,6 +2169,11 @@
         if (q.hidden) continue;
         var v = planDisplay(q);
         if (q.required && !nstr(v)) { msg.className = "msg err"; msg.textContent = "Pick an option for \"" + (q.label || q.prompt) + "\" first."; return; }
+        if (q.id === "named_methodology" && hasOffer(NEW.answers) && !nstr(v)) {
+          msg.className = "msg err";
+          msg.textContent = "Name what you teach, or tap \"It has no name. Go on without one.\" — I need one of those for a deck with an offer.";
+          return;
+        }
       }
       NEW.busy = true; btn.disabled = true;
       msg.className = "msg"; msg.textContent = "Saving…";
