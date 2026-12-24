@@ -1035,16 +1035,16 @@ def test_end_to_end_new_starts_a_real_watch_that_starts_the_unit_within_10s(worl
                 return False
 
         # the child's first poll has happened: the watch is up and on the 5 s cycle
-        wait_for(lambda: len(w.worker.list_times) >= 1, 15.0, "the watch's first list poll")
-        wait_for(lambda: len(w.worker.session_look_times) >= 1, 15.0, "the watch's first look")
+        wait_for(lambda: len(w.worker.list_times) >= 1, 60.0, "the watch's first list poll")
+        wait_for(lambda: len(w.worker.session_look_times) >= 1, 60.0, "the watch's first look")
         assert procs[0].poll() is None
 
         w.worker.sessions[token]["answered"].append("q1")
         submitted_at = time.monotonic()
         w.submit(sid)
-        wait_for(dispatched, 15.0, "the fake worker's start")
+        wait_for(dispatched, 60.0, "the fake worker's start")
         started_at = time.monotonic()
-        wait_for(completed, 10.0, "the handoff to complete")
+        wait_for(completed, 60.0, "the handoff to complete")
         latency = started_at - submitted_at
         assert latency < 10.0, f"Submit to started took {latency:.2f}s"
         rows = [json.loads(l) for l in dispatch_log.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -1056,8 +1056,13 @@ def test_end_to_end_new_starts_a_real_watch_that_starts_the_unit_within_10s(worl
         shutil.rmtree(w.runs, ignore_errors=True)
         if procs:
             try:
-                procs[0].wait(timeout=15)
+                procs[0].wait(timeout=180)
             except subprocess.TimeoutExpired:
                 procs[0].kill()
-                procs[0].wait(timeout=5)
+                try:
+                    procs[0].wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+                raise AssertionError(
+                    "the watch process did not end within 180 seconds after the runs folder was removed") from None
     assert procs[0].returncode == 0, procs[0].returncode

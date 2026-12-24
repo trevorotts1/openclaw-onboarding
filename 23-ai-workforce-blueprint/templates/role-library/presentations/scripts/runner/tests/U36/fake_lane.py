@@ -8,6 +8,7 @@ saved task id or a tag.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import time
@@ -25,6 +26,30 @@ def plan_for(run_dir):
     return json.loads((Path(run_dir) / "plan" / "outline.json").read_text(encoding="utf-8"))
 
 
+def _read_lines(path):
+    """Whole lines only: ignore just a last line with no line end (writer killed mid-write); a broken line earlier fails."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return []
+    if raw and not raw.endswith(b"\n"):
+        raw = raw[: raw.rfind(b"\n") + 1]
+    return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+
+def _append_line(path, data):
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            os.ftruncate(fd, os.pread(fd, size, 0).rfind(b"\n") + 1)  # drop the torn tail before appending
+        if os.write(fd, data) != len(data):
+            raise OSError("short write on the fake calls log")
+    finally:
+        os.close(fd)
+
+
 class FakeKie:
     """Fake picture service. Every start is added to a file in the run folder, so it outlives a kill."""
 
@@ -33,28 +58,16 @@ class FakeKie:
         self.calls_path = self.root / "calls.jsonl"
 
     def calls(self):
-        try:
-            raw = self.calls_path.read_bytes().splitlines()
-        except OSError:
-            return []
         out = []
-        for line in raw:
-            try:
-                item = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(item, dict):
-                out.append(item)
+        for item in _read_lines(self.calls_path):
+            if not isinstance(item, dict):
+                raise ValueError(f"a line in the fake calls log is not a call: {item!r}")
+            out.append(item)
         return out
 
     def _note(self, **call):
         self.root.mkdir(parents=True, exist_ok=True)
-        data = (json.dumps(call) + "\n").encode("utf-8")
-        fd = os.open(self.calls_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            os.write(fd, data)
-        finally:
-            os.close(fd)
+        _append_line(self.calls_path, (json.dumps(call) + "\n").encode("utf-8"))
 
     def start(self, unit, tag):
         task_id = uuid.uuid4().hex
