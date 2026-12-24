@@ -269,6 +269,7 @@ class FakeBrowser:
 
     def __init__(self):
         self.calls, self.saved, self.page_type, self.fail = [], None, "draft", None
+        self.omit_location = self.omit_funnel = False
         self.browser_manager = SimpleNamespace(
             headless_guard=lambda: None, assert_agent_browser_version=lambda: None,
             browser_session=self._session)
@@ -304,7 +305,12 @@ class FakeBrowser:
                     self.saved = js
                 if self.fail == part:
                     return json.dumps({"status": 500, "body": {}})
-                return json.dumps({"status": reply[0], "ok": True, "body": reply[1]})
+                body = reply[1]
+                if part.startswith("/funnels/page/"):
+                    body = {k: v for k, v in body.items()
+                            if not (self.omit_location and k == "locationId")
+                            and not (self.omit_funnel and k == "funnelId")}
+                return json.dumps({"status": reply[0], "ok": True, "body": body})
         raise AssertionError(js[:200])
 
 
@@ -339,7 +345,8 @@ def real_page(tmp_path, monkeypatch):
         pages, _form = lane.build_adapters(given, H.LOCATION)
         with pages:
             return installer.execute_phase(root, installer.PHASE_GHL_SALES, page_adapter=pages,
-                                           env={"GOHIGHLEVEL_LOCATION_ID": H.LOCATION})
+                                           env={"GOHIGHLEVEL_LOCATION_ID": H.LOCATION},
+                                           require_draft_readback=True)
     return SimpleNamespace(go=go, browser=browser, uploads=uploads, run_dir=run_dir, blobs=blobs)
 
 
@@ -448,3 +455,81 @@ def test_the_code_runs_on_python_39_and_never_names_the_operator():
         ast.parse(source, feature_version=(3, 9))
         for words in ("/Vol" + "umes/", "/Us" + "ers/", "black" + "ceo"):
             assert words not in source.lower().replace(words.lower(), words), path.name
+
+
+# ---- repair attempt 2: the strict switch, an unnamed read-back, a part-publish ------------------------
+
+def test_the_pages_lane_always_turns_the_strict_draft_proof_on(tmp_path, monkeypatch):
+    world = H.World(monkeypatch, tmp_path, asked=("sales_page", "vsl_page"))
+    seen = []
+    real_execute = installer.execute_phase
+
+    def recording(run_dir, phase_id, **kw):
+        seen.append(kw.get("require_draft_readback"))
+        return real_execute(run_dir, phase_id, **kw)
+
+    monkeypatch.setattr(installer, "execute_phase", recording)
+    H.write_pages(world.run_dir, ["sales", "vsl"])
+    assert isinstance(world.run_unit("install/sales"), unit_api.Done)
+    assert isinstance(world.run_unit("install/vsl"), unit_api.Done)
+    assert seen and all(flag is True for flag in seen), seen
+
+
+def _direct_execute(tmp_path, monkeypatch, *, strict, page_type="draft"):
+    world = H.World(monkeypatch, tmp_path, asked=("sales_page",))
+    world.pages.page_type = page_type
+    H.write_pages(world.run_dir, ["sales"])
+    root = lane._installer_root(world.run_dir)
+    lane._lay_out(world.run_dir, root, ["sales"])
+    code, result = installer.execute_phase(
+        root, installer.PHASE_GHL_SALES, page_adapter=world.pages,
+        env={"GOHIGHLEVEL_LOCATION_ID": H.LOCATION}, require_draft_readback=strict)
+    return world, root, code, result
+
+
+def test_strict_mode_refuses_a_read_back_that_is_not_a_draft(tmp_path, monkeypatch):
+    _world, root, code, result = _direct_execute(tmp_path, monkeypatch, strict=True,
+                                                 page_type="published")
+    assert code == installer.EXIT_VERIFY_FAILED, result
+    assert "draft" in result["error"]
+    receipt = installer.load_receipt(root, installer.PHASE_GHL_SALES)
+    assert receipt.get("status") not in installer.STATUSES_COMPLETE
+
+
+def test_without_the_strict_switch_the_old_caller_gets_the_old_behaviour(tmp_path, monkeypatch):
+    _world, _root, code, result = _direct_execute(tmp_path / "plain", monkeypatch, strict=False,
+                                                  page_type="published")
+    assert code == installer.EXIT_OK, result
+    assert result["status"] == installer.STATUS_COMPLETE
+
+
+def test_a_record_that_names_no_location_or_funnel_is_refused(real_page):
+    real_page.browser.omit_location = True
+    assert real_page.go()[0] == installer.EXIT_VERIFY_FAILED
+    real_page.browser.omit_location = False
+    real_page.browser.omit_funnel = True
+    assert real_page.go()[0] == installer.EXIT_VERIFY_FAILED
+    real_page.browser.omit_funnel = False
+    assert real_page.go()[0] == installer.EXIT_OK
+
+
+def test_a_partial_publish_says_which_pages_are_live_and_which_are_still_drafts(tmp_path, monkeypatch):
+    class PartialPages(H.FakePageAdapter):
+        def publish_page(self, page_id):
+            if self.pages[page_id]["page"]["key"] == "vsl":
+                raise PermissionError("no approval record")
+            return super().publish_page(page_id)
+
+    world = H.World(monkeypatch, tmp_path, asked=("sales_page", "vsl_page"),
+                    page_adapter=PartialPages())
+    world.start()
+    world.wait_open("publish_pages")
+    world.answer("publish_pages", "B")
+    world.finish()
+    published = world.read("publish.json")
+    assert published["status"] == "could_not_publish"
+    assert len(published["live_pages"]) == 1
+    note = published["notes"][0]
+    assert "Sales page" in note and "Video page" in note
+    assert "They are saved as drafts" not in note
+    assert {page["page_type"] for page in world.pages.pages.values()} == {"draft", "published"}

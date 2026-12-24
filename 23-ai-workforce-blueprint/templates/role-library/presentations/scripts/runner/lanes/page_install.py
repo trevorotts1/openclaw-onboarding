@@ -49,6 +49,7 @@ from runner.lanes.pages import run_facts  # noqa: E402
 from runner.unit_api import Failed, Unit, UnitFailed  # noqa: E402
 
 ROLES = ("sales", "checkout", "vsl")
+PAGE_LABEL = {"sales": "Sales page", "checkout": "Checkout page", "vsl": "Video page"}
 LANE_FOR_ROLE = {role: "%s_page" % role for role in ROLES}
 PHASE_FOR_ROLE = {"sales": installer.PHASE_GHL_SALES, "checkout": installer.PHASE_GHL_SALES,
                   "vsl": installer.PHASE_GHL_VSL}
@@ -140,8 +141,29 @@ def ask_to_publish(given):
             given.alive()
             out["status"] = "could_not_publish"
             out["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:300])
-            out["notes"].append("I could not publish your pages from here. They are saved as drafts. "
-                                "Open them in Convert and Flow, look them over and press Publish.")
+            if out["live_pages"]:
+                # Some pages went live before the failure: say which are live
+                # and which are still drafts, never that all are drafts.
+                named = {}
+                for done_role in ROLES:
+                    for pid in (_read(given.run_dir, "%s-install.json" % done_role)
+                                .get("page_ids") or {}).values():
+                        named[pid] = PAGE_LABEL[done_role]
+                live = list(dict.fromkeys(named.get(pid, "A page")
+                                          for pid in out["live_pages"]))
+                drafts = [PAGE_LABEL[r] for r in installed
+                          if not (set((_read(given.run_dir, "%s-install.json" % r)
+                                       .get("page_ids") or {}).values())
+                                  & set(out["live_pages"]))]
+                words = ["I could not publish all of your pages from here.",
+                         "Live now: %s." % ", ".join(live)]
+                if drafts:
+                    words.append("Still drafts: %s." % ", ".join(drafts))
+                words.append("Open them in Convert and Flow, look them over and press Publish.")
+                out["notes"].append(" ".join(words))
+            else:
+                out["notes"].append("I could not publish your pages from here. They are saved as drafts. "
+                                    "Open them in Convert and Flow, look them over and press Publish.")
     return given.save(_json(out))
 
 
@@ -189,7 +211,8 @@ def _put_in_as_draft(given, role, roles, location):
         if not ok:  # the checkout page is already in when the sales page's turn put both in
             with pages:
                 _rc, result = installer.execute_phase(root, phase, page_adapter=pages,
-                                                      gate_adapter=gate, env=env)
+                                                      gate_adapter=gate, env=env,
+                                                      require_draft_readback=True)
             ok, detail, data = installer.validate_receipt(root, phase, env=env)
             if not ok:
                 raise UnitFailed(Failed(NOT_IN + " I will try again.",
@@ -215,7 +238,8 @@ def _put_in_form(given, root, pages, gate, env):
     phase = installer.PHASE_FORM_GATE
     ok, detail, data = installer.validate_receipt(root, phase, env=env)
     if not ok:
-        _rc, result = installer.execute_phase(root, phase, page_adapter=pages, gate_adapter=gate, env=env)
+        _rc, result = installer.execute_phase(root, phase, page_adapter=pages, gate_adapter=gate, env=env,
+                                              require_draft_readback=True)
         ok, detail, data = installer.validate_receipt(root, phase, env=env)
         detail = str(result.get("error") or detail)
     if ok:
@@ -446,8 +470,9 @@ class Skill06PageAdapter(installer.PageInstallAdapter):
             raise RuntimeError("the saved page %s does not read back with the words that were sent" % page_id)
         return {"source": "GET /funnels/page/%s" % page_id, "page_id": page_id,
                 "funnel_id": str(record.get("funnelId") or ""),
-                # The read is made inside this location; a record that names another one is refused.
-                "location_id": str(record.get("locationId") or self.location),
+                # The record must name its own location; a record that names
+                # another, or none, is refused downstream. Never default it.
+                "location_id": str(record.get("locationId") or ""),
                 "page_type": str(record.get("pageType") or ""), "page_version": record.get("pageVersion"),
                 "url": str(record.get("url") or ""), "words_match": True}
 

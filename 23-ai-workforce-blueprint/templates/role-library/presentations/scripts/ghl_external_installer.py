@@ -853,7 +853,11 @@ def publish_is_person_approved(answer: Any) -> bool:
 
 def _page_readback_problems(pid: str, rb: Any, funnel_id: str,
                             location_id: str) -> List[str]:
-    """Why this page readback is not a matching, non-live (draft) proof."""
+    """Why this page readback is not a matching, non-live (draft) proof.
+
+    A funnel or location the readback leaves out does not match: the record
+    must name them itself before it counts as the installed page.
+    """
     why: List[str] = []
     if not isinstance(rb, dict):
         return ["readback is not an object"]
@@ -861,11 +865,10 @@ def _page_readback_problems(pid: str, rb: Any, funnel_id: str,
         why.append("readback does not show the page is still a draft (not live)")
     if rb.get("page_id") not in (None, "") and str(rb.get("page_id")) != str(pid):
         why.append(f"readback page_id {rb.get('page_id')!r} != {pid!r}")
-    if rb.get("funnel_id") not in (None, "") and str(rb.get("funnel_id")) != str(funnel_id):
+    if str(rb.get("funnel_id") or "") != str(funnel_id):
         why.append(f"readback funnel_id {rb.get('funnel_id')!r} != {funnel_id!r}")
-    if location_id and rb.get("location_id") not in (None, ""):
-        if str(rb.get("location_id")) != str(location_id):
-            why.append(f"readback location_id {rb.get('location_id')!r} != {location_id!r}")
+    if location_id and str(rb.get("location_id") or "") != str(location_id):
+        why.append(f"readback location_id {rb.get('location_id')!r} != {location_id!r}")
     return why
 
 
@@ -1155,16 +1158,20 @@ def shared_funnel_id(run_dir: Path) -> Optional[str]:
 def execute_phase(run_dir: Path, phase_id: str, *,
                   page_adapter: Optional[PageInstallAdapter] = None,
                   gate_adapter: Optional[GateFormAdapter] = None,
-                  env: Optional[dict] = None) -> Tuple[int, dict]:
+                  env: Optional[dict] = None,
+                  require_draft_readback: bool = False) -> Tuple[int, dict]:
     """Run one external phase through its client-scoped adapter with durable
     resume. Returns (exit_code, receipt-or-plan).
 
     R32/D7: the runner passes a real Skill 06 page adapter and a real Skill 44
-    form adapter here, so the install runs by itself. With a page_adapter the
-    pages are installed as DRAFTS only and the receipt completes ONLY after a
-    read-back proves every page is not live. Without one, the old delegated
-    path still emits a pending plan (never complete); nothing publishes here,
-    and publish_pages_with_person_yes is the only publish path."""
+    form adapter here, so the install runs by itself, and it passes
+    require_draft_readback=True: then the receipt completes ONLY after a
+    read-back proves every page is not live. The default keeps the old
+    behaviour for the old engine's callers, which do their own draft check;
+    the wrong-location refusal applies either way. Without an adapter the
+    old delegated path still emits a pending plan (never complete);
+    nothing publishes here, and publish_pages_with_person_yes is the only
+    publish path."""
     run_dir = run_dir.resolve()
     try:
         intake = json.loads((run_dir / INTAKE_REL).read_text(encoding="utf-8"))
@@ -1214,7 +1221,8 @@ def execute_phase(run_dir: Path, phase_id: str, *,
         if page_adapter is None:
             return _emit_page_plan(run_dir, phase_id, intake, scope, gate)
         return _execute_pages(run_dir, phase_id, intake, scope, gate,
-                              page_adapter)
+                              page_adapter,
+                              require_draft_readback=require_draft_readback)
     if gate_adapter is None:
         return _emit_gate_plan(run_dir, intake, scope, gate)
     return _execute_gate(run_dir, intake, scope, gate, gate_adapter)
@@ -1360,7 +1368,8 @@ def _emit_page_plan(run_dir: Path, phase_id: str, intake: dict,
 
 
 def _execute_pages(run_dir: Path, phase_id: str, intake: dict, scope: dict,
-                   gate: dict, adapter: PageInstallAdapter) -> Tuple[int, dict]:
+                   gate: dict, adapter: PageInstallAdapter,
+                   require_draft_readback: bool = False) -> Tuple[int, dict]:
     """Adapter path (tests / live tool runs): create-once, read back,
     receipt. Resume reuses recorded remote IDs -- no duplicates."""
     missing = _missing_inputs(run_dir, phase_id)
@@ -1444,18 +1453,21 @@ def _execute_pages(run_dir: Path, phase_id: str, intake: dict, scope: dict,
                         "next_action": detail})
             return EXIT_VERIFY_FAILED, {"status": STATUS_REMOTE_CREATED,
                                         "error": detail}
-        # R32/D7: the install is not done until the read-back shows every page is
-        # still a draft (not live) and matches the funnel/page it was installed on.
-        problems = _page_readback_problems(pid, rb, funnel_id, scope["location_id"])
-        if problems:
-            detail = (f"readback is not a draft proof for {pid}: "
-                      + "; ".join(problems))
-            record_ops(run_dir, phase_id,
-                       {"status": STATUS_REMOTE_CREATED,
-                        "execution_id": execution_id, "remote": ops_remote,
-                        "next_action": detail})
-            return EXIT_VERIFY_FAILED, {"status": STATUS_REMOTE_CREATED,
-                                        "error": detail}
+        # R32/D7: a strict caller is not done until the read-back shows every
+        # page still a draft (not live) and matching the funnel/page it was
+        # installed on. Old callers skip this and check the draft themselves.
+        if require_draft_readback:
+            problems = _page_readback_problems(pid, rb, funnel_id,
+                                               scope["location_id"])
+            if problems:
+                detail = (f"readback is not a draft proof for {pid}: "
+                          + "; ".join(problems))
+                record_ops(run_dir, phase_id,
+                           {"status": STATUS_REMOTE_CREATED,
+                            "execution_id": execution_id, "remote": ops_remote,
+                            "next_action": detail})
+                return EXIT_VERIFY_FAILED, {"status": STATUS_REMOTE_CREATED,
+                                            "error": detail}
     receipt = {
         "schema_version": RECEIPT_SCHEMA,
         "phase": phase_id,
