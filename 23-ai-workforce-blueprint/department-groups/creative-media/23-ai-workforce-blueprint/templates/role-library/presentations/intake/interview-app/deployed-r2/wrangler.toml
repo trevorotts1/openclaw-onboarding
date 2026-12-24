@@ -9,7 +9,7 @@
 # └─────────────────────────────────────────────────────────────────────────┘
 #
 # Single-Worker deployment: one Worker serves the UI (Static Assets from
-# ./public) for non-/api paths AND the API (/api/*, /healthz). Storage is
+# ../pages) for non-/api paths AND the API (/api/*, /healthz). Storage is
 # R2-backed (env.STORE) — D1 was not provisionable with the API token's
 # scopes available at deploy time (2026-08-18). See ../README.md for the full
 # reconciliation against the D1-based worker/ contract in the parent app.
