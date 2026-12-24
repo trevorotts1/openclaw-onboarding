@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""The old-engine switch: which engine makes a presentation.
+
+One setting, PRESENTATION_ENGINE, read in engine() below and nowhere else:
+
+    old    the engine in presentation_job/ (the default until the proof passes)
+    new    the runner in this folder, runner.py
+
+Any other value counts as old and is named in the log, so a typing mistake can never start the
+new runner. The one caller is presentation_job/launcher.py. This file is deleted together with
+the old engine. It imports nothing from presentation_job: starting the new runner must not load
+the old engine.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SETTING = "PRESENTATION_ENGINE"
+SCRIPTS = Path(__file__).resolve().parents[1]
+PID_FILE = ".engine.pid"  # the launcher, the mini app bridge and the poller already look here
+
+
+def engine() -> str:
+    """The engine to use: "old" or "new"."""
+    value = os.environ.get(SETTING, "").strip()
+    if value == "new":
+        return "new"
+    if value not in ("", "old"):
+        print(f"{SETTING} is set to {value!r}. The only choices are old and new, so the old "
+              f"engine is used.", file=sys.stderr, flush=True)
+    return "old"
+
+
+def running(run_dir) -> bool:
+    """True when the runner started on this folder is still alive."""
+    try:
+        os.kill(int((Path(run_dir) / PID_FILE).read_text()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def start_new_runner(run_dir, python, background=True, mode=None) -> int:
+    """Start the new runner on one run folder, as a program of its own.
+
+    The folder is all it is told: what was asked for is written there, for a first start and for
+    a restart. `mode` is the one thing a door may say beside it, handed on as PRESENTATION_MODE.
+    Gives back the process id, or the exit code when `background` is False. -1 means nothing was
+    started; the log says why. The old engine is never started in its place.
+    """
+    if not (SCRIPTS / "runner" / "runner.py").is_file():
+        print(f"The new runner is not on this computer yet, so nothing was started. Update the "
+              f"Presentations department, or set {SETTING} to old.", file=sys.stderr, flush=True)
+        return -1
+    argv = [python, "-m", "runner.runner", "--run-dir", str(run_dir)]
+    env = dict(os.environ, PRESENTATION_MODE=mode) if mode else None
+    try:
+        if not background:
+            return subprocess.run(argv, cwd=SCRIPTS, env=env, check=False).returncode
+        # The two log files the old engine uses, so whatever reads them today still can.
+        logs = Path(run_dir) / "working" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        with (logs / "engine-stdout.log").open("a") as out, \
+                (logs / "engine-stderr.log").open("a") as err:
+            pid = subprocess.Popen(argv, cwd=SCRIPTS, env=env, stdout=out, stderr=err,
+                                   start_new_session=True).pid
+    except OSError as exc:
+        print(f"The new runner could not be started: {exc}. Nothing is running. Fix that and "
+              f"start again.", file=sys.stderr, flush=True)
+        return -1
+    try:
+        (Path(run_dir) / PID_FILE).write_text(f"{pid}\n")
+    except OSError as exc:
+        print(f"The new runner is running as {pid}, but that number could not be saved: {exc}.",
+              file=sys.stderr, flush=True)
+    return pid
