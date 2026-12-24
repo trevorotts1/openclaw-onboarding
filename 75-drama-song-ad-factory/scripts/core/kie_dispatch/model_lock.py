@@ -47,6 +47,7 @@ ALLOWED_VIDEO_MODELS = (
     "wan/3-0-video",
     "kling-3.0/video",
     "bytedance/seedance-2-mini",
+    "happywan/video",
 )
 
 # Decision 5 default: MiniMax H3 768P - the id price-menu.md names for the

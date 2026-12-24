@@ -285,6 +285,49 @@ def _value(picture):
     return None
 
 
+_END_OF = "\nImage%d is the last moment of the part before this one. Go on from there."
+_END_OF_RE = re.compile(r"\nImage(\d+) is the last moment of the part before this one\. Go on from there\.\s*$")
+
+
+def _cut_prompt(prompt, old_labels, mapping, new_labels, keep_end):
+    """The prompt after its picture list was cut: a legend naming exactly the pictures sent, every
+    Image number outside the client's own quoted words renumbered to the file it now means (one
+    naming a picture that is gone is taken out), and the last-moment sentence kept with the new
+    number of the last-frame picture or dropped with it. `mapping` is old Image number -> new one."""
+    if not isinstance(prompt, str) or not prompt:
+        return prompt
+    at = _END_OF_RE.search(prompt)
+    body = prompt[:at.start()] if at else prompt
+    old_legend = " ".join("Image%d = %s." % (n, label) for n, label in enumerate(old_labels, 1))
+    start, head = (len(old_legend), " ".join(
+        "Image%d = %s." % (n, label) for n, label in enumerate(new_labels, 1))) \
+        if old_labels and body.startswith(old_legend) else (0, "")
+
+    def renumber(match):
+        new = mapping.get(int(match.group(1)))
+        return "Image%d" % new if new else ""
+
+    parts = re.split(r'("[^"]*")', body[start:])      # a spoken line may say "Image1": leave it alone
+    rest = "".join(part if i % 2 else re.sub(r"(?i)\bimage\s*(\d+)\b", renumber, part)
+                   for i, part in enumerate(parts))
+    return head + rest + (_END_OF % (len(new_labels) + 1) if at and keep_end else "")
+
+
+def _label(picture):
+    return picture.get("label") or picture.get("id") or ""
+
+
+def _sent_labels(pics, sent):
+    """The labels of the pictures actually sent, in sent order. After step 3 the item still lists
+    every picture it was given; the sent list is the shorter one the prompt now legends."""
+    by_value = {}
+    for p in pics:
+        value = _value(p)
+        if value is not None:
+            by_value.setdefault(repr(value), _label(p))
+    return [by_value[repr(v)] for v in sent if repr(v) in by_value]
+
+
 # ── prices and the spending limit (twins) ───────────────────────────────────
 
 def _number(value):
@@ -509,9 +552,21 @@ def _smaller_pictures(run, item, request):
             pics = [{"id": w, "kind": str(w).split("-")[0], "value": v}
                     for w, v in zip(waits, inp[field])]
     chosen = _picture_public(pics) if pics else []
-    values = [_value(p) for p in chosen if _value(p) is not None]
+    sent_pics = [p for p in chosen if _value(p) is not None]
+    values = [_value(p) for p in sent_pics]
     if not values:
         return req, None
+    at = _END_OF_RE.search(inp.get("prompt") or "")
+    keeps_end = bool(at and int(at.group(1)) == len(inp[field]) == len(pics) + 1)
+    if keeps_end:                                    # the end of the part before stays, last
+        values.append(inp[field][-1])
+    if isinstance(inp.get("prompt"), str):
+        where = {id(p): n for n, p in enumerate(pics)}
+        mapping = {where[id(p)] + 1: n + 1 for n, p in enumerate(sent_pics) if id(p) in where}
+        if keeps_end:
+            mapping[len(inp[field])] = len(values)
+        inp["prompt"] = _cut_prompt(inp["prompt"], [_label(p) for p in pics], mapping,
+                                     [_label(p) for p in sent_pics], keeps_end)
     inp[field] = values
     return req, [p.get("id") or i for i, p in enumerate(chosen)]
 
@@ -757,9 +812,22 @@ def _do_step5(run, item, name, kind, state, now, error):
     inp["resolution"] = target["resolution"]
     total = _length_s(item)
     if target["model"].startswith("minimax-h3/"):
+        row = _row(_catalogs(), "video", target["model"]) or {}
+        limit = int(row.get("max_reference_images") or MAX_IMAGES_H3)
         for key in ("reference_image_urls", "image_urls"):
-            if isinstance(inp.get(key), list) and len(inp[key]) > MAX_IMAGES_H3:
-                inp[key] = inp[key][:MAX_IMAGES_H3]
+            if isinstance(inp.get(key), list) and len(inp[key]) > limit:
+                sent = inp[key]
+                pics = item.get("reference_pictures") or []
+                labels = _sent_labels(pics, sent) or [_label(p) for p in pics]
+                at = _END_OF_RE.search(inp.get("prompt") or "")
+                keeps_end = bool(at and int(at.group(1)) <= limit)
+                kept = list(range(limit))
+                if isinstance(inp.get("prompt"), str):
+                    inp["prompt"] = _cut_prompt(inp["prompt"], labels,
+                                                 {n + 1: n + 1 for n in kept},
+                                                 [labels[n] for n in kept if n < len(labels)],
+                                                 keeps_end)
+                inp[key] = sent[:limit]
     lengths = _pieces_for_length(total, target["max_s"])
     pieces = [(length, _with_length(request, length) if length else copy.deepcopy(request))
               for length in lengths]
