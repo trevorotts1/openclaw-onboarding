@@ -549,8 +549,7 @@ def _tag_work():
             intake_src = Path(given.run_dir) / "plan" / "intake.json"
             if intake_src.is_file():
                 shutil.copy2(intake_src, copy / "intake.json")
-            result = given.run_program([sys.executable, "-I", str(SPEECH_TAG_SCRIPT),
-                                        "--run-dir", str(stage)])
+            result = given.run_program([sys.executable, str(SPEECH_TAG_SCRIPT), "--run-dir", str(stage)])
             code = getattr(result, "returncode", result)
             if code != 0:
                 _fail("I could not add the voice expression marks to the talk. I will try again.",
@@ -946,9 +945,8 @@ def _teleprompter_work():
         part = given.new_part()
         try:
             intake = _stage_intake(given.run_dir, stage)
-            result = given.run_program([sys.executable, "-I", str(TELEPROMPTER_SCRIPT),
-                                        "--speech", str(speech), "--intake", str(intake),
-                                        "--out", str(part)])
+            result = given.run_program([sys.executable, str(TELEPROMPTER_SCRIPT), "--speech", str(speech),
+                                        "--intake", str(intake), "--out", str(part)])
             code = getattr(result, "returncode", result)
             if code != 0:
                 _fail("I could not make the teleprompter for the talk. I will try again.",
@@ -981,10 +979,9 @@ def _speech_pdf_work(plan: SpeechPlan):
             arc.write_text(json.dumps({"stage_labels": labels}, indent=1, sort_keys=True),
                            encoding="utf-8")
             spec = stage / "speech_spec.json"
-            result = given.run_program([sys.executable, "-I", str(SPEECH_PDF_SCRIPT),
-                                        "--speech", str(speech), "--intake", str(intake),
-                                        "--arc", str(arc), "--out", str(spec),
-                                        "--pdf-out", str(part)])
+            result = given.run_program([sys.executable, str(SPEECH_PDF_SCRIPT), "--speech", str(speech),
+                                        "--intake", str(intake), "--arc", str(arc),
+                                        "--out", str(spec), "--pdf-out", str(part)])
             code = getattr(result, "returncode", result)
             if code != 0:
                 _fail("I could not make the speech PDF for the talk. I will try again.",
@@ -1021,8 +1018,7 @@ def _guide_work():
                 shutil.copy2(str(intake_src), str(copy / "intake.json"))
             else:
                 (copy / "intake.json").write_text("{}", encoding="utf-8")
-            result = given.run_program([sys.executable, "-I", str(PRESENTER_GUIDE_SCRIPT),
-                                        "--run-dir", str(stage)])
+            result = given.run_program([sys.executable, str(PRESENTER_GUIDE_SCRIPT), "--run-dir", str(stage)])
             code = getattr(result, "returncode", result)
             if code != 0:
                 _fail("I could not make the presenter guide for the talk. I will try again.",

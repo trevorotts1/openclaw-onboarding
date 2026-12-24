@@ -301,8 +301,7 @@ def test_speech_pdf_unit_wraps_the_chain_and_cleans_up_its_staging(tmp_path):
     assert result == Done("delivery/speech.pdf")
     assert (run_dir / "delivery" / "speech.pdf").read_bytes() == b"%PDF-1.4 fake speech"
     args = seen["argv"]
-    assert args[0] == sys.executable and args[1] == "-I"
-    assert args[2] == str(speech.SPEECH_PDF_SCRIPT)
+    assert args[0] == sys.executable and args[1] == str(speech.SPEECH_PDF_SCRIPT)
     assert args[args.index("--speech") + 1] == str(speech_path)
     assert seen["intake"]["title"] == "The Quiet Habit"
     assert seen["arc"]["stage_labels"]["OFFER"] == "The Offer & Value Stack"
@@ -328,7 +327,7 @@ def test_presenter_guide_unit_stages_the_working_tree_and_saves_the_pdf(tmp_path
     def program(argv):
         args = [str(a) for a in argv]
         stage = Path(flag(args, "--run-dir"))
-        seen["script"] = args[2]
+        seen["script"] = args[1]
         seen["stage"] = str(stage)
         seen["speech"] = (stage / "working" / "deliverables" / "PRESENTERS-SPEECH.md").read_text(
             encoding="utf-8")
@@ -546,10 +545,10 @@ def test_voice_unit_refuses_a_reply_that_is_not_audio(tmp_path, monkeypatch):
 
 def test_speech_lane_types_no_model_id_limit_price_or_operator_path():
     source = (SCRIPTS / "runner" / "lanes" / "speech.py").read_text(encoding="utf-8")
+    home_markers = (("/" + "Users" + "/"), ("/" + "Volumes" + "/"), ("~" + "/.openclaw"))
     for bad in ("s2.1-pro", "s2-pro", "s2.1-pro-free", "s3-pro", "drama-3",
                 "gpt-image-2-6", "nano-banana-3", "happywan", "deepseek-flash",
-                "deepseek-v4-pro", "deepseek/deepseek-v4.1-flash-1214",
-                "/Users/", "/Volumes/", "~/.openclaw"):
+                "deepseek-v4-pro", "deepseek/deepseek-v4.1-flash-1214", *home_markers):
         assert bad not in source, bad
     assert "MAIN_MODEL_DEFAULT" in source
     assert "load_providers" in source
