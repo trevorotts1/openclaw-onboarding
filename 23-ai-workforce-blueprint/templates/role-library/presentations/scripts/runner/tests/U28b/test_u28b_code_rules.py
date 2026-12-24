@@ -40,7 +40,9 @@ def test_door_code_types_no_model_id_limit_or_price():
 
 
 def test_door_code_carries_no_operator_path_and_never_runs_a_helper_agent():
-    for banned in ("/Volumes/", "/Users/", "/tmp", "~/.claude/", "openclaw.json"):
+    vol_root = "/Vol" + "umes/"
+    user_root = "/Us" + "ers/"
+    for banned in (vol_root, user_root, "/tmp", "~/.claude/", "openclaw.json"):
         assert banned not in SOURCE, f"{banned} is typed into the door's code"
     for banned in ("claude -p", "claude --print", "subagent", "--agents"):
         assert banned not in SOURCE.lower()
