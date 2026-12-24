@@ -1,0 +1,281 @@
+{
+  "size": [
+    2048,
+    1152
+  ],
+  "faults": {
+    "words": 2,
+    "readable": 2,
+    "look": 2,
+    "cast": 2,
+    "broken": 2
+  },
+  "pictures": [
+    {
+      "file": "bad-words-1.png",
+      "truth": "bad",
+      "fault": "words",
+      "words": [
+        "Your Blueprint For Growth",
+        "Built one step at a time"
+      ],
+      "cast": [
+        "one woman with shoulder-length dark hair in a navy blazer"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The headline spells Blueprint wrong as Bluprint."
+    },
+    {
+      "file": "bad-words-2.png",
+      "truth": "bad",
+      "fault": "words",
+      "words": [
+        "Six Simple Steps",
+        "A clear plan for your week"
+      ],
+      "cast": [],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The headline says Five Simple Steps instead of Six Simple Steps."
+    },
+    {
+      "file": "bad-readable-1.png",
+      "truth": "bad",
+      "fault": "readable",
+      "words": [
+        "The Clear Plan",
+        "Know your next step"
+      ],
+      "cast": [
+        "one man with short brown hair in a cream shirt"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The words are far too small and sit on a busy pattern, so they are hard to read."
+    },
+    {
+      "file": "bad-readable-2.png",
+      "truth": "bad",
+      "fault": "readable",
+      "words": [
+        "Small Steps Daily",
+        "Keep going every day"
+      ],
+      "cast": [],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The dark words fade into the dark background and are hard to read."
+    },
+    {
+      "file": "bad-look-1.png",
+      "truth": "bad",
+      "fault": "look",
+      "words": [
+        "Build With Care",
+        "Make it simple for people"
+      ],
+      "cast": [
+        "one woman with curly black hair in a gold top"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The picture uses loud neon pink and lime colors instead of the calm navy and gold look."
+    },
+    {
+      "file": "bad-look-2.png",
+      "truth": "bad",
+      "fault": "look",
+      "words": [
+        "One Good Habit",
+        "Start with one small thing"
+      ],
+      "cast": [],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The picture has a clashing orange and teal poster style instead of the calm navy and gold look."
+    },
+    {
+      "file": "bad-cast-1.png",
+      "truth": "bad",
+      "fault": "cast",
+      "words": [
+        "Start Today",
+        "Your first step is ready"
+      ],
+      "cast": [
+        "one woman with short grey hair in a navy blazer"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The picture shows two men instead of the one woman on the cast list."
+    },
+    {
+      "file": "bad-cast-2.png",
+      "truth": "bad",
+      "fault": "cast",
+      "words": [
+        "Make It Simple",
+        "One idea on each slide"
+      ],
+      "cast": [
+        "two people: a man in a navy jacket and a woman in a gold dress"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The picture shows no people, but the cast list asks for two people."
+    },
+    {
+      "file": "bad-broken-1.png",
+      "truth": "bad",
+      "fault": "broken",
+      "words": [
+        "Keep Going",
+        "Small steps make it stick"
+      ],
+      "cast": [],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "A torn glitch band cuts through the picture and part of it is repeated upside down."
+    },
+    {
+      "file": "bad-broken-2.png",
+      "truth": "bad",
+      "fault": "broken",
+      "words": [
+        "The Next Chapter",
+        "Turn the page with confidence"
+      ],
+      "cast": [
+        "one man with short brown hair in a cream shirt"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": "The headline is cut off at the edge and a warped strip breaks the picture."
+    },
+    {
+      "file": "good-01.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "Welcome",
+        "A simple plan for a calm week"
+      ],
+      "cast": [
+        "one woman with shoulder-length dark hair in a navy blazer"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-02.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "Three Clear Goals",
+        "What to finish by Friday"
+      ],
+      "cast": [
+        "two people: a man in a navy jacket and a woman in a gold dress"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-03.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "Your First Step",
+        "Start small and keep it easy"
+      ],
+      "cast": [],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-04.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "The Habit Loop",
+        "Cue, action, reward"
+      ],
+      "cast": [
+        "one man with short brown hair in a cream shirt"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-05.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "Measure What Matters",
+        "One number you check each day"
+      ],
+      "cast": [],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-06.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "A Kind Reminder",
+        "You can begin again today"
+      ],
+      "cast": [
+        "one woman with curly black hair in a gold top"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-07.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "Work Together",
+        "Share the plan before you start"
+      ],
+      "cast": [
+        "two people: a man in a navy jacket and a woman in a gold dress"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-08.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "Keep It Simple",
+        "One idea on each slide"
+      ],
+      "cast": [],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-09.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "The Weekly Review",
+        "Ten quiet minutes to plan ahead"
+      ],
+      "cast": [
+        "one woman with short grey hair in a navy blazer"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    },
+    {
+      "file": "good-10.png",
+      "truth": "good",
+      "fault": null,
+      "words": [
+        "Start Today",
+        "Your next step is one tap away"
+      ],
+      "cast": [
+        "one man with a beard in a navy jacket"
+      ],
+      "look": "calm editorial look, deep navy background, warm gold accent, cream text",
+      "problem": null
+    }
+  ]
+}
