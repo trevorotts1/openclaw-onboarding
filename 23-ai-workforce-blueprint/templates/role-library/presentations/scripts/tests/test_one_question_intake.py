@@ -213,7 +213,8 @@ WALK_VALUES = {"presentation_type": "from_scratch", "pitch_included": "yes",
                "duration_min": "45", "provider_plan": "use conservative default",
                "standard_mode": "QUICK", "run_mode": "standard",
                "event_price": "free", "price_mode": "straight", "final_price": "$97",
-               "vip_tier": "no", "style_pick_auto": "no"}
+               "vip_tier": "no", "style_pick_auto": "no",
+               "time_to_result": "about 2 weeks"}
 
 
 def _walk_to_complete(call, values):

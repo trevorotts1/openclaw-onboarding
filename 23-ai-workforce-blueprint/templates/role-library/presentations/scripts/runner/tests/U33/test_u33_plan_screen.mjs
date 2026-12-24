@@ -129,6 +129,7 @@ test("AT35(a) selling run before the hand-off is live does not recommend Signatu
     topic: { type: "A small habit that stays" },
     presentation_type: { pick: "A brand-new talk" },
     goal: { pick: "Buy my offer" },
+    time_to_result: { type: "about 2 weeks" },  // M8: offer with no stated time
   });
   const row = pagesRow(p);
   assert.ok(row, "Pages row on the plan screen: " + p.txt().slice(0, 600));
@@ -148,6 +149,7 @@ test("AT35(c) after the hand-off is live a selling run shows Signature pages pic
     topic: { type: "A small habit that stays" },
     presentation_type: { pick: "A brand-new talk" },
     goal: { pick: "Buy my offer" },
+    time_to_result: { type: "about 2 weeks" },  // M8: offer with no stated time
   });
   let row = pagesRow(p);
   assert.ok(row, "Pages row on the plan screen: " + p.txt().slice(0, 600));
