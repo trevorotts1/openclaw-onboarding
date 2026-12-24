@@ -37,7 +37,7 @@ except ImportError:      # Windows
 
 DIR_ENV = "DSAF_GOVERNOR_DIR"
 TICKET_DEAD_S = 60.0   # a ticket nobody has refreshed for this long belongs to a program that died
-LEAVE_S = 0.25         # a job leaves a moment after its slot is taken; keeps two jobs a full window apart
+LEAVE_S = 0.40         # a job leaves a moment after its slot is taken; the extra allowance covers that send delay, so two jobs stay a full window apart at the receiver too
 LINE_UP_S = 0.01       # lets a program blocked at the lock write its ticket before the slot is given
 
 
