@@ -193,6 +193,28 @@ def test_band_comes_from_the_shared_enforcer_and_the_chosen_model(tmp_path):
     assert other["low"] <= chars <= other["max"]
 
 
+def test_band_read_resolves_once_when_many_units_start_together(monkeypatch):
+    """A hundred prompt units starting at once must not each start the enforcer subprocess."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    model_id = "gpt-image-2-6/flare-text-to-image"
+    prompts_lane._BAND_CACHE.pop(model_id, None)
+    calls = []
+    original = bd.KPE.check
+
+    def spy(model, text, *args, **kwargs):
+        calls.append(model)
+        return original(model, text, *args, **kwargs)
+
+    monkeypatch.setattr(bd.KPE, "check", spy)
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        futures = [pool.submit(prompts_lane.band_for, model_id) for _ in range(16)]
+        bands = [future.result() for future in futures]
+    assert calls.count(model_id) == 1
+    assert len({tuple(sorted(band.items())) for band in bands}) == 1
+    assert all(band["max"] and band["low"] <= band["target"] <= band["max"] for band in bands)
+
+
 # Determinism and self-containedness.
 
 def test_same_inputs_make_the_same_file_and_the_style_override_is_pasted(tmp_path):

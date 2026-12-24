@@ -52,6 +52,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -480,27 +481,40 @@ def chosen_model(run_dir) -> str:
     return _bd.MODEL_T2I
 
 
+# One lock and one read-only memo for the band: the shared enforcer's first lookup starts a
+# subprocess and is not thread-safe, so a hundred prompt units starting together must not each
+# start one. The band never changes during a run.
+_BAND_LOCK = threading.Lock()
+_BAND_CACHE: Dict[str, Dict[str, int]] = {}
+
+
 def band_for(model: Optional[str] = None) -> Dict[str, int]:
     """The owner band for the chosen model, read at run time from the shared prompt enforcer."""
     model_id = model or _bd.MODEL_T2I
-    try:
-        verdict = _bd.KPE.check(model_id, "")
-    except Exception as exc:  # noqa: BLE001 -- a band that cannot be read is a failed try, never a guess
-        _fail("I could not read the size limit for the picture model. I will try again.",
-              detail="%s: %s" % (type(exc).__name__, exc))
-    maximum = verdict.get("max")
-    if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum <= 0:
-        _fail("I could not read the size limit for the picture model. I will try again.",
-              detail="no maximum resolved")
-    hard = verdict.get("hard_floor")
-    low = hard if isinstance(hard, int) and 0 < hard <= maximum else verdict.get("floor")
-    if not isinstance(low, int) or isinstance(low, bool) or not 0 < low <= maximum:
-        _fail("I could not read the size limit for the picture model. I will try again.",
-              detail="no low bound resolved")
-    target = verdict.get("target_min")
-    if not isinstance(target, int) or isinstance(target, bool) or not low <= target <= maximum:
-        target = low + (maximum - low) // 2
-    return {"max": int(maximum), "low": int(low), "target": int(target)}
+    with _BAND_LOCK:
+        cached = _BAND_CACHE.get(model_id)
+        if cached is not None:
+            return dict(cached)
+        try:
+            verdict = _bd.KPE.check(model_id, "")
+        except Exception as exc:  # noqa: BLE001 -- a band that cannot be read is a failed try, never a guess
+            _fail("I could not read the size limit for the picture model. I will try again.",
+                  detail="%s: %s" % (type(exc).__name__, exc))
+        maximum = verdict.get("max")
+        if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum <= 0:
+            _fail("I could not read the size limit for the picture model. I will try again.",
+                  detail="no maximum resolved")
+        hard = verdict.get("hard_floor")
+        low = hard if isinstance(hard, int) and 0 < hard <= maximum else verdict.get("floor")
+        if not isinstance(low, int) or isinstance(low, bool) or not 0 < low <= maximum:
+            _fail("I could not read the size limit for the picture model. I will try again.",
+                  detail="no low bound resolved")
+        target = verdict.get("target_min")
+        if not isinstance(target, int) or isinstance(target, bool) or not low <= target <= maximum:
+            target = low + (maximum - low) // 2
+        band = {"max": int(maximum), "low": int(low), "target": int(target)}
+        _BAND_CACHE[model_id] = dict(band)
+        return band
 
 
 def _counted(model: str, text: str) -> int:
