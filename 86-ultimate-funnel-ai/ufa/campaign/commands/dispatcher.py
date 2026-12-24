@@ -200,6 +200,8 @@ class Dispatcher(OwnActions):
             request = command["inputs"]["request"]
             step = "page.approve" if request["object"]["kind"] == "page" else events.STEP_OF.get(request["action"], events.INSTRUCTION)
             state, more["approval_id"] = "waiting", result["details"]["approval_id"]
+        elif result["state"] == "refused" and result["details"].get("by_hand"):
+            state = "waiting"  # nothing broke: the next click is the owner's
         return self._step(command, state, result["message"], step=step, **more)
 
     def report(self, command, result):

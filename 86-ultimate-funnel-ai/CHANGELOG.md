@@ -9,6 +9,9 @@ All notable changes to this skill are documented here.
 
 ### Fixed
 - Every edit of a page also reaches the code Skill 6 installs.
+- The owner's yes to publish carries the page Skill 6 installed.
+- After the yes to publish, the owner is told that the page waits as a draft in Convert & Flow until they press Publish there.
+- A page or quiz with search keywords Skill 6 would refuse no longer leaves an empty page in the account.
 
 ## [v1.0.1] - December 23, 2026
 

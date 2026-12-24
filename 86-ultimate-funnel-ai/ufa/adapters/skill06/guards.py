@@ -158,6 +158,12 @@ def check_direct(host, code, label, max_direct_bytes):
 
 
 def seo_payload(seo, visible):
+    # Skill 6 asks this too, but only once the page exists: said first, a wrong list leaves no empty page in the account.
+    words = {word.casefold() for word in seo["keywords"]}
+    if len(words) < 3 or any(word not in visible.casefold() for word in words):
+        raise Skill6CallError("refused", "The page needs three different search keywords, each written out in its own visible words.",
+                              failure_code="invalid_input", retry="never",
+                              recovery="Send at least three keywords that can be read on the page.")
     hostname = urlsplit(seo["canonical"]).hostname or ""
     return {"title": seo["title"], "description": seo["description"], "keywords": list(seo["keywords"]),
             "author": seo["author"], "canonical": seo["canonical"], "canonical_host": hostname,
