@@ -1722,6 +1722,16 @@ class AuthError(Exception):
     exponential-backoff re-submit path."""
 
 
+class KieStartError(RuntimeError):
+    """KIE answered a start with a body code that is not 200 and gave no task id."""
+    code = None
+
+
+class KieTaskFailed(RuntimeError):
+    """A task KIE took ended with no picture: a failed state, or a result with no usable link."""
+    credits = None      # what KIE says the task used, when it says
+
+
 class RenderPollTimeout(Exception):
     """Terminal FAIL surfaced when a kie task did not reach a terminal state within
     the poll hard cap (POLL_MAX_SECONDS, ~15 min by default). Raised by poll_task
@@ -2099,6 +2109,78 @@ def _slide_reference_urls(slide) -> list:
             f"{MAX_SLIDE_REFERENCE_URLS} input images per generation")
     return refs
 
+
+def picture_payload(prompt: str, input_urls: Optional[list] = None, *, models: Optional[tuple] = None,
+                    refs_field: str = "input_urls", quality: Optional[str] = None,
+                    output_format: Optional[str] = None) -> dict:
+    """The createTask body for one 16:9 / 2K picture. Any input picture picks the
+    image-to-image id, none picks text-to-image. ``models`` is a (text-to-image,
+    image-to-image) pair; without it the catalog is read again (FIX 13), so a catalog
+    bump changes what renders WITHOUT editing this pipeline code."""
+    model_t2i, model_i2i = models or _resolve_image_models()
+    fields = {"prompt": prompt}
+    if input_urls:
+        fields[refs_field] = list(input_urls)
+    fields["aspect_ratio"] = ASPECT_RATIO
+    fields["resolution"] = RESOLUTION
+    if quality:
+        fields["quality"] = quality
+    if output_format:
+        fields["output_format"] = output_format
+    return {"model": model_i2i if input_urls else model_t2i, "input": fields}
+
+
+def create_task(payload: dict, api_key: str) -> str:
+    """ONE createTask POST; returns KIE's task id. The caller holds a turn at the KIE
+    counter. Raises RateLimited on 429, AuthError on 401/403, CreditsOut on 402, and
+    otherwise the error itself; start_was_refused() says whether a task can exist."""
+    try:
+        resp = _http_json("POST", CREATE_URL, api_key, body=payload)
+    except RateLimited:
+        _gov_kie_answer(429, api_key)
+        raise
+    except AuthError:
+        _gov_kie_answer(401, api_key)
+        raise
+    except CreditsOut:
+        _gov_kie_answer(402, api_key)
+        raise
+    except Exception:
+        _gov_kie_answer(200, api_key)  # not KIE refusing the key or the pace
+        raise
+    code = resp.get("code")
+    if code == 429:
+        _gov_kie_answer(429, api_key)
+        raise RateLimited("createTask code 429")
+    if code in (401, 403):
+        _gov_kie_answer(401, api_key)
+        raise AuthError(
+            f"createTask code {code}. Full response: {json.dumps(resp)}\n"
+            "Permanent auth failure — do NOT re-submit.")
+    if code == 402:
+        _gov_kie_answer(402, api_key)
+        raise CreditsOut(f"createTask code 402: KIE credits are out. {json.dumps(resp)}")
+    _gov_kie_answer(200, api_key)
+    if code != 200:
+        exc = KieStartError(f"createTask non-200 code. Full response: {json.dumps(resp)}")
+        exc.code = code
+        raise exc
+    task_id = (resp.get("data") or {}).get("taskId")
+    if not task_id:
+        raise RuntimeError(f"createTask 200 but no taskId. Full response: {json.dumps(resp)}")
+    return task_id
+
+
+def start_was_refused(exc: BaseException) -> bool:
+    """True only when KIE cannot hold a task for this start: KIE said no to it (a 4xx),
+    or the request never got out. No answer, or a 5xx, is never proof of that."""
+    cause = exc.__cause__
+    code = getattr(exc, "code", None) or getattr(cause, "code", None)
+    if isinstance(code, int):
+        return 400 <= code < 500 and code != 408
+    return isinstance(cause, urllib.error.URLError)  # urllib raises this only while connecting or sending
+
+
 def submit_task(prompt: str, api_key: str, logo_url: Optional[str] = None,
                 reference_urls: Optional[list] = None, *, kind: str = "slide",
                 front: bool = False, sleeper: Optional[object] = None) -> str:
@@ -2113,8 +2195,6 @@ def submit_task(prompt: str, api_key: str, logo_url: Optional[str] = None,
     # PD-091: the client's own photos (reference_urls) ride the same channel, after
     # the logo, so the payload order is [logo, ref1, ref2, ...].
     # No logo_url and no references -> plain text-to-image, byte for byte as before.
-    # FIX 13: re-resolve the alias per submit so a catalog bump changes what renders
-    # WITHOUT editing this pipeline code.
     refs = [str(u).strip() for u in (reference_urls or []) if str(u).strip()]
     if len(refs) > MAX_SLIDE_REFERENCE_URLS:
         raise ValueError(
@@ -2122,27 +2202,7 @@ def submit_task(prompt: str, api_key: str, logo_url: Optional[str] = None,
             f"{MAX_SLIDE_REFERENCE_URLS} input images per generation")
     for u in refs:
         assert_url_scheme_allowed(u, what="slide reference_urls")
-    model_t2i, model_i2i = _resolve_image_models()
-    input_urls = ([logo_url] if logo_url else []) + refs
-    if input_urls:
-        payload = {
-            "model": model_i2i,
-            "input": {
-                "prompt": prompt,
-                "input_urls": input_urls,
-                "aspect_ratio": ASPECT_RATIO,
-                "resolution": RESOLUTION,
-            },
-        }
-    else:
-        payload = {
-            "model": model_t2i,
-            "input": {
-                "prompt": prompt,
-                "aspect_ratio": ASPECT_RATIO,
-                "resolution": RESOLUTION,
-            },
-        }
+    payload = picture_payload(prompt, ([logo_url] if logo_url else []) + refs)
     # Every start waits for a turn at the ONE KIE counter (spec 02 R17). A 429
     # goes back to the front of the line and is sent again when there is room;
     # no count of 429s fails a slide (R18). 402, 401 and 403 open a decision for
@@ -2151,42 +2211,11 @@ def submit_task(prompt: str, api_key: str, logo_url: Optional[str] = None,
         lease = _gov_acquire(poll=False, kind=kind, front=front, key=api_key,
                              sleeper=sleeper)
         try:
-            resp = _http_json("POST", CREATE_URL, api_key, body=payload)
+            return create_task(payload, api_key)
         except RateLimited:
-            _gov_kie_answer(429, api_key)
             front = True
-            continue
-        except AuthError:
-            _gov_kie_answer(401, api_key)
-            raise
-        except CreditsOut:
-            _gov_kie_answer(402, api_key)
-            raise
-        except Exception:
-            _gov_kie_answer(200, api_key)  # not KIE refusing the key or the pace
-            raise
         finally:
             _gov_release(lease)
-        code = resp.get("code")
-        if code == 429:
-            _gov_kie_answer(429, api_key)
-            front = True
-            continue
-        if code in (401, 403):
-            _gov_kie_answer(401, api_key)
-            raise AuthError(
-                f"createTask code {code}. Full response: {json.dumps(resp)}\n"
-                "Permanent auth failure — do NOT re-submit.")
-        if code == 402:
-            _gov_kie_answer(402, api_key)
-            raise CreditsOut(f"createTask code 402: KIE credits are out. {json.dumps(resp)}")
-        _gov_kie_answer(200, api_key)
-        if code != 200:
-            raise RuntimeError(f"createTask non-200 code. Full response: {json.dumps(resp)}")
-        task_id = (resp.get("data") or {}).get("taskId")
-        if not task_id:
-            raise RuntimeError(f"createTask 200 but no taskId. Full response: {json.dumps(resp)}")
-        return task_id
 
 
 def _poll_interval_for_elapsed(elapsed_s: float) -> int:
@@ -2277,7 +2306,9 @@ def poll_task_once(task_id: str, api_key: str) -> dict:
 
         {"state": "success", "result_url": "<first resultUrls[0]>"}
         {"state": "<in-flight>", "result_url": None}   # generating/waiting/queuing/etc.
-        raises RuntimeError on a terminal FAIL state
+        raises KieTaskFailed (a RuntimeError) on a terminal FAIL state or a broken result
+
+    A finished task also carries ``credits`` when KIE says what it used.
 
     The batch loop calls this for every pending task on a shared 5 s cadence, so one
     slow slide never delays the download of a fast one and a failed slide surfaces
@@ -2296,27 +2327,32 @@ def poll_task_once(task_id: str, api_key: str) -> dict:
         raise
     data = resp.get("data") or {}
     state = str(data.get("state", "")).lower()
+    used = data.get("creditsConsumed")
+
+    def _failed(why: str) -> KieTaskFailed:
+        exc = KieTaskFailed(f"taskId {task_id}: {why}")
+        exc.credits = used
+        return exc
 
     if state == "success":
         result_json_str = data.get("resultJson")
         if not result_json_str:
-            raise RuntimeError(
-                f"taskId {task_id}: success but no resultJson: {json.dumps(resp)}")
+            raise _failed(f"success but no resultJson: {json.dumps(resp)}")
         try:
             result_obj = json.loads(result_json_str)
         except (TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"taskId {task_id}: resultJson is not valid JSON: {exc}") from exc
+            raise _failed(f"resultJson is not valid JSON: {exc}") from exc
         urls = result_obj.get("resultUrls", []) or []
         if not urls:
-            raise RuntimeError(f"taskId {task_id}: empty resultUrls: {json.dumps(result_obj)}")
-        return {"state": "success", "result_url": urls[0]}
+            raise _failed(f"empty resultUrls: {json.dumps(result_obj)}")
+        done = {"state": "success", "result_url": urls[0]}
+        if used is not None:
+            done["credits"] = used
+        return done
 
     if state in ("fail", "failed", "error", "cancelled"):
-        raise RuntimeError(
-            f"taskId {task_id}: terminal state '{state}' "
-            f"failCode={data.get('failCode')} failMsg={data.get('failMsg')}"
-        )
+        raise _failed(f"terminal state '{state}' "
+                      f"failCode={data.get('failCode')} failMsg={data.get('failMsg')}")
 
     # Any other state = still in flight (generating/waiting/queuing/queued/processing/
     # running/pending). Return it verbatim so the batch loop can log + keep polling.
