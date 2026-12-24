@@ -434,28 +434,29 @@ class BusinessMetrics:
                       f"unattributed sales kept visible: {len(unattributed_sales)}" if unattributed_sales else None))
         figures.append(net_figure)
 
+        net_count = net_amount if net_known and net_amount >= 0 else None      # a count is never below nought
         roas_source = _line(f"{spend_source}; outcome ledger (F36)")
         roas_extra = _note(shared_label, untrusted, short_delayed)
         if not spend_known:
-            roas = _figure("return_on_ad_spend", None, net_amount if net_known else None, None, None, spend_source,
+            roas = _figure("return_on_ad_spend", None, net_count, None, None, spend_source,
                            _note("spend unknown", spend["reason"], "denominator: spend unknown",
                                  "net sales unknown" if not net_known else None, roas_extra))
         elif not net_known:
             roas = _figure("return_on_ad_spend", None, None, spend_minor, None, spend_source,
                            _note("net sales unknown", net_reason, f"spend minor units: {spend_minor}", roas_extra))
         elif spend_minor == 0:
-            roas = _figure("return_on_ad_spend", None, net_amount, 0, None, spend_source,
+            roas = _figure("return_on_ad_spend", None, net_count, 0, None, spend_source,
                            _note("spend is zero; return on ad spend cannot be divided (divide by zero avoided)", roas_extra))
         elif net_currency and spend_currency and net_currency != spend_currency:
-            roas = _figure("return_on_ad_spend", None, net_amount, spend_minor, None, spend_source,
+            roas = _figure("return_on_ad_spend", None, net_count, spend_minor, None, spend_source,
                            _note(f"net sales currency {net_currency} differs from spend currency {spend_currency}; not compared", roas_extra))
         elif not attributed_sales and not refunds:
-            roas = _figure("return_on_ad_spend", None, net_amount, spend_minor, None, roas_source,
+            roas = _figure("return_on_ad_spend", None, net_count, spend_minor, None, roas_source,
                            _note("No confirmed results yet.",
                                  "attributed net sales minor units divided by aligned spend minor units; denominator: spend minor units",
                                  f"refunds recorded: {len(refunds)}" if refunds else None, roas_extra))
         else:
-            roas = _figure("return_on_ad_spend", net_amount / spend_minor, net_amount, spend_minor, None, roas_source,
+            roas = _figure("return_on_ad_spend", net_amount / spend_minor, net_count, spend_minor, None, roas_source,
                            _note("attributed net sales minor units divided by aligned spend minor units (revenue per ad dollar)",
                                  "net sales negative after refunds" if net_amount < 0 else None, roas_extra))
         figures.append(roas)
