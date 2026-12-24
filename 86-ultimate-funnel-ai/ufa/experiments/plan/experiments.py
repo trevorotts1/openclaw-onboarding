@@ -355,13 +355,15 @@ class Experiments:
 
         try:
             next_idea = self.learning_ledger.next_idea(client_id, page_kind, temperature)
+            # B2 needs a paid picture and B8 real proof: an owner may have neither, so the idea after them is good too
+            without = self.learning_ledger.next_idea(client_id, page_kind, temperature, not_possible=("B2", "B8"))
         except NotAvailable as exc:
             raise _Refuse("unavailable", f"The learning ledger cannot be read: {exc}.", retry="same_request",
                           recovery="Make the client's learning ledger available first.") from None
         if next_idea is None:
             raise _Refuse("conflict", "The learning ledger has no untested idea left for this page kind and visitor temperature.",
                           recovery="Choose another page kind or review the ledger's finished tests.")
-        if version_b["idea"] != next_idea:
+        if version_b["idea"] not in (next_idea, without):
             raise _Refuse("invalid_input",
                           f"The learning ledger picks idea {next_idea} next for this page kind and visitor temperature, not {version_b['idea']}.",
                           recovery=f"Build version B with idea {next_idea}, or finish the earlier tests first.")
