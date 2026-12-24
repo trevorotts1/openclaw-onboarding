@@ -600,6 +600,8 @@ def _rec_label_of(q: Dict[str, Any], value: Any) -> str:
 
 def _rec_state(q: Dict[str, Any],
                answers: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    # shortcut: chat has no helper source yet, so on_file/ready rules count as
+    # unmet; feed them from the helper source when the chat door has one.
     for rule in q.get("recommended_when") or []:
         ok = True
         if rule.get("on_file"):
