@@ -1205,7 +1205,7 @@
         var r = rules[i], ok = true;
         if (r.on_file) ok = ok && !!onFile(r.on_file);
         if (r.ready) ok = ok && isReady(r.ready);
-        if (r.id) ok = (r.in ? r.in.map(nlow).indexOf(nlow(a[r.id] === undefined ? "" : a[r.id])) !== -1 : nlow(a[r.id] === undefined ? "" : a[r.id]) === nlow(r.equals));
+        if (r.id) ok = ok && (r.in ? r.in.map(nlow).indexOf(nlow(a[r.id] === undefined ? "" : a[r.id])) !== -1 : nlow(a[r.id] === undefined ? "" : a[r.id]) === nlow(r.equals));
         if (ok) return { value: r.value };
       }
       var v = q.recommended;

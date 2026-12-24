@@ -123,6 +123,23 @@ test("AT35(a) before the hand-off is live the plan screen shows only Simple page
   }
 });
 
+test("AT35(a) selling run before the hand-off is live does not recommend Signature pages", async () => {
+  const { p } = await bootSelling(helperDefaults([]), "u33-selling-before-live");
+  await walkToPlan(p, {
+    topic: { type: "A small habit that stays" },
+    presentation_type: { pick: "A brand-new talk" },
+    goal: { pick: "Buy my offer" },
+  });
+  const row = pagesRow(p);
+  assert.ok(row, "Pages row on the plan screen: " + p.txt().slice(0, 600));
+  assert.match(row.textContent, /Simple pages/);
+  assert.doesNotMatch(row.textContent, /Signature pages/);
+  assert.equal(p.txt().includes("Signature pages"), false);
+  row.click();
+  await until(() => p.txt().includes("What kind of pages do you want?"), "Pages editor");
+  assert.deepEqual(p.optBtns().map((b) => b.textContent), ["Simple pages"]);
+});
+
 test("AT35(c) after the hand-off is live a selling run shows Signature pages picked and Simple pages one tap away", async () => {
   const ready = readyFlags(ROOT);
   assert.deepEqual(ready, ["signature_pages"]);
