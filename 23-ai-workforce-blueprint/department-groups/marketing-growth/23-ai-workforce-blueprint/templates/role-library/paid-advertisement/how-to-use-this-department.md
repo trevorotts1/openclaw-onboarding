@@ -184,6 +184,7 @@ You never have to know these by name or type a command. Just say what you want i
 |---|---|
 | "make me Facebook ads" · "make me Instagram ads" · "10 ad variations" · "a batch of ad creatives" | Turns a bio + audience profile into a ready-to-run batch of 10 Facebook & Instagram ads (overlays, bodies, headlines) |
 | "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" · "improve my ad to booking results" | Plan, connect, measure and improve an ad-to-outcome campaign |
+| "start an ad to text campaign" · "open my ad to text campaign" · "resume my ad to text campaign" · "export my ad to text campaign" | Opens a private Command Center interview to plan, build, and track a customer texting campaign |
 
 You do not have to get the routing right or name the skill. The plain-language ask is enough. See `universal-sops/native-skill-invocation.md` for how your specialists reach for these from your intent.
 <!-- END DEPT_SKILLS_V1 -->
