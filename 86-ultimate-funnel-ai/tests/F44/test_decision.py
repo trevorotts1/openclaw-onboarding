@@ -288,6 +288,12 @@ class TestDecisionRecordForTheLedger(DecisionCase):
         self.assertEqual(("client-b", "workspace-b", "location-b", "run-b"),
                          tuple(found[k] for k in ("client_id", "workspace_id", "location_id", "run_id")))
 
+    def test_a_planned_tests_id_with_colons_gives_a_file_name_the_workspace_takes(self):
+        found = self.decide(counts(700, 70), counts(700, 74), experiment=example("experiment", experiment_id="run-a:solo_founders:test"))
+        records.check("decision", found)
+        self.assertNotIn(":", found["evidence"])
+        self.assertIn("solo_founders", found["evidence"])
+
     def test_the_module_entry_point_gives_the_same_record(self):
         a, b, reconciliation = counts(700, 70), counts(700, 74), shape("reconciliation")
         clock = stand_ins.Clock()

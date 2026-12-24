@@ -41,7 +41,7 @@ NUMBERS_KIND = "split_numbers"
 PROOF_KIND = "split_live_proof"
 DRAFT_KIND = "split_draft"          # version B's page id, kept as soon as Skill 6 has made it
 CAPTURE_KIND = "split_capture"      # body: {"capture_file": the approved capture's workspace path}
-STEP_KIND = "funnel_step"           # body: {"step_id", "page_name"} of one page's own funnel step
+STEP_KIND = "funnel_step"           # F25 keeps it: {"step_id", "page_name"} of one page's own funnel step
 INSTALLED_KIND = "skill06_current"  # F25's record of what is installed on a page
 APP_ORIGIN = "https://app.gohighlevel.com"
 SEO_FIELDS = ("title", "description", "keywords", "author", "canonical")
@@ -86,6 +86,35 @@ def _clip(value):
 
 def _is_id(value):
     return isinstance(value, str) and bool(ID.fullmatch(value))
+
+
+def page_entry(destination, page_key):
+    return next((page for page in (destination or {}).get("pages", []) if page.get("page_key") == page_key), None)
+
+
+def stored_body(store, command, kind, record_id):
+    record = store.get(command["client_id"], kind, record_id)
+    return (record.get("body") or {}) if isinstance(record, dict) else {}
+
+
+def step_facts(store, command, exp, destination):
+    """What Skill 6 needs to open this page's own step, read from the store: (facts, names of what is missing)."""
+    page_key = exp["route"]["page_key"]
+    installed = stored_body(store, command, INSTALLED_KIND, f"{command['run_id']}:{page_key}:A")
+    step = stored_body(store, command, STEP_KIND, f"{command['run_id']}:{page_key}")
+    page = page_entry(destination, page_key) or {}
+    facts = {"funnel_id": installed.get("funnel_id"), "funnel_name": installed.get("funnel_name"),
+             "step_id": step.get("step_id"), "page_name": step.get("page_name"), "step_url": page.get("address")}
+    missing = sorted(name for name, value in facts.items() if not isinstance(value, str) or not value.strip())
+    facts["start_url"] = (f"{APP_ORIGIN}/v2/location/{command['location_id']}/funnels-websites/funnels/"
+                          f"{facts['funnel_id']}/steps/{facts['step_id']}/overview")
+    return facts, missing
+
+
+def capture_file(store, client_id):
+    """The approved capture that lets Skill 6 stop a split and read its numbers, or None."""
+    paths = [(row.get("body") or {}).get("capture_file") for row in store.find(client_id, CAPTURE_KIND) or []]
+    return next((path for path in reversed(paths) if isinstance(path, str) and path.strip()), None)
 
 
 class Split:
@@ -168,49 +197,21 @@ class Split:
             return None
         return destination
 
-    def _page_entry(self, destination, page_key):
-        for page in destination.get("pages", []):
-            if page.get("page_key") == page_key:
-                return page
-        return None
-
     def _page_ids(self, command, exp, destination):
         """(A, B) page ids known for this page, from the destination's stored versions."""
-        page = self._page_entry(destination, exp["route"]["page_key"])
+        page = page_entry(destination, exp["route"]["page_key"])
         if page is None:
             return None, None
         found = {v["version"]: v.get("page_id") for v in page.get("versions", [])}
         return found.get("A"), found.get("B")
-
-    def _body(self, command, kind, record_id):
-        record = self.store.get(command["client_id"], kind, record_id)
-        return (record.get("body") or {}) if isinstance(record, dict) else {}
-
-    def _step_facts(self, command, exp, destination):
-        """What Skill 6 needs to open this page's own step, read from the store: (facts, names of what is missing)."""
-        page_key = exp["route"]["page_key"]
-        installed = self._body(command, INSTALLED_KIND, f"{command['run_id']}:{page_key}:A")
-        step = self._body(command, STEP_KIND, f"{command['run_id']}:{page_key}")
-        page = (self._page_entry(destination, page_key) if destination else None) or {}
-        facts = {"funnel_id": installed.get("funnel_id"), "funnel_name": installed.get("funnel_name"),
-                 "step_id": step.get("step_id"), "page_name": step.get("page_name"), "step_url": page.get("address")}
-        missing = sorted(name for name, value in facts.items() if not isinstance(value, str) or not value.strip())
-        facts["start_url"] = (f"{APP_ORIGIN}/v2/location/{command['location_id']}/funnels-websites/funnels/"
-                              f"{facts['funnel_id']}/steps/{facts['step_id']}/overview")
-        return facts, missing
 
     def _no_step(self, command, proven_live, missing):
         return self._answer(command, "refused", "This page's own funnel step is not fully known, so nothing was changed.",
                             proven_live=proven_live, failure_code="missing_prerequisite", retry="after_reconcile",
                             recovery_action="Install version A through Skill 6 and store what is missing: " + ", ".join(missing) + ".")
 
-    def _capture_file(self, command):
-        found = self.store.find(command["client_id"], CAPTURE_KIND) or []
-        paths = [(row.get("body") or {}).get("capture_file") for row in found]
-        return next((path for path in reversed(paths) if isinstance(path, str) and path.strip()), None)
-
     def _place(self, exp, destination):
-        page = (self._page_entry(destination, exp["route"]["page_key"]) if destination else None) or {}
+        page = page_entry(destination, exp["route"]["page_key"]) or {}
         return f"the page '{exp['route']['page_key']}'" + (f" ({page['address']})" if page.get("address") else "")
 
     def _stored_revision(self, command, exp, which):
@@ -372,14 +373,14 @@ class Split:
             return self._answer(command, "refused", "The page's version A page id is missing from the destination.", proven_live=proven_live,
                                 failure_code="missing_prerequisite", retry="after_fresh_diff",
                                 recovery_action="Install version A first and store its page id, then run split.start again.")
-        facts, missing = self._step_facts(command, exp, destination)
-        seo = self._body(command, INSTALLED_KIND, f"{command['run_id']}:{page_key}:A").get("seo") or {}
+        facts, missing = step_facts(self.store, command, exp, destination)
+        seo = stored_body(self.store, command, INSTALLED_KIND, f"{command['run_id']}:{page_key}:A").get("seo") or {}
         missing += [f"seo {name}" for name in SEO_FIELDS if not seo.get(name)]
         if missing:
             return self._no_step(command, proven_live, missing)
         approval_refs = command["approval_refs"]
         # 1. make version B inactive through skill06's funnels.split_variant; one made earlier is used again
-        draft = self._body(command, DRAFT_KIND, run_id)
+        draft = stored_body(self.store, command, DRAFT_KIND, run_id)
         variant_page_id = draft.get("variant_page_id") if draft.get("control_page_id") == control_page_id else None
         if variant_page_id is None:
             created = self._call(self._split_step(command, exp, "create-b", "funnels.split_variant", {
@@ -572,13 +573,13 @@ class Split:
                                 failure_code="missing_prerequisite", retry="after_owner",
                                 recovery_action="Start the split first, or read the two numbers by hand and send them with today's date.")
         details, by_hand = {}, read_by_hand(self._place(exp, destination), {"A": control_page_id, "B": variant_page_id})
-        capture_file = self._capture_file(command)
-        facts, missing = self._step_facts(command, exp, destination)
-        if capture_file and not missing:
+        capture = capture_file(self.store, command["client_id"])
+        facts, missing = step_facts(self.store, command, exp, destination)
+        if capture and not missing:
             read = self._call(self._child(command, "read-numbers", "convert_flow.split_read", {
                 "operation": "funnels.split_stats",
                 "operation_inputs": {**facts, "control_page_id": control_page_id, "variant_page_id": variant_page_id,
-                                     "capture_file": capture_file},
+                                     "capture_file": capture},
             }, target={"kind": "experiment", "id": experiment_id}, expected_revision=exp["revision"], approval_refs=[]))
             failed = self._failed_child(command, read, proven_live, "Reading Convert & Flow's split numbers", by_hand)
             if failed:
@@ -677,14 +678,14 @@ class Split:
         kept_page_id = page_ids[keep]
         loser_sha = hashlib.sha256(loser_bytes).hexdigest()
         by_hand = finish_by_hand(self._place(exp, destination), page_ids, keep)
-        capture_file = self._capture_file(command)
-        if capture_file:
-            facts, missing = self._step_facts(command, exp, destination)
+        capture = capture_file(self.store, command["client_id"])
+        if capture:
+            facts, missing = step_facts(self.store, command, exp, destination)
             if missing:
                 return self._no_step(command, proven_live, missing)
             stopped = self._call(self._split_step(command, exp, "finish-split", "funnels.split_finish", {
                 **facts, "control_page_id": control_page_id, "variant_page_id": variant_page_id,
-                "keep": keep, "loser_stored_sha256": loser_sha, "capture_file": capture_file,
+                "keep": keep, "loser_stored_sha256": loser_sha, "capture_file": capture,
             }, command["approval_refs"]))
             failed = self._failed_child(command, stopped, proven_live, "Stopping the split and keeping version " + keep, by_hand)
             if failed:

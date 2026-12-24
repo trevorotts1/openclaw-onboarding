@@ -100,7 +100,8 @@ def browser_cmd(*argv):
 B_WORDS = {"form_headline": "Save your place for the steady week."}
 
 
-class TestARealClientsWalk(unittest.TestCase):
+class Walk(unittest.TestCase):
+    """The scratch box, what the agent types and what the owner answers. It holds no test of its own."""
     maxDiff = None
 
     def setUp(self):
@@ -140,11 +141,11 @@ class TestARealClientsWalk(unittest.TestCase):
         return fixture
 
     # ---- what the agent types -----------------------------------------------------------------------------
-    def typed(self, *words):
-        """One command, in a process of its own: it exits 0 and prints one JSON line, which is handed back."""
+    def typed(self, *words, code=0):
+        """One command, in a process of its own: it ends with this exit code and prints one JSON line, which is handed back."""
         done = subprocess.run([sys.executable, "-m", "ufa.campaign.commands.run", *words], cwd=ENGINE, env=self.env,
                               capture_output=True, text=True, timeout=300)
-        self.assertEqual((0, 1, ""), (done.returncode, len(done.stdout.splitlines()), done.stderr), done.stdout)
+        self.assertEqual((code, 1, ""), (done.returncode, len(done.stdout.splitlines()), done.stderr), done.stdout)
         return json.loads(done.stdout)
 
     def file(self, name, content):
@@ -203,6 +204,8 @@ class TestARealClientsWalk(unittest.TestCase):
     def workspace(self, path):
         return (self.box / "workspace" / path).read_bytes()
 
+
+class TestARealClientsWalk(Walk):
     def test_a_client_is_walked_from_an_account_to_a_counted_sale_by_the_run_script_alone(self):
         fixture = self.answered_intake()
         brand = (self.run_dir / "private/brand.json").read_bytes()

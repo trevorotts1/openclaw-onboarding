@@ -149,7 +149,11 @@ python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_
 - `prove` runs the capability proof over Skill 6 and stores what each operation allows. It is the
   second command for a new client, before `campaign.start`.
 - `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the JSON
-  file holds the record, and the same record handed in twice is counted once.
+  file holds the record, and the same record handed in twice is counted once. A booking of an event
+  the engine does not know yet also carries `event` (`title`, `starts_at`, `zone`, `owner_id`), and an
+  attendance names its booking with `booking_record_id`.
+- When Skill 6 cannot read a split test's numbers, `test.give_numbers` takes the two lines of Convert
+  & Flow's Stats tab from the owner.
 
 ## Long-run rule
 

@@ -22,6 +22,7 @@ SPLIT_READ_OPS = ("funnels.split_stats",)
 INSTALL_KIND = "skill06_install"
 CURRENT_KIND = "skill06_current"
 PUBLISH_KIND = "skill06_publish"
+STEP_KIND = "funnel_step"  # body: {"step_id", "page_name"} of one page's own funnel step, read by F42 and F45
 
 
 def safe_name(text):
@@ -61,6 +62,14 @@ def steps_of(result):
 def inner_status(result):
     inner = result.get("result")
     return inner.get("status") if isinstance(inner, dict) else None
+
+
+def read_back_split(operation, result):
+    """Skill 6 ends every split job as NEEDS_VERIFICATION, because only the owner's proof run can prove a split (F42-A2).
+    The job itself is finished when each step was saved, opened again and read back."""
+    steps = steps_of(result)
+    return (operation in SPLIT_OPS + SPLIT_READ_OPS and result.get("status") == "NEEDS_VERIFICATION" and bool(steps)
+            and all((step.get("result") or {}).get("independent_readback") == "VERIFIED" for step in steps))
 
 
 def recipe_error(operation, result, prefix=""):
@@ -165,7 +174,8 @@ def objects_from_result(result):
     for step in steps_of(result):
         inner = step.get("result") if isinstance(step.get("result"), dict) else {}
         for key, kind in (("funnel_id", "funnel"), ("page_id", "page"), ("form_id", "form"), ("workflow_id", "workflow"),
-                          ("experiment_id", "experiment"), ("control_page_id", "page"), ("variant_page_id", "page")):
+                          ("experiment_id", "experiment"), ("control_page_id", "page"), ("variant_page_id", "page"),
+                          ("kept_page_id", "page")):
             if isinstance(inner.get(key), str):
                 add(kind, inner[key])
         for key, kind, pattern in (("form_url", "form", r"/form-builder-v2/([A-Za-z0-9_-]+)"),
