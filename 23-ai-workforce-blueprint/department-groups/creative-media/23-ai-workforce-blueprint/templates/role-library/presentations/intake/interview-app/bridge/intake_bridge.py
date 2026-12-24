@@ -70,6 +70,7 @@ INTAKE_ADMIN_TOKEN (never from argv, never logged).
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import fcntl
 import hashlib
@@ -82,7 +83,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import time as _time_real
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -614,6 +617,10 @@ def _drive_submission_claimed(run_dir: pathlib.Path, intake: dict,
                               "intake_writer.py not importable — cannot stamp the run dir")
         return _out(2, {"verdict": "retry_scheduled",
                         "detail": "run-dir record unavailable; retry scheduled"})
+
+    # U24: the picked look, the look sample lines and U45's cost guess travel into the run
+    # folder now. A helper failure here never stops the handoff.
+    _prepare_look_for_run(run_dir, intake, session_id, verbose)
 
     # PD-081: a web "Signature" choice starts NO build until the 8 questions
     # have been answered. The run-dir record is written by now, so the run dir
@@ -1657,6 +1664,8 @@ def cmd_new(args) -> int:
             "company_id": args.company_id,
             "installation_id": args.installation_id,
             "created_at": int(time.time()),
+            # U24: only an interview whose questions include `look` buys look samples
+            "has_look": _payload_has_look(payload),
         }
         _write_session_record(run_dir, record)
         print(f"Interview link: {out.get('capability_url') or ''}")
@@ -2226,11 +2235,12 @@ def _submission_home(args, sid: str, run_dir: pathlib.Path) -> pathlib.Path:
     return run_dir
 
 
-def _open_links(args, runs_root: pathlib.Path) -> set:
-    """Tokens of the interviews `new` handed out for this tenant that have not
-    been picked up yet. Reads local files only."""
+def _open_link_records(args, runs_root: pathlib.Path) -> dict:
+    """Token -> its session.json record (with `_folder` = the interview folder) for the
+    interviews `new` handed out for this tenant that have not been picked up yet.
+    Reads local files only; the same rule as `_open_links` always had."""
     done = _processed_ledger(args)
-    links = set()
+    out = {}
     for path in runs_root.glob("*/session.json"):
         try:
             if time.time() - path.stat().st_mtime > LINK_LIFE_S:
@@ -2239,10 +2249,18 @@ def _open_links(args, runs_root: pathlib.Path) -> set:
             tenant = (rec.get("company_id"), rec.get("installation_id"))
             if (rec.get("token") and tenant == _tenant_scope(args)
                     and done.isdisjoint((rec.get("session_id"), rec.get("intake_session_id")))):
-                links.add(rec["token"])
+                row = dict(rec)
+                row["_folder"] = str(path.parent)
+                out[rec["token"]] = row
         except (OSError, ValueError, AttributeError):
             continue
-    return links
+    return out
+
+
+def _open_links(args, runs_root: pathlib.Path) -> set:
+    """Tokens of the interviews `new` handed out for this tenant that have not
+    been picked up yet. Reads local files only."""
+    return set(_open_link_records(args, runs_root))
 
 
 def _look(args, links: dict, now: float) -> None:
@@ -2271,6 +2289,1130 @@ def _look(args, links: dict, now: float) -> None:
         link.update(closed=True, active=float("-inf"))
 
 
+# ---- U24: look samples in the interview (R27, AT27, AT70) ------------------------------------
+# While an interview with the look question is open:
+#   * the look helper reads the answers about once a second; the moment the brand answer
+#     (question 9, id brand_primary) is saved it starts 3 sample slides (Sunburst, quality
+#     medium, first in the KIE line: governor kind look_sample), polls them every 5 seconds
+#     and uploads each picture to the worker as it lands;
+#   * "Show me 3 more" is allowed twice: the worker counts it, the helper starts the next 3
+#     and never more than 9 pictures;
+#   * every paid start is written to the interview folder's ledger before the POST (R5), a
+#     saved task id is polled and never sent again (R6), and an open tag after a crash gets
+#     one possible_double_pay line and one more start;
+#   * the price line in plain words comes from Skill 74's written reference table at run time
+#     (no price typed here) and every started sample is counted in the cost guess;
+#   * the box also runs U45's runner.interview_helpers.refresh while the interview is open,
+#     and runner.interview_helpers.save_cost when the run folder is made.
+# Every helper call sits in its own daemon thread and catches its own errors: a failing
+# helper never stops the poll or the interview.
+
+LOOK_QUALITY = "medium"            # R20: look samples are made at medium quality
+LOOK_SET_SIZE = 3
+LOOK_SETS_MAX = 3                  # 3 + "Show me 3 more" twice = 9 pictures at most (R27)
+LOOK_MAX_SAMPLES = LOOK_SET_SIZE * LOOK_SETS_MAX
+LOOK_KEYS = ("a", "b", "c")
+LOOK_POLL_S = 1.0                  # how often the helper reads the interview's answers
+LOOK_TASK_POLL_S = 5.0             # R19: first look 5 s after submit, then every 5 s
+LOOK_REFUSED_MAX_TRIES = 3         # a plain refusal is retried a few times, then the sample stops
+LOOK_REFUSED_BACKOFF_S = 5.0       # first wait after a plain refusal; the wait grows per try
+LOOK_WAIT_ESTIMATE_S = 30          # R27 "About [N] seconds" while samples are not ready
+LOOK_COST_WAIT_S = 6.0             # bounded wait for U45's save_cost at run-folder time
+LOOK_PREVIEW_WIDTH = 640           # uploaded preview width; the full PNG stays in renders/
+
+_LOOK_COLOR_HEX = {
+    "navy": "#1F3A5F", "gold": "#C9A24B", "crimson": "#C8104E", "red": "#B3261E",
+    "black": "#231F20", "charcoal": "#2E2E2E", "white": "#FFFFFF", "ivory": "#FBF7F4",
+    "cream": "#F7F1E6", "green": "#2F6B4F", "sage": "#7A9A7E", "teal": "#1F7A7A",
+    "blue": "#2E6B9E", "sky": "#9CC3E0", "pink": "#D98BA4", "blush": "#F4D7DF",
+    "purple": "#5B4B8A", "orange": "#D97A2B", "yellow": "#E5C14C", "brown": "#6B4A2F",
+    "burgundy": "#7A2033", "silver": "#B9BEC4", "gray": "#8A8A8A", "grey": "#8A8A8A",
+}
+
+
+class _LookRefused(RuntimeError):
+    """The picture service clearly refused a start (no task can exist), or the helper stopped."""
+
+    def __init__(self, kind: str, reason: str) -> None:
+        super().__init__(reason)
+        self.kind = kind
+        self.reason = reason
+
+
+class _LookTaskFailed(RuntimeError):
+    """A task the picture service took ended with no usable picture."""
+
+    def __init__(self, reason: str, credits=None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.credits = credits
+
+
+def _scripts_roots():
+    roots = []
+    env = os.environ.get("PRESENTATIONS_SCRIPTS", "").strip()
+    if env:
+        roots.append(pathlib.Path(env))
+    roots += [HERE.parent.parent.parent / "scripts", HERE.parent.parent / "scripts",
+              pathlib.Path.home() / ".openclaw" / "workspace" / "departments" / "Presentations" / "scripts"]
+    return [r for r in roots if r.is_dir()]
+
+
+def _runner_root():
+    for root in _scripts_roots():
+        if (root / "runner" / "interview_helpers.py").is_file():
+            if str(root) not in sys.path:
+                sys.path.insert(0, str(root))
+            return root
+    return None
+
+
+def _interview_helpers():
+    """runner.interview_helpers when the runner scripts are installed on this box; else None."""
+    mod = sys.modules.get("runner.interview_helpers")
+    if mod is not None:
+        return mod
+    if _runner_root() is None:
+        return None
+    try:
+        return importlib.import_module("runner.interview_helpers")
+    except Exception:  # noqa: BLE001 -- helper absent or broken: the interview goes on without it
+        return None
+
+
+def _build_deck_module():
+    mod = sys.modules.get("build_deck")
+    if mod is not None:
+        return mod
+    for root in _scripts_roots():
+        if (root / "build_deck.py").is_file():
+            if str(root) not in sys.path:
+                sys.path.insert(0, str(root))
+            break
+    return importlib.import_module("build_deck")
+
+
+def _prompts_module():
+    if sys.modules.get("runner.lanes.prompts") is not None:
+        return sys.modules["runner.lanes.prompts"]
+    if _runner_root() is None:
+        raise RuntimeError("the runner scripts are not installed on this box")
+    return importlib.import_module("runner.lanes.prompts")
+
+
+def _helpers_profiles() -> list:
+    """The box's business profile, when one is configured (U45's CLI reads the same file)."""
+    d = os.environ.get("ZERO_HUMAN_COMPANY_DIR", "").strip()
+    if not d:
+        return []
+    try:
+        doc = json.loads((pathlib.Path(d) / "company-config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [doc] if isinstance(doc, dict) else []
+
+
+def _helpers_writers():
+    root = _runner_root()
+    if root is None:
+        return None
+    from runner.writer_client import WriterClient
+    return WriterClient.detect()
+
+
+def _read_json_file(path):
+    try:
+        doc = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _write_text_atomic(path, text: str) -> None:
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("." + path.name + ".part")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _payload_has_look(payload) -> bool:
+    try:
+        return any(isinstance(q, dict) and q.get("id") == "look" for q in ((payload or {}).get("questions") or []))
+    except AttributeError:
+        return False
+
+
+def _brand_hexes(text: str) -> list:
+    out = []
+    for word in re.findall(r"[a-z]+", str(text or "").lower()):
+        value = _LOOK_COLOR_HEX.get(word)
+        if value and value not in out:
+            out.append(value)
+    return out
+
+
+def _look_definitions(on_file_text: str = "") -> list:
+    """Nine looks: 3 sets of 3 (sets 1-3 are offered as 3, then "Show me 3 more" twice).
+    Sample A of set 1 is the closest to the brand on file (R27, 04 question 12)."""
+    rows = [
+        ("Warm Ivory", "#FBF7F4", "#C9A24B", "#C8104E", "#231F20"),
+        ("Bold Crimson", "#FFF7F2", "#C8104E", "#231F20", "#231F20"),
+        ("Clean Gold", "#FCF8F0", "#B8860B", "#1F4E5F", "#1E2A32"),
+        ("Soft Sage", "#F5F8F2", "#5D7A5A", "#B4663A", "#1F2A24"),
+        ("Sky Paper", "#F3F8FC", "#2E6B9E", "#C96A2B", "#172433"),
+        ("Warm Clay", "#FBF3EC", "#B5562E", "#2F4858", "#2B211C"),
+        ("Blush Light", "#FDF5F7", "#A8416B", "#3E5C76", "#2A1E24"),
+        ("Cream Teal", "#F4FAF8", "#1F7A7A", "#D08A2C", "#16302F"),
+        ("Paper Ink", "#FAFAF7", "#3A3A3A", "#C8104E", "#1B1B1B"),
+    ]
+    brand = _brand_hexes(on_file_text)
+    if brand:
+        rows[0] = ("Your Brand Colors", "#FBF7F4", brand[0],
+                   brand[1] if len(brand) > 1 else "#C8104E", "#231F20")
+    scenes = {
+        1: ("studio", "A bright cover slide for this talk: a sunlit editorial room with a tall window, a calm desk and open space where the headline sits."),
+        2: ("golden_hour", "A warm teaching moment: the speaker in a bright room with the audience listening and soft golden window light."),
+        3: ("editorial", "A bold closing statement: a clean bright studio corner with one strong object and open space for the closing line."),
+    }
+    out = []
+    for i, (label, bg, primary, secondary, ink) in enumerate(rows, start=1):
+        set_no, key = (i - 1) // LOOK_SET_SIZE + 1, LOOK_KEYS[(i - 1) % LOOK_SET_SIZE]
+        scene_type, scene = scenes[set_no]
+        stem = "look-%d-%s" % (set_no, key)
+        out.append({
+            "set": set_no, "key": key, "label": label,
+            "unit": "look_sample/" + stem, "file": "renders/%s.png" % stem,
+            "prompt_file": "prompts/%s.txt" % stem,
+            "style": {"family": "Montserrat",
+                      "palette": {"background": bg, "primary": primary, "secondary": secondary, "ink": ink}},
+            "scene_type": scene_type, "scene": scene,
+        })
+    return out
+
+
+def _look_words(answers) -> list:
+    """The on-slide words of a sample slide: the person's own topic words, never invented copy."""
+    def clean(value):
+        return re.sub(r"\s+", " ", str(value or "")).strip()
+
+    topic = clean(answers.get("topic"))
+    head = re.split(r"(?<=[.!?])\s+", topic)[0] if topic else ""
+    if len(head) > 60:
+        head = head[:60].rsplit(" ", 1)[0].rstrip(",;:-")
+    audience = clean(answers.get("audience"))
+    if len(audience) > 40:
+        audience = audience[:40].rsplit(" ", 1)[0].rstrip(",;:-")
+    kicker = audience or clean(answers.get("offer_name"))[:40] or clean(answers.get("tone"))[:40]
+    words = [w for w in (head, kicker) if w]
+    return words or ["Your talk"]
+
+
+def _look_refs(answers) -> list:
+    """https links the person gave (a logo link and photos), at most 15, in payload order."""
+    def urls(value):
+        return [t.strip() for t in re.split(r"[\s,]+", str(value or "")) if t.strip().lower().startswith("https://")]
+
+    refs = []
+    brand = str(answers.get("brand_primary") or "")
+    if brand.lower().startswith("link:"):
+        refs += urls(brand.split(":", 1)[1])
+    refs += urls(answers.get("image_links"))
+    out = []
+    for u in refs:
+        if u not in out:
+            out.append(u)
+    return out[:15]
+
+
+def _look_cast(answers) -> list:
+    who = str(answers.get("people_in_pictures") or "").strip()
+    if not who or who == "no_people":
+        return []
+    sub = str(answers.get("people_who") or "").strip()
+    desc = {"mostly_women": "a woman in her forties", "mostly_men": "a man in his forties",
+            "even_mix": "a woman in her forties", "match_audience": "a person in their forties"}.get(
+        sub, "a person in their forties")
+    role = "the speaker" if who in ("me", "me_and_audience") else "a listener"
+    return [{"role": role, "descriptor": desc}]
+
+
+def _look_prompt(defn: dict, answers) -> str:
+    """One sample slide prompt from the same fixed blocks the final slides use (style, cast,
+    lighting, expression, on-slide words, negative block, English pin) plus this look's scene."""
+    bd = _build_deck_module()
+    pm = _prompts_module()
+    cast = _look_cast(answers)
+    deep = any(pm._is_deep_skin(p) for p in cast)
+    parts = [
+        "[LOOK SAMPLE %s - %s]\nLOOK SAMPLE SLIDE FOR THIS TALK" % (defn["key"].upper(), defn["label"]),
+        pm.style_block(defn["style"]),
+        pm.cast_block(cast, deep),
+        pm.lighting_block(defn["scene_type"], deep),
+        pm.expression_block("authority"),
+        pm.on_slide_block(_look_words(answers)),
+        "SCENE PARAGRAPH:\n" + defn["scene"],
+        pm.NEGATIVE_BLOCK,
+    ]
+    pin = getattr(bd, "ENGLISH_PIN", "")
+    if pin:
+        parts.append(pin)
+    return "\n\n".join(parts)
+
+
+def _look_price_line(want: int) -> str:
+    """R27's price line in plain words. The credits per picture come from Skill 74's written
+    reference table at run time (never typed here); without it the line stays plain."""
+    count = max(1, int(want))
+    try:
+        helpers = _interview_helpers()
+        bd = _build_deck_module()
+        kie = helpers._kie()
+        table = kie.reference_table(kie.load_price_evidence(), kie.PINNED_DEFAULTS["Text to Image"])
+        per_picture = float(table[LOOK_QUALITY][bd.RESOLUTION])
+        return "These samples use about %d of your picture credits." % max(1, int(round(per_picture * count)))
+    except Exception:  # noqa: BLE001 -- a price line that cannot be read never stops the samples
+        return "These samples use your picture credits."
+
+
+def _look_paid_count(interview_dir) -> int:
+    """How many look pictures were paid for in this interview: one per saved task id."""
+    try:
+        if _runner_root() is None:
+            return 0
+        from runner import ledger as ledger_mod
+        path = pathlib.Path(interview_dir) / "ledger.jsonl"
+        if not path.is_file():
+            return 0
+        seen = set()
+        for line in ledger_mod.read_lines(path):
+            if not str(line.get("unit") or "").startswith("look_sample/"):
+                continue
+            if line.get("event") in ("submitted", "resent", "found_by_tag") and line.get("task_id"):
+                seen.add(str(line["task_id"]))
+        return len(seen)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _preview_b64(path) -> str:
+    """The uploaded preview: the PNG shrunk to 640 wide when Pillow is there, else as it is."""
+    data = pathlib.Path(path).read_bytes()
+    try:
+        import io as _io
+        from PIL import Image
+        im = Image.open(_io.BytesIO(data))
+        if im.width > LOOK_PREVIEW_WIDTH:
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            height = max(1, int(round(im.height * LOOK_PREVIEW_WIDTH / im.width)))
+            buf = _io.BytesIO()
+            im.resize((LOOK_PREVIEW_WIDTH, height)).save(buf, format="PNG")
+            data = buf.getvalue()
+    except Exception:  # noqa: BLE001 -- Pillow missing or an odd image: send the original PNG
+        pass
+    return base64.b64encode(data).decode("ascii")
+
+
+class _LookThread(threading.Thread):
+    """One open interview's look helper. Paid starts go through the ledger first (R5, R6)."""
+
+    def __init__(self, manager, token: str, record: dict) -> None:
+        super().__init__(name="look-%s" % token[:8], daemon=True)
+        self.manager = manager
+        self.token = token
+        self.record = dict(record)
+        self.folder = pathlib.Path(record["_folder"])
+        self.stop = threading.Event()
+        self.answers = {}
+        self.answers_sig = None
+        self.paid_seen = -1
+        self.closed = False
+        self.unavailable = False
+        self.touched = False
+        self.want = 3
+        self.show = 1
+        self.asked = 0
+        self.price_line = ""
+        self.landed = {}
+        self.failed = set()
+        self.double_pay_sent = set()      # units that used their one R5 resend in this helper's life
+        self.refused_tries = {}
+        self.refused_wait_until = {}
+        self.pending_upload = {}
+        self.due_poll = {}
+        self.dirty_post = True
+        self.defs = []
+        self.defs_by_unit = {}
+        self.ledger = None
+        self.lock_fh = None
+        self.bd = None
+        self.prompts = None
+        self.api_key = None
+        self._last_note = 0.0
+
+    # -- lifecycle ----------------------------------------------------------------------------
+    def run(self) -> None:
+        try:
+            self._prepare()
+        except BaseException as exc:  # noqa: BLE001
+            self._note(exc)
+            return
+        try:
+            while not self.stop.is_set():
+                try:
+                    self._tick()
+                except BaseException as exc:  # noqa: BLE001 -- one bad tick never ends the helper
+                    self._note(exc)
+                if self.stop.is_set():
+                    break
+                self.stop.wait(LOOK_POLL_S)
+        finally:
+            self._close()
+
+    def _prepare(self) -> None:
+        helpers = _interview_helpers()
+        if helpers is None or _runner_root() is None:
+            self.stop.set()
+            return
+        from runner import ledger as ledger_mod
+        self._ledger_mod = ledger_mod
+        try:
+            fh = open(self.folder / ".look.lock", "a+", encoding="utf-8")
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.stop.set()      # another helper owns this interview's look samples
+            return
+        self.lock_fh = fh
+        local = _read_json_file(self.folder / "look.json")
+        if isinstance(local.get("samples"), dict):
+            self.landed = {k: v for k, v in local["samples"].items() if isinstance(v, dict)}
+        self.failed = set(str(u) for u in (local.get("failed") or []))
+        self.want = max(3, min(LOOK_MAX_SAMPLES, int(local.get("want") or 3)))
+        self.show = max(1, min(LOOK_SETS_MAX, int(local.get("show") or 1)))
+        self.ledger = ledger_mod.Ledger(self.folder)
+        self.bd = _build_deck_module()
+        self.prompts = _prompts_module()
+        on_file_text = ""
+        try:
+            on_file_text = str(helpers.on_file_answers(
+                self.manager.profiles(), str(self.record.get("company_id") or "")).get("brand_primary") or "")
+        except Exception:  # noqa: BLE001
+            on_file_text = ""
+        self.defs = _look_definitions(on_file_text)
+        self.defs_by_unit = {d["unit"]: d for d in self.defs}
+        try:
+            self.price_line = _look_price_line(self.want)
+        except Exception:  # noqa: BLE001
+            self.price_line = ""
+
+    def _close(self) -> None:
+        try:
+            if self.ledger is not None:
+                self.ledger.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if self.lock_fh is not None:
+                fcntl.flock(self.lock_fh.fileno(), fcntl.LOCK_UN)
+                self.lock_fh.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _base_url(self) -> str:
+        return self.manager.worker_url.rstrip("/") + "/api/sessions/" + urllib.parse.quote(self.token, safe="")
+
+    def _note(self, exc: BaseException) -> None:
+        now = _time_real.monotonic()
+        if now - self._last_note < 30.0:
+            return
+        self._last_note = now
+        print(json.dumps({"status": "look_helper_failed", "error": f"{type(exc).__name__}"}),
+              file=sys.stderr, flush=True)
+
+    def _save_local(self) -> None:
+        state = "unavailable" if self.unavailable else (
+            "ready" if self._show_set_complete() else "making")
+        doc = {"want": self.want, "show": self.show, "state": state,
+               "price_line": self.price_line, "samples": self.landed,
+               "failed": sorted(self.failed), "updated": int(_time_real.time())}
+        try:
+            _write_text_atomic(self.folder / "look.json", json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    # -- one tick -----------------------------------------------------------------------------
+    def _tick(self) -> None:
+        base = self._base_url()
+        try:
+            status, reply = _http("GET", base + "/answers?since=0", timeout=4)
+        except Exception as exc:  # noqa: BLE001 -- worker did not answer; try again next tick
+            self._note(exc)
+            self._retry_uploads(base)
+            return
+        if status in (404, 410):
+            self.stop.set()
+            return
+        if status != 200:
+            self._poll_due(base)
+            self._retry_uploads(base)
+            return
+        answers = {row.get("question_id"): row.get("value")
+                   for row in (reply.get("answers") or []) if isinstance(row, dict)}
+        paid = _look_paid_count(self.folder)
+        sig = json.dumps(answers, sort_keys=True, default=str)
+        if sig != self.answers_sig or paid != self.paid_seen:
+            self.answers_sig = sig
+            self.answers = answers
+            self.paid_seen = paid
+            self.manager.request_refresh(self.token, self.folder)
+        if reply.get("session_status") not in (None, "open"):
+            self.closed = True
+        self._sync_open_units()
+        if not self.closed and "brand_primary" in self.answers:
+            self._read_state(base)
+            self._ensure_starts()
+        self._poll_due(base)
+        self._retry_uploads(base)
+        if self.closed:
+            open_units = [u for u, r in self.ledger.units.items()
+                          if str(u).startswith("look_sample/") and r.get("task_ids")]
+            if not open_units and not self.due_poll and not self.pending_upload:
+                self._post_state(base, force=True)
+                self.stop.set()
+                return
+        self._post_state(base)
+        self._save_local()
+
+    def _read_state(self, base: str) -> None:
+        try:
+            status, resp = _http("GET", base + "/look/state", token=self.manager.admin(), timeout=4)
+        except Exception:  # noqa: BLE001
+            status, resp = 0, {}
+        if status == 200 and isinstance(resp, dict):
+            want = max(3, min(LOOK_MAX_SAMPLES, int(resp.get("want") or 3)))
+            show = max(1, min(LOOK_SETS_MAX, int(resp.get("show") or max(1, want // LOOK_SET_SIZE))))
+            asked = int(resp.get("asked") or 0)
+            if (want, show, asked) != (self.want, self.show, self.asked):
+                self.want, self.show, self.asked = want, show, asked
+                self.dirty_post = True
+        price = _look_price_line(self.want)
+        if price != self.price_line:
+            self.price_line = price
+            self.dirty_post = True
+
+    def _sync_open_units(self) -> None:
+        now = _time_real.monotonic()
+        for unit, rec in list(self.ledger.units.items()):
+            if not str(unit).startswith("look_sample/"):
+                continue
+            if rec.get("task_ids") and not self.ledger.is_done(unit) and unit not in self.due_poll:
+                if unit not in self.failed:
+                    self.due_poll[unit] = now + LOOK_TASK_POLL_S
+
+    def _ensure_starts(self) -> None:
+        if self.closed or self.unavailable:
+            return
+        if str(self.answers.get("look") or "").strip():
+            return                       # the person already picked: no new pictures
+        self.touched = True
+        wanted_sets = max(1, min(LOOK_SETS_MAX, (self.want + LOOK_SET_SIZE - 1) // LOOK_SET_SIZE))
+        for defn in self.defs:
+            if defn["set"] <= wanted_sets:
+                self._ensure_unit(defn)
+
+    def _ensure_unit(self, defn: dict) -> None:
+        unit = defn["unit"]
+        rec = self.ledger.units.get(unit)
+        if rec and self.ledger.is_done(unit):
+            return
+        if unit in self.failed:
+            return
+        ids = list(rec["task_ids"]) if rec else []
+        if ids:
+            if unit not in self.due_poll:
+                self.due_poll[unit] = _time_real.monotonic() + LOOK_TASK_POLL_S
+            return                        # a saved task id is polled, never sent again (R6)
+        if unit in self.refused_wait_until and _time_real.monotonic() < self.refused_wait_until[unit]:
+            return                        # a plain refusal waits; it is not resent on every tick
+        open_tag = rec.get("tag") if rec else None
+        if open_tag:
+            if unit in self.double_pay_sent:
+                # the one R5 resend was used and its answer was lost too: stop, do not pay again (R6)
+                self._fail_unit(unit, "The picture service did not answer. This sample was not made.", "")
+                return
+            # a start whose answer never came back (crash or silence): one more start only (R5)
+            self.double_pay_sent.add(unit)
+            self.ledger.send("possible_double_pay", "plan", unit, rung=1, tag=open_tag).result()
+        self._start_unit(defn)
+
+    def _api_key(self) -> str:
+        if self.api_key:
+            return self.api_key
+        try:
+            key = self.bd.load_api_key()
+        except BaseException as exc:  # noqa: BLE001 -- SystemExit or a missing key
+            raise _LookRefused("auth", "The picture service key is not set up on this box.") from exc
+        if not key:
+            raise _LookRefused("auth", "The picture service key is not set up on this box.")
+        self.api_key = str(key)
+        return self.api_key
+
+    def _start_unit(self, defn: dict) -> None:
+        unit = defn["unit"]
+        prompt = _look_prompt(defn, self.answers)
+        try:
+            _write_text_atomic(self.folder / defn["prompt_file"], prompt + "\n")
+        except OSError:
+            pass
+        tag = uuid.uuid4().hex[:12]
+        self.ledger.send("submitting", "plan", unit, rung=1, tag=tag).result()
+        self.dirty_post = True
+        try:
+            task_id = self._create(defn, prompt, tag)
+        except _LookRefused as stop:
+            if stop.kind == "stopped":
+                return                    # nothing was sent; the tag stays for the next try
+            self.ledger.send("failed", "plan", unit, rung=1, tag=tag, reason=stop.reason).result()
+            if stop.kind in ("credits", "auth"):
+                self.failed.add(unit)
+                self.unavailable = True
+                self._save_local()
+            else:
+                # a plain refusal (busy / a 4xx with no task): no money spent, but the same
+                # request is not resent on every tick — wait grows per try, then stop for good
+                tries = self.refused_tries.get(unit, 0) + 1
+                self.refused_tries[unit] = tries
+                if tries >= LOOK_REFUSED_MAX_TRIES:
+                    self.failed.add(unit)
+                    self.refused_wait_until.pop(unit, None)
+                    self._save_local()
+                else:
+                    self.refused_wait_until[unit] = (
+                        _time_real.monotonic() + LOOK_REFUSED_BACKOFF_S * tries)
+            return
+        except BaseException as exc:  # noqa: BLE001 -- KIE may hold a task: leave the tag open (R5)
+            self._note(exc)
+            return
+        self.ledger.send("submitted", "plan", unit, rung=1, tag=tag, task_id=task_id).result()
+        self.due_poll[unit] = _time_real.monotonic() + LOOK_TASK_POLL_S
+        self._save_local()
+
+    def _create(self, defn: dict, prompt: str, tag: str) -> str:
+        """One createTask POST under the shared KIE counter (governor kind look_sample).
+        A 429 goes to the front of the line and never fails the sample (R18)."""
+        bd = self.bd
+        key = self._api_key()
+        refs = _look_refs(self.answers)
+        models = bd._resolve_image_models()
+        model = models[1] if refs else models[0]
+        fields = {"prompt": prompt, "aspect_ratio": bd.ASPECT_RATIO, "resolution": bd.RESOLUTION,
+                  "quality": LOOK_QUALITY}       # R27: look samples always use the default model at medium
+        if refs:
+            fields["input_urls"] = refs
+        body = {"model": model, "input": fields}
+        front = False
+        while not self.stop.is_set():
+            try:
+                lease = bd._gov_acquire(poll=False, kind="look_sample", front=front, key=key)
+            except BaseException as exc:  # noqa: BLE001 -- no POST was sent: nothing paid
+                raise _LookRefused("refused", "The picture service is busy right now.") from exc
+            try:
+                resp = bd._http_json("POST", bd.CREATE_URL, key, body=body)
+            except bd.RateLimited as exc:
+                bd._gov_kie_answer(429, key)
+                front = True
+                self.ledger.send("provider_slow_down", "plan", defn["unit"], rung=1,
+                                 provider="kie", tag=tag).result()
+                if self.stop.wait(0.05):
+                    break
+                continue
+            except bd.AuthError as exc:
+                bd._gov_kie_answer(401, key)
+                raise _LookRefused("auth", "The picture service did not accept the picture key.") from exc
+            except bd.CreditsOut as exc:
+                bd._gov_kie_answer(402, key)
+                raise _LookRefused("credits", "The picture credits are out.") from exc
+            except BaseException:
+                bd._gov_kie_answer(200, key)  # not a refusal: KIE may hold a task; keep the tag open
+                raise
+            finally:
+                bd._gov_release(lease)
+            code = resp.get("code") if isinstance(resp, dict) else None
+            if code == 429:
+                bd._gov_kie_answer(429, key)
+                front = True
+                self.ledger.send("provider_slow_down", "plan", defn["unit"], rung=1,
+                                 provider="kie", tag=tag).result()
+                if self.stop.wait(0.05):
+                    break
+                continue
+            if code in (401, 403):
+                bd._gov_kie_answer(401, key)
+                raise _LookRefused("auth", "The picture service did not accept the picture key.")
+            if code == 402:
+                bd._gov_kie_answer(402, key)
+                raise _LookRefused("credits", "The picture credits are out.")
+            bd._gov_kie_answer(200, key)
+            if isinstance(code, int) and 400 <= code < 500 and code != 408:
+                raise _LookRefused("refused", "The picture service would not take this picture request.")
+            if code != 200:
+                raise RuntimeError("createTask answered code %r" % (code,))
+            task_id = ((resp.get("data") or {}) if isinstance(resp, dict) else {}).get("taskId")
+            if not task_id:
+                raise RuntimeError("createTask gave no task id")
+            return str(task_id)
+        raise _LookRefused("stopped", "The interview closed before the sample started.")
+
+    def _poll_due(self, base: str) -> None:
+        now = _time_real.monotonic()
+        for unit in list(self.due_poll):
+            if now < self.due_poll[unit]:
+                continue
+            rec = self.ledger.units.get(unit) or {}
+            ids = list(rec["task_ids"])
+            if not ids or self.ledger.is_done(unit):
+                self.due_poll.pop(unit, None)
+                continue
+            settled = False
+            for task_id in ids:
+                try:
+                    if self._poll_one(unit, task_id, base):
+                        settled = True
+                        break
+                except _LookTaskFailed as bad:
+                    self._fail_unit(unit, bad.reason, task_id, credits=bad.credits)
+                    settled = True
+                    break
+                except _LookRefused as stop:
+                    self._fail_unit(unit, stop.reason, task_id)
+                    if stop.kind in ("credits", "auth"):
+                        self.unavailable = True
+                    settled = True
+                    break
+                except BaseException as exc:  # noqa: BLE001 -- try again in 5 seconds
+                    self._note(exc)
+                    break
+            if settled or self.ledger.is_done(unit):
+                self.due_poll.pop(unit, None)
+            else:
+                self.due_poll[unit] = now + LOOK_TASK_POLL_S
+
+    def _poll_one(self, unit: str, task_id: str, base: str) -> bool:
+        bd = self.bd
+        key = self._api_key()
+        url = bd.POLL_URL + "?taskId=" + urllib.parse.quote(str(task_id), safe="")
+        try:
+            resp = bd._http_json("GET", url, key)
+        except bd.RateLimited:
+            bd._gov_kie_answer(429, key)
+            return False
+        except bd.AuthError as exc:
+            bd._gov_kie_answer(401, key)
+            raise _LookRefused("auth", "The picture service did not accept the picture key.") from exc
+        data = resp.get("data") or {}
+        state = str(data.get("state", "")).lower()
+        credits = data.get("creditsConsumed")
+        if state == "success":
+            raw = data.get("resultJson")
+            try:
+                obj = json.loads(raw) if raw else {}
+            except (TypeError, ValueError):
+                obj = {}
+            urls = (obj or {}).get("resultUrls") or []
+            if not urls:
+                raise _LookTaskFailed("The picture came back without a picture link.", credits=credits)
+            self._land(unit, task_id, str(urls[0]), credits, base)
+            return True
+        if state in ("fail", "failed", "error", "cancelled"):
+            raise _LookTaskFailed("The picture service could not make this sample.", credits=credits)
+        return False
+
+    def _land(self, unit: str, task_id: str, url: str, credits, base: str) -> None:
+        defn = self.defs_by_unit.get(unit)
+        if defn is None:
+            return
+        dest = self.folder / defn["file"]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        self.bd.download_image(url, dest, self._api_key())
+        self.bd.verify_png(dest)
+        rec = self.ledger.units.get(unit) or {}
+        self.pending_upload[unit] = {"set": defn["set"], "key": defn["key"], "path": str(dest),
+                                     "task_id": task_id, "credits": credits, "tag": rec.get("tag")}
+        self._upload_pending(unit, base)
+
+    def _retry_uploads(self, base: str) -> None:
+        for unit in list(self.pending_upload):
+            try:
+                self._upload_pending(unit, base)
+            except Exception as exc:  # noqa: BLE001 -- the picture is safe in renders/
+                self._note(exc)
+
+    def _upload_pending(self, unit: str, base: str) -> None:
+        info = self.pending_upload.get(unit)
+        if not info:
+            return
+        defn = self.defs_by_unit.get(unit)
+        if defn is None:
+            self.pending_upload.pop(unit, None)
+            return
+        b64 = _preview_b64(info["path"])
+        status, _ = _http("POST", base + "/look/picture", token=self.manager.admin(), timeout=60,
+                          body={"set": info["set"], "key": info["key"],
+                                "content_type": "image/png", "b64": b64})
+        if status != 200:
+            return
+        self.pending_upload.pop(unit, None)
+        credits = float(info.get("credits") or 0.0)
+        fields = {"rung": 1, "file": defn["file"], "credits": credits, "dollars": 0.0,
+                  "task_id": info.get("task_id")}
+        if info.get("tag"):
+            fields["tag"] = info["tag"]
+        self.ledger.send("done", "plan", unit, **fields).result()
+        self.landed[unit] = {"key": defn["key"], "label": defn["label"], "set": defn["set"],
+                             "file": defn["file"], "credits": credits}
+        self.dirty_post = True
+        self._save_local()
+        self._post_state(base, force=True)
+
+    def _fail_unit(self, unit: str, reason: str, task_id: str, credits=None) -> None:
+        rec = self.ledger.units.get(unit) or {}
+        fields = {"rung": 1, "reason": reason, "credits": float(credits or 0.0), "dollars": 0.0}
+        if task_id:
+            fields["task_id"] = task_id
+        if rec.get("tag"):
+            fields["tag"] = rec["tag"]
+        self.ledger.send("failed", "plan", unit, **fields).result()
+        self.failed.add(unit)
+        self.refused_wait_until.pop(unit, None)
+        self.due_poll.pop(unit, None)
+        self._save_local()
+
+    def _show_set_complete(self) -> bool:
+        for key in LOOK_KEYS:
+            unit = "look_sample/look-%d-%s" % (self.show, key)
+            if unit not in self.landed and unit not in self.failed:
+                return False
+        return True
+
+    def _samples_meta(self) -> list:
+        rows = [{"key": v["key"], "label": v["label"], "set": v["set"]}
+                for v in self.landed.values() if isinstance(v, dict) and v.get("key")]
+        return sorted(rows, key=lambda r: (r["set"], r["key"]))
+
+    def _post_state(self, base: str, force: bool = False) -> None:
+        if not self.touched or not (self.dirty_post or force):
+            return
+        state = "unavailable" if self.unavailable else ("ready" if self._show_set_complete() else "making")
+        body = {"state": state, "seconds": LOOK_WAIT_ESTIMATE_S,
+                "price_line": self.price_line, "samples": self._samples_meta()}
+        try:
+            status, resp = _http("POST", base + "/look", token=self.manager.admin(), timeout=5, body=body)
+        except Exception as exc:  # noqa: BLE001
+            self._note(exc)
+            return
+        if status != 200:
+            return
+        if isinstance(resp, dict) and resp.get("want"):
+            self.want = max(3, min(LOOK_MAX_SAMPLES, int(resp["want"])))
+            self.show = max(1, min(LOOK_SETS_MAX, int(resp.get("show") or self.show)))
+            self.asked = int(resp.get("asked") or self.asked)
+        self.dirty_post = False
+
+
+class _InterviewHelpers:
+    """U24's look helpers and U45's interview helpers for the open links of one watch.
+    Everything runs in its own daemon thread with every error caught: a failing helper never
+    stops the poll or the interview, and no poll time changes because of it."""
+
+    def __init__(self, args, runs_root) -> None:
+        self.args = args
+        self.runs_root = pathlib.Path(runs_root) if runs_root is not None else None
+        self.worker_url = args.worker_url
+        self.lookers = {}
+        self.refreshers = {}
+        self.refreshed_for = {}
+        self.pending_refresh = set()
+        self.lock = threading.Lock()
+        self.stopped = threading.Event()
+        self.writers = None
+        self.writers_tried = False
+        self.profiles_cache = None
+
+    def admin(self) -> str:
+        return os.environ.get("INTAKE_ADMIN_TOKEN", "")
+
+    def profiles(self) -> list:
+        if self.profiles_cache is None:
+            try:
+                self.profiles_cache = _helpers_profiles()
+            except BaseException:  # noqa: BLE001
+                self.profiles_cache = []
+        return self.profiles_cache
+
+    def _writers(self):
+        if not self.writers_tried:
+            self.writers_tried = True
+            try:
+                self.writers = _helpers_writers()
+            except BaseException:  # noqa: BLE001 -- no writer key/box config: drafts are skipped
+                self.writers = None
+        return self.writers
+
+    def sync(self, links: dict, records: dict) -> None:
+        for token, rec in records.items():
+            link = links.get(token)
+            if link is None or link.get("closed") or not rec.get("has_look"):
+                continue
+            folder = str(rec.get("_folder") or "")
+            with self.lock:
+                looker = self.lookers.get(token)
+                if looker is None or not looker.is_alive():
+                    looker = _LookThread(self, token, dict(rec))
+                    self.lookers[token] = looker
+                    looker.start()
+            answered = link.get("answered")
+            if self.refreshed_for.get(token, "__never__") != answered:
+                self.refreshed_for[token] = answered
+                self.request_refresh(token, folder)
+        with self.lock:
+            for token, looker in list(self.lookers.items()):
+                rec = records.get(token)
+                link = links.get(token)
+                if link is None or link.get("closed") or rec is None or not rec.get("has_look"):
+                    looker.stop.set()
+
+    def request_refresh(self, token: str, folder) -> None:
+        with self.lock:
+            self.pending_refresh.add(token)
+            thread = self.refreshers.get(token)
+            if thread is not None and thread.is_alive():
+                return
+            thread = threading.Thread(target=self._refresh_loop, args=(token, str(folder)),
+                                      name="helpers-%s" % token[:8], daemon=True)
+            self.refreshers[token] = thread
+            thread.start()
+
+    def _refresh_loop(self, token: str, folder: str) -> None:
+        while not self.stopped.is_set():
+            with self.lock:
+                if token not in self.pending_refresh:
+                    return
+                self.pending_refresh.discard(token)
+            self._refresh_once(token, folder)
+
+    def _refresh_once(self, token: str, folder: str) -> None:
+        try:
+            helpers = _interview_helpers()
+            if helpers is None:
+                return
+            record = _read_json_file(pathlib.Path(folder) / "session.json")
+            session = {"worker_url": self.worker_url, "token": token,
+                       "company_id": record.get("company_id") or getattr(self.args, "company_id", "")}
+            helpers.refresh(session, http=_http, box_token=self.admin(), writers=self._writers(),
+                            notes_dir=pathlib.Path(folder), profiles=self.profiles(), material="",
+                            look_samples=_look_paid_count(folder))
+        except BaseException as exc:  # noqa: BLE001 -- a helper never stops the poll or the interview
+            print(json.dumps({"status": "helpers_failed", "error": f"{type(exc).__name__}"}),
+                  file=sys.stderr, flush=True)
+
+    def close(self) -> None:
+        self.stopped.set()
+        with self.lock:
+            lookers = list(self.lookers.values())
+            refreshers = list(self.refreshers.values())
+        for looker in lookers:
+            looker.stop.set()
+        for looker in lookers:
+            if looker.is_alive():
+                looker.join(timeout=2.0)
+        for thread in refreshers:
+            if thread.is_alive():
+                thread.join(timeout=0.5)
+
+
+# ---- U24: from the interview folder into the run folder (R1, R27, AT27, AT70(f)) ------------
+
+def _read_session_record_at(folder):
+    return _read_json_file(pathlib.Path(folder) / "session.json")
+
+
+def _interview_dir_for_run(run_dir, session_id: str):
+    """The interview folder whose session record names this submission's intake session id."""
+    run_dir = pathlib.Path(run_dir)
+    cands = []
+    try:
+        cands += [p.parent for p in run_dir.parent.glob("*/session.json")]
+    except OSError:
+        pass
+    if (run_dir / "session.json").is_file():
+        cands.insert(0, run_dir)
+    best = None
+    for folder in cands:
+        rec = _read_session_record_at(folder)
+        if not rec or rec.get("intake_session_id") != session_id:
+            continue
+        rank = 2 if (folder / "ledger.jsonl").is_file() else (1 if rec.get("has_look") else 0)
+        if best is None or rank > best[0]:
+            best = (rank, folder)
+    return best[1] if best else None
+
+
+def _intake_answers(intake) -> dict:
+    answers = (intake or {}).get("answers")
+    if isinstance(answers, dict) and answers:
+        return {str(k): v for k, v in answers.items()}
+    out = {}
+    for key in ("deck_brief", "pre_presentation_capture", "intake"):
+        src = (intake or {}).get(key)
+        if isinstance(src, dict):
+            for k, v in src.items():
+                if isinstance(v, str):
+                    out.setdefault(str(k).lower(), v)
+    for key in ("presentation_type", "offer_name", "audience", "final_price", "tone",
+                "brand_primary", "image_links", "deliverables", "topic"):
+        if key in (intake or {}) and key not in out:
+            out[key] = (intake or {})[key]
+    return out
+
+
+def _prepare_look_for_run(run_dir, intake, session_id: str, verbose: bool) -> None:
+    """Bring the picked look, the look sample ledger lines and U45's cost guess into the run
+    folder the moment it is made. Never raises: the handoff goes on when a helper fails."""
+    try:
+        interview = _interview_dir_for_run(run_dir, session_id)
+        if interview is None:
+            return
+        rec = _read_session_record_at(interview)
+        if not rec.get("has_look") and not (interview / "look.json").is_file():
+            return
+        _carry_look(run_dir, interview, intake, verbose)
+        _write_cost_guess(run_dir, interview, intake, verbose)
+    except Exception as exc:  # noqa: BLE001 -- the handoff goes on
+        print(json.dumps({"status": "look_carry_failed", "error": f"{type(exc).__name__}"}),
+              file=sys.stderr, flush=True)
+
+
+def _carry_look(run_dir, interview, intake, verbose: bool) -> None:
+    run_dir = pathlib.Path(run_dir)
+    interview = pathlib.Path(interview)
+    if _runner_root() is None:
+        return
+    from runner import ledger as ledger_mod
+    answers = _intake_answers(intake)
+    local = _read_json_file(interview / "look.json")
+    show = max(1, min(LOOK_SETS_MAX, int(local.get("show") or 1)))
+    pick = str(answers.get("look") or "").strip().lower()
+    if pick not in LOOK_KEYS:
+        pick = "a"
+    on_file_text = ""
+    try:
+        helpers = _interview_helpers()
+        if helpers is not None:
+            on_file_text = str(helpers.on_file_answers(
+                _helpers_profiles(), str((intake or {}).get("company_id") or "")).get("brand_primary") or "")
+    except Exception:  # noqa: BLE001
+        on_file_text = ""
+    defs = _look_definitions(on_file_text)
+    picked = next((d for d in defs if d["set"] == show and d["key"] == pick), defs[0])
+    plan_dir = run_dir / "plan"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    _write_text_atomic(plan_dir / "style.json", json.dumps({
+        "family": picked["style"]["family"], "palette": picked["style"]["palette"],
+        "look": pick, "set": show, "label": picked["label"]}, indent=2) + "\n")
+    lines = []
+    if (interview / "ledger.jsonl").is_file():
+        try:
+            lines = ledger_mod.read_lines(interview / "ledger.jsonl")
+        except OSError:
+            lines = []
+    look_lines = [line for line in lines if str(line.get("unit") or "").startswith("look_sample/")]
+    units = []
+    for line in look_lines:
+        if line["unit"] not in units:
+            units.append(line["unit"])
+    for unit in units:
+        stem = unit.split("/", 1)[1]
+        for rel in ("renders/%s.png" % stem, "prompts/%s.txt" % stem):
+            src = interview / rel
+            if src.is_file():
+                dst = run_dir / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(src.read_bytes())
+    rows = []
+    done_units = set()
+    for line in look_lines:
+        rows.append(json.dumps(line, ensure_ascii=False))
+        if line.get("event") == "done" and (run_dir / str(line.get("file") or "")).is_file():
+            done_units.add(line["unit"])
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    for unit in units:
+        if unit in done_units:
+            continue
+        # Every sample the interview started has a ledger line; a sample that did not land
+        # before the person picked is closed as done on the picked-look file so the run can
+        # finish (R1) and the run's ledger never holds an open look unit.
+        rows.append(json.dumps({
+            "t": stamp, "lane": "plan", "unit": unit, "event": "done",
+            "file": "plan/look.json", "credits": 0.0, "dollars": 0.0,
+            "note": "the person picked a look; this sample did not need to land"}, ensure_ascii=False))
+    landed = local.get("samples") if isinstance(local.get("samples"), dict) else {}
+    look_doc = {"picked": pick, "set": show, "label": picked["label"], "style": picked["style"],
+                "words": _look_words(answers),
+                "samples": [dict(v, unit=u) for u, v in landed.items() if isinstance(v, dict)],
+                "units": units}
+    _write_text_atomic(plan_dir / "look.json", json.dumps(look_doc, indent=2, ensure_ascii=False) + "\n")
+    if rows:
+        ledger_path = run_dir / "ledger.jsonl"
+        have = set()
+        if ledger_path.is_file():
+            try:
+                have = {line.get("unit") for line in ledger_mod.read_lines(ledger_path)
+                        if str(line.get("unit") or "").startswith("look_sample/")}
+            except OSError:
+                have = set()
+        fresh = [row for row in rows if json.loads(row).get("unit") not in have]
+        if fresh:
+            with open(ledger_path, "a", encoding="utf-8") as fh:
+                for row in fresh:
+                    fh.write(row + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+    if verbose:
+        print(f"carried {len(units)} look sample unit(s) and the picked look into {run_dir}")
+
+
+def _write_cost_guess(run_dir, interview, intake, verbose: bool) -> None:
+    """U45's cost guess for the run, with every look sample counted (R7, AT70(f)). A slow live
+    price read is waited for a short while only; the handoff is never held on it."""
+    helpers = _interview_helpers()
+    if helpers is None:
+        return
+    answers = _intake_answers(intake)
+    count = _look_paid_count(interview)
+    done = {}
+
+    def work():
+        try:
+            done["answer"] = helpers.save_cost(run_dir, answers, look_samples=count)
+        except BaseException as exc:  # noqa: BLE001 -- the run still starts
+            done["error"] = type(exc).__name__
+
+    thread = threading.Thread(target=work, name="save-cost", daemon=True)
+    thread.start()
+    thread.join(LOOK_COST_WAIT_S)
+    if thread.is_alive():
+        print(json.dumps({"status": "cost_guess_late"}), file=sys.stderr, flush=True)
+    elif "error" in done:
+        print(json.dumps({"status": "cost_guess_failed", "error": done["error"]}),
+              file=sys.stderr, flush=True)
+    elif verbose:
+        print(f"cost guess written under {run_dir}/plan/ with {count} look sample(s)")
+
+
 def cmd_watch(args) -> int:
     """Poll in the background: every FAST_POLL_S while an interview is open for
     this box, every SLOW_POLL_S otherwise. Ends when a newer watch takes over,
@@ -2290,22 +3432,30 @@ def cmd_watch(args) -> int:
     links: dict = {}
     driven: dict = {}
     polled = never
-    with _poll_lock(args, take_over=True) as still_current:
-        while runs_root.is_dir() and still_current():
-            now = time.monotonic()
-            try:
-                links = {t: links.get(t) or {"active": now, "looked": never, "answered": None, "closed": False}
-                         for t in _open_links(args, runs_root)}
-                is_open = any(now - link["active"] < QUIET_AFTER_S for link in links.values())
-                # Half a step of slack: a tick that lands a hair early still polls.
-                if now - polled > (FAST_POLL_S if is_open else SLOW_POLL_S) - FAST_POLL_S / 2:
-                    polled = now
-                    _poll_once(args, driven)
-                _look(args, links, now)
-            except (Exception, SystemExit) as exc:  # noqa: BLE001 — a failed poll must not stop the next one
-                print(json.dumps({"status": "poll_failed", "retry": "next poll",
-                                  "error": f"{type(exc).__name__}: {exc}"}), file=sys.stderr, flush=True)
-            time.sleep(max(0.0, now + FAST_POLL_S - time.monotonic()))
+    interview_helpers = _InterviewHelpers(args, runs_root)
+    try:
+        with _poll_lock(args, take_over=True) as still_current:
+            while runs_root.is_dir() and still_current():
+                now = time.monotonic()
+                try:
+                    records = _open_link_records(args, runs_root)
+                    links = {t: links.get(t) or {"active": now, "looked": never, "answered": None, "closed": False}
+                             for t in records}
+                    is_open = any(now - link["active"] < QUIET_AFTER_S for link in links.values())
+                    # Half a step of slack: a tick that lands a hair early still polls.
+                    if now - polled > (FAST_POLL_S if is_open else SLOW_POLL_S) - FAST_POLL_S / 2:
+                        polled = now
+                        _poll_once(args, driven)
+                    _look(args, links, now)
+                    # U24/U45: look samples and interview helpers, each in its own daemon
+                    # thread; a failing helper never stops the poll (see _InterviewHelpers).
+                    interview_helpers.sync(links, records)
+                except (Exception, SystemExit) as exc:  # noqa: BLE001 — a failed poll must not stop the next one
+                    print(json.dumps({"status": "poll_failed", "retry": "next poll",
+                                      "error": f"{type(exc).__name__}: {exc}"}), file=sys.stderr, flush=True)
+                time.sleep(max(0.0, now + FAST_POLL_S - time.monotonic()))
+    finally:
+        interview_helpers.close()
     return 0
 
 

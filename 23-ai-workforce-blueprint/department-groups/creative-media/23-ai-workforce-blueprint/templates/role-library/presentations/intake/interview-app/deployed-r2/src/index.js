@@ -46,6 +46,12 @@
 //   POST /api/sessions/<token>/helpers            -> the box shows on-file answers, drafts and the
 //                                                    cost guess on the open interview (U45; box auth)
 //   GET  /api/sessions/<token>/helpers            -> the interview page reads them (capability)
+//   POST /api/sessions/<token>/look               -> the box saves the look state and landed sample names (U24; box auth)
+//   GET  /api/sessions/<token>/look               -> the look screen's live read (U24; capability, examples when the box is away)
+//   POST /api/sessions/<token>/look/more          -> "Show me 3 more", at most twice (U24; capability)
+//   GET  /api/sessions/<token>/look/state         -> the box reads how many sets the person asked for (U24; box auth)
+//   POST /api/sessions/<token>/look/picture       -> the box uploads one finished sample picture (U24; box auth)
+//   GET  /api/sessions/<token>/look/picture       -> the look screen reads one sample picture (U24; capability)
 //
 // PRES-005: the hosted UI is the canonical capability-token session UI. It
 // never mints identity client-side, never POSTs /api/intake itself, and never
@@ -127,10 +133,19 @@ async function route(request, env) {
   if (parts[0] === "s" && parts.length === 2 && method === "GET" && isValidTokenShape(parts[1])) {
     const progress = await progressPage(env, parts[1]);
     if (progress) return progress;
+    const interview = await lookInterviewPage(env, request, parts[1]);
+    if (interview) return interview;
   }
   // Non-API paths: delegate to the Static Assets layer (SPA fallback serves
   // index.html for / and /s/<token>).
   if (parts[0] !== "api") {
+    if (method === "GET" && parts.length === 0) {
+      const t = url.searchParams.get("t") || "";
+      if (isValidTokenShape(t)) {
+        const interview = await lookInterviewPage(env, request, t);
+        if (interview) return interview;
+      }
+    }
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return errorResponse("not found", 404);
   }
@@ -163,6 +178,12 @@ async function routeSessions(request, env, parts, method, url) {
   if (parts.length === 4 && parts[3] === "progress" && method === "GET") return sessionProgress(env, token);
   if (parts.length === 4 && parts[3] === "helpers" && method === "POST") return postHelpers(request, env, token);
   if (parts.length === 4 && parts[3] === "helpers" && method === "GET") return getHelpers(request, env, token);
+  if (parts.length === 4 && parts[3] === "look" && method === "GET") return getLookView(request, env, token);
+  if (parts.length === 4 && parts[3] === "look" && method === "POST") return postLookState(request, env, token);
+  if (parts.length === 5 && parts[3] === "look" && parts[4] === "state" && method === "GET") return getLookStateForBox(request, env, token);
+  if (parts.length === 5 && parts[3] === "look" && parts[4] === "more" && method === "POST") return postLookMore(request, env, token);
+  if (parts.length === 5 && parts[3] === "look" && parts[4] === "picture" && method === "POST") return postLookPicture(request, env, token);
+  if (parts.length === 5 && parts[3] === "look" && parts[4] === "picture" && method === "GET") return getLookPicture(request, env, token, url);
   return errorResponse("not found", 404);
 }
 
@@ -2197,3 +2218,363 @@ async function getHelpers(request, env, token) {
 }
 
 function helpersKey(session, token) { return HELPERS_PREFIX + (session.session_id || token) + ".json"; }
+
+// ---- U24: look samples on the last interview question (04 Part 3 question 12; R27) ------------
+// The box makes 3 sample slides as soon as the brand answer is saved, then 3 more each time the
+// person taps "Show me 3 more" — at most twice, so at most 9 pictures. This worker keeps the
+// session's look record (one state object plus one small picture record per landed sample), takes
+// the box's updates, and serves the look screen's live read. Pictures are stored as base64 JSON
+// so the in-memory test store and R2 hold them the same way.
+
+const LOOK_PREFIX = "looks/";
+const LOOK_KEYS = ["a", "b", "c"];
+const LOOK_SETS_MAX = 3;                    // 3 pictures, then "Show me 3 more" twice: 9 at most (R27)
+const LOOK_PICTURE_MAX_B64 = 8 * 1024 * 1024;
+
+function lookKey(session) { return LOOK_PREFIX + (session.session_id || session.token) + ".json"; }
+function lookPictureKey(session, set, key) { return LOOK_PREFIX + (session.session_id || session.token) + "/" + set + "-" + key + ".json"; }
+
+function exampleLookSvg(bg, accent, ink) {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">'
+    + '<rect width="640" height="360" fill="' + bg + '"/>'
+    + '<rect x="48" y="62" width="96" height="8" fill="' + accent + '"/>'
+    + '<rect x="48" y="88" width="440" height="30" rx="4" fill="' + ink + '"/>'
+    + '<rect x="48" y="132" width="330" height="16" rx="3" fill="' + accent + '" opacity="0.85"/>'
+    + '<rect x="48" y="186" width="544" height="120" rx="12" fill="' + accent + '" opacity="0.16"/>'
+    + '<circle cx="566" cy="66" r="24" fill="' + accent + '"/>'
+    + '</svg>';
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
+/** The 3 ready-made example looks that ship with the mini app (R27): shown when the box is
+ *  offline or has no look record yet. The screen marks them "example". */
+function exampleLooks() {
+  return [
+    { key: "a", label: "Warm Ivory", picture: exampleLookSvg("#FBF7F4", "#C9A24B", "#231F20") },
+    { key: "b", label: "Bold Crimson", picture: exampleLookSvg("#FFF7F2", "#C8104E", "#231F20") },
+    { key: "c", label: "Clean Gold", picture: exampleLookSvg("#FCF8F0", "#B8860B", "#1E2A32") },
+  ];
+}
+
+/** { value } with only known fields, or { error } naming the first bad one. */
+function normalizeLookState(body) {
+  const state = body.state;
+  if (!["making", "ready", "examples", "unavailable"].includes(state)) return { error: "bad look state" };
+  const seconds = Number(body.seconds);
+  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 600) return { error: "bad seconds" };
+  const value = { state, seconds: Math.round(seconds) };
+  if (body.price_line !== undefined && body.price_line !== null) {
+    if (typeof body.price_line !== "string" || !body.price_line.trim() || body.price_line.length > 300) return { error: "bad price line" };
+    value.price_line = body.price_line.trim();
+  }
+  if (body.samples !== undefined && body.samples !== null) {
+    if (!Array.isArray(body.samples) || body.samples.length > LOOK_SETS_MAX * LOOK_KEYS.length) return { error: "bad samples" };
+    const seen = new Set();
+    value.samples = [];
+    for (const s of body.samples) {
+      if (!s || typeof s !== "object" || Array.isArray(s)) return { error: "bad sample" };
+      const set = Number(s.set);
+      if (!LOOK_KEYS.includes(s.key)) return { error: "bad sample key" };
+      if (!Number.isInteger(set) || set < 1 || set > LOOK_SETS_MAX) return { error: "bad sample set" };
+      if (typeof s.label !== "string" || !s.label.trim() || s.label.length > 80) return { error: "bad sample label" };
+      const id = set + "-" + s.key;
+      if (seen.has(id)) return { error: "two samples share one key" };
+      seen.add(id);
+      value.samples.push({ key: s.key, set, label: s.label.trim() });
+    }
+  }
+  return { value };
+}
+
+/** Box auth: the box saves the look state and the names of the samples that have landed. It
+ *  never sets `want` or `show`: those change only when the person taps "Show me 3 more". */
+async function postLookState(request, env, token) {
+  const auth = await authenticate(request, env);
+  if (!auth) return errorResponse("unauthorized", 401);
+  const row = await loadOpenSession(env, token); if (row.error) return row.error;
+  const { session } = row;
+  const scopeErr = boxScopeError(auth, session.company_id, session.installation_id);
+  if (scopeErr) return errorResponse(scopeErr, 403);
+  let body; try { body = await request.json(); } catch { return errorResponse("invalid JSON body", 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return errorResponse("look object required", 400);
+  const made = normalizeLookState(body);
+  if (made.error) return errorResponse(made.error, 400);
+  const res = await casUpdate(env.STORE, lookKey(session), (cur) => {
+    const base = cur && typeof cur === "object" ? cur : { want: 3, show: 1, asked: 0 };
+    const next = { ...base, ...made.value };
+    next.samples = made.value.samples !== undefined ? made.value.samples : (base.samples || []);
+    next.want = Number(base.want) || 3;
+    next.show = Number(base.show) || 1;
+    next.asked = Number(base.asked) || 0;
+    next.updated_ms = Date.now();
+    return next;
+  });
+  if (!res) return errorResponse("look store busy — retry", 503);
+  return jsonResponse({ status: "stored", want: res.value.want, show: res.value.show, asked: res.value.asked });
+}
+
+/** Box auth: what the box needs to know — how many sets of 3 the person has asked for. */
+async function getLookStateForBox(request, env, token) {
+  const auth = await authenticate(request, env);
+  if (!auth) return errorResponse("unauthorized", 401);
+  const row = await loadOpenSession(env, token); if (row.error) return row.error;
+  const { session } = row;
+  const scopeErr = boxScopeError(auth, session.company_id, session.installation_id);
+  if (scopeErr) return errorResponse(scopeErr, 403);
+  const rec = (await storeGetJson(env, lookKey(session))) || {};
+  return jsonResponse({
+    status: "ok",
+    state: rec.state || "none",
+    want: Number(rec.want) || 3, show: Number(rec.show) || 1, asked: Number(rec.asked) || 0,
+    samples: Array.isArray(rec.samples) ? rec.samples : [],
+  });
+}
+
+/** What the look screen reads: the shown set's landed samples (with picture links), or the
+ *  shipped examples when there is no live look record. */
+function lookView(rec, token) {
+  if (!rec || rec.state === "unavailable" || rec.state === "examples") {
+    return { state: "examples", examples: exampleLooks() };
+  }
+  const show = Number(rec.show) || 1;
+  const samples = (Array.isArray(rec.samples) ? rec.samples : [])
+    .filter((s) => Number(s.set) === show)
+    .map((s) => ({ key: s.key, label: s.label, set: show,
+      picture: "/api/sessions/" + token + "/look/picture?set=" + show + "&key=" + encodeURIComponent(s.key) }));
+  return { state: rec.state || "making", seconds: Number(rec.seconds) || 30,
+    price_line: rec.price_line || "", want: Number(rec.want) || 3, show, samples };
+}
+
+/** The look screen's read (capability; guarded by the confirmation code when the session has one). */
+async function getLookView(request, env, token) {
+  const row = await loadOpenSession(env, token); if (row.error) return row.error;
+  const codeErr = confirmCodeError(request, row.session); if (codeErr) return codeErr;
+  const rec = await storeGetJson(env, lookKey(row.session));
+  return jsonResponse(lookView(rec, token));
+}
+
+/** "Show me 3 more": at most twice (R27). Each tap moves the screen to the next set of 3. */
+async function postLookMore(request, env, token) {
+  const row = await loadOpenSession(env, token); if (row.error) return row.error;
+  const codeErr = confirmCodeError(request, row.session); if (codeErr) return codeErr;
+  const res = await casUpdate(env.STORE, lookKey(row.session), (cur) => {
+    if (!cur || typeof cur !== "object") return null;
+    const asked = Number(cur.asked) || 0;
+    if (asked >= LOOK_SETS_MAX - 1) return null;
+    const nextAsked = asked + 1;
+    return { ...cur, asked: nextAsked, want: 3 * (nextAsked + 1), show: nextAsked + 1,
+      state: "making", updated_ms: Date.now() };
+  });
+  if (!res || res.unchanged) {
+    const cur = res && res.value ? res.value : await storeGetJson(env, lookKey(row.session));
+    if (!cur) return errorResponse("no look samples yet", 404);
+    return errorResponse("no more samples — pick the closest one", 409);
+  }
+  return jsonResponse({ status: "making", want: res.value.want, show: res.value.show, asked: res.value.asked });
+}
+
+/** Box auth: one finished sample picture, base64 in JSON. */
+async function postLookPicture(request, env, token) {
+  const auth = await authenticate(request, env);
+  if (!auth) return errorResponse("unauthorized", 401);
+  const row = await loadOpenSession(env, token); if (row.error) return row.error;
+  const { session } = row;
+  const scopeErr = boxScopeError(auth, session.company_id, session.installation_id);
+  if (scopeErr) return errorResponse(scopeErr, 403);
+  let body; try { body = await request.json(); } catch { return errorResponse("invalid JSON body", 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return errorResponse("picture object required", 400);
+  const set = Number(body.set);
+  if (!LOOK_KEYS.includes(body.key) || !Number.isInteger(set) || set < 1 || set > LOOK_SETS_MAX) return errorResponse("bad sample key", 400);
+  if (body.content_type !== "image/png") return errorResponse("a picture must be a PNG", 400);
+  if (typeof body.b64 !== "string" || !body.b64 || body.b64.length > LOOK_PICTURE_MAX_B64) return errorResponse("bad picture data", 400);
+  let bytes; try { bytes = atob(body.b64); } catch { return errorResponse("a picture must be valid base64", 400); }
+  if (bytes.length < 8 || bytes.slice(1, 4) !== "PNG") return errorResponse("a picture must be a PNG", 400);
+  await storePutJson(env, lookPictureKey(session, set, body.key), { content_type: "image/png", b64: body.b64, uploaded_ms: Date.now() });
+  return jsonResponse({ status: "stored", set, key: body.key });
+}
+
+function b64Bytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** The look screen's picture read (capability; confirmation code guarded like the other business data). */
+async function getLookPicture(request, env, token, url) {
+  const row = await loadOpenSession(env, token); if (row.error) return row.error;
+  const codeErr = confirmCodeError(request, row.session); if (codeErr) return codeErr;
+  const set = Number(url.searchParams.get("set") || 0);
+  const key = url.searchParams.get("key") || "";
+  if (!LOOK_KEYS.includes(key) || !Number.isInteger(set) || set < 1 || set > LOOK_SETS_MAX) return errorResponse("bad sample key", 400);
+  const rec = await storeGetJson(env, lookPictureKey(row.session, set, key));
+  if (!rec || typeof rec.b64 !== "string") return errorResponse("picture not found", 404);
+  return new Response(b64Bytes(rec.b64), { status: 200, headers: {
+    "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+}
+
+/** The page (pages/index.html) draws the look choices as text and reads its helpers only once,
+ *  at boot. This small script is added to the interview page for an open session whose question
+ *  set includes the look question: it asks the worker for the live look state, draws each
+ *  sample picture as it lands, keeps the waiting line and the price line, and offers "Show me
+ *  3 more" at most twice. The page file itself is not changed. */
+function lookClient() {
+  var token = "";
+  try {
+    var m = /\/s\/([0-9a-f]{32})/i.exec(location.pathname || "");
+    if (m) token = m[1].toLowerCase();
+    if (!token) {
+      var q = new URLSearchParams(location.search || "").get("t") || "";
+      if (/^[0-9a-f]{32}$/i.test(q)) token = q.toLowerCase();
+    }
+  } catch (e) { token = ""; }
+  if (!token) return;
+  var rawFetch = window.fetch ? window.fetch.bind(window) : null;
+  if (!rawFetch) return;
+  var code = "";
+  window.fetch = function (url, opts) {
+    try {
+      var h = opts && opts.headers;
+      if (h) {
+        var c = h["x-confirm-code"] || (h.get && h.get("x-confirm-code"));
+        if (c) code = c;
+      }
+    } catch (e) {}
+    return rawFetch(url, opts);
+  };
+  function hdrs() { var h = {}; if (code) h["x-confirm-code"] = code; return h; }
+  var keys = ["a", "b", "c"];
+  var state = { look: null, busy: false };
+  var pics = {};
+  function hasClass(e, name) { return (" " + String(e.className || "") + " ").indexOf(" " + name + " ") !== -1; }
+  function make(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function empty(e) { while (e.firstChild) e.removeChild(e.firstChild); if (e.textContent) e.textContent = ""; }
+  function group() {
+    var stage = document.getElementById("stage");
+    if (!stage || !stage.querySelectorAll) return null;
+    var gs = stage.querySelectorAll('[role="radiogroup"]');
+    for (var i = 0; i < gs.length; i++) if (gs[i].getAttribute("aria-label") === "Look") return gs[i];
+    return null;
+  }
+  function picUrl(src) {
+    if (!src) return "";
+    if (src.indexOf("data:") === 0 || src.indexOf("blob:") === 0) return src;
+    if (pics[src] === undefined) {
+      pics[src] = "";
+      rawFetch(src, { cache: "no-store", headers: hdrs() }).then(function (r) {
+        if (!r.ok) throw new Error("picture");
+        return r.blob();
+      }).then(function (b) {
+        pics[src] = URL.createObjectURL(b);
+        paint();
+      }).catch(function () { pics[src] = ""; });
+    }
+    return pics[src];
+  }
+  function paint() {
+    var g = group();
+    if (!g) return;
+    var wrap = g.parent || g;
+    var look = state.look || null;
+    var examples = !look || look.state === "examples" || look.state === "unavailable";
+    var items = examples ? ((look && look.examples) || []) : (look.samples || []);
+    var sig = JSON.stringify([examples ? "ex" : "live", look && look.state, look && look.want, look && look.show,
+      look && look.price_line, look && look.seconds,
+      items.map(function (s) { return [s.key, s.label, picUrl(s.picture)]; }), state.busy]);
+    if (g.getAttribute("data-look-sig") === sig) return;
+    g.setAttribute("data-look-sig", sig);
+    var btns = [];
+    for (var i = 0; i < g.children.length; i++) if (hasClass(g.children[i], "opt")) btns.push(g.children[i]);
+    for (var j = 0; j < btns.length; j++) {
+      var key = keys[j] || String.fromCharCode(97 + j);
+      var item = null;
+      for (var k = 0; k < items.length; k++) if (items[k].key === key) item = items[k];
+      var b = btns[j];
+      empty(b);
+      var label = "Sample " + key.toUpperCase();
+      if (item) label += " — " + item.label + (examples ? " (example)" : "");
+      b.appendChild(make("span", "look-label", label));
+      if (item) {
+        var pic = picUrl(item.picture);
+        if (pic) {
+          var img = document.createElement("img");
+          img.className = "look-pic";
+          img.setAttribute("alt", (examples ? "Example look: " : "Sample look: ") + item.label);
+          img.setAttribute("src", pic);
+          b.appendChild(img);
+        }
+      }
+    }
+    var panel = null;
+    for (var c = 0; c < wrap.children.length; c++) if (hasClass(wrap.children[c], "look-live")) panel = wrap.children[c];
+    if (!panel) { panel = make("div", "look-live"); wrap.appendChild(panel); }
+    empty(panel);
+    if (examples) return;
+    if (look.state === "making" && items.length < 3) {
+      panel.appendChild(make("p", "help", "Making your 3 samples. About " + (look.seconds || 30) + " seconds."));
+    }
+    if (look.price_line) {
+      var own = false;
+      for (var p = 0; p < wrap.children.length; p++) {
+        var ch = wrap.children[p];
+        if (ch !== panel && ch.tagName === "P" && ch.textContent === look.price_line) own = true;
+      }
+      if (!own) panel.appendChild(make("p", "help", look.price_line));
+    }
+    var want = Number(look.want || 3);
+    if (want < 9) {
+      var more = make("button", "ghost look-more", "Show me 3 more");
+      more.disabled = !!state.busy;
+      more.onclick = function () {
+        if (state.busy) return;
+        state.busy = true;
+        paint();
+        rawFetch("/api/sessions/" + token + "/look/more", { method: "POST", headers: hdrs(), body: "{}" })
+          .then(function () { state.busy = false; fetchLook(); })
+          .catch(function () { state.busy = false; fetchLook(); });
+      };
+      panel.appendChild(more);
+    } else {
+      panel.appendChild(make("p", "help", "Pick the closest one. You can ask for changes after the build."));
+    }
+  }
+  function fetchLook() {
+    rawFetch("/api/sessions/" + token + "/look", { cache: "no-store", headers: hdrs() })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { state.look = d || null; paint(); })
+      .catch(function () { paint(); });
+  }
+  fetchLook();
+  function loop() { fetchLook(); setTimeout(loop, 700); }
+  setTimeout(loop, 700);
+}
+
+async function hasLookQuestion(env, token) {
+  let row;
+  try { row = await loadSession(env.STORE, token); } catch { row = null; }
+  if (!row || !row.value || row.value.status !== "open") return false;
+  if (Number(row.value.expires_at) <= nowSeconds()) return false;
+  try {
+    const payload = singleQuestionPayload(JSON.parse(row.value.questions_json));
+    return (payload.questions || []).some((q) => q && q.id === "look");
+  } catch { return false; }
+}
+
+/** The interview page for an open session whose questions include look, with the look script.
+ *  Everything else (complete -> progress page, old question set, other assets) stays as it was. */
+async function lookInterviewPage(env, request, token) {
+  if (!env.ASSETS) return null;
+  if (!(await hasLookQuestion(env, token))) return null;
+  const res = await env.ASSETS.fetch(request);
+  if (!res || !res.ok) return res;
+  const type = (res.headers.get("content-type") || "").toLowerCase();
+  if (!type.includes("text/html")) return res;
+  let html = await res.text();
+  const script = "<script>(" + lookClient.toString() + ")();</script>\n";
+  const at = html.toLowerCase().lastIndexOf("</body>");
+  html = at >= 0 ? html.slice(0, at) + script + html.slice(at) : html + script;
+  const headers = new Headers(res.headers);
+  headers.delete("content-length");
+  headers.set("cache-control", "no-store");
+  return new Response(html, { status: res.status, headers });
+}
