@@ -22,8 +22,9 @@ of zero, and an engine that was killed holds back and looks again. What it write
     trouble          KIE is down for 5 minutes: what the client reads, in the three plain parts
 
 One pause is one row of cards, <name>, <name>-2, <name>-3 ... (`remade` leads from each to the
-next). When a card is answered and the pause is still there, the next one opens with the same words
-and no second message in the chat, so the answer can still be changed. On a card:
+next). When a card is answered and the pause is still there, the next one opens, so the answer can
+still be changed. It has the words the client has read, and then it is no second message in the chat.
+On a card:
     stopped, limit   the client said No to the money, with this limit, and nothing paid goes out
     over             answered, and what it was about is solved
     operator         the operator has been told: one line in operator-report.jsonl
@@ -52,7 +53,6 @@ HELD = 10 ** 11
 SEND, TWIN = "send_again_at", "twin_try_after"
 LOOK_S = 290                   # every 5 minutes, with 10 s of them to read the answer and to send
 AGAIN_S = 60                   # KIE did not say how much is left
-TOP_UP = "https://kie.ai/pricing"                  # 07-kie-setup/references/kie-common-rules.md, 6
 
 CREDITS, PHOTO, LINK, CHAT = "credits", "photo", "link", "chat-window"
 MORE, NO_PRICE, SONGS = "money-more", "money-price", "money-songs"      # the last one is not ours
@@ -71,9 +71,13 @@ def _parts(run, code, **facts):
     return [told[part] for part in factory.CLIENT_MESSAGE_PARTS]
 
 
-def _problem(run, code, done, link=None):
-    """The card for something only the client can fix. Its first button is the one the words name."""
-    parts = _parts(run, code)
+def _problem(run, code, done):
+    """The card for something only the client can fix. Its first button is the one the words name.
+    shortcut: the page that "Show me how" opens is one more fact, `link`, on the message in
+    client-messages.json. It is not there yet, and no code but Skill 74 may name a KIE address."""
+    from intake_preflight import factory
+    told = factory.client_messages_doc().get("messages", {}).get(code, {})
+    parts, link = _parts(run, code), told.get("link")
     named = re.search(r'Tap "([^"]+)"', parts[1])
     return {"kind": "problem", "parts": parts, "options": [named[1] if named else OK, done],
             "show": [{"label": named[1], "link": link}] if named and link else []}
@@ -249,6 +253,7 @@ class Pauses:
         self.wants = {}                            # (run, item) -> since when only credits are asked
         self.said = float("-inf"), None            # when the balance was asked, and what it was
         self.looking = False
+        self.limits = {}                           # run -> the spending limit at the last turn
 
     def work(self, run):
         """True while something waits for the balance, or for a chat window to open."""
@@ -344,7 +349,9 @@ class Pauses:
             if rec and rec["status"] == "open" and rec.get("stopped") and (
                     limit is None or limit > rec["limit"]):
                 decisions.close(run, rec["id"])
-        other = _asked_elsewhere(run, limit)
+        news = self.limits.get(str(run.folder), "a new engine") != limit
+        self.limits[str(run.folder)] = limit
+        other = _asked_elsewhere(run, limit, news)
         stopped = bool(other and other.get("stopped"))
         more_on, price_on = [_on(_last(run, base)) for base in (MORE, NO_PRICE)]
         if stopped or limit is None:               # no use to ask, or the client took the limit away
@@ -455,7 +462,7 @@ class Pauses:
             self._let_go(run, read)
             read = []
         rec = _pause(run, CREDITS, on, "problem-credits-out", lambda: _problem(
-            run, "problem-credits-out", "I added credits", TOP_UP))
+            run, "problem-credits-out", "I added credits"))
         if (rec and rec["status"] == "open" and rec.get("reminded_at") != HELD
                 and run.order.get("kie_key_owner") == "operator"):
             run.decision(rec["id"], reminded_at=HELD)        # nothing the client can do about it
@@ -506,8 +513,9 @@ class Pauses:
             run.note(item["id"], trouble=dict(zip(factory.CLIENT_MESSAGE_PARTS, parts)))
 
 
-def _asked_elsewhere(run, limit):
-    """The open money question of another part, one the client said No to first, or None."""
+def _asked_elsewhere(run, limit, news):
+    """The open money question of another part, one the client said No to first, or None. `news`: the
+    limit is not the one of the last turn, so a price that was too high may fit now."""
     cards = []
     for base, gate in ELSEWHERE.items():
         rec, price = _last(run, base), None
@@ -522,8 +530,8 @@ def _asked_elsewhere(run, limit):
         waits = limit is not None and (run.items[gate]["status"] == "ready" if gate else any(
             i["kind"] == "picture" and i["status"] == "ready" and not i.get("request")
             for i in list(run.items.values())))
-        if waits and (base == timings.MONEY or rec["status"] != "open"):
-            price = _asked_price(run, base)                  # it may fit in a limit that went up
+        if waits and (news or rec["status"] != "open"):
+            price = _asked_price(run, base)
             waits = not price or price > limit
         if not waits or rec["status"] != "open":
             rec = _pause(run, base, waits, "problem-more-money", lambda: _more_money(
@@ -536,7 +544,8 @@ def _asked_price(run, base):
     """The price that question is about; None when the lists have none."""
     if base == timings.MONEY:
         return run.items[timings.FILES]["price_usd"]
-    if base == reference_planner.MONEY:
+    if base == reference_planner.MONEY and story.BIBLE in run.items and (
+            reference_planner.PLAN in run.items):
         return reference_planner.price(run, reference_planner.library(
             story._item_text(run.items[story.BIBLE]),
             story._item_text(run.items[reference_planner.PLAN]), run.order)[0])["usd"]

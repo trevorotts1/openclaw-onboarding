@@ -632,7 +632,7 @@ def price():
 
 def test_the_engine_finds_this_part_and_it_comes_before_the_sender():
     parts = [part.__module__.rsplit(".", 1)[-1] for part in ledger._workers()]
-    assert parts.index("pauses") < parts.index("sender")
+    assert parts.index("ladder") < parts.index("pauses") < parts.index("sender")
 
 
 # money ───────────────────────────────────────────────────────────────────────
@@ -893,6 +893,18 @@ def test_a_no_to_another_parts_price_is_a_pause_the_client_can_see(desk, build, 
     assert len(one.kie.taken("clip-extra")) == 1
 
 
+@pytest.mark.parametrize("build", [run_with_pictures_over_the_limit, run_with_a_song_over_the_limit])
+def test_a_limit_that_goes_up_is_an_answer_too(desk, build):
+    one, base, over = build(desk)
+    one.go(MINUTE)
+    assert one.opened() == [base] and not over()
+    messages = len(one.messages())
+    one.limit(500)
+    one.go(5 * MINUTE)
+    assert over() and one.opened() == [] and len(one.messages()) == messages
+    assert one.lines(roads.RECORD) == []
+
+
 def test_a_no_to_an_unknown_total_can_be_taken_back(desk, monkeypatch, tmp_path):
     doc = json.loads(Path(ladder.LISTS["video"]).read_text(encoding="utf-8"))
     for row in doc["models"]:
@@ -966,14 +978,18 @@ def test_a_yes_to_more_songs_is_not_asked_again(desk):
 
 # credits ─────────────────────────────────────────────────────────────────────
 
-def test_no_credits_is_one_message_and_a_look_every_five_minutes(desk):
+def test_no_credits_is_one_message_and_a_look_every_five_minutes(desk, monkeypatch):
+    from intake_preflight import factory
+    doc = factory.client_messages_doc()            # the page that "Show me how" opens, when it is there
+    doc["messages"]["problem-credits-out"]["link"] = "https://example.com/credits"
+    monkeypatch.setattr(factory, "client_messages_doc", lambda: doc)
     one = desk()
     one.kie.credits = 0
     one.plan(clip("clip-01"), clip("clip-02"))
     one.go(31 * MINUTE)
     assert one.kie.sends == [] and one.opened() == ["credits"] and one.awake
     assert len(one.messages()) == 1 and three_parts(one.messages()[0])
-    assert pauses.TOP_UP in one.messages()[0]
+    assert "https://example.com/credits" in one.messages()[0]
     looks = [at for at, _ in one.kie.asked]
     assert len(looks) == 7 and all(b - a <= 5 * MINUTE for a, b in zip(looks, looks[1:]))
     one.tap("credits", "I added credits")          # it is looked at now; still none: told again
@@ -1006,7 +1022,7 @@ def test_credits_that_are_ours_to_add_ask_nothing_of_the_client(desk):
     one.kie.credits = 0
     one.plan(clip("clip-01"))
     one.go(HOUR)
-    assert "Our team has been told." in one.messages()[0] and pauses.TOP_UP not in one.messages()[0]
+    assert "Our team has been told." in one.messages()[0]
     assert one.reminded() == 0
     one.tap("credits", "OK")
     one.go(20 * MINUTE)
@@ -1061,9 +1077,10 @@ def test_an_engine_that_starts_late_sends_no_second_copy_before_it_has_looked(de
     one = desk(slow_after_s={"picture": 100})
     one.kie.on("[face-01]", seconds=10 ** 9, times=1)
     one.plan(picture("face-01"))
-    one.go(20)
+    while one.status("face-01") != ["sent"]:
+        one.go(BEAT_S)
     one.kie.credits = 0
-    one.clock.sleep(2 * MINUTE)                    # it was dead, or the computer slept
+    one.clock.sleep(2 * MINUTE)                    # killed right after the send, or the computer slept
     one.start()
     one.go(MINUTE)
     assert len(one.kie.sends) == 1 and one.opened() == ["credits"]
