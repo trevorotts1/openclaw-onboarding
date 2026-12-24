@@ -1,6 +1,6 @@
 """The pictures lane (U14): one paid picture for every slide, each its own unit.
 
-    picture_model/deck -> plan/picture_ids.json    the picture maker's ids, limits and price, read once per run
+    picture_model/deck -> plan/picture_model.json   the picture maker's ids, limits and price, read once per run
     picture/slide-014  -> renders/slide-014.png    needs prompt/slide-014 and picture_model/deck
 
 The request, the start, the look and the download are build_deck's own; this file runs them one slide at a
@@ -63,7 +63,7 @@ def units(run_dir, asked):
     numbers = prompts._slide_numbers(prompts._read_json(Path(run_dir) / "plan" / "outline.json"))
     if numbers is None:
         raise RuntimeError("the plan outline is not ready yet, so the picture list cannot be built")
-    out = [Unit("picture_model/deck", "deck", "local", "plan/picture_ids.json", _pin_work("slide"))]
+    out = [Unit("picture_model/deck", "deck", "local", "plan/picture_model.json", _pin_work("slide"))]
     for number in numbers:
         out.append(Unit("picture/slide-%03d" % number, "deck", "picture", "renders/slide-%03d.png" % number,
                         _slide_work(number), needs=("prompt/slide-%03d" % number, "picture_model/deck")))
@@ -71,7 +71,10 @@ def units(run_dir, asked):
 
 
 def look_units(run_dir):
-    """The look samples of the interview: one unit for each prompts/look-*.txt, always on the default maker."""
+    """The look samples of the interview: one unit for each prompts/look-*.txt, always on the default maker.
+
+    The pin file is `model` = the first maker's text-to-image id, which is what `prompts.chosen_model` reads, so the
+    prompt lane builds each prompt to the band of the maker this run really uses."""
     out = [Unit("picture_model/look", "plan", "local", "plan/picture_ids_look.json", _pin_work("look_sample"))]
     for path in sorted((Path(run_dir) / "prompts").glob("look-*.txt")):
         out.append(Unit("look_sample/%s" % path.stem, "plan", "picture", "renders/%s.png" % path.stem,
@@ -126,7 +129,8 @@ def choose_makers(run_dir, kind="slide") -> Dict[str, Any]:
         name, first = usual, maker(usual, pin[0])
     if first is None:
         _fail("I could not read the list of picture makers. I will read it again.")
-    return {"first": first, "second": maker(OTHER_MAKER[name], pin[0]), "note": note}
+    # `model` is what the prompt lane reads (`prompts.chosen_model`) to build each prompt to this maker's band.
+    return {"model": first["text_to_image"], "first": first, "second": maker(OTHER_MAKER[name], pin[0]), "note": note}
 
 
 def price_reader(run_dir, kind="slide"):

@@ -282,12 +282,22 @@ def _dicts(node):
         yield from _dicts(item)
 
 
+def test_the_pin_file_is_what_the_prompt_lane_reads_for_the_chosen_maker(tmp_path, box):
+    from runner.lanes import prompts
+    kie = box(f.FakeKie())
+    run = f.make_deck(tmp_path / "run", 1, intake={"picture_model": "banana"})
+    f.run_deck(run)
+    pin = json.loads((run / "plan" / "picture_model.json").read_text())
+    assert pin["first"]["text_to_image"] == BANANA and prompts.chosen_model(run) == BANANA
+    assert [job.model for job in kie.starts()] == [BANANA]
+
+
 def test_at73_a_run_that_names_happywan_uses_the_usual_maker_and_says_so(tmp_path, box):
     kie = box(f.FakeKie())
     run = f.make_deck(tmp_path / "run", 1, run={"picture_model": "happywan/video"})
     f.run_deck(run)
     assert [job.model for job in kie.asked] == [SUNBURST[0]]
-    assert "not on offer" in json.loads((run / "plan" / "picture_ids.json").read_text())["note"]
+    assert "not on offer" in json.loads((run / "plan" / "picture_model.json").read_text())["note"]
 
 
 # --- pay once -----------------------------------------------------------------------------------------
