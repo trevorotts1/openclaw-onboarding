@@ -60,7 +60,7 @@ visitor sees lives in the client's own Convert & Flow account.
    python3 -m ufa.campaign.commands.run --client <id> --run <id> --action page.publish --inputs-file page-publish.json --approval <id>
    ```
 
-   Inputs for `page.publish`: `page_key`, `version`, `revision`, `page_id`. Put the id of the owner's `publish` yes after `--approval`.
+   Inputs for `page.publish`: `page_key`, `version`, `revision`, `page_id`. Put the id of the owner's `publish` yes after `--approval`. When the answer lists clicks (`by_hand`), give them to the owner word for word, then run the same line again with the same yes: only a page the engine reads back live is recorded as published.
 8. If the wrong draft went in, put the earlier code back into the draft with `page.put_back`.
 
 **Audience pages and the main address**
