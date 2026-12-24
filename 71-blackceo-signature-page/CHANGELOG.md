@@ -1,3 +1,9 @@
+## [1.3.46] - 2026-12-24 - a reader for the run's page brief
+
+- New `scripts/read_page_brief.py`: reads the run's page brief for Skill 71 from the run's work folder and prints it as JSON.
+- `references/external-authorities.json`: the recorded blob SHAs follow the files as they now stand.
+- `VERSION`, `skill-version.txt` and the `SKILL.md` version line moved to 1.3.46; this entry brings the changelog in step with them.
+
 ## [1.3.45] - 2026-12-23 - the changelog names 1.3.44
 
 - `VERSION`, `skill-version.txt` and the `SKILL.md` version line had moved to 1.3.44 without an entry here. No page rule or script changes.
