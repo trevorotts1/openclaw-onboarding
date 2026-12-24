@@ -138,6 +138,8 @@ class Skill44Adapter(WiringMixin):
                 command, kind, self._object_ref(command))), None
         except NotAuthorized as exc:
             why = str(exc)
+        except NotAvailable as exc:
+            return None, self._not_read(command, exc)
         except Refusal as exc:
             why = f"Authority refused this action: {getattr(exc, 'code', 'not_authorized')}."
         if not needs:
@@ -147,6 +149,11 @@ class Skill44Adapter(WiringMixin):
             recovery=f"Ask the owner for a {kind} yes to {command['action']} for the same thing as well, then send "
                      "the request again naming both.")
 
+    def _not_read(self, command, why):
+        """The yes could not be read: that is not a missing yes, and the owner is not asked again."""
+        return self._refused(command, str(why), failure_code="unavailable", retry="same_request",
+                             recovery_action="Send the request again in a few minutes.")
+
     def _gate_yes(self, command: dict, grant: dict):
         """The yes as Skill 44's gate will compare it, read again now. The engine keeps Command Center's
         request id; the gate knows only the minted one, which the approvals part gives."""
@@ -155,6 +162,8 @@ class Skill44Adapter(WiringMixin):
             return None, self._not_authorized(command, "The approval cannot be read as Skill 44's gate reads it.")
         try:
             return read(command["client_id"], command["run_id"], grant["approval_id"]), None
+        except NotAvailable as exc:
+            return None, self._not_read(command, exc)
         except Refusal as exc:
             return None, self._not_authorized(command, str(exc))
 

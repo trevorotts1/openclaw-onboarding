@@ -11,6 +11,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -22,7 +23,7 @@ from ufa.campaign.commands.dispatcher import Dispatcher  # noqa: E402
 from ufa.campaign.stages.reporter import StageReporter  # noqa: E402
 from ufa.core.authority.authority import APPROVAL_KINDS, Authority  # noqa: E402
 from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
-from ufa.core.contracts.interfaces import NoClient, NotAuthorized  # noqa: E402
+from ufa.core.contracts.interfaces import NoClient, NotAuthorized, NotAvailable  # noqa: E402
 
 # One owner yes of each frozen kind: the action, the object and the amount it binds (F03's table).
 AT_WORK = (
@@ -604,6 +605,68 @@ class TestStageCardApprovalIsOneRecord(unittest.TestCase):
             self.assertEqual(approval_id, gate["approval_ref"])
             self.assertEqual(approval_id, record["request_id"])
             self.assertEqual(approval_id, record["approval_ref"])
+
+
+class TestAReadThatFails(unittest.TestCase):
+    """A read of the owner's answer that fails is tried again, then said to be a failed read: never a missing yes, never a yes."""
+
+    def setUp(self):
+        slept = mock.patch("time.sleep")
+        self.slept = slept.start()
+        self.addCleanup(slept.stop)
+        self.w = World()
+        self.addCleanup(self.w.close)
+        self.request = make_request("publish", "page.publish", {"kind": "page", "id": "run-a:solo:A", "revision": 1})
+        self.approval_id, _ = ask_ok(self.w, self.request)
+        self.w.cc.owner_decides(self.approval_id)
+        self.authority = Authority(approvals=self.w.adapter, store=self.w.store, now=self.w.now)
+        self.asked = contract_tests.command("page.publish", approval_refs=[self.approval_id])
+        self.answer = self.w.cc.request
+        self.failing = 0
+
+    def fail(self, times, route, answer):
+        """The next `times` calls of this route give `answer`; the rest are Command Center's own."""
+        self.failing = times
+
+        def request(method, url, headers, body, timeout):
+            if route in url and self.failing:
+                self.failing -= 1
+                return answer()
+            return self.answer(method, url, headers, body, timeout)
+        self.w.cc.request = request
+
+    FAILURES = (lambda: (_ for _ in ()).throw(OSError("timed out")), lambda: (503, {"error": "busy"}), lambda: (200, None),
+                lambda: (403, {"error": "tenant_identity_required"}), lambda: (404, None))
+
+    def test_a_read_that_fails_twice_still_finds_the_owners_yes(self):
+        for route in ("/approval-requests/", "/launch-approvals/"):
+            for number, answer in enumerate(self.FAILURES):
+                with self.subTest(route=route, failure=number):
+                    self.fail(2, route, answer)
+                    self.assertEqual("approved", self.w.adapter.read("client-a", self.approval_id)["status"])
+                    self.fail(2, route, answer)
+                    self.assertEqual(self.approval_id, self.authority.check(self.asked, "publish", self.request["object"])["approval_id"])
+
+    def test_a_read_that_keeps_failing_is_said_to_be_a_failed_read_at_every_door(self):
+        doors = (lambda: self.w.adapter.read("client-a", self.approval_id),
+                 lambda: self.w.adapter.read_for_write_gate("client-a", "run-a", self.approval_id),
+                 lambda: self.w.adapter.copy_for_publish_gate("client-a", "run-a", self.approval_id, ["page-1"]),
+                 lambda: self.authority.check(self.asked, "publish", self.request["object"]))
+        for route in ("/approval-requests/", "/launch-approvals/"):
+            for number, door in enumerate(doors):
+                with self.subTest(route=route, door=number):
+                    self.fail(99, route, self.FAILURES[0])
+                    with self.assertRaisesRegex(NotAvailable, "could not be read.*Do not ask the owner again"):
+                        door()
+                    self.assertEqual(96, self.failing, "three tries, and no more")
+
+    def test_an_answer_that_there_is_none_is_believed_at_once_and_an_ask_is_sent_once(self):
+        self.w.cc.requests.clear()
+        self.assertIsNone(self.w.adapter.read("client-a", self.approval_id))
+        self.fail(99, "/approval-requests", self.FAILURES[0])
+        result = self.w.adapter.handle(ask_command(self.request, command_id="command-2", request_key="request-2"))
+        self.assertEqual(("unknown", 98), (result["state"], self.failing))
+        self.slept.assert_not_called()
 
 
 class TestChildProcess(unittest.TestCase):
