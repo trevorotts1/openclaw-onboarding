@@ -606,6 +606,13 @@ class TestTheBoxsOwnScripts(unittest.TestCase):
             self.host.sent.clear()
         self.assertEqual(before, self.kept())
 
+    def test_a1_the_run_scripts_origin_tag_goes_with_the_command_to_the_app(self):
+        self.move_to_the_app()
+        for more, door in (((), "chat"), (("--origin", "studio:chat_demo_1"), "app")):
+            code, _ = self.ask("--run", "run-a", *more)
+            self.assertEqual((0, [door]), (code, [c["door"] for c in self.host.sent]))
+            self.host.sent.clear()
+
     def test_a2_an_answer_lost_behind_command_center_is_a_status_read_and_no_second_send(self):
         self.move_to_the_app()
         self.host.door_answers = [(504, {"ok": False, "refusal": "answer_lost", "message": "Lost."}), (200, {"ok": True, "events": []})]
