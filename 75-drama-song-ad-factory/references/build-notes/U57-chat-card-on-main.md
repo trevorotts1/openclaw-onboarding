@@ -25,7 +25,7 @@ card() {
 }
 walk() { local run=$1 reply; shift; card "$run"; for reply in "$@"; do card "$run" --reply "$reply"; done; }
 field() { python3 -c 'import json, sys; print(json.load(open("out.json"))[sys.argv[1]])' "$1"; }
-OFFER="Sweet Details Class https://example.com" WHO="Moms at home" STAR="Tasha, 40, a braider"
+OFFER="Sweet Details Class https://example.com" WHO="Moms at home" CAST="Tasha, 40, a braider"
 ```
 
 ## Bug 1: a reply needs hidden values
@@ -44,7 +44,7 @@ exit 0 | INTAKE_ANSWER_SAVED | offer | Question 2 of 9 - OFFER
 **Where it fails, case 1: the price reaches the card while BUDGET is open.** The price depends on the length, so it is not known at the start. After the change, a number is refused until the agent also sends both `--question-id` and `--question-digest`. The other two flags do not help. The default text output prints neither value and gives no reason. The client only sees BUDGET again.
 
 ```console
-$ walk b1 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 | tail -n 1
+$ walk b1 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 | tail -n 1
 exit 0 | INTAKE_ANSWER_SAVED | spend | Question 10 of 10 - BUDGET
 $ card b1 --price 40
 exit 2 | CARD_REVISION_CHANGED | spend | Question 10 of 10 - BUDGET
@@ -68,7 +68,7 @@ exit 0 | INTAKE_ANSWER_SAVED | recap | Here is what you picked:
 Leaving `--price` off the reply does the same, because BUDGET changes back. A typed amount is still taken:
 
 ```console
-$ FLAGS="--price 40" walk b1x 3 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 | tail -n 1
+$ FLAGS="--price 40" walk b1x 3 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 | tail -n 1
 exit 0 | INTAKE_ANSWER_SAVED | spend | Question 10 of 10 - BUDGET
 $ card b1x --reply 1
 exit 2 | CARD_REVISION_CHANGED | spend | Question 10 of 10 - BUDGET
@@ -103,7 +103,7 @@ Verdict: still there
 Each question first gets "recommended". Where that is refused, it then gets a real answer.
 
 ```console
-$ card b2; for real in 1 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 '$25'; do card b2 --reply recommended || card b2 --reply "$real"; done; card b2 --reply recommended
+$ card b2; for real in 1 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 '$25'; do card b2 --reply recommended || card b2 --reply "$real"; done; card b2 --reply recommended
 exit 0 | INTAKE_WAITING | purpose | Question 1 of 10 - PURPOSE
 exit 0 | INTAKE_ANSWER_SAVED | offer | Question 2 of 9 - OFFER
 exit 2 | INVALID_OPTION | offer | Sorry, I didn't catch that. Reply with the number or the name of one of these:
@@ -127,9 +127,9 @@ $ walk b2q 4 recommended | tail -n 1
 exit 0 | INTAKE_ANSWER_SAVED | offer | Question 3 of 10 - OFFER
 $ walk b2k 3 "Sweet Details Class" recommended | tail -n 1
 exit 2 | INVALID_OPTION | link | Sorry, I didn't catch that. Reply with the number or the name of one of these:
-$ walk b2m 3 "$OFFER" "$WHO" "$STAR" 1 4 recommended | tail -n 1
+$ walk b2m 3 "$OFFER" "$WHO" "$CAST" 1 4 recommended | tail -n 1
 exit 0 | INTAKE_ANSWER_SAVED | look | Question 8 of 11 - VIDEO STYLE
-$ walk b2c 3 "$OFFER" "$WHO" "$STAR" 1 1 1 1 4 recommended recommended recommended | tail -n 3
+$ walk b2c 3 "$OFFER" "$WHO" "$CAST" 1 1 1 1 4 recommended recommended recommended | tail -n 3
 exit 0 | INTAKE_ANSWER_SAVED | song | Question 11 of 13 - SONG APPROVAL
 exit 0 | INTAKE_ANSWER_SAVED | script | Question 12 of 13 - SCRIPT APPROVAL
 exit 0 | INTAKE_ANSWER_SAVED | spend | Question 13 of 13 - BUDGET
@@ -147,7 +147,7 @@ The saved-character question was not tried. It only shows for a client who has s
 BUDGET takes it once the card knows a price:
 
 ```console
-$ FLAGS="--price 40" walk b2b 3 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 recommended | tail -n 1
+$ FLAGS="--price 40" walk b2b 3 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 recommended | tail -n 1
 exit 0 | INTAKE_ANSWER_SAVED | recap | Here is what you picked:
 ```
 
@@ -172,7 +172,7 @@ exit 2
 A refused reply at the recap adds nothing: the same recap prints again. And BUDGET with no price lists one choice, "1. A different maximum", then refuses "1":
 
 ```console
-$ walk b2n 3 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 1 | tail -n 2
+$ walk b2n 3 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 1 | tail -n 2
 exit 0 | INTAKE_ANSWER_SAVED | spend | Question 10 of 10 - BUDGET
 exit 2 | INVALID_OPTION | spend | Sorry, I didn't catch that. Reply with the number or the name of one of these:
 ```
@@ -182,7 +182,7 @@ exit 2 | INVALID_OPTION | spend | Sorry, I didn't catch that. Reply with the num
 Verdict: still there
 
 ```console
-$ walk b3 3 "Sweet Details Class" https://example.com "$WHO" "$STAR" 1 1 1 1 4
+$ walk b3 3 "Sweet Details Class" https://example.com "$WHO" "$CAST" 1 1 1 1 4
 exit 0 | INTAKE_WAITING | purpose | Question 1 of 10 - PURPOSE
 exit 0 | INTAKE_ANSWER_SAVED | offer | Question 2 of 9 - OFFER
 exit 0 | INTAKE_ANSWER_SAVED | link | Question 3 of 10 - OFFER LINK
@@ -223,13 +223,13 @@ $ python3 scripts/core/choice_card/intake_card/intake_card.py --format studio-js
 **In the chat,** one walk for each PURPOSE, always with a web address in the offer:
 
 ```console
-$ walk p1 1 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 '$25' | cut -d '|' -f 3 | xargs
+$ walk p1 1 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 '$25' | cut -d '|' -f 3 | xargs
 purpose offer audience character episode_length music look agnes checkpoints spend recap
-$ walk p2 2 1 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 '$25' | cut -d '|' -f 3 | xargs
+$ walk p2 2 1 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 '$25' | cut -d '|' -f 3 | xargs
 purpose permission offer audience character length music look agnes checkpoints spend recap
-$ walk p3 3 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 '$25' | cut -d '|' -f 3 | xargs
+$ walk p3 3 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 '$25' | cut -d '|' -f 3 | xargs
 purpose offer audience character length music look agnes checkpoints spend recap
-$ walk p4 4 1 "$OFFER" "$WHO" "$STAR" 1 1 1 1 1 '$25' | cut -d '|' -f 3 | xargs
+$ walk p4 4 1 "$OFFER" "$WHO" "$CAST" 1 1 1 1 1 '$25' | cut -d '|' -f 3 | xargs
 purpose where offer audience character length music look agnes checkpoints spend recap
 ```
 
