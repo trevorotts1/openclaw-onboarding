@@ -1,11 +1,63 @@
-# Drama Studio persistent timer artifacts (U6)
+# Drama Studio timers
+
+Two programs of ours can be on a computer's own timer. Neither is a pop-up: no window, no notice.
+
+| Timer | What it runs | On by default |
+| --- | --- | --- |
+| The order bridge, `com.blackceo.drama-studio-bridge` (cron tag `drama-studio-timer`) | `run-timer.sh`: brings an order from the studio page to this computer | yes, every install and update registers it |
+| The engine's keep-alive, `com.blackceo.drama-studio.engine` (cron tag `drama-studio-engine`) | `keep-alive.sh`: starts the engine, or starts it again | **no: only on Trevor's go** |
+
+## The engine's keep-alive
+
+```bash
+bash install-keep-alive.sh            # show the entry; changes nothing
+bash install-keep-alive.sh --apply    # switch it on
+bash uninstall.sh --apply             # switch it off again
+```
+
+Once a minute it runs one tick:
+
+- **No open run:** it looks at `<run root>/open-runs.json` and ends. No other program starts and
+  nothing goes out on the network.
+- **An open run:** `factory.py resume --all`. An engine that is already working keeps the lock, so
+  the tick changes nothing. An engine that died is started where the ledger says. A run that waits
+  for the client stays open, so the engine's parts get a turn every minute: the reminder clock runs
+  on that. Once a day it also starts Skill 74's look for new models, which goes online only when its
+  last look is more than 7 days old.
+
+What went wrong is in `<run root>/keep-alive.log` (cut back when it passes 256 KB). The run root is
+`$OPENCLAW_HOME/drama-runs`, usually `~/.openclaw/drama-runs`.
+
+**Only on a go.** `install.sh` and `update-skills.sh` never switch it on. Switching it on leaves a
+mark, `<run root>/.keep-alive-on`. Where that mark is, every later install or update:
+
+- puts the entry back. A rebuilt container loses its crontab, and the mark is on the volume. Between
+  the rebuild and the next update nothing runs;
+- has the order bridge look once a minute, not every 2. With that, and with the bridge starting a
+  tick the moment an order lands, a waiting order is started within 2 minutes;
+- takes off the old `skill75-keepalive` job once the engine has had an order here and no older order
+  still needs it. `install-keepalive-cron.sh`, `keepalive-cron-prompt.txt` and that job belong to the
+  old flow and go away with it.
+
+**In a container** the installer says so, and ends with exit 2, when there is no crontab command or
+when cron is not running. Not checked on a real container yet: whether cron runs in every client
+container.
+
+A Mac that is asleep runs nothing. It goes on within a minute of waking.
+
+Test: `python3 -m pytest scripts/ds_tests/test_ds_u15a.py` (scratch home, stand-ins for `launchctl`
+and `crontab`; nothing real is loaded).
+
+The rest of this page is the order bridge's timer.
+
+## The order bridge's timer (U6)
 
 Joint plan section 5, row U6:
 
 > Direct-shell persistent Mac/Hostinger/Contabo timer, no idle model event,
 > correct user/paths and restart state.
 
-This directory holds the timer FILES, their installer and a checker for the
+These are the timer FILES, their installer and a checker for the
 three platforms the row names. Every mode of `install-timer.sh` is read-only
 except **`--register`**, which is the one command that installs the timer and
 arms it. `--register` is check-first and idempotent: when the timer is already
@@ -34,6 +86,8 @@ It reuses existing installer shapes, not a new framework:
 | `mac/com.blackceo.drama-studio-bridge.plist.template` | macOS LaunchAgent definition. |
 | `hostinger/drama-studio-timer.cron.template` | Hostinger container crontab definition. |
 | `contabo/drama-studio-timer.cron.template` | Contabo container crontab definition. |
+| `keep-alive.sh`, `install-keep-alive.sh`, `mac/com.blackceo.drama-studio.engine.plist.template` | The engine's keep-alive (above). |
+| `uninstall.sh` | Takes the engine's keep-alive and the old `skill75-keepalive` job off. Leaves the order bridge. |
 | `checks/run_checks.py` | The runnable checks (A–G), each with a plantable negative control and a true exit code. |
 
 ## The direct-shell mechanism

@@ -47,6 +47,13 @@
 // The first answer wins: a second answer comes back as HTTP 409
 // APPROVAL_ANSWER_TAKEN and the card says it was already answered elsewhere.
 //
+// THE ENGINE'S QUESTIONS (scripts/core/engine/decisions.py) are drawn first, on
+// top, one button per choice. The service knows three stage names only, so such
+// a question comes as a "script" item with two or more choices, and "it was
+// answered in another place" as an item with the one choice "Answered", whose
+// number is the version it closes. While one is open the list is read again
+// every 10 seconds, and once more before an answer is sent.
+//
 // Checked by checks/approvals-view-check.mjs (fake service + DOM shim).
 // =============================================================================
 
@@ -91,6 +98,31 @@ const el = (tag, attrs = {}, children = []) => {
 
 const cardKey = (item) => `${item.stage}:${item.version}`;
 
+const DECISION_REFRESH_MS = 10000;
+const TAKEN = "This was already answered, from your chat or another device. Nothing more to do here.";
+
+const choicesOf = (item) => (Array.isArray(item.choices) ? item.choices : []);
+const isDecision = (item) => item.stage === "script" && choicesOf(item).length > 1;
+const isClosing = (item) => item.stage === "script" && choicesOf(item).length === 1
+  && choicesOf(item)[0].label === "Answered";
+const isAnswered = (item) => !!item.answer && item.answer.value != null && item.answer.value !== "";
+const isOpen = (item) => isDecision(item) && !item.closed && !isAnswered(item);
+const plainLabel = (choice) => String(choice.label).replace(/ \(recommended\)$/, "");
+
+/** The service's list as the page shows it: open questions, the three stages, then settled questions. */
+function arrange(raw) {
+  const all = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.items) ? raw.items : []);
+  const closings = new Map(all.filter(isClosing).map((i) => [Number(choicesOf(i)[0].n), i.text]));
+  const rank = (i) => {
+    if (!isDecision(i)) return STAGE_ORDER.indexOf(i.stage);
+    return isOpen(i) ? -2 : STAGE_ORDER.length;
+  };
+  return all.filter((i) => !isClosing(i))
+    .map((i) => (isDecision(i) && closings.has(Number(i.version))
+      ? { ...i, closed: closings.get(Number(i.version)) } : i))
+    .sort((a, b) => (rank(a) - rank(b)) || (Number(a.version) - Number(b.version)));
+}
+
 const errText = (err) => (err && (err.message || err.code)) || "an unknown error";
 
 // HTTP 409 / APPROVAL_ANSWER_TAKEN — someone (page, Telegram or terminal) already answered.
@@ -133,6 +165,11 @@ function disable(node) {
 // sentence is chosen from it and never from a guess about the answerer.
 function answerWords(item) {
   const value = item.answer && item.answer.value != null ? String(item.answer.value) : "";
+  if (isDecision(item)) {
+    const picked = choicesOf(item).find((c) => String(c.n) === value || value.startsWith(`${plainLabel(c)}: `));
+    if (!picked) return "";
+    return `Answered: ${String(picked.n) === value ? plainLabel(picked) : value}.`;
+  }
   if (item.stage === "song" && /^[1-9][0-9]*$/.test(value)) {
     return `You picked version ${value}.`;
   }
@@ -301,6 +338,7 @@ function disposeMedia(ctx) {
 
 function disposeContext(ctx) {
   ctx.disposed = true;
+  clearTimeout(ctx.timer);
   disposeMedia(ctx);
 }
 
@@ -373,7 +411,18 @@ function reloadStaleCard(ctx, item, text) {
   reloadApprovalsInto(ctx);
 }
 
-async function reloadApprovalsInto(ctx) {
+const shownAs = (items) => JSON.stringify(items.map((i) => [
+  cardKey(i), i.closed || "", isAnswered(i) ? i.answer.value : ""]));
+
+/** A question opened or answered in another place shows here without a tap. */
+function keepLooking(ctx) {
+  clearTimeout(ctx.timer);
+  if (!ctx.disposed) {
+    ctx.timer = setTimeout(() => reloadApprovalsInto(ctx, true), DECISION_REFRESH_MS);
+  }
+}
+
+async function reloadApprovalsInto(ctx, quiet = false) {
   const svc = globalThis.studioService;
   if (!svc || typeof svc.listApprovals !== "function" || ctx.disposed) return;
   const token = ++ctx.reloadSeq;
@@ -382,15 +431,19 @@ async function reloadApprovalsInto(ctx) {
   try {
     raw = await svc.listApprovals(ctx.orderId);
   } catch {
+    if (quiet) keepLooking(ctx);
     return; // The old cards stay; the next repaint will try again.
   }
   if (ctx.disposed || token !== ctx.reloadSeq) return;
   if (live.get(ctx.target) !== ctx) return;
-  const items = (Array.isArray(raw) ? raw : (raw && Array.isArray(raw.items) ? raw.items : []))
-    .slice()
-    .sort((a, b) => (STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage))
-      || (Number(a.version) - Number(b.version)));
+  const items = arrange(raw);
   if (!items.length) return;
+  // Never take away what the client is typing; sending it looks once more anyway.
+  const typing = ctx.boxes.some((box) => box === globalThis.document.activeElement || String(box.value || "").trim());
+  if (quiet && (typing || shownAs(items) === shownAs(ctx.items))) {
+    keepLooking(ctx);
+    return;
+  }
   ctx.items = items;
   if (!ctx.disposed && live.get(ctx.target) === ctx) paint(ctx);
 }
@@ -576,14 +629,68 @@ function storyboardControls(ctx, item) {
   ];
 }
 
+// ── a question of the engine ─────────────────────────────────────────────────
+const isLink = (line) => /^https:\/\/\S+$/.test(line);
+
+function decisionControls(ctx, item) {
+  const gate = { pending: 0, failed: false, answerButtons: [] };
+  const files = Array.isArray(item.files) ? item.files : [];
+  const rows = files.map((file, i) => {
+    const audio = /^audio\//.test(String(file.content_type || ""));
+    const node = audio ? el("audio", { controls: true, preload: "metadata" }) : el("img", { alt: `Picture ${i + 1}` });
+    gate.pending += 1;
+    ctx.jobs.push({ item, file, node, button: null, gate, kind: audio ? "audio" : "image" });
+    return el("div", { class: "media-row" }, [el("p", { class: "hint", text: `Number ${i + 1}` }), node]);
+  });
+
+  const change = choicesOf(item).find((c) => /\bchange\b/i.test(c.label));
+  const id = `change-${item.stage}-${item.version}`;
+  const box = change ? el("textarea", { id, rows: "4", autocomplete: "off" }) : null;
+  if (box) {
+    box.value = "";
+    ctx.boxes.push(box);
+  }
+  gate.answerButtons = choicesOf(item).map((c) => actionBtn(c.label, () => {
+    if (c !== change) return submit(ctx, item, String(c.n));
+    const words = String(box.value || "").trim();
+    if (!words) {
+      announce(`Write what should change, then tap ${plainLabel(c)}.`);
+      return Promise.resolve();
+    }
+    return submit(ctx, item, `${plainLabel(c)}: ${words}`);
+  }, files.length > 0));
+  ctx.gates.set(cardKey(item), gate);
+  return [
+    ...rows,
+    box ? el("label", { class: "hint", for: id, text: "Want something changed? Type it here." }) : null,
+    box,
+    el("div", { class: "actions" }, gate.answerButtons),
+  ];
+}
+
+function decisionBody(ctx, item) {
+  const [ask, ...lines] = String(item.text || "").split("\n");
+  const rest = lines.filter((line) => !isLink(line)).join("\n").trim();
+  const over = item.closed || (isAnswered(item) ? answerWords(item) : "");
+  return [
+    el("h2", { text: ask }),
+    rest ? el("p", { class: "approval-text", text: rest }) : null,
+    ...lines.filter(isLink).map((href) => el("p", {}, [
+      el("a", { href, target: "_blank", rel: "noopener", text: "Watch it" })])),
+    ...(over ? [el("p", { class: "complete", text: over })] : [
+      el("p", { class: "muted", text: "Waiting for your answer. Work that does not need it goes on." }),
+      ...decisionControls(ctx, item)]),
+  ];
+}
+
 // ── one card ─────────────────────────────────────────────────────────────────
-function cardFor(ctx, item) {
+function stageBody(ctx, item) {
   const heading = headingFor(item);
   const body = [el("h2", { text: heading })];
 
   if (item.text) body.push(el("p", { class: "approval-text", text: String(item.text) }));
 
-  if (item.answer && item.answer.value != null && item.answer.value !== "") {
+  if (isAnswered(item)) {
     body.push(el("p", { class: "complete", text: answerWords(item) }));
   } else {
     body.push(el("p", { class: "muted", text: WAITING }));
@@ -592,7 +699,11 @@ function cardFor(ctx, item) {
     else if (item.stage === "storyboard") body.push(...storyboardControls(ctx, item));
     else body.push(el("p", { class: "muted", text: `Nothing to answer for ${item.stage} yet.` }));
   }
+  return body;
+}
 
+function cardFor(ctx, item) {
+  const body = isDecision(item) ? decisionBody(ctx, item) : stageBody(ctx, item);
   const card = el("div", {
     class: "card approval-card",
     "data-stage": String(item.stage),
@@ -612,6 +723,7 @@ function paint(ctx) {
   ctx.gates = new Map();
   ctx.jobs = [];
   ctx.failed = new Set();
+  ctx.boxes = [];
   const cards = ctx.items.length
     ? ctx.items.map((item) => cardFor(ctx, item))
     : [messageCard("Your approvals", "Nothing is waiting for your approval right now.")];
@@ -619,6 +731,7 @@ function paint(ctx) {
   const generation = ctx.generation;
   for (const job of ctx.jobs) hydrateMedia(ctx, job, generation);
   ctx.jobs = [];
+  keepLooking(ctx);
 }
 
 function showNotice(ctx, item, text) {
@@ -630,15 +743,25 @@ function showNotice(ctx, item, text) {
 async function submit(ctx, item, value) {
   announce("Saving your answer…");
   try {
+    if (isDecision(item)) {
+      const now = arrange(await globalThis.studioService.listApprovals(ctx.orderId));
+      const same = now.find((i) => cardKey(i) === cardKey(item));
+      if (same && same.closed) {
+        ctx.items = now;
+        paint(ctx);
+        showNotice(ctx, item, TAKEN);
+        return;
+      }
+    }
     const resp = await globalThis.studioService.answerApproval(ctx.orderId, item.stage, item.version, value);
     const recorded = resp && resp.answer;
     item.answer = recorded && recorded.value != null
       ? recorded
       : { value, by: "page", at: new Date().toISOString() };
-    announce(`Answered: ${value}`);
+    announce(isDecision(item) ? answerWords(item) : `Answered: ${value}`);
     paint(ctx);
   } catch (err) {
-    if (isTaken(err)) showNotice(ctx, item, "This was already answered, from your chat or another device. Nothing more to do here.");
+    if (isTaken(err)) showNotice(ctx, item, TAKEN);
     else showNotice(ctx, item, `That answer was not saved (${errText(err)}). Nothing was lost — try again.`);
   }
 }
@@ -692,6 +815,8 @@ export async function renderApprovalsFor(order, root) {
     media: new Map(),
     nodes: new Set(),
     failed: new Set(),
+    boxes: [],
+    timer: undefined,
     generation: 0,
     reloadSeq: 0,
     disposed: false,
@@ -718,10 +843,7 @@ export async function renderApprovalsFor(order, root) {
   // and create no blob.
   if (live.get(target) !== ctx || ctx.disposed) return [];
 
-  ctx.items = (Array.isArray(raw) ? raw : (raw && Array.isArray(raw.items) ? raw.items : []))
-    .slice()
-    .sort((a, b) => (STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage))
-      || (Number(a.version) - Number(b.version)));
+  ctx.items = arrange(raw);
   paint(ctx);
   return ctx.items;
 }

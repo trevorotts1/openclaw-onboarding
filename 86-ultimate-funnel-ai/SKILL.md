@@ -1,7 +1,7 @@
 ---
 name: ultimate-funnel-ai
 description: "Plan, connect, measure and improve a client's ad-to-outcome campaign as one campaign record: confirm the offer and audiences, match every ad promise to its page, give each audience page two versions, count what visitors saw and did once, keep undo points, run Convert & Flow's own split tests, send named alerts, reconcile the numbers daily, write the weekly report and give one plain next recommendation. Use when the owner asks for ads matched to pages, wants to know which ads brought people who showed up or booked, or wants an ad-to-result campaign improved step by step. A request for ads alone stays with Skill 48, a focused page with Skill 71, a multi-step funnel with Skill 49, and a seasonal sale launch with Skill 83."
-version: 1.0.0
+version: 1.0.1
 ---
 
 # Ultimate Funnel AI (Skill 86)
@@ -120,8 +120,8 @@ python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --
 
 ### What only the owner may decide
 
-The engine speaks for the agent, so three actions are decided by the owner alone: `offer.answer`,
-`audiences.decide` and `recipe.keep`. Send the action first with no approval. Nothing is saved: the
+The engine speaks for the agent, so five actions are decided by the owner alone: `offer.answer`,
+`audiences.decide`, `ads.choose`, `recipe.keep` and `test.give_numbers`. Send the action first with no approval. Nothing is saved: the
 Result is `waiting_on_owner`, and its `details` hold the `approval_id` and, in `plan`, the exact words.
 
 1. Show the owner the words in `plan`, all of them and unchanged, also when they are long (up to 2,500
@@ -129,12 +129,13 @@ Result is `waiting_on_owner`, and its `details` hold the `approval_id` and, in `
 2. The owner says yes in Telegram or the OpenClaw chat ("yes" and the code), or on the approval in
    Command Center. For a yes in chat, hand over the owner's real message:
    `python3 ../shared-utils/owner_approval/owner_approval.py chat-decision --request-id <approval_id> --decision approve --channel telegram|webchat --source-message-ref <channel>:<chat>:<message>`.
-   A yes on another channel does not open these three; ask for it in Command Center.
+   A yes on another channel does not open these five; ask for it in Command Center.
 3. Send the same action with the same inputs again, with `--approval <approval_id>`.
 
 Never write the yes yourself. A yes is for those words, that campaign and that version, and it is used
 once: when the words, the offer or the proposed audiences changed, send the action with no approval and
 ask again. One decision at a time, because each saved answer makes a new version of the offer.
+`ads.choose` also needs the owner's own `PICK:` reply, kept first with Skill 48's `scripts/ad_selection.py`.
 
 Three other forms of the same command:
 
@@ -165,6 +166,17 @@ Three steps put an agent's own work on record, and the next step waits for them:
 - `follow_up.review` keeps the independent review of a drafted follow-up (`page_key`, `review`): a
   different model from the builder's, and Skill 44's quality report. `follow_up.turn_on` needs it.
 
+`follow_up.write` takes over the emails Skill 50 has written: have Skill 50 work in the run folder's
+`email` folder (`email/working/copy/brief.json` and `emails.json`, `email/working/routing/email-match.json`),
+then send it. Its `emails` go into `follow_up.draft` as they are. To put an earlier follow-up back, send
+`follow_up.restore` with the `export_file` that `follow_up.draft` gave.
+
+When the owner ended a split by hand, send `finish.promote` again with `operator_confirmed`. If the page did
+not show the winner yet, wait until it does, ask for a fresh yes and send the same request again. The
+result names the client's `next_idea`: build it with `page.build_version_b`, put it in the destination and
+send `test.register` under a new test id. The owner may leave out an idea that needs a paid picture (B2)
+or real proof (B8); the idea after it is accepted too.
+
 A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
 `page.unlock` (`page_key`).
 
@@ -187,9 +199,11 @@ Result:
   reading handed in (`Engine(page_read=...)` is left out).
 - **No report channel.** With no approved sending channel, `report.send` reports that nothing was
   sent.
-- **No live publish yet.** `page.publish` answers "owner proof run required": the first live
-  publish is an owner-gated proof run, so through the engine a page reaches Convert & Flow as a
-  draft.
+- **No live publish yet.** The engine does not press Publish ("owner proof run required"). With the
+  yes given and both gates passed, `page.publish` gives the owner the exact clicks. Give the owner
+  those lines word for word. Once the owner has clicked, send `page.publish` again with the same
+  yes: the engine reads the live address itself and records the page as published only if it finds
+  this version there.
 
 ## Nothing live on its own
 

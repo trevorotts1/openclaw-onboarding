@@ -33,6 +33,8 @@ Declared in `schema.sql`; set by U4's deploy files. This unit reads them from
 | `DS_ENROLLMENT_SECRET` | secret | fleet registration only; it never reads an existing client's data |
 | `DS_ADMIN_KEY` | secret | the admin endpoints U12 consumes |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | secret | presigning only |
+| `DS_WRITER_URL`, `DS_WRITER_MODEL` | var, optional | the chat-completions address and model that read a pasted page (U19). Unset: the client sees "We could not read that page" and types |
+| `DS_WRITER_KEY` | secret, optional | the operator's own key for that writer, never a client's |
 
 The presented key always travels in the **`x-ds-key` header**, never in a query
 string, so it cannot land in a URL log.
@@ -51,6 +53,7 @@ stable `code` — a refusal always names itself, never a silent blank.
 | `POST /api/studio/admin/pairing-code` | U12's admin page | `{ admin_key, client_id }` | `201 { ok, code, expires_in }` (`ABCD-2345`) |
 | `POST /api/studio/pair` | U13's `studio.py pair` | `{ code, computer_name?, tools? }` | `201 { ok, client_id, key, tools }`; the code burns on use |
 | `POST /api/studio/checkin` | U13/U15's `studio_check.py` | header `x-ds-key`, `{ orders? }` | `{ ok, checked_in_at, line }` — `line` is `DRAMA_ORDER r_123 "Spring Sale"` or `null` |
+| `POST /api/studio/read-page` | the page, after a pasted link (U19) | header `x-ds-key` (link or machine), `{ url, choices }` | `{ ok, link, audience, action, has_price }`; **422 `AF-DS-PAGE-UNREADABLE`** with the client's own line when the page cannot be read within 17 seconds |
 | `POST /api/studio/orders` | U3's page, on Lock it in | header `x-ds-key`, `{ title, order_id? }` | `201 { ok, order, option_line }` |
 | `GET /api/studio/orders/<id>` | U3's page | header `x-ds-key` | `{ ok, order, stale_page_line }` |
 | `POST /api/studio/orders/<id>/state` | U5's bridge | header `x-ds-key`, `{ event, paid_started? }` | `{ ok, order }` |
@@ -100,6 +103,20 @@ store.kvPut(key, value, ttlSeconds?)   objects.objectPut(path, value)
 store.kvDelete(key)
 store.kvList(prefix) -> string[]
 ```
+
+## The question card (U19)
+
+- `GET /api/studio/session` also carries `prices`: the prices the page's
+  "about $X" line is built from, read by `src/prices.js` from the lists of
+  Skills 66, 67 and 68 and `references/quality-modes.json`. A price with no
+  number or no `source_url` is `null`, and the page names it as left out.
+- An answer with details is its first line, then one line of JSON (up to 20000
+  characters); every plain answer stays at 2000.
+- **Samples.** Put a file in `mini-app/ui/samples/` and its choice shows it:
+  `look/<choice>.jpg`, `sound/<choice>.mp3`, `voice/<choice>.mp3`. `<choice>` is
+  the choice's text in lower case with a dash for everything else
+  (`look/lifelike-3d.jpg`, `sound/r-b-flow.mp3`). No file, no change: the choice
+  is words only. None ship today; new ones cost credits and need Trevor's go.
 
 ## The four strings U3 renders (verbatim from section 3.10)
 

@@ -66,12 +66,14 @@ independent.
   "prompt_count": 10,
   "prompts": [
     { "char_count": 19200, "model": "gpt-image-2-6/sunburst-text-to-image",
+      "text": "The exact reviewed prompt, in full.",
       "sections": ["subject","composition","typography","color-grading","lighting","quality","facial-intelligence","brand-style-block"],
       "styleblock_ok": true, "baked_text_present": true },
     "... one object per prompt ..."
   ]
 }
 ```
+Write all ten complete prompts into `prompts[].text` in the same order as the chosen overlays: Skill 86 orders each picture with exactly this text, after Skill 45's `prompt-band` check has read it.
 
 ---
 

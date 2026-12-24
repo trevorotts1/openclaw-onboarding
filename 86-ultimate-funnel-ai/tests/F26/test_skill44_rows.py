@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import f26_kit  # noqa: E402
-from ufa.core.contracts import contract_tests  # noqa: E402
+from ufa.core.contracts import contract_tests, records  # noqa: E402
 
 CLIENT, RUN = f26_kit.CLIENT, f26_kit.RUN
 TARGET = {"kind": "workflow", "id": "run-a:solo"}
@@ -239,6 +239,17 @@ class TestF26A4HandoffFromPublishedPage(unittest.TestCase):
         self.assertEqual(("refused", "missing_prerequisite"), (res["state"], res["failure_code"]))
         self.assertIn("not published to Convert & Flow", res["message"])
         self.assertEqual([], w.child.calls)
+
+    def test_a_page_the_engine_installed_needs_no_skill71_intake(self):
+        w = f26_kit.build_world(seed_draft=False, seed_review=False, test_case=self)
+        scope = {"client_id": CLIENT, "workspace_id": f26_kit.WORKSPACE, "location_id": f26_kit.LOCATION, "run_id": RUN}
+        for kind, record_id, body in (("skill06_current", "run-a:solo:A", {"funnel_id": "funnel-1", "page_id": "page-1"}),
+                                      ("form_copy", "run-a:solo:A", {"page_key": "solo", "form_id": "form-1"})):
+            w.store.put(kind, records.new("stored_record", **scope, kind=kind, record_id=record_id, revision=1, body=body))
+        for name in ("handoff/automation-handoff.json", "intake.json"):  # Skill 71 writes these; Skill 56 built this page
+            next(Path(w.folder).rglob(name)).unlink()
+        res = w.adapter.handle(draft_command())
+        self.assertEqual("done", res["state"], res["message"])
 
     def test_a_plan_for_a_page_hosted_elsewhere_is_refused(self):
         w = f26_kit.build_world(test_case=self)
