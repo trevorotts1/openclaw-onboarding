@@ -1,0 +1,1 @@
+../../../../../../../../../templates/role-library/presentations/scripts/runner/lanes/picture_check.py

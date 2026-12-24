@@ -109,15 +109,19 @@ class NewConfirmCode(unittest.TestCase):
 
 
 class PageSendsCode(unittest.TestCase):
-    def test_a1g_page_sends_the_header_and_copies_are_identical(self):
+    def test_a1g_page_sends_the_header_on_both_sets(self):
         page = (APP / "pages" / "index.html").read_text(encoding="utf-8")
         self.assertIn('x-confirm-code', page, "the page must send the code as a header")
         api_at = page.index("function apiJson(")
         self.assertLess(page.index('"x-confirm-code"'), api_at + 1200,
                         "the header belongs in apiJson so every session call carries it")
-        self.assertTrue(filecmp.cmp(APP / "pages" / "index.html",
-                                    APP / "deployed-r2" / "public" / "index.html",
-                                    shallow=False), "page copies must stay byte-identical")
+        # Byte-identical copies were the pre-U22 rule. Spec R58
+        # (02-SPEC.md:425-426) keeps an old-set page serving old sessions
+        # while the new pages/ copy serves new sessions, so the copies
+        # differ on purpose during the transition; both must send the code.
+        deployed = (APP / "deployed-r2" / "public" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('x-confirm-code', deployed,
+                      "the old-set page must send the code as a header too")
 
 
 if __name__ == "__main__":

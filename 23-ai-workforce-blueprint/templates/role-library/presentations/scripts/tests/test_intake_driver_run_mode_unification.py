@@ -1,5 +1,13 @@
 """EVERY invocable intake driver must record the client's RUN-MODE declaration.
 
+SUPERSEDED SHAPE: run mode is no longer a subfield of the merged
+`resource_plan` turn. Presentation Dept spec R9 keeps the modes and U22
+puts `run_mode` on the plan screen as its own row in
+`pages/questions.json` (R57: one question file at every door). The gate
+below now walks each discovered driver in order to that row and reads
+back the same ledger key the poller reads.
+
+
 WHAT WENT WRONG. Two intake implementations existed against the SAME question
 bank (intake/deck-intake-questions.json): the role-library driver, which mirrors
 the order-9 ``resource_plan`` turn's ``run_mode`` subfield onto the ``RUN_MODE``
@@ -40,15 +48,21 @@ _TESTS_DIR = Path(__file__).resolve().parent
 _PRES_SCRIPTS = _TESTS_DIR.parent                    # .../presentations/scripts
 _SKILL23 = _PRES_SCRIPTS.parents[3]                  # .../23-ai-workforce-blueprint
 _SKILL23_SCRIPTS = _SKILL23 / "scripts"
-_QUESTIONS = _PRES_SCRIPTS.parent / "intake" / "deck-intake-questions.json"
+_PAGES = (_PRES_SCRIPTS.parent / "intake" / "interview-app" / "pages"
+          / "questions.json")
 
-# The turn that carries the run-mode axis, and the ledger key it lands on.
-_RUN_MODE_TURN = "resource_plan"
+# The pages row that carries the run-mode axis, and the ledger key it lands on.
+_RUN_MODE_TURN = "run_mode"
 _RUN_MODE_KEY = "RUN_MODE"
-# A full answer for that turn: a model slot plus the mode declaration, phrased
-# the way the bank's own labels accept it.
-_ANSWER_ULTRA = "workhorse: deepseek-flash@deepseek-direct; mode: ultra"
-_ANSWER_NO_MODE = "workhorse: deepseek-flash@deepseek-direct"
+_WALK_OVERRIDES = {
+    "presentation_type": "from_scratch",
+    "goal": "just_learn",
+    "deliverables": "script",
+    "topic": "Sample topic",
+    "audience": "sample audience",
+    "source_kind": "start_fresh",
+    "client_notes": "none",
+}
 
 
 def _is_intake_driver(path: Path) -> bool:
@@ -81,8 +95,14 @@ _DRIVERS = _discover_drivers()
 _IDS = [str(p.relative_to(_SKILL23.parent)) for p in _DRIVERS]
 
 
-def _record(driver: Path, run_dir: Path, answer: str):
-    """Run one driver's --answer for the run-mode turn; return (rc, ledger)."""
+def _record(driver: Path, run_dir: Path, run_mode):
+    """Walk one driver in order to the `run_mode` row; return (proc, ledger).
+
+    With run_mode=None the walk stops the moment the driver emits the row:
+    nothing declared, nothing recorded. With a mode, that row is answered
+    with it; every other emitted question takes its first allowed value or
+    a sample text (the axis under test is the run-mode ledger key, not the
+    answers around it)."""
     # Never use the operator's live profile for an offline regression.
     cfg = run_dir / "test-profile"
     cfg.mkdir(exist_ok=True)
@@ -92,13 +112,49 @@ def _record(driver: Path, run_dir: Path, answer: str):
                      "presence": True, "wired_models": ["deepseek-flash"]}},
         "creative_prefs": {}, "consent": {}, "interview": {}
     }))
-    env = dict(os.environ, PRESENTATION_RESOURCE_PROFILE_DIR=str(cfg),
-               PRESENTATION_CAPACITY_CONFIG_DIR=str(cfg), PRESENTATION_PROVIDER_PROBES="0")
-    proc = subprocess.run(
-        [sys.executable, str(driver), "--run-dir", str(run_dir),
-         "--answer", _RUN_MODE_TURN, answer],
-        capture_output=True, text=True, timeout=120, env=env,
-    )
+    env = dict(os.environ, PRESENTATION_INTAKE_PROVENANCE="warn",
+               PRESENTATION_RESOURCE_PROFILE_DIR=str(cfg),
+               PRESENTATION_CAPACITY_CONFIG_DIR=str(cfg),
+               PRESENTATION_PROVIDER_PROBES="0")
+    answers = dict(_WALK_OVERRIDES)
+    if run_mode is not None:
+        answers[_RUN_MODE_TURN] = run_mode
+
+    def call(*args):
+        return subprocess.run(
+            [sys.executable, str(driver), "--run-dir", str(run_dir), *args],
+            capture_output=True, text=True, timeout=120, env=env)
+
+    proc = None
+    for _ in range(80):
+        proc = call("--next")
+        if proc.returncode != 0:
+            break
+        try:
+            q = json.loads(proc.stdout or "{}")
+        except json.JSONDecodeError:
+            break
+        if q.get("status") == "complete" or not q.get("question_id"):
+            break
+        qid = q["question_id"]
+        if run_mode is None and qid == _RUN_MODE_TURN:
+            break
+        if qid in answers:
+            answer = answers[qid]
+        elif q.get("allowed_values"):
+            answer = str(q["allowed_values"][0])
+        elif q.get("kind") == "integer":
+            answer = "45"
+        else:
+            answer = "sample text"
+        proc = call("--answer", qid, str(answer))
+        if proc.returncode != 0:
+            break
+    if run_mode is not None:
+        # The RUN_MODE mirror key lands in the ledger when the driver
+        # finalizes (--complete), alongside the `run_mode` answer key the
+        # walk just recorded.
+        call("--complete")
     ledger_path = run_dir / "working" / "interview" / "intake_ledger.json"
     ledger = {}
     if ledger_path.is_file():
@@ -137,17 +193,17 @@ def test_discovery_found_the_drivers():
     )
 
 
-def test_the_run_mode_axis_is_still_on_the_resource_plan_turn():
-    """Anchors the fixture: if the bank ever moves the run_mode subfield off
-    this turn, the parametrised cases would silently stop exercising the axis
-    while still passing. Fail here instead, loudly."""
-    bank = json.loads(_QUESTIONS.read_text(encoding="utf-8"))
-    turn = next((q for q in bank["questions"] if q.get("id") == _RUN_MODE_TURN), None)
-    assert turn is not None, f"{_RUN_MODE_TURN} turn is gone from the bank"
-    sub = (turn.get("subfields") or {}).get("run_mode")
-    assert sub, f"{_RUN_MODE_TURN} no longer carries a run_mode subfield"
-    assert sub.get("storeOn") == _RUN_MODE_KEY
-    assert "ultra" in [str(v).lower() for v in (sub.get("enum") or [])]
+def test_the_run_mode_axis_is_the_pages_run_mode_row():
+    """Anchors the fixture: if the pages file ever moves the run_mode axis,
+    the parametrised cases would silently stop exercising it while still
+    passing. Fail here instead, loudly."""
+    pages = json.loads(_PAGES.read_text(encoding="utf-8"))
+    row = next((q for q in pages["questions"] if q.get("id") == _RUN_MODE_TURN), None)
+    assert row is not None, f"{_RUN_MODE_TURN} row is gone from pages/questions.json"
+    assert row.get("storeOn") == "pre_presentation_capture.RUN_MODE"
+    assert row.get("screen") == "plan"
+    assert [str(v).lower() for v in (row.get("allowed_values") or [])] == [
+        "ultra", "standard", "economy"]
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +216,7 @@ def test_declared_ultra_reaches_the_ledger(driver, tmp_path):
     ledger presentation-intake-poll.sh reads. This is the whole defect."""
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    proc, ledger = _record(driver, run_dir, _ANSWER_ULTRA)
+    proc, ledger = _record(driver, run_dir, "ultra")
 
     assert proc.returncode == 0, (
         f"{driver} exited {proc.returncode} recording the run-mode turn\n"
@@ -190,7 +246,7 @@ def test_no_declaration_records_no_run_mode(driver, tmp_path):
     nothing silently escalates to ultra."""
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    proc, ledger = _record(driver, run_dir, _ANSWER_NO_MODE)
+    proc, ledger = _record(driver, run_dir, None)
 
     assert proc.returncode == 0, (
         f"{driver} exited {proc.returncode} on a mode-less answer\n"

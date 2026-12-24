@@ -2,8 +2,9 @@
 """SessionStart handler (PRES-051): bounded local-only readiness.
 
 Reads stdin event JSON, resolves the selected session's explicit runtime
-context, returns version/readiness and a pending-run summary. Missing context
-yields a setup instruction, never a default operator identity. Never installs
+context, returns version/readiness and a pending-run summary. With no run bound
+it prints nothing and adds nothing to the model's context: one line in its own
+log, exit 0, never a default operator identity. Never installs
 dependencies, launches paid work, restarts a gateway, or merges code merely
 because Claude starts. Reattachment to an already authorized job validates
 lease/current revision before claiming any worker.
@@ -36,39 +37,37 @@ from sp_hook_common import (  # noqa: E402
 
 def main() -> int:
     event, err = read_stdin_event()
-    if err is not None or event is None:
-        msg = (
-            f"[sp-hooks] SessionStart unreadable input ({err}); "
-            "no readiness claimed. Bind with PRESENTATION_COMPANY_ID + "
-            "PRESENTATION_ID + PRESENTATION_RUN_DIR."
-        )
-        emit_additional_context(msg)
-        eprint(msg)
-        return 0
-    bad = validate_event(event, "SessionStart")
-    if bad is not None:
-        msg = f"[sp-hooks] SessionStart schema invalid ({bad}); no readiness claimed."
-        emit_additional_context(msg)
-        eprint(msg)
-        return 0
-
-    bound, why = resolve_context(event)
-    scripts = engine_scripts_dir()
-    entry = engine_entry(scripts) if scripts is not None else None
+    bad = err or validate_event(event, "SessionStart")
+    # An unusable event can still be bound through the environment; cwd "." never raises.
+    bound, why = resolve_context({"cwd": ".", **(event or {})})
     hook_digest = digest_file(Path(__file__).resolve())
-    host = event.get("cwd", "?")
-    session = event.get("session_id", "?")
+    session = str((event or {}).get("session_id", "?"))[:64]
 
     if bound is None:
-        msg = (
-            f"[sp-hooks v{HOOK_VERSION}] SessionStart: {why} "
-            f"(engine={'found' if entry else 'NOT FOUND'}; host cwd={host}). "
-            "No paid work started, no worker claimed."
+        # Logged under __pycache__ because git, the 999 bundle digest and the 999 sync all
+        # leave that folder out: a log anywhere else in the skill makes it look changed.
+        # shortcut: never rotated (one short line per start); add a cap if it ever matters.
+        log_local(
+            Path(__file__).resolve().parent / "__pycache__",
+            "sp-session-start.jsonl",
+            {
+                "at": utcnow(),
+                "session": session,
+                "bound": False,
+                "reason": (bad or why)[:200],
+                "hook_digest": hook_digest,
+            },
         )
+        return 0
+
+    if bad is not None:
+        msg = f"[sp-hooks] SessionStart input not usable ({bad}); no readiness claimed."
         emit_additional_context(msg)
         eprint(msg)
         return 0
 
+    scripts = engine_scripts_dir()
+    entry = engine_entry(scripts) if scripts is not None else None
     run_dir = Path(bound["run_dir"])
     state, serr = read_engine_status(entry, run_dir) if entry else (None, "NO_ENGINE")
     lease = read_lease_holder(run_dir)

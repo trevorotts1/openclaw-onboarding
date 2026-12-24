@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/deployed-r2/src/index.js,23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/deployed-r2/src/index.js,9f73df13d26e744d19c911045d7c67590df263085a41f50e493eff00fb92e75f,8f05c4ed770b8648ed520aa8530eebe7ac5cd44bded0d03c878e434833381cd8,ONB-FOLD-16,"U45 interview helpers: the mini app worker gains POST and GET /api/sessions/<token>/helpers for on-file answers, drafts and the cost guess"

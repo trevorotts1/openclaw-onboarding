@@ -1708,7 +1708,8 @@
       "last_verified_at": "2026-12-23",
       "active": true,
       "pin_only": true,
-      "sync": false
+      "sync": false,
+      "price_note": "read live; input video seconds are billed too"
     },
     {
       "provider": "kie",
@@ -1788,7 +1789,8 @@
       "last_verified_at": "2026-12-24",
       "active": true,
       "pin_only": true,
-      "sync": false
+      "sync": false,
+      "price_note": "read live"
     },
     {
       "provider": "agnes",

@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/launcher.py,23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/launcher.py,8cfa55808fb3cd6ccddf7a3f776d0c8e92c5831a0245ce284bc8e68668852a80,0a22e9bc249a538806ded56bc4ab588294c7afad8ea1e38bc5b4716c243e89bb,ONB-FOLD-3,"U42 old-engine switch: PRESENTATION_ENGINE is read in one place and new starts the new runner; old path unchanged"

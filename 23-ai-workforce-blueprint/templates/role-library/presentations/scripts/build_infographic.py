@@ -289,10 +289,12 @@ def _resolve_image_models() -> tuple:
 # ---------------------------------------------------------------------------
 def submit_task(prompt: str, api_key: str, logo_url: str | None = None,
                 model_t2i: str | None = None, model_i2i: str | None = None,
-                aspect_ratio: str | None = None) -> str:
+                aspect_ratio: str | None = None, turn_taken: bool = False) -> str:
     """One createTask call at the infographic's geometry (9:16).
     OFFICIAL-LOGO mode = image-to-image with the real logo URL
-    in input_urls (the verified technique — never a flat overlay)."""
+    in input_urls (the verified technique — never a flat overlay). Takes one turn
+    at the shared KIE counter just before the POST, unless the caller already
+    holds one (turn_taken=True, as lanes/extras.py does before `submitting`)."""
     if model_t2i is None or model_i2i is None:
         model_t2i, model_i2i = _resolve_image_models()
     ratio = aspect_ratio or ASPECT_RATIO
@@ -315,7 +317,24 @@ def submit_task(prompt: str, api_key: str, logo_url: str | None = None,
                 "resolution": RESOLUTION,
             },
         }
-    resp = _http_json("POST", CREATE_URL, api_key, body=payload)
+    lease = None
+    _gov = None
+    if not turn_taken:
+        try:
+            from presentation_job import governor as _gov
+            lease = _gov.acquire("kie", kind="workbook", key=api_key)
+        except Exception as exc:  # noqa: BLE001 — an unusable counter refuses the start
+            raise RuntimeError(
+                "the shared KIE counter cannot be used (%s); refusing to start "
+                "this infographic uncounted. No KIE job was sent." % exc) from exc
+    try:
+        resp = _http_json("POST", CREATE_URL, api_key, body=payload)
+    finally:
+        if lease is not None:
+            try:
+                _gov.release(lease)
+            except Exception:  # noqa: BLE001
+                pass
     if resp.get("code") != 200:
         raise RuntimeError(f"createTask non-200 code. Full response: {json.dumps(resp)}")
     task_id = (resp.get("data") or {}).get("taskId")
