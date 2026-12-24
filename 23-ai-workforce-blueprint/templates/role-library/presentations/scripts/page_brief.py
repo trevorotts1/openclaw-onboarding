@@ -177,8 +177,7 @@ TOPIC_KEYS = ("topic", "deck_topic", "presentation_topic", "subject")
 MUST_SUPPLY = "CLIENT_MUST_SUPPLY"
 
 
-class BriefError(RuntimeError):
-    """A fail-closed brief failure (message names the refusing gate)."""
+from signature_page_brief import BriefError  # noqa: E402
 
 
 class BriefValidationError(BriefError):
@@ -1357,17 +1356,17 @@ def main(argv: Optional[List[str]] = None) -> int:
 # only when all three reader files are present; before that the plan screen
 # shows Simple pages only. Nothing here publishes or spends.
 
-SIGNATURE_SKILLS = (
-    ("71-blackceo-signature-page", "sales", "pages/sales.html"),
-    ("79-signature-order-form", "checkout", "pages/checkout.html"),
-    ("82-signature-thank-you", "thank_you", "pages/thank-you.html"),
+from signature_page_brief import (  # noqa: E402
+    SIGNATURE_BRIEF_NAME,
+    SIGNATURE_BRIEF_SCHEMA,
+    SIGNATURE_BRIEF_VERSION,
+    SIGNATURE_SKILLS,
+    SIGNATURE_SKILL_OUTPUTS,
+    SIGNATURE_SKILL_PAGES,
+    SIGNATURE_WORK_REL,
+    read_skill_page_brief,
+    validate_signature_page_brief,
 )
-SIGNATURE_SKILL_PAGES = {skill: page for skill, page, _out in SIGNATURE_SKILLS}
-SIGNATURE_SKILL_OUTPUTS = {skill: out for skill, _page, out in SIGNATURE_SKILLS}
-SIGNATURE_BRIEF_SCHEMA = "signature-page-brief"
-SIGNATURE_BRIEF_VERSION = "1.0"
-SIGNATURE_WORK_REL = Path("working") / "skills"
-SIGNATURE_BRIEF_NAME = "page-brief.json"
 SKILL_READER_NAME = "read_page_brief.py"
 PAGE_CHOICE_LABELS = {
     "simple": "Simple pages",
@@ -1595,59 +1594,6 @@ def build_signature_page_brief(run_dir, skill: str) -> Dict[str, Any]:
     return brief
 
 
-def validate_signature_page_brief(brief: Any, skill: Optional[str] = None) -> List[str]:
-    """Return validation errors (empty == valid). A brief that fails is never handed over."""
-    errs: List[str] = []
-    if not isinstance(brief, dict):
-        return ["the page brief is not a JSON object"]
-    if brief.get("schema") != SIGNATURE_BRIEF_SCHEMA:
-        errs.append("the page brief schema is not the one I know")
-    if brief.get("schema_version") != SIGNATURE_BRIEF_VERSION:
-        errs.append("the page brief version is not the one I know")
-    named = brief.get("skill")
-    if named not in SIGNATURE_SKILL_PAGES:
-        errs.append("the page brief names no Signature skill I know")
-    else:
-        if skill is not None and named != skill:
-            errs.append("this page brief was written for a different skill")
-        if brief.get("page") != SIGNATURE_SKILL_PAGES[named]:
-            errs.append("the page brief names the wrong page for this skill")
-        if brief.get("output") != SIGNATURE_SKILL_OUTPUTS[named]:
-            errs.append("the page brief names the wrong output for this skill")
-    for key in ("run_id", "deck_slug", "title"):
-        if not str(brief.get(key) or "").strip():
-            errs.append("the page brief is missing %s" % key)
-    offer = brief.get("offer") if isinstance(brief.get("offer"), dict) else {}
-    if not str(offer.get("name") or "").strip():
-        errs.append("the page brief is missing the offer name")
-    audience_topic = brief.get("audience_topic")
-    if not isinstance(audience_topic, dict):
-        errs.append("the page brief is missing who it is for and what it is about")
-    if not isinstance(brief.get("brand"), dict):
-        errs.append("the page brief brand block is not in the shape I know")
-    page_set = brief.get("page_set") if isinstance(brief.get("page_set"), dict) else {}
-    if page_set.get("shared_funnel") is not True:
-        errs.append("the page brief must keep one funnel for the run")
-    if not isinstance(page_set.get("pages_elected"), list) or not page_set.get("pages_elected"):
-        errs.append("the page brief names no pages")
-    publish = brief.get("publish") if isinstance(brief.get("publish"), dict) else {}
-    if publish.get("draft_first") is not True or publish.get("may_publish") is not False:
-        errs.append("the page brief must install as drafts and never publish")
-    prov = brief.get("provenance") if isinstance(brief.get("provenance"), dict) else {}
-    if prov.get("run_id") != brief.get("run_id"):
-        errs.append("the page brief provenance names a different run")
-    arts = prov.get("source_artifacts")
-    if not isinstance(arts, list) or not arts:
-        errs.append("the page brief names no source files")
-    else:
-        for item in arts:
-            if (not isinstance(item, dict) or not str(item.get("path") or "").strip()
-                    or str(item.get("path")).startswith("/") or not _is_sha256(item.get("sha256"))):
-                errs.append("the page brief carries a source file I cannot trust")
-                break
-    return errs
-
-
 def _save_brief_json(path: Path, data: dict) -> Path:
     import tempfile
     path = Path(path)
@@ -1698,28 +1644,6 @@ def hand_off_signature_pages(run_dir, repo_root=None) -> Dict[str, Any]:
         written.append(rel)
         briefs.append({"skill": skill, "page": page, "file": rel, "sha256": _sha256_file(target)})
     return {"status": "handed_off", "written": written, "briefs": briefs}
-
-
-def read_skill_page_brief(work_dir, skill: Optional[str] = None) -> Dict[str, Any]:
-    """Read the run's page brief from a skill work folder (or the run folder that holds it)."""
-    if skill is not None and skill not in SIGNATURE_SKILL_PAGES:
-        raise BriefError("that page brief belongs to a different skill")
-    base = Path(work_dir)
-    candidates = [base / SIGNATURE_BRIEF_NAME]
-    if skill is not None:
-        candidates.append(base / SIGNATURE_WORK_REL / skill / SIGNATURE_BRIEF_NAME)
-    else:
-        candidates.extend(base / SIGNATURE_WORK_REL / s / SIGNATURE_BRIEF_NAME for s in SIGNATURE_SKILL_PAGES)
-    path = next((item for item in candidates if item.is_file()), None)
-    if path is None:
-        raise BriefError("the run's page brief is not in this work folder yet")
-    data = _read_json(path)
-    if not data:
-        raise BriefError("the run's page brief could not be read")
-    errors = validate_signature_page_brief(data, skill=skill)
-    if errors:
-        raise BriefError("the run's page brief is not in the shape I know")
-    return data
 
 
 # ---------------------------------------------------------------------------
