@@ -5175,16 +5175,35 @@ def review_summary(schema, answers):
         if _stage_of(q) != 1:
             continue
         sub = q.get("subfields") or {}
+        if not sub:
+            # One-question-file rows carry no subfields: the row itself is
+            # the field, with its own label and storeOn.
+            key = q["id"]
+            store_on = str(q.get("storeOn") or key)
+            val = answers.get(key, answers.get(store_on))
+            if isinstance(val, dict):
+                val = val.get("value")
+            if val is None or (isinstance(val, str) and not val.strip()):
+                rows.append({"field": key, "label": q.get("label") or key,
+                             "storeOn": store_on, "value": None,
+                             "state": "missing"})
+            else:
+                rows.append({"field": key, "label": q.get("label") or key,
+                             "storeOn": store_on, "value": val,
+                             "state": "captured"})
+            continue
         for key, ann in sub.items():
             store_on = str(ann.get("storeOn") or key)
             val = answers.get(key, answers.get(store_on))
             if isinstance(val, dict):
                 continue
             if val is None or (isinstance(val, str) and not val.strip()):
-                rows.append({"field": key, "storeOn": store_on,
+                rows.append({"field": key, "label": ann.get("label") or key,
+                             "storeOn": store_on,
                              "value": None, "state": "missing"})
             else:
-                rows.append({"field": key, "storeOn": store_on,
+                rows.append({"field": key, "label": ann.get("label") or key,
+                             "storeOn": store_on,
                              "value": val, "state": "captured"})
     return {"beats": list(STAGE1_BEAT_ORDER), "fields": rows,
             "missing": [r["field"] for r in rows if r["state"] == "missing"]}

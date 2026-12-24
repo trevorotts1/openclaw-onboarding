@@ -648,15 +648,33 @@ def main(argv=None) -> int:
             return 3
         payload = build_signature_payload(args.run_id, sig_spec)
     else:
-        pages = pages_questions_path(root) if args.questions is None else None
-        if pages is not None:
+        pages = pages_questions_path(root)
+        if pages is not None and args.questions is not None:
+            # An explicit hand-made list selects rows from the one question
+            # file, in the order given; an unknown id refuses in plain words.
+            wanted = [x.strip() for x in args.questions.split(",") if x.strip()]
+            rows = {q["id"]: q for q in
+                    json.loads(pages.read_text(encoding="utf-8")).get("questions", [])}
+            unknown = [i for i in wanted if i not in rows]
+            if unknown:
+                print(f"error: --questions names {', '.join(unknown)}, which "
+                      f"are not rows in pages/questions.json", file=sys.stderr)
+                return 2
+            payload = build_pages_payload(
+                args.run_id, json.loads(pages.read_text(encoding="utf-8")))
+            payload["questions"] = [rows[i] for i in wanted]
+        elif pages is not None:
             payload = build_pages_payload(
                 args.run_id, json.loads(pages.read_text(encoding="utf-8")))
         else:
             specs, _, store_target = load_specs(root)
             wanted = args.questions if args.questions is not None else ",".join(DEFAULT_CURATED)
             curated = [x.strip() for x in wanted.split(",") if x.strip()]
-            payload = build_curated_payload(args.run_id, specs, curated, store_target)
+            try:
+                payload = build_curated_payload(args.run_id, specs, curated, store_target)
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
     text = json.dumps(payload, indent=2, ensure_ascii=False)
     if args.out:
         pathlib.Path(args.out).write_text(text + "\n", encoding="utf-8")

@@ -65,6 +65,18 @@ MANDATORY_PRE_CAPTURE = (
     "HOOK_SEED",
 )
 
+#: The six mandatory fields' ledger question ids (build_deck.py's
+#: _INTAKE_MANDATORY_FIELDS). None of the six is a page/chat row, so
+#: write_ledger() stamps a derived entry for each (see there).
+MANDATORY_QID_FIELDS = (
+    ("representation_mix", "REPRESENTATION_MIX"),
+    ("audience_composition_note", "AUDIENCE_COMPOSITION_NOTE"),
+    ("grounded_content", "GROUNDED_CONTENT"),
+    ("visual_mix", "VISUAL_MIX"),
+    ("dark_ok", "DARK_OK"),
+    ("hook_seed", "HOOK_SEED"),
+)
+
 # Item 13: the six MANDATORY_PRE_CAPTURE fields are DERIVED, never asked.
 # Every record this writer assembles stamps derived_field_provenance for
 # each of the six it synthesized (source answer or constant + the rule),
@@ -598,9 +610,37 @@ def _settle_new_set(intake: dict) -> None:
     intake["answer_taps"] = taps
 
     ticks = {t.strip() for t in str(said.get("deliverables") or "").split(",")}
+    # A "no" from an unticked piece: the four why-not questions were removed
+    # (owner decision D4), so no reason was asked. Record that plainly so the
+    # old engine's declined-reason gates waive the piece without reading any
+    # of this as the person's own words.
+    _DECLINED_REASON_FIELDS = {
+        "WANT_SALES_CHECKOUT": "SALES_CHECKOUT_DECLINED_REASON",
+        "WANT_VSL_PAGE": "VSL_PAGE_DECLINED_REASON",
+        "WANT_EMAIL_SEQUENCES": "EMAIL_SEQUENCES_DECLINED_REASON",
+        "WANT_MOTION_GRAPHICS": "MOTION_GRAPHICS_DECLINED_REASON",
+    }
     for flag, tick in _WANT_TICKS.items():
         pre.setdefault(flag, "yes" if tick in ticks else "no")
+        reason_field = _DECLINED_REASON_FIELDS[flag]
+        if pre[flag] == "no" and not str(pre.get(reason_field) or "").strip():
+            pre[reason_field] = ("This piece was not ticked on the choice "
+                                 "screen and no reason was asked.")
     root.setdefault("pick_for_me", "yes")
+    # pitch_included (root bool the old engine requires): the SAME rule that
+    # decides whether there is an offer in the new intake --
+    # deck-intake-driver._auto_row_value needs_offer ("yes" iff goal is
+    # buy_offer or presentation_type is signature) and required_fields_for's
+    # offer set below use this one predicate; pitch_included mirrors it.
+    intake["pitch_included"] = (
+        said.get("goal") == "buy_offer"
+        or (said.get("presentation_type") or pre.get("PRESENTATION_TYPE")) == "signature")
+    # style_pick_auto: the plan-screen choice says "If I need you and you do
+    # not answer in 15 minutes, should I pick the recommended answer for
+    # you?" with the yes label "Pick the recommended answer for me". Only an
+    # explicit yes opts in; anything else leaves today's wait behaviour.
+    if said.get("pick_for_me") == "yes":
+        intake["style_pick_auto"] = True
 
     derived = intake["derived_field_provenance"]
     for field in ("GROUNDED_CONTENT", "HOOK_SEED"):
@@ -1527,6 +1567,29 @@ def write_ledger(run_dir: pathlib.Path, intake: dict) -> pathlib.Path:
                           "defaulted", "default_accepted_msg_id"):
             if prior_entry.get(stamp_key) is not None:
                 entry[stamp_key] = prior_entry[stamp_key]
+    # The six mandatory fields are derived, never asked (see
+    # _DERIVED_PRE_CAPTURE_PROVENANCE), so no answer row produced an entry
+    # for them above -- and build_deck's ledger consistency check refuses a
+    # mandatory field with no validated ledger entry. Stamp one derived
+    # entry per field the record holds, in the driver's own derived shape
+    # (deck-intake-driver hidden-row entries: validated + source "derived"),
+    # naming the answer it was derived from. Added AFTER the prior-stamp
+    # merge so no earlier stamp can relabel it as the person's own answer.
+    pre_capture = intake.get("pre_presentation_capture") or {}
+    provenance_map = intake.get("derived_field_provenance") or {}
+    for qid, field in MANDATORY_QID_FIELDS:
+        if qid in entries or field not in pre_capture:
+            continue
+        spec = (provenance_map.get(field)
+                or _DERIVED_PRE_CAPTURE_PROVENANCE.get(field) or {})
+        entries[qid] = {
+            "value": pre_capture[field],
+            "validated": True,
+            "source": "derived",
+            "derived": True,
+            "derived_from": spec.get("source", ""),
+            "derived_rule": spec.get("rule", ""),
+        }
     ledger = {
         "status": "complete",
         "complete": True,
