@@ -173,11 +173,26 @@ elevenlabs:
   poll_counts_toward_rps: true
 
 fish:
+  # 02 R55 and 05 §7: Fish Audio allows 5 calls at once on pay as you go, 10 on Starter,
+  # 15 on Growth and 50 on Scale, and answers 429 past the plan's number. Which plan a
+  # box is on cannot be asked, so the voice lane starts at 5 and ramps (R9): double
+  # after ramp_clean_answers clean answers, never above the highest plan ceiling; on a
+  # 429 cut the number in flight in half, wait the time the service gives (or
+  # brake_wait_seconds), then add 10 percent every grow_every_clean_answers clean answers.
+  base_url: https://api.fish.audio
   rps: 1.0
   burst: 10
-  max_inflight: 20
+  max_inflight: 5            # start width for the voice lane (R55); the ramp grows it
+  ceiling_inflight: 50       # highest published plan cap (05 §7), read at run time
   daily_cap: 0
   poll_counts_toward_rps: true
+  ramp_clean_answers: 50
+  brake_cut: 0.5
+  brake_wait_seconds: 5
+  grow_back: 1.10
+  grow_every_clean_answers: 20
+  request_timeout_seconds: 300
+  price_per_million_bytes: 15.00   # 05 §7: $15.00 per million UTF-8 bytes of text, an estimate
 
 ghl:
   rps: 2.0
@@ -217,3 +232,4 @@ zai:
 #   ollama       Pro 3 / Max 10 by plan (profile tier overrides rps + max_inflight)
 #   agnes        ~5 sustained Starter / ~25 Plus; image 80/min at 2K; 4000 images/day
 #   zai          unpublished tier-based -> start 5-10 ramp on 429
+#   fish         02 R55 / 05 §7: start 5 at once, ramp under the plan ceiling (50 highest); 429 = slow down
