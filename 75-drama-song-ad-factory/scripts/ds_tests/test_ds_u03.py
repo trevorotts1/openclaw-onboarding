@@ -163,7 +163,8 @@ def problems(sent, jobs, limit_s, fair=0):
         start = times[0] + k * SECONDS
         for who in {w for w, _ in sent}:
             n = sum(w == who and start <= t < start + SECONDS for w, t in sent)
-            if n < fair:
+            left = sum(w == who and t >= start for w, t in sent)
+            if n < min(fair, left):      # fewer than `fair` left and all of them out: it finished, it was not starved
                 bad.append("%s got %d jobs out in window %d" % (who, n, k + 1))
     return bad
 
@@ -185,11 +186,25 @@ def test_the_sending_checks_can_fail(sends):
     assert "presentation got 0 jobs out in window 1" in problems(greedy, 120, 60, fair=4)
 
 
+@pytest.mark.parametrize("out,wrong", [      # jobs out in windows 1 to 6; every program has 40, every window holds 20
+    # as on GitHub, 24 December 2026: 38 of its 40 were out after five windows, so only 2 were left for the last one
+    ({"drama-studio": [6, 6, 6, 7, 7, 8], "presentation": [8, 8, 8, 7, 7, 2], "kie-skill": [6, 6, 6, 6, 6, 10]}, []),
+    # 24 jobs still waiting when window 3 opened, 3 out
+    ({"drama-studio": [6, 6, 9, 6, 6, 7], "presentation": [8, 8, 3, 8, 8, 5], "kie-skill": [6, 6, 8, 6, 6, 8]},
+     ["presentation got 3 jobs out in window 3"]),
+    # 2 jobs still waiting when window 5 opened, 1 out: nearly finished is not finished
+    ({"drama-studio": [5, 5, 6, 5, 10, 9], "presentation": [10, 10, 9, 9, 1, 1], "kie-skill": [5, 5, 5, 6, 9, 10]},
+     ["presentation got 1 jobs out in window 5"]),
+])
+def test_r_kie_2_fair_turns_are_for_a_program_that_still_has_jobs_waiting(out, wrong):
+    sent = [(who, k * 10.25 + i / 100) for who, windows in out.items() for k, n in enumerate(windows) for i in range(n)]
+    assert problems(sent, 120, 60, fair=4) == wrong
+
+
 # ── R-KIE-1: one number ──────────────────────────────────────────────────────
 # Copies that were on main before U03 and sit outside U03's paths. Each one goes when its owner moves that sender to
 # the shared counter; then its line here goes too. A copy that is not on this list fails the test.
 STILL_THERE = {
-    "75-drama-song-ad-factory/scripts/core/speed/speed.py",                                   # Skill 75, no unit yet
     "shared-utils/signature_launch/limiters.py",                                              # Signature Launch
     "46-kie-callback-relay/kie-slide-submitter.js",                                           # Skill 46
     "71-blackceo-signature-page/scripts/swarm_runner.py",                                     # Skill 71
@@ -241,16 +256,18 @@ def test_r_kie_1_the_window_is_written_in_one_place():
     assert not [p for p in left if p.startswith(KIE_SKILLS)]
 
 
-@pytest.mark.parametrize("where,line", [      # the three copies U03 removed, as they stood on main, and one new one
+@pytest.mark.parametrize("where,line", [      # the four copies U03 removed, as they stood on main, and one new one
     ("75-drama-song-ad-factory/scripts/core/load_governor/load_governor.py", "KIE_MAX, KIE_WINDOW_S = 20, 15.0  # KIE"),
     ("75-drama-song-ad-factory/references/time-budgets.json", '{"sending_pace_requests_per_15s": 20}'),
     ("75-drama-song-ad-factory/scripts/core/lane_planner.py", "KIE_WINDOW_S = 10.0"),
+    ("75-drama-song-ad-factory/scripts/core/speed/speed.py", '"pacing": {"requests_per_window": 20, "window_seconds": 15.0},'),
     ("66-kie-image/scripts/new_sender.py", 'KIE = {"rate_window_ms": 10000}'),
 ])
 def test_r_kie_1_a_planted_second_copy_is_found(tmp_path, where, line):
-    for rel, text in ((PACE_FILE, (SKILLS / PACE_FILE).read_text()), (where, line)):
+    today = (SKILLS / where).read_text(encoding="utf-8") if (SKILLS / where).is_file() else ""
+    for rel, text in ((PACE_FILE, (SKILLS / PACE_FILE).read_text()), (where, today + "\n" + line)):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_text(text)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
     assert window_copies(tmp_path) == {PACE_FILE, where}
 
 
@@ -264,15 +281,16 @@ def lone_tree(root, *parts):
 
 
 def test_r_kie_1_every_reader_follows_the_one_number(tmp_path):
-    read = ("import sys; sys.path[:0] = sys.argv[1:]\nimport kie_counter, lane_planner, load_governor\n"
-            "print(kie_counter.pace(), load_governor.load_governor.kie_pace(), lane_planner.lane_share(1), lane_planner.lane_share(3))")
-    assert python(read, SHARED, S75 / "scripts/core", box=tmp_path).strip() == "(20, 10.0) (20, 10.0) 20 6"
+    read = ("import sys; sys.path[:0] = sys.argv[1:]\nimport kie_counter, lane_planner, load_governor\nfrom speed import speed\n"
+            "print(kie_counter.pace(), load_governor.load_governor.kie_pace(), speed.pacing(), lane_planner.lane_share(1), "
+            "lane_planner.lane_share(3))")
+    assert python(read, SHARED, S75 / "scripts/core", box=tmp_path).strip() == "(20, 10.0) (20, 10.0) (20, 10.0) 20 6"
     root = lone_tree(tmp_path / "skills", "shared-utils/kie_counter.py", PACE_FILE, "75-drama-song-ad-factory/scripts/core")
     pace = json.loads((root / PACE_FILE).read_text())
     pace["pacing"] = {"requests_per_window": 40, "window_seconds": 7}
     (root / PACE_FILE).write_text(json.dumps(pace))
     assert python(read, root / "shared-utils", root / "75-drama-song-ad-factory/scripts/core",
-                  box=tmp_path).strip() == "(40, 7.0) (40, 7.0) 40 12"
+                  box=tmp_path).strip() == "(40, 7.0) (40, 7.0) (40, 7.0) 40 12"
 
 
 # ── R-KIE-2: one counter ─────────────────────────────────────────────────────
@@ -367,17 +385,23 @@ def test_r_kie_2_every_job_start_in_the_four_kie_skills_is_counted(tmp_path):
 
 
 def test_no_counter_or_no_pace_file_is_a_plain_refusal_and_nothing_is_sent(tmp_path):
-    alone = lone_tree(tmp_path / "skills", "74-kie-live-adapter", "75-drama-song-ad-factory/scripts/core/load_governor")
+    alone = lone_tree(tmp_path / "skills", "74-kie-live-adapter", "75-drama-song-ad-factory/scripts/core/load_governor",
+                      "75-drama-song-ad-factory/scripts/core/speed")
     submit = "n = []\ndef left(): n.append(1)\n" + SKILL74 + "r = submit()\nprint(r['state'], r['error']['code'], len(n))"
     govern = ("import sys; sys.path.insert(0, sys.argv[1])\nimport load_governor as G\nn = []\n"
               "try:\n    G.kie_request(lambda: n.append(1), generation=True)\n"
               "except G.KieRateLimitError as e:\n    print(e.code, 'No KIE job was sent' in str(e), len(n))")
+    burst = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom speed import burst\nn = []\n"
+             "try:\n    burst.run_burst(n.append, [{}], picture_gate_passed=True)\n"
+             "except Exception as e:\n    print(e.code, 'No KIE job was sent' in str(e), len(n))")
     core = alone / "75-drama-song-ad-factory/scripts/core"
     assert python(submit, alone / "74-kie-live-adapter", box=tmp_path).split() == ["fail", "kie_counter_missing", "0"]
     assert python(govern, core, box=tmp_path).split() == ["KIE_COUNTER_MISSING", "True", "0"]
+    assert python(burst, core, box=tmp_path).split() == ["KIE_COUNTER_MISSING", "True", "0"]
     lone_tree(alone, "shared-utils/kie_counter.py")      # the counter is back, the pace file is not
     assert python(submit, alone / "74-kie-live-adapter", box=tmp_path).split() == ["fail", "kie_counter_unusable", "0"]
     assert python(govern, core, box=tmp_path).split() == ["KIE_COUNTER_UNUSABLE", "True", "0"]
+    assert python(burst, core, box=tmp_path).split() == ["KIE_PACE_UNREADABLE", "True", "0"]
 
 
 if __name__ == "__main__":
