@@ -2,6 +2,15 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.3] - December 24, 2026
+
+### Added
+- The engine pack the Funnel Studio app runs in the cloud, with the page editor, design import, history, map and quiz view.
+
+### Fixed
+- Every edit of a page also reaches the code Skill 6 installs.
+- The owner's yes to publish carries the page Skill 6 installed.
+
 ## [v1.0.1] - December 23, 2026
 
 ### Fixed
