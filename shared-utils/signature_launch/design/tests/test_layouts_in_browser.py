@@ -18,7 +18,7 @@ assemble, validate_page = made.assemble, made.validate_page
 SHELL = os.environ.get("UFA_HEADLESS_SHELL")
 FACES = sorted(Path(os.environ.get("UFA_FACES") or os.devnull).glob("*.ttf"))
 # a client whose logo is dark brown and white, as Skill 86 writes the brand file: the buttons and the dark ground are one color
-ONE_DARK = {"palette": {"dark": "#3B2A1E", "light": "#FFFFFF"}, "logo_only_colors": {"black": "#3B2A1E", "white": "#FFFFFF"},
+ONE_DARK = {"palette": {"gold": "#3B2A1E", "navy": "#3B2A1E", "cream": "#FFFFFF"}, "logo_only_colors": {"black": "#3B2A1E", "white": "#FFFFFF"},
             "palette_roles": {"primary": "#3B2A1E", "background": ["#FFFFFF"], "text": "#3B2A1E"}}
 TEXT = ("In section %s you read what changes for the person this page is written for, in the plain words of the owner, one thought after the "
         "other. Nothing here is hurried, and every sentence says one thing that is true and can be checked by whoever reads it at home.")
