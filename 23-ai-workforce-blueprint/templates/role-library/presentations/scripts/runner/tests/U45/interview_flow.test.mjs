@@ -140,7 +140,7 @@ test("AT62(b)(c) + AT7: the box drafts, the person taps once each, the prover pa
       presentation_type: { pick: "My Signature talk" },
       topic: { type: "A calm home for busy families" }, audience: { type: "busy parents, 30 to 50" },
       goal: { pick: "Just learn" },
-      source_kind: { pick: "Talk it out" },  // no substance box for Signature (see SIG_STEPS)
+      source_kind: { pick: "Talk it out", box: "Calm homes start with a clear surface, a weekly plan, and a nightly reset." },
     }, "people_in_pictures");
     const first = await box(ask);
     assert.deepEqual(first.made.sort(), ["pain_points", "teaching_steps", "title"]);
@@ -156,6 +156,8 @@ test("AT62(b)(c) + AT7: the box drafts, the person taps once each, the prover pa
     const shown = (await helpersAt(h, token)).body;
     assert.equal(shown.drafts.title.length, 3);
     const before = await answersAt(h, token);
+    assert.equal(before.extracted_substance,
+      "Calm homes start with a clear surface, a weekly plan, and a nightly reset.");
     for (const id of Object.keys(shown.drafts)) assert.equal(before[id], undefined, id + " was saved without a tap");
     const early = await h.handle("POST", "/api/sessions/" + token + "/complete", { body: {} });
     assert.equal(early.status, 409);
@@ -169,7 +171,9 @@ test("AT62(b)(c) + AT7: the box drafts, the person taps once each, the prover pa
     const taps = await walk(await open(h, token), {
       story: { type: "I was broke and scared. I learned to plan. Now my house is calm." },
       time_to_result: { type: "about 2 weeks" } }, "signature_frame");  // M8, after offer_stack
-    assert.deepEqual(Object.keys(taps).filter((id) => taps[id].typed), ["story"]);
+    // Typed in this sitting: the M8 time answer and the story. Every draft
+    // and on-file answer was tapped, not typed.
+    assert.deepEqual(Object.keys(taps).filter((id) => taps[id].typed), ["time_to_result", "story"]);
     assert.ok(taps.pain_points.button.includes("Yes, use these") && taps.teaching_steps.button.includes("Yes, use these"));
     assert.ok(taps.offer_name.screen.includes("The Momentum Method") && taps.brand_primary.screen.includes("On file: navy and gold"));
     const second = await box(ask);
@@ -309,10 +313,9 @@ const SIG_STEPS = {
   topic: { type: "A calm home for busy families" },
   audience: { type: "busy parents, 30 to 50" },
   goal: { pick: "Just learn" },
-  // No extracted_substance box here: that box is content-deck only since
-  // 8664f24c0 (canonical condition intake_fields.js:147), never drawn for a
-  // Signature talk -- the story/pain/steps answers carry the material.
-  source_kind: { pick: "Talk it out" },
+  // Talk it out shows the material box for every deck kind; the box drafts
+  // teaching_steps from these words (AT62).
+  source_kind: { pick: "Talk it out", box: "Calm homes start with a clear surface, a weekly plan, and a nightly reset." },
   offer_name: { type: "The Momentum Method" },
   final_price: { type: "497" },
   offer_stack: { type: "The course and weekly calls" },

@@ -840,6 +840,17 @@ def validate_intake_completeness(intake: dict) -> list:
                 and not stated_time_duration(
                     read_canonical(intake, "deck_brief.OFFER_STACK")):
             missing.append("deck_brief.TIME_TO_RESULT")
+        # The material box (extracted_substance, the row's own {any: [...]}
+        # condition): required whenever the person builds from something,
+        # and for a content deck even when they start fresh. Mirrors
+        # requiredFieldsFor in schema/intake_contract.js.
+        if (read_canonical(intake, "intake.json.source_kind")
+                in ("upload_file", "paste_link", "talk_it_out")
+                or read_canonical(intake, "pre_presentation_capture.PRESENTATION_TYPE")
+                in ("content_personal", "content_general")) \
+                and read_canonical(
+                    intake, "pre_presentation_capture.EXTRACTED_SUBSTANCE") is None:
+            missing.append("pre_presentation_capture.EXTRACTED_SUBSTANCE")
     return missing
 
 

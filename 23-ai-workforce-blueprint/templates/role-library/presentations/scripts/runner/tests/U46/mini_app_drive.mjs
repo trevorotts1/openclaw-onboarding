@@ -39,6 +39,11 @@ for (let i = 0; i < 100; i++) {
       b.click();
     }
   }
+  if (act.box !== undefined) {
+    const inp = findIn(p.stage, (e) => e.tagName === "INPUT" && e.getAttribute("type") === "text");
+    if (!inp) throw new Error("no box input on " + q.id + ": " + p.txt().slice(0, 300));
+    inp.value = act.box; inp.oninput();
+  }
   if (act.type !== undefined) p.typeInto(act.type);
   const btn = p.primaryBtn();
   if (!btn) throw new Error("no primary button on " + q.id);
@@ -51,8 +56,17 @@ for (let i = 0; i < 100; i++) {
   if (err) throw new Error("page error at " + q.id + ": " + err.textContent);
 }
 if (!p.isPlan()) throw new Error("did not reach the plan screen");
-/* A plan-screen answer the plan names (the method name for an offer deck):
-   open its line, type, and save, exactly as a person would. */
+/* A plan-screen answer the plan names (the title, the method name for an
+   offer deck): open its line, type, and save, exactly as a person would. */
+if (plan.title && plan.title.type !== undefined) {
+  const titleRow = findIn(p.stage, (e) => hasClass(e, "plan-row") && e.textContent.includes("Title:"));
+  if (!titleRow || titleRow.getAttribute("role") !== "button") throw new Error("title line is not tappable on the plan: " + p.txt().slice(0, 300));
+  titleRow.click();
+  await until(() => promptEl() && promptEl().innerHTML.includes("title of your talk"), "title editor");
+  p.typeInto(plan.title.type);
+  findIn(p.stage, (e) => e.tagName === "BUTTON" && hasClass(e, "primary")).click();
+  await until(() => p.isPlan(), "plan again");
+}
 if (plan.named_methodology && plan.named_methodology.type !== undefined) {
   const nameRow = findIn(p.stage, (e) => hasClass(e, "plan-row") && e.textContent.includes("What you teach:"));
   if (!nameRow || nameRow.getAttribute("role") !== "button") throw new Error("method name line is not tappable on the plan: " + p.txt().slice(0, 300));

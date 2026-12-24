@@ -339,3 +339,193 @@ def test_rec_state_ready_and_id_rule_needs_both_conditions():
     assert mod._rec_state(rows["deliverables"], {"goal": "just_learn"}) == {"value": "script, workbook"}
     assert mod._rec_state(rows["presentation_type"], {}) == {"value": "from_scratch"}
     assert mod._rec_state(rows["run_mode"], {}) == {"value": "ultra"}
+
+
+# ---------------------------------------------------------------------------
+# The material box (extracted_substance): shown and required whenever the
+# person picks upload_file / paste_link / talk_it_out for ANY deck kind, and
+# for a content deck also when they pick start_fresh. Never otherwise. The
+# box belongs to source_kind (a "with" row), so counted totals do not move.
+# ---------------------------------------------------------------------------
+
+_BOX_ROWS = {q["id"]: q for q in json.loads(QUESTIONS.read_text(encoding="utf-8"))["questions"]}
+_MATERIAL_WORDS = "the main things from my own material"
+_STATED_TIME_STACK = "The course and weekly calls. See results in 8 weeks"
+
+
+def _signature_plan(source_pick, words=None):
+    plan = {
+        "presentation_type": {"pick": "My Signature talk (100+ slides)"},
+        "topic": {"type": "A calm home for busy families"},
+        "audience": {"type": "busy parents, 30 to 50"},
+        "goal": {"pick": "Just learn"},
+        "source_kind": {"pick": source_pick},
+        "offer_name": {"type": "The Momentum Method"},
+        "final_price": {"type": "497"},
+        "offer_stack": {"type": _STATED_TIME_STACK},
+        "story": {"type": "I was broke and scared. I learned to plan. Now my house is calm."},
+        "pain_points": {"type": "1. no time\n2. guilt\n3. mess"},
+        "teaching_steps": {"type": "1. clear the surface\n2. plan the week\n3. reset nightly"},
+        "title": {"type": "A Calm Home in 12 Weeks"},
+        "named_methodology": {"type": "The Calm Home Method"},
+    }
+    if words is not None:
+        # Chat answers the box as its own turn; the page types it into the
+        # box on the source_kind screen (mini_app_drive's "box" act).
+        plan["extracted_substance"] = {"type": words}
+        plan["source_kind"]["box"] = words
+    return plan
+
+
+def _content_plan(source_pick, words):
+    plan = {
+        "presentation_type": {"pick": "From something I already have, for a room"},
+        "topic": {"type": "Why bees matter"},
+        "audience": {"type": "garden club"},
+        "goal": {"pick": "Just learn"},
+        "source_kind": {"pick": source_pick},
+    }
+    if words is not None:
+        plan["extracted_substance"] = {"type": words}
+    return plan
+
+
+def _chat_only(tmp_path, plan, name, identity=None):
+    chat_dir = tmp_path / name
+    seen, done = _drive_chat(chat_dir, plan, identity)
+    assert done.get("status") == "complete", done
+    proc = _run_driver(chat_dir, ["--complete"], identity)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    assert json.loads(proc.stdout)["status"] == "complete"
+    return seen, _intake(chat_dir)
+
+
+def _counted(seen):
+    return [q["question_id"] for q in seen
+            if not q.get("with") and q.get("screen") != "plan"]
+
+
+def _throwaway_signing_key(monkeypatch):
+    # A Signature write signs its block with Skill 51's prover, which refuses
+    # with no key provisioned (U22's writer fixture sets the same throwaway).
+    import base64
+    monkeypatch.setenv("PRESENTATION_SP_TURN_LEDGER_CURRENT_KEY",
+                       base64.b64encode(os.urandom(32)).decode())
+    monkeypatch.setenv("PRESENTATION_SP_TURN_LEDGER_CURRENT_KEY_ID", "u46-test-key")
+    monkeypatch.setenv("PRESENTATION_SP_TURN_LEDGER_ROTATION_STARTED_AT", "2026-12-01T00:00:00Z")
+    monkeypatch.delenv("PRESENTATION_SP_TURN_LEDGER_KEYS_FILE", raising=False)
+
+
+def test_material_box_chat_and_page_agree_signature_talk_it_out(tmp_path, monkeypatch):
+    _throwaway_signing_key(monkeypatch)
+    plan = _signature_plan("Talk it out", _MATERIAL_WORDS)
+    record, seen, mini, chat = _chat_for_plan(tmp_path, plan, "sig-talk")
+    ext = [q for q in seen if q["question_id"] == "extracted_substance"]
+    assert len(ext) == 1, [q["question_id"] for q in seen]
+    assert ext[0]["prompt"] == _BOX_ROWS["extracted_substance"]["box_prompts"]["talk_it_out"]
+    assert len(_counted(seen)) == 19
+    assert _counted(seen) == _counted_ids("signature", "just_learn")
+    for written in (mini, chat):
+        assert written["answers"]["extracted_substance"] == _MATERIAL_WORDS
+        assert written["pre_presentation_capture"]["EXTRACTED_SUBSTANCE"] == _MATERIAL_WORDS
+    assert _strip(mini, TIMESTAMP_KEYS) == _strip(chat, TIMESTAMP_KEYS)
+
+
+def test_material_box_chat_and_page_agree_selling_upload_file(tmp_path):
+    plan = dict(SELLING_PLAN)
+    plan["source_kind"] = {"pick": "Upload a file", "box": "workshop-handout.pdf"}
+    plan["extracted_substance"] = {"type": "workshop-handout.pdf"}
+    record, seen, mini, chat = _chat_for_plan(tmp_path, plan, "sell-upload")
+    ext = [q for q in seen if q["question_id"] == "extracted_substance"]
+    assert len(ext) == 1, [q["question_id"] for q in seen]
+    assert ext[0]["prompt"] == _BOX_ROWS["extracted_substance"]["box_prompts"]["upload_file"]
+    assert len(_counted(seen)) == 16
+    assert _counted(seen) == _counted_ids("from_scratch", "buy_offer")
+    for written in (mini, chat):
+        assert written["answers"]["extracted_substance"] == "workshop-handout.pdf"
+    assert _strip(mini, TIMESTAMP_KEYS) == _strip(chat, TIMESTAMP_KEYS)
+
+
+def test_material_box_chat_content_deck_asked_for_every_source_kind(tmp_path):
+    cases = [
+        ("Upload a file", "upload_file", "deck-notes.pdf"),
+        ("Paste a link", "paste_link", "https://example.com/notes"),
+        ("Talk it out", "talk_it_out", _MATERIAL_WORDS),
+        ("No, start fresh", "start_fresh", _MATERIAL_WORDS),
+    ]
+    for i, (pick, source_value, words) in enumerate(cases):
+        seen, chat = _chat_only(tmp_path, _content_plan(pick, words), f"content-{i}")
+        ext = [q for q in seen if q["question_id"] == "extracted_substance"]
+        assert len(ext) == 1, (source_value, [q["question_id"] for q in seen])
+        assert ext[0]["prompt"] == _BOX_ROWS["extracted_substance"]["box_prompts"][source_value]
+        assert chat["answers"]["extracted_substance"] == words
+        assert len(_counted(seen)) == 12
+
+
+def test_material_box_chat_start_fresh_non_content_never_asked(tmp_path, monkeypatch):
+    _throwaway_signing_key(monkeypatch)
+    seen, chat = _chat_only(
+        tmp_path, _signature_plan("No, start fresh"), "sig-fresh")
+    assert "extracted_substance" not in [q["question_id"] for q in seen]
+    assert chat["answers"].get("extracted_substance") is None
+    assert "EXTRACTED_SUBSTANCE" not in chat["pre_presentation_capture"]
+    assert len(_counted(seen)) == 19
+
+
+def test_material_box_chat_cannot_finish_without_the_words(tmp_path, monkeypatch):
+    _throwaway_signing_key(monkeypatch)
+    plan = _signature_plan("Talk it out", _MATERIAL_WORDS)
+    chat_dir = tmp_path / "sig-empty-box"
+    chat_dir.mkdir(parents=True, exist_ok=True)
+    proc = _run_driver(chat_dir, ["--next"])
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    q = json.loads(proc.stdout)
+    refused = False
+    while q.get("question_id"):
+        qid = q["question_id"]
+        if qid == "extracted_substance" and not refused:
+            assert q["prompt"] == _BOX_ROWS["extracted_substance"]["box_prompts"]["talk_it_out"]
+            bad = _run_driver(chat_dir, ["--answer", qid, ""])
+            assert bad.returncode == 1, (bad.returncode, bad.stdout, bad.stderr)
+            assert "an answer is required" in bad.stdout
+            refused = True
+        act = plan.get(qid, {})
+        if "type" in act:
+            answer = act["type"]
+        elif "pick" in act:
+            answer = act["pick"] if isinstance(act["pick"], str) else act["pick"][0]
+        elif q.get("recommended") is not None:
+            answer = str(q["recommended"])
+        else:
+            answer = ""
+        proc = _run_driver(chat_dir, ["--answer", qid, answer])
+        assert proc.returncode == 0, (qid, proc.stderr + proc.stdout)
+        q = json.loads(proc.stdout)
+    assert refused, "the extracted_substance turn never came"
+    proc = _run_driver(chat_dir, ["--complete"])
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    assert _intake(chat_dir)["answers"]["extracted_substance"] == _MATERIAL_WORDS
+
+
+def test_material_box_writer_requires_it_only_when_the_box_shows():
+    def missing_for(answers):
+        rec = {"answers": dict(answers)}
+        iw.migrate_intake(rec)
+        return iw.validate_intake_completeness(rec)
+
+    base = {"goal": "just_learn"}
+    for answers, owed in [
+        ({"presentation_type": "signature", "source_kind": "paste_link", **base}, True),
+        ({"presentation_type": "signature", "source_kind": "upload_file", **base}, True),
+        ({"presentation_type": "signature", "source_kind": "talk_it_out", **base}, True),
+        ({"presentation_type": "signature", "source_kind": "start_fresh", **base}, False),
+        ({"presentation_type": "from_scratch", "source_kind": "start_fresh", **base}, False),
+        ({"presentation_type": "content_general", "source_kind": "start_fresh", **base}, True),
+        ({"presentation_type": "content_personal", "source_kind": "start_fresh", **base}, True),
+    ]:
+        missing = missing_for(answers)
+        owed_path = "pre_presentation_capture.EXTRACTED_SUBSTANCE"
+        assert (owed_path in missing) is owed, (answers, missing)
+    supplied = {"presentation_type": "signature", "source_kind": "talk_it_out",
+                "extracted_substance": _MATERIAL_WORDS, **base}
+    assert "pre_presentation_capture.EXTRACTED_SUBSTANCE" not in missing_for(supplied)

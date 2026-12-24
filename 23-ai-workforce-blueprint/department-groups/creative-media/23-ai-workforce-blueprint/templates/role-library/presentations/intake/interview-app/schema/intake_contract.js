@@ -244,8 +244,11 @@ export function validateAndMigrate(intake) {
 //
 // Row marks: no mark = one counted question. with = a box on that question's
 // screen. hidden = the page fills it, nobody reads it. screen "plan" = one
-// line of the plan screen. The worker knows one condition per row, so
-// needs_offer carries "buy my offer OR a Signature talk" for questions 13-15.
+// line of the plan screen. A conditional_on is one condition ({id, equals|in|
+// truthy}), or {any: [condition, ...]} when one of several is enough (the
+// material box below); every reader of conditional_on reads both shapes the
+// same way. needs_offer carries "buy my offer OR a Signature talk" for
+// questions 13-15.
 
 const SIGNATURE = { id: "presentation_type", equals: "signature" };
 const OFFER = { id: "needs_offer", equals: "yes" };
@@ -374,7 +377,14 @@ export const QUESTION_SET = [
     id: "extracted_substance", order: 7.1, kind: "text", required: true, with: "source_kind",
     label: "Your material", prompt: "Paste the link.",
     storeOn: "pre_presentation_capture.EXTRACTED_SUBSTANCE",
-    conditional_on: { id: "presentation_type", in: ["content_personal", "content_general"] },
+    // The person's own material: asked whenever they build from something
+    // (upload / paste / talk it out) for EVERY kind of deck, and also for a
+    // content deck that starts fresh (build_deck needs the material there).
+    // Never asked for a non-content deck that starts fresh.
+    conditional_on: { any: [
+      { id: "source_kind", in: ["upload_file", "paste_link", "talk_it_out"] },
+      { id: "presentation_type", in: ["content_personal", "content_general"] },
+    ] },
     // shortcut: no upload route exists yet, so a file comes as a link or in chat; the upload button is U23's.
     box_prompts: {
       upload_file: "Paste a link to your file. Or send the file to your assistant in chat, and type its name here.",
@@ -690,10 +700,18 @@ export function requiredFieldsFor(intake) {
   const goals = QUESTION_SET.find((q) => q.id === "goal").allowed_values;
   if (!goals.includes(goal)) return CONTRACT.required_fields;
   const signature = readPath(intake, "pre_presentation_capture.PRESENTATION_TYPE") === "signature";
+  // The material box (the extracted_substance row's own condition): required
+  // whenever the person builds from something, and for a content deck even
+  // when they start fresh. Mirrored box-side in intake_writer.py.
+  const materialOwed = ["upload_file", "paste_link", "talk_it_out"]
+    .includes(readPath(intake, "intake.json.source_kind"))
+    || ["content_personal", "content_general"]
+      .includes(readPath(intake, "pre_presentation_capture.PRESENTATION_TYPE"));
   return [
     ...NEW_SET_REQUIRED.always,
     ...(goal === "buy_offer" || signature ? NEW_SET_REQUIRED.offer : []),
     ...(signature ? NEW_SET_REQUIRED.signature : []),
+    ...(materialOwed ? ["pre_presentation_capture.EXTRACTED_SUBSTANCE"] : []),
   ];
 }
 
