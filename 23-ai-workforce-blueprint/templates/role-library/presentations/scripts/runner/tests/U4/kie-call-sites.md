@@ -56,7 +56,7 @@ and the three `wire.sh` files only build and check payloads. Sends happen throug
 
 | Program | Where | State |
 | --- | --- | --- |
-| `74-kie-live-adapter/scripts/kie_live_adapter.py` | `JOB_PATH` :44; `Adapter._submit` :1099, POST on `JOB_PATH` at :1183+ | **NOT yet wired.** Has its own spacing (`KIE_LIVE_MIN_SPACING`, default 1.1 s) and its own 429 retry. Skill 75's U03 owns 74's scripts and should make `_submit` call `kie_acquire(key=self.key)` before the POST and drop the local spacing. |
+| `74-kie-live-adapter/scripts/kie_live_adapter.py` | `JOB_PATH` :45; `Adapter._submit` :1116; POSTs at :1205 and :1234 pass `job=True` to `call()` | **Calls the shared counter.** `call(job=True)` takes a turn via `_take_slot()` (:907, before every send, a re-send after a 429 included); `_take_slot` (:922-931) loads `shared-utils/kie_counter.py` and calls `kie_acquire(key=self.key, sleep=self.sleep, clock=self.now)`, raising `KieError` (no job sent) if the counter is missing or unusable. The local `KIE_LIVE_MIN_SPACING` (default 1.1 s) spacing now paces discovery calls only (`_pace`, :904), not job submits. |
 
 ### Skill 75 — drama song ad factory
 
