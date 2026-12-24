@@ -22,7 +22,7 @@ from ufa.campaign.creative_matrix import combinations  # noqa: E402
 from ufa.core.contracts import contract_tests, records  # noqa: E402
 from ufa.core.store import Store  # noqa: E402
 
-OWNER_CHAT, FORM, FLOW = "7000000001", {"kind": "form", "id": "run-a:solo"}, {"kind": "workflow", "id": "run-a:solo"}
+OWNER_CHAT, FORM, FLOW = "70000001", {"kind": "form", "id": "run-a:solo"}, {"kind": "workflow", "id": "run-a:solo"}
 SKILL44 = "44-convert-and-flow-operator/tools/engine"
 # OpenClaw as Skill 71 and the message senders ask it: a worker reads its brief and writes what it asks for.
 OPENCLAW = '''import json, os, re, sys
