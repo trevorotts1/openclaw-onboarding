@@ -58,6 +58,7 @@ from engine.testing.fake_kie import FakeClock, FakeKie                          
 from kie_dispatch import model_lock                                             # noqa: E402
 
 STANDARD, PRIME = "happywan/video", "happywan/video-prime"
+LOOK_S = 10                                                # how long a look at a clip takes here
 PARTS = ("clips", "cut_plan", "decisions", "ladder", "pauses", "reference_planner", "sender",
          "tv_drama", "video_happywan")
 STORY = """## STORY
@@ -229,6 +230,7 @@ class Run:
 
     def stand_in(self, run):
         """The writers, the picture maker, the eyes, the join and the client."""
+        looking = False
         for name, reply in self.replies.items():
             if run.decisions.get(name, {}).get("status") == "open":
                 decisions.answer(self.folder, name, reply, "question box")
@@ -242,6 +244,9 @@ class Run:
                 run.land(name, file=file)
             elif kind == "check" and item["status"] == "retry" and looked_at["status"] == "landed":
                 run.move(name, "ready")                    # eyes.py does this
+            elif (kind == "check" and item["status"] == "ready" and looked_at["kind"] == "clip"
+                    and run.clock() < item["since"] + LOOK_S):
+                looking = True
             elif name in self.bad_looks and item["status"] == "ready":
                 self.bad_looks.remove(name)
                 run.move(item["checks"], "check_failed", "retry", error="look failed: broken")
@@ -253,7 +258,7 @@ class Run:
                 file.parent.mkdir(exist_ok=True)
                 file.write_bytes(b"a picture of " + name.encode())
                 run.land(name, file=file, job={"task_id": "made-" + name})
-        return False
+        return looking
 
     def words(self, run, item):
         name = item["id"]
