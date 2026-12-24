@@ -197,4 +197,5 @@ campaign", "10 facebook ads from my bio", "run the ad generator".
 |---|---|---|---|
 | **48** facebook-ad-generator | "make me Facebook ads" · "make me Instagram ads" · "10 ad variations" | `~/.openclaw/skills/48-facebook-ad-generator/` | `universal-sops/fb-ad-craft/` |
 | **86** ultimate-funnel-ai | "match my ads to pages and test them" · "fill my class and keep improving the campaign" · "show which ads brought people who showed up" | `~/.openclaw/skills/86-ultimate-funnel-ai/` | `universal-sops/funnel-optimization/` |
+| **87** ad-to-text-system | "start an ad to text campaign" · "open my ad to text campaign" · "resume my ad to text campaign" | `~/.openclaw/skills/87-ad-to-text-system/` | `universal-sops/funnel-craft/` |
 <!-- END SKILLS_YOU_OPERATE_V1 -->
