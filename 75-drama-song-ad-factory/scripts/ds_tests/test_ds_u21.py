@@ -613,6 +613,23 @@ def test_r_dec_2_of_many_programs_at_the_same_moment_one_gets_in(root):
     assert run.decisions["song-choice"]["answer"] == rec["answer"]         # and the engine has it
 
 
+def test_r_dec_2_an_answer_that_comes_between_the_look_and_the_write_is_the_first(root, monkeypatch):
+    run = planner.plan(root[0] / "r1", dict(MUSIC, see=["sound"]))
+    decisions.ask(run, "song-choice", options=SONGS)
+    write = decisions._first
+
+    def slow(path, line):                           # the chat has seen the question open, and is late
+        monkeypatch.setattr(decisions, "_first", write)
+        assert decisions.answer(run.folder, "song-choice", "Song 1", "Command Center")["saved"]
+        return write(path, line)
+
+    monkeypatch.setattr(decisions, "_first", slow)
+    assert decisions.answer(run.folder, "song-choice", "Song 2", "Telegram") == {
+        "saved": False, "say": "This was already answered. Answered: Song 1."}
+    decisions.work(run)
+    assert run.decisions["song-choice"]["answered_by"] == "Command Center"
+
+
 @needs_node
 def test_the_mini_apps_approvals_layer_sits_on_the_same_record(root):
     folder, _ = root

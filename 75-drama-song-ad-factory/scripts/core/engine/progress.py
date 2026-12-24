@@ -48,7 +48,7 @@ CARD = os.path.join("control", "progress-card.json")
 #: The columns the run's one card goes through: RUN_COLUMNS in the Command Center's run-columns.ts.
 COLUMNS = ("questions", "story", "sound", "pictures", "video", "editing", "delivered")
 CARD_MAX = 4000            # characters of summary the board takes in one post
-LATE_S = 60                # a finished run whose card is not settled gets another turn this often
+LATE_S = 10                # a finished run whose card is not settled gets another turn after this
 
 
 # ── the block ───────────────────────────────────────────────────────────────
@@ -344,7 +344,7 @@ def _keep_card(run):
         if settled is None:
             mine["due"] = now + decisions.AWAY_S
         elif over and not settled and run.clock() - _moved_at(run.folder) < decisions.AWAKE_S:
-            time.sleep(LATE_S)
+            time.sleep(LATE_S)                     # by now the engine has taken it off its list
             ledger.open_run(run.folder)            # "Your video is ready" can still be answered there
 
     thread = threading.Thread(target=look)         # not a daemon: it may outlast the engine
