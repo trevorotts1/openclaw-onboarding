@@ -111,7 +111,7 @@ All in `schemas/shapes.json`; check one with `records.check_shape(name, value)`.
 | `delivery` | Fields: `sent`, `left`, `last_answer`. |
 | `access_report` | What this client's accounts allow today, operation by operation (F02). |
 | `run_view` | What Command Center's read route returns for one run (F52), read through F02. |
-| `approval_request` | Fields: `kind`, `action`, `object`, `plan`, `audience`, `amount`, `expires_at`, `undo`; optional `plan_answers`: `publish` is `DRAFT`, `reentry` is `ONCE` or `ALLOW-MULTIPLE`. |
+| `approval_request` | Fields: `kind`, `action`, `object`, `plan` (one line, up to 2500 characters), `audience`, `amount`, `expires_at`, `undo`; optional `plan_answers`: `publish` is `DRAFT`, `reentry` is `ONCE` or `ALLOW-MULTIPLE`. |
 | `approval_kind` | One of: `plan_build`, `paid_asset_budget`, `publish`, `automation_write`, `traffic_routing`, `paid_launch`, `report_delivery`. |
 | `approval` | One request and, once the owner has answered, its one decision. |
 | `publish_gate` | Where Skill 6's publish gate finds the copied decision. |

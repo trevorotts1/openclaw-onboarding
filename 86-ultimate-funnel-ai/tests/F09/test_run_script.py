@@ -115,8 +115,10 @@ class RunScript(unittest.TestCase):
     def test_chat_speaks_for_the_owner_and_no_model_worker_or_network_is_asked(self):
         self.start()
         self.ask("offer.read_profile", {})
-        self.assertEqual("invalid_input", self.ask("offer.answer", {"name": "offer_name", "value": "The evening class"}, code=3)["failure_code"],
-                         "the agent does not answer for the owner")
+        before = self.engine.intake.offer(CLIENT, RUN)
+        self.assertEqual("unavailable", self.ask("offer.answer", {"name": "offer_name", "value": "The evening class"}, code=4)["failure_code"],
+                         "the agent does not answer for the owner, and this box has no Command Center to ask the owner in")
+        self.assertEqual(before, self.engine.intake.offer(CLIENT, RUN))
         self.ask("campaign.set_mode", DRIVE)
         self.ask("page.publish", {"page_key": "solo", "version": "A", "revision": 1, "page_id": "page-1"}, code=3)  # no yes was given
         self.assertEqual([], self.host.asked)

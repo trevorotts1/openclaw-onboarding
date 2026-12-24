@@ -468,7 +468,7 @@ class F4ProveConsolidated(_BoxCase):
         live = sorted(json.loads((root / "openclaw.json").read_text())["agents"]["entries"])
         db = _make_cc_db(Path(root).parent / "mission-control.db", live)
         con = sqlite3.connect(str(db))
-        con.execute("UPDATE agents SET openclaw_agent_id='dept-ghost' WHERE id='card-dept-general-task'")
+        con.execute("UPDATE agents SET openclaw_agent_id='dept-graphics' WHERE id='card-dept-general-task'")
         con.commit()
         con.close()
         saved = os.environ.get("DATABASE_PATH")

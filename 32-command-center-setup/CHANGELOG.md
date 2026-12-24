@@ -1,5 +1,11 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.120 - 2026-12-23 - fix(32): the phase 7z gate waits for the converter when only the board checks fail (U35)
+
+- Cause: on a box that was converted before, `run-full-install.sh --update-only` failed on `command_center_board` / `command_center_board_join`, which only the updater's converter can repair, so the converter never ran.
+- Fix: with `OC_CONVERT_RUNS_NEXT=1` and every failing line one of those two checks, the gate is recorded `deferred-until-conversion`; the updater proves it again after the converter. Any other failing line still fails the install.
+- Test: `tests/unit/i45-convert-before-cc-gate.test.sh`.
+
 ## v13.1.119 - 2026-12-21 - fix(32): the agent builder never turns a junk folder or an old/twin id into an agent (Fable Dec 21 plan, unit J)
 
 - Cause: materialize-dept-agents.sh registered a folder called `departments`, `company`, `memory`, `identity-archive`, `runs`, `total-departments` or `total-roles` as `dept-<name>` (observed on client boxes: dept-company, dept-departments, dept-memory, dept-total-departments, dept-total-roles), and on a core-v1 box still registered ours-old role folders such as `healer-marketing` or `cc-sales`. add-department.sh accepted junk and old/twin slugs.

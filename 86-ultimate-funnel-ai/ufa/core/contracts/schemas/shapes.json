@@ -512,7 +512,7 @@
     "kind": {"$ref": "shapes.json#/$defs/approval_kind"},
     "action": {"$ref": "common.json#/$defs/action_name"},
     "object": {"$ref": "common.json#/$defs/object_ref"},
-    "plan": {"$ref": "common.json#/$defs/line"},
+    "plan": {"description": "The whole words of what is approved, on one line. Command Center shows 4000 characters in all.", "type": "string", "pattern": "^[^\\r\\n]{1,2500}$"},
     "audience": {"$ref": "common.json#/$defs/line"},
     "amount": {"anyOf": [{"$ref": "common.json#/$defs/money"}, {"type": "null"}]},
     "expires_at": {"$ref": "common.json#/$defs/time"},

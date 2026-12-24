@@ -449,6 +449,17 @@ class TestVersionBRecord(PlanCase):
         self.refused(later.register(inputs={"version_b": first}), "invalid_input", "picks idea B1 next", "not B0")
         self.assert_nothing_written(later)
 
+    def test_an_owner_without_a_paid_picture_goes_on_with_the_idea_after_it(self):
+        ledger = stand_ins.LearningLedgerStandIn()
+        for idea in ("B0", "B1"):
+            ledger.add(example("decision", idea=idea))
+        for idea, said in (("B2", "done"), ("B3", "done"), ("B4", "refused")):
+            with self.subTest(idea=idea):
+                record = support.version_b_record(idea=idea)
+                world = support.World(ledger=ledger, page_revisions=[support.stored_page(support.page_body("A")),
+                                                                     support.stored_page(support.page_body("B", version_b=record))])
+                self.assertEqual(said, world.register(inputs={"version_b": record})["state"])
+
     def test_no_untested_idea_left_is_refused(self):
         ledger = stand_ins.LearningLedgerStandIn()
         for idea in ("B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"):

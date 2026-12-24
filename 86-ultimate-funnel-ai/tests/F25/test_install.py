@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -81,6 +84,22 @@ class TestNamesAndPlainNames(unittest.TestCase):
             self.assertEqual("funnels.add_page" in [op for op, _ in recipe_ops(w)], False)
             update_calls = w.recipe_calls("pages.install_code")
             self.assertEqual(0, len(update_calls), "the block whose hash did not change is not sent again")
+
+    def test_the_pages_own_funnel_step_is_kept_as_skill6_read_it_and_never_guessed(self):
+        def install(w):
+            w.seed_page_revision(SMALL)
+            done = w.module.handle(w.install_ask())
+            self.assertEqual("done", done["state"], done["message"])
+            return done["message"], w.store.get("client-a", "funnel_step", "run-a:solo")
+        with World() as w:
+            message, kept = install(w)
+            self.assertEqual({"step_id": "step-1", "page_name": "Solo owners"}, kept["body"])
+            self.assertNotIn("could not be read", message)
+        with World() as w:
+            w.fake.page_step = {"step_id": None, "page_name": "Solo owners"}
+            message, kept = install(w)
+            self.assertIsNone(kept)
+            self.assertIn("no test can start on it", message)
 
     def test_a_form_step_with_an_activation_block_is_refused_before_any_skill6_call(self):
         with World() as w:
@@ -220,6 +239,33 @@ class TestMediaAndLook(unittest.TestCase):
             self.assertEqual(["image-generation-qc/web/hero-mobile.webp", "image-generation-qc/web/photo-mobile.webp"],
                              [u["path"] for u in w.fake.uploads])
 
+    def test_a_picture_for_another_location_is_refused_with_no_request_and_the_own_location_still_works(self):
+        # Skill 6's real upload code in the real child; only the network is played.
+        played = ("import io, urllib.request\n"
+                  "def served(request, timeout=None):\n"
+                  "    open('sent', 'ab').write(request.data)\n"
+                  "    answer = io.BytesIO(b'{\"fileId\": \"file-1\", \"url\": \"https://media.example.com/file-1\"}')\n"
+                  "    answer.getcode = lambda: 200\n"
+                  "    return answer\n"
+                  "urllib.request.urlopen = served\n")
+        for name, picture in (("a.png", b"\x89PNG\r\n\x1a\npicture"), ("a.jpg", b"\xff\xd8\xffpicture" + b"0" * 12)):
+            for setting in ("GOHIGHLEVEL_LOCATION_ID", "GHL_LOCATION_ID"):
+                with self.subTest(name=name, setting=setting), tempfile.TemporaryDirectory() as folder:
+                    (Path(folder) / name).write_bytes(picture)
+
+                    def upload(location_id):
+                        child = subprocess.run([sys.executable, "-c", played + bridge._CHILD], cwd=folder, capture_output=True, text=True, timeout=120,
+                                               env={"PATH": os.environ["PATH"], "HOME": folder, "GOHIGHLEVEL_API_KEY": "played " * 6, setting: "location-a"},
+                                               input=json.dumps({"skill_folder": str(SKILL6_FOLDER), "op": "upload_media",
+                                                                 "args": {"path": name, "location_id": location_id, "name": name}}))
+                        self.assertEqual(0, child.returncode, child.stderr)
+                        return json.loads(child.stdout.splitlines()[-1])
+                    refused = upload("location-b")
+                    self.assertEqual((False, "the media setting belongs to another location"), (refused["ok"], refused.get("message")))
+                    self.assertFalse((Path(folder) / "sent").exists(), "no request left the machine")
+                    self.assertEqual({"ok": True, "value": {"url": "https://media.example.com/file-1", "fileId": "file-1"}}, upload("location-a"))
+                    self.assertIn(b"location-a", (Path(folder) / "sent").read_bytes())
+
     def test_a_design_system_2_page_without_its_image_map_is_not_installed_copies_missing(self):
         with World() as w:
             w.seed_page_revision(SMALL)
@@ -275,7 +321,7 @@ class TestMediaAndLook(unittest.TestCase):
             self.assertTrue(res["recovery_action"])
             self.assertEqual(1, len(failing.handled))
             look = failing.handled[0]
-            self.assertEqual(("page.check", True, False), (look["action"], look["inputs"]["with_look"], look["inputs"]["look_only"]))
+            self.assertEqual(("page.check", True, True), (look["action"], look["inputs"]["with_look"], look["inputs"]["look_only"]))
             self.assertIsNone(w.store.get("client-a", "skill06_current", "run-a:solo:A"),
                               "a failed live look is not stored as a passed install")
 
@@ -286,7 +332,7 @@ class TestMediaAndLook(unittest.TestCase):
             self.assertEqual("done", res["state"], res["message"])
             self.assertEqual(1, len(w.skill71.handled))
             look = w.skill71.handled[0]
-            self.assertEqual({"page_key": "solo", "version": "A", "revision": 1, "with_look": True, "look_only": False},
+            self.assertEqual({"page_key": "solo", "version": "A", "revision": 1, "with_look": True, "look_only": True},
                              look["inputs"])
             self.assertEqual("page.check", look["action"])
             stored = w.store.get("client-a", "skill06_current", "run-a:solo:A")["body"]

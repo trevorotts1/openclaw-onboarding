@@ -1,6 +1,7 @@
 """F61-A2, F61-A5, F61-A6, F61-A7 and F61-A9: the page plan, the visit reference, two stored revisions
 behind one registered test, the one question on the default page, and Version B with its record."""
 import copy
+import importlib.util
 import sys
 import unittest
 from pathlib import Path
@@ -254,6 +255,24 @@ class TestA6TwoStoredRevisionsAndOneTest(unittest.TestCase):
             self.assertEqual("B0", stored_b["body"]["version_b"]["idea"])
             self.assertEqual(audience["page_revisions"]["B"]["version_b"], stored_b["body"]["version_b"])
             self.assertEqual("B0", audience["test"]["idea"])
+
+    def test_the_reason_for_version_b_is_one_sentence_by_skill_71s_own_rule(self):
+        path = Path(__file__).resolve().parents[3] / "shared-utils/signature_launch/design/version_b/version_b.py"
+        spec = importlib.util.spec_from_file_location("f61_abfix_version_b", str(path))
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        world = H.World(facts=[
+            H.fact("offer_name", "Evening class"), H.fact("primary_action", "Register"), H.fact("quality_outcome", "Attended"),
+            H.fact("audience_contracts", "People chasing contracts — Stop bidding. Start winning."),
+            H.fact("audience_quoted", "Late payers — They said \u201cPay later.\u201d You waited. Why?!"),
+            H.fact("audience_city", "St. Louis founders — Save 3.5 hours a week")])
+        world.propose_and_confirm()
+        world.build()
+        reasons = [c["inputs"]["reason"] for c in world.skill71.calls if c["action"] == "page.build_version_b"]
+        self.assertEqual(3, len(reasons))
+        for reason in reasons:
+            self.assertEqual(builder.CP.norm(reason), builder._one_sentence(reason))
+        self.assertIn("Second angle for People chasing contracts: Stop bidding, Start winning.", reasons)
 
     def test_a_first_test_whose_version_b_changes_more_than_the_words_is_refused(self):
         design = {"layout": "split", "direction": "bold-stage", "token_version": "1", "sections": ["hero", "close"],
@@ -545,18 +564,17 @@ class TestA9VersionBAndTheLook(unittest.TestCase):
         self.assertTrue(stored_b["body"]["needs_look"])
         self.assertEqual([], world.store.find(H.CLIENT, "page_plan", run_id=H.RUN))
 
-    def test_idea_b2_needs_its_own_picture_approval(self):
+    def test_idea_b2_needs_its_own_picture_approval_and_without_one_the_next_idea_is_tested(self):
         ledger = stand_ins.LearningLedgerStandIn()
         for idea in ("B0", "B1"):
             ledger.add(H.example("decision", idea=idea))
         self.assertEqual("B2", ledger.next_idea(H.CLIENT, "opt_in", "cold"))
+        without = H.World(ledger=ledger)
+        without.propose_and_confirm()
+        self.assertEqual({"B3"}, {audience["test"]["idea"] for audience in without.build()["body"]["audiences"]})
+        self.assertTrue(all(not c["inputs"]["picture_approval_id"] for c in without.skill71.calls if c["action"] == "page.build_version_b"))
         world = H.World(ledger=ledger)
         world.propose_and_confirm()
-        with self.assertRaises(Refusal) as caught:
-            world.build()
-        self.assertIn("B2", str(caught.exception))
-        self.assertEqual([], world.skill71.calls)
-        self.assertIsNone(world.personas.plan(H.CLIENT, H.RUN))
         approved = world.build(picture_approval_id="approval-9")
         b_calls = [c for c in world.skill71.calls if c["action"] == "page.build_version_b"]
         self.assertEqual(3, len(b_calls))

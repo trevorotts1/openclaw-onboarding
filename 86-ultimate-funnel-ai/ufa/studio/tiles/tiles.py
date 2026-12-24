@@ -12,13 +12,15 @@ refuses it with what is available; nothing is stored for a refused request.
 
 Numbers are never computed a second way: each measure is the F38 figure of the same meaning (visitors
 from F38's registrations denominator; F36's `counts` None is only the no-assignment gate). A grouped
-number is F38's `compute` over the lines of that one group. A value
+number is F38's `compute` over the lines of that one group; a result whose visitor was assigned, or whose
+later status was recorded, in another group (another day, another source) counts as it does by funnel. A value
 phase one marks unknown comes back as the literal "not counted", never zero. `source` names the phase one
 records read, `last_reconciled_at` is the latest reconciliation read time, and a period the ledger does
 not cover (its first record, last record or reconciliation read lies outside the period) is partial.
 
-Grouping rules, read from phase one's records:
-  funnel             the campaign (run_id); with no campaign filter, every campaign of the client
+With no campaign filter a tile reads every campaign of the client. Grouping rules, read from phase one's
+records (every grouping but funnel puts a group's lines of all those campaigns in one row):
+  funnel             the campaign (run_id)
   audience           the ledger line's audience_tag
   page_version       the visitor's assigned arm (A or B), joined from the assignment
   source             first_source (else latest_source), one line such as "meta:ad-1"
@@ -36,6 +38,7 @@ from datetime import date, datetime, timedelta, timezone
 from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 from ufa.measurement.metrics import BusinessMetrics
+from ufa.measurement.metrics.business import _latest
 
 MEASURES = ("visitors", "sign_ups", "sign_up_rate", "bookings", "attendance", "sales", "cost_per_result")
 GROUPINGS = ("funnel", "audience", "page_version", "source", "ad_network", "ad", "day")
@@ -91,7 +94,7 @@ CATALOGUE = {
         "day": "the UTC date the record happened (assigned_at for an assignment)",
     },
     "filters": {
-        "campaign_id": "a campaign run_id or null",
+        "campaign_id": "a campaign run_id, or null for every campaign",
         "source": "one source line to keep, or null",
         "ad_network": "one ad network to keep, or null",
     },
@@ -265,6 +268,13 @@ def _row_key(prefix, raw):
 
 def _digest(*parts):
     return hashlib.sha256(records.canonical(list(parts)).encode("utf-8")).hexdigest()[:32]
+
+
+def _in_run(line, run_id):
+    """A copy of the line that counts under one run_id; its delivery, visitor and result stay those of their own campaign."""
+    own = {key: line[key] and _digest(line["run_id"], line[key])
+           for key in ("provider_key", "unit_id", "outcome_key")}
+    return {**line, **own, "run_id": run_id}
 
 
 def _first_assignment_arms(lines):
@@ -462,7 +472,7 @@ class DashboardTiles:
         request = {"measure": measure, "grouping": grouping, "period": copy.deepcopy(inputs["period"]),
                    "filters": copy.deepcopy(filters)}
         source = CATALOGUE["measures"][measure]["source"]
-        runs = self._runs(client_id, run_id, grouping, filters["campaign_id"])
+        runs = self._runs(client_id, run_id, filters["campaign_id"])
         stored_reads = {run: self._stored_reads(client_id, run) for run in runs}
         cons = {run: self._reconcile(client_id, run, utc_period) for run in runs}
         last_reconciled_at = _latest_read_at(cons.values(), [t for times in stored_reads.values() for t in times])
@@ -512,17 +522,14 @@ class DashboardTiles:
                       or filters["ad_network"] is not None else "no data: the outcome ledger is empty for this campaign")
             return done([], reason, True)
 
-        starts, ends = [], []
-        for run in fresh:
-            for line in live[run]:
-                starts.append(line["event_at"])
-                ends.extend((line["event_at"], line["arrived_at"]))
-            for row in (cons.get(run) or {}).get("sources", []):
-                if row["read_at"]:
-                    ends.append(row["read_at"])
+        def covers(run):
+            ends = [line[key] for line in live[run] for key in ("event_at", "arrived_at")]
+            ends.extend(row["read_at"] for row in (cons.get(run) or {}).get("sources", []) if row["read_at"])
             ends.extend(stored_reads.get(run, []))
+            return min(line["event_at"] for line in live[run]) <= utc_period["start"] and max(ends) >= utc_period["end"]
+
         mismatch = any(cons.get(run) and not _same_window(cons[run]["period"], utc_period) for run in fresh)
-        partial = bool(stale) or utc_period["start"] < min(starts) or utc_period["end"] > max(ends) or mismatch
+        partial = bool(stale) or not all(covers(run) for run in fresh) or mismatch
 
         cost_allowed = grouping == "funnel" and filters["source"] is None and filters["ad_network"] is None
         comparison_recons = {run: None for run in runs}
@@ -547,31 +554,40 @@ class DashboardTiles:
 
     def _rows(self, client_id, runs, lines_by_run, period, reconciliations, grouping, measure, locations, cost_allowed):
         rows = []
-        for run in runs:
-            lines, location = lines_by_run.get(run, []), locations.get(run)
-            if grouping == "funnel":
+        if grouping == "funnel":
+            for run in runs:
+                lines, location = lines_by_run.get(run, []), locations.get(run)
                 if not any(_in_period(line, period) for line in lines):
                     continue
                 figures = self._figures(client_id, run, period, lines, reconciliations.get(run), location)
                 value = self._value(measure, figures, grouping, lines, client_id, run, location, period, cost_allowed)
                 rows.append({"row_key": _row_key("funnel", run), "row_label": self._funnel_label(client_id, run),
                              "_raw": run, "value": value})
+            return rows
+        # One row a group over all the campaigns read; spend belongs to a campaign, so it is never read here.
+        run, location = runs[0], locations.get(runs[0])
+        lines = [_in_run(line, run) for each in runs for line in lines_by_run.get(each, [])]
+        arm_map, latest = _first_assignment_arms(lines), _latest(lines)
+        groups, order = {}, []
+        for line in lines:
+            raw, label, prefix = _group_of(line, grouping, arm_map)
+            if raw not in groups:
+                groups[raw] = []
+                order.append((raw, label, prefix))
+            groups[raw].append(line)
+        for raw, label, prefix in order:
+            group_lines = groups[raw]
+            if not any(_in_period(line, period) for line in group_lines):
                 continue
-            arm_map = _first_assignment_arms(lines)
-            groups, order = {}, []
-            for line in lines:
-                raw, label, prefix = _group_of(line, grouping, arm_map)
-                if raw not in groups:
-                    groups[raw] = []
-                    order.append((raw, label, prefix))
-                groups[raw].append(line)
-            for raw, label, prefix in order:
-                group_lines = groups[raw]
-                if not any(_in_period(line, period) for line in group_lines):
-                    continue
-                figures = self._figures(client_id, run, period, group_lines, reconciliations.get(run), location)
-                value = self._value(measure, figures, grouping, group_lines, client_id, run, location, period, cost_allowed)
-                rows.append({"row_key": _row_key(prefix, raw), "row_label": _line(label), "_raw": raw, "value": value})
+            # F38 sees one group only: leave out what a later status replaced in any group, and take the experiment
+            # off a result whose visitor was assigned in another group, or F38 would call it unattributed.
+            here = _first_assignment_arms(group_lines)
+            elsewhere = arm_map.keys() - here.keys()
+            group_lines = [{**line, "experiment_id": None} if (line["experiment_id"], line["unit_id"]) in elsewhere else line
+                           for line in group_lines if line["outcome_key"] is None or latest[line["outcome_key"]] is line]
+            figures = self._figures(client_id, run, period, group_lines, None, location)
+            value = self._value(measure, figures, grouping, group_lines, client_id, run, location, period, cost_allowed)
+            rows.append({"row_key": _row_key(prefix, raw), "row_label": _line(label), "_raw": raw, "value": value})
         if grouping == "day":
             rows.sort(key=lambda row: row["_raw"])
         return rows
@@ -605,10 +621,10 @@ class DashboardTiles:
         return NOT_COUNTED
 
     # ---- reading phase one's records ----------------------------------------------------------------------
-    def _runs(self, client_id, run_id, grouping, campaign_id):
+    def _runs(self, client_id, run_id, campaign_id):
         if campaign_id is not None:
             return [campaign_id]
-        if grouping == "funnel" and self.store is not None:
+        if self.store is not None:
             try:
                 campaigns = self.store.find(client_id, "campaign") or []
             except NotAvailable:
@@ -660,13 +676,13 @@ class DashboardTiles:
     def _emit_app_card(self, command, card_kind, payload, title):
         event = {
             "schema_version": records.SCHEMA_VERSION, **{key: command[key] for key in records.SCOPE},
-            "event_id": f"card:{_digest(command['client_id'], command['run_id'], card_kind, records.canonical(payload))}",
             "occurred_at": self._at(), "event_type": "card", "card_kind": card_kind,
             "record": {"kind": "campaign", "id": command["run_id"]}, "title": _line(title), "state": "done",
             "pictures": [], "content": copy.deepcopy(payload), "next_actions": [],
         }
         if "origin" in command:
             event["origin"] = copy.deepcopy(command["origin"])
+        event["event_id"] = f"card:{_digest(event)}"  # of the whole card, so the same content a moment later is a new card
         problems = validate.problems(event, _APP_CARD, "F64")
         if problems:
             raise ValueError(f"{card_kind}: " + "; ".join(map(str, problems)))

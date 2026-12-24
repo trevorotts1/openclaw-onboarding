@@ -499,10 +499,19 @@ class PageStyler(History):
         client_id, run_id = command["client_id"], command["run_id"]
         page_id = f"{run_id}:{page_key}:{version}"
         prior_revision, new_revision = latest["revision"], latest["revision"] + 1
+        try:
+            code = self.host.fetch_file(client_id, run_id, prior_body["paste_ready_file"]).decode("utf-8")
+        except (NotAvailable, KeyError, UnicodeDecodeError, TypeError):
+            code = ""
+        new_code = markup.changed_code(html, new_html, code)
+        if new_code is None:
+            raise _Refuse(markup.CODE_DIFFERS, code="check_failed", recovery=markup.BUILD_AGAIN)
         new_file = self._store_file(client_id, run_id, f"{page_key}/{version}/r{new_revision}.html",
                                     new_html.encode("utf-8"))
+        new_paste = self._store_file(client_id, run_id, f"{page_key}/{version}/r{new_revision}-paste.html",
+                                     new_code.encode("utf-8"))
         candidate = copy.deepcopy(prior_body)
-        candidate.update(html_file=new_file, undo_point=prior_revision,
+        candidate.update(html_file=new_file, paste_ready_file=new_paste, undo_point=prior_revision,
                          needs_look=bool(prior_body.get("needs_look", False)),
                          look_receipt=copy.deepcopy(prior_body.get("look_receipt")))
         record = records.new("stored_record", **{k: command[k] for k in records.SCOPE}, kind="page_revision",

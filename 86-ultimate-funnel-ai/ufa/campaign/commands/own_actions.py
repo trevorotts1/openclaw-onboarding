@@ -1,10 +1,12 @@
 """What this feature carries out itself: the mode, the workspace, stop, go, a decided yes and recipes."""
 from __future__ import annotations
 
+import json
 import posixpath
+from datetime import timedelta
 
 from ufa.core.contracts import records, tables
-from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
+from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal, StaleRevision
 
 from . import events, recall
 
@@ -14,6 +16,11 @@ NOTHING = {"type": "object", "additionalProperties": False, "required": [], "pro
 
 def _one(name):
     return {"type": "object", "additionalProperties": False, "required": [name], "properties": {name: {"$ref": "common.json#/$defs/id"}}}
+
+
+def quoted(text):
+    """These words exactly, on one line: a line break or a character nobody can see is written out as its code."""
+    return "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in json.dumps(text, ensure_ascii=False))
 
 
 class OwnActions:
@@ -51,7 +58,7 @@ class OwnActions:
 
     def _open_workspace(self, command):
         try:
-            report = self.access.report(command["client_id"], command["binding_id"]) if self.access else None
+            report = self.access.report(command["client_id"], command["binding_id"], run_id=command["run_id"]) if self.access else None
         except NotAvailable:
             report = None
         app = report["app"] if report and report["command_center"] == "available" else {"turned_on": False, "open_path": None}
@@ -63,7 +70,8 @@ class OwnActions:
         folder = self.host.skill_folder(23) if self.host else None
         if not folder:
             raise NotAvailable("The sign-in link sender is not on this machine.")
-        answer = self.host.run_child(["bash", posixpath.join(folder, "scripts/send-dashboard-link.sh")], timeout_seconds=180)
+        answer = self.host.run_child(["bash", posixpath.join(folder, "scripts/send-dashboard-link.sh")], timeout_seconds=180,
+                                     optional_settings=("OPENCLAW_OWNER_CHAT_ID", "CC_APP_DIR"))
         code = 9 if answer["timed_out"] else answer["exit_code"]
         if code in (0, 7, 10):
             return self._done(command, "A link was sent to you a short while ago. Please use that one." if code == 7 else
@@ -174,15 +182,18 @@ class OwnActions:
             return self.refuse(command, "missing_prerequisite", f"The yes does not say: {', '.join(missing)}. This one is work for the agent.",
                                "Ask the agent to do it with this yes.")
         target = {name: request["object"][name] for name in ("kind", "id")}
+        kind = records.TARGET_RECORDS.get(target["kind"])  # a yes that names no version is for the one that stands now
+        now = kind and "revision" not in request["object"] and self.store.get(client_id, kind, target["id"])
         inner = records.new("command", **{name: command[name] for name in records.SCOPE}, command_id=f"command:{events.digest('yes', approval_id)}",
                             request_key=f"yes:{events.digest(approval_id)}", source_channel="schedule" if command["source_channel"] == "command_center" else command["source_channel"],
                             principal=command["principal"],
                             binding_id=command["binding_id"], action=request["action"], target=target,
-                            expected_revision=request["object"].get("revision", 0), inputs=inputs, approval_refs=[approval_id],
+                            expected_revision=now["revision"] if now else request["object"].get("revision", 0), inputs=inputs, approval_refs=[approval_id],
                             **({"origin": command["origin"]} if "origin" in command else {}))
-        if not self.store.result_of(client_id, inner["request_key"]):
+        result = self.store.result_of(client_id, inner["request_key"])
+        if not result:
             self.authority.check(inner, request["kind"], request["object"], amount=request["amount"])
-        result = self.submit(inner)  # the owning feature's own gate checks the yes once more as it acts
+            result = self.submit(inner)  # the owning feature's own gate checks the yes once more as it acts
         return self._answer_of(command, result, result["message"],
                                {"approval_id": approval_id, "action": request["action"], "command_id": result["command_id"]})
 
@@ -204,10 +215,74 @@ class OwnActions:
         inputs = {key: value for key, value in found.items() if key in schema.get("properties", {})}
         return inputs, [key for key in schema.get("required", ()) if key not in inputs]
 
+    # ---- what only the owner may decide ----------------------------------------------------------------------
+    def on_the_owners_word(self, command, read, act):
+        """`act(owner)` for the owner's own command. From anyone else the same command is first a request for the owner's yes
+        to its exact words, and is carried out when it comes back with that yes: for these words, this version, once.
+
+        `read()` gives the object as it stands now and the words of the decision, or refuses what cannot be decided."""
+        if command["principal"]["kind"] == "owner":
+            return act(command["principal"])
+        thing, words = now = read()
+        if len(words) > 2500:  # what the plan of an approval holds, so Command Center shows the owner every word
+            raise Refusal("These words are too long to be shown to the owner whole, so no yes can be asked. Say it shorter.")
+        ends = (self.now() + timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0)  # a whole day: asked twice is one request
+        request = {"kind": "plan_build", "action": command["action"], "object": thing, "plan": words, "audience": "Only the owner of this campaign",
+                   "amount": None, "expires_at": records.time_text(ends), "undo": "Nothing is saved without this yes, and it is used once."}
+        if not command["approval_refs"]:
+            return self._ask_for_the_word(command, request)
+        client_id, approvals = command["client_id"], self.modules.get("approvals")
+        if not approvals or not self.authority:
+            raise NotAvailable("The part that reads the owner's yes is not set up on this machine.")
+        grant = self.authority.check(command, request["kind"], thing)
+        given = approvals.read(client_id, grant["approval_id"])
+        if not given or {**given["request"], "expires_at": request["expires_at"]} != request:
+            raise NotAuthorized("The owner's yes was for other words, so nothing was saved.")
+        with self.store.transaction(client_id):
+            if read() != now:
+                raise StaleRevision("It changed while the owner's yes was being read, so nothing was saved.")
+            if self.store.get(client_id, "owner_word", grant["approval_id"]):
+                raise NotAuthorized("This yes was used already. One yes is used once.")
+            owner = {"kind": "owner", "id": grant["actor"]}
+            self.store.put("owner_word", records.new(
+                "stored_record", **{name: command[name] for name in records.SCOPE}, kind="owner_word", record_id=grant["approval_id"], revision=1,
+                body={"action": command["action"], "object": thing, "words": words, "given_by": owner, "command_id": command["command_id"], "used_at": self.at()}))
+            answer = act(owner)
+            for asked in self.store.open_commands(client_id, command["run_id"]):  # the question is answered: a stop must not list it as still open
+                said = self.store.result_of(client_id, asked["request_key"])
+                if said and said["state"] == "waiting_on_owner" and said["details"].get("approval_id") == grant["approval_id"]:
+                    self.store.finish_command(records.result_for(asked, "done", "The owner said yes.", self.at(), details=answer["details"]))
+            return answer
+
+    def _ask_for_the_word(self, command, request):
+        campaign = self.store.get(command["client_id"], "campaign", command["run_id"])
+        if not campaign:
+            raise Refusal("That is not a campaign I know.")
+        asked = self.submit(records.new(
+            "command", **{name: command[name] for name in records.SCOPE}, command_id=f"command:{events.digest('ask', command['command_id'])}",
+            request_key=f"ask:{events.digest(command['request_key'])}", principal=command["principal"], binding_id=command["binding_id"],
+            source_channel="schedule" if command["source_channel"] == "command_center" else command["source_channel"], action="approval.ask",
+            target={"kind": "campaign", "id": command["run_id"]}, expected_revision=campaign["revision"], inputs={"request": request}, approval_refs=[],
+            **({"origin": command["origin"]} if "origin" in command else {})))
+        if asked["state"] != "done":
+            return self._answer_of(command, asked, asked["message"], {})
+        whole = f"I need the owner's yes first. {request['plan']}"  # never cut: half of the words would be other words
+        return records.result_for(
+            command, "waiting_on_owner", whole if len(whole) <= 300 else "I need the owner's yes first, to the exact words in details.plan.", self.at(), retry="after_owner",
+            recovery_action="Show the owner the words in details.plan. After the owner's yes, send the same inputs again with this approval_id.",
+            details={**asked["details"], "plan": request["plan"], "expires_at": request["expires_at"]})
+
     # ---- recipes -----------------------------------------------------------------------------------------------
     def _keep_recipe(self, command):
-        if command["principal"]["kind"] != "owner":
-            raise NotAuthorized("Only the owner can ask me to keep a way of working.")
+        def read():
+            done = recall.proven(self.store, command)
+            if not done:
+                raise Refusal("That has not been done the same way twice yet.")
+            return ({"kind": "campaign", "id": command["run_id"]},
+                    f"Keep this way of doing {done['body']['action']} for next time: {records.canonical(done['body']['inputs'])}")
+        return self.on_the_owners_word(command, read, lambda owner: self._recipe_kept(command))
+
+    def _recipe_kept(self, command):
         kept = recall.keep(self.store, command)
         if not kept:
             raise Refusal("That has not been done the same way twice yet.")

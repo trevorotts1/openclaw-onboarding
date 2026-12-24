@@ -1,3 +1,7 @@
+## [v2.1.72] - 2026-12-23 - version level with the 999 edition
+
+- Version stamp only: the 999 edition of this skill already carries v2.1.72, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number. No behavior changed. `scripts/SF-PROVER-PIN.sha256` is untouched here: the `sf-prover-pin-authority` workflow mints it.
+
 ## [v2.1.67] - 2026-11-21 - version only: the prover pin re-mint for the Skill 83 stop explainer touches this skill's pin file
 
 - Why: the Skill 83 stop-explainer work in this pull request changes pinned launcher files, so the Skill 49 prover pin (`scripts/SF-PROVER-PIN.sha256`) is re-minted for the new tree. That pin file lives inside this skill, so Skill 49 has to carry its own patch bump or the batch version-agreement guard finds `VERSION` at v2.1.66 against a bumped `skill-version.txt`.

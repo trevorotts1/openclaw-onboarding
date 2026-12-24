@@ -26,6 +26,7 @@ import copy
 import json
 import shutil
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,9 +37,19 @@ from . import asking, promise, question_block, skill71
 
 VERSION_A, VERSION_B = "A", "B"
 
+# the run's words, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
+# (its image map is one of the two; the layout is in the design record), and the intake its plan is compared with
+WORDS_FILES = ("intake.json", "copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json",
+               "image-map-upload/image-map.json", "image-map.json", "responsive-html/design-record.json")
+KEPT_WORDS = "private/run-words"  # the run's own, while a page's words stand in their place
+
 # page kinds that are never a run's landing page, in the words the check's Result says (F22FU3-A2)
 NOT_LANDING_KINDS = {"checkout": "a checkout page", "upsell": "an upsell page", "downsell": "a downsell page",
                      "thank_you": "a thank-you page", "quiz": "a quiz"}
+
+CHECKS_KIND = "page_checks"  # record_id is '<page record id>:r<revision>'
+CHECK_NAMES = {"validate_page.py": "Page check", "validate_design.py": "Measured design check",
+               "conversion_check.py": "Conversion check"}
 
 
 class Skill71Adapter:
@@ -108,6 +119,48 @@ class Skill71Adapter:
             return Path(self.host.run_folder(client_id, run_id))
         except Refusal as exc:
             raise skill71.SkillRefused("the run folder", [str(exc)], 2, code="unavailable") from None
+
+    @staticmethod
+    def _put_words_back(run_dir):
+        """Put the run's own words files back, also after a crash, and remove those it did not have. Renamed before it is
+        removed: a half set is never put back."""
+        kept, done = run_dir / KEPT_WORDS, run_dir / f"{KEPT_WORDS}-done"
+        if kept.is_dir():
+            for rel in WORDS_FILES:
+                if (kept / rel).is_file():
+                    (run_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(kept / rel, run_dir / rel)
+                elif (kept / f"{rel}.absent").is_file():
+                    (run_dir / rel).unlink(missing_ok=True)
+            shutil.rmtree(done, ignore_errors=True)
+            kept.rename(done)
+            shutil.rmtree(done, ignore_errors=True)
+
+    @contextmanager
+    def _words_of(self, client_id, run_id, run_dir, body):
+        """The words files and the layout a stored page revision was built from, in their place in the run folder; the run's own
+        are back afterwards, whatever happened. The files are shared by every page of the run, so a page built as
+        Version B has its own kept beside its design record, which stays with it when it is promoted to Version A."""
+        self._put_words_back(run_dir)
+        fresh = run_dir / f"{KEPT_WORDS}-new"
+        shutil.rmtree(fresh, ignore_errors=True)
+        fresh.mkdir(parents=True)
+        for rel in WORDS_FILES:
+            (fresh / rel).parent.mkdir(parents=True, exist_ok=True)
+            if (run_dir / rel).is_file():
+                shutil.copy2(run_dir / rel, fresh / rel)
+            else:
+                (fresh / f"{rel}.absent").touch()
+        fresh.rename(run_dir / KEPT_WORDS)
+        try:
+            built = (body.get("design_record") or {}).get("file") or ""
+            for rel in WORDS_FILES if built.endswith("-design-record.json") else ():
+                raw = self._fetch(client_id, run_id, f"{built.removesuffix('design-record.json')}words/{rel}")
+                if raw is not None:
+                    self.host.keep_file(client_id, run_id, rel, raw)
+            yield
+        finally:
+            self._put_words_back(run_dir)
 
     def _fetch(self, client_id, run_id, rel):
         try:
@@ -195,10 +248,11 @@ class Skill71Adapter:
         return [sys.executable, skill71.script(folder, "scripts", "validate_page.py"), html_path,
                 "--brand", brand_path, "--mode", "page", "--run-dir", str(run_dir)]
 
-    def _check_children(self, folder, client_id, run_id, run_dir, *, against_plan=True):
+    def _check_children(self, folder, client_id, run_id, run_dir, *, against_plan=True, measured=None):
         """Skill 71's page check and measured design checks on responsive-html/index.html, and its conversion
         check against the run's plan when against_plan: page.check leaves that one out for a page the stored
-        records say is not the landing page, and only there (F22FU3-A1). The two measured checks always run."""
+        records say is not the landing page, and only there (F22FU3-A1). The two measured checks always run.
+        Each check that ran is added to `measured` when a list is given."""
         html_path = str(run_dir / "responsive-html" / "index.html")
         steps = (
             ("validate_page.py", self._validate_page_argv(folder, run_dir, html_path,
@@ -209,10 +263,30 @@ class Skill71Adapter:
         failures = []
         for name, argv in steps:
             answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+            found = []
             if answer.get("exit_code"):
                 lines = [skill71.line_text(f"{name}: {line}") for line in skill71.output_lines(answer)]
-                failures += lines or [skill71.line_text(f"{name} refused the page (exit {answer.get('exit_code')}).")]
+                found = lines or [skill71.line_text(f"{name} refused the page (exit {answer.get('exit_code')}).")]
+            if measured is not None:
+                measured.append(self._measured(CHECK_NAMES[name], found))
+            failures += found
         return failures
+
+    @staticmethod
+    def _measured(name, failures):
+        return {"check_name": name, "passed": not failures, "detail": skill71.line_text(failures[0]) if failures else None}
+
+    def _keep_checks(self, command, record_id, inputs, measured):
+        """The checks of one stored revision, kept where the owner's yes and the editor's checks panel read them
+        (Design 8, F80-A7). Checking the revision again replaces what is shown, never the revision."""
+        key = f"{record_id}:r{inputs['revision']}"
+        body = {"page_key": inputs["page_key"], "version": inputs["version"], "revision": inputs["revision"],
+                "measured_checks": measured}
+        kept = self.store.get(command["client_id"], CHECKS_KIND, key)
+        if kept is None or kept["body"] != body:
+            self.store.put(CHECKS_KIND, records.new(
+                "stored_record", **{name: command[name] for name in records.SCOPE}, kind=CHECKS_KIND, record_id=key,
+                revision=kept["revision"] + 1 if kept else 1, body=body))
 
     def _look(self, folder, client_id, run_id, run_dir, *, look_only=False, pictures=(), builder=None):
         """Run Skill 71's look (D16's repair loop, at most three rounds). Exit 1 is a look that did not pass."""
@@ -307,6 +381,7 @@ class Skill71Adapter:
         page_key, version = inputs["page_key"], VERSION_A
         record_id = f"{run_id}:{page_key}:{version}"
         run_dir = self._run_dir(client_id, run_id)
+        self._put_words_back(run_dir)
         brief = inputs["ad_match_brief"]
         brief_rel = f"page/{page_key}/ad-match.json"
         brief_path = None
@@ -344,6 +419,10 @@ class Skill71Adapter:
         answer = skill71.call(self.host, intake, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code"):
             raise skill71.SkillRefused("write_intake.py", skill71.output_lines(answer), answer.get("exit_code"))
+        plan, ad_promise = self._run_plan(client_id, run_id), promise.ad_promise(brief)
+        if plan is not None and plan.get("ad_promise") != ad_promise:  # the plan is written before the brief is known
+            self.host.keep_file(client_id, run_id, "conversion-plan.json", (json.dumps(
+                {**plan, "ad_promise": ad_promise}, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         fonts = "font-action-plan/font-map.json"
         if self._fetch(client_id, run_id, fonts) is None:
             # Skill 71 has no script for this stage: a worker session (a model) writes the map and checks the fonts online.
@@ -402,16 +481,18 @@ class Skill71Adapter:
             argv += ["--approved-copy", str(run_dir / approved)]
         if idea == "B2" and approval:  # only idea B2 (one paid picture) may spend, and only with its approval
             argv += ["--allow-paid", "--picture-approval-id", approval]
-        answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
-        if answer.get("exit_code"):
-            raise skill71.SkillRefused("build_version_b.py", skill71.output_lines(answer), answer.get("exit_code"))
-        failures = self._check_children(folder, client_id, run_id, run_dir)
-        if failures:
-            raise skill71.SkillRefused("Skill 71's page checks", failures, 1, code="check_failed")
-        self._look(folder, client_id, run_id, run_dir, look_only=False)
-        return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
-                                 page_key=page_key, version=version, inputs=inputs, brief=None, expect_version_b=True,
-                                 base_body=base["body"])
+        with self._words_of(client_id, run_id, run_dir, base["body"]):
+            answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+            if answer.get("exit_code"):
+                raise skill71.SkillRefused("build_version_b.py", skill71.output_lines(answer), answer.get("exit_code"))
+            failures = self._check_children(folder, client_id, run_id, run_dir)
+            if failures:
+                raise skill71.SkillRefused("Skill 71's page checks", failures, 1, code="check_failed")
+            self._look(folder, client_id, run_id, run_dir, look_only=False,
+                       builder=f"ufa-skill71-{command['command_id']}")
+            return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
+                                     page_key=page_key, version=version, inputs=inputs, brief=None, expect_version_b=True,
+                                     base_body=base["body"])
 
     # ---- the shared finish of a build: store the revision, report it, offer it only when it passed ----
 
@@ -427,6 +508,10 @@ class Skill71Adapter:
         if problems:
             raise skill71.SkillRefused("the Version B record", problems, 1, code="check_failed")
         kept = self.host.keep_file(client_id, run_id, f"{page_key}/{VERSION_B}/r{revision}-version-b.json", raw)
+        for name in WORDS_FILES:  # this page's own words and layout, for every later check of it (_words_of)
+            words = self._fetch(client_id, run_id, name)
+            if words is not None:
+                self.host.keep_file(client_id, run_id, f"{page_key}/{VERSION_B}/r{revision}-words/{name}", words)
         try:
             return records.check_shape("version_b_record", {
                 "idea": doc.get("idea"), "reason": doc.get("reason"), "number_to_move": doc.get("number_to_move"),
@@ -571,7 +656,9 @@ class Skill71Adapter:
                                self._next_revision(client_id, record_id), sections)
 
     def _emit_step_events(self, command, client_id, run_id, page_key, version, revision, sections):
-        """One step event per stage Skill 71 reported (its run events) and per section of its design record."""
+        """One step event per stage Skill 71 reported (its run events) and per section of its design record.
+        What an earlier try at this same revision already reported is not reported again."""
+        known = {event["event_id"] for event in self.store.events(client_id, run_id)}
         scope = {"client_id": client_id, "workspace_id": command["workspace_id"],
                  "location_id": command["location_id"], "run_id": run_id}
         for number, event in enumerate(skill71.read_run_events(self.host, client_id, run_id)):
@@ -587,14 +674,18 @@ class Skill71Adapter:
                 state = "failed"
                 failures = event.get("failures") if isinstance(event.get("failures"), list) else []
                 line = f"Skill 71 stage {stage} blocked" + (": " + "; ".join(str(x) for x in failures) if failures else ".")
+            event_id = skill71.event_id(run_id, page_key, version, revision, "run-event", event.get("event_id") or number, stage, kind)
+            if event_id in known:
+                continue
             self.store.emit(records.new(
-                "step_event", **scope,
-                event_id=skill71.event_id(run_id, page_key, version, revision, "run-event", event.get("event_id") or number, stage, kind),
+                "step_event", **scope, event_id=event_id,
                 occurred_at=self._at(), event_type="step", step=skill71.STAGE_STEPS[stage], state=state, line=skill71.line_text(line)))
         for number, name in enumerate(sections):
+            event_id = skill71.event_id(run_id, page_key, version, revision, "section", number, name)
+            if event_id in known:
+                continue
             self.store.emit(records.new(
-                "step_event", **scope,
-                event_id=skill71.event_id(run_id, page_key, version, revision, "section", number, name),
+                "step_event", **scope, event_id=event_id,
                 occurred_at=self._at(), event_type="step", step="page.section", state="done",
                 line=skill71.line_text(f"Section {name} is built.")))
 
@@ -761,7 +852,8 @@ class Skill71Adapter:
         run_dir = self._run_dir(client_id, run_id)
         self._brand_path(client_id, run_id, run_dir)  # refuses here, before the page in the run folder is replaced
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", candidate_bytes)
-        failures = self._check_children(folder, client_id, run_id, run_dir)
+        with self._words_of(client_id, run_id, run_dir, body):
+            failures = self._check_children(folder, client_id, run_id, run_dir)
         if failures or new_paste is None:
             self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)  # put the page back as it was
             why = failures[0] if failures else "the stored paste-ready page was not found"
@@ -811,34 +903,38 @@ class Skill71Adapter:
         run_dir = self._run_dir(client_id, run_id)
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)
         not_landing = self._not_the_landing_page(client_id, run_id, body)
-        failing = self._check_children(folder, client_id, run_id, run_dir, against_plan=not_landing is None)
-        html_text = html_raw.decode("utf-8", errors="replace")
-        brief = self._ad_match_from_run(client_id, run_id, page_key)
-        offer = self._latest_body(client_id, run_id, "offer")
-        failing += promise.check(html_text, body, None if not_landing else brief,
-                                 None if not_landing else offer,
-                                 self._destination(client_id, run_id, page_key),
-                                 None if not_landing else self._run_plan(client_id, run_id),
-                                 proof_confirmed=bool(not_landing and promise.confirmed_proof(offer)))
-        receipt = None
-        if with_look:
-            if look_only:
-                reports = self._look_only(command, folder, run_dir, body["html_file"], html_raw, brief)
-            else:
-                self._look(folder, client_id, run_id, run_dir)
-                reports = skill71.read_look_reports(self.host, client_id, run_id, "responsive-html")
-            if reports:
-                item = reports[-1]
-                kept = self.host.keep_file(client_id, run_id, item["rel"], item["raw"])
-                try:
-                    receipt = skill71.look_receipt(item["doc"], item["round"], kept, item["raw"])
-                except records.ContractError as exc:
-                    failing.append(skill71.line_text(f"the look result is not a valid look receipt: {exc}"))
-                if receipt is not None and receipt["status"] != "passed":
-                    failing += receipt["failing_lines"] or [
-                        skill71.line_text(f"the look is {receipt['status']} at round {receipt['round']} of 3.")]
-            else:
-                failing.append("the look reported no result for the page")
+        measured = []
+        with self._words_of(client_id, run_id, run_dir, body):
+            failing = self._check_children(folder, client_id, run_id, run_dir, against_plan=not_landing is None, measured=measured)
+            html_text = html_raw.decode("utf-8", errors="replace")
+            brief = self._ad_match_from_run(client_id, run_id, page_key)
+            offer = self._latest_body(client_id, run_id, "offer")
+            broken = promise.check(html_text, body, None if not_landing else brief,
+                                  None if not_landing else offer,
+                                  self._destination(client_id, run_id, page_key),
+                                  None if not_landing else self._run_plan(client_id, run_id),
+                                  proof_confirmed=bool(not_landing and promise.confirmed_proof(offer)))
+            failing += broken
+            self._keep_checks(command, record_id, inputs, [*measured, self._measured("Promise check", broken)])
+            receipt = None
+            if with_look:
+                if look_only:
+                    reports = self._look_only(command, folder, run_dir, body["html_file"], html_raw, brief)
+                else:
+                    self._look(folder, client_id, run_id, run_dir, builder=f"ufa-skill71-{command['command_id']}")
+                    reports = skill71.read_look_reports(self.host, client_id, run_id, "responsive-html")
+                if reports:
+                    item = reports[-1]
+                    kept = self.host.keep_file(client_id, run_id, item["rel"], item["raw"])
+                    try:
+                        receipt = skill71.look_receipt(item["doc"], item["round"], kept, item["raw"])
+                    except records.ContractError as exc:
+                        failing.append(skill71.line_text(f"the look result is not a valid look receipt: {exc}"))
+                    if receipt is not None and receipt["status"] != "passed":
+                        failing += receipt["failing_lines"] or [
+                            skill71.line_text(f"the look is {receipt['status']} at round {receipt['round']} of 3.")]
+                else:
+                    failing.append("the look reported no result for the page")
         failing = [skill71.line_text(line) for line in failing if str(line).strip()]
         passed = not failing and (not with_look or (receipt is not None and receipt["status"] == "passed"))
         details = {"page_key": page_key, "version": version, "revision": revision, "passed": passed,

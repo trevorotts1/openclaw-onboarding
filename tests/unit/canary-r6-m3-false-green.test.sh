@@ -258,6 +258,6 @@ OUT="$(env -i HOME="$T/home" TMPDIR="$T/tmp" PATH="$T/bin:$PATH" \
 grep -q '_CC_CONVERT_FATAL="yes"' "$US" && ok "updater sets the latch at the convert call site" || bad "latch assignment missing"
 grep -q 'CANARY-R6-M3: a failed core-company conversion' "$US" && ok "final verdict carries the M3 latch" || bad "final-verdict latch missing"
 n="$(grep -cE '^[[:space:]]*oc_convert_core_company convert( |$)' "$US")"
-[ "$n" = "2" ] && ok "convert call sites unchanged (main + guard, n=$n)" || bad "convert call-site count changed (n=$n)"
+[ "$n" = "4" ] && ok "convert call sites unchanged (guard, gate-exit helper, main, U35 second pass, n=$n)" || bad "convert call-site count changed (n=$n)"
 
 exit $fail

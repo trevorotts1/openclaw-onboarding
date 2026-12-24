@@ -7072,8 +7072,10 @@ _m5_marker_sweep() {
 # Exit 2 (loud, non-zero) when the check latches GHL_MCP_RUNTIME_FATAL.
 # _oc_catchup_before_ghl_exit: the k7 catch-up block factored out so
 # guards can extract it verbatim with its two probe/runner helpers.
-# Same contract as its old inline body: catch-up ONLY, never a full
-# convert; failure recorded loud, caller exit code untouched.
+# U35: once the catch-up leaves nothing pending, the once-guarded convert step
+# follows it (archiving alone never re-heads the Command Center board). A clean
+# rerun has no catch-up due and still makes no converter --apply call.
+# Failure recorded loud, caller exit code untouched.
 _oc_catchup_before_ghl_exit() {
   declare -F _oc_catchup_pending_with_retired_marker >/dev/null 2>&1 || return 0
   declare -F _oc_run_retired_catchup >/dev/null 2>&1 || return 0
@@ -7089,6 +7091,16 @@ _oc_catchup_before_ghl_exit() {
   if [ "$(OC_CONVERTER_PY="$_ce_py" _oc_catchup_pending_with_retired_marker)" = "yes" ]; then
     echo "  [core-company] retired-folder catch-up pending on the content-current path -- running --apply --phase catchup-retired before the GHL gate"
     _oc_run_retired_catchup "$_ce_py" || true
+    if declare -F _c8_convert_before_gate_exit >/dev/null 2>&1 \
+       && [ "$(OC_CONVERTER_PY="$_ce_py" _oc_retired_catchup_due)" != "yes" ]; then
+      _c8_convert_before_gate_exit || true
+      # U35: the convergence fast path may have just restamped the CEO's AGENTS.md, and no unify step runs
+      # on this path: make the copies equal here, then give that convert its second pass.
+      if [ "${_OC_CC_HEADS_ONLY:-no}" = "yes" ] && link_shared_core_files; then
+        oc_core_files || true
+        _oc_convert_again_after_unify
+      fi
+    fi
   fi
   return 0
 }
@@ -7118,10 +7130,10 @@ _content_current_exit() {
   # to exit (0, or 2 on a GHL fatal) without ever reaching
   # _c8_convert_before_gate_exit / the full-pass convert, so shaped
   # receipt-retired folders were never archived on exactly the boxes
-  # that take this exit. Catch-up ONLY (never a full convert -- the full
-  # pass owns re-converts; routing here is the single coherent mechanism,
-  # NOT a new convergence probe: a probe would force a multi-minute full
-  # sync for folder moves the catch-up phase does alone). Failure is
+  # that take this exit. U35: a due catch-up is followed once by the convert
+  # step, because archiving folders alone never re-heads the Command Center
+  # board (NOT a new convergence probe: a probe would force a multi-minute
+  # full sync for work the converter does alone). Failure is
   # recorded loud (warn + _OC_CC_STATUS=failed) and never masks the GHL
   # verdict below: exit stays 2 iff GHL_MCP_RUNTIME_FATAL, else the
   # frontdoor verdict / 0 -- mirroring the full pass, where a failed
@@ -7733,8 +7745,9 @@ oc_dec8_core_company_step() {
     oc_dec8_core_company_notice_once
     return 0
   fi
-  # k7: catch-up-due boxes (incl. the completed=false dead zone) run ONLY
-  # --phase catchup-retired here -- never the plan/convert below. This
+  # k7: catch-up-due boxes (incl. the completed=false dead zone) run
+  # --phase catchup-retired here first; the plan/convert below follows only when
+  # that leaves nothing pending (U35, as in oc_convert_core_company). This
   # deletes the dead seam where the apply site only knew add|retire|
   # convert and relied on the plan reading "work" to reach a catch-up
   # that site could not name. Routing through _oc_run_retired_catchup
@@ -7760,8 +7773,11 @@ oc_dec8_core_company_step() {
       _OC_CC_STATUS="$_word"
     fi
     oc_dec8_step core-company "${_OC_CC_STATUS:-failed}" "catchup-retired (receipt-retired shaped folders pending; completed flag not required)"
-    [ "${_OC_CC_STATUS:-}" = "consolidated" ] && oc_dec8_core_company_notice_once
-    return 0
+    if [ "$(OC_CONVERTER_PY="$_py" _oc_retired_catchup_due)" = "yes" ]; then
+      [ "${_OC_CC_STATUS:-}" = "consolidated" ] && oc_dec8_core_company_notice_once
+      return 0
+    fi
+    _rc=0
   fi
   if ! oc_dec8_gateway_up; then
     oc_dec8_step core-company gateway-stopped "gateway not answering; nothing changed"
@@ -8581,7 +8597,8 @@ PY
 # CORE-10 (2026-12-06), WS2 (2026-12-08): the roll runs the core-company
 # conversion ONCE, at the single call site in main() AFTER the Command Center
 # refresh (add and retire in one phase, so the live agent count never rises
-# between them -- defect 10).
+# between them -- defect 10). U35: a convert that stopped only on its heads
+# proof gets one second pass after unification (_oc_convert_again_after_unify).
 #
 # The contract is the tool's own last-line STATUS= word, never its exit code
 # (the tool returns 0 on a refusal). Words (DEC8 spec 3.0):
@@ -8601,7 +8618,7 @@ PY
 # would otherwise BE the status word and the record would claim a box is
 # consolidated while the converter said retire-pending. A line that does not
 # match the frozen shape yields nothing, and nothing is `failed` -- never a pass.
-_oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
+_oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected|reason
   local _line
   _line="$(printf '%s\n' "$1" | sed -n '/^core-convert: STATUS=/p' | tail -1)"
   [ -n "$_line" ] || return 0
@@ -8609,6 +8626,7 @@ _oc_cc_field() {  # $1 = converter output ; $2 = word|live|expected
     word)     printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=\([A-Za-z-]*\).*/\1/p' ;;
     live)     printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=\([0-9][0-9]*\).*/\1/p' ;;
     expected) printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=[0-9][0-9]* expected=\([0-9][0-9]*\).*/\1/p' ;;
+    reason)   printf '%s' "$_line" | sed -n 's/^core-convert: STATUS=[A-Za-z-]* live=[0-9]* expected=[0-9]* added=[0-9]* retired=[0-9]* kept=[0-9]* reason=//p' ;;
   esac
 }
 # BC1: the proof before-state, taken BEFORE the converter applies.
@@ -8702,6 +8720,7 @@ _oc_proof_snapshot_before_convert() {
 }
 oc_convert_core_company() {
   local step="${1:-convert}" mode py cand out rc=0 word phase
+  _OC_CC_HEADS_ONLY="no"  # U35: about THIS call only, read by _oc_convert_again_after_unify
   mode="${OC_CORE_COMPANY:-full}"
   [ "$mode" = "off" ] && return 0
   py=""
@@ -8767,17 +8786,19 @@ oc_convert_core_company() {
   # runs and the converter sweep deletes >48h stamped folders.
   # R1 catch-up (k6): already-converted + pending shaped retired folders
   # falls through the same way (consolidated_now refuses while pending, so
-  # the plan reads work). The catch-up branch below then runs ONLY the
-  # retired-folder catch-up -- never a re-convert -- and records its word.
+  # the plan reads work). The catch-up branch below runs the retired-folder
+  # catch-up first and stops there only while folders are still pending.
   if [ "$mode" != "check" ] && [ "$_cc_catchup_due" = "yes" ]; then
     # k7: same runner _content_current_exit uses (one catch-up
     # implementation). It records via _OC_CC_STATUS + oc_run_warn exactly
     # as the inline branch did; the full pass then latches
     # _CC_CONVERT_FATAL from that word at the WS20 site, unchanged.
     [ "$_cc_marker_catchup_due" = "yes" ] \
-      && echo "  [core-company] retired marker + pending catch-up (receipt completed is not required) -- running catchup-retired only"
+      && echo "  [core-company] retired marker + pending catch-up (receipt completed is not required) -- running catchup-retired first"
     _oc_run_retired_catchup "$py" || true
-    return 0
+    # U35: the catch-up only archives folders, it never re-heads the Command Center board. With nothing
+    # left to archive, the plan/--apply below finishes the box and its word replaces the catch-up's.
+    [ "$(OC_CONVERTER_PY="$py" _oc_retired_catchup_due)" = "yes" ] && return 0
   fi
 
   # The plan: no flag. Read the contract line's STATUS= word (see _oc_cc_field);
@@ -8900,8 +8921,71 @@ oc_convert_core_company() {
       oc_run_warn core-company "failed" "apply STATUS=$word rc=$rc: $(printf '%s\n' "$out" | tail -1)"
       echo "  ⚠ [core-company] ${phase} reported STATUS=$word rc=$rc -- roll continues" >&2
       printf '%s\n' "$out" | sed 's/^/    /' >&2
+      case "$word $(_oc_cc_field "$out" reason)" in "retire-pending heads proof:"*) _OC_CC_HEADS_ONLY="yes" ;; esac
       _OC_CC_STATUS="failed" ;;
   esac
+  return 0
+}
+
+# U35: the convert runs while a department copy can still be last run's text: the shared files are made
+# equal only once the CEO's are final (ONB-UNIFYORDER). Called once per run, right after that unification
+# succeeded: when the run's last convert stopped ONLY on the heads proof, the same step runs once more and
+# its word replaces the first one, latch included. Any other failure is left exactly as it is.
+_oc_convert_again_after_unify() {
+  [ "${_OC_CC_HEADS_ONLY:-no}" = "yes" ] || return 0
+  local _w="${OC_CONFIG:-$HOME/.openclaw}/logs/.update-warnings-$$"
+  echo "  [core-company] the convert stopped only on the heads proof and the department copies are equal now -- second pass"
+  oc_convert_core_company convert || true
+  if [ "${_OC_CC_STATUS:-}" = "consolidated" ]; then
+    _CC_CONVERT_FATAL="no"; _CC_CONVERT_DETAIL=""
+    # The first pass stays in the run record under its own step name: as core-company it would read as an
+    # unsettled failure of a box that just proved consolidated (consolidation-proof.py S4).
+    if [ -f "$_w" ]; then
+      awk 'BEGIN{FS=OFS="\t"} $1=="core-company" && $2=="failed"{$1="core-company-first-pass"} 1' "$_w" > "$_w.2" \
+        && mv -f "$_w.2" "$_w" || rm -f "$_w.2"
+    fi
+    echo "  [core-company] second pass: consolidated; the first pass no longer counts against this run"
+  else
+    _CC_CONVERT_FATAL="yes"
+    _CC_CONVERT_DETAIL="core-company convert STATUS=${_OC_CC_STATUS:-failed} after its second pass (live=${_OC_CC_LIVE:-?} expected=${_OC_CC_EXPECTED:-?}); box NOT consolidated -- see the converter receipt (.core-company-convert.receipt.json) and the run record warnings"
+  fi
+  oc_dec8_record_cc_from_call || true
+  return 0
+}
+
+# Item 45: prove the phase-7z ZHE gate the Command Center refresh deferred until the conversion. Judged
+# once: it leaves its own word in zheGateStatus, and does nothing when the gate is not deferred.
+_oc_prove_deferred_zhe() {
+  _OC_ZHE_STATE="${OC_WORKSPACE_DEFAULT:-${OC_ROOT:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
+  if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("zheGateStatus") or "")' "$_OC_ZHE_STATE" 2>/dev/null || true)" = "deferred-until-conversion" ]; then
+    _OC_ZHE_RC=0
+    _OC_ZHE_OUT="$(python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" 2>&1)" || _OC_ZHE_RC=$?
+    printf '%s\n' "$_OC_ZHE_OUT" >>"$LOG_FILE"
+    # U26: the gate's board check cannot pass on a box with no Command Center. When it is the ONLY failing
+    # check and the converter's own proof says there is none on this box, it does not apply; any other
+    # failing check, and a Command Center that is there but unreadable, still fail the run.
+    _OC_ZHE_FAILS="$(printf '%s\n' "$_OC_ZHE_OUT" | sed -n 's/^ *\[FAIL\] \([^:]*\):.*/\1/p' | sort -u)"
+    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass
+    elif { [ "$_OC_ZHE_FAILS" = command_center_board ] || [ "$_OC_ZHE_FAILS" = command_center_board_join ]; } \
+       && { python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/core-company-convert.py" --root "${OC_ROOT:-$HOME/.openclaw}" --prove-consolidated 2>/dev/null || true; } \
+          | grep '^command-center: none on this box' >/dev/null; then
+      _OC_ZHE_WORD=not-applicable
+      echo "  [core-company] deferred ZHE gate: only its board check fails and this box has no Command Center -- not applicable"
+    else
+      _OC_ZHE_WORD=failed
+      _CC_CONVERT_FATAL="yes"
+      _CC_CONVERT_DETAIL="phase 7z ZHE gate (deferred until conversion) still FAILS after core-company convert STATUS=${_OC_CC_STATUS:-not-run} (prove-zhe rc=$_OC_ZHE_RC); see $LOG_FILE"
+      echo "  ⚠ [core-company] deferred ZHE gate FAILED after conversion (prove-zhe rc=$_OC_ZHE_RC) -- exit 2 at the final verdict" >&2
+    fi
+    python3 -I -c 'import json,sys
+p, w = sys.argv[1], sys.argv[2]
+d = json.load(open(p)); d["zheGateStatus"] = w
+if w == "failed":
+    d["commandCenterStatus"] = "done-degraded"
+    d["commandCenterDegradedPhases"] = ", ".join(x for x in [d.get("commandCenterDegradedPhases") or "", "zheGate(failed)"] if x)
+json.dump(d, open(p + ".i45", "w"), indent=2)' "$_OC_ZHE_STATE" "$_OC_ZHE_WORD" 2>/dev/null \
+      && mv -f "$_OC_ZHE_STATE.i45" "$_OC_ZHE_STATE" || rm -f "$_OC_ZHE_STATE.i45"
+  fi
   return 0
 }
 
@@ -12462,6 +12546,10 @@ PYEOF
   # latches above: content current, consolidation needs attention).
   _CC_CONVERT_FATAL="no"
   _CC_CONVERT_DETAIL=""
+  # U35: same family. A failed Command Center refresh or bootstrap is latched, not exited on, so the
+  # converter still re-heads the board that is already there; the final verdict returns 2.
+  _CC_REFRESH_FATAL="no"
+  _CC_REFRESH_DETAIL=""
 
   # ----------------------------------------------------------
   # U008: PRE-FLIGHT SPEND CHECK. Runs BEFORE the first paid-API step (U6b
@@ -17374,8 +17462,9 @@ sys.exit(0 if any(a.get("name") == want for a in apps) else 1)' 2>/dev/null; the
     # client box is load-bearing (same rule _cc_currency_probe's own dirty-state
     # marker already follows). This is intentionally NOT the same code path as
     # the genuine installer-failure / not-on-origin-main cases below (U005
-    # exit-2 advisory, unchanged) -- those remain fatal-to-this-section by
-    # design; a dirty tree is a different, recoverable, expected condition.
+    # exit-2 advisory): those latch _CC_REFRESH_FATAL, so the converter still
+    # runs and the final verdict exits 2 (U35); a dirty tree is a different,
+    # recoverable, expected condition.
     # TRACKED changes only — the canonical spelling, inline because this block
     # is extracted verbatim and sourced standalone by
     # scripts/test-updater-traps-1-and-3.sh. A tree whose only difference is
@@ -17516,7 +17605,8 @@ EOF_CC_LO_BRS
       # layouts silently refreshed $HOME/projects/command-center instead (or did
       # nothing). The installer also proves it is on the origin default branch,
       # contains latest origin/main, and ends on a freshly-built GREEN deployment.
-      # OC_CONVERT_RUNS_NEXT=1 (item 45): an unconsolidated box defers phase 7z to the re-proof after the converter below.
+      # OC_CONVERT_RUNS_NEXT=1 (item 45, U35): an unconsolidated box, or one failing only on its board
+      # checks, defers phase 7z to the re-proof after the converter below.
       if ONBOARDING_VERSION="${ONBOARDING_VERSION:-}" OC_CONVERT_RUNS_NEXT=1 bash "$_CC_RUN_INSTALL" --update-only --app-dir "$_CC_DIR" \
           "${_CC_SLUG:-}" "${_CC_COMPANY:-}" "${_CC_EMAIL:-}" >>"$LOG_FILE" 2>&1; then
         _CC_BRANCH="$(git -C "$_CC_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
@@ -17541,11 +17631,15 @@ EOF_CC_LO_BRS
           else
             echo "FATAL: Command Center installer returned success but checkout is not current on origin/$_CC_DEFAULT" >&2
             echo "       ADVISORY: skills CONTENT is current (.onboarding-version stamp written); CC checkout not on origin/$_CC_DEFAULT." >&2
-            exit 2
+            _CC_REFRESH_FATAL="yes"; _CC_REFRESH_DETAIL="the installer returned success but the checkout is not current on origin/$_CC_DEFAULT"
           fi
         fi
-        _OC_D8_CC_WORD="ok"; _OC_D8_CC_DETAIL="refreshed on origin/$_CC_DEFAULT"
-        echo "  ✓ Command Center app refreshed, current on origin/$_CC_DEFAULT, rebuilt, and health-verified"
+        if [ "${_CC_REFRESH_FATAL:-no}" = "yes" ]; then
+          _OC_D8_CC_WORD="failed"; _OC_D8_CC_DETAIL="$_CC_REFRESH_DETAIL"
+        else
+          _OC_D8_CC_WORD="ok"; _OC_D8_CC_DETAIL="refreshed on origin/$_CC_DEFAULT"
+          echo "  ✓ Command Center app refreshed, current on origin/$_CC_DEFAULT, rebuilt, and health-verified"
+        fi
         # Report a branch switch the installer made (checkout was not on the default branch).
         _CC_BRANCH_NOTE_FILE="$(git -C "$_CC_DIR" rev-parse --absolute-git-dir 2>/dev/null)/onboarding-cc-branch-note.txt"
         if [ -s "$_CC_BRANCH_NOTE_FILE" ]; then
@@ -17570,13 +17664,13 @@ try:
 except Exception:
     print('')
 " "$OC_WORKSPACE_DEFAULT/.workforce-build-state.json" 2>/dev/null || echo "")"
-        if [ "${_CC_PARITY_N:-}" = "warn" ]; then
+        if [ "$_OC_D8_CC_WORD" = "ok" ] && [ "${_CC_PARITY_N:-}" = "warn" ]; then
           echo "    CC refreshed to $(cat "$_CC_DIR/package.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version","?"))' 2>/dev/null || echo "?"); parity guard WARN: department(s) on the board have no matching runtime entry — run materialize-dept-agents.sh to reconcile (the app itself is current)."
         fi
         # Schema 133 is available only AFTER the verified CC upgrade. This scoped
         # synchronizer never seeds identities or binds another company's runtime.
         _CC_BINDING_SYNC="$SKILLS_DIR/shared-utils/sync_ceo_runtime_bindings.py"
-        if [ -f "$_CC_BINDING_SYNC" ] && [ -n "${_CC_SLUG:-}" ]; then
+        if [ "$_OC_D8_CC_WORD" = "ok" ] && [ -f "$_CC_BINDING_SYNC" ] && [ -n "${_CC_SLUG:-}" ]; then
           python3 "$_CC_BINDING_SYNC" --db "$_CC_DIR/mission-control.db" \
             --config "$OC_ROOT/openclaw.json" --company-slug "$_CC_SLUG" \
             --build-state "$OC_WORKSPACE_DEFAULT/.workforce-build-state.json" >>"$LOG_FILE" 2>&1 \
@@ -17598,7 +17692,8 @@ except Exception:
         echo "FATAL: Command Center refresh failed or rolled back; skills content is current but CC web-app is NOT fully refreshed." >&2
         echo "       Check $OC_WORKSPACE_DEFAULT/.command-center-install.log and re-run the updater." >&2
         echo "       ADVISORY: skills CONTENT is current (.onboarding-version stamp written); CC web-app refresh FAILED — check install log." >&2
-        exit 2
+        _CC_REFRESH_FATAL="yes"; _CC_REFRESH_DETAIL="run-full-install.sh --update-only exited $_CC_INSTALL_RC, see $OC_WORKSPACE_DEFAULT/.command-center-install.log"
+        _OC_D8_CC_WORD="failed"; _OC_D8_CC_DETAIL="$_CC_REFRESH_DETAIL"
       fi
     fi
   elif [ -f "$_CC_RUN_INSTALL" ]; then
@@ -17706,7 +17801,8 @@ except Exception:
         echo "FATAL: Command Center bootstrap failed; skills content is current but CC web-app was not bootstrapped." >&2
         echo "       Check $OC_WORKSPACE_DEFAULT/.command-center-install.log and re-run." >&2
         echo "       ADVISORY: skills CONTENT is current (.onboarding-version stamp written); CC bootstrap FAILED." >&2
-        exit 2
+        _CC_REFRESH_FATAL="yes"; _CC_REFRESH_DETAIL="Command Center bootstrap (run-full-install.sh) exited $_CC_INSTALL_RC, see $OC_WORKSPACE_DEFAULT/.command-center-install.log"
+        _OC_D8_CC_WORD="failed"; _OC_D8_CC_DETAIL="$_CC_REFRESH_DETAIL"
       fi
     elif [ -n "$_CC_SLUG" ]; then
       _OC_D8_CC_WORD="pending"; _OC_D8_CC_DETAIL="not provisioned (missing company/email)"
@@ -17759,36 +17855,8 @@ except Exception:
   # Item 45: the CC refresh above deferred its phase-7z ZHE gate on an unconsolidated box until
   # this conversion ran. Prove it now; a FAIL (converter not-applicable, or heads still missing
   # after it) exits 2 at the final verdict, same as a failed convert.
-  _OC_ZHE_STATE="${OC_WORKSPACE_DEFAULT:-${OC_ROOT:-$HOME/.openclaw}/workspace}/.workforce-build-state.json"
-  if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("zheGateStatus") or "")' "$_OC_ZHE_STATE" 2>/dev/null || true)" = "deferred-until-conversion" ]; then
-    _OC_ZHE_RC=0
-    _OC_ZHE_OUT="$(python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/prove-zhe.py" --local "${OC_ROOT:-$HOME/.openclaw}" 2>&1)" || _OC_ZHE_RC=$?
-    printf '%s\n' "$_OC_ZHE_OUT" >>"$LOG_FILE"
-    # U26: the gate's board check cannot pass on a box with no Command Center. When it is the ONLY failing
-    # check and the converter's own proof says there is none on this box, it does not apply; any other
-    # failing check, and a Command Center that is there but unreadable, still fail the run.
-    _OC_ZHE_FAILS="$(printf '%s\n' "$_OC_ZHE_OUT" | sed -n 's/^ *\[FAIL\] \([^:]*\):.*/\1/p' | sort -u)"
-    if [ "$_OC_ZHE_RC" -eq 0 ]; then _OC_ZHE_WORD=pass
-    elif { [ "$_OC_ZHE_FAILS" = command_center_board ] || [ "$_OC_ZHE_FAILS" = command_center_board_join ]; } \
-       && { python3 "$SKILLS_DIR/23-ai-workforce-blueprint/scripts/core-company-convert.py" --root "${OC_ROOT:-$HOME/.openclaw}" --prove-consolidated 2>/dev/null || true; } \
-          | grep '^command-center: none on this box' >/dev/null; then
-      _OC_ZHE_WORD=not-applicable
-      echo "  [core-company] deferred ZHE gate: only its board check fails and this box has no Command Center -- not applicable"
-    else
-      _OC_ZHE_WORD=failed
-      _CC_CONVERT_FATAL="yes"
-      _CC_CONVERT_DETAIL="phase 7z ZHE gate (deferred until conversion) still FAILS after core-company convert STATUS=${_OC_CC_STATUS:-not-run} (prove-zhe rc=$_OC_ZHE_RC); see $LOG_FILE"
-      echo "  ⚠ [core-company] deferred ZHE gate FAILED after conversion (prove-zhe rc=$_OC_ZHE_RC) -- exit 2 at the final verdict" >&2
-    fi
-    python3 -I -c 'import json,sys
-p, w = sys.argv[1], sys.argv[2]
-d = json.load(open(p)); d["zheGateStatus"] = w
-if w == "failed":
-    d["commandCenterStatus"] = "done-degraded"
-    d["commandCenterDegradedPhases"] = ", ".join(x for x in [d.get("commandCenterDegradedPhases") or "", "zheGate(failed)"] if x)
-json.dump(d, open(p + ".i45", "w"), indent=2)' "$_OC_ZHE_STATE" "$_OC_ZHE_WORD" 2>/dev/null \
-      && mv -f "$_OC_ZHE_STATE.i45" "$_OC_ZHE_STATE" || rm -f "$_OC_ZHE_STATE.i45"
-  fi
+  # U35: a convert that stopped only on the heads proof is not finished: the gate waits for its second pass.
+  [ "${_OC_CC_HEADS_ONLY:-no}" = "yes" ] || _oc_prove_deferred_zhe
   # WS20 step 6 record: the one conversion call above set the status word.
   oc_dec8_record_cc_from_call
   # WS20 step 7: own files (core_files.py, WS19) -- guarded, one warning when
@@ -18742,6 +18810,7 @@ PY
     # after unification restores AGENTS/TOOLS/USER identity (no-op when
     # already unified). Guarded like every step: never stops the roll.
     oc_core_files || true
+    _oc_convert_again_after_unify
   else
     echo "  ⚠ link_shared_core_files reported warnings"
     _SHAREDCORE_STATUS="fail"  # D4[G]: renamed from the old _D5_ACTIVATION_STATUS name collision
@@ -18757,6 +18826,7 @@ PY
       rm -f "$HOME/Downloads/openclaw-master-files/.onboarding-version" 2>/dev/null || true
     fi
   fi
+  _oc_prove_deferred_zhe  # U35: held back above for the second pass; judged now, whatever that pass said
 
   # ----------------------------------------------------------
   # v17.0.21: make roll-time activation SELF-HEALING. When this roll left work
@@ -18806,6 +18876,12 @@ The onboarding-resume cron will keep re-firing wiring + QC until every skill pas
     _TG_HEADLINE="${_TG_HEADLINE}
 
 ⚠️ NOT READY: the Black Friday Launcher and the page skills (49, 71, 78-83, 44, 38) cannot run on this box yet -- the Python package jsonschema is not importable (convergence exit ${_JSONSCHEMA_RC}). Content is current and was NOT rolled back. Fix: cd to the 83-black-friday-launcher folder and run python3 -m launcher_core.cli dependencies --install (never --break-system-packages, never a venv); the next roll retries it."
+  fi
+
+  if [ "${_CC_REFRESH_FATAL:-no}" = "yes" ]; then
+    _TG_HEADLINE="${_TG_HEADLINE}
+
+⚠️ NOT READY: the Command Center refresh FAILED (${_CC_REFRESH_DETAIL}). Skills content is current."
   fi
 
   # WS20-a / A20: the client sentence rides this completion note exactly once.
@@ -19078,6 +19154,14 @@ BACKUP_BLOCK
   if [ "${_JSONSCHEMA_RC:-0}" -ne 0 ]; then
     return 2
   fi
+  # >>> U35-CC-REFRESH-VERDICT-BEGIN  (extracted verbatim by scripts/test-updater-traps-1-and-3.sh)
+  # U35: the converter ran after a failed Command Center refresh; the run is still never a success.
+  if [ "${_CC_REFRESH_FATAL:-no}" = "yes" ]; then
+    echo "  UPDATE COMPLETED, BUT THE COMMAND CENTER REFRESH FAILED: ${_CC_REFRESH_DETAIL:-see the install log}" >&2
+    echo "  Exiting 2 = content current, Command Center needs attention." >&2
+    [ "${_CC_CONVERT_FATAL:-no}" = "yes" ] || return 2
+  fi
+  # <<< U35-CC-REFRESH-VERDICT-END
   # CANARY-R6-M3: a failed core-company conversion is never a clean success.
   # Skills content IS current and the version stamp WAS written, but the box
   # is not consolidated (converter receipt completed=false). Exit 2 (same

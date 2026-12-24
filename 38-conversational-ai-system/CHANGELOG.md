@@ -1,3 +1,7 @@
+## [2.0.230] - 2026-12-23 - version level with the 999 edition
+
+Version stamp only: the 999 edition of this skill already carries v2.0.230, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number. No skill 38 behavior changed.
+
 ## [2.0.228] - 2026-12-14 - scrub client names from comments, reference text and a cron label
 
 Text-only change: `references/HOSTINGER-DOCKER-ENV.md` and a comment in `scripts/04-register-crons.sh` no longer name individual clients. No behavior changed. Version stamp (skill-version.txt and SKILL.md frontmatter) as the G3 version-bump gate requires.

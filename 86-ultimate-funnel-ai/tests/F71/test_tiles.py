@@ -334,6 +334,94 @@ class TestF71A1CatalogueAndSameNumbersAsF38(unittest.TestCase):
         one = world.data("sign_ups", "funnel", filters={"campaign_id": "run-b", "source": None, "ad_network": None})
         self.assertEqual(["funnel_run-b"], [row["row_key"] for row in one["details"]["rows"]])
 
+    def test_with_no_campaign_filter_every_grouping_adds_up_all_campaigns_of_the_client(self):
+        world = World()
+        for client_id, run_id, location_id in (("client-a", "run-new", "location-a"), ("client-a", "run-a", "location-a"),
+                                               ("client-a", "run-b", "location-b"), ("client-z", "run-z", "location-a")):
+            world.store.put("campaign", {**example("campaign"), "client_id": client_id, "run_id": run_id,
+                                         "location_id": location_id})
+        # The same visitor id in two campaigns is two visitors, as each campaign counts it on its own.
+        world.record(
+            assignment(1, run_id="run-a", unit_id="visit-1", arm="A"),
+            outcome(2, run_id="run-a", unit_id="visit-1", outcome_key="reg-a"),
+            assignment(3, run_id="run-b", location_id="location-b", unit_id="visit-1", arm="A"),
+            assignment(4, run_id="run-b", location_id="location-b", unit_id="visit-2", arm="B",
+                       first_source="google:ad-9", latest_source="google:ad-9"),
+            assignment(5, run_id="run-b", location_id="location-b", unit_id="visit-old", arm="A",
+                       assigned_at="2026-12-14T10:00:00Z"),
+            assignment(6, client_id="client-z", run_id="run-z", unit_id="visit-z", arm="A"),
+        )
+        found = {}
+        for grouping in ("source", "ad_network", "ad", "audience", "page_version", "day"):
+            answer = world.data("visitors", grouping, command_id=f"c-{grouping}", request_key=f"r-{grouping}")
+            self.assertEqual("done", answer["state"], answer["message"])
+            found[grouping] = {key: row["value"] for key, row in rows_by_key(check_tile_data(answer["details"])).items()}
+        self.assertEqual({
+            "source": {"source_meta:ad-1": 2, "source_google:ad-9": 1},
+            "ad_network": {"ad_network_meta": 2, "ad_network_google": 1},
+            "ad": {"ad_ad-1": 2, "ad_ad-9": 1}, "audience": {"audience_solo": 3},
+            "page_version": {"page_version_A": 2, "page_version_B": 1},
+            "day": {"day_2026-12-15": 3, "day_2026-12-18": "not counted"},
+        }, found)
+        rate = rows_by_key(world.data("sign_up_rate", "source", command_id="c-rate", request_key="r-rate")["details"])
+        self.assertEqual((0.5, 0.0), (rate["source_meta:ad-1"]["value"], rate["source_meta:ad-1"]["comparison"]),
+                         "one sign-up of two visitors over both campaigns, and the period before over both too")
+        one = world.data("visitors", "source", filters={"campaign_id": "run-a", "source": None, "ad_network": None},
+                         command_id="c-one", request_key="r-one")["details"]
+        self.assertEqual({"source_meta:ad-1": 1}, {row["row_key"]: row["value"] for row in one["rows"]})
+
+    def test_two_locations_may_use_the_same_provider_key(self):
+        world = World()
+        for number, run_id, location_id in ((1, "run-a", "location-a"), (2, "run-b", "location-b")):
+            world.store.put("campaign", {**example("campaign"), "client_id": "client-a", "run_id": run_id,
+                                         "location_id": location_id})
+            world.record(outcome(number, run_id=run_id, location_id=location_id, provider_key="contact-7"))
+        found = {}
+        for grouping in ("funnel", "source", "audience"):
+            answer = world.data("sign_ups", grouping, command_id=f"c-{grouping}", request_key=f"r-{grouping}")
+            found[grouping] = {key: row["value"] for key, row in rows_by_key(answer["details"]).items()}
+        self.assertEqual({"funnel": {"funnel_run-a": 1, "funnel_run-b": 1}, "source": {"source_meta:ad-1": 2},
+                          "audience": {"audience_solo": 2}}, found)
+
+    def by_group(self, world, measure, grouping, filters=None):
+        answer = world.data(measure, grouping, filters=filters, command_id=f"c-{measure}-{grouping}-{bool(filters)}",
+                            request_key=f"r-{measure}-{grouping}-{bool(filters)}")
+        self.assertEqual("done", answer["state"], answer["message"])
+        return {key: row["value"] for key, row in rows_by_key(check_tile_data(answer["details"])).items()}
+
+    def test_a_visit_a_sale_and_a_refund_on_different_days_add_up_to_the_funnel_total(self):
+        world = World()
+        world.store.put("campaign", {**example("campaign"), "client_id": "client-a", "run_id": "run-a",
+                                     "location_id": "location-a"})
+        world.record(
+            assignment(1, unit_id="visit-1"),
+            outcome(2, unit_id="visit-1", outcome_kind="sale", outcome_key="order-1", value=money(500)),
+            outcome(3, unit_id="visit-1", outcome_kind="refund", outcome_key="refund-1", status="refunded",
+                    value=money(100), event_at="2026-12-19T12:00:00Z", arrived_at="2026-12-19T12:00:00Z"),
+            outcome(4, unit_id="never-assigned", outcome_kind="sale", outcome_key="order-2", value=money(9000)))
+        for filters in (None, {"campaign_id": "run-a", "source": None, "ad_network": None}):
+            with self.subTest(filters=filters):
+                days = self.by_group(world, "sales", "day", filters)
+                self.assertEqual({"day_2026-12-15": 0, "day_2026-12-18": 500, "day_2026-12-19": -100}, days)
+                self.assertEqual({"funnel_run-a": sum(days.values())}, self.by_group(world, "sales", "funnel", filters))
+                self.assertEqual({"day_2026-12-15": 0, "day_2026-12-18": 0, "day_2026-12-19": 0},
+                                 self.by_group(world, "sign_ups", "day", filters))
+                self.assertEqual({"day_2026-12-15": 1, "day_2026-12-18": "not counted", "day_2026-12-19": "not counted"},
+                                 self.by_group(world, "visitors", "day", filters))
+
+    def test_a_result_taken_back_on_a_later_day_or_from_another_source_is_not_counted(self):
+        world = World()
+        world.record(
+            assignment(1, unit_id="visit-1"),
+            outcome(2, unit_id="visit-1", outcome_kind="sale", outcome_key="order-1", value=money(500)),
+            outcome(3, unit_id="visit-1", record_type="status_change", outcome_kind="sale", outcome_key="order-1",
+                    status="refunded", first_source=None, latest_source=None,
+                    event_at="2026-12-19T12:00:00Z", arrived_at="2026-12-19T12:00:00Z"))
+        self.assertEqual({"funnel_run-a": 0}, self.by_group(world, "sales", "funnel"))
+        self.assertEqual({"day_2026-12-15": 0, "day_2026-12-18": 0, "day_2026-12-19": 0},
+                         self.by_group(world, "sales", "day"))
+        self.assertEqual({"source_meta:ad-1": 0, "source_unknown": 0}, self.by_group(world, "sales", "source"))
+
 
 # ---- F71-A2 ---------------------------------------------------------------------------------------------------
 class TestF71A2NoModelComparisonAndNoData(unittest.TestCase):
@@ -544,6 +632,27 @@ class TestF71A4SourceAndPartial(unittest.TestCase):
         self.assertFalse(covered["details"]["partial"], "ledger covers the period from before start to read time")
         self.assertEqual([1], [row["value"] for row in covered["details"]["rows"]])
 
+    def test_one_campaign_that_covers_the_period_does_not_hide_one_that_does_not(self):
+        read_to_the_end = {"run-a": "2026-12-22T00:00:00Z", "run-b": "2026-12-22T00:00:00Z"}
+        one_not_read = {**read_to_the_end, "run-b": "2026-12-21T12:00:00Z"}
+        for name, b_starts, read_at, partial in (
+                ("both cover it", "2026-12-14T10:00:00Z", read_to_the_end, False),
+                ("run-b starts late", "2026-12-20T10:00:00Z", read_to_the_end, True),
+                ("run-b ends early", "2026-12-14T10:00:00Z", one_not_read, True)):
+            with self.subTest(name):
+                recon = Reconciler(now=Clock(NOW))
+                recon.register_source("meta", lambda client_id, run_id, asked: reading(read_at=read_at[run_id]))
+                world = World(recon=recon)
+                for run_id, starts in (("run-a", "2026-12-14T10:00:00Z"), ("run-b", b_starts)):
+                    world.store.put("campaign", {**example("campaign"), "client_id": "client-a", "run_id": run_id,
+                                                 "location_id": "location-a"})
+                    world.record(assignment(f"{run_id}-1", run_id=run_id, assigned_at=starts),
+                                 outcome(f"{run_id}-2", run_id=run_id, event_at="2026-12-20T12:00:00Z",
+                                         arrived_at="2026-12-20T12:00:00Z"))
+                payload = check_tile_data(world.data("sign_ups", "funnel")["details"])
+                self.assertEqual({"funnel_run-a", "funnel_run-b"}, set(rows_by_key(payload)))
+                self.assertIs(partial, payload["partial"])
+
     def test_reconciliation_for_another_window_marks_partial_and_withholds_cost(self):
         other = {"start": "2026-12-01T00:00:00Z", "end": "2026-12-08T00:00:00Z"}
         recon = shape("reconciliation", period=other, trusted=True, gaps=[], unmatched=[], corrections=[],
@@ -624,7 +733,7 @@ class TestF71A5GroupingsAndNotCounted(unittest.TestCase):
             assignment(1, unit_id="visit-1", arm="A", audience_tag="solo", assigned_at="2026-12-15T10:00:00Z"),
             outcome(2, unit_id="visit-1", arm="A", audience_tag="solo", outcome_key="reg-1",
                     event_at="2026-12-16T12:00:00Z", arrived_at="2026-12-16T12:00:00Z"),
-            outcome(3, unit_id="visit-9", experiment_id=None, arm=None, assigned_at=None, audience_tag="creators",
+            outcome(3, unit_id="visit-9", arm=None, assigned_at=None, audience_tag="creators",
                     outcome_key="reg-9", event_at="2026-12-17T12:00:00Z", arrived_at="2026-12-17T12:00:00Z"),
         )
         audience = rows_by_key(world.data("visitors", "audience")["details"])
@@ -643,7 +752,7 @@ class TestF71A5GroupingsAndNotCounted(unittest.TestCase):
 
     def test_a_ledger_with_outcomes_but_no_assignments_marks_visitors_not_counted(self):
         world = World()
-        world.record(outcome(1, unit_id="visit-9", experiment_id=None, arm=None, assigned_at=None,
+        world.record(outcome(1, unit_id="visit-9", arm=None, assigned_at=None,
                              outcome_key="reg-9", event_at="2026-12-16T12:00:00Z", arrived_at="2026-12-16T12:00:00Z"))
         payload = world.data("visitors", "funnel")["details"]
         self.assertEqual("not counted", payload["rows"][0]["value"])

@@ -540,7 +540,7 @@ python3 -I - "$US" <<'PY'
 import io, sys
 lines = io.open(sys.argv[1], encoding="utf-8").read().splitlines()
 start = next((i for i, l in enumerate(lines) if l.startswith("main() {")), 0)
-conv, unify, cc_end = [], None, None
+conv, unify, cc_end, again, closed = [], None, None, [], None
 for offset in range(start, len(lines)):
     stripped = lines[offset].strip()
     # The Command Center refresh end is a comment marker; read it before the
@@ -554,7 +554,14 @@ for offset in range(start, len(lines)):
         conv.append(offset + 1)
     if unify is None and code.strip().startswith("if link_shared_core_files"):
         unify = offset + 1
+    if unify and closed is None and lines[offset] == "  else":
+        closed = offset + 1
+    if "_oc_convert_again_after_unify" in code:
+        again.append(offset + 1)
 problems = []
+if not (unify and closed and len(again) == 1 and unify < again[0] < closed):
+    problems.append("U35: the second pass must be called once, only where the unify step succeeded "
+                    "(lines %s to %s), found at %s" % (unify, closed, again))
 if len(conv) != 1:
     problems.append("exactly one conversion call is required for this ordering, found %d at %s"
                     % (len(conv), conv))
@@ -575,7 +582,8 @@ if problems:
         print("FAIL u6b " + p)
     sys.exit(1)
 print("PASS u6b one conversion (line %d) after the Command Center refresh (line %d), "
-      "before the shared-file unify (line %d)" % (conv[0], cc_end, unify))
+      "before the shared-file unify (line %d); second pass inside its success branch (line %d)"
+      % (conv[0], cc_end, unify, again[0]))
 PY
 [ $? -eq 0 ] || fail=1
 

@@ -8,6 +8,7 @@ in another colour.
 """
 from __future__ import annotations
 
+import json
 import re
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
@@ -284,6 +285,21 @@ def find_changes(html, old_text, new_text, offset=None):
                                     for p, piece in zip(parts, pieces)]}
 
 
+CODE_DIFFERS = "The code that goes into Convert & Flow does not hold the same page."
+BUILD_AGAIN = "Build the page again, then make the change."
+
+
+def changed_code(before, after, code):
+    """The paste-ready code Skill 6 installs, with the page's own change in it. Every builder writes the page as that
+    code between a head and a foot, so the changed code is what now stands there. None when the page does not hold it."""
+    if not code or code not in before:
+        return None
+    head, _code, foot = before.partition(code)
+    if not after.startswith(head) or not after[len(head):].endswith(foot):
+        return None
+    return after[len(head):len(after) - len(foot)]
+
+
 def apply_changes(html, changes):
     """The HTML with every change spliced in, from the right so earlier offsets stay true."""
     result = html
@@ -293,3 +309,37 @@ def apply_changes(html, changes):
             raise ValueError("a change does not match the HTML it was planned on")
         result = result[:offset] + change["new_text"] + result[offset + len(old):]
     return result
+
+
+def same_changes(html, changes, paste):
+    """The same changes at their places in the page's paste-ready code, or None when it does not show the same words."""
+    def places(source, words):
+        return [run["start"] + found.start() for run in Page(source).runs for found in re.finditer(f"(?={re.escape(words)})", run["text"])]
+    moved = []
+    for change in changes:
+        there, here = places(html, change["old_text"]), places(paste, change["old_text"])
+        if len(there) != len(here) or change["offset"] not in there:
+            return None
+        moved.append({**change, "offset": here[there.index(change["offset"])]})
+    return moved
+
+
+def reworded(name, raw, old, new, *, still_shown):
+    """One words file of the page with a changed block of words in it. `still_shown`: the page says the old words elsewhere too."""
+    if name == "copy/public-copy.md":
+        text = raw.decode("utf-8")
+        if still_shown:
+            return f"{text.rstrip()}\n\n{new}\n".encode("utf-8")
+        lines = text.split("\n")
+        mine = [n for n, line in enumerate(lines) if line.strip() == old or f"[{old}](" in line] or [n for n, line in enumerate(lines) if old in line][:1]
+        for n in mine:
+            lines[n] = lines[n].replace(old, new)
+        return "\n".join(lines).encode("utf-8")
+    if still_shown or name not in ("copy/copy-manifest.json", "conversion-plan.json"):
+        return raw
+
+    def walk(value):
+        if isinstance(value, dict):
+            return {key: walk(item) for key, item in value.items()}
+        return [walk(item) for item in value] if isinstance(value, list) else new if value == old else value
+    return (json.dumps(walk(json.loads(raw)), indent=2, ensure_ascii=False) + "\n").encode("utf-8")

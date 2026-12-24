@@ -235,6 +235,7 @@ class Skill49Adapter:
                 raise SetError("failed", f"Skill 56's entry {job['entry_point']} is not in its folder.",
                                "missing_prerequisite", "Install or update Skill 56, then ask again.")
             answer = self.host.run_child(["bash", str(entry), "--run-dir", str(work_dir)], folder=str(work_dir),
+                                         optional_settings=("SP_CONTENT_MODEL", "SP_CONTENT_PROVIDER"),
                                          timeout_seconds=float(self.timeout))
             if answer.get("timed_out") or answer.get("exit_code") in (-1, -9, 124, 137):
                 raise SetError("unknown", "Skill 56's front door did not answer in time; read the run folder before asking again.",

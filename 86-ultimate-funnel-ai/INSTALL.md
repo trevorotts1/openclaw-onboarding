@@ -110,11 +110,13 @@ folder. Settings, secrets and other skills' folders are never written by this sk
    Exit 2 means installed with missing prerequisites and is informational. The
    prerequisites are listed by name, never by value, in `PREREQS.json`.
    Required: `python3`, `jsonschema`, Skills 6, 44 and 71 at minimum versions,
-   `GOHIGHLEVEL_API_KEY`, `GOHIGHLEVEL_LOCATION_ID`,
-   `GOHIGHLEVEL_ALLOWED_LOCATION_IDS` and `GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN`.
+   `GOHIGHLEVEL_API_KEY`, `GOHIGHLEVEL_LOCATION_ID` and
+   `GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN`.
    Optional, each with the job that needs it: the other skills in the table below,
+   `GOHIGHLEVEL_ALLOWED_LOCATION_IDS` (without it only the box's own location can be written),
    `KIE_API_KEY` for ad pictures, `MISSION_CONTROL_URL` with `MC_API_TOKEN` for
-   Command Center's approvals and board cards, and `UFA_MODEL_ROLES` for the models.
+   Command Center's approvals and board cards, `COMPANY_SLUG` (Command Center's own company
+   name for this client) for `follow_up.draft`, and `UFA_MODEL_ROLES` for the models.
    A missing optional one switches off that job only, and the engine says so by name.
    Hosting is never a prerequisite: no hosting account, no hosting token and no Skill 8.
 

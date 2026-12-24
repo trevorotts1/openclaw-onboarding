@@ -17,6 +17,7 @@ if str(TOOLS) not in sys.path:
 
 from ufa.adapters.approvals.adapter import plan_sha256  # noqa: E402
 from ufa.adapters.forms import Forms, plan_digest  # noqa: E402
+from ufa.adapters.skill44.caf import WRITE_SETTINGS  # noqa: E402
 from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
 from ufa.core.contracts.interfaces import NotAuthorized  # noqa: E402
 import ghl_form_survey_handoff as handoff  # noqa: E402
@@ -98,7 +99,7 @@ def build(test, *, world="works", child=None, binding=_DEFAULT, settings=None, s
     clock = stand_ins.Clock()
     caf = child if child is not None else FakeCaf(world)
     if settings is None:
-        settings = {"CAF_ALLOWED_LOCATION_IDS": "location-a"}
+        settings = {name: "made-up-value" for name in WRITE_SETTINGS}
     host = stand_ins.OpenClawHostStandIn(
         tmp.name, settings=settings,
         skills={44: os.path.join(tmp.name, "44-convert-and-flow-operator")} if skills else {}, child=caf)
@@ -264,15 +265,14 @@ class TestLocationWhitelistAndPermission(unittest.TestCase):
         self.assertEqual("run-a:solo", env["CAF_OBJECT_KEY"])
         self.assertEqual(bound_plan, env["CAF_PLAN_SHA256"])
         self.assertNotEqual(digest, env["CAF_PLAN_SHA256"], "the gate gets the hash the approval binds, not this plan's digest")
-        self.assertEqual("location-a", env["CAF_ALLOWED_LOCATION_IDS"])
         self.assertEqual(digest, plan_of(self, result)["plan_sha256"])
         self.assertEqual(plan_digest(command), digest, "the digest is deterministic")
 
-    def test_a_machine_without_the_location_whitelist_setting_fails_without_a_write(self):
+    def test_a_machine_without_the_accounts_own_settings_fails_without_a_write(self):
         forms = build(self, settings={})
         result = records.check("result", forms.handle(ask()))
         self.assertEqual(("failed", "unavailable"), (result["state"], result["failure_code"]))
-        self.assertIn("CAF_ALLOWED_LOCATION_IDS", result["recovery_action"])
+        self.assertIn("GOHIGHLEVEL_API_KEY", result["recovery_action"])
         self.assertEqual([], [call for call in self.caf.calls if "create" in call])
 
     def test_no_skill_44_on_the_machine_is_reported(self):

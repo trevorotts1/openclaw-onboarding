@@ -166,6 +166,12 @@ needs one. The command prints the Result as one JSON line: its `state`, `message
 to tell the owner), `details`, `recovery_action` and `next_actions`. Exit codes: `0` done or
 waiting, `3` refused, `4` failed.
 
+`offer.answer`, `audiences.decide`, `ads.choose`, `recipe.keep` and `test.give_numbers` are decided by the owner alone. Sent with no
+approval, each answers `waiting_on_owner` with an `approval_id` and the exact words, `plan`, in its details,
+and saves nothing. Show the owner those words. After the owner's yes, in Telegram, the OpenClaw chat or
+Command Center, send the same inputs again with `--approval <approval_id>`. `SKILL.md`, "What only the
+owner may decide", has the steps.
+
 For a new client the first two commands are `connect` and then `prove`, before `campaign.start`:
 
 ```bash
@@ -181,4 +187,5 @@ then on this box reads those campaigns and never writes one, and starts no new o
 move: when the box also holds pages or quizzes it says so and stops until `--campaigns-only` is added.
 
 `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the same
-record handed in twice is counted once.
+record handed in twice is counted once. A booking of an event the engine does not know yet also carries
+`event` (`title`, `starts_at`, `zone`, `owner_id`); an attendance names its booking with `booking_record_id`.

@@ -4,9 +4,11 @@ Every step is a process of its own, started from the skill folder on a scratch b
 page.install, and one payment counted twice. The test holds no engine, so only the store and the workspace on disk carry
 the campaign from one command to the next, and it reads both only after a command has ended.
 
-Real: the run script, the composition, the OpenClaw host, the store, Skill 71's write_intake.py and assemble_page.py, and
-Skill 6's page classifier, lane chooser and id record. Played by small files in the box's own skill folders, because they
-are the client's account, a browser or a second model: Skill 6's browser steps, and Skill 71's three measured checks and its look.
+Real: the run script, the composition, the OpenClaw host, the store, Skill 71's write_intake.py and assemble_page.py, its
+page checks but for what they measure in a browser, and
+Skill 6's page classifier, lane chooser and id record. F60FU3 adds the way from a new campaign to a planned page, where the
+agent answers for nobody: each decision waits for the owner's yes in Command Center's inbox. Played by small files in the box's own skill folders, because they
+are the client's account, a browser or a second model: Skill 6's browser steps, and Skill 71's browser measurements and its look.
 """
 from __future__ import annotations
 
@@ -17,7 +19,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -34,19 +39,50 @@ CLIENT, RUN, LOCATION, PAGE = "client-a", "run-a", "location-a", "run-a:solo:A"
 OWNER = "Fixture Own Your Week"  # the client's business: the design fixture's brand is filed under it, not under the client id
 FIXTURE = REPO / "shared-utils/signature_launch/design/version_b/tests/support.py"
 SKILL71, SKILL6 = "71-blackceo-signature-page", "06-ghl-install-pages"
+CONVERSION = "shared-utils/signature_launch/design/conversion"
 
-# A measured check needs a browser. The two that read the client's brand still open it: the page check the file it is
-# handed, the design check the one Skill 71's own resolver picks.
-PASSES = "print('PASS')\n"
-BRANDED = "import sys\nopen(sys.argv[sys.argv.index('--brand') + 1]).close()\n" + PASSES
-RESOLVED = "import sys, brand_colors\nopen(brand_colors.brand_path(sys.argv[1])).close()\n" + PASSES
-LOOK = '''import json, sys
+# Skill 71's three page checks are its own, but for what only a browser can measure. The page check is left with its
+# comparison of the page's words with the approved copy, and the brand file it is handed.
+REAL_CHECKS = f"import sys\nsys.path[:0] = {[str(REPO / SKILL71 / 'scripts'), str(REPO / CONVERSION)]!r}\n"
+PAGE_CHECK = REAL_CHECKS + '''import validate_page as real
 from pathlib import Path
-look = Path(sys.argv[1]) / "private/visual-check/responsive-html"
-for role, width in (("full-390", 390), ("full-1440", 1440)):
+from conversion_check import flow, read_page
+real.load_brand(sys.argv[sys.argv.index("--brand") + 1])
+page = real.norm_text(" ".join(flow(read_page(Path(sys.argv[1]).read_text(encoding="utf-8")))))
+approved = (Path(sys.argv[sys.argv.index("--run-dir") + 1]) / "copy/public-copy.md").read_text(encoding="utf-8")
+missing = [line for line in real.copy_candidates(approved) if real.norm_text(line) not in page]
+for line in missing:
+    print(f"FAIL: copy parity: public copy line missing from page: {line}")
+sys.exit(1 if missing else print("PASS"))
+'''
+DESIGN_CHECK = REAL_CHECKS + '''import validate_design as real
+real.measure = lambda page, widths: ({"phone": {"hidden_controls": 0, "embeds": 0}}, {}, {"not_read": "played"})
+real.measured_failures = lambda *measured: []
+sys.exit(real.main())
+'''
+PLAN_CHECK = REAL_CHECKS + '''import conversion_check as real
+real.measure_phone = lambda page: None
+real.PageCheck.check_phone = lambda self, phone: None
+sys.exit(real.main())
+'''
+LOOK = '''import hashlib, json, sys
+from pathlib import Path
+only = "--look-only" in sys.argv
+run, seen = Path(sys.argv[1]), [sys.argv[n + 1].split("=") for n, word in enumerate(sys.argv) if word == "--picture"]
+look = run / "private/visual-check" / ("look-only" if only else "responsive-html")
+look.mkdir(parents=True, exist_ok=True)
+for role, width in (("full-390", 390), ("full-1440", 1440)) if not only else ():
     (look / "render" / role).mkdir(parents=True, exist_ok=True)
     (look / "render" / role / f"{width}.png").write_bytes(b"\\x89PNG " + role.encode())
-(look / "round-1.json").write_text(json.dumps({"status": "passed", "average": 8.8, "failing_lines": [], "automatic_fails": []}))
+(look / "round-1.json").write_text(json.dumps({"status": "passed", "average": 8.8, "failing_lines": [], "automatic_fails": [],
+    "pictures": [{"role": role, "sha256": hashlib.sha256((run / path).read_bytes()).hexdigest()} for role, path in seen]}))
+'''
+PICTURED = '''from pathlib import Path
+VIEWPORT_HEIGHT = 0
+def main(argv):
+    out = Path(argv[argv.index("--out") + 1]); out.mkdir(parents=True, exist_ok=True)
+    (out / (argv[argv.index("--widths") + 1] + ".png")).write_bytes(b"\\x89PNG " + out.name.encode())
+    return 0
 '''
 # The client's account. It writes down each thing it is asked, and answers as F25's stand-in does.
 ACCOUNT = f'''import json, sys
@@ -93,7 +129,11 @@ def browser_cmd(*argv):
 '''
 
 
-class TestARealClientsWalk(unittest.TestCase):
+B_WORDS = {"form_headline": "Save your place for the steady week."}
+
+
+class Walk(unittest.TestCase):
+    """The scratch box, what the agent types and what the owner answers. It holds no test of its own."""
     maxDiff = None
 
     def setUp(self):
@@ -104,8 +144,9 @@ class TestARealClientsWalk(unittest.TestCase):
         (self.folder / "home").mkdir()
         self.env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.folder / "home"),
                     "OPENCLAW_ROOT": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
-        self.lay(f"{SKILL71}/scripts", {"validate_page.py": BRANDED, "validate_design.py": RESOLVED, "visual_repair.py": LOOK})
-        self.lay("shared-utils/signature_launch/design/conversion", {"conversion_check.py": PASSES})
+        self.lay(f"{SKILL71}/scripts", {"validate_page.py": PAGE_CHECK, "validate_design.py": DESIGN_CHECK, "visual_repair.py": LOOK, "render_page.py": PICTURED,
+                                        "visual_check.py": (REPO / SKILL71 / "scripts/visual_check.py").read_text(encoding="utf-8")})  # the real one, beside the played pictures
+        self.lay(CONVERSION, {"conversion_check.py": PLAN_CHECK})
         self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": SESSION, "ghl_builder.py": BROWSER})
         self.lay(f"{SKILL6}/tools/playwright_recipes", {"host.py": RECIPES})
 
@@ -133,11 +174,11 @@ class TestARealClientsWalk(unittest.TestCase):
         return fixture
 
     # ---- what the agent types -----------------------------------------------------------------------------
-    def typed(self, *words):
-        """One command, in a process of its own: it exits 0 and prints one JSON line, which is handed back."""
+    def typed(self, *words, code=0):
+        """One command, in a process of its own: it ends with this exit code and prints one JSON line, which is handed back."""
         done = subprocess.run([sys.executable, "-m", "ufa.campaign.commands.run", *words], cwd=ENGINE, env=self.env,
                               capture_output=True, text=True, timeout=300)
-        self.assertEqual((0, 1, ""), (done.returncode, len(done.stdout.splitlines()), done.stderr), done.stdout)
+        self.assertEqual((code, 1, ""), (done.returncode, len(done.stdout.splitlines()), done.stderr), done.stdout)
         return json.loads(done.stdout)
 
     def file(self, name, content):
@@ -145,11 +186,48 @@ class TestARealClientsWalk(unittest.TestCase):
         path.write_text(json.dumps(content), encoding="utf-8")
         return str(path)
 
-    def ask(self, action, inputs):
+    def ask(self, action, inputs, *more, state="done"):
         said = records.check("result", self.typed("--client", CLIENT, "--run", RUN, "--action", action, "--inputs-file",
-                                                  self.file(f"{action}.json", inputs)))
-        self.assertEqual((action, RUN, "done"), (said["action"], said["run_id"], said["state"]), said["message"])
+                                                  self.file(f"{action}.json", inputs), *more))
+        self.assertEqual((action, RUN, state), (said["action"], said["run_id"], said["state"]), said["message"])
         return said["details"]
+
+    def owners_inbox(self):
+        """Command Center's approvals inbox, played by F53's stand-in behind a real address on this machine."""
+        spec = importlib.util.spec_from_file_location("f60fu3_inbox", TESTS / "F53/_world.py")
+        played = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(played)
+        inbox = played.FakeCommandCenter(clock=lambda: datetime.now(timezone.utc))
+
+        class Door(BaseHTTPRequestHandler):
+            def answer(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
+                status, said = inbox.request(self.command, self.path, self.headers, body, None)
+                said = json.dumps(said).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(said)))
+                self.end_headers()
+                self.wfile.write(said)
+            do_GET = do_POST = answer
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Door)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env.update(MISSION_CONTROL_URL=f"http://127.0.0.1:{server.server_port}", MC_API_TOKEN=played.TOKEN)
+        return inbox
+
+    def decided(self, inbox, action, inputs, words, *kinds):
+        """Asked by the agent, said yes to by the owner in chat, asked again with that yes. Nothing is kept before the yes."""
+        before = [self.kept(kind) for kind in kinds]
+        asked = self.ask(action, inputs, state="waiting_on_owner")
+        self.assertEqual(words, asked["plan"])
+        self.assertEqual(before, [self.kept(kind) for kind in kinds], "nothing is saved before the owner's yes")
+        inbox.owner_decides(asked["approval_id"], via="chat")
+        return self.ask(action, inputs, "--approval", asked["approval_id"])
 
     # ---- what is on the disk ------------------------------------------------------------------------------
     def kept(self, kind):
@@ -159,6 +237,8 @@ class TestARealClientsWalk(unittest.TestCase):
     def workspace(self, path):
         return (self.box / "workspace" / path).read_bytes()
 
+
+class TestARealClientsWalk(Walk):
     def test_a_client_is_walked_from_an_account_to_a_counted_sale_by_the_run_script_alone(self):
         fixture = self.answered_intake()
         brand = (self.run_dir / "private/brand.json").read_bytes()
@@ -225,6 +305,45 @@ class TestARealClientsWalk(unittest.TestCase):
         said = self.typed(*count)
         self.assertEqual(("done", 0, 1), (said["state"], said["counted"], said["repeated"]))
         self.assertEqual(lines, self.kept("assignment_outcome"), "the same record again adds nothing")
+
+    def test_a_new_campaign_reaches_a_planned_page_with_the_owners_yes_and_the_run_script_alone(self):
+        fixture, inbox = self.answered_intake(), self.owners_inbox()
+        words = self.run_dir / "page/solo"  # the approved words Version B's first idea changes
+        words.mkdir(parents=True)
+        (words / "version-b-changes.json").write_text(json.dumps(B_WORDS), encoding="utf-8")
+        (words / "version-b-approved-copy.md").write_text(B_WORDS["form_headline"] + "\n", encoding="utf-8")
+        self.typed("connect", "--client", CLIENT, "--location", LOCATION, "--domain", "www.example.com",
+                   "--timezone", "America/New_York", "--currency", "USD")
+        self.ask("campaign.start", {"goal": "Fill the steady week."})
+        self.ask("offer.read_profile", {})
+
+        # the offer: one question, one answer in the owner's words, one yes
+        answers = {"offer_name": "The steady week", "primary_action": "Register", "quality_outcome": "Attended", "terms": "No card needed today.",
+                   "start_date": "2027-02-04"}
+        after = self.decided(inbox, "offer.answer", {"name": "audience_profile", "value": "Solo"}, 'The offer\'s audience_profile is "Solo"', "offer")
+        while after["next_question"]:
+            name = after["next_question"]["name"]
+            value = answers.pop(name)
+            after = self.decided(inbox, "offer.answer", {"name": name, "value": value}, f'The offer\'s {name} is "{value}"', "offer")
+        self.assertEqual(({}, True), (answers, after["confirmed"]))
+
+        # the audiences: proposed by the engine, kept by the owner
+        self.assertEqual(["solo"], [one["tag"] for one in self.ask("audiences.propose", {"request": "One page for solo owners."})["audiences"]])
+        self.assertEqual("confirmed", self.decided(inbox, "audiences.decide", {"decisions": [{"tag": "solo", "decision": "keep"}]},
+                                                   "Audiences: keep solo", "audience_set")["status"])
+        [groups] = self.kept("audience_set")
+        self.assertEqual({one["body"]["given_by"]["id"] for one in self.kept("owner_word")}, {groups["body"]["confirmed_by"]["id"]})
+        self.assertEqual(7, len(self.kept("owner_word")), "one yes for each decision")
+
+        # the ad and the planned page
+        ad = {"promise": fixture.copy_map["1"]["headline"], "offer": "The steady week"}  # the page must open with the ad's own promise
+        brief = self.ask("ads.match_page", {"supplied_ad": ad, "intent": "one product"})["ad_match_brief"]
+        self.ask("pages.plan", {"promise_id": "promise-1", "page_kind": "sales", "ad_match_brief": brief})
+        [plan] = self.kept("page_plan")
+        self.assertEqual([("solo", "solo")], [(one["tag"], one["page_key"]) for one in plan["body"]["audiences"]])
+        self.assertEqual({"run-a:main:A", PAGE, "run-a:solo:B"}, {one["record_id"] for one in self.kept("page_revision")})
+        self.assertIn(fixture.layout["id"], [one["body"]["design_record"]["layout"] for one in self.kept("page_revision")])
+        self.assertEqual([], self.kept("skill06_publish"), "it is planned: nothing is live")
 
 
 if __name__ == "__main__":

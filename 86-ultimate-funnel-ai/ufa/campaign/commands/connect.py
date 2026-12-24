@@ -24,6 +24,7 @@ DEFAULT_TIMEZONE, DEFAULT_CURRENCY, DEFAULT_IDENTITY = "UTC", "USD", "openclaw"
 TIMEZONE_CURRENCY_NOTE = ("Time zone and currency were not read from the account; UTC and USD were used. "
                           "Pass --timezone and --currency to set them.")
 COMMON = "common.json"
+AD_FIELDS = ("ad_workspace_id", "ad_account_id", "channel", "page_id", "dataset_id")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -56,6 +57,8 @@ def _parser():
     join.add_argument("--brand-id", default=None)
     join.add_argument("--binding-id", default=None)
     join.add_argument("--identity-ref", default=None)
+    for name in AD_FIELDS:  # the client's own ad accounts: an ad draft needs the first two
+        join.add_argument("--" + name.replace("_", "-"), default=None)
     prove = words.add_parser("prove", help="run the real capability probe and keep what it proves")
     prove.add_argument("--client", required=True)
     return parser
@@ -138,7 +141,8 @@ def _connect(engine, asked):
                           f"One client, one account, so workspace {asked.workspace_id} was not connected.")
         changed = {name: value for name, value in (
             ("domain", domain), ("location_name", asked.location_name), ("timezone", asked.timezone),
-            ("currency", asked.currency), ("brand_id", asked.brand_id), ("identity_ref", asked.identity_ref))
+            ("currency", asked.currency), ("brand_id", asked.brand_id), ("identity_ref", asked.identity_ref),
+            *((name, getattr(asked, name)) for name in AD_FIELDS))
             if value is not None and value != existing[name]}
         if not changed:
             return _done_binding(existing, changed=False)
@@ -152,8 +156,8 @@ def _connect(engine, asked):
         "workspace_id": asked.workspace_id or client_id, "location_id": location_id,
         "binding_id": asked.binding_id or f"binding-{location_id}", "revision": 1,
         "location_name": asked.location_name or account.get("location_name") or location_id,
-        "brand_id": asked.brand_id or client_id, "ad_workspace_id": None, "ad_account_id": None, "channel": None,
-        "domain": domain, "page_id": None, "dataset_id": None, "permitted_operations": sorted(tables.actions()),
+        "brand_id": asked.brand_id or client_id, **{name: getattr(asked, name) for name in AD_FIELDS},
+        "domain": domain, "permitted_operations": sorted(tables.actions()),
         "identity_ref": asked.identity_ref or DEFAULT_IDENTITY, "last_confirmed_at": now_text,
         "timezone": timezone or DEFAULT_TIMEZONE, "currency": currency or DEFAULT_CURRENCY})
     code = _done_binding(engine.access.add_binding(record), changed=True)

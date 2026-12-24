@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 from datetime import datetime, timezone
 
 from ufa.core.contracts import records, validate
@@ -210,7 +211,8 @@ class Personas:
         category = self._restricted(client_id, run_id, offer_body, rules_record)
         candidates, left_out = rules.audience_candidates(offer_body)
         if not candidates:
-            raise Refusal("the confirmed intake names no audience to propose; confirm who the offer is for first (F06)")
+            raise Refusal("the confirmed intake names no audience to propose; ask the owner who the offer is for, "
+                          "then send offer.answer with the name audience_profile and the groups as its value, separated by commas")
         for candidate in candidates:
             problems = rules.audience_problems(candidate, category)
             if problems:
@@ -430,11 +432,10 @@ class Personas:
         routes = self._need(self.routes, "routes")
         learning_ledger = self._need(self.learning_ledger, "learning_ledger")
         idea = learning_ledger.next_idea(client_id, page_kind, temperature)
+        if idea == "B2" and not picture_approval_id:  # a paid picture is made only on the owner's yes; without one the next idea is tested
+            idea = learning_ledger.next_idea(client_id, page_kind, temperature, not_possible=("B2",))
         if idea is None:
             raise Refusal("the learning ledger has no untested idea left for this page kind and visitor temperature")
-        if idea == "B2" and not picture_approval_id:
-            raise Refusal("Version B idea B2 makes one paid picture, which needs its own owner approval first "
-                          "(picture_approval_id is null)")
 
         at = self._at()
 
@@ -464,8 +465,10 @@ class Personas:
             a_details = run(skill71, "page.build", "page", f"{run_id}:{page_key}:A", a_inputs,
                             f"building version A of the page for {audience['name']}")
             rev_a = a_details["revision"]
-            reason = _clean(f"Second angle for {audience['name']}: {audience['angle']}." if idea == "B0"
-                            else f"Idea {idea} for {audience['name']}: {audience['angle']}.")
+            reason = (f"Second angle for {audience['name']}: {audience['angle']}" if idea == "B0"
+                      else f"Idea {idea} for {audience['name']}: {audience['angle']}")
+            # Skill 71's builder takes a reason of exactly one sentence; a name or an angle may hold more
+            reason = _clean(re.sub(r"[.!?]+([\"')”’]?)\s+", r"\1, ", reason.strip()).rstrip(".!?") + ".")
             b_inputs = {"page_key": page_key, "from_revision": rev_a, "idea": idea, "reason": reason,
                         "number_to_move": metric,
                         "picture_approval_id": picture_approval_id if idea == "B2" else None}

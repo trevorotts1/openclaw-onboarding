@@ -17,9 +17,12 @@ from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 from . import blocks, steps as step_actions
 from .bridge import Skill6Bridge, Skill6CallError, clip
-from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, SUCCESS, Ctx,
-                     check_direct, https_ok, id_ok, recipe_error, require_id, safe_name, seo_payload,
+from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, STEP_KIND, SUCCESS, Ctx,
+                     check_direct, https_ok, id_ok, read_back_split, recipe_error, require_id, safe_name, seo_payload,
                      steps_of, time_ok, utcnow)
+
+# The same words ufa.studio.quizview marks; it imports this package, so the rule is written here too.
+PLACEHOLDER_WORDS = re.compile(r"\bto\s+be\s+written\b", re.I)
 
 
 class Skill06:
@@ -108,6 +111,20 @@ class Skill06:
                                   failure_code="missing_prerequisite", retry="never",
                                   recovery="Have Skill 71 finish the look and pass it, then install the revision again.")
 
+    def _paste_code(self, ctx, body):
+        """The revision's paste-ready code. A quiz page that still carries placeholder words goes nowhere (F72-A4)."""
+        try:
+            code = self.host.fetch_file(ctx.client_id, ctx.run_id, body["paste_ready_file"]).decode("utf-8")
+        except (Refusal, UnicodeDecodeError):
+            raise Skill6CallError("refused", "The stored paste-ready code of this revision cannot be read.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Store the revision's paste-ready code again before installing it.") from None
+        if body["page_kind"] == "quiz" and PLACEHOLDER_WORDS.search(code):
+            raise Skill6CallError("refused", "The quiz still carries placeholder words marked 'to be written', so it is not "
+                                  "installed or published.", failure_code="missing_prerequisite", retry="never",
+                                  recovery="Replace the placeholder words in the quiz, then ask again.")
+        return code
+
     def _guard(self, operation, inputs):
         if operation == "pages." + "install" + "_embed":
             raise Skill6CallError("refused", "This adapter never shows a page from an outside host inside a frame.",
@@ -134,6 +151,8 @@ class Skill06:
             raise Skill6CallError("failed", "Skill 6 gave no structured answer.", failure_code="provider_refused",
                                   retry="after_reconcile", recovery="Read what Skill 6 recorded before trying again.")
         status = result.get("status")
+        if read_back_split(operation, result):
+            return result
         if status not in SUCCESS:
             raise recipe_error(operation, result)
         inner = result.get("result", {}).get("status") if isinstance(result.get("result"), dict) else None
@@ -244,6 +263,17 @@ class Skill06:
         if editor_url and "/page-builder/" in editor_url:
             start_url = f"{urlsplit(editor_url).scheme}://{urlsplit(editor_url).netloc}{urlsplit(editor_url).path}"
         return funnel_id, page_id, start_url, funnel_name
+
+    def _store_step(self, command, ctx, page_key, funnel_id, page_id):
+        """Keep the page's own funnel step, which a split test opens. Returns what is wrong, or None."""
+        try:
+            step = self.bridge.page_step(ctx.client_id, ctx.run_id, funnel_id, page_id, command["location_id"])
+        except Skill6CallError as exc:
+            return exc.message
+        if not id_ok(step.get("step_id")) or not isinstance(step.get("page_name"), str) or not step["page_name"].strip():
+            return "Convert & Flow's page list does not name this page's step."
+        self._save_state(ctx, command, STEP_KIND, f"{ctx.run_id}:{page_key}", step)
+        return None
 
     def _html_step(self, result, block):
         step = next((s for s in steps_of(result) if s.get("action") == "html" and isinstance(s.get("result"), dict)), None)
@@ -451,12 +481,7 @@ class Skill06:
         rec = self._page_revision(ctx, command)
         body = rec["body"]
         self._require_passing_look(body)
-        try:
-            code = self.host.fetch_file(ctx.client_id, ctx.run_id, body["paste_ready_file"]).decode("utf-8")
-        except (Refusal, UnicodeDecodeError):
-            raise Skill6CallError("refused", "The stored paste-ready code of this revision cannot be read.",
-                                  failure_code="missing_prerequisite", retry="never",
-                                  recovery="Store the revision's paste-ready code again before installing it.") from None
+        code = self._paste_code(ctx, body)
         prefix = ""
         if inputs.get("chooser_file") is not None:
             try:
@@ -538,7 +563,7 @@ class Skill06:
                                  readback_rel, f"{safe_name(page_key)}-{version}-r{revision}", page_id)
             pictures = self._store_live_pictures(command, ctx, rb, page_key, version, revision)
             if body.get("design_system") == 2:
-                self._look(command, ctx, page_key, version, revision, look_only=False)
+                self._look(command, ctx, page_key, version, revision, look_only=True)  # this revision is installed: looked at, never repaired
         except Skill6CallError as exc:
             note = ""
             if live and current and same_version:
@@ -557,13 +582,15 @@ class Skill06:
                       "design_system": body.get("design_system")}
         self._save_history(ctx, command, page_key, version, revision, state_body)
         self._save_current(ctx, command, page_key, version, state_body)
+        no_step = self._store_step(command, ctx, page_key, funnel_id, page_id) if version == "A" else None
 
         out_public = [{key: b[key] for key in ("name", "place", "bytes", "sha256", "receipt")} for b in out_blocks]
         details = {"page_key": page_key, "version": version, "revision": revision, "funnel_id": funnel_id,
                    "page_id": page_id, "preview_address": preview_address, "blocks": out_public,
                    "pictures": pictures, "published": False}
         message = clip(f"Installed {len(out_public)} code block(s) in Convert & Flow as a draft; the read-back passed"
-                       + (" and the live look passed." if body.get("design_system") == 2 else "."))
+                       + (" and the live look passed." if body.get("design_system") == 2 else ".")
+                       + (f" Its funnel step could not be read, so no test can start on it: install it again. {no_step}" if no_step else ""))
         return records.result_for(command, "done", message, at, details=details,
                                   object_refs=[{"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}])
 
@@ -587,6 +614,7 @@ class Skill06:
             raise Skill6CallError("refused", "Publishing is refused: the look of the live pictures has not passed.",
                                   failure_code="missing_prerequisite", retry="never",
                                   recovery="Pass the look on the live pictures before asking to publish.")
+        self._paste_code(ctx, self._page_revision(ctx, command)["body"])
         object_ref = {"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}
         grant = self.authority.check(command, "publish", object_ref)
         approval_ref = grant["approval_id"]
@@ -603,7 +631,8 @@ class Skill06:
                 raise
             raise Skill6CallError("refused", clip("Skill 6's publish gate refused: " + exc.message), failure_code="not_authorized",
                                   retry="after_owner",
-                                  recovery="Have the owner decide a publish approval that names this page and location, then ask again.") from None
+                                  recovery="If the owner's yes already names this page and location, the owner publishes the page by hand in Convert & Flow and "
+                                           "destination.save records it: Skill 6's publish gate stays shut until its first proof run.") from None
         value = self.bridge.publish_page(ctx.client_id, ctx.run_id, page_id, command["location_id"], body.get("preview_address"))
         if isinstance(value, dict) and value.get("owner_proof_run_required"):
             raise Skill6CallError("refused", clip(value.get("line") or "The first live publish is an owner-gated proof run on the owner's test list; it is not run by this build."),

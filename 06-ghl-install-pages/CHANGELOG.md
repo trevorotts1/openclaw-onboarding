@@ -1,3 +1,8 @@
+## [v27.1.123] - 2026-12-23 - media address rule, and the 999 edition's version number
+
+- A picture address on `storage.googleapis.com` counts as uploaded only when it is `https` and its path starts with `/msgsndr/` (D13FU1).
+- Why this number: the 999 edition of this skill already carries v27.1.123, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number.
+
 ## [v27.1.117] - 2026-12-12 - install QC no longer dirties the skill tree (pass-2 drift loop)
 
 - `qc-ghl-install-pages.sh` ran pytest inside the installed skill dir during the updater verification gate; pytest wrote `.pytest_cache/` into the hashed tree, so every next roll's CONTENT RECHECK reported `06-ghl-install-pages` DRIFTED, re-copied the skill, and QC recreated the cache — loop every run (final2 Mac pass 2). The QC pytest calls now pass `-p no:cacheprovider`, and `scripts/skill-content-hash.sh` excludes `*/.pytest_cache/*` on both sides (same class as `*/__pycache__/*` and `*/working/*`). Shipped content stays fully hashed; tamper still detected. Repo-locked version markers (`skill-version.txt`, `SKILL.md`) unchanged — batch merger owns the onboarding version bump.
