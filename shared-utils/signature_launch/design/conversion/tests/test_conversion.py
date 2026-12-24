@@ -419,6 +419,15 @@ class Page(RunCase):
             "again.</p>")
         self.assertEqual(self.failures(html, plan), [])
 
+    def test_a6_the_visitor_questions_choices_do_not_compete(self):
+        plan = self.plan()
+        choice = '<a href="https://pages.example.test/teams">Teams</a>'
+        block = f'<section data-block="question-block" data-section="question"><h2>Who are you?</h2>{choice}</section>'
+        html = self.page(plan)
+        first = html.index("</section>") + len("</section>")
+        self.assertEqual(self.failures(html[:first] + block + html[first:], plan), [])
+        self.assertFails(self.failures(html[:first] + block.replace("question-block", "any") + html[first:], plan), "a second action competes")
+
     def test_a6_a_main_button_with_no_reassurance_line_fails(self):
         self.make_run(temperature="hot")
         plan = self.plan()
