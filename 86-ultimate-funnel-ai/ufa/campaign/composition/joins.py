@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import Conflict, LostLease, NoClient, NotAvailable, Refusal
 from ufa.experiments.backlog import Recommendations
-from ufa.journeys.events.ledger import APPOINTMENT
+from ufa.journeys.events.ledger import APPOINTMENT, EVENT
 from ufa.journeys.forms import intake as form_intake, restrictions
 from ufa.journeys.payments import ledger as payment_ledger
 from ufa.measurement.metrics import BusinessMetrics
@@ -24,6 +24,9 @@ from ufa.reports.compose import ReportComposer, previous_week
 LEDGER_FILE = ("shared-utils", "signature_launch", "design", "learning", "learning_ledger.py")
 CONFIRMED = ("confirmed", "attended")
 KINDS = ("sign_up", "payment", "booking", "attendance")
+# A playbook's own word for the result that shows quality, and the counted record that proves it.
+# shortcut: nothing counts a workshop's `proposal` or the generic `quality_check`, so such a test waits; add their record when one is counted.
+QUALITY_RECORD = {"purchase": "sale", "qualified_call": "attendance", "attended_tour": "attendance"}
 # The id each record carries from the account it came from: the same id twice is the same record.
 OWN_ID = {"sign_up": "source_record_id", "payment": "event_id", "booking": "booking_record_id", "attendance": "source_record_id"}
 HANDED_OVER = "convert_and_flow_records"  # the host's own reader of what Convert & Flow hands over, when it has one
@@ -79,16 +82,26 @@ class Counting:
         return taken
 
     def booking(self, booking):
-        """Book one appointment (F29) and count it once."""
+        """Book one appointment (F29) and count it once. The first booking of a start brings that start with it:
+        `event`, an object with its title, starts_at, zone and owner_id."""
+        event = booking.get("event")
+        if event is not None and not isinstance(event, dict):
+            raise Refusal("the event of a booking is an object with its title, starts_at, zone and owner_id")
         with self.store.transaction(booking["client_id"]):
+            if event and not self.store.get(booking["client_id"], EVENT, booking.get("event_id") or "none"):
+                self.events.create_event({**event, **{name: booking.get(name) for name in (*records.SCOPE, "event_id")}})
             taken = self.events.book(booking)
             if taken["state"] in ("confirmed", "re_entry"):
                 self._appointment(booking["client_id"], taken["appointment_id"], "booking", "confirmed", booking["booking_source"])
         return taken
 
     def attendance(self, mark):
-        """Record who came (F29), from a source that is not the booking, and count it once."""
+        """Record who came (F29), from a source that is not the booking, and count it once. A mark may name the
+        appointment by the account's own `booking_record_id`: the appointment's id is known to the engine alone."""
         with self.store.transaction(mark["client_id"]):
+            if "appointment_id" not in mark and mark.get("booking_record_id"):
+                mark = {**mark, "appointment_id": next((one["record_id"] for one in self.store.find(mark["client_id"], APPOINTMENT, run_id=mark["run_id"])
+                                                        if one["body"]["booking_record_id"] == mark["booking_record_id"]), None)}
             taken = self.events.record_attendance(mark)
             if not taken["duplicate"]:
                 self._appointment(mark["client_id"], taken["appointment_id"], "attendance", taken["state"], mark["attendance_source"])
@@ -115,6 +128,10 @@ class Counting:
             for line in last.values():
                 if line["unit_id"] in old:
                     mature[line["outcome_kind"]] = mature.get(line["outcome_kind"], 0) + (line["status"] in CONFIRMED)
+            quality = experiment["quality"]["metric"]
+            for word, kind in ((metric, "registration"), (quality, QUALITY_RECORD.get(quality))):  # the sign-up is every page's own result
+                if kind in mature:
+                    mature[word] = mature[kind]
             counts[row["version"]] = records.check_shape("outcome_counts", {
                 "assigned": row["visits"], "by_kind": {metric: row["sign_ups"]}, "unattributed": 0,
                 "mature_by_kind": mature if lines is not None else None})
@@ -149,9 +166,20 @@ def count_record(counting, store, kind, record, *, scope=None):
     return counting.attendance(record)
 
 
+def split_reading(result):
+    """F42's read of Convert & Flow's own count of one test, as F37 checks a source; None when nothing was counted."""
+    details = result["details"]
+    if result["state"] != "done" or details["source"] == "not_counted":
+        return None
+    counted = [line["sign_ups"] for line in details["numbers"]]
+    return {"read_at": details["read_at"], "total": None if None in counted else sum(counted), "spend": None, "ids": [],
+            "given_by_owner": details["source"] == "given_by_owner"}
+
+
 class Sources:
     """F37's daily check, with the sources a campaign really uses: Convert & Flow until a live reader
-    exists (not connected: no count from it, and never the engine's own ledger read back as its answer),
+    exists (not connected: no count from it, and never the engine's own ledger read back as its answer;
+    a test's decision hands in the count of its own split, which was read from Convert & Flow),
     payments once it has taken one, and Meta when an ad channel of its binding is Meta. A source it does
     not use would stay missing and hold back every decision."""
 
@@ -166,19 +194,21 @@ class Sources:
         self._more[name] = (read, kind)
         self._made.clear()
 
-    def reconcile(self, client_id, run_id, period):
+    def reconcile(self, client_id, run_id, period, *, convert_and_flow=None):
         if not isinstance(client_id, str) or not client_id.strip():
             raise NoClient("no client is named")
         campaign = self.store.get(client_id, "campaign", run_id)
         channels = {b["channel"] for b in self.store.find(client_id, "binding") if campaign and b["location_id"] == campaign["location_id"]}
         used = (bool(self.store.find(client_id, payment_ledger.KIND_TRANSACTION, run_id=run_id)), "meta" in channels)
+        if convert_and_flow:
+            return self._reconciler(*used, convert_and_flow=convert_and_flow).reconcile(client_id, run_id, period)
         if used not in self._made:
             self._made[used] = self._reconciler(*used)
         return self._made[used].reconcile(client_id, run_id, period)
 
-    def _reconciler(self, payments, meta):
+    def _reconciler(self, payments, meta, convert_and_flow=None):
         made = Reconciler(now=self.now, store=self.store)
-        made.register_source("convert_and_flow", self._not_connected, authoritative=True)
+        made.register_source("convert_and_flow", (lambda *_: convert_and_flow) if convert_and_flow else self._not_connected, authoritative=True)
         if payments:  # the payment processor is the system of record for sales, as Convert & Flow is for sign-ups
             payment_ledger.register_source(SimpleNamespace(register_source=partial(made.register_source, authoritative=True)),
                                            self.store, now=self.now)

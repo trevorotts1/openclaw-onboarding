@@ -118,6 +118,24 @@ python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --
 - The script goes to the same dispatcher chat and Command Center use, with no model call and no
   network of its own.
 
+### What only the owner may decide
+
+The engine speaks for the agent, so three actions are decided by the owner alone: `offer.answer`,
+`audiences.decide` and `recipe.keep`. Send the action first with no approval. Nothing is saved: the
+Result is `waiting_on_owner`, and its `details` hold the `approval_id` and, in `plan`, the exact words.
+
+1. Show the owner the words in `plan`, all of them and unchanged, also when they are long (up to 2,500
+   characters), and the code: the first 6 characters of the `approval_id`.
+2. The owner says yes in Telegram or the OpenClaw chat ("yes" and the code), or on the approval in
+   Command Center. For a yes in chat, hand over the owner's real message:
+   `python3 ../shared-utils/owner_approval/owner_approval.py chat-decision --request-id <approval_id> --decision approve --channel telegram|webchat --source-message-ref <channel>:<chat>:<message>`.
+   A yes on another channel does not open these three; ask for it in Command Center.
+3. Send the same action with the same inputs again, with `--approval <approval_id>`.
+
+Never write the yes yourself. A yes is for those words, that campaign and that version, and it is used
+once: when the words, the offer or the proposed audiences changed, send the action with no approval and
+ask again. One decision at a time, because each saved answer makes a new version of the offer.
+
 Four other forms of the same command:
 
 ```bash
@@ -128,13 +146,30 @@ python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 ```
 
 - `connect` stores the client's one Convert & Flow account as its binding. It is the first command
-  for a new client.
+  for a new client. An ad draft also needs the client's own PLAi workspace and ad account: add
+  `--ad-workspace-id`, `--ad-account-id` and `--channel` (and `--page-id`, `--dataset-id` where the
+  channel has them), now or by running `connect` again.
 - `prove` runs the capability proof over Skill 6 and stores what each operation allows. It is the
   second command for a new client, before `campaign.start`.
 - `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the JSON
-  file holds the record, and the same record handed in twice is counted once.
+  file holds the record, and the same record handed in twice is counted once. A booking of an event
+  the engine does not know yet also carries `event` (`title`, `starts_at`, `zone`, `owner_id`), and an
+  attendance names its booking with `booking_record_id`.
+- When Skill 6 cannot read a split test's numbers, `test.give_numbers` takes the two lines of Convert
+  & Flow's Stats tab from the owner.
 - `move` moves the company's campaigns from this box into the app, once, before the company is switched
   on there. It copies and never deletes, and is safe to run again; afterwards this box writes none of them.
+
+Three steps put an agent's own work on record, and the next step waits for them:
+
+- `full_funnel.start` is the CEO's alone: send it with `--agent ceo`.
+- `full_funnel.mark` says how one stage P0 to P5 ended (`stage`, `status`, and the `result_ref` file in
+  the run folder). The work order names the status the next stage waits for.
+- `follow_up.review` keeps the independent review of a drafted follow-up (`page_key`, `review`): a
+  different model from the builder's, and Skill 44's quality report. `follow_up.turn_on` needs it.
+
+A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
+`page.unlock` (`page_key`).
 
 ## Long-run rule
 

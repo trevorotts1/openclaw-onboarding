@@ -73,7 +73,8 @@ class TestWhatIsSaved(World):
         self.assertEqual(["recipe.keep"], [n["action"] for n in self.page(5, page_key="creators")["next_actions"]])
         self.assertEqual([], self.store.find("client-a", "recipe"), "offered is not kept")
         self.assertNotIn("next_actions", self.page(6), "it is offered once")
-        self.do("recipe.keep", 31, state="refused", inputs={"request_key": "request-5"}, principal={"kind": "agent", "id": "agent-1"})
+        self.do("recipe.keep", 31, state="waiting_on_owner", inputs={"request_key": "request-5"}, principal={"kind": "agent", "id": "agent-1"})
+        self.assertEqual([], self.store.find("client-a", "recipe"), "an agent only gets the owner asked")
         kept = self.do("recipe.keep", 32, inputs={"request_key": "request-5"})["details"]["recipe_id"]
         self.assertEqual([kept], [r["record_id"] for r in self.store.find("client-a", "recipe")])
 

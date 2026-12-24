@@ -375,12 +375,12 @@ class Store:
 
         return self._run_write(client_id, write)
 
-    def claim_job(self, client_id, runner, seconds, *, run_id=None, doer=None):
+    def claim_job(self, client_id, runner, seconds, *, run_id=None, doer=None, job_id=None):
         client_id = self._client_of(client_id)
 
         def write():
             self._expire_jobs(client_id)
-            row = self._execute(queries.CLAIMABLE_JOB, (client_id, run_id, run_id, doer, doer)).fetchone()
+            row = self._execute(queries.CLAIMABLE_JOB, (client_id, run_id, run_id, doer, doer, job_id, job_id)).fetchone()
             if row is None:
                 return None
             job = records.decode("job", row["text"])

@@ -4343,6 +4343,13 @@ zhe_conversion_pending() {
      && "$(jq -r '.completed // empty' "$_receipt" 2>/dev/null)" == "true" ]] && return 1
   return 0
 }
+# zhe_only_board_fails: true when every [FAIL] line of ZHE_OUT is the Command Center board check or its
+# join, the two the converter's re-head repairs (U35). Any other failing line, however shaped, is not.
+zhe_only_board_fails() {
+  local _names
+  _names="$(printf '%s\n' "$ZHE_OUT" | sed -n 's/^ *\[FAIL\] *\([^:]*\).*/\1/p')"
+  [[ -n "$_names" ]] && ! grep -qvxE 'command_center_board(_join)?' <<<"$_names"
+}
 log "INFO" "phase=7z zhe-gate: starting"
 ZHE_PROVER=""
 for _cand in \
@@ -4373,11 +4380,13 @@ else
     # Blocking BY DEFAULT (Issue #6): ZHE_ENFORCE unset behaves as =1. The only way
     # to reach the FINAL block with a failed ZHE gate is the explicit ZHE_ENFORCE=0
     # escape hatch — the FINAL fail-closed stamp then surfaces it as done-degraded.
-    if [[ "$UPDATE_ONLY" == "true" && "${OC_CONVERT_RUNS_NEXT:-0}" == "1" ]] && zhe_conversion_pending; then
+    if [[ "$UPDATE_ONLY" == "true" && "${OC_CONVERT_RUNS_NEXT:-0}" == "1" ]] && { zhe_conversion_pending || zhe_only_board_fails; }; then
       # Item 45: the updater refreshes the Command Center BEFORE core-company-convert, and the
       # core heads this gate demands exist only after it. Defer ONLY for the updater (it sets
       # OC_CONVERT_RUNS_NEXT=1 and re-runs this prover right after its converter, exit 2 on FAIL).
-      log "WARN" "phase=7z zhe-gate: DEFERRED -- box not consolidated yet; the updater converter runs next"
+      # U35: a converted box whose board lost its heads is the same case: failing here kept the
+      # converter that re-heads the board from ever running.
+      log "WARN" "phase=7z zhe-gate: DEFERRED -- box not consolidated yet, or only its board checks fail; the updater converter runs next"
       [[ -f "$STATE_FILE" ]] && state_set ".zheGateStatus = \"deferred-until-conversion\""
     elif [[ "${ZHE_ENFORCE:-1}" == "1" ]]; then
       fail_install "phase=7z: ZERO HUMAN EXPERIENCE acceptance gate failed (ZHE_ENFORCE=1 default, prove-zhe rc=$ZHE_RC)"

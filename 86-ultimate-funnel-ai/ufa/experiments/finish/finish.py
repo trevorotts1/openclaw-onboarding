@@ -35,6 +35,8 @@ from typing import Any, Dict, List, Optional
 from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import (Conflict, NoClient, NotAuthorized, NotAvailable, Refusal,
                                            StaleRevision)
+from ufa.adapters.skill06 import blocks
+from ufa.experiments.native_split import capture_file, step_facts
 
 MODULE = "finish"
 ACTION_END = "finish.end"
@@ -457,7 +459,11 @@ class Finish:
                                     {"kind": "experiment", "id": experiment_id, "revision": experiment["revision"]})
 
     def _child_command(self, command: Dict[str, Any], experiment: Dict[str, Any],
-                       context: Dict[str, Any]) -> Dict[str, Any]:
+                       context: Dict[str, Any], capture: str) -> Dict[str, Any]:
+        facts, missing = step_facts(self.store, command, experiment, context["destination"])
+        if missing:
+            raise _Refuse("missing_prerequisite", "This page's own funnel step is not fully known, so nothing was changed.",
+                          retry="after_reconcile", recovery="Install version A through Skill 6 again; missing: " + ", ".join(missing) + ".")
         suffix = ":finish"
         child = {
             "schema_version": records.SCHEMA_VERSION,
@@ -471,10 +477,8 @@ class Finish:
             "target": {"kind": "experiment", "id": experiment["experiment_id"]},
             "expected_revision": experiment["revision"],
             "inputs": {"operation": "funnels.split_finish", "operation_inputs": {
-                "request": "stop_and_keep", "page_key": context["page_key"],
-                "control_page_id": context["control_page_id"], "variant_page_id": context["variant_page_id"],
-                "keep": context["keep"], "kept_page_id": context["kept_page_id"],
-                "loser_stored_sha256": context["loser_sha256"],
+                **facts, "control_page_id": context["control_page_id"], "variant_page_id": context["variant_page_id"],
+                "keep": context["keep"], "loser_stored_sha256": context["loser_sha256"], "capture_file": capture,
             }},
             "approval_refs": list(command["approval_refs"]),
         }
@@ -579,7 +583,7 @@ class Finish:
         locked = getattr(self.recovery, "switches_locked", None)
         if callable(locked) and locked(client_id, run_id, page_key):
             raise _Refuse("conflict", "Further switches on this page are locked after a failed restore; read the live page and settle it first.",
-                          retry="after_reconcile", recovery="Read the live page and settle the failed restore before finishing the test.")
+                          retry="after_reconcile", recovery="Read the live page and settle the failed restore, then send page.unlock and finish the test.")
 
         if keep == "B":
             latest_a = self._page_revision(client_id, run_id, f"{run_id}:{page_key}:A")
@@ -705,7 +709,7 @@ class Finish:
                 "error": got.get("error"), "address": got.get("address") or address}
 
     def _verify_readback(self, context: Dict[str, Any], winner_body: Dict[str, Any],
-                         winner_bytes: bytes) -> Dict[str, Any]:
+                         winner_code: bytes) -> Dict[str, Any]:
         read = self._read(context["address"])
         status = read.get("status")
         served = read.get("body") or ""
@@ -714,8 +718,13 @@ class Finish:
         if not traffic:
             detail = read.get("error") or (f"status {status}" if status is not None else "no answer")
             problems.append(f"The page did not answer at its own address ({detail}).")
-        code_text = winner_bytes.decode("utf-8", "replace")
-        content = bool(_squash(code_text)) and _squash(code_text) in _squash(served)
+        # The page holds the paste-ready code in the code blocks F25 cut it into, with the builder's own markup between them.
+        try:
+            parts = [block["code"] for block in blocks.plan_blocks(winner_code.decode("utf-8", "replace"), context["page_key"])["blocks"]]
+        except Refusal:
+            parts = []
+        served_text = _squash(served)
+        content = bool(parts) and all(_squash(part) in served_text for part in parts)
         if not content:
             problems.append("The page that answered does not carry the promoted revision's code.")
         form_id = winner_body.get("form_id")
@@ -804,7 +813,7 @@ class Finish:
 
         # An answer that never came is reconciled by reading the live page before anything is sent again.
         if finish is not None and finish["body"].get("state") in ("stopping", "unknown"):
-            verification = self._verify_readback(context, context["winner"], context["winner_bytes"])
+            verification = self._verify_readback(context, context["winner"], context["winner_paste_bytes"])
             if not verification["verified"]:
                 raise _Refuse("conflict",
                               "The earlier finish outcome is still unknown and the live page does not show the kept version yet; nothing was sent again.",
@@ -821,7 +830,7 @@ class Finish:
                                          read_back_at=verification["read_at"], evidence_kept=kept)
 
         if args.get("operator_confirmed"):
-            verification = self._verify_readback(context, context["winner"], context["winner_bytes"])
+            verification = self._verify_readback(context, context["winner"], context["winner_paste_bytes"])
             payload = {"kind": "finish_evidence", "experiment_id": experiment_id, "page_key": context["page_key"],
                        "keep": keep, "release_id": args["release_id"], "operator_confirmed": True,
                        "verification": verification, "at": self._at()}
@@ -846,8 +855,11 @@ class Finish:
                 command, experiment, keep, page_ids,
                 reason="Skill 6's adapter is not connected, so the split cannot be stopped here; follow the by-hand steps.")
 
+        capture = capture_file(self.store, client_id)
+        if capture is None:
+            return self._waiting_operator_required(command, experiment, keep, page_ids)
+        child = self._child_command(command, experiment, context, capture)
         stopping = self._put_finish(command, finish, self._finish_body(command, experiment, context, "stopping"))
-        child = self._child_command(command, experiment, context)
         try:
             answer = self.skill06.handle(child)
         except Refusal as exc:
@@ -886,7 +898,7 @@ class Finish:
                     "Skill 6 did not confirm the kept page id, so the winner was not promoted.",
                     "Read the split step in Convert & Flow and reconcile the kept page id before finishing again.",
                     payload=payload)
-            verification = self._verify_readback(context, context["winner"], context["winner_bytes"])
+            verification = self._verify_readback(context, context["winner"], context["winner_paste_bytes"])
             payload = {"kind": "finish_evidence", "experiment_id": experiment_id, "page_key": context["page_key"],
                        "keep": keep, "release_id": args["release_id"], "child_state": "done",
                        "verification": verification, "at": self._at()}

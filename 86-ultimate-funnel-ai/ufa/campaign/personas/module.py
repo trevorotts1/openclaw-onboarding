@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 from datetime import datetime, timezone
 
 from ufa.core.contracts import records, validate
@@ -464,8 +465,10 @@ class Personas:
             a_details = run(skill71, "page.build", "page", f"{run_id}:{page_key}:A", a_inputs,
                             f"building version A of the page for {audience['name']}")
             rev_a = a_details["revision"]
-            reason = _clean(f"Second angle for {audience['name']}: {audience['angle']}." if idea == "B0"
-                            else f"Idea {idea} for {audience['name']}: {audience['angle']}.")
+            reason = (f"Second angle for {audience['name']}: {audience['angle']}" if idea == "B0"
+                      else f"Idea {idea} for {audience['name']}: {audience['angle']}")
+            # Skill 71's builder takes a reason of exactly one sentence; a name or an angle may hold more
+            reason = _clean(re.sub(r"[.!?]+([\"')”’]?)\s+", r"\1, ", reason.strip()).rstrip(".!?") + ".")
             b_inputs = {"page_key": page_key, "from_revision": rev_a, "idea": idea, "reason": reason,
                         "number_to_move": metric,
                         "picture_approval_id": picture_approval_id if idea == "B2" else None}
