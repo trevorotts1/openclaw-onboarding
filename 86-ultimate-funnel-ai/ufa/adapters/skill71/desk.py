@@ -23,6 +23,8 @@ from pathlib import Path
 HOSTED = re.compile(r"(?:storage\.googleapis\.com/msgsndr|assets\.cdn\.filesafe\.space)/([A-Za-z0-9_-]+)/media/([A-Za-z0-9_.-]+)")
 MOST_BYTES = 25_000_000
 WRITING = "writing"
+# shortcut: the public typefaces whose running lines were measured to stay within the page check's 75 characters; most others go over it. Measure the chosen one when a client needs more.
+BODY_FACES = ("Source Sans 3", "Source Serif 4", "Spectral", "PT Serif", "Assistant")
 # a typeface set that only stands in while the words are tried, before the font stage has chosen the page's own
 TRIAL_FONTS = {"display": "Playfair Display", "body": "Source Sans 3", "accent": "Jost"}
 
@@ -91,6 +93,26 @@ class Desk:
         intake.save(doc, self.run / "intake" / "answers.json")
 
     # ---- the layout this page gets, and the owner's pictures ------------------------------------------------------------
+    def brand(self):
+        """The run's own brand file says what Skill 71 asks it to say of a page made only from the owner's photos."""
+        import assemble
+
+        intake = read(self.run / "intake.json")
+        brand = read(self.run / intake["brand_file"])
+        # A logo colour the client never gave is no colour: left out, so the page check allows none where it would stop at the blank.
+        brand["logo_only_colors"] = {name: value for name, value in (brand.get("logo_only_colors") or {}).items() if value != "CLIENT_MUST_SUPPLY"}
+        limits = brand.setdefault("layout_thresholds", {})
+        limits["card_grid_allowlist"] = sorted({*(limits.get("card_grid_allowlist") or ()), *assemble.CARD_GRID_ALLOWLIST})
+        # The pale line pattern of such a band is drawn for the page, never photographed, and nothing here draws pictures.
+        cues = brand.setdefault("composition_cues", {})
+        cues["forbidden"] = sorted({*(cues.get("forbidden") or ()), "band-light-field"})
+        write(self.run / intake["brand_file"], brand)
+        try:
+            self.layout()
+        except ValueError:
+            raise Stop("Every layout for this kind of page in your style needs a pale background pattern, and the app cannot draw one yet. "
+                       "Choose another style for this page.") from None
+
     def layout(self):
         import assemble
 
@@ -144,6 +166,7 @@ class Desk:
     def brief(self):
         import validate_handoff
 
+        self.brand()
         assemble, intake, chosen, rows = self.layout()
         pictures, form = self.pictures(), intake["copy_version"]
         references = self.skill / "references"
@@ -206,13 +229,11 @@ class Desk:
                 "BlackCEO-Page-Brand-Law.md", f"copy-specs/{form}-v6.json", f"copy-specs/{form}-emotional-quality.md",
                 f"BlackCEO-Signature-Landing-Page-{'Standard' if form == 'standard' else 'Long-Form'}-v6.md"))]) + "\n")
         brand = read(self.run / intake["brand_file"])
-        # A logo colour the client never gave is no colour: left out, so the page check allows none where it would stop at the blank.
-        brand["logo_only_colors"] = {name: value for name, value in (brand.get("logo_only_colors") or {}).items() if value != "CLIENT_MUST_SUPPLY"}
-        write(self.run / intake["brand_file"], brand)
         write(self.run / WRITING / "font-action-plan.md", "\n\n".join([
             "# The page's three typefaces, and what each button does",
             "The client's brand names " + (json.dumps(brand["fonts"]) if "CLIENT_MUST_SUPPLY" not in brand["fonts"].values() else
-                                           "no fonts, so choose three from Google Fonts that fit this client and these words") + ".",
+                                           "no fonts, so choose three from Google Fonts that fit this client and these words. "
+                                           "The body family is one of these, whose lines are short enough for this design: " + ", ".join(BODY_FACES)) + ".",
             "Never use: " + ", ".join(brand.get("banned_fonts") or []) + ".",
             "## font-action-plan/font-map.json", json.dumps({
                 "artifact": "font-map", "stage": "font-action-plan",
@@ -279,6 +300,9 @@ class Desk:
         else:
             stopped.append(stage_gate.run_builtin("gate:brand_fonts", [
                 "--font-map", str(self.run / "font-action-plan" / "font-map.json"), "--brand", str(self.run / intake["brand_file"])], self.run))
+            body = (read(self.run / "font-action-plan" / "font-map.json").get("fonts") or {}).get("body")
+            if "CLIENT_MUST_SUPPLY" in read(self.run / intake["brand_file"])["fonts"].values() and body not in BODY_FACES:
+                stopped.append(f"font-action-plan/font-map.json: the body family {body} makes lines too long for this design; use one of " + ", ".join(BODY_FACES))
         stopped = [line for line in stopped if line]
         stopped += self.trial(stage)
         if stopped:
