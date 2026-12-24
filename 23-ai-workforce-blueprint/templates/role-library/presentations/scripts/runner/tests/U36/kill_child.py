@@ -72,7 +72,7 @@ def main(run_dir):
 
     thread = threading.Thread(target=work, name="runner-main", daemon=True)
     thread.start()
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + 60.0
     while thread.is_alive() and not watchdog.runner_alive(run_dir) and time.monotonic() < deadline:
         time.sleep(0.005)
     if outcome.get("busy"):

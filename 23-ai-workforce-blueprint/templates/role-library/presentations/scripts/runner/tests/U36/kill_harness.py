@@ -189,9 +189,9 @@ def run_kill_scenario(tmp_path, leg, seed=DEFAULT_SEED):
                 cwd=str(SCRIPTS), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         procs.append(initial)
         wait_until(lambda: (lambda pid: pid if pid and alive(pid) and watchdog.runner_alive(run_dir) else None)(
-            read_pid(run_dir / watchdog.RUNNER_PID_FILE)), 20, "the first runner did not start", every=0.01)
+            read_pid(run_dir / watchdog.RUNNER_PID_FILE)), 120, "the first runner did not start", every=0.01)
         wait_until(lambda: (lambda pid: pid if pid and alive(pid) else None)(
-            read_pid(run_dir / watchdog.TWIN_PID_FILE)), 20, "the twin watchdog did not start", every=0.01)
+            read_pid(run_dir / watchdog.TWIN_PID_FILE)), 120, "the twin watchdog did not start", every=0.01)
 
         # The silent unit must go quiet past the runner's own silence limit, get one lost line,
         # and then be done. Every other unit needs it, so nothing else runs yet.

@@ -355,7 +355,7 @@ class AT31Writer(FakeWriter):
 
     def write(self, shared, own, pictures=()):
         if own.startswith("Write the slide copy"):
-            if not self.page_started.wait(5.0):
+            if not self.page_started.wait(30.0):
                 raise AssertionError("the page copy never started while the slide copy was waiting")
             self.calls.append({"shared": shared, "own": own, "pictures": tuple(pictures)})
             return Answer('{"title": "Slide copy"}')

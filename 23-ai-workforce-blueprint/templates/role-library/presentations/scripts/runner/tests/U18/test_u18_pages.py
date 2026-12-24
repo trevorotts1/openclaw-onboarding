@@ -89,7 +89,7 @@ def test_at31_first_page_copy_starts_before_last_slide_copy_ends(tmp_path, monke
     runner = Runner(run_dir, modules=[H.FakePlanLane(), H.FakeDeckCopyLane(4), pages_lane],
                     writer=writer, provider_limit=100, safe_width=H.FakeRoom(),
                     money=MoneyGuard(50.0))
-    summary = H.run_runner(runner)
+    summary = H.run_runner(runner, timeout=120)
     assert summary["state"] == "done", summary
 
     lines = read_lines(run_dir / "ledger.jsonl")

@@ -2,6 +2,7 @@
 
 Reads plan/outline.json from the run folder. Starts its own twin when it takes the run lock.
 """
+import fcntl
 import json
 import os
 import sys
@@ -18,6 +19,31 @@ from runner.ledger import read_lines  # noqa: E402
 from runner.run_folder import RunBusy, RunFolder  # noqa: E402
 
 
+def _read_lines(path):
+    """Whole lines only: ignore just a last line with no line end (writer killed mid-write); a broken line earlier fails."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return []
+    if raw and not raw.endswith(b"\n"):
+        raw = raw[: raw.rfind(b"\n") + 1]
+    return [json.loads(line) for line in raw.splitlines() if line.strip()]
+
+
+def _append_line(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            os.ftruncate(fd, os.pread(fd, size, 0).rfind(b"\n") + 1)  # drop the torn tail before appending
+        if os.write(fd, data) != len(data):
+            raise OSError("short write on the fake calls log")
+    finally:
+        os.close(fd)
+
+
 class FakeKie:
     """Remembers every call in a file in the run's fake service folder, so it outlives a killed runner."""
 
@@ -25,14 +51,11 @@ class FakeKie:
         self.root = Path(root)
 
     def calls(self, op, unit=None):
-        path = self.root / "calls.jsonl"
-        lines = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        lines = _read_lines(self.root / "calls.jsonl")
         return [line for line in lines if line["op"] == op and unit in (None, line["unit"])]
 
     def _note(self, **call):
-        self.root.mkdir(parents=True, exist_ok=True)
-        with open(self.root / "calls.jsonl", "a") as fh:
-            fh.write(json.dumps(call) + "\n")
+        _append_line(self.root / "calls.jsonl", (json.dumps(call) + "\n").encode("utf-8"))
 
     def start(self, unit, tag):
         task_id = uuid.uuid4().hex
