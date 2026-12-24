@@ -161,6 +161,7 @@ const state = {
   agnesRemembered: "unknown",   // session.agnes_remembered — "yes", "no", "unknown"
   agnesProgress: null,          // session.agnes_progress — the Agnes job's record
   locked: false,
+  editingFromPlan: false, // U20 — a question opened from a plan line returns to the plan
   sending: false,       // Lock it in is in flight — a second tap sends nothing
   orderId: null,        // S75-071 — ONE id for the recap on screen, until accepted
   // U-Z11 — the order a "Continue" on a needs_you order came from. Locking in
@@ -744,6 +745,7 @@ function personalLink() {
 function setPage(id) {
   state.page = id;
   state.note = "";
+  if (id !== "questions") state.editingFromPlan = false;
   render();
   const { key } = readHash();
   const params = new URLSearchParams();
@@ -973,6 +975,7 @@ async function advance() {
 async function startOrder() {
   // A new order starts from nothing of the last one — its photos included.
   state.continueFrom = null;
+  state.editingFromPlan = false;
   state.uploadIds = [];
   state.uploadLines = [];
   await loadQuestions();
@@ -1425,6 +1428,9 @@ async function confirmAnswer(q, edit) {
     render();
     return;
   }
+  // U20 — a question opened from a plan line comes back to the plan with the
+  // new answer, instead of walking on through the questions it did not open.
+  if (state.editingFromPlan) { setPage("recap"); return; }
   const next = state.visible.indexOf(q) + 1;
   if (next >= state.visible.length) { setPage("recap"); return; }
   state.qIndex = next;
@@ -1530,7 +1536,9 @@ function pageCard(list) {
     el("div", { class: "actions" }, [
       green,
       next,
-      i > 0
+      state.editingFromPlan
+        ? secondary("Back", () => { state.note = ""; setPage("recap"); })
+        : i > 0
         ? secondary("Back", () => { state.note = ""; state.qIndex = i - 1; render(); })
         : secondary("Home", () => setPage("start")),
     ].filter(Boolean)),
@@ -1632,9 +1640,158 @@ function pageQuestions() {
     el("div", { class: "actions" }, [
       i > 0
         ? secondary("Back", () => { state.note = ""; state.qIndex = i - 1; render(); })
-        : secondary("Home", () => setPage("start")),
+        : secondary("Home", () => setPage("start")),   // legacy non-card recap path
       primary(i + 1 >= list.length ? "Read the recap" : "Next", () => advance()),
     ]),
+  ].filter(Boolean);
+}
+
+// ── U20 — the plan screen: the whole order in plain words ───────────────────
+// R-UI-1. Every visible question has at least one tappable line; tapping one
+// opens that question, and confirming the answer comes back here with it. The
+// only button that sends an order is "Lock it in". The page heading is kept as
+// "Read this back, then lock it in" so the legacy recap checks still find the
+// screen; the plan itself opens with "Here is your video.".
+const bare = (text) => String(text == null ? "" : text).trim().replace(/\.+$/, "");
+const lowerFirst = (text) => {
+  const s = String(text || "");
+  return /^[A-Z]([^A-Za-z]|[a-z])/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+};
+const answered = (id) => {
+  const q = byId(id);
+  return Boolean(q && fits(q));
+};
+const answerText = (id, fallback = "not answered yet") => {
+  const a = answered(id) ? state.given[id] : null;
+  return a ? String(a.text || fallback) : fallback;
+};
+
+function editPlanLine(qid) {
+  const at = screens().findIndex((q) => q && q.id === qid);
+  if (at < 0) return;
+  state.editingFromPlan = true;
+  state.note = "";
+  state.qIndex = at;
+  setPage("questions");
+}
+
+/** The spending limit the plan shows: the client's own number, or the
+ *  estimate times the card's recommended multiplier (25 percent), or null. */
+function planLimit() {
+  if (!answered("deliverables")) return null;
+  const more = state.given.deliverables.more || {};
+  if (typeof more.spend === "number") return cents(more.spend);
+  return limitShown(byId("deliverables"));
+}
+
+function planVoiceWords(tv) {
+  if (!tv) {
+    const v = answerText("voice");
+    if (v === "not answered yet") return v;
+    return v === "Both" ? "a woman and a man sing" : `${lowerFirst(v)} sings`;
+  }
+  if (!answered("voice")) return "not answered yet";
+  const a = state.given.voice;
+  const opts = shaped(byId("voice")).options;
+  const picks = (a.more || {}).voices || [a.n];
+  const rows = ((state.given.characters || {}).more || {}).rows || [];
+  return picks.map((n, k) => `${(rows[k] || {}).name || `Person ${k + 1}`}: ${(opts[n - 1] || {}).text || "not answered yet"}`).join("; ");
+}
+
+function pagePlan(list) {
+  const has = (id) => list.some((q) => q && q.id === id);
+  const txt = (text) => el("span", { text });
+  const btn = (qid, text) => {
+    const b = el("button", { class: "btn secondary plan-bit", type: "button", "data-change": qid, text });
+    b.addEventListener("click", () => editPlanLine(qid));
+    return b;
+  };
+  const lines = [];
+  const add = (...parts) => lines.push(el("p", { class: "plan-line" }, parts));
+
+  // What we are making: length, kind, offer and audience.
+  const kindRaw = answerText("video_kind");
+  const kind = kindRaw === "not answered yet" ? kindRaw : lowerFirst(bare(kindRaw.split(". ")[0]));
+  add(txt("A "), btn("length", answerText("length")), txt(" "), btn("video_kind", kind),
+    txt(" about "), btn("offer", bare(answerText("offer"))),
+    txt(", for "), btn("audience", bare(answerText("audience"))), txt("."));
+
+  // Where people go, what they do, and where the story comes from.
+  add(txt("People go to "), btn("link", bare(answerText("link"))),
+    txt(". At the end they should "), btn("action", lowerFirst(bare(answerText("action")))),
+    txt(". Story: "), btn("story_source", bare(answerText("story_source"))), txt("."));
+
+  // The people, the look, the shape, and where it will run.
+  const charWords = answered("characters") ? `${answerText("characters")} characters` : "not answered yet";
+  const lookWords = answered("look") ? `${answerText("look")} look` : "not answered yet";
+  const cast = [
+    btn("who_stars", bare(answerText("who_stars"))), txt(". "),
+    btn("characters", charWords), txt(". "),
+    btn("look", lookWords), txt(". "),
+    btn("shape", bare(answerText("shape"))), txt("."),
+  ];
+  if (has("where")) cast.push(txt(" Where it will run: "), btn("where", bare(answerText("where"))), txt("."));
+  add(...cast);
+
+  // The sound and the voice.
+  const tv = pickOf("video_kind") === 2;
+  if (tv) {
+    add(txt("The sound: "), btn("sound", bare(answerText("sound"))),
+      txt(". Voices: "), btn("voice", planVoiceWords(true)), txt("."));
+  } else {
+    add(btn("sound", bare(answerText("sound"))), txt(", "), btn("voice", planVoiceWords(false)), txt("."));
+  }
+
+  // Quality and what the client will see first.
+  const qualityWords = answered("quality") ? `${answerText("quality")} quality` : "not answered yet";
+  let checkpointWords = "not answered yet";
+  if (answered("checkpoints")) {
+    const a = state.given.checkpoints;
+    const show = (a.more || {}).show || STAGES;
+    if (a.n === 1) checkpointWords = tv
+      ? "You will see the script, the voices and music, and the pictures first"
+      : "You will see the script, the song choices and the pictures first";
+    else if (a.n === 2) checkpointWords = "You will see only the script first";
+    else if (a.n === 3) checkpointWords = "Nothing. Just send me the finished video";
+    else checkpointWords = `You will choose each one: ${show.join(", ")}`;
+  }
+  add(btn("quality", qualityWords), txt(". "), btn("checkpoints", checkpointWords), txt("."));
+
+  // What the client gets, what it should cost, and the most it may spend.
+  const more = (answered("deliverables") && state.given.deliverables.more) || {};
+  const items = (more.items || []).map((s, k) => (k ? lowerFirst(s) : s)).join(", ");
+  add(btn("deliverables", `You get: ${items || "not answered yet"}.`));
+  const priced = priceOf(planNow());
+  const cost = priceWords(priced);
+  add(btn("length", priced.usd == null ? `We cannot show a price yet: ${cost}.` : `It should cost ${cost}.`));
+  const limit = planLimit();
+  add(btn("deliverables", limit == null
+    ? "We will ask you before we spend anything, because there is no price yet."
+    : `Never over $${limit.toFixed(2)} without asking you. It will never go over your limit.`));
+
+  // The quick test, when it is switched on.
+  const quick = ((answered("quality") && state.given.quality.more) || {}).quick_test;
+  if (quick && quick.on) {
+    const seconds = quick.seconds || ((byId("quality").quick_test || {}).sizes || [{}])[0].seconds;
+    const words = quickTestWords(byId("quality"), seconds);
+    add(btn("quality", /no price/.test(words)
+      ? `First we make a ${seconds}-second test and show it to you.`
+      : `First we make a ${seconds}-second test for ${words} and show it to you.`));
+  }
+
+  // Permission, only when the card asks it.
+  if (has("permission")) add(btn("permission", `Permission: ${answerText("permission")}`));
+
+  const replies = currentReplies();
+  const missing = replies.some((r, i) => !r || onHold(list[i]));
+  return [
+    el("h1", { text: "Read this back, then lock it in" }),
+    el("h2", { text: "Here is your video." }),
+    el("p", { class: "muted", text: "Tap any line to change it. Nothing is made until you tap Lock it in." }),
+    missing ? el("div", { class: "refusal", text: "One line is still empty. Tap it to answer before locking in." }) : null,
+    el("div", { class: "card" }, lines),
+    el("p", { class: "muted", text: "Locking it in sends your answers to the studio. Nothing starts before that." }),
+    missing ? null : el("div", { class: "actions" }, [lockInButton()]),
   ].filter(Boolean);
 }
 
@@ -1653,6 +1810,9 @@ function pageRecap() {
   // kept in state until the order is accepted, so a second tap (or a retry
   // after an error) names the SAME order and the service stores it once.
   if (!state.orderId) state.orderId = newOrderId();
+  // U20 — the 16-question card gets the plain-words plan; an older export keeps
+  // the one-line-per-answer recap the version-0 checks expect.
+  if (isCard()) return pagePlan(list);
 
   // S75-059 — the recap says the question's plain wording and the option TEXT
   // the client picked ("The sound: R&B Flow"), never the upper-case label and
@@ -1770,7 +1930,8 @@ async function lockIn(button) {
 function pageReceived() {
   return [
     el("h1", { text: "Order received" }),
-    el("div", { class: "complete", text: "Your order is in. The studio picks it up within about two minutes and plays your answers back exactly as you gave them." }),
+    el("div", { class: "complete", text: "We have started. You can close this page. We will message you when we need you." }),
+    ...progressNodes(state.order),
     el("div", { class: "actions" }, [
       primary("See my project", () => setPage("approvals")),
       secondary("Back to home", () => setPage("start")),
@@ -1816,8 +1977,11 @@ export function projectSignature(order, staleLine, approvalItems) {
     .sort()
     .join(",");
   // U-Z11 — the note is part of what is drawn: a new reason under an unchanged
-  // state must still reach the page.
-  return `${(order && order.state) || ""}|${(order && order.note) || ""}|${staleLine || ""}|${versions}`;
+  // state must still reach the page. U20 — the progress block is part of it too,
+  // so a read that carries a newer block repaints the page.
+  const progress = order && order.agnes_progress && typeof order.agnes_progress === "object"
+    ? JSON.stringify(order.agnes_progress) : "";
+  return `${(order && order.state) || ""}|${(order && order.note) || ""}|${staleLine || ""}|${versions}|${progress}`;
 }
 
 /** Every input and textarea drawn on the page, wherever it sits. */
@@ -1975,19 +2139,50 @@ async function startAgain(order) {
   setPage("recap");
 }
 
+// U22 — the one progress block, drawn from progress.py's own data:
+// progress.read(run_dir) / for_place("mini_app", block) gives
+// {run, done, total, bar, steps:[{name, says}], next, why}. The page draws
+// those fields unchanged, and the three labelled parts when `why` is set.
+function isProgressBlock(p) {
+  return Boolean(p && typeof p === "object" && Number.isFinite(Number(p.total)) && Array.isArray(p.steps));
+}
+
+function progressBlockNodes(p) {
+  if (!p || typeof p !== "object") return [];
+  if (!isProgressBlock(p)) {
+    // The older Agnes progress record (clips_done / clips_total) keeps its line.
+    const line = agnesProgressLine(p);
+    return line ? [el("p", { text: line })] : [];
+  }
+  const nodes = [
+    el("p", { class: "running", text: `Your video: ${p.done} of ${p.total} parts done   ${p.bar || ""}`.trimEnd() }),
+    el("ul", {}, (p.steps || []).map((s) => el("li", { text: `${s.name}: ${s.says}` }))),
+  ];
+  const why = p.why;
+  if (why && typeof why === "object") {
+    nodes.push(el("p", { text: `What went wrong: ${why.what_went_wrong || ""}` }));
+    nodes.push(el("p", { text: `What to do: ${why.what_to_do || ""}` }));
+    nodes.push(el("p", { text: `Getting back on track: ${why.back_on_track || ""}` }));
+  } else if (p.next) {
+    nodes.push(el("p", { text: String(p.next) }));
+  }
+  return nodes;
+}
+
 // The Agnes job's own record for this project (SPEC A11): the service reports
 // it per project — keyed by order id, or as the record itself when there is one
 // project — and until the service reports it at all, there is no line to show.
+// U20 — the order record's own agnes_progress is the freshest copy (getOrder).
 function progressFor(order) {
+  if (order && order.agnes_progress && typeof order.agnes_progress === "object") return order.agnes_progress;
   const all = state.agnesProgress;
   if (!all || typeof all !== "object") return null;
   if (order && order.order_id && all[order.order_id]) return all[order.order_id];
-  return Object.prototype.hasOwnProperty.call(all, "clips_total") ? all : null;
+  return Object.prototype.hasOwnProperty.call(all, "clips_total") || isProgressBlock(all) ? all : null;
 }
 
 function progressNodes(order) {
-  const line = agnesProgressLine(progressFor(order));
-  return line ? [el("p", { text: line })] : [];
+  return progressBlockNodes(progressFor(order));
 }
 
 function pageProject() {
