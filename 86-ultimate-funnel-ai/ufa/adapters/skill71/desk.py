@@ -95,10 +95,14 @@ class Desk:
     # ---- the layout this page gets, and the owner's pictures ------------------------------------------------------------
     def brand(self):
         """The run's own brand file says what Skill 71 asks it to say of a page made only from the owner's photos."""
+        import assemble
+
         intake = read(self.run / "intake.json")
         brand = read(self.run / intake["brand_file"])
         # A logo colour the client never gave is no colour: left out, so the page check allows none where it would stop at the blank.
         brand["logo_only_colors"] = {name: value for name, value in (brand.get("logo_only_colors") or {}).items() if value != "CLIENT_MUST_SUPPLY"}
+        limits = brand.setdefault("layout_thresholds", {})
+        limits["card_grid_allowlist"] = sorted({*(limits.get("card_grid_allowlist") or ()), *assemble.CARD_GRID_ALLOWLIST})
         # The pale line pattern of such a band is drawn for the page, never photographed, and nothing here draws pictures.
         cues = brand.setdefault("composition_cues", {})
         cues["forbidden"] = sorted({*(cues.get("forbidden") or ()), "band-light-field"})
