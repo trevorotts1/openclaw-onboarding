@@ -53,6 +53,9 @@ class ChangeCase(unittest.TestCase):
                          (stored["revision"], stored["body"]["undo_point"], stored["body"]["html_file"],
                           stored["body"]["needs_look"]))
         self.assertEqual(old_record, fx.revision(world, revision=old_revision), "the earlier revision is unchanged")
+        page, code = (world.host.fetch_file("client-a", "run-a", stored["body"][name]).decode("utf-8")
+                      for name in ("html_file", "paste_ready_file"))
+        self.assertEqual(fx.page_code(page), code, "the code Skill 6 installs carries the change")
 
         cards = fx.cards(world)
         self.assertEqual(before_counters[0] + 1, len(cards), "one card")
@@ -91,6 +94,12 @@ class ChangeCase(unittest.TestCase):
 
 
 class TestMove(ChangeCase):
+    def test_a_page_whose_installed_code_is_another_page_is_refused_and_nothing_is_written(self):
+        world = self.seed()
+        world.host.keep_file("client-a", "run-a", "solo/A/r1-paste.html", b"<section>Another page</section>")
+        answer = world.handle(fx.change_command("page.move_section_up", sections(fx.SECTION_PAGE)[1]["block_id"]))
+        self.assertEqual(("refused", 1), (answer["state"], fx.revision(world)["revision"]))
+
     def test_move_up_then_down_swaps_only_the_swapped_sections_and_returns_exact_bytes(self):
         world = self.seed()
         html = fx.SECTION_PAGE

@@ -156,6 +156,11 @@ class World:
         return self.blocks.handle(command)
 
 
+def page_code(html):
+    """The paste-ready code of a page: what stands in its body, as Skill 71's builders write it."""
+    return html.partition("<body>\n")[2].partition("</body>")[0] or html
+
+
 def add_revision(world, html, *, page_key="solo", version="A", revision=1, client_id="client-a", run_id="run-a",
                  needs_look=False, look_receipt=None, undo_point=None, html_inner=None, page_kind="opt_in",
                  design_system=2, pictures=None, scripts=None, form_id=None, destination_id="destination-1"):
@@ -165,7 +170,8 @@ def add_revision(world, html, *, page_key="solo", version="A", revision=1, clien
         look_receipt = copy.deepcopy(LOOK_PASSED)
     body = copy.deepcopy(tables.examples()["shapes"]["page_revision"])
     body.update(page_key=page_key, version=version, page_kind=page_kind, html_file=html_file,
-                paste_ready_file=f"{page_key}/{version}/r{revision}-paste.html",
+                paste_ready_file=world.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{revision}-paste.html",
+                                                      page_code(html).encode("utf-8")),
                 pictures=copy.deepcopy(pictures or []), design_system=design_system,
                 look_receipt=copy.deepcopy(look_receipt), undo_point=undo_point, needs_look=needs_look,
                 scripts=list(scripts or []), form_id=form_id, destination_id=destination_id)

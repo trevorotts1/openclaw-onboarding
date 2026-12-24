@@ -209,6 +209,7 @@ class History:
         try:
             raw = self.host.fetch_file(command["client_id"], command["run_id"], prior_body["html_file"])
             html = raw.decode("utf-8")
+            code = self.host.fetch_file(command["client_id"], command["run_id"], prior_body["paste_ready_file"]).decode("utf-8")
         except (NotAvailable, KeyError, UnicodeDecodeError):
             return self._refused(command, "missing_prerequisite", "The stored HTML of this revision cannot be read.",
                                  retry="never", recovery="Store the page revision's HTML file again.")
@@ -218,10 +219,15 @@ class History:
                                  recovery="Look at the present words and ask again.")
         changes = plan["changes"]
         new_html = markup.apply_changes(html, changes)
+        new_code = markup.changed_code(html, new_html, code)
+        if new_code is None:
+            return self._refused(command, "check_failed", markup.CODE_DIFFERS, retry="never", recovery=markup.BUILD_AGAIN)
         new_file = self._store_file(command["client_id"], command["run_id"], f"{page_key}/{version}/r{new_revision}.html",
                                     new_html.encode("utf-8"))
+        new_paste = self._store_file(command["client_id"], command["run_id"], f"{page_key}/{version}/r{new_revision}-paste.html",
+                                     new_code.encode("utf-8"))
         candidate = copy.deepcopy(prior_body)
-        candidate.update(html_file=new_file, undo_point=wanted, needs_look=prior_body["needs_look"],
+        candidate.update(html_file=new_file, paste_ready_file=new_paste, undo_point=wanted, needs_look=prior_body["needs_look"],
                          look_receipt=copy.deepcopy(prior_body["look_receipt"]))
         record = records.new("stored_record", **{k: command[k] for k in records.SCOPE}, kind="page_revision",
                              record_id=record_id, revision=new_revision, body=candidate)
