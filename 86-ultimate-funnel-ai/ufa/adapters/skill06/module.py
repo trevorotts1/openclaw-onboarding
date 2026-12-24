@@ -21,6 +21,9 @@ from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLI
                      check_direct, https_ok, id_ok, read_back_split, recipe_error, require_id, safe_name, seo_payload,
                      steps_of, time_ok, utcnow)
 
+# The same words ufa.studio.quizview marks; it imports this package, so the rule is written here too.
+PLACEHOLDER_WORDS = re.compile(r"\bto\s+be\s+written\b", re.I)
+
 
 class Skill06:
     """The `skill06` module: page installation, publishing gate, put-back and the other Skill 6 calls."""
@@ -109,6 +112,20 @@ class Skill06:
             raise Skill6CallError("refused", clip("A design system 2 revision is not installed until its look has passed." + tail),
                                   failure_code="missing_prerequisite", retry="never",
                                   recovery="Have Skill 71 finish the look and pass it, then install the revision again.")
+
+    def _paste_code(self, ctx, body):
+        """The revision's paste-ready code. A quiz page that still carries placeholder words goes nowhere (F72-A4)."""
+        try:
+            code = self.host.fetch_file(ctx.client_id, ctx.run_id, body["paste_ready_file"]).decode("utf-8")
+        except (Refusal, UnicodeDecodeError):
+            raise Skill6CallError("refused", "The stored paste-ready code of this revision cannot be read.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Store the revision's paste-ready code again before installing it.") from None
+        if body["page_kind"] == "quiz" and PLACEHOLDER_WORDS.search(code):
+            raise Skill6CallError("refused", "The quiz still carries placeholder words marked 'to be written', so it is not "
+                                  "installed or published.", failure_code="missing_prerequisite", retry="never",
+                                  recovery="Replace the placeholder words in the quiz, then ask again.")
+        return code
 
     def _guard(self, operation, inputs):
         if operation == "pages." + "install" + "_embed":
@@ -466,12 +483,7 @@ class Skill06:
         rec = self._page_revision(ctx, command)
         body = rec["body"]
         self._require_passing_look(body)
-        try:
-            code = self.host.fetch_file(ctx.client_id, ctx.run_id, body["paste_ready_file"]).decode("utf-8")
-        except (Refusal, UnicodeDecodeError):
-            raise Skill6CallError("refused", "The stored paste-ready code of this revision cannot be read.",
-                                  failure_code="missing_prerequisite", retry="never",
-                                  recovery="Store the revision's paste-ready code again before installing it.") from None
+        code = self._paste_code(ctx, body)
         prefix = ""
         if inputs.get("chooser_file") is not None:
             try:
@@ -510,9 +522,9 @@ class Skill06:
         if inputs["page_id"] is not None and current and not effective_inputs.get("funnel_id"):
             effective_inputs["funnel_id"] = current.get("funnel_id")
             effective_inputs["funnel_name"] = effective_inputs.get("funnel_name") or current.get("funnel_name")
+        seo = seo_payload(inputs["seo"], blocks.visible_text(whole))
         funnel_id, page_id, start_url, funnel_name = self._create_page(command, ctx, effective_inputs, evidence_base)
         live = self._is_live(ctx, page_key, version, page_id)
-        seo = seo_payload(inputs["seo"], blocks.visible_text(whole))
         out_blocks, preview_address = [], None
         try:
             for index, b in enumerate(plan["blocks"]):
@@ -604,6 +616,7 @@ class Skill06:
             raise Skill6CallError("refused", "Publishing is refused: the look of the live pictures has not passed.",
                                   failure_code="missing_prerequisite", retry="never",
                                   recovery="Pass the look on the live pictures before asking to publish.")
+        self._paste_code(ctx, self._page_revision(ctx, command)["body"])
         object_ref = {"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}
         grant = self.authority.check(command, "publish", object_ref)
         approval_ref = grant["approval_id"]
@@ -641,7 +654,10 @@ class Skill06:
     def _served_live(self, ctx, body, at):
         """The live address and time when a visitor already gets every code block of this revision there, or None."""
         address = body["seo"]["canonical"]
-        got = self.page_read(address) if self.page_read else {}
+        try:
+            got = self.page_read(address) if self.page_read else {}
+        except Exception:  # as in F45 and F46: an address that cannot be read is not live yet
+            got = {}
         served = "".join((got.get("body") or "").split())
         codes = ["".join(self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"]).decode("utf-8").split()) for b in body["blocks"]]
         return {"address": address, "read_back_at": at} if got.get("ok") and all(code in served for code in codes) else None
@@ -654,8 +670,8 @@ class Skill06:
             "Click the blue Publish button at the top right. If Convert & Flow asks you to confirm, confirm.",
             f"Open {address} in a private browser window and check that the new page shows.",
             "Tell your agent it is published. The agent sends page.publish again with the same yes; the engine then reads the address itself and records the page as live.")]
-        raise Skill6CallError("refused", f"Your yes is good and every check passed, but version {body['version']} of {body['page_key']} is not live yet: "
-                              "the engine cannot press Publish before an owner-gated proof run, so one click is yours.",
+        raise Skill6CallError("refused", f"Your yes is good and every check passed. Version {body['version']} of {body['page_key']} now waits as a draft in "
+                              "Convert & Flow until you press Publish there. The engine does not press it before an owner-gated proof run.",
                               failure_code="unavailable", retry="after_owner", details={"by_hand": by_hand},
                               recovery=f"Open {builder} and click Publish at the top right. Then tell your agent, who sends page.publish again.")
 

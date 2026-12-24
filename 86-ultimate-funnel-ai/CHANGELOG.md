@@ -2,6 +2,26 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.4] - December 24, 2026
+
+### Added
+- The engine pack the Funnel Studio app runs in the cloud, with the page editor, design import, history, map and quiz view.
+- In the app a landing page is written after the owner's yes: Skill 71's own copy and font stages, version B's words, and one question list before any yes.
+- `offer.answer` takes several answers with one yes.
+
+### Fixed
+- Every edit of a page also reaches the code Skill 6 installs.
+- The owner's yes to publish carries the page Skill 6 installed.
+- After the yes to publish, the owner is told that the page waits as a draft in Convert & Flow until they press Publish there.
+- A quiz installs with search details Skill 6 takes, also with one question or a long title.
+- A page or quiz with search keywords Skill 6 would refuse no longer leaves an empty page in the account.
+
+## [v1.0.3] - December 24, 2026
+
+### Fixed
+- The page builder and the page reviewer start while the box's OpenClaw Gateway is running. An OpenClaw older than
+  2026.8.1 keeps its own way, and one that can start neither says it must be updated.
+
 ## [v1.0.1] - December 23, 2026
 
 ### Fixed

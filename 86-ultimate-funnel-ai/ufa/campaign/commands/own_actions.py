@@ -84,19 +84,65 @@ class OwnActions:
     def _stop(self, command):
         """Stop at once: nothing that has not started will start, and what was sent unanswered stays listed."""
         client_id, run_id = command["client_id"], command["run_id"]
-        self._campaign_of(command)
+        campaign = self._campaign_of(command)
         if not self.authority:
             raise NotAvailable("Nothing on this machine can stop a campaign safely.")
         with self.store.transaction(client_id):
+            jobs_before = self.store.jobs(client_id, run_id)
+            finished_jobs = [job["job_id"] for job in jobs_before if job["state"] in ("done", "failed")]
+            running_jobs = [job["job_id"] for job in jobs_before if job["state"] == "running"]
+            queued = self._queued(client_id, run_id)
+            finished_commands = [item["command_id"] for item in queued
+                                 if item["request_key"] != command["request_key"] and self.reported(item)]
             cancelled = []
-            for queued in self._queued(client_id, run_id):
-                if queued["request_key"] != command["request_key"] and not self.reported(queued) and not self.store.begin_command(queued):
-                    self.report(queued, self.store.finish_command(records.result_for(queued, "cancelled", "Stopped before it was started.", self.at())))
-                    cancelled.append(queued["command_id"])
+            for queued_command in queued:
+                if queued_command["request_key"] == command["request_key"] or self.reported(queued_command):
+                    continue
+                earlier = self.store.begin_command(queued_command)
+                if earlier is None:
+                    self.report(queued_command, self.store.finish_command(records.result_for(queued_command, "cancelled", "Stopped before it was started.", self.at())))
+                    cancelled.append(queued_command["command_id"])
+                elif earlier["state"] in ("done", "refused", "failed", "cancelled") and queued_command["command_id"] not in finished_commands:
+                    finished_commands.append(queued_command["command_id"])
             found = self.authority.interrupt(client_id, run_id)
+        stopped_jobs = list(found["stopped_jobs"])
         waiting = [i for i in found["to_reconcile"] if i != command["command_id"]]
-        return self._done(command, f"Stopped. {len(found['stopped_jobs']) + len(cancelled)} not started and cancelled, {len(waiting)} already sent and still being checked.",
-                          {"stopped_jobs": found["stopped_jobs"], "cancelled_commands": cancelled, "to_reconcile": waiting})
+        details = {"stopped_jobs": stopped_jobs, "cancelled_commands": cancelled, "to_reconcile": waiting}
+        if finished_jobs:
+            details["finished_jobs"] = finished_jobs
+        if finished_commands:
+            details["finished_commands"] = finished_commands
+        origin = command.get("origin") or (campaign or {}).get("origin")
+        if origin or finished_jobs or finished_commands:
+            details["running_jobs"] = running_jobs
+        if origin:
+            jobs = {job["job_id"]: job for job in jobs_before}
+            actions = {item["command_id"]: item["action"] for item in queued}
+
+            def step_words(job_id):
+                step = (jobs.get(job_id) or {}).get("step")
+                return tables.steps().get(step, {}).get("words", step or "work")
+
+            def action_words(command_id):
+                action = actions.get(command_id)
+                return tables.actions().get(action, {}).get("words", action or "work")
+
+            details["stopped"] = [events.line(text) for text in (
+                [f"Stopped {step_words(job_id)} ({job_id})" for job_id in stopped_jobs]
+                + [f"Stopped {action_words(command_id)} ({command_id})" for command_id in cancelled])]
+            details["finished"] = [events.line(text) for text in (
+                [f"Finished {step_words(job_id)} ({job_id})" for job_id in finished_jobs]
+                + [f"Finished {action_words(command_id)} ({command_id})" for command_id in finished_commands])]
+            details["could_not_stop"] = [events.line(text) for text in (
+                [f"Could not stop {action_words(command_id)}; already sent and the answer is not known ({command_id})"
+                 for command_id in waiting]
+                + [f"Could not stop {step_words(job_id)}; already running ({job_id})" for job_id in running_jobs])]
+        message = (f"Stopped. {len(stopped_jobs) + len(cancelled)} not started and cancelled, "
+                   f"{len(finished_jobs) + len(finished_commands)} already finished, "
+                   f"{len(waiting) + len(running_jobs)} could not be stopped." if origin else
+                   f"Stopped. {len(stopped_jobs) + len(cancelled)} not started and cancelled, "
+                   f"{len(waiting)} already sent and still being checked.")
+        return self._done(command, message, details)
 
     def _queued(self, client_id, run_id):
         """The commands Command Center holds for this run and no other."""
@@ -168,9 +214,13 @@ class OwnActions:
                    for v in p["versions"] if v["version"] == version and v["page_id"]}
             if len(ids) == 1:
                 found["page_id"] = ids.pop()
+            installed = self.store.get(client_id, "skill06_current", thing["id"])  # Skill 6 names the page it made; no command writes it to the destination
+            if installed and installed["body"].get("page_revision") == thing["revision"]:
+                found["page_id"] = installed["body"]["page_id"]
         schema = self._inputs[request["action"]]
         inputs = {key: value for key, value in found.items() if key in schema.get("properties", {})}
-        return inputs, [key for key in schema.get("required", ()) if key not in inputs]
+        needed = schema["properties"] if request["action"] == "offer.answer" else schema.get("required", ())  # it takes one of two shapes
+        return inputs, [key for key in needed if key not in inputs]
 
     # ---- what only the owner may decide ----------------------------------------------------------------------
     def on_the_owners_word(self, command, read, act):

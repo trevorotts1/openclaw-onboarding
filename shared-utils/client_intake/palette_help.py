@@ -33,6 +33,8 @@ NAMES = {
     "grey": "#808080", "gold": "#C9A227", "silver": "#C0C0C0", "cream": "#F5F0E8", "beige": "#E8DCC8",
     "burgundy": "#7A1F3D", "coral": "#E76F51", "turquoise": "#2EC4B6", "maroon": "#800000",
 }
+_NAME_RE = re.compile(r"\b(?:%s)\b" % "|".join(sorted(NAMES, key=len, reverse=True)), re.I)
+_PART_RE = re.compile(r"[,;/+&\n]|\b(?:and|plus)\b", re.I)
 ROLE_WORDS = {"primary": "primary", "main": "primary", "secondary": "secondary", "second": "secondary",
               "accent": "accent", "highlight": "accent", "background": "background", "bg": "background", "text": "text"}
 _ROLE_RE = re.compile(r"\b(primary|main|secondary|second|accent|highlight|background|bg|text)\b(?:\s*colou?r)?\s*[:=\-]?\s*"
@@ -55,7 +57,8 @@ def to_hex(token):
 def parse_colors(text):
     """Read what a client typed. Returns {"colors": [hex..], "roles": {role: hex}, "unknown": [words]}.
     'primary #123456, background white' fills roles; plain lists fill colors only."""
-    text = str(text or "")
+    # "dark brown #3B2A1E" is one color: a name beside a code only describes it, and is never a second color of its own.
+    text = ", ".join(_NAME_RE.sub(" ", part) if HEX_RE.search(part) else part for part in _PART_RE.split(str(text or "")))
     roles, colors, unknown = {}, [], []
     for role_word, token in _ROLE_RE.findall(text):
         h = to_hex(token)

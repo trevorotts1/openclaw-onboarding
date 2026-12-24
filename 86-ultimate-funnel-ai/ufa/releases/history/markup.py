@@ -285,6 +285,21 @@ def find_changes(html, old_text, new_text, offset=None):
                                     for p, piece in zip(parts, pieces)]}
 
 
+CODE_DIFFERS = "The code that goes into Convert & Flow does not hold the same page."
+BUILD_AGAIN = "Build the page again, then make the change."
+
+
+def changed_code(before, after, code):
+    """The paste-ready code Skill 6 installs, with the page's own change in it. Every builder writes the page as that
+    code between a head and a foot, so the changed code is what now stands there. None when the page does not hold it."""
+    if not code or code not in before:
+        return None
+    head, _code, foot = before.partition(code)
+    if not after.startswith(head) or not after[len(head):].endswith(foot):
+        return None
+    return after[len(head):len(after) - len(foot)]
+
+
 def apply_changes(html, changes):
     """The HTML with every change spliced in, from the right so earlier offsets stay true."""
     result = html

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -58,7 +59,10 @@ class Names(unittest.TestCase):
         self.assertEqual(r["location_id"], LOC)
 
     def test_store_list_has_container_and_mac_roots(self):
-        sp = g.store_paths()
+        # The container account's home is asked of the server now (F114-A3); here the server answers as a
+        # client's container does. The lookup itself is tested in 86-ultimate-funnel-ai/tests/F114.
+        with mock.patch.object(g, "_node_home", lambda: "/home/node"):
+            sp = g.store_paths()
         for frag in ("/data/.openclaw/secrets/.env", "/home/node/.openclaw/.env",
                      "/workspace/secrets.env", "/workspace/secrets/.env",
                      "clawd/secrets/.env", "service-env/ai.openclaw.gateway.env"):

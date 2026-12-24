@@ -622,5 +622,55 @@ class SeoTests(unittest.TestCase):
         self.assertNotIn('SECRET-PAGE-TEXT', json.dumps(state))
 
 
+
+class OpenPreviewTests(unittest.TestCase):
+    """A host that opens only named addresses is asked once about a Preview link that does not load."""
+    LINK = 'https://www.agency-links.example.com/preview/p1'
+
+    def open(self, answer, ask=True):
+        class Host(Clock):
+            def sleep(self, seconds):
+                super().sleep(seconds)
+                if answer and asked.exists():
+                    links.append(asked.read_text())
+                    Path(str(asked) + '.answer').write_text(answer)
+                    check.opened = answer == 'open'
+
+        class Check:
+            opened = False
+
+            def goto(self, href, **kwargs):
+                if not self.opened:
+                    raise ConnectionError('SECRET-PAGE-TEXT')
+                return SimpleNamespace(status=200)
+
+        check, links, clock = Check(), [], Host()
+        with tempfile.TemporaryDirectory() as folder, clocked(clock):
+            asked = Path(folder) / 'link'
+            with patch.dict(runner.os.environ, {'UFA_PREVIEW_ASK': str(asked)} if ask else {}):
+                try:
+                    return runner.open_preview(check, self.LINK), links, clock.t
+                except Exception as exc:
+                    return exc, links, clock.t
+                finally:
+                    self.assertFalse(asked.exists())
+
+    def test_an_opened_address_loads(self):
+        response, links, _ = self.open('open')
+        self.assertEqual((200, [self.LINK]), (response.status, links))
+
+    def test_an_address_that_stays_closed_or_unanswered_stops_with_one_plain_sentence(self):
+        for answer, most in (('closed', 1), (None, 121)):
+            stopped, _, waited = self.open(answer)
+            self.assertIsInstance(stopped, runner.PreviewNotOpened)
+            self.assertIn('saved as a draft in Convert & Flow but was not checked', str(stopped))
+            self.assertIn('www.agency-links.example.com', str(stopped))
+            self.assertNotIn('SECRET-PAGE-TEXT', str(stopped))
+            self.assertLess(waited, most)
+
+    def test_with_no_host_to_ask_the_failure_is_the_browsers_own(self):
+        self.assertIsInstance(self.open('open', ask=False)[0], ConnectionError)
+
+
 if __name__ == '__main__':
     unittest.main()

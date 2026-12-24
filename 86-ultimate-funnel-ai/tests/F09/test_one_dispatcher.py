@@ -132,6 +132,21 @@ class TestPendingCommands(World):
         sent = self.modules["skill06"].handled[0]
         self.assertEqual((["approval-1"], {"page_key": "solo", "version": "A", "revision": 1, "page_id": "page-1"}), (sent["approval_refs"], sent["inputs"]))
 
+    def test_a_yes_for_an_installed_page_reads_its_id_from_the_install(self):
+        destination = example("destination")
+        for page in destination["pages"]:
+            for version in page["versions"]:
+                version["page_id"] = None  # as an install leaves it
+        self.store.put("destination", destination)
+        self.store.put("page_revision", stand_ins.stored("page_revision", shape("page_revision"), record_id="run-a:solo:A"))
+        self.approvals.plant(shape("approval"))
+        installed = {"page_id": "page-7", "page_revision": 2}  # another revision stands in the account than the one the owner saw
+        self.store.put("skill06_current", stand_ins.stored("skill06_current", installed, record_id="run-a:solo:A"))
+        self.assertIn("The yes does not say: page_id", self.do("approval.act", 1, state="refused")["message"])
+        self.store.put("skill06_current", stand_ins.stored("skill06_current", {**installed, "page_revision": 1}, record_id="run-a:solo:A", revision=2))
+        self.do("approval.act", 2)
+        self.assertEqual("page-7", self.modules["skill06"].handled[0]["inputs"]["page_id"])
+
     def test_a_yes_whose_read_failed_as_it_was_carried_out_is_tried_again_and_done_once(self):
         self.store.put("page_revision", stand_ins.stored("page_revision", shape("page_revision"), record_id="run-a:solo:A"))
         self.store.put("destination", example("destination"))

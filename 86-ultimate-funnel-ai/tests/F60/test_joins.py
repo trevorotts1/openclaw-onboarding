@@ -102,8 +102,8 @@ class TestTheWirings(World):
                                                                        for b in plan_a["blocks"]],
                                                             "order_ok": True, "look_passed": True, "design_system": 2,
                                                             "seo": seo_payload({"title": "Evening class", "description": "Outline your book in one evening.",
-                                                                                "keywords": ["book class"], "author": "Example Company",
-                                                                                "canonical": "https://www.example.com/solo"}, "")}))
+                                                                                "keywords": ["evening class", "outline your", "register"], "author": "Example Company",
+                                                                                "canonical": "https://www.example.com/solo"}, blocks.visible_text(rig.FIXTURE_HTML))}))
         self.host.keep_file(CLIENT, RUN, "split/experiment-1/split-finish-capture.json", b'{"approved": true}\n')
         asked = self.ask("approval.ask", {"request": {
             "kind": "traffic_routing", "action": "split.start",

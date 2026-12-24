@@ -24,7 +24,7 @@ AT = "2026-12-22T14:30:00Z"
 PLACE = {"funnel_id": "funnel-1", "funnel_name": "Evening class"}
 STEP = {"step_id": "step-1", "page_name": "Solo owners"}
 SEO = {"title": "Evening class", "description": "Outline your book in one evening.",
-       "keywords": ["book class"], "author": "Example Company", "canonical": "https://www.example.com/solo"}
+       "keywords": ["book class", "evening class", "outline"], "author": "Example Company", "canonical": "https://www.example.com/solo"}
 
 # Skill 6's own required inputs: split_variant.validate, split_finish/stats validate_split, page.install, intake.
 # F25's adapter adds location_id, location_name and plain_names itself; a caller sends the rest,
