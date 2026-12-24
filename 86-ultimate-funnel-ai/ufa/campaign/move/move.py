@@ -39,6 +39,7 @@ from ufa.core.contracts.interfaces import NoClient, Refusal
 SIDES = ("box", "app")
 VERSION = 1
 STAMP_KIND = "campaign_move"
+COMPANY_MARK = "company:all-campaigns"  # the stamp that also stops a new campaign on the side the company left
 STAMP_KEYS = ("state", "from", "to", "digest", "exported_at", "at")
 ACTIVE_JOB_STATES = ("queued", "running", "waiting")
 MOVE_KEYS = ("version", "from", "to", "company_id", "exported_at", "campaigns", "digest")
@@ -158,7 +159,7 @@ class Move:
     def require_writable(self, client_id, run_id):
         """Refuse a write with the plain reason when this side no longer writes the campaign."""
         _named(client_id)
-        record = self._stamp_record(client_id, run_id)
+        record = self._stamp_record(client_id, run_id) or self._stamp_record(client_id, COMPANY_MARK)
         if record is None:
             return
         body = record["body"]
@@ -222,6 +223,16 @@ class Move:
                              kind=STAMP_KIND, record_id=campaign["run_id"],
                              revision=(prior["revision"] + 1 if prior else 1), body=body)
         return self.store.put(STAMP_KIND, record)
+
+    def mark_company(self, state, move_file, to=None):
+        """Stamp the whole company: a campaign with no stamp of its own, or not made yet, follows this one."""
+        client_id = move_file["company_id"]
+        prior = self._stamp_record(client_id, COMPANY_MARK)
+        body = self._stamp_body(state, move_file["from"], to or move_file["to"], move_file["digest"],
+                                move_file["exported_at"], self._at())
+        self.store.put(STAMP_KIND, records.new(
+            "stored_record", client_id=client_id, workspace_id=client_id, location_id="not-connected", run_id=None,
+            kind=STAMP_KIND, record_id=COMPANY_MARK, revision=(prior["revision"] + 1 if prior else 1), body=body))
 
     def _read_stamp(self, client_id, run_id):
         record = self._stamp_record(client_id, run_id)
@@ -403,6 +414,8 @@ class Move:
                                             move_file["exported_at"], at)
                 self._put_stamp(campaign, new_body, record)
                 imported += 1
+            if imported and self._stamp_record(client_id, COMPANY_MARK):  # the company came back
+                self.mark_company("moved", move_file)
         return {"state": "done", "from": move_file["from"], "to": self.side, "company_id": client_id,
                 "digest": move_file["digest"], "run_ids": [campaign["run_id"] for campaign in campaigns],
                 "imported": imported, "already": already, "moved_to": self.side,

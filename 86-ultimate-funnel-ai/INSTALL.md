@@ -206,11 +206,13 @@ For a new client, `connect` and then `prove` are the first two commands, before 
 python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
 python3 -m ufa.campaign.commands.run prove --client <id>
 python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 ```
 
 `connect` stores the client's one Convert & Flow account as its binding; `prove` stores what each
 operation allows; `count` hands one real sign-up, payment, booking or attendance to the engine's
-counts, and the same record handed in twice is counted once.
+counts, and the same record handed in twice is counted once; `move` moves the company's campaigns into
+the app, once, before the company is switched on there.
 
 ## The schedule
 
