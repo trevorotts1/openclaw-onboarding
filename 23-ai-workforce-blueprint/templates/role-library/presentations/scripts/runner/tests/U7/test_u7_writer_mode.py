@@ -98,6 +98,20 @@ def test_recorded_saver_reaches_the_writer(tmp_path, monkeypatch):
     assert run_state(run_dir) == "done"
 
 
+def test_recorded_economy_reaches_the_writer_as_standard(tmp_path, monkeypatch):
+    # A run recorded as Economy (the plan screen's "Saver" label value) runs
+    # as writer Standard: DeepSeek flash bulk pick, at most 100 at once.
+    # Never Saver (Ollama-only, width 3) and never Ultra.
+    run_dir, lanes, made = _setup(tmp_path, monkeypatch, recorded="economy")
+    assert _run_main(run_dir, lanes) == 0
+    assert made["client"].mode == "standard"
+    assert made["client"].picks()["bulk"].provider == "deepseek"
+    assert "flash" in made["client"].picks()["bulk"].model
+    assert made["client"].settings.standard_cap == 100
+    assert run_state(run_dir) == "done"
+    assert events(run_dir, "submitting", "copy/slide-001")
+
+
 def test_mode_setting_reaches_the_writer_when_run_records_none(tmp_path, monkeypatch):
     run_dir, lanes, made = _setup(tmp_path, monkeypatch, recorded=None, env_mode="standard")
     assert _run_main(run_dir, lanes) == 0

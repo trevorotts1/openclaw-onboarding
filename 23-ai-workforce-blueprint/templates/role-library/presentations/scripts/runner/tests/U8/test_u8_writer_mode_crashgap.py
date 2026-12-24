@@ -2,9 +2,11 @@
 
 Spec (Presentation-Dept.spec.md): modes are Ultra / Standard / Saver (lines 199,
 768-778); R5 (line 165) writes intent before any paid call; R6 (line 171) allows
-the crash-gap repeat, counted and capped at one per crash. The spec never says
-the old engine's Economy is the writer's saver mode, so Economy stays refused
-here until that mapping is decided (see report questions).
+the crash-gap repeat, counted and capped at one per crash. A run recorded as
+Economy (the value behind the plan screen's "Saver" label) uses the writer's
+Standard mode (DECISIONS.md 2026-12-24 ECONOMY RULING): old Economy is
+DeepSeek's cheap flash at width 100 (model_router.py), which is Standard;
+Saver is Ollama Cloud at width 3, another provider.
 """
 import sys
 from pathlib import Path
@@ -25,13 +27,26 @@ from runner.unit_api import Unit  # noqa: E402
     ("ultra", "ultra"), ("Ultra", "ultra"), ("ULTRA", "ultra"),
     ("standard", "standard"), ("Standard", "standard"),
     ("saver", "saver"), ("Saver", "saver"),
+    ("economy", "standard"), ("Economy", "standard"), ("ECONOMY", "standard"),
     (None, "ultra"), ("", "ultra"),  # no recorded choice: the spec default
 ])
 def test_writer_mode_mapping(recorded, want):
     assert wc.writer_mode(recorded) == want
 
 
-@pytest.mark.parametrize("recorded", ["turbo", "fastest", "economy", "Economy"])
+def test_economy_is_standard_not_saver():
+    # Old Economy: DeepSeek cheap flash, ceiling 100 (model_router.py). Writer
+    # Standard: flash-first bulk pick, standard_cap 100 (providers.yaml).
+    # Saver would be Ollama-only at width 3: a different provider entirely.
+    client = H.make_client(H.box_deepseek_only(), mode="Economy")
+    assert client.mode == "standard"
+    assert client.picks()["bulk"].provider == "deepseek"
+    assert "flash" in client.picks()["bulk"].model
+    assert client.settings.standard_cap == 100
+    assert wc.ProviderWidth(None, client.settings, client.mode).cap == 100
+
+
+@pytest.mark.parametrize("recorded", ["turbo", "fastest"])
 def test_unknown_or_unmapped_mode_is_refused_never_ultra(recorded):
     with pytest.raises(ValueError):
         wc.writer_mode(recorded)

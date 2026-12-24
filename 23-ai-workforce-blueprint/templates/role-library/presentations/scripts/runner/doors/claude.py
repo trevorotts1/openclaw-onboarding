@@ -59,7 +59,7 @@ from .. import unit_api
 from .. import writer_client
 from ..ledger import now as _ledger_now
 from ..run_folder import save as _save_file
-from ..runner import Runner
+from ..runner import Runner, _recorded_mode
 from ..writer_client import Box, WriterClient
 
 # The host's question box tool, as named in the installed Claude Code builds; confirmed on the
@@ -528,6 +528,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
     run_dir = Path(args.run_dir)
     settings_path = Path(args.settings) if args.settings else None
+    # The person's recorded mode, found exactly as runner.main() finds it
+    # (RUN.json first, else PRESENTATION_MODE) and mapped in the one place
+    # (writer_client.writer_mode). An unknown value is refused here, before
+    # any writer exists, so a run started from this door can never be
+    # charged as ultra whatever the person chose.
+    try:
+        mode = writer_client.writer_mode(_recorded_mode(run_dir))
+    except ValueError as exc:
+        print(f"{exc} Nothing was started and nothing was spent. "
+              "Choose Ultra, Standard or Saver, then start again.", file=sys.stderr, flush=True)
+        return 2
     try:
         base = ""
         if args.host == "claude-nine":
@@ -535,9 +546,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if not base:
                 raise DoorError("I could not find the address of the local writing router. "
                                 "Start this from claude-nine, or add the address to its settings.")
-            client = claude_nine_client(base)
+            client = claude_nine_client(base, mode=mode)
         else:
-            client = claude_code_client()
+            client = claude_code_client(mode=mode)
         # The twin restarts this door with this same command, so every flag above survives a restart.
         twin_argv = [sys.executable, "-m", "runner.doors.claude", "--run-dir", str(run_dir),
                      "--host", args.host]

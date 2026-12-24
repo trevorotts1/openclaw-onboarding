@@ -387,16 +387,20 @@ def writer_mode(recorded: Any) -> str:
     The run records the choice as Ultra, Standard or Saver (spec 04 lines
     126/139; Presentation-Dept.spec.md lines 199, 768-778). No recorded choice
     gets the spec's recommended default: ultra. Anything else is refused in
-    plain words, never turned into ultra. The old engine's Economy is not
-    mapped here: the spec never says Economy is the writer's saver mode (old
-    Economy is a DeepSeek cost policy, Saver is Ollama-only), so Economy is
-    refused until that mapping is decided.
+    plain words, never turned into ultra. The old engine's Economy maps to
+    standard (DECISIONS.md 2026-12-24): Economy re-points authoring and
+    prompt_authoring to DeepSeek's cheap flash model at a ceiling of 100
+    (model_router.py ECONOMY_FLASH_REPOINT / MODE_OPERATOR_CEILING), which
+    is writer Standard (flash-first bulk pick, standard_cap 100); Saver is
+    Ollama Cloud only at width 3, another provider a person may not have.
     """
     if recorded is None:
         return "ultra"
     want = str(recorded).strip().lower()
     if not want:
         return "ultra"
+    if want == "economy":
+        return "standard"
     if want in WRITER_MODES:
         return want
     raise ValueError(f"I do not know a mode called {str(recorded).strip()!r}. "
