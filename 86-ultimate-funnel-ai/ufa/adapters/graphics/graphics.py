@@ -5,8 +5,8 @@
      is checked again for this creative revision and this cost limit (F03);
   2. the picture brief (stored record kind `picture_brief`, written by the prompt-author stage
      from Skill 45's direction) gives the authored prompt, band, exact on-image words, placements
-     and style-reference flag. Without a brief a Skill 45 direction scaffold is built from the
-     Creative's own words and is never padded: if it is too thin the band check refuses it;
+     and style-reference flag. Without a brief the prompt is Skill 48's own for this creative, the
+     `text` of the `art_brief` record ads.write keeps; without that nothing is ordered;
   3. the requested size must fit every named placement (square feed render is 1:1; story/reel 9:16);
   4. the unique job key is sha256 over client, creative, creative revision, exact prompt, width and
      height. An existing job for that key is never reserved or submitted again: with a task id its
@@ -35,6 +35,7 @@ from ufa.adapters.graphics import billing, render
 MODULE = "graphics"
 JOBS_KIND = "picture_job"
 BRIEF_KIND = "picture_brief"
+ART_KIND = "art_brief"
 BANDS = ("text_bearing_long", "visual_long", "medium", "short_draft")
 OLD_PROMPT_MIN, OLD_PROMPT_MAX = 3500, 18000   # the older graphics helpers' requirement
 DEFAULT_PLACEMENTS = ("facebook_feed",)
@@ -44,40 +45,10 @@ LEASE_SECONDS = 300
 SUBMIT_TIMEOUT = 300
 PROMPT_TIMEOUT = 120
 
-NEGATIVE_BLOCK = (
-    "NEGATIVE BLOCK - DO NOT: do not render garbled, misspelled or invented text; render this exact "
-    "string, letter-for-letter, correctly spelled. Do not redraw, recolor or restyle any logo, monogram "
-    "or tagline lockup. Do not produce anatomical artifacts such as a fused hand, extra limb or malformed "
-    "fingers. Do not let a busy, cluttered background compete behind any text zone. Do not leave a "
-    "placeholder or bracketed token visible. Do not default to a mono-cast skin tone or lighten deep "
-    "skin. Do not add a watermark, emoji, clipart or a system default font. Do not drift off-brand or "
-    "off-palette."
-)
-
 
 def _line(text):
     """One plain line for a Result or a record, never a newline."""
     return " ".join(str(text).split())[:300]
-
-
-def _prompt_text(creative, copy):
-    """A Skill 45 direction scaffold built from the Creative's own words. Real specification only:
-    nothing is repeated or stretched to reach a character count."""
-    words = "; ".join(f'"{line}"' for line in copy)
-    return "\n".join([
-        "ASSET: ad creative | BAND: text_bearing_long",
-        f"SUBJECT + SCENE: {creative['approved_text']}",
-        f"HEADLINE: {creative['headline']}",
-        f"EXACT ON-IMAGE WORDS: {words} (render this exact string, letter-for-letter, correctly spelled)",
-        f"GOAL: {creative['goal']}",
-        f"AUDIENCE: {creative['audience']}",
-        f"USAGE: {creative['usage_scope']}",
-        "COMPOSITION GRID: one clear focal subject with generous negative space and safe margins on every "
-        "edge for the square feed crop.",
-        "LIGHTING + COLOUR: natural key light, restrained palette, clean contrast behind the text zone.",
-        "STYLE BLOCK: brand hex colours only, no generic stock look and no default platform typography.",
-        NEGATIVE_BLOCK,
-    ]).strip()
 
 
 def job_key_for(client_id, creative_id, revision, prompt, width, height):
@@ -278,7 +249,13 @@ class Graphics:
             return self._refused(command, at, code, message, retry=retry, recovery_action=recovery)
         if brief is None:
             copy_list = [creative["overlay"]]
-            prompt = _prompt_text(creative, copy_list)
+            art = self.store.get(client, ART_KIND, creative_id)
+            prompt = str((art["body"].get("text") if art else None) or "").strip()
+            if not prompt:
+                return self._refused(command, at, "missing_prerequisite",
+                                     "Skill 48 kept no image prompt for this creative, so no picture was ordered.",
+                                     recovery_action="Write the full prompt as prompts[].text in working/checkpoints/s4-receipt.json, "
+                                                     "send ads.write again, then order the picture.")
             band, placements, style_ref = "text_bearing_long", list(DEFAULT_PLACEMENTS), False
             model_request = DEFAULT_MODEL_REQUEST
         else:
@@ -472,7 +449,8 @@ class Graphics:
         if (job.get("location_id"), job.get("workspace_id")) != (command["location_id"], command["workspace_id"]):
             return self._refused(command, at, "missing_prerequisite", "This picture belongs to another workspace or location.",
                                  recovery_action="Collect the picture for its own campaign.")
-        if target.get("kind") != "creative" or target.get("id") != body.get("creative_id"):
+        # the stored step, sent by campaign.go, holds the task id alone: its target is worked out as the campaign's id
+        if target.get("kind") != "creative" or target.get("id") not in (body.get("creative_id"), run):
             return self._refused(command, at, "invalid_input", "picture.collect targets the creative this task belongs to.")
         creative = self.store.get(client, "creative", body["creative_id"])
         if creative is None:

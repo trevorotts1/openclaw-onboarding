@@ -85,8 +85,8 @@
       "check": {
         "envVar": "GOHIGHLEVEL_ALLOWED_LOCATION_IDS"
       },
-      "severity": "required",
-      "satisfy": "Add GOHIGHLEVEL_ALLOWED_LOCATION_IDS=<the client's location id, or a comma-separated list> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Writes are refused unless the location is on this whitelist."
+      "severity": "optional",
+      "satisfy": "Add GOHIGHLEVEL_ALLOWED_LOCATION_IDS=<the client's location id, or a comma-separated list> to ~/.openclaw/secrets/.env (chmod 600) on a Mac, or /data/.openclaw/secrets/.env on a server box. Without it only the box's own location (GOHIGHLEVEL_LOCATION_ID) can be written; with it only the locations it names."
     },
     {
       "id": "cred-ghl-firebase-refresh-token",
