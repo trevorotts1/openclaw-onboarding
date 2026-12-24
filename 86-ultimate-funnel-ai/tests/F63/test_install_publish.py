@@ -58,6 +58,7 @@ class TestInstallAndPublishA4(unittest.TestCase):
                              (inputs["code_id"], inputs["append"], inputs["plain_names"]))
             operations = {call["operation"] for call in world.install_click()}
             self.assertNotIn("pages.install_embed", operations)
+            self.assertEqual(3, len(set(inputs["seo"]["keywords"])), "Skill 6 takes no page with fewer")
             self.assertNotIn("vercel", json.dumps(world.fake.requests).lower())
             paste = world.host.fetch_file(W.CLIENT, W.RUN, record["body"]["page_revision"]["paste_ready_file"]).decode("utf-8")
             self.assertEqual(paste, block_code(world, calls[0]))
