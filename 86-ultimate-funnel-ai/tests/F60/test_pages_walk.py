@@ -26,7 +26,7 @@ SITE = '''<html><head><title>Example Company</title><meta name="theme-color" con
 <header class="hero"><img class="logo" src="/logo.png" alt="Example Company"><h1>Own your week</h1></header>
 <section class="offer"><h2>The steady week</h2><p>You bring one calendar. You leave with a plan. It's a class for you.</p></section>
 <footer>Example Company</footer></body></html>'''
-SEO = {"title": "The steady week", "description": "Own your week.", "keywords": ["steady week"], "author": "Example Company",
+SEO = {"title": "The steady week", "description": "Own your week.", "keywords": ["eyebrow words", "headline words", "section 1"], "author": "Example Company",
        "canonical": "https://www.example.com/solo"}
 
 

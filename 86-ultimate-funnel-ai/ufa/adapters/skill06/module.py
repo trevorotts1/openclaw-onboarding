@@ -522,9 +522,9 @@ class Skill06:
         if inputs["page_id"] is not None and current and not effective_inputs.get("funnel_id"):
             effective_inputs["funnel_id"] = current.get("funnel_id")
             effective_inputs["funnel_name"] = effective_inputs.get("funnel_name") or current.get("funnel_name")
+        seo = seo_payload(inputs["seo"], blocks.visible_text(whole))
         funnel_id, page_id, start_url, funnel_name = self._create_page(command, ctx, effective_inputs, evidence_base)
         live = self._is_live(ctx, page_key, version, page_id)
-        seo = seo_payload(inputs["seo"], blocks.visible_text(whole))
         out_blocks, preview_address = [], None
         try:
             for index, b in enumerate(plan["blocks"]):
