@@ -7,8 +7,10 @@ R-SONG-10  a planted take whose spoken opener is sung is flagged and remade once
 Free: the real plan, ledger, meter, song part, timings, ladder, sender, decisions and Skill 74 talk
 to the fake KIE on this computer. The fake writes into every song how its parts sound, and a
 stand-in for the singing detector reads it back, because the real one needs numpy and FFmpeg. Where
-those two are (GitHub's own checks have both), the last test runs the real detector on the skill's
-own recordings.
+both are installed, the last test runs the real detector on the skill's own recordings.
+
+Which of the two song requests comes back first is up to two threads. Its two takes and the first
+take of the other are the three the client gets, so what has to be seen is planted as a first take.
 
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u53.py
 """
@@ -33,6 +35,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import wave
 from pathlib import Path
@@ -45,6 +48,7 @@ CORE = SKILL / "scripts" / "core"
 SKILL_74 = SKILL.parent / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.py"
 sys.path[:0] = [str(CORE), str(SKILL.parent / "shared-utils")]
 
+import kie_counter                                                                 # noqa: E402
 from engine import (decisions, delivery_check, ladder, ledger, meter, planner,    # noqa: E402
                     sender, song, timings)
 from engine.testing.fake_kie import FakeKie                                        # noqa: E402
@@ -187,7 +191,7 @@ class Run:
     """A clean run folder on the real engine."""
 
     def __init__(self, folder, monkeypatch, songs, **order):
-        self.patch, self.kie, self.home = monkeypatch, Suno(songs), folder
+        self.patch, self.kie, self.home, self.first = monkeypatch, Suno(songs), folder, []
         (folder / "data").mkdir()
         for name, value in settings(folder, self.kie.url).items():
             monkeypatch.setenv(name, str(value))
@@ -222,7 +226,7 @@ class Run:
             return False
 
         self.patch.setattr(ledger, "_workers", lambda: made)
-        made = parts(client)
+        made = parts(client, *self.first)
         told = ledger.engine(sleep=lambda s: time.sleep(0.01))
         assert "error" not in told[str(self.folder)], told
         return ledger.Ledger(self.folder)
@@ -281,7 +285,7 @@ def missed(run, end):
 # ── R-SONG-10, the rule's own test ──────────────────────────────────────────
 
 def test_r_song_10_a_sung_opener_is_flagged_and_made_again_once(studio):
-    run = studio((GOOD, OPENER_SUNG), (GOOD, GOOD))
+    run = studio((OPENER_SUNG, GOOD), (GOOD, GOOD))
     end = run.engine(song_choice="Song 2")
     assert len(run.kie.sent()) == 3 and remade(end) == [0, 1]
     assert run.kie.sent()[0] == run.kie.sent()[2]                     # the same request, once more
@@ -307,6 +311,7 @@ def test_r_song_10_a_take_that_always_misses_reaches_the_client_with_its_line(st
     assert [s["file"] for s in end.decisions["song-choice"]["show"]] == [
         t["file"] for t in run.takes()]
     assert end.decisions["song-choice"]["status"] == "open"
+    assert end.decisions["song-choice"]["recommended"] == "Song 1"    # never "Change it"
     end = run.engine(song_choice="Song 2")                            # the run goes on
     assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 6
 
@@ -332,27 +337,28 @@ def test_r_song_10_every_take_is_listened_to_part_by_part_once(studio):
     assert [(i["right"], i["parts"], i["map_score"]) for i in looks] == [(3, 3, 1.0)] * 3
 
 
-def test_a_client_who_did_not_want_to_see_the_songs_gets_the_one_that_follows_its_map(studio):
-    """R-DEC-3: no card, the best score, and on a tie the first to land."""
-    run = studio((ALL_TALK, "T?S"), see=[])
+@pytest.mark.parametrize("made,best", [
+    ((ALL_TALK, "T?S"), "T?S"), ((WORST, ALL_TALK), ALL_TALK), ((WORST, WORST), WORST)])
+def test_a_client_who_did_not_want_to_see_the_songs_gets_the_one_that_follows_its_map(
+        studio, made, best):
+    """R-DEC-3: no card, the best score, and on a tie the first to land. Also when all three are bad."""
+    run = studio(made, see=[])
     end = run.engine()
     picked = end.decisions["song-choice"]
     assert picked["answered_by"] == "question 15"
-    first = next(t["n"] for t in run.takes() if sound_of(t["file"]) == "T?S")
+    first = next(t["n"] for t in run.takes() if sound_of(t["file"]) == best)
     assert picked["answer"] == "Song %d" % first and end.items["cut-plan"]["status"] == "done"
 
 
 # ── a remake makes nothing worse, and costs nothing twice ───────────────────
 
 def test_the_best_take_of_every_try_stays_in_its_place(studio):
-    run = studio((GOOD, WORST), (GOOD, GOOD), (GOOD, GOOD))
-    # what comes first and second is up to the two threads that send: look at the request that is off
-    run.kie.songs = [(GOOD, WORST), (GOOD, WORST), (WORST, GOOD)]
+    run = studio((GOOD, WORST), (GOOD, WORST), (WORST, GOOD))
     end = run.engine()
     off = [i for i in end.items.values() if i["id"].startswith("song-") and i.get("remade")]
     assert missed(run, end) == [] and run.sounds() == [GOOD] * 3
-    # the request with two kept takes had one bad one. The second try spoiled the first take and
-    # mended the second: one of each stays, and there is no third try
+    # the request that came first had one bad take. The second try spoiled the first take and mended
+    # the second: one of each stays, and there is no third try
     assert len(run.kie.sent()) == 3 and [i["remade"] for i in off] == [1]
     for take in run.takes():
         assert timings.take_words(run.folder, take)["file"] == take["file"]
@@ -370,6 +376,30 @@ def test_a_length_remake_and_a_delivery_remake_share_the_same_two(studio):
     run = studio(wrong, wrong, (OPENER_SUNG, OPENER_SUNG))
     end = run.engine()
     assert remade(end) == [2, 2] and len(run.kie.sent()) == 6 and missed(run, end) == []
+
+
+def test_on_a_tie_the_take_with_the_right_length_stays(studio):
+    """Only a last try can be too long: after it nothing is made again."""
+    same = (OPENER_SUNG, OPENER_SUNG)
+    run = studio(same, same, same, same, ((OPENER_SUNG, 75), (OPENER_SUNG, 75)))
+    end = run.engine()
+    assert remade(end) == [2, 2] and len(run.kie.sent()) == 6 and missed(run, end) == []
+    assert [timings.seconds(t["file"]) for t in run.takes()] == [60.0] * 3
+
+
+def test_a_song_that_is_back_is_on_the_card_though_takes_json_does_not_name_it_yet(studio):
+    """It landed after song.py's turn, or the power went before song.py wrote it down."""
+    run = studio((OPENER_SUNG, GOOD), (GOOD, GOOD))
+
+    def not_there_yet(end):
+        path = run.folder / song.TAKES_FILE
+        if path.is_file() and "song-choice" not in end.decisions:
+            path.write_text(json.dumps({"takes": [
+                t for t in run.takes() if not end.items[t["item"]].get("remade")]}))
+        return False
+
+    run.first = [not_there_yet]
+    assert missed(run, run.engine()) == []
 
 
 def price():
@@ -450,8 +480,10 @@ def test_two_remakes_at_once_are_counted_together(studio):
 
 @pytest.mark.parametrize("cut", ["heard", "sent back", "on its way"])
 def test_a_remake_survives_a_kill_and_is_never_paid_for_twice(studio, monkeypatch, cut):
-    monkeypatch.setattr(ledger, "LOST_SEND_WAIT_S", 0.05)             # for word times cut off half way
+    # the word times the dead engine was asking for, and its place in the line for KIE
+    monkeypatch.setattr(ledger, "LOST_SEND_WAIT_S", 0.05)
     monkeypatch.setattr(timings, "AGAIN_S", 0.05)
+    monkeypatch.setattr(kie_counter, "TICKET_DEAD_S", 0.05)
     run = studio((OPENER_SUNG, GOOD), (GOOD, GOOD))
     dead = subprocess.run([sys.executable, __file__, "--child", str(run.home), run.kie.url, cut],
                           capture_output=True, text=True, timeout=120)
@@ -468,15 +500,24 @@ def child(home, kie, cut):
     """An engine of its own that dies, the way a power cut does it, right after `cut` is noted."""
     for name, value in settings(Path(home), kie).items():
         os.environ[name] = str(value)
+    both = threading.Event()                       # the songs are here: neither send is cut off
+
+    class Waits(Detector):
+        def score_stem_window(self, *part):
+            assert both.wait(60)
+            return super().score_stem_window(*part)
+
     sender.LOOK_GAPS_S, decisions.FACES = ((float("inf"), 0.01),), {}
-    meter.METER, sys.modules["singing_detector"] = pretend_computer(), Detector()
+    meter.METER, sys.modules["singing_detector"] = pretend_computer(), Waits()
 
     def dies_after(real):
         def noted(run, name, *steps, **facts):
             real(run, name, *steps, **facts)
-            heard = sum(len(i.get("heard") or {}) for i in list(run.items.values()))
-            if {"heard": heard == 3, "sent back": "remade" in facts, "on its way":
-                    steps[-1:] == ("sent",) and "remade" in run.items[name]}[cut]:
+            if all(i["status"] in timings.HERE for i in timings._songs(run)):
+                both.set()
+            if {"heard": any(h["off"] for h in (facts.get("heard") or {}).values()),
+                    "sent back": "remade" in facts,
+                    "on its way": steps[-1:] == ("sent",) and "remade" in run.items[name]}[cut]:
                 os._exit(9)
         return noted
 
@@ -552,15 +593,15 @@ def test_the_line_names_every_part_that_is_off_and_no_other(monkeypatch, sound, 
     assert (got["parts"], got["right"], got["line"]) == (7, right, line)
 
 
-def test_the_score_puts_fewer_parts_off_first_and_then_more_parts_right(monkeypatch):
+def test_the_score_goes_from_one_to_zero_and_a_part_that_can_not_be_told_is_half(monkeypatch):
     def score(sound):
         delivery_map, words, told = big_song(sound)
         monkeypatch.setitem(sys.modules, "singing_detector", told)
         return delivery_check.verdict(delivery_check.listen("take.wav", delivery_map, words))["score"]
 
-    ranked = ["TSSSTST", "?SSSTST", "???????", "SSSSTST", "S?SSTST", "SSSSSST"]
+    ranked = ["TSSSTST", "?SSSTST", "SSSSTST", "S?SSTST", "SSSSSST", "???????", "STTTSTS"]
     assert sorted(ranked, key=score, reverse=True) == ranked
-    assert score("TSSSTST") == 1.0 > score("???????") == 0 > score("SSSSTST")
+    assert (score("TSSSTST"), score("???????"), score("STTTSTS")) == (1.0, 0.5, 0.0)
 
 
 HAS_BOTH = importlib.util.find_spec("numpy") and shutil.which("ffmpeg")

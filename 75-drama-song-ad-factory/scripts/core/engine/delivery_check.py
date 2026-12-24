@@ -9,8 +9,8 @@ no known price is a money question first.
 
 What it writes:
     a song item     heard {file: what verdict() gives, and "at", its place in the request}
-    check-take-NN   lands with map_score, right (how many parts came out as planned), parts, and
-                    says: the plain line of a take that is still off
+    check-take-NN   lands with map_score, right (how many parts came out as planned), parts, says
+                    (the plain line of a take that is still off) and why (it could not be checked)
 and when every take is settled it opens the "song-choice" card with the three songs on it.
 
 It never stops a run: a check that can not be done (no numpy, no word times, a full computer) lets
@@ -72,8 +72,9 @@ def listen(file, delivery_map, words):
 
 
 def verdict(heard):
-    """{"parts", "right", "off", "line", "score"}. The score puts the take with the fewest parts off
-    first, then the one with the most parts right; a take nobody could check has 0."""
+    """{"parts", "right", "off", "line", "score"}. The score is 1 when every part came out as planned
+    and 0 when none did; a part the detector can not tell counts for half. It is never below 0:
+    decisions.py gives "Change it" a 0, and that must not win from a song."""
     off = {}
     for part in heard:
         if part["got"] not in (None, part["want"]):
@@ -84,7 +85,7 @@ def verdict(heard):
         ", ".join(of[:-1]), of[-1]), how) for how, of in off.items())
     count, right = sum(map(len, off.values())), sum(p["got"] == p["want"] for p in heard)
     return {"parts": len(heard), "right": right, "off": count, "line": line or None,
-            "score": round(right / len(heard) - count, 3)}
+            "score": round((len(heard) + right - count) / (2 * len(heard)), 3)}
 
 
 # ── the engine's turn ───────────────────────────────────────────────────────
@@ -99,10 +100,13 @@ class DeliveryCheck:
                  if re.fullmatch(r"check-take-\d+", i["id"]) and i["status"] != "done"}
         if not looks:                              # a TV drama, or it is over
             return False
-        takes, songs = timings._takes(run), timings._songs(run)
+        # who is still out comes first: a song that lands after this line waits for the next turn
+        songs = timings._songs(run)
+        out = [s for s in songs if s["status"] not in timings.HERE]
+        song.Song()._takes(run)                    # one may have landed since song.py's own turn
+        takes = timings._takes(run)
         if self._listen(run, takes):
             return True
-        out = [s for s in songs if s["status"] not in timings.HERE]
         if (any(s.get("remade") for s in out)      # until it is back, takes.json has other numbers
                 or not all(self._heard(run, take) for take in takes)):
             return False
@@ -145,7 +149,7 @@ class DeliveryCheck:
         try:
             found = verdict(listen(key[1], song.load_map(folder), words))
         except Exception as why:                   # noqa: BLE001 - a check that fails is no bad take
-            found = {"off": 0, "line": None, "score": 0, "why": "not checked: %r" % (why,)}
+            found = {"off": 0, "line": None, "score": 0.5, "why": "not checked: %r" % (why,)}
         self.told[key] = found
 
     def _settle(self, run, source, takes):
@@ -153,9 +157,9 @@ class DeliveryCheck:
         heard, was = source.get("heard") or {}, source.get("files") or [source["file"]]
         files, off = list(was), []
         for at in [t["take_in_item"] for t in takes if t["item"] == source["id"]]:
-            # by place, because KIE's own track ids follow the place in the answer
-            best = max([was[at - 1]] + [f for f in heard if heard[f]["at"] == at],
-                       key=lambda f: heard[f]["score"])
+            # By place, because KIE's own track ids follow the place in the answer. On a tie the
+            # oldest: only the last try can have the wrong length (R-SONG-11).
+            best = max((f for f in heard if heard[f]["at"] == at), key=lambda f: heard[f]["score"])
             files[at - 1] = best
             off += [heard[best]["line"]] if heard[best]["off"] else []
         if off and source["status"] == "landed" and source.get("remade", 0) < timings.REMAKES:
@@ -195,7 +199,8 @@ class DeliveryCheck:
         for n, look in looks.items():
             f = found.get(n, {})
             run.land(look["id"], map_score=f.get("score"), right=f.get("right"),
-                     parts=f.get("parts"), says=LINE % (n, f["line"]) if f.get("line") else None)
+                     parts=f.get("parts"), says=LINE % (n, f["line"]) if f.get("line") else None,
+                     why=f.get("why"))
 
 
 def _price(run, source):
