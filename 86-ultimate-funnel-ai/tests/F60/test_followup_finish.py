@@ -93,10 +93,9 @@ class TestWhatComesAfterATestHasEnded(without_tests(whole.TestFromTheOwnersYesTo
         self.inbox = super().owners_inbox()
         return self.inbox
 
-    def test_yes(self, experiment_id, action, plan):
+    def owners_yes(self, experiment_id, action, plan):
         return self.agreed(self.inbox, "traffic_routing", action, {
             "kind": "experiment", "id": experiment_id, "revision": self.experiment(experiment_id)["revision"]}, plan)
-    test_yes.__test__ = False
 
     def experiment(self, experiment_id):
         return next(one for one in self.kept("experiment") if one["experiment_id"] == experiment_id)
@@ -112,7 +111,7 @@ class TestWhatComesAfterATestHasEnded(without_tests(whole.TestFromTheOwnersYesTo
             self.typed("--client", whole.CLIENT, "--run", whole.RUN, "--action", action, "--inputs-file", self.file("early.json", inputs), *more, code=4)
             self.assertEqual("unresolved", self.experiment(test)["state"])
             self.live.write_text(shown, encoding="utf-8")
-            more = (*self.test_yes(test, "split.finish", "End the split and keep version B."), *more[2:])
+            more = (*self.owners_yes(test, "split.finish", "End the split and keep version B."), *more[2:])
             self.promoted = super().ask(action, inputs, *more, state=state)
             return self.promoted
         return super().ask(action, inputs, *more, state=state)
@@ -122,7 +121,7 @@ class TestWhatComesAfterATestHasEnded(without_tests(whole.TestFromTheOwnersYesTo
         self.assertEqual((True, "B1"), (self.promoted["ledger_written"], self.promoted["next_idea"]))
 
         again = self.registered("B1", 2, "test-2")
-        started = self.ask("split.start", {"experiment_id": again}, *self.test_yes(again, "split.start", "Split the visitors of the solo page evenly."))
+        started = self.ask("split.start", {"experiment_id": again}, *self.owners_yes(again, "split.start", "Split the visitors of the solo page evenly."))
         self.assertEqual({"A": "page-b", "B": "page-c"}, started["page_ids"])
 
         # version A holds this time, so nothing on the page changes
@@ -144,7 +143,7 @@ class TestWhatComesAfterATestHasEnded(without_tests(whole.TestFromTheOwnersYesTo
         self.assertEqual("keep_a", decided["verdict"])
         kept = self.ask("finish.promote", {
             "experiment_id": again, "keep": "A", "decision_id": decided["decision_id"], "release_id": "release-2", "baseline_revision": 2,
-            "challenger_revision": 2, "operator_confirmed": True}, *self.test_yes(again, "split.finish", "End the split and keep version A."), *target)
+            "challenger_revision": 2, "operator_confirmed": True}, *self.owners_yes(again, "split.finish", "End the split and keep version A."), *target)
         self.assertEqual((True, "B2"), (kept["ledger_written"], kept["next_idea"]))
 
         promise = json.loads((self.run_dir / "page/solo/ad-match.json").read_text(encoding="utf-8"))["promise"]  # the page still opens with it
