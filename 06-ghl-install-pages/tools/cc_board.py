@@ -2388,8 +2388,8 @@ def _ingest_persona_selftest() -> int:
 
 def _node_home() -> str:
     """Home folder of the account named 'node', the user an OpenClaw container runs as, asked of this
-    server; "" when it has none. Without that account, a folder named 'node' beside a home folder
-    still counts. Linux only: a Mac has no such container and never looked there. The same function
+    server; "" when it has none: a folder named 'node' with no such account is not looked in.
+    Linux only: a Mac has no such container and never looked there. The same function
     stands in ghl_creds.py, secret_helper.py, llm_score.py and Skill 6's cc_board.py, and
     86-ultimate-funnel-ai/tests/F114 holds the four to one answer."""
     import sys
@@ -2400,24 +2400,9 @@ def _node_home() -> str:
     except ImportError:
         return ""
     try:
-        home = pwd.getpwnam("node").pw_dir
-        if home:
-            return home
+        return pwd.getpwnam("node").pw_dir or ""
     except Exception:
-        pass
-    homes = [os.path.expanduser("~")]
-    try:
-        homes.append(pwd.getpwuid(os.getuid()).pw_dir)
-        # root's own home stands alone, so ask where the ordinary accounts live too
-        homes += sorted(p.pw_dir for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000)
-    except Exception:
-        pass
-    for home in homes:
-        parent = os.path.dirname((home or "").rstrip(os.sep))
-        folder = os.path.join(parent, "node")
-        if parent not in ("", os.sep) and os.path.isdir(folder):
-            return folder
-    return ""
+        return ""
 
 
 def resolve_evidence_base(env: Optional[dict] = None) -> str:

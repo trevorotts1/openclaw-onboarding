@@ -4,7 +4,8 @@ A1  Built twice from one commit, the two archives have the same digest.
 A2  Every file a skill's entry point imports is in the archive: each entry point's --help or self-check
     runs from the unpacked archive in an empty home folder.
     Every repository file the packed code names by path is in the archive too: a file loaded by path fails
-    without a word when it is missing (test_a2_every_repository_file_...).
+    without a word when it is missing (test_a2_every_repository_file_...). A shared helper loaded by its name
+    without ".py" counts the same, and the KIE adapter takes a slot from the unpacked archive.
 A3  The archive holds no secret, no client name and no absolute path that starts with a home folder.
 A4  No file of Skill 6, 44 or 71 differs from the repository's copy at that commit.
 
@@ -327,6 +328,7 @@ def entry_import_closure(entry_path: str, sources: dict[str, str], member_names:
 NAMED_FILE = re.compile(r"^[\w.@/-]*[\w-]+\.(?:py|sh|json|md|ya?ml|txt|html|css|js|mjs|toml|csv)$")
 SHELL_WORD = re.compile(r"[\w.@/-]*[\w-]+\.(?:py|sh)\b")
 CODE_SUFFIXES = (".py", ".sh")
+BY_NAME = re.compile(r"""\+\s*["']\.py["']""")  # a file name put together as name + ".py"
 PATH_CALLS = {"join", "joinpath", "Path", "PurePath", "PurePosixPath"}
 # Folders of stored runs. A run's own output (copy/public-copy.md) also ends the path of a run somebody stored in
 # the repository, so a data file is never matched by its end inside one of these.
@@ -474,6 +476,12 @@ def files_named_but_not_packed(name: str, source: str, repo_files: set, repo_end
                     found = [f for f in (posixpath.join(base, stem, "__init__.py"), posixpath.join(base, stem + ".py"))
                              if f in repo_files]
                     missing |= set(found[:1]) - packed
+        if BY_NAME.search(source):  # loader("helper") that opens helper.py: the file is named without its ending
+            for node in ast.walk(ast.parse(source)):
+                for arg in node.args if isinstance(node, ast.Call) else ():
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.isidentifier():
+                        missing |= {f for f in (posixpath.join(here, arg.value + ".py"), f"shared-utils/{arg.value}.py")
+                                    if f in repo_files} - packed
     return missing
 
 
@@ -680,6 +688,15 @@ class PackBuilderTests(unittest.TestCase):
                               cwd=str(unpacked / "23-ai-workforce-blueprint/scripts"), capture_output=True, text=True,
                               env={"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        # Skill 74's adapter loads the shared KIE counter by name and refuses every new job without it, and the
+        # counter refuses without Skill 75's pace file. One slot is taken for a made-up key; nothing is sent.
+        ask = ("import os, kie_live_adapter as k; a = k.Adapter(env=dict(os.environ, KIE_API_KEY='made-up')); a._take_slot(); "
+               "c = k._shared_module('kie_counter'); assert c.pace()[0] >= 1; "
+               "assert c.counter_file(dict(os.environ, KIE_API_KEY='made-up')).is_file()")
+        proc = subprocess.run([sys.executable, "-c", ask], cwd=str(unpacked / "74-kie-live-adapter/scripts"), capture_output=True,
+                              text=True, timeout=120, env={"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
+                                                           "DSAF_GOVERNOR_DIR": str(self.tmp / "kie-counter")})
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
         # These two pass over a missing helper without a word, so the helper itself is asked for.
         for folder, module in (("06-ghl-install-pages/tools", "cc_board"),
                                ("44-convert-and-flow-operator/tools/engine/cli_anything/gohighlevel/utils", "safety_gate")):
@@ -734,6 +751,10 @@ class PackBuilderTests(unittest.TestCase):
         self.assertEqual(files_named_but_not_packed("a/tools/run.py", "import near_mod, common_mod\nfrom . import beside\n"
                                                     "def go():\n    from pkg import sub\n", with_modules, ends, set()),
                          {"a/tools/near_mod.py", "a/tools/beside.py", "shared-utils/common_mod.py", "a/pkg/__init__.py", "a/pkg/sub.py"})
+        by_name = "def shared(name):\n    return load(os.path.join(FOLDER, name + '.py'))\nshared('common_mod')\n"
+        self.assertEqual(files_named_but_not_packed("a/tools/run.py", by_name, with_modules, ends, set()),
+                         {"shared-utils/common_mod.py"})                                       # named without its ending
+        self.assertEqual(files_named_but_not_packed("a/tools/run.py", "shared('common_mod')", with_modules, ends, set()), set())
         stored = path_ends(repo | {"b/tests/fixtures/run/copy/words.md"})
         self.assertEqual(files_named_but_not_packed("a/x.py", "p = run / 'copy' / 'words.md'", repo, stored, set()), set())
 

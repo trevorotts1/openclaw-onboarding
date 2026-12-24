@@ -3,6 +3,7 @@
 shared-utils/ghl_creds.py, shared-utils/secret_helper.py, shared-utils/llm_score.py and Skill 6's tools/cc_board.py
 each hold the same _node_home(). Here every copy is asked the same question on five kinds of server, built from
 made-up account tables in a temporary folder: the account is there, it is not, only its folder is, a Mac, and root.
+A folder named 'node' with no account of that name is never looked in.
 
 On a real Linux server that has the account, LiveServerTests asks the real account table. Set F114_EXPECT_NODE_HOME
 to the folder that must come back and the test fails, instead of being skipped, when the account is missing.
@@ -150,18 +151,22 @@ class NodeHomeTests(unittest.TestCase):
                 self.assertFalse([p for p in paths if p.startswith(("/.openclaw", ".openclaw"))], name)
             self.assertEqual(self.evidence_base(self.someone), str(self.someone / "clawd" / "skill6-fix"))
 
-    def test_folder_without_account_is_still_found_beside_the_present_users_home(self):
+    def test_folder_without_account_is_skipped(self):
+        """The order: no account named node, no looking there. The folder may be anyone's (think /tmp/node)."""
         self.node.mkdir()
+        (self.node / ".openclaw" / "secrets").mkdir(parents=True)
+        (self.node / ".openclaw" / ".env").write_text("PLANTED=1\n", encoding="utf-8")
         with Server(accounts=[("someone", 1000, self.someone)], uid=1000, home=self.someone):
-            self.assert_all(str(self.node))
-            self.assert_stores_hold(str(self.node))
+            self.assert_all("")
+            self.assert_no_store_under(self.node)
+            self.assertEqual(self.evidence_base(self.someone), str(self.someone / "clawd" / "skill6-fix"))
 
     def test_folder_without_account_when_the_program_runs_from_that_folder(self):
         """A container started under a user id with no line in the account table, its HOME set to that folder."""
         self.node.mkdir()
         with Server(accounts=[], uid=4242, home=self.node):
-            self.assert_all(str(self.node))
-            self.assertEqual(self.evidence_base(self.node), str(self.node / ".openclaw" / "clawd" / "skill6-fix"))
+            self.assert_all("")  # it is that user's own home and is read as such, never as the account's
+            self.assertEqual(self.evidence_base(self.node), str(self.node / "clawd" / "skill6-fix"))
 
     def test_a_file_named_node_is_not_a_folder(self):
         self.node.write_text("not a folder", encoding="utf-8")
@@ -188,16 +193,15 @@ class NodeHomeTests(unittest.TestCase):
             self.assert_stores_hold(str(self.node))
             self.assertEqual(self.evidence_base(root_home), str(root_home / "clawd" / "skill6-fix"))
 
-    def test_root_without_the_account_finds_the_folder_where_ordinary_accounts_live(self):
+    def test_root_without_the_account_skips_the_folder_where_ordinary_accounts_live(self):
         root_home = self.tmp / "roothome" / "root"
         root_home.mkdir(parents=True)
         self.node.mkdir()
         with Server(accounts=[("root", 0, root_home), ("someone", 1000, self.someone)], uid=0, home=root_home):
-            self.assert_all(str(self.node))
-            self.assert_stores_hold(str(self.node))
+            self.assert_all("")
+            self.assert_no_store_under(self.node)
 
     def test_root_without_the_account_and_without_ordinary_accounts_skips_it(self):
-        """Stated limit: root's home stands alone, so with no ordinary account the server has nowhere to point to."""
         root_home = self.tmp / "roothome" / "root"
         root_home.mkdir(parents=True)
         self.node.mkdir()
