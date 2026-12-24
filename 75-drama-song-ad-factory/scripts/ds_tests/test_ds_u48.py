@@ -138,7 +138,7 @@ def test_r_mem_1_a_hundred_ready_items_all_run_together(root, monkeypatch):
     together = threading.Barrier(100)
 
     def do(run, name):
-        together.wait(60)                           # opens only when all 100 are inside at once
+        together.wait(20)                           # opens only when all 100 are inside at once
         run.land(name)
 
     run = carry_out(new_run(root, text=100), do, monkeypatch)
@@ -258,6 +258,7 @@ def test_r_mem_3_under_the_reserve_nothing_starts_and_nothing_is_killed(root, mo
     assert (low[0], True in low, low[-1]) == (False, True, False)
     assert [r["width"] for r in told if "width" in r] == [5, 40, 1, 1, 1, 40]
     assert told[1]["open"] == {"text": 5}
+    assert [r.get("was") for r in told if "width" in r] == [None, 5, 40, None, None, 1]
 
 
 def test_r_mem_3_readings_come_every_two_seconds_while_work_runs(root, monkeypatch):
@@ -269,10 +270,12 @@ def test_r_mem_3_readings_come_every_two_seconds_while_work_runs(root, monkeypat
         for _ in range(50):                         # ten seconds of the engine's beats
             assert m.work(run) is True
             clock.sleep(0.2)
+        assert m.room(run, "text", 100) == 100      # a fresh reading: eleven seconds were plenty
     finally:
         gate.set()
     at = [r["at"] for r in readings(run)]
-    assert len(at) == 5 and all(2 <= b - a < 2.5 for a, b in zip(at, at[1:]))
+    assert len(at) == 6                             # five beats and the one room() took first
+    assert all(2 <= b - a <= 2.3 for a, b in zip(at[:5], at[1:5]))
 
 
 # ── R-MEM-4: no fixed number, and a small container ─────────────────────────
@@ -450,7 +453,7 @@ def test_r_mem_5_one_of_each_kind_and_every_item_still_finishes(root, monkeypatc
         kind = run.items[name]["kind"]
         inside(kind, 1)
         if name.endswith("-001"):
-            both.wait(60)                           # one of each kind, at the same time
+            both.wait(20)                           # one of each kind, at the same time
         said.append(meter.say(run.folder))
         inside(kind, -1)
         run.land(name)
@@ -484,7 +487,8 @@ def call():
         most[0] = max(most[0], now[0])
         if now[0] >= 32:
             full.set()
-    full.wait(60)                                   # nobody leaves before 32 are inside
+    if not full.wait(6):                            # nobody leaves before 32 are inside
+        full.set()                                  # too slow to get there: let go and say so
     time.sleep(0.05)
     with lock:
         now[0] -= 1
@@ -681,9 +685,10 @@ def test_r_eng_5_a_worker_that_breaks_gives_its_place_back(root, monkeypatch):
     for _ in range(3):
         assert m.room(run, "text", 1) == 1
         m.start(run, "text", lambda: 1 / 0)
-        until = time.monotonic() + 30
+        until = time.monotonic() + 10
         while m.open and time.monotonic() < until:
             time.sleep(0.005)
+        assert not m.open                           # its place was given back
 
 
 if __name__ == "__main__":

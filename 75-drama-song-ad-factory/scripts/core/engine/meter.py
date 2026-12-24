@@ -119,6 +119,7 @@ class Meter:
         self.open = {}                             # thread -> the work it does
         self.cost = {}                             # kind -> bytes, the most one was seen to take
         self.held = {}                             # run folder -> {kind: why its work waits}
+        self.widths = {}                           # (run, kind) -> the width last written
         self.at, self.total, self.free = None, 0, 0            # the last reading
         self.empty, self.most_calls = None, 0      # the engine's memory with no call open
         self.lock = threading.RLock()
@@ -190,6 +191,12 @@ class Meter:
         (self.total, self.free), self.at = self.memory(), run.clock()
 
     def _log(self, run, **more):
+        if "width" in more:                        # a width change says what it was before
+            key = (run.folder, more["kind"])
+            last = self.widths.get(key)
+            if last is not None and last != more["width"]:
+                more["was"] = last
+            self.widths[key] = more["width"]
         open_now = {w.kind: self._count(w.kind) for w in self.open.values()}
         run.log("meter", free=round(self.free), reserve=round(reserve(self.total)), open=open_now,
                 say=next(iter(self.held.get(run.folder, {}).values()), None), **more)
