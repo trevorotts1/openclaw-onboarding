@@ -148,12 +148,6 @@ class Box(only.TestWhatOnlyATestWroteBefore):
     def setUp(self):
         super().setUp()
         self.program("bin/openclaw.py", REVIEWER)
-        (self.folder / "bin/openclaw").unlink(); (self.folder / "bin/openclaw").symlink_to("/bin/sh")  # this Mac holds a freshly written program at launch
-        venv = self.folder / "box/tools/convert-and-flow-cli/.venv/bin"
-        (venv / "python").unlink(); (venv / "python").symlink_to("/bin/sh")
-        (self.folder / "bin/cli_anything.gohighlevel").write_text(f'exec "{sys.executable}" "{venv}/played.py" -m cli_anything.gohighlevel "$@"\n')
-        for word in ("agent", "message"):
-            (self.folder / "bin" / word).write_text(f'exec "{sys.executable}" "{self.folder}/bin/openclaw.py" {word} "$@"\n')
         if not (self.box / "skills/86-ultimate-funnel-ai").exists():
             (self.box / "skills/86-ultimate-funnel-ai").symlink_to(entry.REPO / "86-ultimate-funnel-ai")
         self.env.update(SP_CONTENT_MODEL="client-strongest-model", SP_CONTENT_PROVIDER="client-provider")
