@@ -4,7 +4,7 @@ doors/claude.py main() builds its client through claude_nine_client() /
 claude_code_client(). The mode must be found exactly as runner.main() finds
 it (RUN.json `mode` first, else PRESENTATION_MODE; runner._recorded_mode)
 and mapped in the one place (writer_client.writer_mode): Standard and
-Saver in their own mode, Economy as Standard, unknown refused in plain
+Saver in their own mode, Economy as Saver, unknown refused in plain
 words with nothing started and nothing spent.
 """
 from __future__ import annotations
@@ -39,8 +39,8 @@ def _setup(tmp_path, monkeypatch, recorded=None, env_mode=None, host="claude-nin
     def fake_nine(base, **kwargs):
         made["builder_kwargs"].append(kwargs)
         client = wc.WriterClient(
-            box=wc.Box(kind="claude-nine", router_base=base),
-            live_models={"router": list(F.ROUTER_LIVE)},
+            box=wc.Box(kind="claude-nine", router_base=base, ollama_model="fake-ollama-1"),
+            live_models={"router": list(F.ROUTER_LIVE), "ollama": ["fake-ollama-1"]},
             transport=F.FakeTransport(), counter_dir=str(tmp_path / "counter"),
             mode=kwargs.get("mode", "ultra"))
         made["client"] = client
@@ -82,8 +82,8 @@ def _main(run_dir, host="claude-nine"):
 @pytest.mark.parametrize("recorded,want", [
     ("Standard", "standard"),
     ("Saver", "saver"),
-    ("economy", "standard"),
-    ("Economy", "standard"),
+    ("economy", "saver"),
+    ("Economy", "saver"),
 ])
 def test_recorded_mode_reaches_the_claude_nine_client(tmp_path, monkeypatch, recorded, want):
     run_dir, made = _setup(tmp_path, monkeypatch, recorded=recorded)
@@ -91,6 +91,9 @@ def test_recorded_mode_reaches_the_claude_nine_client(tmp_path, monkeypatch, rec
     assert made["builder_kwargs"][-1].get("mode") == want
     assert made["client"].mode == want
     assert made["runner_client"] is made["client"]
+    if want == "saver":
+        assert made["client"].picks()["bulk"].provider == "ollama"
+        assert made["client"].room(0) <= made["client"].providers["ollama"]["max_inflight"]
 
 
 def test_saver_reaches_the_claude_code_client(tmp_path, monkeypatch):

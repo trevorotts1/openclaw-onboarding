@@ -3,10 +3,8 @@
 Spec (Presentation-Dept.spec.md): modes are Ultra / Standard / Saver (lines 199,
 768-778); R5 (line 165) writes intent before any paid call; R6 (line 171) allows
 the crash-gap repeat, counted and capped at one per crash. A run recorded as
-Economy (the value behind the plan screen's "Saver" label) uses the writer's
-Standard mode (DECISIONS.md 2026-12-24 ECONOMY RULING): old Economy is
-DeepSeek's cheap flash at width 100 (model_router.py), which is Standard;
-Saver is Ollama Cloud at width 3, another provider.
+Economy means Saver (DECISIONS.md 2026-12-24 ECONOMY RULING REVERSED): the plan
+screen saves its "Saver" choice as the value economy.
 """
 import sys
 from pathlib import Path
@@ -27,23 +25,25 @@ from runner.unit_api import Unit  # noqa: E402
     ("ultra", "ultra"), ("Ultra", "ultra"), ("ULTRA", "ultra"),
     ("standard", "standard"), ("Standard", "standard"),
     ("saver", "saver"), ("Saver", "saver"),
-    ("economy", "standard"), ("Economy", "standard"), ("ECONOMY", "standard"),
+    ("economy", "saver"), ("Economy", "saver"), ("ECONOMY", "saver"),
     (None, "ultra"), ("", "ultra"),  # no recorded choice: the spec default
 ])
 def test_writer_mode_mapping(recorded, want):
     assert wc.writer_mode(recorded) == want
 
 
-def test_economy_is_standard_not_saver():
-    # Old Economy: DeepSeek cheap flash, ceiling 100 (model_router.py). Writer
-    # Standard: flash-first bulk pick, standard_cap 100 (providers.yaml).
-    # Saver would be Ollama-only at width 3: a different provider entirely.
-    client = H.make_client(H.box_deepseek_only(), mode="Economy")
-    assert client.mode == "standard"
-    assert client.picks()["bulk"].provider == "deepseek"
-    assert "flash" in client.picks()["bulk"].model
-    assert client.settings.standard_cap == 100
-    assert wc.ProviderWidth(None, client.settings, client.mode).cap == 100
+def test_economy_is_saver_not_standard(tmp_path):
+    # The plan screen's "Saver" choice is saved as economy, so Economy is the
+    # writer's Saver: Ollama Cloud only, never more writers at once than the
+    # Ollama limit in providers.yaml.
+    client = H.make_client(H.box_ollama(), mode="Economy",
+                           live_models={"ollama": ["fake-ollama-1"]},
+                           counter_dir=str(tmp_path / "counter"))
+    assert client.mode == "saver"
+    bulk = client.picks()["bulk"]
+    assert bulk.provider == "ollama"
+    assert wc.ProviderWidth(None, client.settings, client.mode).cap is None
+    assert client.room(0) <= client.providers["ollama"]["max_inflight"]
 
 
 @pytest.mark.parametrize("recorded", ["turbo", "fastest"])
