@@ -82,11 +82,14 @@ class Counting:
         return taken
 
     def booking(self, booking):
-        """Book one appointment (F29) and count it once. Its `event` (title, starts_at, zone, owner_id) sets the start of an event not yet known."""
+        """Book one appointment (F29) and count it once. The first booking of a start brings that start with it:
+        `event`, an object with its title, starts_at, zone and owner_id."""
+        event = booking.get("event")
+        if event is not None and not isinstance(event, dict):
+            raise Refusal("the event of a booking is an object with its title, starts_at, zone and owner_id")
         with self.store.transaction(booking["client_id"]):
-            event = booking.get("event")
-            if isinstance(event, dict) and not self.store.get(booking["client_id"], EVENT, booking["event_id"]):
-                self.events.create_event({**event, **{name: booking[name] for name in (*records.SCOPE, "event_id")}})
+            if event and not self.store.get(booking["client_id"], EVENT, booking.get("event_id") or "none"):
+                self.events.create_event({**event, **{name: booking.get(name) for name in (*records.SCOPE, "event_id")}})
             taken = self.events.book(booking)
             if taken["state"] in ("confirmed", "re_entry"):
                 self._appointment(booking["client_id"], taken["appointment_id"], "booking", "confirmed", booking["booking_source"])

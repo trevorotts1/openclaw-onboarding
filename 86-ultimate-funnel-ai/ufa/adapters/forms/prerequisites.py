@@ -18,8 +18,8 @@ location, through Skill 44's `caf` command line (looked up in which-skill.json, 
 Each write gives Skill 44 the four values its gate compares, read from the approvals part
 (`read_for_write_gate`) just before the write child starts: the minted approval id Command Center
 made at the owner's yes, and that yes's action, object and plan hash. The engine keeps the request
-id in its own records. CAF_ALLOWED_LOCATION_IDS is taken from the host by name, so Skill 44's own
-safety gate checks the same yes, location and plan at the moment of the write.
+id in its own records. Skill 44's own safety gate checks the same yes, location and plan at the
+moment of the write; with no list of allowed locations it allows the box's own and no other.
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ import os
 import re
 from datetime import datetime, timezone
 
+from ufa.adapters.skill44.caf import READ_SETTINGS, WRITE_SETTINGS
 from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 
@@ -36,7 +37,7 @@ FORMS_MODULE = "forms"
 ACTION = "form.prerequisites"
 OWNER_SKILL = "44-convert-and-flow-operator"
 PLAN_REL_PATH = "routing/form-dependency-plan.json"
-LOCATION_SETTING = "CAF_ALLOWED_LOCATION_IDS"
+LOCATION_SETTINGS = ("GOHIGHLEVEL_ALLOWED_LOCATION_IDS", "CAF_ALLOWED_LOCATION_IDS")  # PREREQS.json asks for the first
 RECORDS_JOB = "records"
 
 # The form field type a command asks for -> the GHL custom-field dataType it is stored as.
@@ -291,7 +292,7 @@ class Forms:
         location_id = command["location_id"]
         digest = plan_digest(command)
         read_fields = [caf, "--location-id", location_id, "--json", "locations", "custom-fields"]
-        ok, data = self._run(command, at, read_fields, optional_settings=[LOCATION_SETTING])
+        ok, data = self._run(command, at, read_fields, settings=READ_SETTINGS, optional_settings=LOCATION_SETTINGS)
         if not ok:
             return data
         existing = _field_rows(data)
@@ -325,7 +326,7 @@ class Forms:
                    "CAF_OBJECT_KEY": gate_yes["object_key"], "CAF_PLAN_SHA256": gate_yes["plan_sha256"]}
             argv = [caf, "--location-id", location_id, "--json", "custom-fields", "create",
                     "--name", f["field_key"], "--data-type", f["data_type"], "--object-key", "contact"]
-            ok, data = self._run(command, at, argv, environment=env, settings=[LOCATION_SETTING])
+            ok, data = self._run(command, at, argv, environment=env, settings=WRITE_SETTINGS, optional_settings=LOCATION_SETTINGS)
             if not ok:
                 return data
             created = data.get("customField") if isinstance(data, dict) and isinstance(data.get("customField"), dict) else data
@@ -338,7 +339,7 @@ class Forms:
             created_names.add(f["field_key"].lower())
 
         if created_names:
-            ok, data = self._run(command, at, read_fields, optional_settings=[LOCATION_SETTING])
+            ok, data = self._run(command, at, read_fields, settings=READ_SETTINGS, optional_settings=LOCATION_SETTINGS)
             if not ok:
                 return data
             after = _field_rows(data)
@@ -353,7 +354,7 @@ class Forms:
                 if len(rows) != 1 or rows[0]["id"] != got or rows[0]["data_type"] != f["data_type"]:
                     return _failed(command, at, "check_failed", f"The field mapping for {f['key']} was not verified by read-back.", "Read the location's custom fields by hand; nothing more is created.")
 
-        ok, data = self._run(command, at, [caf, "--location-id", location_id, "--json", "locations", "tags"], optional_settings=[LOCATION_SETTING])
+        ok, data = self._run(command, at, [caf, "--location-id", location_id, "--json", "locations", "tags"], settings=READ_SETTINGS, optional_settings=LOCATION_SETTINGS)
         if not ok:
             return data
         tag_rows = _tag_rows(data)

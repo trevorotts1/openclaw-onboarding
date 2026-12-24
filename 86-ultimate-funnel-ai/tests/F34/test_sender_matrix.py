@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from ufa.adapters.forms import Forms  # noqa: E402
+from ufa.adapters.skill44.caf import WRITE_SETTINGS  # noqa: E402
 from ufa.core.authority import Authority  # noqa: E402
 from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
 from ufa.measurement import gtm  # noqa: E402
@@ -259,7 +260,7 @@ class TestTraceOneAction(unittest.TestCase):
             return {"exit_code": 2, "output": "", "error_output": "unknown command", "timed_out": False}
 
         clock = stand_ins.Clock()
-        host = stand_ins.OpenClawHostStandIn(root, settings={"CAF_ALLOWED_LOCATION_IDS": "location-a"},
+        host = stand_ins.OpenClawHostStandIn(root, settings={name: "made-up-value" for name in WRITE_SETTINGS},
                                              skills={44: str(Path(root) / "44-convert-and-flow-operator")},
                                              child=fake_caf)
         approvals = stand_ins.ApprovalsStandIn(now=clock)

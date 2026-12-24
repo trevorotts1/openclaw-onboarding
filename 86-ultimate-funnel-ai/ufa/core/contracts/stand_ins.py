@@ -360,11 +360,11 @@ class StoreStandIn:
         self._state["jobs"].append(copy.deepcopy(job))
         return copy.deepcopy(job)
 
-    def claim_job(self, client_id, runner, seconds, *, run_id=None, doer=None):
+    def claim_job(self, client_id, runner, seconds, *, run_id=None, doer=None, job_id=None):
         self._client(client_id)
         self._expire()
         for job in self._state["jobs"]:
-            if job["client_id"] == client_id and job["state"] == "queued" and run_id in (None, job["run_id"]) and doer in (None, job["doer"]):
+            if job["client_id"] == client_id and job["state"] == "queued" and run_id in (None, job["run_id"]) and doer in (None, job["doer"]) and job_id in (None, job["job_id"]):
                 job.update(state="running", runner=runner, claimed_until=time_text(self.now() + timedelta(seconds=seconds)))
                 return copy.deepcopy(records.check("job", job))
         return None

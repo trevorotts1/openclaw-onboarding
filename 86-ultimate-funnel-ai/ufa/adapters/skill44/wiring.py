@@ -25,15 +25,22 @@ class WiringMixin:
         client, run, loc = scoped["client_id"], scoped["run_id"], scoped["location_id"]
         missing, outside = [], []
         handoff_bytes, hdoc = None, None
+        handoff_file = handoff.HANDOFF_PATH
         try:
-            handoff_bytes = self._fetch(client, run, handoff.HANDOFF_PATH)
+            handoff_bytes = self._fetch(client, run, handoff_file)
         except NotAvailable:
-            missing.append(f"the Skill 71 automation hand-off {handoff.HANDOFF_PATH} is missing; "
-                           "Skill 71 writes it when the page is installed")
+            made = self._handoff_of(scoped, page_key)
+            if made:
+                handoff_file = f"automation/{_safe_seg(page_key)}/automation-handoff.json"
+                self._keep_json(client, run, handoff_file, made)
+                handoff_bytes = self._fetch(client, run, handoff_file)
+            else:
+                missing.append(f"the Skill 71 automation hand-off {handoff.HANDOFF_PATH} is missing, and page.install has "
+                               f"not put the page {page_key!r} in Convert & Flow, so there is nothing to make it from")
         if handoff_bytes is not None:
             hdoc, problem = handoff.parse_json_bytes(handoff_bytes)
             if problem:
-                missing.append(f"{handoff.HANDOFF_PATH} {problem}")
+                missing.append(f"{handoff_file} {problem}")
             else:
                 missing.extend(handoff.handoff_reasons(hdoc, location_id=loc))
         intake = None
@@ -47,6 +54,8 @@ class WiringMixin:
             if problem:
                 missing.append(f"intake.json {problem}")
             else:
+                if handoff_file != handoff.HANDOFF_PATH:  # page.install put this page in Convert & Flow, and page.build names no target
+                    intake = {"publish_target": handoff.CONVERT_AND_FLOW, **intake}
                 outside.extend(handoff.intake_reasons(intake))
         outside.extend(handoff.outside_host_reasons(hdoc, intake))
         destinations = self.store.find(client, "destination", run_id=run)
@@ -71,9 +80,20 @@ class WiringMixin:
                 except NotAvailable:
                     pass
         missing.extend(handoff.email_reasons(emails, bodies))
-        return {"missing": _uniq(missing), "outside_host": _uniq(outside), "handoff": hdoc,
+        return {"missing": _uniq(missing), "outside_host": _uniq(outside), "handoff": hdoc, "handoff_file": handoff_file,
                 "handoff_sha256": handoff.sha256_hex(handoff_bytes) if handoff_bytes is not None else None,
                 "intake": intake, "bodies": bodies}
+
+    def _handoff_of(self, scoped: dict, page_key: str) -> Optional[dict]:
+        """The hand-off of a page this engine installed itself, from its own records: Skill 71 writes one only
+        for a page its own install stage put there, and the engine installs through Skill 6 (F25)."""
+        client, run = scoped["client_id"], scoped["run_id"]
+        page = self.store.get(client, "skill06_current", f"{run}:{page_key}:A")
+        if not page:
+            return None
+        forms = {copy["body"]["form_id"] for copy in self.store.find(client, "form_copy", run_id=run) if copy["body"]["page_key"] == page_key}
+        return {"location_id": page["location_id"], "funnel_id": page["body"]["funnel_id"], "page_id": page["body"]["page_id"],
+                "forms": [{"form_id": form_id} for form_id in sorted(forms)]}
 
     def _prereq_result(self, command: dict, ctx: dict):
         if ctx["outside_host"]:
@@ -261,7 +281,7 @@ class WiringMixin:
             pass
         prior = dict(existing["body"]) if existing else {}
         body = {**prior, "form_id": inputs["form_id"], "start_tag": inputs["start_tag"], "emails": emails,
-                "re_entry": re_entry, "publish_intent": "draft", "handoff_file": handoff.HANDOFF_PATH,
+                "re_entry": re_entry, "publish_intent": "draft", "handoff_file": ctx["handoff_file"],
                 "handoff_sha256": ctx["handoff_sha256"], "handoff_page_id": hdoc["page_id"],
                 "workflow_id": str(workflow_id), "workflow_name": wf_name, "folder": folder,
                 "build_method": "caf-cli", "draft": True, "switched_on": False, "export_file": export_ws,

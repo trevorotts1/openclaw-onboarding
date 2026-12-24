@@ -215,8 +215,8 @@ class History:
                     raise _NeedsLook(check)
                 state = "blocked" if candidate["needs_look"] else "draft"
                 self._emit_card(command, candidate, record_id, new_revision, state, lines)
-                self._write_release(command, prior_body, candidate, component, wanted, new_revision, "applied")
-                return self._applied(command, record_id, candidate, wanted, new_revision, changes)
+                release = self._write_release(command, prior_body, candidate, component, wanted, new_revision, "applied")
+                return self._applied(command, release, record_id, candidate, wanted, new_revision, changes)
         except _NeedsLook as need:
             body = copy.deepcopy(candidate)
             body.update(needs_look=True, look_receipt=None)
@@ -227,10 +227,10 @@ class History:
                 failing = ["Needs the look: " + _one_line(line) for line in need.answer["failing_lines"][:10]] or \
                           ["Needs the look: Skill 71's check did not pass."]
                 self._emit_card(command, body, record_id, new_revision, "blocked", lines + failing)
-                self._write_release(command, prior_body, body, component, wanted, new_revision, "applied")
-                return self._applied(command, record_id, body, wanted, new_revision, changes)
+                release = self._write_release(command, prior_body, body, component, wanted, new_revision, "applied")
+                return self._applied(command, release, record_id, body, wanted, new_revision, changes)
 
-    def _applied(self, command, record_id, body, prior_revision, new_revision, changes):
+    def _applied(self, command, release, record_id, body, prior_revision, new_revision, changes):
         needs_look = body["needs_look"]
         message = (f"Changed the words on {body['page_key']} version {body['version']}: revision {prior_revision} "
                    f"is now revision {new_revision}.")
@@ -240,7 +240,8 @@ class History:
                    "html_file": body["html_file"], "undo_point": prior_revision, "needs_look": needs_look,
                    "changes": changes}
         return records.result_for(command, "done", _one_line(message), self._at(), details=details,
-                                  object_refs=[{"kind": "page", "id": record_id, "revision": new_revision}],
+                                  object_refs=[{"kind": "page", "id": record_id, "revision": new_revision},
+                                               {"kind": "release", "id": release["release_id"], "revision": release["revision"]}],
                                   prior_version=prior_revision, observed_version=new_revision, evidence=body["html_file"])
 
     # ---- page.undo ----------------------------------------------------------------------------------------

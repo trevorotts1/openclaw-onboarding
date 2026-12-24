@@ -13,6 +13,7 @@ import re
 from datetime import timedelta
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from ufa.campaign.handoffs.sop07 import finished_by
 from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import Conflict, LostLease, NotAvailable, Refusal
 
@@ -127,6 +128,7 @@ class Dispatcher(OwnActions):
             if saved:
                 recall.remember(self.store, command, saved)
         if result["state"] == "done" and campaign:
+            self._end_its_job(command, result)
             self._go_on(command, result, campaign)
         self.store.deliver(client_id)
         return result
@@ -267,23 +269,39 @@ class Dispatcher(OwnActions):
         return results
 
     def _run_job(self, job, runner, source_channel, allowed=None):
-        target = target_of(job["action"], job["run_id"], job["inputs"])
+        stage = finished_by(job)
+        action, inputs = ("campaign.go", {}) if stage else (job["action"], job["inputs"])
+        target = target_of(action, job["run_id"], inputs)
         bindings = [b for b in self.store.find(job["client_id"], "binding") if b["location_id"] == job["location_id"]]
         command = records.new(
             "command", **{name: job[name] for name in records.SCOPE}, command_id=f"command:{events.digest(job['job_id'])}",
             request_key=job["request_key"], source_channel=source_channel, principal={"kind": "agent" if job["doer"] == "agent" else "engine", "id": runner},
-            binding_id=bindings[0]["binding_id"] if len(bindings) == 1 else "not-found", action=job["action"], target=target,
-            expected_revision=present_revision(self.store, job["client_id"], target), inputs=job["inputs"], approval_refs=[],
+            binding_id=bindings[0]["binding_id"] if len(bindings) == 1 else "not-found", action=action, target=target,
+            expected_revision=present_revision(self.store, job["client_id"], target), inputs=inputs, approval_refs=[],
             **({"origin": job["origin"]} if "origin" in job else {}))
         if len(bindings) != 1:
             return self._refused_at_the_door(command, self.refuse(command, "missing_prerequisite", "This campaign's account is not named clearly, so nothing was done.",
                                                                   "Connect this client's one account first."))
+        if stage:  # a department's own work: the queue says what is due, and full_funnel.mark says when it is done
+            return records.result_for(command, "done", events.line(
+                f"Stage {stage['inputs']['stage']} of the full funnel is due: the {job['department']} department makes {stage['inputs']['result_ref']}. "
+                f"When it is saved in the run folder, send full_funnel.mark with status {stage['inputs']['status']} and that file."), self.at(), details=stage)
         if allowed is not None and job["action"] not in allowed:
             return self._refused_at_the_door(command, self.refuse(command, "unsupported", "This is work for the agent, so it is not done from the queue."))
         try:
             return self.submit(command)
         except records.ContractError as why:
             return self._refused_at_the_door(command, self.refuse(command, "invalid_input", why))
+
+    def _end_its_job(self, command, result):
+        """An agent that does a due step from its work order sends its own command: the step's job ends with it."""
+        client_id, run_id = command["client_id"], command["run_id"]
+        for job in self.store.jobs(client_id, run_id):
+            made = finished_by(job)
+            same = made["inputs"]["stage"] == command["inputs"].get("stage") if made else job["inputs"] == command["inputs"]
+            if (job["state"], (made or job)["action"]) == ("queued", command["action"]) and same \
+                    and self.store.claim_job(client_id, command["command_id"], LEASE_SECONDS, run_id=run_id, job_id=job["job_id"]):
+                self.store.finish_job(client_id, job["job_id"], command["command_id"], "done", result_ref=result["evidence"])
 
     def report_stuck(self, client_id, run_id):
         """Say once, in the campaign and to the owner, that a due step was left for 30 minutes."""
