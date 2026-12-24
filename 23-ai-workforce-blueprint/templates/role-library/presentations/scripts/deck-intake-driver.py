@@ -609,14 +609,15 @@ def _rec_state(q: Dict[str, Any],
         if rule.get("ready"):
             ok = False
         if rule.get("id"):
-            # Same evaluation order as pages/index.html recState: an id rule's
-            # result stands for the whole rule (pages_kind uses it to recommend
-            # Signature pages for a selling goal).
+            # Same evaluation as pages/index.html recState: the id condition
+            # is added to any on_file/ready conditions above, never replacing
+            # them. pages_kind needs ready AND goal=buy_offer; chat has no
+            # ready source yet, so it falls back to its recommended value.
             val = str(answers.get(rule["id"], "") or "")
             if rule.get("in"):
-                ok = val.lower() in [str(x).lower() for x in rule["in"]]
+                ok = ok and val.lower() in [str(x).lower() for x in rule["in"]]
             else:
-                ok = val.lower() == str(rule.get("equals", "")).lower()
+                ok = ok and val.lower() == str(rule.get("equals", "")).lower()
         if ok:
             return {"value": rule.get("value")}
     recommended = q.get("recommended")
