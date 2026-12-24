@@ -260,3 +260,101 @@ test("a link with a confirmation code guards what is on file, and the page still
     { headers: { "x-confirm-code": minted.confirm_code } }), env, {});
   assert.deepEqual([res.status, await res.json()], [200, { on_file: { final_price: "497" } }]);
 });
+
+test("helpers reload after the confirm code: on-file answers show without a reopen", async () => {
+  const env = makeEnv(), h = new WorkerHarness(worker, env);
+  const minted = await mint(h, "u45-code-reload", { want_confirm_code: true });
+  const opts = { token: minted.token, h, helpers: null }; // no code yet: the helpers read fails, as the worker's 401 does
+  const p = bootPage(opts);
+  await until(() => findIn(p.stage, (e) => e.tagName === "INPUT"), "the confirm code box");
+  opts.helpers = { on_file: { audience: "Busy parents, 30 to 50" } };
+  const input = findIn(p.stage, (e) => e.tagName === "INPUT");
+  input.value = minted.confirm_code;
+  p.primaryBtn().click();
+  await walk(p, {
+    presentation_type: { pick: "My Signature talk" },
+    topic: { type: "A calm home for busy families" },
+  }, "audience");
+  assert.ok(p.txt().includes("Busy parents, 30 to 50"), "the on-file audience shows after the code, without a reopen: " + p.txt());
+  assert.equal(p.primaryBtn().disabled, false, "the on-file answer is already picked: " + p.txt());
+});
+
+const SIG_STEPS = {
+  presentation_type: { pick: "My Signature talk" },
+  topic: { type: "A calm home for busy families" },
+  audience: { type: "busy parents, 30 to 50" },
+  goal: { pick: "Just learn" },
+  source_kind: { pick: "Talk it out", box: "I teach parents to set one goal, build one habit, and check it weekly." },
+  offer_name: { type: "The Momentum Method" },
+  final_price: { type: "497" },
+  offer_stack: { type: "The course and weekly calls" },
+};
+
+test("helpers reload before drafted questions, the look screen and the plan screen", async () => {
+  const env = makeEnv(), h = new WorkerHarness(worker, env);
+  const minted = await mint(h, "u45-late-draft");
+  const opts = { token: minted.token, h, helpers: {} }; // the box has made nothing yet
+  const p = bootPage(opts);
+  await walk(p, SIG_STEPS, "offer_stack");
+  // the box drafts while the person is still answering: pain points, steps, the look, the cost guess
+  opts.helpers = {
+    drafts: { pain_points: "1. Late worry one\n2. Late worry two\n3. Late worry three",
+      teaching_steps: "1. Late step one\n2. Late step two" },
+    look: { state: "ready", seconds: 30, samples: [
+      { key: "a", label: "Warm calm" }, { key: "b", label: "Bright bold" }, { key: "c", label: "Dark moody" }] },
+    plan: { cost_guess: "about 42 dollars" },
+  };
+  await walk(p, { offer_stack: { type: "The course and weekly calls" } }, "pain_points");
+  assert.ok(p.txt().includes("Late worry one"), "the late pain-points draft shows when its question is drawn: " + p.txt());
+  assert.ok(p.primaryBtn().textContent.includes("Yes, use these"), p.primaryBtn().textContent);
+  await walk(p, { story: { type: "I was broke and scared. I learned to plan." } }, "teaching_steps");
+  assert.ok(p.txt().includes("Late step one"), "the late teaching-steps draft shows: " + p.txt());
+  await walk(p, {}, "look");
+  assert.ok(p.txt().includes("Warm calm"), "the made look samples show on the look screen: " + p.txt());
+  assert.equal(p.txt().includes("(example)"), false, "the look is not the offline example: " + p.txt());
+  await walk(p, {});
+  assert.ok(p.isPlan(), p.txt());
+  assert.ok(p.txt().includes("about 42 dollars"), "the late cost guess shows on the plan screen: " + p.txt());
+});
+
+test("a failed or late helpers answer never overwrites typed words or counts an unseen draft as shown", async () => {
+  const env = makeEnv(), h = new WorkerHarness(worker, env);
+  const minted = await mint(h, "u45-late-typed");
+  const opts = { token: minted.token, h, helpers: null }; // helpers fail outright
+  const p = bootPage(opts);
+  await walk(p, SIG_STEPS, "pain_points");
+  const typed = "My own worries, typed by me";
+  const ta = p.typeInto(typed);
+  // a draft arrives while the person is sitting on the question, typed words in the box
+  opts.helpers = { drafts: { pain_points: "SHOULD NOT BE SAVED" } };
+  assert.equal(ta.value, typed, "the late answer does not overwrite what was typed");
+  assert.equal(p.txt().includes("SHOULD NOT BE SAVED"), false, "the unseen draft is not put on the screen under the typed words");
+  p.primaryBtn().click();
+  await until(() => p.curQ() && p.curQ().id === "story", "the story screen");
+  const saved = await answersAt(h, minted.token);
+  assert.equal(saved.pain_points, typed);
+  const tap = JSON.parse(saved.pain_points_tap);
+  assert.equal(tap.origin, "client", "the typed answer is the person's own, not a confirmed draft");
+  assert.equal(tap.shown, typed);
+  // finish the interview with typed steps and tapped plan ideas, then put the unseen draft in its place
+  await walk(p, {
+    story: { type: "I was broke and scared. I learned to plan. Now my house is calm." },
+    teaching_steps: { type: "1. My own step one\n2. My own step two" },
+  }, "look");
+  opts.helpers = { drafts: { pain_points: "SHOULD NOT BE SAVED",
+    title: ["Title One", "Title Two", "Title Three"], named_methodology: ["Name One", "Name Two", "Name Three"] } };
+  await walk(p, {});
+  assert.ok(p.isPlan(), p.txt());
+  await tapIdea(p, "Title:", "title of your talk", "Title One");
+  await tapIdea(p, "What you teach:", "call the way you teach", "Name One");
+  await buildIt(p);
+  const rec = await intakeOf(h, minted);
+  assert.equal(rec.answers.pain_points, typed);
+  const unseen = structuredClone(rec);
+  unseen.answers.pain_points = "SHOULD NOT BE SAVED";
+  assert.equal(prove(unseen).passed, false, "a draft nobody saw or tapped still fails the prover");
+  const blankTap = structuredClone(rec);
+  const t = JSON.parse(blankTap.answers.title_tap);
+  blankTap.answers.title_tap = JSON.stringify({ ...t, shown: "", at: "" });
+  assert.equal(prove(blankTap).passed, false, "a confirmed tap with nothing shown still fails the prover");
+});
