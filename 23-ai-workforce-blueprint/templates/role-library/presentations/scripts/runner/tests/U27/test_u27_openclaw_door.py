@@ -285,8 +285,12 @@ class DoorBox:
         self.home.mkdir(parents=True)
         self.runner = self.scripts / "runner"
         shutil.copytree(RUNNER, self.runner, ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"))
+        # Self-contained lanes: the copied tree's real lanes (e.g. plan) need a writer this CLI run lacks.
         lanes = self.runner / "lanes"
-        lanes.mkdir(exist_ok=True)
+        shutil.rmtree(lanes, ignore_errors=True)
+        lanes.mkdir(parents=True)
+        for extra in ("bundle.py", "deliver.py"):
+            (self.runner / extra).unlink(missing_ok=True)
         (lanes / "fake_lane.py").write_text(FAKE_LANE)
         job = self.scripts / "presentation_job"
         job.mkdir(parents=True)
