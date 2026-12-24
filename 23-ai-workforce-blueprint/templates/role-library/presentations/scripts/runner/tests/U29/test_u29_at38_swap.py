@@ -51,9 +51,9 @@ def test_at38_made_up_model_same_family_newest_and_the_run_starts_within_10_seco
     runner = _runner(run_dir, started)
     t0 = time.monotonic()
     thread = H.start(runner)
-    H.wait_for(lambda: H.events(run_dir, "started")
-               and H.unit_states(run_dir).get("copy/slide-001") == "done")
+    H.wait_for(lambda: H.events(run_dir, "started"))
     elapsed = time.monotonic() - t0
+    H.wait_for(lambda: H.unit_states(run_dir).get("copy/slide-001") == "done")
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert elapsed < 10.0, f"the run took {elapsed:.1f}s to start"
