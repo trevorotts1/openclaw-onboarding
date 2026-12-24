@@ -1,24 +1,32 @@
 """F115 rows: the cloud door for Skill 86.
 
-Offline only: every neighbour is a stand-in, nothing opens a socket, no message
+Offline only: every neighbour is a stand-in (one is a door route on this machine's own loopback), no message
 is sent to any person, and no test reads a credential.
 """
+import contextlib
 import copy
+import http.server
 import io
+import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ENGINE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ENGINE))
 
-from ufa.campaign.commands import Dispatcher  # noqa: E402
+from ufa.adapters.access.host import OpenClawHost  # noqa: E402
+from ufa.campaign.commands import Dispatcher, pending, run  # noqa: E402
+from ufa.campaign.composition import compose, engine as composition  # noqa: E402
 from ufa.core.contracts import records, stand_ins, tables  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
 from ufa.doors.cloud import (CloudDoor, ConnectionLost, DOOR_PATH, F120Forwarder, RUN_BY_APP,  # noqa: E402
                              ServiceUnavailable, UNREACHABLE, check_call)
 from ufa.doors.cloud.door import DOORS, INTERFACE_CALLS  # noqa: E402
+from ufa.operations.scheduler import tick  # noqa: E402
 
 CHAT = {"door": "chat", "ref": "turn-1"}
 _DEFAULT = object()
@@ -534,6 +542,163 @@ class TestF120Forwarder(World):
         self.assertEqual(refused, got)
         self.assertEqual(before, self.snapshot())
         self.assertEqual([], self.history.handled)
+
+
+class CommandCenterBox(OpenClawHost):
+    """The box's own host, with Command Center played: its run view, its events route and its door route."""
+
+    def __init__(self, home):
+        super().__init__(home=home, settings={}, http=None, command_center_url="http://cc.test")
+        self.queued, self.door_answers, self.sent, self.events = [], [], [], []
+
+    def cc_request(self, method, path, body=None):
+        if path == DOOR_PATH:
+            self.sent.append(copy.deepcopy(body))
+            return self.door_answers.pop(0) if self.door_answers else (200, {"ok": True, "chat_id": "chat-1"})
+        if method == "GET":
+            told = {event.get("command_id") for event in self.events}
+            return 200, {"mode": None, "app": False, "open_path": None, "events": [],
+                         "pending_actions": [c for c in self.queued if c["command_id"] not in told]}
+        self.events.append(copy.deepcopy(body))
+        return 200, {"ok": True}
+
+
+class TestTheBoxsOwnScripts(unittest.TestCase):
+    """The run, pending and tick scripts with the real composition, store and move stamps: all three use the door."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.host = CommandCenterBox(self.folder / "box")
+        self.engine = compose(self.host)
+        self.engine.store.put("campaign", example("campaign"))
+        self.engine.access.add_binding(example("binding", permitted_operations=sorted(tables.actions())))
+        self.engine.store.deliver("client-a")
+        self.host.events.clear()
+
+    def move_to_the_app(self):
+        move_file = self.engine.move.export_move("client-a", "app")
+        self.engine.move.finish_move(move_file)
+        self.engine.move.mark_company("moved", move_file)
+
+    def kept(self):
+        """Every row of the box's store."""
+        return list(self.engine.store._conn.iterdump())
+
+    def ask(self, *more, action="campaign.set_mode", inputs=None):
+        """(exit code, the Result) of the run script, as the agent on the box sends it."""
+        file = self.folder / "inputs.json"
+        file.write_text(json.dumps(inputs or {"working_mode": "drive_it_myself"}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            code = run.main(["--client", "client-a", "--action", action, "--inputs-file", str(file), *more], compose=lambda: self.engine)
+        return code, records.check("result", json.loads(printed.getvalue()))
+
+    def test_a1_the_run_script_hands_the_command_to_the_app_once_and_writes_nothing_here(self):
+        self.move_to_the_app()
+        before = self.kept()
+        for asked in ({"run": "run-a"}, {"run": "run-made-in-the-app"}, {"action": "campaign.start", "inputs": {"goal": "Fill the class."}}):
+            run_id = asked.pop("run", None)
+            code, result = self.ask(*(("--run", run_id) if run_id else ()), **asked)
+            self.assertEqual((0, "running"), (code, result["state"]), result["message"])
+            self.assertEqual({"ok": True, "chat_id": "chat-1"}, result["details"]["app"])
+            self.assertEqual([("start_chat", result["request_key"])], [(c["call"], c["request_key"]) for c in self.host.sent])
+            self.host.sent.clear()
+        self.assertEqual(before, self.kept())
+
+    def test_a1_the_run_scripts_origin_tag_goes_with_the_command_to_the_app(self):
+        self.move_to_the_app()
+        for more, door in (((), "chat"), (("--origin", "studio:chat_demo_1"), "app")):
+            code, _ = self.ask("--run", "run-a", *more)
+            self.assertEqual((0, [door]), (code, [c["door"] for c in self.host.sent]))
+            self.host.sent.clear()
+
+    def test_a2_an_answer_lost_behind_command_center_is_a_status_read_and_no_second_send(self):
+        self.move_to_the_app()
+        self.host.door_answers = [(504, {"ok": False, "refusal": "answer_lost", "message": "Lost."}), (200, {"ok": True, "events": []})]
+        code, result = self.ask("--run", "run-a")
+        self.assertEqual((4, "unknown", "after_reconcile"), (code, result["state"], result["retry"]))
+        self.assertEqual(["start_chat", "read_events"], [c["call"] for c in self.host.sent])
+
+    def test_a2_an_answer_cut_off_on_its_way_back_is_a_status_read_and_no_second_send(self):
+        """The real host's HTTP against a door route that takes start_chat and breaks its answer."""
+        for broken in (b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{\"ok\": tr",
+                       b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{\"ok\": tr",
+                       b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 500\r\n\r\n{\"ok\"", b"not an answer\r\n"):
+            with self.subTest(broken):
+                self.setUp()
+                self.move_to_the_app()
+                got = []
+
+                class DoorRoute(http.server.BaseHTTPRequestHandler):
+                    def do_POST(self):
+                        got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                        whole = b'HTTP/1.1 200 OK\r\nContent-Length: 26\r\n\r\n{"ok": true, "events": []}'
+                        self.wfile.write(broken if got[-1]["call"] == "start_chat" else whole)
+                        self.close_connection = True
+
+                    def log_message(self, *args):
+                        pass
+
+                server = http.server.HTTPServer(("127.0.0.1", 0), DoorRoute)
+                self.addCleanup(server.server_close)
+                self.addCleanup(server.shutdown)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                self.host._cc_url = f"http://127.0.0.1:{server.server_port}"
+                played = self.host.cc_request
+                self.host.cc_request = lambda method, path, body=None: (
+                    OpenClawHost.cc_request(self.host, method, path, body) if path == DOOR_PATH else played(method, path, body))
+                self.host.queued = [command("page.undo", 9, source_channel="command_center")]
+                turns = [[r["state"] for r in pending.run_pending(self.engine.dispatcher, "client-a")] for _ in range(2)]
+                self.assertEqual([["unknown"], []], turns)
+                self.assertEqual(["start_chat", "read_events"], [call["call"] for call in got])
+
+    def test_a3_with_the_app_off_the_run_script_and_the_queue_work_here_and_the_door_route_is_not_called(self):
+        self.assertEqual((0, "done"), (lambda code, result: (code, result["state"]))(*self.ask("--run", "run-a")))
+        self.host.queued = [command("page.undo", 9, source_channel="command_center")]
+        self.assertEqual(["command-9"], [r["command_id"] for r in pending.run_pending(self.engine.dispatcher, "client-a")])
+        self.assertIsNotNone(self.engine.store.result_of("client-a", "request-9"))
+        self.assertEqual([], self.host.sent)
+
+    def test_a4_the_run_script_with_the_app_unreachable_says_the_sentence_and_starts_nothing_here(self):
+        self.move_to_the_app()
+        before = self.kept()
+        self.host.door_answers = [(503, {"ok": False, "refusal": "app_unreachable", "message": UNREACHABLE})]
+        code, result = self.ask("--run", "run-a")
+        self.assertEqual((4, UNREACHABLE), (code, result["message"]))
+        self.assertEqual((1, before), (len(self.host.sent), self.kept()))
+
+    def test_a1_a_command_queued_in_command_center_goes_to_the_app_once_and_an_unreachable_app_keeps_it_queued(self):
+        self.move_to_the_app()
+        before = self.kept()
+        self.host.queued = [command("page.undo", 9, source_channel="command_center")]
+        self.host.door_answers = [(503, None)]
+        turn = lambda: [r["state"] for r in pending.run_pending(self.engine.dispatcher, "client-a")]  # noqa: E731
+        self.assertEqual((["failed"], []), (turn(), self.host.events))
+        self.assertEqual((["running"], []), (turn(), turn()))
+        self.assertEqual(["request-9", "request-9"], [c["request_key"] for c in self.host.sent])
+        self.assertEqual([("command-9", "done")], [(e["command_id"], e["command_outcome"]) for e in self.host.events])
+        self.assertEqual(before, self.kept())
+
+    def test_a6_the_tick_script_runs_nothing_and_says_the_app_runs_it(self):
+        with mock.patch.object(self.engine.scheduler, "tick", return_value=None) as ticked, \
+                mock.patch.object(composition, "compose", lambda: self.engine):
+            def said():
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    self.assertEqual(0, tick.main(["--client", "client-a"]))
+                return printed.getvalue()
+            self.assertEqual("client-a: no schedule\n", said())
+            ticked.assert_called_once_with("client-a")
+            self.move_to_the_app()
+            before = self.kept()
+            self.assertIn("client-a: run by the app\n", said())
+            ticked.assert_called_once()
+        self.assertEqual(([], before), (self.host.sent, self.kept()))
+
+    def test_the_apps_own_engine_never_hands_a_command_to_itself(self):
+        self.host.move_side = "app"
+        engine = compose(self.host, store=self.engine.store)
+        self.assertFalse(engine.door.app_on("client-a", run_id="run-a"))
 
 
 class TestContract(unittest.TestCase):

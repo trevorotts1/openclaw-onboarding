@@ -4,6 +4,7 @@
 
 For each campaign of the client: the commands Command Center holds, then the due steps that need no
 model, then the steps nobody started; at the end whatever is still queued for the view is sent.
+A campaign whose app is on gets none of that here: its held commands are handed to the app (F115).
 Command Center starts it when a command is queued and again on every tick (F52).
 """
 from __future__ import annotations
@@ -18,8 +19,14 @@ NOT_MINE = "This is work for the agent, so it is not done from the queue. Ask fo
 
 def run_pending(dispatcher, client_id, run_id=None):
     """The Results of this turn. Running it again does nothing twice."""
-    store, results = dispatcher.store, []
-    for campaign in store.find(client_id, "campaign", run_id=run_id):
+    store, results, door = dispatcher.store, [], getattr(dispatcher, "door", None)
+    campaigns = store.find(client_id, "campaign", run_id=run_id)
+    if door is not None and run_id and not campaigns and door.app_on(client_id, run_id=run_id):
+        return door.submit_queued(client_id, run_id)  # a campaign started in the app: this box never held it
+    for campaign in campaigns:
+        if door is not None and door.app_on(client_id, run_id=campaign["run_id"]):
+            results += door.submit_queued(client_id, campaign["run_id"])
+            continue
         for command in dispatcher._queued(client_id, campaign["run_id"]):
             if not dispatcher.reported(command):
                 results.append(_run(dispatcher, command))

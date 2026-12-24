@@ -1,7 +1,8 @@
 """RUN-CONTROL: opening the campaign, the sign-in link, a yes acted on and a refused read, by the run script on a registered box.
 
 The box of `test_only_in_tests.py`. Command Center answers its funnel-runs routes too, and only a call that carries the box's own
-public Host, as the real one does once its register of tenants is filled in.
+public Host, as the real one does once its register of tenants is filled in. The app is off, so this box runs its campaigns itself; the
+first test then turns it on, and from there the box hands every command to the app (F115).
 """
 from __future__ import annotations
 
@@ -13,6 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_only_in_tests as only  # noqa: E402
 import test_real_entry as entry  # noqa: E402
+
+from ufa.campaign.commands.own_actions import NO_APP  # noqa: E402
+from ufa.doors.cloud.door import DOOR_PATH  # noqa: E402
 
 HOST, OPEN = "cc.example.com", "/funnel-runs/run-a/studio"
 OPENCLAW = '''import json, sys
@@ -32,15 +36,18 @@ for days in (0, 8):
 class TestRunControl(only.TestWhatOnlyATestWroteBefore):
     def setUp(self):
         super().setUp()
-        self.inbox = self.owners_inbox()
+        self.inbox, self.app_on, self.sent_to_the_app = self.owners_inbox(), False, []
         answer = self.inbox.request
 
         def request(method, url, headers, body, timeout):
             if headers.get("Host") != HOST:
                 return 403, {"error": "unverified_tenant_registration"}
+            if DOOR_PATH in url:
+                self.sent_to_the_app.append(json.loads(body))
+                return 200, {"ok": True, "chat_id": "chat-1"}
             if "/api/funnel-runs" not in url:
                 return answer(method, url, headers, body, timeout)
-            return (201, {"ok": True}) if method == "POST" else (200, {"mode": None, "pending_actions": [], "app": True, "open_path": OPEN, "events": []})
+            return (201, {"ok": True}) if method == "POST" else (200, {"mode": None, "pending_actions": [], "app": self.app_on, "open_path": OPEN, "events": []})
         self.inbox.request = request
         center = self.folder / "home/projects/command-center"
         (center / "scripts").mkdir(parents=True)
@@ -58,11 +65,16 @@ class TestRunControl(only.TestWhatOnlyATestWroteBefore):
         self.program("bin/npx", f"#!/bin/sh\necho https://{HOST}/login/once\n")
         self.connect()
         self.ask("campaign.start", {"goal": "Fill the steady week."})
-        self.assertEqual({"app_turned_on": True, "open_path": OPEN, "say": "Your campaign is open here."}, self.ask("campaign.open_workspace", {}))
+        self.assertEqual({"app_turned_on": False, "open_path": OPEN, "say": NO_APP}, self.ask("campaign.open_workspace", {}))
         self.assertEqual({"sent": True}, self.ask("campaign.send_link", {}))
         sent = self.openclaw()[-1]
         self.assertEqual(only.OWNER_CHAT, sent[sent.index("--target") + 1])
         self.assertIn(f"https://{HOST}/login/once", sent[sent.index("--message") + 1])
+        self.assertEqual([], self.sent_to_the_app)
+        self.app_on, before = True, (self.kept("campaign"), self.openclaw())
+        for action, inputs in (("campaign.open_workspace", {}), ("campaign.send_link", {}), ("campaign.set_mode", {"working_mode": "drive_it_myself"})):
+            self.assertEqual({"app": {"ok": True, "chat_id": "chat-1"}}, self.ask(action, inputs, state="running"))
+        self.assertEqual((["start_chat"] * 3, before), ([call["call"] for call in self.sent_to_the_app], (self.kept("campaign"), self.openclaw())))
 
     def test_a_yes_that_names_no_version_is_carried_out_once_for_the_version_that_stands(self):
         self.connect()
