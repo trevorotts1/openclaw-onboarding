@@ -93,7 +93,8 @@ INVENTORY = {
     "approval-expired": "preflight",
     "approval-out-of-scope": "preflight",
     # dispatch (kie_dispatch)
-    "MODEL_REQUIRED": "kie_dispatch", "VIDEO_MODEL_LOCK_MISSING": "kie_dispatch",
+    "MODEL_REQUIRED": "kie_dispatch", "KLING_NOT_USED": "kie_dispatch F14 model lock (a Kling model is not used any more)",
+    "VIDEO_MODEL_LOCK_MISSING": "kie_dispatch",
     "VIDEO_MODEL_MISMATCH": "kie_dispatch", "VIDEO_MODEL_DOWN": "kie_dispatch",
     "kie-rate-limited-not-submitted": "kie_dispatch",
     "preflight-shortfall": "kie_dispatch", "preflight-failed": "kie_dispatch",

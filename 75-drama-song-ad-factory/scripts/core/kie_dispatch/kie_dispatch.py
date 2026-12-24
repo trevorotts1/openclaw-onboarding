@@ -2357,6 +2357,7 @@ def _dispatch_pipeline(*, model, request, save_dir, ledger_db, run_id, logical_k
             ML.assert_allowed(model)
         except ML.ModelLockError as e:
             return envelope("dispatch", "rejected", e.reason,
+                            e.message if e.reason == ML.KLING_CODE else
                             "the allowed video models are exactly the models "
                             "on price-menu.md (seedance-1.5-pro included). "
                             "Take the refusal to the owner.",
