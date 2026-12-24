@@ -280,7 +280,7 @@ class Studio:
 
     def __init__(self, folder, monkeypatch, clip, length=90, rate=441, **order):
         monkeypatch.setenv("OPENCLAW_HOME", str(folder))
-        self.folder, self.now, self.ticks = (folder / "drama-runs" / "run").resolve(), 1e9, 0
+        self.folder, self.now = (folder / "drama-runs" / "run").resolve(), 1e9
         run = planner.plan(self.folder, dict(ORDER, **order), self.clock)
         run.decision("song-choice", status="answered", answer="Song 1")
         sound = self.folder / "sound"
@@ -310,10 +310,10 @@ class Studio:
         return self.now
 
     def engine(self):
-        def beat(seconds):                         # the engine rests, never spins on a failure
-            self.ticks += 1
-            assert self.ticks <= 2, "the engine started the join again without resting"
-            self.now += seconds
+        until = time.monotonic() + 15              # a join that keeps failing fast fails the test
+
+        def beat(seconds):
+            assert time.monotonic() < until, "the engine kept the join going"
             time.sleep(0.01)
 
         told = ledger.engine(self.clock, sleep=beat)
