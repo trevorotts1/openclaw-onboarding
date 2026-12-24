@@ -308,3 +308,22 @@ def test_chat_driver_asks_one_at_a_time_with_the_recommended_answer(tmp_path):
     # one question object per turn, never a batch
     assert all(isinstance(v, dict) and "question_id" in v for v in seen.values())
     assert len(seen) >= 19
+
+
+def test_rec_state_ready_and_id_rule_needs_both_conditions():
+    mod = _load_driver()
+    rows = {q["id"]: q
+            for q in json.loads(QUESTIONS.read_text(encoding="utf-8"))["questions"]}
+    # pages_kind combines ready+id. Chat has no helper source, so ready counts
+    # as unmet: a selling goal alone must not recommend Signature pages.
+    assert mod._rec_state(rows["pages_kind"], {"goal": "buy_offer"}) == {"value": "simple"}
+    assert mod._rec_state(rows["pages_kind"], {"goal": "just_learn"}) == {"value": "simple"}
+    # id-only, on_file-only and ready-only rules keep their answers.
+    assert mod._rec_state(rows["duration_min"],
+                          {"presentation_type": "signature"}) == {"value": "90"}
+    assert mod._rec_state(rows["duration_min"],
+                          {"presentation_type": "from_scratch"}) == {"value": "45"}
+    assert mod._rec_state(rows["deliverables"], {"goal": "buy_offer"})["value"].startswith("script, voice")
+    assert mod._rec_state(rows["deliverables"], {"goal": "just_learn"}) == {"value": "script, workbook"}
+    assert mod._rec_state(rows["presentation_type"], {}) == {"value": "from_scratch"}
+    assert mod._rec_state(rows["run_mode"], {}) == {"value": "ultra"}
