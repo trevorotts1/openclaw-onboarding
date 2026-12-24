@@ -2310,7 +2310,7 @@ async function postLookState(request, env, token) {
     return next;
   });
   if (!res) return errorResponse("look store busy — retry", 503);
-  return jsonResponse({ status: "stored", want: res.value.want, show: res.value.show });
+  return jsonResponse({ status: "stored", want: res.value.want, show: res.value.show, asked: res.value.asked });
 }
 
 /** Box auth: what the box needs to know — how many sets of 3 the person has asked for. */
@@ -2365,8 +2365,8 @@ async function postLookMore(request, env, token) {
     return { ...cur, asked: nextAsked, want: 3 * (nextAsked + 1), show: nextAsked + 1,
       state: "making", updated_ms: Date.now() };
   });
-  if (!res) {
-    const cur = await storeGetJson(env, lookKey(row.session));
+  if (!res || res.unchanged) {
+    const cur = res && res.value ? res.value : await storeGetJson(env, lookKey(row.session));
     if (!cur) return errorResponse("no look samples yet", 404);
     return errorResponse("no more samples — pick the closest one", 409);
   }
@@ -2448,7 +2448,7 @@ function lookClient() {
   var pics = {};
   function hasClass(e, name) { return (" " + String(e.className || "") + " ").indexOf(" " + name + " ") !== -1; }
   function make(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  function empty(e) { while (e.firstChild) e.removeChild(e.firstChild); }
+  function empty(e) { while (e.firstChild) e.removeChild(e.firstChild); if (e.textContent) e.textContent = ""; }
   function group() {
     var stage = document.getElementById("stage");
     if (!stage || !stage.querySelectorAll) return null;

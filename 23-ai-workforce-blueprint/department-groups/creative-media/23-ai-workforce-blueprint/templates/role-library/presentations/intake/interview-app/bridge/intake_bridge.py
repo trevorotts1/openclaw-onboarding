@@ -2576,14 +2576,6 @@ def _look_price_line(want: int) -> str:
         return "These samples use your picture credits."
 
 
-def _look_update_signature(interview_dir) -> str:
-    path = pathlib.Path(interview_dir) / "ledger.jsonl"
-    try:
-        return "%d:%d" % (path.stat().st_size, path.stat().st_mtime_ns)
-    except OSError:
-        return ""
-
-
 def _look_paid_count(interview_dir) -> int:
     """How many look pictures were paid for in this interview: one per saved task id."""
     try:
@@ -2897,11 +2889,10 @@ class _LookThread(threading.Thread):
         refs = _look_refs(self.answers)
         models = bd._resolve_image_models()
         model = models[1] if refs else models[0]
-        fields = {"prompt": prompt, "aspect_ratio": bd.ASPECT_RATIO, "resolution": bd.RESOLUTION}
+        fields = {"prompt": prompt, "aspect_ratio": bd.ASPECT_RATIO, "resolution": bd.RESOLUTION,
+                  "quality": LOOK_QUALITY}       # R27: look samples always use the default model at medium
         if refs:
             fields["input_urls"] = refs
-        if "gpt-image" in str(model).lower():
-            fields["quality"] = LOOK_QUALITY  # R20: medium for look samples; Nano Banana has none
         body = {"model": model, "input": fields}
         front = False
         while not self.stop.is_set():
