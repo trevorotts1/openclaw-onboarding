@@ -15,7 +15,9 @@ from .bridge import Skill6CallError, clip
 from .guards import safe_name
 
 KIND = "placed_picture"  # record_id: <run>:<page key>; body: page_key, address, taken_at, pictures
-CONVERT_AND_FLOW = ("https://app.convertandflow.com/v2/preview/", "https://app.gohighlevel.com/v2/preview/")
+# A Preview link starts on the first three hosts and is sent on to the last one (06-ghl-install-pages/SKILL.md).
+CONVERT_AND_FLOW = tuple(f"https://{host}{path}" for path in ("/preview/", "/v2/preview/") for host in (
+    "app.convertandflow.com", "link.convertandflow.com", "app.gohighlevel.com", "sites.leadconnectorhq.com"))
 NOT_OURS = "its address is not on the company's own page domain or a Convert & Flow page address"
 
 

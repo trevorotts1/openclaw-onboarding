@@ -66,8 +66,8 @@ class TestPlacedPicture(unittest.TestCase):
         result = self.take(self.place(*outside))
         self.assertEqual([placed.NOT_OURS] * len(outside), [page["reason"] for page in result["details"]["not_opened"]])
         self.assertEqual([], self.visits())
-        self.take(self.place("https://WWW.Example.com", "https://app.convertandflow.com/v2/preview/pg_1", revision=2))
-        self.assertEqual(["https://www.example.com/", "https://app.convertandflow.com/v2/preview/pg_1"], self.visits())
+        self.take(self.place("https://WWW.Example.com", "https://app.convertandflow.com/preview/pg_1", revision=2))
+        self.assertEqual(["https://www.example.com/", "https://app.convertandflow.com/preview/pg_1"], self.visits())
 
     def test_a_page_made_here_is_left_alone(self):
         self.world.seed_page_revision("<p>Made here</p>", page_key="page-1")
