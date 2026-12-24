@@ -35,7 +35,7 @@ from compose_layer import engine as composers
 from compose_layer import wrapper
 from delivery_audio import FASTSTART_ARGS
 
-from . import eyes, join, ledger, meter, roads, song, timings
+from . import decisions, eyes, join, ledger, meter, roads, song, timings
 
 FPS = join.FPS
 TITLE, NAME, CARD, WORDS = "title", "name", "card", "words"      # what is on the screen
@@ -49,11 +49,6 @@ TITLE_S, NAME_S = 3, 4
 CARD_S, CARD_LEAST_S = 4.5, 3  # the end card waits for the last word, but not for longer than this
 
 TRIES = 2                      # a renderer that breaks this often is left for the next way
-
-#: The line for the client. shortcut: references/client-messages.json has neither code yet; when it
-#: does, its first part is used and these words go.
-SAYS = {"polish-plain": "The words on your video have a simple look this time.",
-        "polish-bare": "Your video has no titles or captions. This computer could not draw them."}
 
 
 # ── what is on the screen, and when ─────────────────────────────────────────
@@ -394,8 +389,10 @@ def make(video, order, doc, folder, engine, run_id="run", started=lambda pid: No
     layer, decode = None, []
     if engine == composers.FFMPEG_FALLBACK:
         from delivery_variants.cover_image import has_filter
-        texts, says = [t for t in texts if t["role"] in PLAIN], "polish-plain"
-        if not has_filter("ass", eyes.FFMPEG[0]):
+        texts, says = [t for t in texts if t["role"] in PLAIN], decisions.client_line("polish-plain")
+        if not texts:                              # only a title: FFmpeg alone draws none
+            engine = None
+        elif not has_filter("ass", eyes.FFMPEG[0]):
             if shutil.which("osascript"):
                 layer = _drawn(texts, frames, width, height, folder, started)
             else:
@@ -404,7 +401,7 @@ def make(video, order, doc, folder, engine, run_id="run", started=lambda pid: No
         layer = _rendered(engine, texts, frames, width, height, folder, run_id, started)
         decode = ["-c:v", "libvpx-vp9"]            # FFmpeg's own decoder does not see through it
     if engine is None:
-        return dict(facts, says=_line("polish-bare", order))
+        return dict(facts, says=decisions.client_line("polish-bare"))
     for name, mine in (("file", [t for t in texts if t["role"] != WORDS]),
                        ("captioned", texts if facts["captions"] else [])):
         if not mine:
@@ -423,13 +420,7 @@ def make(video, order, doc, folder, engine, run_id="run", started=lambda pid: No
             *join.VIDEO, "-pix_fmt", join.PIXELS, "-r", str(FPS), "-frames:v", str(frames),
             "-c:a", "copy", *FASTSTART_ARGS], started)
         facts[name] = str(target)
-    return dict(facts, engine=engine, says=says and _line(says, order))
-
-
-def _line(code, order):
-    from intake_preflight import factory
-    told = factory.client_message(code, settings=order)
-    return SAYS[code] if told["used_safe_message"] else told["what_went_wrong"]
+    return dict(facts, engine=engine, says=says)
 
 
 # ── the engine's turn ───────────────────────────────────────────────────────

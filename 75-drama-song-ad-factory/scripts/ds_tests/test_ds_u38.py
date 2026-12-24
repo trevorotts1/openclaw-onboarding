@@ -56,6 +56,9 @@ ORDER = {"video": "music", "length_s": 90, "longest_clip_s": 45, "takes_per_clip
 ASKED = {"title": "Her Last Dollar", "answers": {
     "offer": "The Reset Course, it helps moms start over", "action": "Book a call",
     "link": "https://www.example.com/reset/"}}
+#: What the client reads in references/client-messages.json, word for word.
+SAYS = {"plain": "The words on your video have a simple look this time.",
+        "bare": "Your video has no titles or captions. This computer could not draw them."}
 AWKWARD = "Her \"Last\" $100: 50% <b>off</b> & {\\b1}it's\\N gone\U0001f389\nline, two; [x]'"
 
 
@@ -423,17 +426,32 @@ def test_the_mac_draws_one_picture_for_every_change_on_the_screen(tools, tmp_pat
     assert at == pytest.approx(90, abs=0.01) and all(len(said) == 1 for said in texts.values())
     assert off_beat(shown, doc["words"]) == [] and told["captions"] == len(shown)
     assert len(jobs) == -(-len(texts) // polish.PICTURES_A_GO) > 1
-    assert (told["engine"], told["says"]) == (PLAIN, polish._line("polish-plain", {}))
+    assert (told["engine"], told["says"]) == (PLAIN, SAYS["plain"])
 
 
-def test_the_line_for_the_client_comes_from_the_shared_file_when_it_is_there(monkeypatch):
+@pytest.mark.parametrize("have,filters", [([], "ass"), (["osascript"], "scale"), ([], "scale")])
+def test_a_title_alone_is_not_drawn_the_plain_way_and_the_line_says_so(
+        tools, tmp_path, monkeypatch, have, filters):
+    tools.install(*have)
+    monkeypatch.setenv("FAKE_FILTERS", filters)
+    title = [{"role": polish.TITLE, "start": 0, "end": 3, "lines": [{"text": "Rise", "size": 9}]}]
+    monkeypatch.setattr(polish, "screen", lambda *asked: title)
+    video = paper(tmp_path / "join.mp4")
+    told = polish.make(video, ASKED, DOC, tmp_path / "made", PLAIN)
+    assert (told["file"], told["captioned"], told["engine"]) == (str(video), None, None)
+    assert told["says"] == SAYS["bare"] and tools.used() == []
+
+
+def test_the_line_for_the_client_comes_from_the_shared_file(tools, tmp_path, monkeypatch):
     from intake_preflight import factory
-    for told, line in (({"used_safe_message": True, "what_went_wrong": "Something."},
-                        polish.SAYS["polish-plain"]),
-                       ({"used_safe_message": False, "what_went_wrong": "Theirs."}, "Theirs.")):
-        monkeypatch.setattr(factory, "client_message", lambda code, settings=None: told)
-        assert polish._line("polish-plain", {}) == line
-    assert not any("\n" in line for line in polish.SAYS.values())
+    monkeypatch.setenv("FAKE_FILTERS", "ass")
+    doc, video = factory.client_messages_doc(), paper(tmp_path / "join.mp4")
+    for theirs in ("Theirs.", None):               # with no such message the video is made all the same
+        doc["messages"]["polish-plain"]["what_went_wrong"] = theirs
+        monkeypatch.setattr(factory, "client_messages_doc", lambda: doc)
+        told = polish.make(video, ASKED, DOC, tmp_path / "made", PLAIN)
+        assert told["engine"] == PLAIN and Path(told["captioned"]).is_file()
+        assert told["says"] == (theirs or "Something went wrong that we have not seen before.")
 
 
 # ── the engine's turn ───────────────────────────────────────────────────────
@@ -517,8 +535,7 @@ def test_r_join_3_the_run_lock_names_what_does_the_polish_and_the_run_always_del
     else:
         assert (item["file"], item["captioned"]) == (str(studio.video), None)
     if lock == PLAIN:                              # the client is told in one line
-        assert item["says"] == polish._line("polish-plain" if drawn else "polish-bare", run.order)
-        assert item["says"] and "\n" not in item["says"]
+        assert item["says"] == SAYS["plain" if drawn else "bare"]
     else:
         assert item["says"] is None
 

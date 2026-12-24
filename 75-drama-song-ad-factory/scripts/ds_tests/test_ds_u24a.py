@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """U24a: errors in three plain parts, factory.py status, and QUICKSTART.md.
 
-Covers R-ERR-1 to R-ERR-6, R-RUN-2; T04-24 and T04-29. Every check runs on a
-clean install: a fresh scratch folder holding a copy of the skill taken from
+Covers R-ERR-1 to R-ERR-6, R-RUN-2; T04-24 and T04-29, and that the engine has
+no client sentence of its own: they are all in client-messages.json. Every check
+runs on a clean install: a fresh scratch folder holding a copy of the skill taken from
 the branch under test, a scratch home folder, and a fresh run folder. No old
 run folders, no timers, no network, no key, no model call and no spend.
 
@@ -31,6 +32,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,6 +41,7 @@ SKILLS = SKILL.parent
 REGISTRY = SKILLS / "74-kie-live-adapter" / "references" / "kie-model-registry.json"
 FACTORY = Path("scripts/core/intake_preflight/factory.py")
 MESSAGES = Path("references/client-messages.json")
+ENGINE = Path("scripts/core/engine")
 QUICKSTART = Path("QUICKSTART.md")
 PARTS = ("what_went_wrong", "what_to_do", "getting_back_on_track")
 LABELS = ("What went wrong", "What to do", "Getting back on track")
@@ -67,14 +70,15 @@ ENGINE_PROBLEM_CODES = (
 
 #: The plain-word list for parts shorter than 8 words (R-ERR-2).
 _PLAIN_WORDS = set("""
-    1 2 3 after again already and another answer answers anything are ask away
-    card changed chat check closed command confirm could credits did do does
-    engine find finished fits folder get go has here holds in is it left link
-    maker more music name need newest next no not nothing now ok one open or
-    order pick plan process reach ready reply restart right run runs safe saved
-    say script send setup skill slow song start started starts step tell than
-    that the their then this to try us use video want was we which window work
-    worker writing yes yet you your
+    1 2 3 after again already an and another answer answered answers anything are
+    as ask away best card change changed chat check closed command confirm could
+    credits did do does engine find finished fits folder for get go has here holds
+    in is it last left like link maker mean more music name need newest next no not
+    nothing now number numbers ok on one open or order parts pick plan process reach
+    ready recommended reply restart right run runs safe saved say script send setup
+    show skill slow song songs start started starts step tell than thank that the
+    their then there they this three to try us use video waiting want was we what
+    which will window with work worker writing yes yet you your
 """.split())
 
 FORWARD_PART_TWO = (
@@ -89,6 +93,66 @@ FORWARD_PART_THREE = (
     "start", "finish", "read", "open", "once", "as soon", "on yes", "on change",
     "on go", "on approve", "your pick", "your word", "nothing",
 )
+
+#: Every line that used to be typed in the engine, word for word as the client read it there:
+#: {code: (the words, what is filled in)}.
+LINES = {
+    "card-script-ok": ("Here is the story and the words. Good to go?", {}),
+    "card-song-choice": ("Three songs for your video. Which one?", {}),
+    "card-sound-ok": ("Here are the voices and the music. Sound right?", {}),
+    "card-pictures-ok": ("Here are your characters and places. Look right?", {}),
+    "card-quick-test": ("Here is your quick test. Make the full video?", {}),
+    "card-delivery": ("Your video is ready. Want anything changed?", {}),
+    "card-again": ("Here it is again, with your change.", {}),
+    "card-reminder": ("Still waiting on you. Your video is saved.", {}),
+    "card-reply": ("Reply 1, 2 or 3.", {"numbers": "1, 2", "last": 3}),
+    "card-answered": ("Answered: Song 2.", {"answer": "Song 2"}),
+    "card-comes-back": ("We will show it to you again.", {}),
+    "card-closed": ("This is taken care of. Nothing is needed from you.", {}),
+    "answer-saved": ("Thank you.", {}),
+    "answer-already": ("This was already answered.", {}),
+    "answer-nothing": ("Nothing is waiting for an answer.", {}),
+    "answer-nothing-there": ("Nothing is waiting for an answer there.", {}),
+    "answer-which-one": ("More than one thing is waiting for you. Which one is this about?", {}),
+    "answer-help": ("I did not catch that. Tap one, or say recommended.", {}),
+    "answer-help-yes-no": ("I did not catch that. Tap one, or say yes or no.", {}),
+    "answer-money": ("This one is about money, so only you can say yes or no.", {}),
+    "answer-what": ("What should we change? Tell us in your own words.", {}),
+    "song-off-plan": ("In song 2 the opening is sung, not spoken.",
+                      {"song": 2, "parts": "the opening is sung, not spoken"}),
+    "songs-as-is": ("You get the songs as they are.", {}),
+    "songs-as-is-pick": ("You get the songs as they are. Which one?", {}),
+    "songs-again-cost": (
+        "Songs that miss the plan are made again. That can cost up to $1.50 more, and your limit is "
+        "$20.00. Is that OK?", {"more": "$1.50", "limit": "$20.00"}),
+    "songs-again-no-price": (
+        "Songs that miss the plan are made again. We have no known price for that. Is spending "
+        "within your $20.00 limit OK?", {"limit": "$20.00"}),
+    "polish-plain": ("The words on your video have a simple look this time.", {}),
+    "polish-bare": ("Your video has no titles or captions. This computer could not draw them.", {}),
+    "ultra-price": ("About $36.00 for the clips: two tries at every scene.", {"price": "$36.00"}),
+}
+
+#: The places in the engine where a typed sentence may stay, and why. {why: {file: places}}
+LEFT_OUT = {
+    "a writing, picture, song or video model reads it, or the model that looks at the pictures": {
+        "clips.py": "VOICE MUSIC _beat brief", "eyes.py": "SYSTEM LOOK_PROMPT MOUTH_PROMPT _see",
+        "ladder.py": "_END_OF _END_OF_RE _cut_prompt _queue_rewrite", "lipsync.py": "SAYS",
+        "pictures.py": "RULES SAME_PROMPT _facts brief",
+        "reference_planner.py": "PLAN_BRIEF PICK_BRIEF extras legend",
+        "roads.py": "TINY_WRITER_PROMPT TINY_CHECKER_PROMPT", "song.py": "lyrics_brief",
+        "story.py": "_story_brief", "tv_drama.py": "script_brief trim_brief",
+        "video_happywan.py": "END_OF", "writers.py": "WRITE_SYSTEM CHECK_SYSTEM"},
+    "the agent or the operator reads it: a command's help, an error, a note in the ledger": {
+        "decisions.py": "main", "ladder.py": "_do_last", "progress.py": "main",
+        "reference_planner.py": "left_out", "sender.py": "_skill_74"},
+    "it is a program, with a question mark in it": {"polish.py": "MAC REMOTION_PAGE"},
+    # shortcut: these are not in the file yet. Take a place off when its owner moves the words.
+    "a client does read it, and the file belongs to another unit": {
+        "ladder.py": "STEP5_CARD _step5_card _money_verdict", "ledger.py": "next_line",
+        "meter.py": "BUSY LOW_SPACE", "progress.py": "_why", "reference_planner.py": "_money",
+        "sender.py": "BUSY", "timings.py": "Timings._money"},
+}
 
 #: U18's worked interview walk: the answers the scripted fake client gives.
 WALK = [
@@ -349,13 +413,57 @@ def list_client_error_codes(skill):
     """R-ERR-1: every code that can reach a client, an agent's screen, the
     board or the operator's report.
 
-    Two sources: every non-ok code factory.py emits into an envelope (read from
-    its own source, so a new command joins the list without an edit here), and
-    the engine's own problem codes. Codes another module forwards through
-    factory.py at run time get the safe message (R-ERR-3) when the list has
-    none for them."""
+    Three sources: every non-ok code factory.py emits into an envelope (read from
+    its own source, so a new command joins the list without an edit here), the
+    engine's own problem codes, and every code the engine asks the list for.
+    Codes another module forwards through factory.py at run time get the safe
+    message (R-ERR-3) when the list has none for them."""
     return sorted(static_factory_error_codes(skill / FACTORY)
-                  | set(ENGINE_PROBLEM_CODES))
+                  | set(ENGINE_PROBLEM_CODES) | engine_codes(skill / ENGINE))
+
+
+def engine_codes(engine):
+    """Every code that stands in a call of the engine for the words of a message."""
+    found = set()
+    for path in engine.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(
+                    node.func, "id", "")) in ("client_line", "client_message", "_parts", "_problem"):
+                found |= {word for arg in node.args for word in _literal_strings(arg)
+                          if re.fullmatch(r"[A-Z]+(_[A-Z]+)+|[a-z]+(-[a-z]+)+", word)}
+    return found
+
+
+def typed_sentences(name, source):
+    """R-ERR-4: ["file place: sentence"] for every sentence typed in this code that is in no place of
+    LEFT_OUT. A sentence starts with a capital letter, has two words or more, and ends with . ? or !
+    So it does not see a name or a button ("Good to go", "Change it", "Look here"), which the code
+    itself compares with the answer, nor delivery_check.verdict(), which puts "the opening is sung,
+    not spoken" together from what was heard. Comments and docstrings are not looked at."""
+    allowed = {place for files in LEFT_OUT.values() for place in files.get(name, "").split()}
+    found = []
+
+    def look(node, place):
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            return
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            place = (place + "." + node.name).strip(".")
+        elif isinstance(node, ast.Assign) and not place:
+            place = ast.unparse(node.targets[0])
+        if isinstance(node, ast.JoinedStr):
+            text = "".join(v.value if isinstance(v, ast.Constant) else "X" for v in node.values)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value
+        else:
+            for child in ast.iter_child_nodes(node):
+                look(child, place)
+            return
+        if place not in allowed:
+            found.extend("%s %s: %s" % (name, place, said) for said in re.split(r"(?<=[.?!])\s+", text)
+                         if re.search(r"[A-Z]\S*\s.*[.?!]$", said, re.S))
+
+    look(ast.parse(source), "")
+    return found
 
 
 def missing_message_problems(doc, codes):
@@ -428,6 +536,22 @@ def test_u24a_a1_r_err_1_every_reachable_code_has_three_plain_parts(install):
     del broken["messages"]["no-ledger"]["getting_back_on_track"]
     found = missing_message_problems(broken, codes)
     assert any("no-ledger" in line and "getting_back_on_track" in line for line in found), found
+    # a line the engine asks for is on that list by itself, and goes red when the file has lost it
+    assert {"polish-bare", "card-closed", "songs-again-cost", "ultra-price"} <= set(codes)
+    del broken["messages"]["polish-bare"]
+    assert "polish-bare: no message" in missing_message_problems(broken, codes)
+
+
+def test_u24a_a1_r_err_1_the_engine_reads_its_client_lines_word_for_word_from_the_file(install):
+    from engine import decisions
+    for code, (words, facts) in LINES.items():
+        assert decisions.client_line(code, **facts) == words, code
+    asked = engine_codes(install["skill"] / ENGINE) | {
+        decisions.HELP, decisions.HELP_YES_NO, decisions.MONEY, decisions.WHAT}
+    assert set(LINES) <= asked, set(LINES) - asked             # and none is there for nothing
+    # no price is typed in the file: it is filled in from the model list
+    for code, variant, parts in _entries(_doc(install["skill"])):
+        assert not re.search(r"[$€£]|\bdollars?\b|\bcents?\b", " ".join(parts.values())), code
 
 
 # ── U24a-A2  R-ERR-2 ────────────────────────────────────────────────────────
@@ -530,7 +654,86 @@ def test_u24a_a3_r_err_3_no_dead_ends_unknown_error_ladder_and_follow_up(
                                "status": "ready"}
 
 
+def button_problems(doc):
+    """R-ERR-3: a message that says Tap "Show me how" has the page that button opens."""
+    return [code for code, variant, parts in _entries(doc) if 'Tap "Show me how"' in parts["what_to_do"]
+            and not re.fullmatch(r"https://[\w./-]+", str(doc["messages"][code].get("link")))]
+
+
+def test_u24a_a3_r_err_3_show_me_how_opens_the_page_to_add_credits(install):
+    from engine import pauses
+    doc = _doc(install["skill"])
+    assert button_problems(doc) == []
+    ours = [pauses._problem(SimpleNamespace(order=order), "problem-credits-out", "I added credits")
+            for order in ({}, {"kie_key_owner": "operator"})]
+    # the page 07-kie-setup/references/kie-common-rules.md (rule 6) names for it
+    assert ours[0]["show"] == [{"label": "Show me how", "link": "https://kie.ai/pricing"}]
+    assert ours[0]["options"] == ["Show me how", "I added credits"]
+    assert ours[1]["show"] == [] and "Show me how" not in ours[1]["options"]   # ours to add
+    del doc["messages"]["problem-credits-out"]["link"]
+    assert button_problems(doc) == ["problem-credits-out"]
+
+
+#: What an engine on a computer with a broken message file does with a question and its answers.
+ON_A_BROKEN_FILE = """
+import json, sys
+from engine import decisions, delivery_check, ledger, polish
+run = ledger.start(sys.argv[1], {"see": ["script"], "spend_limit_usd": 9}, [
+    {"id": "bible", "kind": "text", "note": ""}])
+card = decisions.ask(run, "script-ok")
+hears = [decisions.answer(run.folder, "script-ok", reply, "telegram") for reply in (
+    "what is this", "hmm", "yes", "yes")]
+money = decisions.ask(run, "money-1", kind="money", ask=decisions.client_line("songs-again-cost"))
+print(json.dumps({"card": card["ask"], "hears": hears, "money": [money["status"], money["recommended"]],
+                  "line": decisions.client_line("polish-bare")}))
+"""
+
+
+@pytest.mark.parametrize("broken", [None, "{", '{"messages": {}}'], ids=["gone", "no JSON", "empty"])
+def test_u24a_a3_r_err_3_a_message_file_that_is_broken_never_stops_a_run(install, tmp_path, broken):
+    file, home = install["skill"] / MESSAGES, tmp_path / "home"
+    good = file.read_bytes()
+    home.mkdir()
+    try:
+        file.unlink() if broken is None else file.write_text(broken, encoding="utf-8")
+        ran = subprocess.run(
+            [sys.executable, "-c", ON_A_BROKEN_FILE, str(tmp_path / "run")], capture_output=True,
+            text=True, timeout=120, cwd=str(install["skill"] / "scripts" / "core"), env=dict(
+                os.environ, HOME=str(home), OPENCLAW_HOME=str(home / "openclaw"), TMPDIR=str(home),
+                PYTHONDONTWRITEBYTECODE="1"))
+    finally:
+        file.write_bytes(good)
+    assert ran.returncode == 0, ran.stderr
+    told, safe = json.loads(ran.stdout), SAFE_PARTS["what_went_wrong"]
+    assert told["card"] == told["line"] == safe
+    # a reply that does not fit is still no answer, "yes" still is one, and money still waits
+    assert [hear["saved"] for hear in told["hears"]] == [False, False, True, False]
+    assert all(hear["say"].startswith(safe) for hear in told["hears"])
+    assert told["money"] == ["open", None]
+
+
 # ── U24a-A4  R-ERR-4 ────────────────────────────────────────────────────────
+def test_u24a_a4_r_err_4_no_client_sentence_is_typed_in_the_engine(install):
+    files = {path.name: path.read_text(encoding="utf-8")
+             for path in sorted((install["skill"] / ENGINE).glob("*.py"))}
+    assert len(files) > 25
+    assert [hit for name, source in files.items() for hit in typed_sentences(name, source)] == []
+    # planted: every line that was moved, back in the code, in each of the four files it came from
+    for words, _facts in LINES.values():
+        for name in ("decisions.py", "delivery_check.py", "polish.py", "video_happywan.py"):
+            hits = typed_sentences(name, files[name] + "\n\ndef planted():\n    return %r\n" % words)
+            assert hits and hits[0].startswith(name + " planted: "), words
+    # planted: a new sentence, in a new file, in the middle of a call, and with something filled in
+    for code, place in (
+            ('SAYS = "We could not finish your video."', "SAYS"),
+            ('def ask(run):\n    decisions.ask(run, "x", ask="Your song is %d s long. OK?" % 9)', "ask"),
+            ('def ask(n):\n    return {"say": f"We made {n} songs."}', "ask")):
+        assert typed_sentences("new.py", code)[0].startswith("new.py %s: " % place), code
+    # and it leaves alone what is no sentence, and a place with a reason
+    assert typed_sentences("new.py", '"""Words. For us."""\nA, B = "Good to go", "script-ok"') == []
+    assert typed_sentences("writers.py", 'CHECK_SYSTEM = "You check one item."') == []
+
+
 def test_u24a_a4_r_err_4_same_message_in_every_place_and_every_error_exit(
         install, tmp_path, monkeypatch):
     skill, factory = install["skill"], install["factory"]

@@ -1,5 +1,5 @@
 {
-  "about": "Every client-facing error in three plain parts (R-ERR-1 to R-ERR-3). One list for every place; the code name stays in the ledger and the operator report beside the same three parts.",
+  "about": "Every client-facing error in three plain parts (R-ERR-1 to R-ERR-3). One list for every place; the code name stays in the ledger and the operator report beside the same three parts. A message the client reads as one line uses its first part alone.",
   "follow_up_code": "problem-still-stuck",
   "labels": {
     "getting_back_on_track": "Getting back on track",
@@ -232,6 +232,51 @@
       "what_to_do": "You do not need to do anything.",
       "what_went_wrong": "We do not know the price of this step yet."
     },
+    "answer-already": {
+      "getting_back_on_track": "We go on with the first answer. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This was already answered."
+    },
+    "answer-help": {
+      "getting_back_on_track": "We wait for your answer. Nothing is lost.",
+      "what_to_do": "Pick one, or say recommended.",
+      "what_went_wrong": "I did not catch that. Tap one, or say recommended."
+    },
+    "answer-help-yes-no": {
+      "getting_back_on_track": "We wait for your answer. Nothing is lost.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "I did not catch that. Tap one, or say yes or no."
+    },
+    "answer-money": {
+      "getting_back_on_track": "We wait for your answer. Nothing is spent before it.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "This one is about money, so only you can say yes or no."
+    },
+    "answer-nothing": {
+      "getting_back_on_track": "The work goes on by itself. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Nothing is waiting for an answer."
+    },
+    "answer-nothing-there": {
+      "getting_back_on_track": "The work goes on by itself. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Nothing is waiting for an answer there."
+    },
+    "answer-saved": {
+      "getting_back_on_track": "We go on with your answer right away.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Thank you."
+    },
+    "answer-what": {
+      "getting_back_on_track": "We wait for your words. Nothing is lost.",
+      "what_to_do": "Tell us what to change.",
+      "what_went_wrong": "What should we change? Tell us in your own words."
+    },
+    "answer-which-one": {
+      "getting_back_on_track": "We wait for your answer. Nothing is lost.",
+      "what_to_do": "Tell us which one you mean.",
+      "what_went_wrong": "More than one thing is waiting for you. Which one is this about?"
+    },
     "approval-runner-missing": {
       "getting_back_on_track": "The team is told. Your pictures are safe.",
       "what_to_do": "You do not need to do anything.",
@@ -267,6 +312,66 @@
       "what_to_do": "Check the command and try again.",
       "what_went_wrong": "The command has a word that does not fit."
     },
+    "card-again": {
+      "getting_back_on_track": "On yes we go on right away. Your work is safe.",
+      "what_to_do": "Say yes, or tell us what to change.",
+      "what_went_wrong": "Here it is again, with your change."
+    },
+    "card-answered": {
+      "getting_back_on_track": "We go on with your answer right away.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Answered: {answer}."
+    },
+    "card-closed": {
+      "getting_back_on_track": "The work goes on by itself. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This is taken care of. Nothing is needed from you."
+    },
+    "card-comes-back": {
+      "getting_back_on_track": "We make your change, then show you the card again.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "We will show it to you again."
+    },
+    "card-delivery": {
+      "getting_back_on_track": "We make the change and show you the video again.",
+      "what_to_do": "Tell us what to change, or say no.",
+      "what_went_wrong": "Your video is ready. Want anything changed?"
+    },
+    "card-pictures-ok": {
+      "getting_back_on_track": "On yes we go on right away. Your work is safe.",
+      "what_to_do": "Say yes, or tell us what to change.",
+      "what_went_wrong": "Here are your characters and places. Look right?"
+    },
+    "card-quick-test": {
+      "getting_back_on_track": "On yes we make the full video. Your work is safe.",
+      "what_to_do": "Say yes, or tell us what to change.",
+      "what_went_wrong": "Here is your quick test. Make the full video?"
+    },
+    "card-reminder": {
+      "getting_back_on_track": "As soon as you answer, the work goes on right away.",
+      "what_to_do": "Pick an answer on the card.",
+      "what_went_wrong": "Still waiting on you. Your video is saved."
+    },
+    "card-reply": {
+      "getting_back_on_track": "As soon as you answer, the work goes on right away.",
+      "what_to_do": "Send us the number you want.",
+      "what_went_wrong": "Reply {numbers} or {last}."
+    },
+    "card-script-ok": {
+      "getting_back_on_track": "On yes we go on right away. Your work is safe.",
+      "what_to_do": "Say yes, or tell us what to change.",
+      "what_went_wrong": "Here is the story and the words. Good to go?"
+    },
+    "card-song-choice": {
+      "getting_back_on_track": "As soon as you pick, we go on with that song.",
+      "what_to_do": "Pick the song you like best.",
+      "what_went_wrong": "Three songs for your video. Which one?"
+    },
+    "card-sound-ok": {
+      "getting_back_on_track": "On yes we go on right away. Your work is safe.",
+      "what_to_do": "Say yes, or tell us what to change.",
+      "what_went_wrong": "Here are the voices and the music. Sound right?"
+    },
     "continuation-waiting": {
       "getting_back_on_track": "We pick it up as soon as the step or your answer is here.",
       "what_to_do": "You do not need to do anything.",
@@ -297,6 +402,16 @@
       "what_to_do": "You do not need to do anything.",
       "what_went_wrong": "No step can run right now. The run is not done."
     },
+    "polish-bare": {
+      "getting_back_on_track": "Your video is safe. It comes to you as it is.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Your video has no titles or captions. This computer could not draw them."
+    },
+    "polish-plain": {
+      "getting_back_on_track": "Your video is safe. It comes to you as it is.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The words on your video have a simple look this time."
+    },
     "preflight-failed": {
       "getting_back_on_track": "We look at what the check said and fix it. Nothing was charged.",
       "what_to_do": "You do not need to do anything.",
@@ -308,6 +423,7 @@
       "what_went_wrong": "One part of your video did not come out right."
     },
     "problem-credits-out": {
+      "link": "https://kie.ai/pricing",
       "variants": {
         "client": {
           "getting_back_on_track": "We check every 5 minutes. When credits are there, your video picks up where it stopped.",
@@ -406,6 +522,31 @@
       "what_to_do": "You do not need to do anything.",
       "what_went_wrong": "One note about a picture did not apply yet."
     },
+    "song-off-plan": {
+      "getting_back_on_track": "You can still pick that song. All your songs are safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "In song {song} {parts}."
+    },
+    "songs-again-cost": {
+      "getting_back_on_track": "On yes we make them again. On no you keep the songs you have.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "Songs that miss the plan are made again. That can cost up to {more} more, and your limit is {limit}. Is that OK?"
+    },
+    "songs-again-no-price": {
+      "getting_back_on_track": "On yes we make them again. On no you keep the songs you have.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "Songs that miss the plan are made again. We have no known price for that. Is spending within your {limit} limit OK?"
+    },
+    "songs-as-is": {
+      "getting_back_on_track": "We go on with the songs you have. They are all safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "You get the songs as they are."
+    },
+    "songs-as-is-pick": {
+      "getting_back_on_track": "As soon as you pick, we go on with that song.",
+      "what_to_do": "Pick the song you like best.",
+      "what_went_wrong": "You get the songs as they are. Which one?"
+    },
     "stage-list-unavailable": {
       "getting_back_on_track": "The team is told. Your saved work is safe.",
       "what_to_do": "You do not need to do anything.",
@@ -450,6 +591,11 @@
       "getting_back_on_track": "We wait for your pick. All three songs are safe.",
       "what_to_do": "Pick song 1, 2 or 3 from the list.",
       "what_went_wrong": "That song number is not one of the songs we offered."
+    },
+    "ultra-price": {
+      "getting_back_on_track": "Nothing is made or charged before you say yes.",
+      "what_to_do": "Pick the video maker you want.",
+      "what_went_wrong": "About {price} for the clips: two tries at every scene."
     },
     "unknown-event": {
       "getting_back_on_track": "Nothing was changed. Your run is safe.",
