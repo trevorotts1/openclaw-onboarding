@@ -130,9 +130,11 @@ def lines_of(delivery_map, words):
         mine = words[found[n][0]:found[n][-1] + 1]
         for word in mine:
             word["line"] = len(lines) + 1
-        lines.append({"line": len(lines) + 1, "part": part["name"], "delivery": part["delivery"],
-                      "speaker": part.get("speaker"), "text": text, "start": mine[0]["start"],
-                      "end": max(w["end"] for w in mine), "words": mine})
+        lines.append(dict({
+            "line": len(lines) + 1, "part": part["name"], "delivery": part["delivery"],
+            "speaker": part.get("speaker"), "text": text, "start": mine[0]["start"],
+            "end": max(w["end"] for w in mine), "words": mine},
+            **({"long_scene": part["name"]} if part.get("long_scene") else {})))
     return lines, words, [text for n, (_, text) in enumerate(sheet) if n not in found]
 
 
@@ -403,7 +405,9 @@ class Timings:
         sound, gate = run.folder / song.SOUND, run.items[FILES]
         if gate.get("take_file") != take["file"]:
             _to_wav(take["file"], sound / "master.wav")
-            lines, words, silent = lines_of(song.load_map(run.folder), times["words"])
+            sheet = run.items[take["item"]].get("sheet")      # U28: the take's own sheet version
+            lines, words, silent = lines_of(song.load_map(
+                run.folder, song.sheet_map_path(sheet, run.folder)), times["words"])
             song._write_json(sound / "words.json", dict(
                 times, approx=False, length_s=seconds(sound / "master.wav"), lines=lines,
                 words=words))
