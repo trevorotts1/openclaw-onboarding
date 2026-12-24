@@ -67,6 +67,34 @@ def _seed_registry(base):
         shutil.copy2(source, target)
 
 
+def _copy_tracked_skill(root, skip=()):
+    """Copy only the skill files git tracks.
+
+    Other tests run beside the live tree and churn untracked paths (one briefly
+    creates and deletes ``assets/``); copying those dies mid-tree. A tracked
+    file missing from disk still raises here, so the test goes red.
+    """
+    prefix = subprocess.run(["git", "-C", SKILL_ROOT, "rev-parse", "--show-prefix"],
+                            capture_output=True, text=True)
+    listing = subprocess.run(["git", "-C", SKILL_ROOT, "ls-files", "-z", "--full-name"],
+                             capture_output=True)
+    if prefix.returncode or listing.returncode:
+        shutil.copytree(SKILL_ROOT, root,
+                        ignore=shutil.ignore_patterns("__pycache__", *skip))
+        return
+    head = prefix.stdout.strip()
+    head = head + "/" if head and not head.endswith("/") else head
+    for raw in listing.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = os.fsdecode(raw)[len(head):]
+        if os.path.basename(rel) in skip:
+            continue
+        dest = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copy2(os.path.join(SKILL_ROOT, rel), dest)
+
+
 @contextlib.contextmanager
 def _temp_999_root():
     """A real 999 layout: <tmp>/.claude/skills/drama-song-ad-factory.
@@ -77,9 +105,7 @@ def _temp_999_root():
     base = tempfile.mkdtemp(prefix="s75t30-999-")
     try:
         root = os.path.join(base, ".claude", "skills", "drama-song-ad-factory")
-        shutil.copytree(SKILL_ROOT, root,
-                        ignore=shutil.ignore_patterns("__pycache__",
-                                                      "openclaw_adapter.py"))
+        _copy_tracked_skill(root, skip=("openclaw_adapter.py",))
         for name in ("claude-code", "claude-nine"):
             adapter_dir = os.path.join(root, "adapters", name)
             os.makedirs(adapter_dir)
@@ -98,8 +124,7 @@ def _source_copy(tag="source"):
     base = tempfile.mkdtemp(prefix="s75t30-%s-" % tag)
     try:
         root = os.path.join(base, "75-drama-song-ad-factory")
-        shutil.copytree(SKILL_ROOT, root,
-                        ignore=shutil.ignore_patterns("__pycache__"))
+        _copy_tracked_skill(root)
         _seed_registry(base)
         yield root
     finally:
