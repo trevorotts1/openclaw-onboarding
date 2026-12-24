@@ -40,7 +40,8 @@ dispatcher_for(client_id)              # F09's pending-commands script takes thi
 
   `parse_header_line(line)` gives `{origin_tag, campaign_run_id, working_mode, fixed_words}` back and raises
   `ValueError` for any other line; `render_header_line` builds one; `origin_from_header` gives the command's
-  `origin`. When `campaign_run_id` is `null`, the agent starts the campaign with phase one's own commands
+  `origin`, which the run script takes as `--origin <origin tag>`. When `campaign_run_id` is `null`, the
+  agent starts the campaign with phase one's own commands
   (`campaign.start`) before the app's work, passing the same origin.
 - **The pack.** `pack/manifest.json` (F114) takes the whole `86-ultimate-funnel-ai/ufa` folder, so the
   composition travels in the pack, with this file and the test folder of every engine piece.

@@ -254,7 +254,8 @@ class OwnActions:
 
     # ---- the quiz ------------------------------------------------------------------------------------------------------
     def _quiz_build(self, command):
-        kept = self.engine.quiz.build(command["client_id"], command["run_id"], **self._who(command), **command["inputs"])
+        kept = self.engine.quiz.build(command["client_id"], command["run_id"], origin=command.get("origin"),
+                                      **self._who(command), **command["inputs"])
         return self._done(command, "The quiz is built and has passed its look. It is not installed.",
                           {"quiz_ref": kept["record_id"], "path_count": kept["body"]["path_count"]}, observed_version=kept["revision"])
 

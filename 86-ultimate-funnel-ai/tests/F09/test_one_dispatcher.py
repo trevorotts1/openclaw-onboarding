@@ -12,7 +12,7 @@ from ufa.campaign.commands import Dispatcher, command_for, corrected, understood
 from ufa.campaign.commands.events import INSTRUCTION, STEP_OF  # noqa: E402
 from ufa.campaign.commands.pending import main, run_pending  # noqa: E402
 from ufa.core.contracts import contract_tests, validate  # noqa: E402
-from ufa.core.contracts.interfaces import Conflict  # noqa: E402
+from ufa.core.contracts.interfaces import Conflict, NotAvailable  # noqa: E402
 
 FIVE = ("campaign.set_mode", "page.change_text", "page.undo", "approval.ask", "approval.act")
 
@@ -146,6 +146,17 @@ class TestPendingCommands(World):
         self.store.put("skill06_current", stand_ins.stored("skill06_current", {**installed, "page_revision": 1}, record_id="run-a:solo:A", revision=2))
         self.do("approval.act", 2)
         self.assertEqual("page-7", self.modules["skill06"].handled[0]["inputs"]["page_id"])
+
+    def test_a_yes_whose_read_failed_as_it_was_carried_out_is_tried_again_and_done_once(self):
+        self.store.put("page_revision", stand_ins.stored("page_revision", shape("page_revision"), record_id="run-a:solo:A"))
+        self.store.put("destination", example("destination"))
+        self.approvals.plant(shape("approval"))
+        with mock.patch.dict(self.dispatcher._handlers, {"page.publish": mock.Mock(side_effect=NotAvailable("The owner's answer could not be read."))}):
+            for number in (1, 2):
+                self.assertEqual("unavailable", self.do("approval.act", number, state="refused")["failure_code"])
+        for number in (3, 4):
+            self.do("approval.act", number)
+        self.assertEqual(["page.publish"], self.handled(), "one yes, one publish")
 
     def test_a2_a_new_page_version_or_a_late_moment_ends_the_old_yes(self):
         self.store.put("destination", example("destination"))

@@ -1,13 +1,14 @@
 """The run script: the chat door to the one dispatcher, for the agent on this box. No model is called in it.
 
-    python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]
+    python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>] [--origin <tag>]
     python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
     python3 -m ufa.campaign.commands.run prove --client <id>
     python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
     python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 
-The first command builds `ufa.campaign.composition.compose()`, makes the Command with `commands/doors.py` command_for
-(door 'chat'), gives it to `engine.dispatcher.submit` and prints the Result as one JSON line. An action that needs no
+The first command builds `ufa.studio.composition.compose()` (phase one's engine with the app's commands on it), makes the
+Command with `commands/doors.py` command_for (door 'chat', or the app's when --origin names its tag), gives it to
+`engine.dispatcher.submit` and prints the Result as one JSON line. An action that needs no
 campaign yet (campaign.start) works without --run. The other four words are each carried out by their own file,
 imported only when the word is given; run.py holds no logic for them. Exit 0: done or waiting. 3: refused, or the
 request was not one this script can send. 4: failed, or any outcome that is not known to be done.
@@ -30,7 +31,7 @@ from ufa.core.contracts.interfaces import Refusal  # noqa: E402
 
 WORDS = {"connect": "connect", "prove": "connect", "count": "count", "move": "move"}
 FORM = "python3 -m ufa.campaign.commands.run"
-FORMS = (f"{FORM} --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]",
+FORMS = (f"{FORM} --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>] [--origin <tag>]",
          f"{FORM} connect --client <id> --location <id> --domain <host>", f"{FORM} prove --client <id>",
          f"{FORM} count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>",
          f"{FORM} move --client <id> [--campaigns-only]")
@@ -66,6 +67,7 @@ def parse(argv):
     parser.add_argument("--target-file", metavar="JSON", help='a JSON object such as {"kind": "page", "id": "..."}; the campaign unless named')
     parser.add_argument("--agent", default=AGENT["id"], metavar="ID", help="the agent that asks; full_funnel.start is the ceo's alone")
     parser.add_argument("--approval", action="append", default=[], metavar="ID", help="the id of a yes the owner gave; may be given twice")
+    parser.add_argument("--origin", metavar="TAG", help="the origin tag of the app's header line, such as studio:<chat id>; none for a chat message")
     return parser.parse_args(argv)
 
 
@@ -99,16 +101,27 @@ def plain(problem):
 def default_target(action, run_id, inputs):
     """The thing the action changes, worked out the way the dispatcher works it out for its own actions."""
     if action not in tables.actions():
-        return {"kind": "campaign", "id": run_id}
+        page = inputs.get("page")  # an app command names its page or its quiz itself
+        return {"kind": "campaign", "id": run_id} if page is None else {"kind": "quiz" if action.startswith("quiz.") else "page", "id": page}
     try:
         return target_of(action, run_id, inputs)
     except KeyError as why:
         raise records.ContractError("command", [validate.Problem(f"inputs.{why.args[0]}", "missing", "is required")]) from None
 
 
+def origin_of(tag):
+    """The door this command came through: the app's when its header line's origin tag is given."""
+    if tag is None:
+        return {"door": "chat"}
+    from ufa.studio.composition.header import ORIGIN_TAG_RE, origin_from_header
+    if not ORIGIN_TAG_RE.fullmatch(tag):
+        raise Said("--origin is not the origin tag of the app's header line")
+    return origin_from_header({"origin_tag": tag})
+
+
 def make(engine, options):
     """(the Dispatcher, the one Command, a Result already known when nothing may be sent)."""
-    store, client = engine.store, options.client
+    store, client, origin = engine.store, options.client, origin_of(options.origin)
     inputs = read("--inputs-file", options.inputs_file)
     named = read("--target-file", options.target_file) if options.target_file else None
     if named is not None:
@@ -131,7 +144,7 @@ def make(engine, options):
         command = doors.command_for(
             store, client, run_id, binding_id=binding["binding_id"] if binding else "not-found", principal={**AGENT, "id": options.agent},
             source_channel="chat", request_key=request_key, action=options.action, inputs=inputs,
-            target=named or default_target(options.action, run_id, inputs), approval_refs=options.approval, origin={"door": "chat"})
+            target=named or default_target(options.action, run_id, inputs), approval_refs=options.approval, origin=origin)
         if binding is None:
             return engine.dispatcher, command, engine.dispatcher.refuse(
                 command, "missing_prerequisite", "This client's one account is not connected clearly, so nothing was done.",
@@ -142,7 +155,7 @@ def make(engine, options):
         location_id=binding["location_id"] if binding else "not-connected", run_id=run_id, command_id=f"command:{uuid.uuid4().hex}",
         request_key=request_key, source_channel="chat", principal={**AGENT, "id": options.agent}, binding_id=binding["binding_id"] if binding else "not-found",
         action=options.action, target=named or {"kind": "campaign", "id": run_id}, expected_revision=0, inputs=inputs,
-        approval_refs=options.approval, origin={"door": "chat"})
+        approval_refs=options.approval, origin=origin)
     return engine.dispatcher, command, None
 
 
@@ -154,7 +167,7 @@ def main(argv=None, compose=None):
     try:
         options = parse(argv)
         if compose is None:
-            from ufa.campaign.composition import compose
+            from ufa.studio.composition import compose
         dispatcher, command, known = make(compose(), options)
         result = known if known is not None else dispatcher.submit(command)
     except Said as why:

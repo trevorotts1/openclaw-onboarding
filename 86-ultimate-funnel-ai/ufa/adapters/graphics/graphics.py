@@ -184,6 +184,9 @@ class Graphics:
         try:
             return self.authority.check(command, "paid_asset_budget", object_ref,
                                         amount=copy.deepcopy(cost_limit)), None
+        except interfaces.NotAvailable as exc:  # the yes could not be read: that is not a missing yes
+            return None, self._refused(command, at, "unavailable", str(exc), retry="same_request",
+                                       recovery_action="Send the request again in a few minutes.")
         except interfaces.Refusal as exc:
             return None, self._refused(command, at, getattr(exc, "code", "not_authorized"),
                                        f"Paid render not authorized: {exc}", retry="after_owner",

@@ -33,6 +33,7 @@ from pathlib import Path
 
 from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NotAvailable
+from ufa.releases.history.history import write_note
 
 from . import builders, checks, look
 from . import steps as step_rules
@@ -346,6 +347,8 @@ class Skill49Adapter:
                                      record_id=record_id, revision=revision, body=body)
                 with self.store.transaction(client_id):
                     self.store.put("page_revision", record)
+                    write_note(self.store, command, record_id, body, revision, self._at(),
+                               f"Built the {step} step of the page set")
                 items.append({"step": step, "page_key": page_key, "revision": revision, "look_receipt": receipt})
                 page_details.append({"step": step, "page_key": page_key, "page_type": entry_row["page_type"],
                                      "page_role": entry_row["page_role"], "revision": revision,

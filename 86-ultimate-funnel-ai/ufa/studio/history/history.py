@@ -25,6 +25,9 @@ from ufa.releases.history.history import (NOTE_KIND, History, _digest, _first_di
 
 # F25's stored kind for a published revision (ufa/adapters/skill06/guards.py); read here, never written.
 PUBLISH_KIND = "skill06_publish"
+# F53's stored kind for an asked approval (ufa/adapters/approvals/adapter.py); the decision itself is only ever read
+# through that module, from Command Center.
+REQUEST_KIND = "approval_request"
 PAGE_BLOCK_ID = "page"
 MAKERS = ("owner_app", "owner_chat", "agent")
 CHANGE_KINDS = ("change", "undo", "redo", "restore")
@@ -140,6 +143,10 @@ class PageHistory(History):
     module = "history"
     ACTIONS = ("page.history", "page.versions", "page.undo_revision", "page.redo_revision", "page.restore_revision")
     INPUTS = INPUT_SCHEMAS
+
+    def __init__(self, store, host, now, *, skill71=None, approvals=None):
+        super().__init__(store, host, now, skill71=skill71)
+        self.approvals = approvals
 
     def register(self, dispatcher):
         """Declare the five commands to F66's registry; none of them needs a model."""
@@ -328,7 +335,7 @@ class PageHistory(History):
                 latest[letter] = record
         experiments = [item for item in (self.store.find(client_id, "experiment", run_id=run_id) or [])
                        if isinstance(item.get("route"), dict) and item["route"].get("page_key") == page_key]
-        pending = self._pending_publish(client_id, run_id, page_key)
+        pending, unread = self._pending_publish(client_id, run_id, page_key)
         if not latest and not pending:
             return self._refused(command, "missing_prerequisite", "This page is not stored yet.", retry="never",
                                  recovery="Build or save the page first.")
@@ -347,7 +354,8 @@ class PageHistory(History):
             entries.append(self._version_entry("version_b", "Version B", "test", base,
                                                "B", pending_revs.get("B", set()), live))
         taken = {entry["version_id"] for entry in entries}
-        seen = set()
+        # a version whose only revision waits is already listed, tagged waiting_for_yes
+        seen = {(entry["version_id"][-1].upper(), entry["revision"]) for entry in entries}
         for item in pending:
             key = (item["letter"], item["revision"])
             if key in seen:
@@ -360,6 +368,8 @@ class PageHistory(History):
         payload = _checked_versions_list({"page": page_id, "versions": entries})
         self._emit_app_card(command, "versions_list", payload, f"Versions of page {page_key}")
         message = f"Page {page_key}: {len(entries)} versions, each with one tag."
+        if unread:
+            message += f" {unread} publish request{' ' if unread == 1 else 's '}could not be read in Command Center."
         return records.result_for(command, "done", _one_line(message), self._at(), details=payload,
                                   object_refs=[{"kind": "page", "id": page_id}],
                                   observed_version=max((latest[letter]["revision"] for letter in latest), default=None))
@@ -368,37 +378,30 @@ class PageHistory(History):
         revision = latest_revision
         while revision > 1 and revision in pending_revs:
             revision -= 1
-        return {"version_id": version_id, "version_name": _one_line(name), "tag": tag,
+        return {"version_id": version_id, "version_name": _one_line(name),
+                "tag": "waiting_for_yes" if revision in pending_revs else tag,
                 "revision": revision, "live": letter in live}
 
     def _pending_publish(self, client_id, run_id, page_key):
-        """Each pending publish approval that names a revision of this page, as (letter, revision, name)."""
-        found = []
-        for record in self.store.find(client_id, "approval", run_id=run_id) or []:
-            body = record.get("body") if isinstance(record, dict) and record.get("kind") == "approval" else None
-            if not isinstance(body, dict) or body.get("status") != "pending":
-                continue
-            request = body.get("request") if isinstance(body.get("request"), dict) else {}
-            if request.get("kind") != "publish":
-                continue
-            target = request.get("object") if isinstance(request.get("object"), dict) else {}
-            if target.get("kind") != "page":
+        """([each publish request for a revision of this page that still waits for the owner], how many could not be read)."""
+        found, unread = [], 0
+        for record in self.store.find(client_id, REQUEST_KIND, run_id=run_id) or []:
+            request = record["body"]["request"]
+            target = request["object"]
+            if request["kind"] != "publish" or target["kind"] != "page" or request["expires_at"] <= self._at():
                 continue
             parsed = _split_page(target.get("id"))
             if parsed is None or parsed[0] != run_id or parsed[1] != page_key:
                 continue
-            revision = target.get("revision")
-            if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
+            if "revision" not in target:
                 continue
-            approval_id = body.get("approval_id") if _is_id(body.get("approval_id")) else record.get("record_id")
-            if not _is_id(approval_id):
-                continue
-            audience = request.get("audience")
-            name = (f"Draft for {audience}" if isinstance(audience, str) and audience.strip()
-                    else f"Draft of version {parsed[2]} revision {revision}")
-            found.append({"approval_id": approval_id, "letter": parsed[2], "revision": revision,
-                          "name": _one_line(name)})
-        return sorted(found, key=lambda item: (item["revision"], item["approval_id"]))
+            approval = self.approvals.read(client_id, record["record_id"]) if self.approvals else None
+            if approval is None:
+                unread += 1
+            elif approval["status"] == "pending":
+                found.append({"approval_id": record["record_id"], "letter": parsed[2], "revision": target["revision"],
+                              "name": _one_line(f"Draft for {request['audience']}")})
+        return sorted(found, key=lambda item: (item["revision"], item["approval_id"])), unread
 
     def _live_revisions(self, client_id, run_id, page_key):
         """{letter: published revision} from F25's publish records and F21's Destination; read only."""

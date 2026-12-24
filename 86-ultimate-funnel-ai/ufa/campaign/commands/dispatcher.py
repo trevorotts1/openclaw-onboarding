@@ -149,12 +149,17 @@ class Dispatcher(OwnActions):
         return tables.actions().get(action, {}).get("words", action)
 
     def _carry_out(self, command):
+        # A module's own events do not name the command's origin, so the emitter is told it while the command runs.
+        outer = self.store.origin
+        self.store.origin = command.get("origin") or outer
         try:
             return records.check("result", self._handlers[command["action"]](command))
         except Refusal as why:
             return self.refuse(command, why.code, why, "Put right what is named here, then ask again.")
         except Exception:  # noqa: BLE001  it may already have sent something, so nobody may just try again
             return records.result_for(command, "unknown", "It stopped half way and I do not know how far it came.", self.at())
+        finally:
+            self.store.origin = outer
 
     def _may_report(self, command):
         """False when this side no longer writes the campaign, so no event is written for it either."""
