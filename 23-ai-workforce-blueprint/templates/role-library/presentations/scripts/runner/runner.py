@@ -119,7 +119,12 @@ def _load_lane_file(path: Path) -> Any:
     if spec is None or spec.loader is None:
         raise ImportError(f"could not load lane file {path.name}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
     return module
 
 
