@@ -419,8 +419,10 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
 
     def test_version_b_keeps_the_ad_it_was_built_for_when_another_page_is_built_without_one(self):
         headline = json.loads(self.own_words["copy/copy-manifest.json"])["copy"]["1"]["headline"]
-        self.built("solo", "A", {**rig.fresh_command("page.build")["inputs"]["ad_match_brief"], "promise": headline})
-        self.built("solo", "B")
+        self.built("solo", "A", {**rig.fresh_command("page.build")["inputs"]["ad_match_brief"], "promise": headline,
+                                 "image": None, "destination_kind": "offer_page"})
+        result = version_b(self.r, idea="B6")  # an idea that leaves the headline, and so the ad promise, on the page
+        self.assertEqual("done", result["state"], result["message"])
         self.built("creators", "A")
         for version in ("B", "A"):
             page_check(self.r, version=version, with_look=False)
