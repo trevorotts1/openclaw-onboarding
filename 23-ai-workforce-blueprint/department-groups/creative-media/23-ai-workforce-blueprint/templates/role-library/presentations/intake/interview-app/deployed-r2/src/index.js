@@ -1792,17 +1792,30 @@ async function publishDecision(request, env) {
     }
   }
   const key = await decisionKey(token);
+  let scopeErr = null;
   const stored = await casUpdate(env.STORE, key, (cur) => {
     if (cur && cur.decision) {
+      // Scope is decided on the fresh record inside the CAS: a box other than
+      // the publishing one (stamped from its verified token, never the body)
+      // writes nothing. An unstamped record matches no box; admin is exempt,
+      // exactly as in boxScopeError's neighbouring routes.
+      scopeErr = boxScopeError(auth, cur.company_id, cur.installation_id);
+      if (scopeErr) return null;
       if (cur.retired === true) return null;
       if (cur.decision.state !== "open") {
         // First answer wins: an answered record is never overwritten, only retired.
         if (body.retired === true && cur.retired !== true) return { ...cur, retired: true };
         return null;
       }
+    } else {
+      scopeErr = null;
     }
-    return { decision: { ...decision }, expires_ms: expiresMs, pictures, retired: body.retired === true, updated_ms: Date.now() };
+    return { decision: { ...decision }, expires_ms: expiresMs, pictures, retired: body.retired === true,
+      company_id: auth.kind === "box" ? (auth.companyId || null) : null,
+      installation_id: auth.kind === "box" ? auth.installationId : null,
+      updated_ms: Date.now() };
   });
+  if (scopeErr) return errorResponse(scopeErr, 403);
   if (!stored) return errorResponse("decision store busy — retry", 503);
   return jsonResponse({ status: "stored", id: decision.id, unit: decision.unit, state: stored.value.decision.state }, 200);
 }
@@ -1815,6 +1828,8 @@ async function boxDecision(request, env, token) {
   if (!decisionTokenOk(token)) return errorResponse("bad decision token", 400);
   const rec = await storeGetJson(env, await decisionKey(token));
   if (!rec || !rec.decision) return errorResponse("not found", 404);
+  const scopeErr = boxScopeError(auth, rec.company_id, rec.installation_id);
+  if (scopeErr) return errorResponse(scopeErr, 403);
   return jsonResponse({ status: "ok", decision: rec.decision,
     expires_at: new Date(Number(rec.expires_ms)).toISOString(), retired: rec.retired === true });
 }

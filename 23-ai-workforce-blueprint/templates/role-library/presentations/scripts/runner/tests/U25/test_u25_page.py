@@ -853,3 +853,111 @@ def test_u25_progress_second_company_box_refused_nothing_written_right_box_ok():
     assert not [key for key in results[4]["keys"] if key.startswith("progress/")]
     assert results[5]["status"] == 200, results[5]
     assert results[6]["json"]["title"] == "My title"
+
+
+def _decision_record(dumped):
+    rows = [(key, json.loads(text)) for key, text in zip(dumped["keys"], dumped["texts"])
+            if key.startswith("decisions/")]
+    assert len(rows) == 1
+    return rows[0][1]
+
+
+def test_u25_decision_second_company_box_refused_overwrite_and_read_right_box_ok(tmp_path):
+    """QC Q2 for decisions: the publishing box's company/installation, taken from
+    its verified token (never the body), scope later box publishes and box reads.
+    The person's page keeps answering with its page token and no id is shown."""
+    def sha(text):
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    root = make_run(tmp_path / "run")
+    with rf.RunFolder(root) as folder:
+        opened = open_picture_fix(d.Decisions(folder.path, folder.ledger))
+        expires = token_expires(root, opened.token)
+    tokens = json.dumps({
+        "install-dec-a": {"sha256": sha("box-a-tok"), "company_id": "co-dec-a"},
+        "install-dec-b": {"sha256": sha("box-b-tok"), "company_id": "co-dec-b"},
+    })
+    updated = dict(opened.decision, question="Updated question from my box?")
+    foreign = dict(opened.decision, question="Foreign overwrite?")
+    results = run_ops([
+        {"op": "set_box_tokens", "value": tokens},                                  # 0
+        call("POST", "/api/decisions", auth="box-a-tok", body={                      # 1 spoofed ids in body
+            "token": opened.token, "decision": opened.decision, "expires_at": expires,
+            "company_id": "co-dec-b", "installation_id": "install-dec-b"}),
+        {"op": "dump_store"},                                                        # 2
+        publish(opened.token, foreign, expires, auth="box-b-tok"),                   # 3 foreign overwrite
+        call("GET", f"/api/decisions/{opened.token}", auth="box-b-tok"),             # 4 foreign read
+        call("GET", f"/api/decisions/{opened.token}", auth="box-a-tok"),             # 5 right box read
+        {"op": "dump_store"},                                                        # 6
+        publish(opened.token, updated, expires, auth="box-a-tok"),                   # 7 right box re-publish
+        call("GET", f"/api/decisions/{opened.token}", auth="box-a-tok"),             # 8
+        call("GET", f"/d/{opened.token}"),                                           # 9 person page
+        call("POST", f"/d/{opened.token}", form={"choice": "B"}),                    # 10 person answers
+        call("GET", f"/d/{opened.token}"),                                           # 11
+        call("POST", f"/d/{opened.token}", form={"choice": "A"}),                    # 12 second answer, page
+        call("POST", f"/api/decisions/{opened.token}/answer", body={"choice": "A"}),  # 13 second answer, JSON
+        call("GET", f"/api/decisions/{opened.token}", auth="box-a-tok"),             # 14
+    ])
+    refused = {"status": "error", "error": "box token not valid for this installation"}
+    assert results[1]["status"] == 200, results[1]
+    stored = _decision_record(results[2])
+    assert stored["company_id"] == "co-dec-a" and stored["installation_id"] == "install-dec-a", \
+        "the stamp comes from the verified token, not the spoofed body fields"
+    assert stored["decision"]["question"] == opened.decision["question"]
+    assert results[3]["status"] == 403 and results[3]["json"] == refused, results[3]
+    assert results[4]["status"] == 403 and results[4]["json"] == refused, results[4]
+    assert results[5]["status"] == 200 and results[5]["json"]["decision"]["question"] == opened.decision["question"]
+    assert _decision_record(results[6]) == stored, "a refused foreign publish wrote nothing"
+    assert results[7]["status"] == 200, results[7]
+    assert results[8]["status"] == 200 and results[8]["json"]["decision"]["question"] == updated["question"]
+    for needle in ("co-dec-a", "install-dec-a", "co-dec-b", "install-dec-b"):
+        assert needle not in results[8]["text"], "box read never shows the stamp"
+    assert results[9]["status"] == 200 and updated["question"] in visible_lines(results[9]["text"])
+    assert results[10]["status"] == 200 and "Already answered: B." in results[10]["text"]
+    assert "Already answered: B." in visible_lines(results[11]["text"])
+    assert results[12]["status"] == 200 and "Already answered: B." in results[12]["text"]
+    assert results[13]["status"] == 409 and results[13]["json"]["status"] == "already_answered"
+    assert results[13]["json"]["answer"] == "B" and results[13]["json"]["text"] == "Already answered: B."
+    final = results[14]["json"]["decision"]
+    assert final["state"] == "answered" and final["answer"] == "B"
+    for page in (results[9], results[10], results[11], results[12]):
+        for needle in ("co-dec-a", "install-dec-a", "co-dec-b", "install-dec-b"):
+            assert needle not in page["text"], "the person's page never shows the stamp"
+        assert_clean_visible(page["text"], "decision page scoped")
+    for needle in ("co-dec-a", "install-dec-a", "co-dec-b", "install-dec-b"):
+        assert needle not in results[13]["text"], "the page's JSON answer never shows the stamp"
+
+
+def test_u25_decision_unstamped_record_refused_to_boxes_person_page_still_answers(tmp_path):
+    """A record with no box stamp (admin-published here; the shape of a legacy
+    record) matches no box: box reads and publishes are refused, admin still
+    works, and the person's page answers exactly as before."""
+    def sha(text):
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    root = make_run(tmp_path / "run")
+    with rf.RunFolder(root) as folder:
+        opened = open_picture_fix(d.Decisions(folder.path, folder.ledger))
+        expires = token_expires(root, opened.token)
+    tokens = json.dumps({
+        "install-dec-a": {"sha256": sha("box-a-tok"), "company_id": "co-dec-a"},
+    })
+    results = run_ops([
+        {"op": "set_box_tokens", "value": tokens},                                  # 0
+        publish(opened.token, opened.decision, expires),                            # 1 admin publish
+        {"op": "dump_store"},                                                        # 2
+        call("GET", f"/api/decisions/{opened.token}", auth="box-a-tok"),             # 3 box read
+        publish(opened.token, opened.decision, expires, auth="box-a-tok"),          # 4 box publish
+        call("GET", f"/api/decisions/{opened.token}", auth=ADMIN),                   # 5 admin read
+        call("POST", f"/d/{opened.token}", form={"choice": "B"}),                    # 6 person answers
+        call("POST", f"/d/{opened.token}", form={"choice": "A"}),                    # 7 second answer
+    ])
+    assert results[1]["status"] == 200, results[1]
+    stored = _decision_record(results[2])
+    assert stored.get("company_id") is None and stored.get("installation_id") is None
+    refused = {"status": "error", "error": "box token not valid for this installation"}
+    assert results[3]["status"] == 403 and results[3]["json"] == refused, results[3]
+    assert results[4]["status"] == 403 and results[4]["json"] == refused, results[4]
+    assert results[5]["status"] == 200 and results[5]["json"]["decision"]["state"] == "open"
+    assert results[6]["status"] == 200 and "Already answered: B." in results[6]["text"]
+    assert results[7]["status"] == 200 and "Already answered: B." in results[7]["text"]
