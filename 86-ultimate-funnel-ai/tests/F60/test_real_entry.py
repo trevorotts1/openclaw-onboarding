@@ -80,7 +80,7 @@ def _live_browser_session(name):
     yield name
 '''
 # The browser that reads the draft back shows exactly the code the account was given; the adapter's own read-back judges it.
-BROWSER = f'''import shlex, sys
+BROWSER = f'''import hashlib, shlex, sys
 from pathlib import Path
 from account import asked
 import importlib.util
@@ -88,12 +88,18 @@ spec = importlib.util.spec_from_file_location("real_ghl_builder", {str(REPO / SK
 real = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(real)
 strip_non_visible_html = real.strip_non_visible_html
-def render_check(url, marker, run_dir, step):
-    served = Path(run_dir) / "render/served.html"
-    served.write_text("".join(one["code"] or "" for one in asked()), encoding="utf-8")
-    return {{"ok": marker in strip_non_visible_html(served.read_text(encoding="utf-8")), "http": 200, "render_errors": [], "dom_path": str(served)}}
+def render_check(url, marker, run_dir, step, timeout):
+    dom = "".join(one["code"] or "" for one in asked())
+    shown = marker in strip_non_visible_html(dom)
+    said = {{"ok": shown, "marker_in_rendered_dom": shown, "http": 200, "render_errors": []}}
+    for kind, content in (("dom", dom), ("png", "PNG"), ("console", "nothing")):  # the three files Skill 6's gate reads again
+        kept = Path(run_dir) / "render" / f"served.{{kind}}"
+        kept.write_text(content, encoding="utf-8")
+        said.update({{f"{{kind}}_path": str(kept), f"{{kind}}_sha256": hashlib.sha256(kept.read_bytes()).hexdigest()}})
+    return said
 def browser_cmd(*argv):
-    return shlex.join([sys.executable, "-c", "import sys; open(sys.argv[1], 'wb').write(b'PNG')", argv[-1]])
+    shot = "import sys; sys.argv[1] == 'screenshot' and open(sys.argv[2], 'wb').write(b'PNG')"
+    return " ".join([shlex.join([sys.executable, "-c", shot]), *argv])
 '''
 
 
