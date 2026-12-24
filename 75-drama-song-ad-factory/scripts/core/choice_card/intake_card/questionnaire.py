@@ -23,13 +23,20 @@ What this module adds to the data file:
     OpenClaw without OpenRouter;
   * the quick test switch under question 14: one switch, off by default, with
     two sizes (15 or 30 seconds), never a new question;
-  * "Not yet" on Permission saves the order and starts nothing.
+  * "Not yet" on Permission saves the order and starts nothing until a later
+    "yes";
+  * the money part of question 16: only the client's own amount is ever stored.
+
+``factory.py card`` and ``factory.py answer`` run a client's chat through
+``conversation`` one reply at a time; ``intake_preflight/card_session_cli.py``
+keeps the answers between replies and picks which card a chat gets.
 
 Stdlib only. No network, no key, no paid call.
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -39,6 +46,11 @@ from urllib.parse import urlsplit
 
 KIND_REPLY = "This one needs your words. One sentence is enough."
 UNCAUGHT_REPLY = "Sorry, I did not catch that. Tap one, or say recommended."
+MONEY_REPLY = ("This one is about money, so only you can say. Type the most we may "
+               "spend, like $25.")
+RECAP_REPLY = ("Sorry, I did not catch that. Say lock it in to start, or send the "
+               "number of a line to change it.")
+LOCKED_IN = "Locked in. I am starting now."
 LOCK_WORDS = ("lock it in", "lock in", "yes", "start", "go ahead", "go", "ok")
 PICK_WORDS = ("recommended", "recommend", "rec")
 MAX_TYPED_ANSWER_CHARS = 2000
@@ -70,6 +82,17 @@ def _address_in(text):
         if "." in host and last.isalpha() and len(last) >= 2 and all(host.split(".")):
             return word
     return None
+
+
+def _how_to_answer(item):
+    """R-INT-8: the one help line for a reply that does not fit this question."""
+    if item.get("kind") == "text":
+        return KIND_REPLY
+    if item.get("kind") == "two-part":
+        return MONEY_REPLY
+    if item.get("no_recommended_answer"):
+        return "Sorry, I did not catch that. Tap one."
+    return UNCAUGHT_REPLY
 
 
 def _words(text):
@@ -252,6 +275,8 @@ class Questionnaire:
         opts = list(q.get("options") or [])
         if q["id"] in ("sound", "voice") and self.video_kind(answers) == "tv":
             opts = list(q.get("variants", {}).get("tv", {}).get("options") or [])
+        elif q.get("show_all"):          # the mini app's numbers: all of them, one list
+            opts = list(q["show_all"]["options"])
         if q["id"] == "quality" and not ultra_priced(self.profile):
             opts = [o for o in opts if o.get("requires_price") != "ultra"]
         return opts
@@ -313,8 +338,9 @@ class Questionnaire:
 
         if kind == "two-part":
             items = [o["text"] for o in opts if o.get("recommended")]
-            return {"n": 1, "text": "Leave as shown",
-                    "value": {"items": items, "spend": "recommended"}}
+            # No amount is ever picked for the client (money waits for their own words).
+            return {"n": 1, "text": "As shown. We will ask you before we spend.",
+                    "value": {"items": items, "spend": None}}
 
         if qid == "link":
             offer = answers.get("offer") or {}
@@ -404,8 +430,13 @@ class Questionnaire:
             return None
 
         if kind == "two-part":
+            rec = self.recommended_answer(q, answers, context)
+            amount = re.fullmatch(r"\$?\s*(\d{1,6}(?:\.\d{1,2})?)", low.replace(",", ""))
+            if amount and float(amount.group(1)) > 0:
+                spend = float(amount.group(1))
+                return {"n": 1, "text": "As shown. The most we may spend: $%.2f" % spend,
+                        "value": dict(rec["value"], spend=spend), "id": qid}
             if low in PICK_WORDS or low in LOCK_WORDS:
-                rec = self.recommended_answer(q, answers, context)
                 return {"n": 1, "text": rec["text"], "value": rec["value"], "id": qid}
             return None
 
@@ -504,19 +535,33 @@ class Questionnaire:
         }
 
 
-def _save_order(save_dir, q, status, replies, answers):
-    """Write the order to the save folder; nothing outside it is touched."""
+def _reply_line(item, ans):
+    """One answer as the mini app sends it (studio.js, cardReply)."""
+    if item.get("kind") == "text":
+        return ans["text"]
+    if item.get("kind") == "two-part":
+        return ans["text"] + "\n" + json.dumps(ans["value"])
+    return "%d. %s" % (ans["n"], ans["text"])
+
+
+def _save_order(save_dir, q, status, answers):
+    """Write the order to the save folder; nothing outside it is touched.
+
+    ``replies`` and ``reply_ids`` have the shape of a mini app order, so whoever
+    starts an order reads one shape from both places."""
     if not save_dir:
         return {"saved": False, "path": None, "status": status}
     folder = Path(save_dir)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "order.json"
+    asked = [x for x in q.path(answers) if x["id"] in answers]
     order = {
         "status": status,
         "format": q.data.get("format"),
         "version": q.data.get("version"),
-        "replies": list(replies),
-        "answers": [answers[x["id"]] for x in q.path(answers) if x["id"] in answers],
+        "replies": [_reply_line(x, answers[x["id"]]) for x in asked],
+        "reply_ids": [x["id"] for x in asked],
+        "answers": [answers[x["id"]] for x in asked],
         "answers_by_id": answers,
     }
     tmp = path.with_suffix(".json.tmp")
@@ -530,8 +575,8 @@ def _tip_line(tip):
 
 
 def conversation(replies, questions=None, profile=None, context=None,
-                 save_dir=None, quick_test=None, questions_path=None):
-    """Replay replies from the start; return the next message and the state.
+                 save_dir=None, quick_test=None, questions_path=None, answers=None):
+    """Take replies in order; return the next message and the state.
 
     questions: a loaded questions dict (or None to read the one file).
     profile: what this computer has (runtime, roads_answered, own_plan_ready,
@@ -539,14 +584,15 @@ def conversation(replies, questions=None, profile=None, context=None,
     context: page {"audience", "action", "has_price"} and mood_guess.
     quick_test: None/False (off, default) or 15/30 seconds (switch on).
     save_dir: where the saved order goes on lock-in or Permission "Not yet".
+    answers: what this chat already answered (a returned ``answers_by_id``), so
+             a running chat passes only its newest reply.
     """
     data = questions if isinstance(questions, dict) else load_questions(questions_path)
     profile = dict(profile or {})
     ctx = dict(context or {})
     q = Questionnaire(data, profile=profile)
-    answers = {}
+    answers = copy.deepcopy(answers or {})
     asked = []
-    taken_replies = []
     tips = []
     tip_shown = False
     saved = None
@@ -555,21 +601,35 @@ def conversation(replies, questions=None, profile=None, context=None,
     outcome = "asking"
     exit_code = 0
     last_message = ""
-    last_error = False
+    reopened = False
     steps = []
 
     def next_q():
         p = q.path(answers)
         for item in p:
-            if item["id"] not in answers:
+            if item["id"] not in answers or on_hold(item):
                 return item, p
         return None, p
+
+    def on_hold(item):                  # "Not yet" waits here for a later "yes"
+        return bool(item.get("not_yet_stops")) and q._answer_n(answers, item["id"]) == 2
+
+    def drop_what_no_longer_fits():     # a changed line can change a later question's choices
+        for item in q.questions:
+            ans = answers.get(item["id"])
+            if ans and item.get("kind") in ("choice", "upload"):
+                offered = q.options_for(item, answers)[ans["n"] - 1:ans["n"]]
+                if [o["text"] for o in offered] != [ans["text"]]:
+                    del answers[item["id"]]
 
     def render_question(item, path):
         nonlocal tip_shown
         idx = [x["id"] for x in path].index(item["id"]) + 1
-        not_now_yet = len(path) - idx
-        lines = ["Question %d of %d - %s" % (idx, len(path), item["title"]),
+        # R-INT-4: a question asked again from the recap shows no count, so the
+        # count a client sees can never go down.
+        again = reopened or any(x["id"] in answers for x in path[idx:])
+        lines = [item["title"] if again else
+                 "Question %d of %d - %s" % (idx, len(path), item["title"]),
                  "Why we ask: %s" % item["why"],
                  q.question_text(item, answers)]
         opts = q.options_for(item, answers)
@@ -584,7 +644,8 @@ def conversation(replies, questions=None, profile=None, context=None,
             for n, o in enumerate(opts, 1):
                 state = "on" if o.get("recommended") else "off"
                 lines.append(" %s: %s" % (o["text"], state))
-            lines.append("The most we may spend: the estimate plus 25 percent. Leave as shown.")
+            lines.append("%s: type an amount, like $25. Only you can set it. With no amount, "
+                         "we will ask you before we spend." % item["parts"][1]["label"])
         else:
             if item.get("placeholder"):
                 lines.append(item["placeholder"])
@@ -623,41 +684,42 @@ def conversation(replies, questions=None, profile=None, context=None,
         return "\n".join(lines)
 
     for reply in replies or []:
-        taken_replies.append(reply)
         item, path = next_q()
         if item is None:
             low = (reply or "").strip().lower()
             if low in LOCK_WORDS:
-                saved = _save_order(save_dir, q, "started", taken_replies, answers)
+                saved = _save_order(save_dir, q, "started", answers)
                 started = True
                 done = True
                 outcome = "started"
                 exit_code = 0
-                last_message = "Locked in. We are starting now."
-                last_error = False
-            else:
-                last_message = render_recap()
-                outcome = "recap"
+                last_message = LOCKED_IN
+            elif low.isdigit() and 1 <= int(low) <= len(path):
+                del answers[path[int(low) - 1]["id"]]       # ask that one again
+                reopened = True
                 exit_code = 0
-                last_error = False
+                last_message = ""
+            else:
+                last_message = RECAP_REPLY
+                exit_code = 2
+                outcome = "unclear"
             continue
         ans = q.parse(item, reply, answers, ctx, quick_test=quick_test)
         if ans and ans.get("error"):
             last_message = ans["error"]
-            last_error = True
             exit_code = ans.get("exit", 2)
             outcome = "needs_words"
             continue
         if not ans:
-            last_message = UNCAUGHT_REPLY
-            last_error = True
+            last_message = _how_to_answer(item)
             exit_code = 2
             outcome = "unclear"
             continue
         answers[item["id"]] = ans
         asked.append(item["id"])
+        reopened = False
+        drop_what_no_longer_fits()
         exit_code = 0
-        last_error = False
         if item["id"] == "quality" and not tip_shown and q.tip_applies(profile):
             tip = q.which_tools(profile, tip_shown=False).get("tip")
             if tip:
@@ -665,12 +727,10 @@ def conversation(replies, questions=None, profile=None, context=None,
                 tips.append({"question": "quality", "text": tip["text"],
                              "link_text": tip["link_text"], "link": tip["link"]})
         if item["id"] == "permission" and ans.get("n") == 2:
-            saved = _save_order(save_dir, q, "waiting_permission", taken_replies, answers)
-            done = False
-            started = False
+            saved = _save_order(save_dir, q, "waiting_permission", answers)
             outcome = "waiting_permission"
             last_message = "Your order is saved. Nothing starts until you have this person's OK."
-            break
+            continue
         last_message = ""
 
     item, path = next_q()
@@ -685,8 +745,6 @@ def conversation(replies, questions=None, profile=None, context=None,
                           "total": len(path),
                           "message": last_message})
             outcome = "asking"
-        elif done:
-            last_message = "Locked in. We are starting now."
 
     ordered = [answers[x["id"]] for x in q.path(answers) if x["id"] in answers]
     return {
@@ -694,6 +752,7 @@ def conversation(replies, questions=None, profile=None, context=None,
         "answers_by_id": answers,
         "asked": asked,
         "path": [x["id"] for x in q.path(answers)],
+        "next": None if item is None else item["id"],
         "total": q.total(answers),
         "done": done,
         "started": started,

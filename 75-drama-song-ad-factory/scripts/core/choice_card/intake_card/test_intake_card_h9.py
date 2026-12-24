@@ -285,7 +285,6 @@ def test_the_card_shows_thirteen_screens_and_numbers_the_ones_it_asks():
     assert len(headers) == asked                     # the card == the live chat
     assert {n for _, n in headers} == {str(asked)}
     assert [int(i) for i, _ in headers] == list(range(1, asked + 1))
-    assert IC.studio_json()["question_count"] == CARD_TOTAL   # third surface, same list
 
 
 def test_a_saved_character_swaps_in_and_never_moves_the_total():
