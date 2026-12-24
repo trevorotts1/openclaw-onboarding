@@ -38,6 +38,7 @@ a tool grant, an exit rule, a calendar, a stage, or a persona.
 """
 
 import argparse
+import copy
 import hashlib
 import json
 import re
@@ -70,6 +71,26 @@ SAFE_MINIMUM = frozenset({"reference_documents", "update_tags"})
 EXIT_ACTIONS = frozenset({"end", "handoff", "route"})
 MODEL_TIERS = frozenset({"realtime-light", "realtime-standard", "reasoning-max"})
 DEFAULT_MODEL_TIER = "realtime-standard"
+
+_ATS_TRIGGER_KEYS = frozenset(
+    {
+        "kind",
+        "channel",
+        "direction",
+        "operator",
+        "prefix",
+        "reentry",
+        "scope",
+        "revision",
+    }
+)
+_ATS_SCOPE_KEYS = frozenset(
+    {"companyId", "workspaceId", "locationId", "campaignId"}
+)
+_ATS_REENTRY_VALUES = frozenset(
+    {"once-per-campaign", "repeat", "pilot-every-message"}
+)
+_ATS_PREFIX_RE = re.compile(r"^[A-Z0-9]{4}-$")
 
 
 def _split_list(value):
@@ -681,6 +702,10 @@ class BuildContractRefused(Exception):
     """Raised when a playbook cannot produce meaningful acceptance checks."""
 
 
+class InvalidATSTrigger(ValueError, BuildContractRefused):
+    """Raised when a caller-supplied ATS trigger opt-in is not exact."""
+
+
 def structure_hash(parsed):
     """Deterministic sha256 over versioned structural inputs."""
     lines = _strip_fence((parsed.get("_raw_text") or "").splitlines())
@@ -719,8 +744,63 @@ def structure_hash(parsed):
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def write_build_contract(parsed, playbook_id, playbook_path):
-    """Build Skill 44 contract using only values supported by playbook grammar."""
+def _copy_ats_trigger(ats_trigger):
+    """Validate and copy the exact trusted-caller ATS trigger opt-in."""
+    if type(ats_trigger) is not dict:
+        raise InvalidATSTrigger("ats_trigger must be a dict")
+    if set(ats_trigger) != _ATS_TRIGGER_KEYS:
+        raise InvalidATSTrigger(
+            "ats_trigger must have exactly these keys: %s"
+            % ", ".join(sorted(_ATS_TRIGGER_KEYS))
+        )
+    for key, expected in (
+        ("kind", "ats.customer-replied.v1"),
+        ("channel", "SMS"),
+        ("direction", "inbound"),
+        ("operator", "contains"),
+    ):
+        if type(ats_trigger[key]) is not str or ats_trigger[key] != expected:
+            raise InvalidATSTrigger(
+                "ats_trigger[%r] must equal %r" % (key, expected)
+            )
+    prefix = ats_trigger["prefix"]
+    if type(prefix) is not str or _ATS_PREFIX_RE.fullmatch(prefix) is None:
+        raise InvalidATSTrigger("ats_trigger['prefix'] must match ^[A-Z0-9]{4}-$")
+    reentry = ats_trigger["reentry"]
+    if type(reentry) is not str or reentry not in _ATS_REENTRY_VALUES:
+        raise InvalidATSTrigger(
+            "ats_trigger['reentry'] must be one of: %s"
+            % ", ".join(sorted(_ATS_REENTRY_VALUES))
+        )
+    scope = ats_trigger["scope"]
+    if type(scope) is not dict or set(scope) != _ATS_SCOPE_KEYS:
+        raise InvalidATSTrigger(
+            "ats_trigger['scope'] must be a dict with exactly these keys: %s"
+            % ", ".join(sorted(_ATS_SCOPE_KEYS))
+        )
+    for key in ("companyId", "workspaceId", "locationId", "campaignId"):
+        value = scope[key]
+        if type(value) is not str or not value.strip():
+            raise InvalidATSTrigger(
+                "ats_trigger['scope'][%r] must be a nonblank string" % key
+            )
+    revision = ats_trigger["revision"]
+    if type(revision) is not int or revision <= 0:
+        raise InvalidATSTrigger(
+            "ats_trigger['revision'] must be a positive integer (never bool)"
+        )
+    return copy.deepcopy(ats_trigger)
+
+
+def write_build_contract(parsed, playbook_id, playbook_path, *, ats_trigger=None):
+    """Build Skill 44 contract using only values supported by playbook grammar.
+
+    ats_trigger is an explicit trusted-caller opt-in. When supplied it must
+    match the exact ATS saved-trigger object and is validated and copied. It
+    is never derived from playbook text and does not prove a saved trigger.
+    """
+    if ats_trigger is not None:
+        ats_trigger = _copy_ats_trigger(ats_trigger)
     warnings = []
     declares = parsed["declares"]
 
@@ -772,16 +852,20 @@ def write_build_contract(parsed, playbook_id, playbook_path):
         "channels",
         "workflow",
     ):
+        if section == "trigger" and ats_trigger is not None:
+            continue
         warnings.append(
             "%s: no declares source in the playbook grammar; emitted empty" % section
         )
 
-    trigger = {"kind": None, "tag": None}
+    trigger = ats_trigger if ats_trigger is not None else {"kind": None, "tag": None}
     custom_values = []
     pipeline = {"id": declares["pipeline"], "stages": stages}
 
     must_pass = []
-    if trigger.get("kind") or trigger.get("tag"):
+    if ats_trigger is not None:
+        must_pass.append("ats_saved_trigger_guard")
+    elif trigger.get("kind") or trigger.get("tag"):
         must_pass.append("trigger_wired")
     if tags["applies"] or tags["reads"]:
         must_pass.append("tags_exist")
@@ -1119,4 +1203,3 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
-

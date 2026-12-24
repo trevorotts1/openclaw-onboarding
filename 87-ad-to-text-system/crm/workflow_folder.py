@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -147,6 +147,59 @@ def reconcile(op, paths, scope, journal, gate, degrade, apply, config):
             "folderEvidenceRef": result["folderEvidenceRef"], "observedAt": result["observedAt"]}
 
 
+@contextmanager
+def reviewed_operator(registration, profile, account, company, transport):
+    """Bind the operator to independently reviewed owner evidence, not CLI claims."""
+    from .principal_binding import bind_transport, from_reviewed, validate_session
+    config=read(registration/'provision-fields.json')
+    require(config.get('installationId')==account['installationId']
+            and all(config.get('registration',{}).get(k)==account[k] for k in ('tenantId','companyId','installationId'))
+            and config['registration'].get('ownerSubject')==profile['ownerSubject'], 'wrong installation evidence')
+    if profile['pilotOnly']:
+        from pilot_grant import reviewed_directory
+        from owner_install import fingerprint, service_roster
+        evidence=private(config['ownerEvidenceDir'],True);board=private(config['pilotBoardDir'],True)
+        reviewed=reviewed_directory(evidence)
+        require(str(reviewed)==config['pilotGrantDir'], 'wrong reviewed pilot directory')
+        binding=from_reviewed(evidence,board);grant=binding['grant']
+        require(fingerprint(grant)==config['pilotGrantSha256']
+                and service_roster(read(evidence/'install-plan.json'),read(evidence/'identity.json'),read(reviewed/'pilot-services.json'))==profile,
+                'reviewed pilot identity changed')
+        anchor='AD_TO_TEXT_PILOT_GRANT_SHA256';mode='1';value=digest(grant)
+    else:
+        from .registry import approved_session_binding
+        selected=config.get('nonpilotSessionScope')
+        require(isinstance(selected,dict) and all(selected.get(k)==profile[k] for k in ('companyId','workspaceId','locationId')),
+                'missing reviewed campaign scope')
+        registry=os.environ.get('AD_TO_TEXT_CRM_CAPTURE_REGISTRY','')
+        binding,approval_id=approved_session_binding(Path(registry),selected,account['permissionRevision'],with_approval=True)
+        from .session_decision import verify
+        board=read_environment(registration/'command-center.env',pilot_pin=True)['DATABASE_PATH']
+        verify(board,approval_id,binding,account['tenantId'],profile['ownerSubject'])
+        validate_session(binding,scope=selected,permission=account['permissionRevision'],company=company,
+                         tenant=account['tenantId'],installation=account['installationId'],owner=profile['ownerSubject'])
+        anchor='AD_TO_TEXT_MANAGED_SESSION_SHA256';mode='0';value=digest(binding)
+        require(config.get('nonpilotSessionSha256')==value, 'reviewed session differs from the provisioned account anchor')
+    scope=binding['scope']
+    require(all(scope.get(k)==profile[k] for k in ('companyId','workspaceId','locationId'))
+            and binding['ownerSubject'].casefold()==profile['ownerSubject'].casefold()
+            and binding['permissionRevision']==account['permissionRevision'], 'reviewed session belongs to another owner or account')
+    updates={'AD_TO_TEXT_PILOT_ONLY':mode,anchor:value,'AD_TO_TEXT_COMPANY_ID':account['companyId'],
+             'AD_TO_TEXT_WORKSPACE_ID':account['workspaceId'],'AD_TO_TEXT_TENANT_ID':account['tenantId'],
+             'AD_TO_TEXT_INSTALLATION_ID':account['installationId']}
+    if mode=='0':updates.update(AD_TO_TEXT_SESSION_BOARD_DB=board,AD_TO_TEXT_SESSION_APPROVAL_ID=approval_id)
+    saved={k:os.environ.get(k) for k in updates}
+    try:
+        os.environ.update(updates)
+        bind_transport(transport,binding,scope=scope,permission=account['permissionRevision'],company=company,
+                       tenant=account['tenantId'],installation=account['installationId'])
+        yield
+    finally:
+        for key,old in saved.items():
+            if old is None:os.environ.pop(key,None)
+            else:os.environ[key]=old
+
+
 def run(registration, apply=False):
     folder = private(registration, True)
     profile = read(folder / "profile-fields.json")
@@ -175,9 +228,10 @@ def run(registration, apply=False):
         scope = dict(account, providerCompanyId=native_id(location["companyId"]),
                      locationName=location["name"], ownerSubject=profile["ownerSubject"])
 
-        with open_journal(path, {"locationId": loc, "tenantId": account["tenantId"],
-                                 "installationId": account["installationId"]}) as journal:
-            return reconcile(op, paths, scope, journal, gate, degrade, apply, folder / "command-center.env")
+        with reviewed_operator(folder, profile, account, scope["providerCompanyId"], op.transport):
+            with open_journal(path, {"locationId": loc, "tenantId": account["tenantId"],
+                                     "installationId": account["installationId"]}) as journal:
+                return reconcile(op, paths, scope, journal, gate, degrade, apply, folder / "command-center.env")
 
 
 if __name__ == "__main__":
