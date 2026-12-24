@@ -1,1 +1,1 @@
-../../sales/appointment-setter.md
+../../../../department-groups/sales-partnerships/_archive/stage1-drafts/sales/appointment-setter.md
