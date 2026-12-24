@@ -733,6 +733,7 @@ TODAY = [("PURPOSE", "3"), ("OFFER", SAY["offer"]), ("AUDIENCE", SAY["audience"]
          ("CHECKPOINTS", "recommended"), ("BUDGET", "$25")]
 #: The ten screens of today's card for TODAY, as commit 2f1dc6b0 printed them before the
 #: chat could be asked from the file. Prices are left out: the price list owns them.
+#: This branch printed the same hash, run alone and against the base tree.
 TODAY_SHA256 = "14728df8306951368f96655d5243d7b48d7aed6b98484e796cd8ffff42c5e7c0"
 
 
