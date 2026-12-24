@@ -2,6 +2,19 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.6] - December 24, 2026
+
+### Fixed
+- The page's writer is told, before the writing, every line the finished page is graded on that its words decide, such as a different answer to a doubt under each button.
+- The owner is asked for at least nine different pictures, and hears before the writing starts how many more the chosen layout needs. No picture stands on a page twice while another one is free.
+- A refused look sends what it named back to the page's writer. The copy's checks, the layout and a new look follow, at most twice. When only the owner can help, the page stops and says what is needed.
+- The reason for a refused look is given in whole sentences.
+- No text of a page leaves one short word alone on its last line.
+- Version B's writer is told that the new promise stands on the page once.
+- The letter's large paragraphs and the line under a button are kept to the length a phone can show, before the page is laid out.
+- A look whose reviewer stopped without a score is asked for once more, and the reviewer's own reason reaches the owner.
+- The words set aside for version B come back once, never over the words of a newer page.
+
 ## [v1.0.5] - December 24, 2026
 
 ### Fixed

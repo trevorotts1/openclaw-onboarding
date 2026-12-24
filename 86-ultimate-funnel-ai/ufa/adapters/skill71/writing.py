@@ -11,7 +11,7 @@ import re
 
 # most pictures of the owner's one layout shows, by copy form; tests/PAGEWRITER holds these equal to the ten layouts
 PICTURES = {"standard": 13, "long-form": 15}
-FEWEST_PICTURES = 4  # the writer may show one picture in more than one place
+FEWEST_PICTURES = 9  # the look marks a page down that shows one picture twice, and no layout has fewer places; tests/PAGEWRITER holds this equal too
 FEWEST_DELIVERABLES = 5  # Section 7 of both copy specs lists 5 to 10 of them; tests/PAGEWRITER holds this equal to theirs
 
 QUESTIONS = (
@@ -47,7 +47,9 @@ OTHER_NAMES = {"audience": ("audience_profile",), "brand_colors": ("brand_colour
 
 def picture_question(form):
     return ("page_pictures", f"Send the addresses of your own pictures from your Convert & Flow media library, {FEWEST_PICTURES} at least and "
-                             f"{PICTURES[form]} at most, one on each line, each followed by a few words that say what it shows.")
+                             f"{PICTURES[form]} at most, one on each line, each followed by a few words that say what it shows. The page shows "
+                             "each picture once and some layouts have more places than others, so send as many different ones as you can: you, your "
+                             "place, what people get and people using it, not stock pictures. The page cuts the edges of a picture, so words in it stand in its middle.")
 
 
 def answers(offer_body):
@@ -62,17 +64,18 @@ def answers(offer_body):
 
 
 def _too_few(known):
-    """What the owner is told before the question about what the buyer gets when the list is too short: the writer may add nothing to it."""
+    """{question name: what the owner is told before it} for a list that is too short: the writer may add nothing to it."""
     things = [one for one in re.split(r"\n|;|,(?=\s)", known.get("deliverables") or "") if one.strip(" -*•")]  # as Skill 71 parts them
-    return f"You named {len(things)} so far, and the page needs {FEWEST_DELIVERABLES}. " if 0 < len(things) < FEWEST_DELIVERABLES else ""
+    shown = set(re.findall(r"https?://\S+", known.get("page_pictures") or ""))
+    return {name: f"You {did} {count} so far, and the page needs {fewest}. " for name, did, count, fewest in (
+        ("deliverables", "named", len(things), FEWEST_DELIVERABLES), ("page_pictures", "sent", len(shown), FEWEST_PICTURES)) if 0 < count < fewest}
 
 
 def missing(known, page_kind, form):
     """The questions the owner still has to answer. With no kind chosen yet (`page_kind` None) a sales page's own are named as such."""
     wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (picture_question(form),)
     few = _too_few(known)
-    left = [{"name": name, "question": few + text if name == "deliverables" else text} for name, text in wanted
-            if name not in known or (few and name == "deliverables")]
+    left = [{"name": name, "question": few.get(name, "") + text} for name, text in wanted if name not in known or name in few]
     if not left:
         return []
     if page_kind is None:

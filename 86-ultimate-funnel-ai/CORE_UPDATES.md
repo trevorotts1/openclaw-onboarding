@@ -1,6 +1,6 @@
 # Ultimate Funnel AI - Core File Updates
 
-Skill folder `86-ultimate-funnel-ai`, display name Ultimate Funnel AI, version 1.0.5.
+Skill folder `86-ultimate-funnel-ai`, display name Ultimate Funnel AI, version 1.0.6.
 
 This file is the single pointer contract for installing the skill. It adds one
 pointer to `TOOLS.md`, at most one optional pointer to `AGENTS.md`, and nothing to

@@ -11,7 +11,7 @@ ENGINE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ENGINE), str(ENGINE / "tests/F22")]
 
 import rig  # noqa: E402
-from ufa.adapters.skill71 import desk, writing  # noqa: E402
+from ufa.adapters.skill71 import adapter as adapter_module, desk, writing  # noqa: E402
 
 SHARED, SKILL_71 = ENGINE.parent / "shared-utils", ENGINE.parent / "71-blackceo-signature-page"
 
@@ -32,7 +32,7 @@ class Writing(unittest.TestCase):
             (Path(folder) / "writing/facts.json").write_text("{}")
             desk.Desk(SKILL_71, folder)  # puts Skill 71's modules where they can be loaded
             import assemble
-        shown = {}
+        shown, fewest = {}, []
         for form in writing.PICTURES:
             counts = []
             for layout in assemble.recipes.load()["layouts"]:
@@ -43,7 +43,31 @@ class Writing(unittest.TestCase):
                                  if rule["treatment"] != "band-light-field" and (rule["required"] or rule["treatment"] == row.get("treatment")))
                 counts.append(count)
             shown[form] = max(counts)
+            fewest.append(min(counts))
         self.assertEqual(shown, writing.PICTURES)
+        self.assertEqual(min(fewest), writing.FEWEST_PICTURES, "fewer would put one picture on every page twice")
+
+    def test_too_few_pictures_are_asked_for_before_the_writing(self):
+        lines = [f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread {n}" for n in range(8)]
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "\n".join([*lines, lines[0]])}
+        asked = writing.missing(said, "opt_in", "standard")
+        self.assertEqual([one["name"] for one in asked if not one.get("optional")], ["page_pictures"])
+        self.assertRegex(asked[0]["question"], "^You sent 8 so far, and the page needs 9. Send the addresses of your own pictures")
+        said["page_pictures"] += "\nhttps://storage.googleapis.com/msgsndr/here/media/9.png Bread 9"
+        self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
+
+    def test_a_layout_with_more_places_than_pictures_stops_before_the_writing(self):
+        """The layout is known only to Skill 71; what it needs is said before a model is asked for a word, and before a picture is opened."""
+        from unittest import mock
+
+        rows = [{"pictures": {"photo": {}, "cards": {"per_entry": True}}}, {"pictures": {"portrait": {}}}, {"pictures": {}}]
+        self.assertEqual(desk.Desk.picture_places(rows), 5)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(desk.urllib.request, "urlopen", side_effect=AssertionError("opened")):
+            line = "https://storage.googleapis.com/msgsndr/here/media/%s.png Bread"
+            desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 3, "answers": {
+                "page_pictures": "\n".join(line % n for n in "abcca")}})
+            with self.assertRaisesRegex(desk.Stop, "has 5 places for a picture and shows none twice, and you sent 3 different ones. Send 2 more"):
+                desk.Desk(SKILL_71, folder).pictures(5)
 
     def test_only_what_the_owner_confirmed_answers_a_question(self):
         names = lambda known, kind, form="standard": [one["name"] for one in writing.missing(known, kind, form) if not one.keys() & {"optional", "only_when"}]  # noqa: E731
@@ -354,7 +378,7 @@ class Writing(unittest.TestCase):
             at_work = desk.Desk(SKILL_71, folder)
             import assemble
             intake = {"copy_version": "long-form", "page_kind": "opt_in", "traffic_temperature": "warm"}
-            with mock.patch.multiple(at_work, brand=mock.DEFAULT, layout=lambda: (assemble, intake, {"id": "one"}, []), pictures=lambda: []), \
+            with mock.patch.multiple(at_work, brand=mock.DEFAULT, layout=lambda: (assemble, intake, {"id": "one"}, []), pictures=lambda _places: []), \
                     mock.patch.object(assemble.cp, "main_action", return_value={"target": "form-1", "label": "Join"}):
                 try:
                     at_work.brief()
@@ -363,6 +387,131 @@ class Writing(unittest.TestCase):
             guide = (Path(folder) / "writing/copy.md").read_text(encoding="utf-8")
         self.assertIn("an item's title and its text are two paragraphs", guide)
         self.assertIn("What the owner did not give is left out, and no line says so", guide)
+        self.assertIn("## What the finished page is graded on", guide)
+        self.assertIn("no two of these lines are the same", guide)
+        self.assertIn("the button opens a short form", guide)
+        self.assertNotIn("checkout page", guide)
+        self.assertIn("No picture stands on the page twice", guide)
+
+    def test_the_writer_is_told_every_line_of_the_look_that_words_decide(self):
+        """A new line of the standard has to be given to the writer, or named here as the layout's own."""
+        lines = {one["id"] for one in desk.read(SKILL_71 / "references/visual-standard.json")["lines"]}
+        layouts_own = {"first_impression", "type", "spacing_alignment", "colour_contrast", "depth_layering", "variety_one_family"}
+        self.assertEqual(lines - layouts_own, set(desk.LOOK_ASKS))
+        told = desk.Desk.graded(None, True)
+        for words in ("five seconds", "Button words", "under each button", "opens the checkout page", "section 7", "makes the next one wanted",
+                      "no other company's page", "no word stands alone", "One step runs the whole page", "leave the price out of that one", "in the files once, under its button"):
+            self.assertIn(words, told)
+
+    def test_the_last_two_words_of_a_text_stay_on_one_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            held = Path(folder) / "copy/copy-manifest.json"
+            desk.write(held, {"title": "A page of bread", "ctas": [{"label": "Save my place"}], "copy": {
+                "1": {"headline": "Give your week one clear plan.", "support": ["The same pile of work is waiting."]},
+                "2": {"headline": "Not just answer everyone else's.", "body": ["Bread, unquestionably extraordinarily made."]},
+                "12": {"message": ["I spent six years running my own studio alone.", "Come and bake."], "signature": ["With care"]}, "3": {"headline": "Two words"}},
+                "parts": {"closing": {"headline": "Bake one loaf now."}, "footer": {"name": "Walk Street Bakery"}}})
+            desk.Desk.together(Path(folder))
+            kept = desk.read(held)
+        self.assertEqual(kept["copy"]["1"], {"headline": "Give your week one clear\u00a0plan.", "support": ["The same pile of work is\u00a0waiting."]})
+        self.assertEqual(kept["copy"]["2"]["headline"], "Not just answer everyone else's.", "together they are wider than a phone's narrowest place")
+        self.assertEqual(kept["copy"]["2"]["body"], ["Bread, unquestionably extraordinarily made."])
+        self.assertEqual(kept["copy"]["3"], {"headline": "Two words"})
+        self.assertEqual(kept["copy"]["12"]["message"], ["I spent six years running my own studio\u00a0alone.", "Come and\u00a0bake."])
+        self.assertEqual((kept["parts"], kept["title"]), ({"closing": {"headline": "Bake one loaf\u00a0now."}, "footer": {"name": "Walk Street Bakery"}}, "A page of bread"))
+
+    def test_version_bs_words_hold_together_and_its_button_keeps_its_label(self):
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {"answers": {}})
+            at_work = desk.Desk(SKILL_71, folder)
+            for said, kept in (({"copy": {"1": {"headline": "Bake one loaf now."}}, "form_headline": "Take one loaf home."},
+                                {"copy": {"1": {"headline": "Bake one loaf\u00a0now."}}, "form_headline": "Take one loaf\u00a0home."}),
+                               ({"button_label": "Save my place"}, {"button_label": "Save my place"})):
+                desk.write(Path(folder) / "b.json", said)
+                at_work.hold("b.json")
+                self.assertEqual(desk.read(Path(folder) / "b.json"), kept)
+
+    def test_what_the_page_check_or_the_look_would_refuse_goes_back_to_the_writer_first(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {})
+            desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": f"IMG-00{n}"} for n in (1, 2)]})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+            rows = [{"section": one, "block": "hero-bright-photo", "copy": {}, "pictures": {"photo": {}}, "drawn": []} for one in "12"]
+
+            def refused(first, second, *under, letter="", label="Show me my steady week"):
+                desk.write(run / "copy/copy-manifest.json", {"ctas": [], "copy": {"2": {"message": [letter]}}, "pictures": {"1": {"photo": first}, "2": {"photo": second}}})
+                plan = {"needs": [], "buttons": [{"section": str(n), "label": label, "reassurance": one} for n, one in enumerate(under, 1)]}
+                with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble.cp, "build_plan", return_value=plan), \
+                        mock.patch.object(assemble, "assemble"):
+                    return at_work.trial("copy")
+
+            self.assertEqual(refused("IMG-001", "IMG-002", "It takes two hours.", "You keep the workbook."), [])
+            self.assertRegex(refused("IMG-001", "IMG-002", "Join the live class.", "Two hours.", "join the live class")[0], "the same in sections 1, 3: each")
+            self.assertRegex(refused("IMG-001", "IMG-002", "Name, email and phone; then I send the class link.", "Two hours.")[0], "at most 45 characters: .*link.' .50.$")
+            self.assertRegex(refused("IMG-001", "IMG-002", "One.", "Two.", label="Close My Friday Without Guilt")[0], "at most 24 letters.*Guilt' .29.")
+            rows[1].update(block="letter-portrait-break", copy={"message": {"kind": "paragraphs"}, "signature": {"kind": "paragraphs"}})
+            for size, stopped in ((134, 0), (135, 1)):
+                self.assertEqual(len(refused("IMG-001", "IMG-002", "Two hours.", "A workbook.", letter="a" * size)), stopped, "a phone shows it in large letters")
+            self.assertRegex(refused("IMG-001", "IMG-001", "Two hours.", "A workbook.")[0], "IMG-001 in more than one place.*Not used yet: IMG-002")
+
+    def refused_look(self, turn, failing, shown=("IMG-001", "IMG-002"), given=2, first=(), fails=(), seen=()):
+        with tempfile.TemporaryDirectory() as folder:
+            run, notes = Path(folder), lambda names, said: [{"look": 1, "line": name, "score": 5, "reason": f"{said} {name}"} for name in names]  # noqa: E731
+            desk.write(run / "writing/facts.json", {})
+            desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": f"IMG-00{n}", "alt_text": f"Loaf {n}"} for n in range(1, given + 1)]})
+            desk.write(run / "copy/copy-manifest.json", {"copy": {"1": {"headline": "Not just answer everyone else's."}},
+                                                         "pictures": {str(n): {"photo": one} for n, one in enumerate(shown)}})
+            desk.write(run / "private/visual-check/responsive-html/round-1.json", {"failing_lines": notes([*failing, *first], "At first")})
+            desk.write(run / "private/visual-check/responsive-html/round-3.json", {
+                "failing_lines": notes(failing, "At last"), "automatic_fails": [{"look": look, "fail": one} for one in fails for look in (1, 2)]})
+            desk.write(run / "private/reviews/responsive-html/visual-check-2.review.json", {"specific_defects": ["polish: a mark", *seen]})
+            desk.Desk(SKILL_71, folder).look(str(turn))
+            return desk.read(run / "writing/look-repair.json")
+
+    def test_a_refused_look_goes_to_the_writer_with_what_it_named(self):
+        asked = self.refused_look(0, ["doubts_answered", "polish", "type"], first=["path_down"])
+        self.assertEqual(asked["owner"], "")
+        self.assertNotIn("\n\n", asked["defects"], "the page worker reads one block")
+        self.assertIn("- At last doubts_answered / At first doubts_answered -> Write the line under every button new.", asked["defects"])
+        self.assertIn("This one ends with long words: 'Not just answer everyone else's.'", asked["defects"])
+        self.assertNotIn("path_down", asked["defects"], "a line that passed since is left alone")
+        failed = self.refused_look(0, [], fails=["unreadable_text", "sideways_scroll"], seen=["automatic fail: unreadable_text: tiny notes in the hero picture"])["defects"]
+        self.assertEqual(failed.count("\n"), 1, "once for both looks, and nothing for a fail that words cannot end")
+        self.assertIn("- unreadable_text: tiny notes in the hero picture -> Make the page's own words", failed)
+        self.assertIn("give that place another picture", failed)
+        self.assertEqual(self.refused_look(0, ["type", "depth_layering"]), {"owner": "", "defects": ""}, "words cannot help the layout's own lines")
+
+    def test_every_automatic_fail_that_words_can_end_is_the_standards_own(self):
+        self.assertLessEqual(set(desk.FAIL_ASKS), {one["id"] for one in desk.read(SKILL_71 / "references/visual-standard.json")["automatic_fails"]})
+
+    def test_refused_pictures_are_changed_for_others_or_asked_for(self):
+        self.assertIn("IMG-003 (Loaf 3)", self.refused_look(1, ["pictures"], given=3)["defects"])
+        self.assertIn("change places", self.refused_look(0, ["pictures"])["defects"])
+        for turn, shown in ((1, ("IMG-001", "IMG-002")), (0, ("IMG-001", "IMG-002", "IMG-001"))):
+            asked = self.refused_look(turn, ["pictures", "polish"], shown=shown)
+            self.assertEqual(asked["defects"], "")
+            self.assertRegex(asked["owner"], r"^The page is not offered, because its pictures .* all 2 you sent are on it already\. Send other pictures .*\.$")
+            self.assertLessEqual(len(asked["owner"]), 300)
+
+    def test_version_bs_writer_knows_the_new_promise_stands_once(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {"answers": {"offer_name": "The Class"}})
+            desk.write(Path(folder) / "copy/copy-manifest.json", {"copy": {"1": {"headline": "Bake"}}, "parts": {"closing": {"headline": "Come"}},
+                                                                  "ctas": [{"label": "Join", "primary": True}]})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+            layout = {"id": "one", "forms": {"standard": []}}
+            for idea, told in (("B0", True), ("B3", False)):
+                with mock.patch.object(at_work, "layout", lambda: (assemble, {"copy_version": "standard"}, layout, [{"section": "1", "copy": {"headline": {"kind": "text"}}}])):
+                    at_work.version_b(idea, "Fresh bread every Friday")
+                guide = (Path(folder) / "writing/version-b.md").read_text(encoding="utf-8")
+                self.assertEqual("The new promise stands once, in the hero's headline." in guide, told, idea)
 
     def test_the_first_button_is_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -370,6 +519,131 @@ class Writing(unittest.TestCase):
             desk.write(held, {"ctas": [{"label": "Join"}, {"label": "Join now", "primary": True}]})
             desk.Desk.primary(Path(folder))
             self.assertEqual(desk.read(held)["ctas"], [{"label": "Join", "primary": True}, {"label": "Join now"}])
+
+    def test_a_blocked_look_sends_the_words_back_and_the_page_is_looked_at_again(self):
+        bad = [rig.look_doc("failed", failing_lines=[("doubts_answered", "The same line stands under every button.")])] * 3
+        good = [rig.look_doc("passed")]
+        seen = []
+
+        class Host(rig.ScriptedSkill71Host):
+            writes_pages = True
+
+            def _child(self, argv, environment, folder, input_text, timeout_seconds):
+                name, run = Path(argv[1]).name, Path(folder)
+                if name == "desk.py":
+                    seen.append(("desk", argv[2], *argv[5:]))
+                    if argv[2] == "look":
+                        desk.write(run / "writing/look-repair.json", self.asked)
+                    return self._answer(0)
+                if name == "swarm_runner.py":
+                    seen.append(("runner", desk.read(run / "private/runner-state.json")))
+                    return self._answer(0)
+                if name == "conversion_plan.py":
+                    return self._answer(0)
+                if name == "visual_repair.py":
+                    for one in (run / "private/visual-check/responsive-html").glob("round-*.json"):
+                        one.unlink()
+                    self.look_plan = self.looks.pop(0)
+                    seen.append(("look",))
+                return super()._child(argv, environment, folder, input_text, timeout_seconds)
+
+        def build(looks, owner="", defects="Change the words.\n- The same line"):
+            seen.clear()
+            with tempfile.TemporaryDirectory() as folder:
+                host = Host(folder)
+                host.looks, host.asked = list(looks), {"owner": owner, "defects": "" if owner else defects}
+                adapter = rig.Skill71Adapter(host, rig.stand_ins.StoreStandIn(host=host, now=rig.stand_ins.Clock(),
+                                                                             stage_reporter=rig.stand_ins.StageReporterStandIn()))
+                run = Path(host.run_folder(rig.CLIENT, rig.RUN))
+                for name, body in (("font-action-plan/font-map.json", {}), ("intake.json", {"brand_file": "brand/client-brand.json"}), ("brand/client-brand.json", {})):
+                    desk.write(run / name, body)
+                ended = adapter._look_and_repair({"command_id": "c-1"}, str(Path(folder) / "skill71"), rig.CLIENT, rig.RUN, run, None, True)
+                return ended, [one[0] for one in seen].count("look"), [one[1] for one in seen if one[0] == "runner"]
+
+        ended, looks, runs = build([bad, good])
+        self.assertEqual((ended, looks, len(runs)), ("", 2, 1))
+        node = runs[0]["nodes"]["copy:work:stage"]
+        self.assertEqual((node["status"], node["attempts"]), ("pending", []))
+        self.assertIn(f"{adapter_module.RETURNED}\nChange the words.", node["retry_context"])
+        self.assertIn(adapter_module.RETURNED, (SKILL_71 / "scripts/swarm_runner.py").read_text(encoding="utf-8"), "the runner's own words")
+        self.assertEqual(build([bad] * 3)[1:2], (3,), "two repairs at most")
+        self.assertEqual(build([bad], owner="Send other pictures.")[:2], ("Send other pictures.", 1), "nobody writes when only the owner can help")
+        self.assertEqual(build([good])[1:], (1, []))
+
+    def test_a_reviewer_that_stopped_is_asked_once_more_and_its_reason_is_told(self):
+        from unittest import mock
+
+        stopped = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\nThe model answer was cut off after 3 tries.\nFAIL: the look is refused"}
+        with tempfile.TemporaryDirectory() as folder:
+            reviews = Path(folder) / "private/reviews/responsive-html"
+
+            def look(answers, writes=False):
+                desk.write(reviews / "visual-check-1.review.json", "an earlier page's")
+                left = list(answers)
+
+                def call(*_, **__):
+                    self.assertEqual(list(reviews.glob("visual-check-*")), [], "the review of an earlier page is gone first")
+                    if writes:
+                        desk.write(reviews / "visual-check-1.review.json", "this page's")
+                    return left.pop(0)
+
+                adapter = rig.Skill71Adapter(rig.ScriptedSkill71Host(folder), None)
+                with mock.patch.object(adapter_module.skill71, "call", call), mock.patch.object(adapter_module.skill71, "script", lambda *_: "s"):
+                    return adapter._reviewer_stopped(adapter._look(folder, rig.CLIENT, rig.RUN, Path(folder))), len(left)
+
+            passed = {"exit_code": 0, "output": "REVIEWER round 1: exit 0 (session r1)\nPASS"}
+            self.assertEqual(look([stopped, passed]), ("", 0))
+            self.assertEqual(look([stopped, stopped, passed]), ("The model answer was cut off after 3 tries.", 1))
+            self.assertEqual(look([stopped, passed], writes=True)[1], 1, "a score that was given stands")
+            self.assertEqual(look([passed, passed])[1], 1)
+
+    def test_the_words_set_aside_come_back_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            adapter = rig.Skill71Adapter(rig.ScriptedSkill71Host(folder), None)
+            adapter.host.writes_pages = True
+            words, kept = run / "copy/public-copy.md", run / adapter_module.KEPT_WORDS
+            desk.write(words, "Version A.")
+            with adapter._words_of(rig.CLIENT, rig.RUN, run, {}):
+                desk.write(words, "Version B.")
+                stored = {path.relative_to(kept): path.read_bytes() for path in kept.rglob("*") if path.is_file()}
+            self.assertEqual(words.read_text(), "Version A.")
+
+            def next_job():
+                for name, raw in stored.items():  # the company's store still has the folder
+                    (kept / name).parent.mkdir(parents=True, exist_ok=True)
+                    (kept / name).write_bytes(raw)
+                adapter._put_words_back(run)
+                self.assertFalse(kept.exists())
+                return words.read_text()
+
+            desk.write(words, "A new page.")
+            self.assertEqual(next_job(), "A new page.", "words that are back are never laid over newer ones")
+            (run / f"{adapter_module.KEPT_WORDS}-ended").unlink()
+            self.assertEqual(next_job(), "Version A.", "after a crash they come back")
+
+    def test_the_reason_a_page_is_not_offered_is_a_whole_sentence(self):
+        report = {"failing_lines": [{"line": one, "reason": "x" * 200} for one in ("pictures", "polish", "pictures", "doubts_answered")]}
+        said = rig.Skill71Adapter._why_not_offered(SKILL_71, report, {"status": "blocked", "round": 3, "automatic_fails": []})
+        self.assertEqual(said, "The page is not offered, because the look still marks down: Pictures; Polish; Doubts are answered at the buttons. "
+                               "What it saw is kept with the page.")
+        every = {"failing_lines": [{"line": one["id"]} for one in desk.read(SKILL_71 / "references/visual-standard.json")["lines"]]}
+        said = rig.Skill71Adapter._why_not_offered(SKILL_71, every, {"status": "blocked", "round": 3, "automatic_fails": []})
+        self.assertEqual(adapter_module.skill71.line_text(said), said, "it is never cut")
+        self.assertEqual(adapter_module.skill71.line_text("One whole sentence that says most of it, " + "and more, " * 14 + "ends here. " + "word " * 60)[-10:], "ends here.")
+        self.assertRegex(adapter_module.skill71.line_text("word " * 90), r"word\.\.\.$")
+
+    def test_words_quoted_with_a_plain_space_are_found_where_the_last_two_stay_together(self):
+        from ufa.releases.history import markup
+
+        html = "<html><body><section><h1>Your own work\u00a0begins.</h1></section></body></html>"
+        plan = markup.find_changes(html, "own work begins.", "own work starts.")
+        self.assertTrue(plan["ok"], plan)
+        self.assertIn("<h1>Your own work starts.</h1>", markup.apply_changes(html, plan["changes"]))
+        raw = markup.reworded("copy/public-copy.md", b"Your own work begins.\n", "Your own work\u00a0begins.", "New words.", still_shown=False)
+        self.assertEqual(raw, b"New words.\n")
+        kept = markup.reworded("copy/copy-manifest.json", json.dumps({"a": ["Your own work\u00a0begins."]}).encode(), "Your own work\u00a0begins.", "New words.", still_shown=False)
+        self.assertEqual(json.loads(kept), {"a": ["New words."]})
 
 
 if __name__ == "__main__":

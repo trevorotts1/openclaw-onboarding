@@ -72,9 +72,12 @@ class SkillRefused(Exception):
 
 
 def line_text(text):
-    """One plain line for a record or event: no line breaks, at most 300 characters."""
+    """One plain line for a record or event: no line breaks, at most 300 characters, and never cut in the middle of a word."""
     flat = " ".join(str(text).split())
-    return flat[:300] if flat else "-"
+    if len(flat) > 300:
+        whole = flat.rfind(". ", 0, 300) + 1  # the last whole sentence that fits, when it says most of it
+        flat = flat[:whole] if whole > 150 else flat[:297].rpartition(" ")[0].rstrip(",;:") + "..."
+    return flat or "-"
 
 
 def event_id(*parts):
