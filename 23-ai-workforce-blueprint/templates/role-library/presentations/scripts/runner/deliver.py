@@ -12,9 +12,9 @@ unit done and its receipt. One receipt does four things:
 3. When chat cannot be reached: on a Mac the files go to Downloads; on any other box each file gets a link.
 4. It writes the receipt, then tells the progress page.
 
-A send is written down the moment it lands, so a runner that is stopped and started again never sends a file
-twice. The five things that touch the outside are the five functions under "the outside", so a test can swap
-each one for a fake.
+A send is written down the moment it lands (delivery/.sent-<lane>.json: which file, its fingerprint, its link), so
+a runner that is stopped and started again never sends a file twice. The receipt itself keeps the contract's shape.
+Everything that touches the outside is a function under "the outside", so a test can swap each one for a fake.
 """
 from __future__ import annotations
 
@@ -52,13 +52,14 @@ _PAGE_TURN = threading.Lock()   # the last message to the progress page is alway
 
 def units(run_dir, asked):
     """One receipt for each lane asked for. It waits for every unit of its lane, by the lane files' own names."""
-    everything = bundle.all_units(run_dir, asked)
+    everything, _silent = bundle.all_units(run_dir, asked)
     out = []
     for lane in LANES:
         if lane not in (asked or ()) or lane in ("plan", "bundle"):
             continue
         needs = ["plan/outline"] + [unit.name for unit in everything if unit.lane == lane
-                                    or (lane == "video" and unit.name.startswith("voice/"))]
+                                    or (lane == "video" and unit.name.startswith("voice/"))
+                                    or (lane == "vsl_page" and unit.name == "upload/video")]
         out.append(Unit("receipt/" + lane, "bundle", "local", "delivery/%s-receipt.json" % lane,
                         lambda given, lane=lane: deliver(given, lane), needs=needs))
     return out
@@ -69,6 +70,7 @@ def deliver(given, lane):
     if _json(root / given.unit.makes).get("lane") == lane:
         done = Done(given.unit.makes)   # sent already; the runner stopped before it could write that down
     else:
+        _all_made(given, lane)
         notes = _check(given, lane) + _notes(root, lane)
         files = _files(root, lane)
         sent, more = _send(given, lane, files)
@@ -76,13 +78,25 @@ def deliver(given, lane):
             "lane": lane,
             "files": [{"what": what, "file": file, "bytes": (root / file).stat().st_size} for what, file in files],
             "sent": sent,
-            "notes": list(dict.fromkeys(notes + more)) or ["Everything here passed its check."],
+            "notes": list(dict.fromkeys(notes + more)) or [
+                "Everything here passed its check." if files else "There was nothing to make for this one."],
         }, indent=1, ensure_ascii=False) + "\n")
     _tell_page(given)
     return done
 
 
 # --- 1. the done rule, and what happens when it is broken ---------------------------------------------------------
+
+def _all_made(given, lane: str) -> None:
+    """A lane file that could not list its units yet (a helper is missing) left this receipt nothing to wait for."""
+    root = given.run_dir
+    everything, silent = bundle.all_units(root, _json(root / "RUN.json").get("asked") or ())
+    mine, now_ = [u.name for u in everything if u.lane == lane], _json(root / "units.json").get("units") or {}
+    late = [name for name in mine if name not in given.unit.needs]
+    if (silent and not mine) or any((now_.get(name) or {}).get("state") != "done" for name in late):
+        raise UnitFailed(Failed("I am not done making your %s. If something it needs is missing on this computer, "
+                                "set it up. Then I will try again." % LANE_WORDS[lane], detail="; ".join(silent)))
+
 
 def _check(given, lane: str) -> List[str]:
     """Nothing is sent until the rule holds, or the person says to send it as it is. Gives back notes to keep."""
@@ -106,7 +120,7 @@ def _check(given, lane: str) -> List[str]:
             continue
         if bundle.sent_back(root, me, unit) < MAX_TRY_AGAIN * (1 + answers.count(AGAIN)):
             raise UnitFailed(Failed(words + " I will make it again.", redo=unit))
-        _ask(given, me, unit, words)
+        _ask(given, me, unit, words, AS_IT_IS if problem.get("fine_as_it_is") else AGAIN)
         return _check(given, lane)
     return notes
 
@@ -132,14 +146,14 @@ def _answers(root: Path, me: str, unit: str) -> List[str]:
     return out
 
 
-def _ask(given, me: str, unit: str, words: str) -> None:
+def _ask(given, me: str, unit: str, words: str, recommended: str) -> None:
     # shortcut: this waits inside work, as the picture check and the page install do, because Failed(ask=...)
     # cannot carry these two choices. Return Failed(ask=...) once the runner can carry a lane's own question.
     book = Decisions(given.run_dir)
     if (book.get("unit_fix", me) or {}).get("state") != "open":
         book.open("unit_fix", me, words + " I made it again and it is still not right. What should I do?",
                   [{"key": AGAIN, "label": "Make it again"}, {"key": AS_IT_IS, "label": "Send it as it is"}],
-                  AGAIN, blocks=[me, unit], person_only=True, allow_typed_answer=False)
+                  recommended, blocks=[me, unit], person_only=True, allow_typed_answer=False)
     while book.get("unit_fix", me)["state"] == "open":
         given.alive()
         time.sleep(POLL_SECONDS)
@@ -195,7 +209,8 @@ def _zip(root: Path, target: str, files: List[str], keep_folders: bool = False) 
 
 def _notes(root: Path, lane: str) -> List[str]:
     """What the person should know: what the timer picked, what a check left out, and where the pages are."""
-    lane_units = [u for u in bundle.all_units(root, _json(root / "RUN.json").get("asked") or ()) if u.lane == lane]
+    everything, _silent = bundle.all_units(root, _json(root / "RUN.json").get("asked") or ())
+    lane_units = [unit for unit in everything if unit.lane == lane]
     names, out = {unit.name for unit in lane_units}, []
     for record in Decisions(root).current():
         chosen = next((c["label"] for c in record["choices"] if c["key"] == record["answer"]), "")
@@ -215,6 +230,8 @@ def _notes(root: Path, lane: str) -> List[str]:
                    "Your %s is in the files here. It is not in Convert and Flow yet." % LANE_WORDS[lane])
         if "publish/pages" in names:
             out += _json(root / "pages" / "publish.json").get("notes") or []
+        if lane == "vsl_page" and not _json(root / "delivery" / "video-upload.json").get("ghl_url"):
+            out.append("Your video is not on this page yet. Put it on the page before you publish it.")
     return out
 
 
@@ -240,10 +257,12 @@ def _send(given, lane: str, files: List[Tuple[str, str]]) -> Tuple[List[Dict[str
         return entry
 
     library = library_is_connected()
-    if lane == "video":   # U17 did this part, once
+    if lane == "video":   # U17 did this part, once: its entry is kept word for word
         library, upload = False, _json(root / "delivery" / "video-upload.json")
+        file = files[0][1]
         for item in upload.get("sent") or []:
-            once(item["to"], files[0][1], lambda item=item: (item["id"], upload.get("ghl_url") or ""))
+            entry = dict(item, file=file, url=upload.get("ghl_url") or "", mark=_sha(root / file))
+            sent += [] if entry in sent else [entry]
             notes += upload.get("notes") or []
     for what, file in files:
         path, words = root / file, "%s: %s" % (title, what)
@@ -266,10 +285,13 @@ def _send(given, lane: str, files: List[Tuple[str, str]]) -> Tuple[List[Dict[str
         if this_is_a_mac():
             folder = "%s (%s)" % (re.sub(r"[^\w '-]+", " ", title).strip() or "Your presentation",
                                   _json(root / "RUN.json").get("run"))
-            once("downloads", file, lambda: (_copy(path, downloads_folder() / folder / path.name), ""))
-            notes.append("I could not send to your chat. Your files are in your Downloads folder, in the folder "
-                         "named %s." % folder)
-            continue
+            try:
+                once("downloads", file, lambda: (_copy(path, downloads_folder() / folder / path.name), ""))
+                notes.append("I could not send to your chat. Your files are in your Downloads folder, in the folder "
+                             "named %s." % folder)
+                continue
+            except OSError as exc:   # a full disk, or a folder this program may not open
+                show_error("unexpected", "Downloads: %s" % str(exc)[:500], root, place="delivery")
         link = next((s["url"] for s in sent if s["file"] == file and s["url"]), "") or link_to(root, file)
         if link:
             once("link", file, lambda: (link, link))
@@ -277,9 +299,9 @@ def _send(given, lane: str, files: List[Tuple[str, str]]) -> Tuple[List[Dict[str
         else:
             stuck.append(what)
     if stuck:
-        raise UnitFailed(Failed("I could not reach your chat, and I have no link to give you for: %s. Your files "
-                                "are safe here. I will try again." % ", ".join(stuck)))
-    return [{key: item[key] for key in ("to", "t", "id", "file", "url") if item[key]} for item in sent
+        raise UnitFailed(Failed("I could not reach your chat, and I have no other way yet to give you: %s. Your "
+                                "files are safe here. I will try again." % ", ".join(stuck)))
+    return [{key: item[key] for key in ("to", "t", "id")} for item in sent
             if item["mark"] == _sha(root / item["file"])], notes
 
 
@@ -299,8 +321,9 @@ def page_view(root: Path) -> Dict[str, Any]:
         receipt = _json(path)
         lanes_in.add(receipt["lane"])
         places |= {item["to"] for item in receipt["sent"]}
+        log = _json(root / "delivery" / (".sent-%s.json" % receipt["lane"])).get("sent") or []
         for item in receipt["files"]:
-            url = next((s["url"] for s in receipt["sent"] if s.get("file") == item["file"] and s.get("url")), None)
+            url = next((s["url"] for s in reversed(log) if s["file"] == item["file"] and s["url"]), None)
             files.append({"what": item["what"], **({"url": url} if url else {})})
     view = {"run": run.get("run"), "title": run.get("title"), "state": run.get("state"), "files": files,
             "units": {name: {"state": unit["state"]} for name, unit in all_units.items()}}

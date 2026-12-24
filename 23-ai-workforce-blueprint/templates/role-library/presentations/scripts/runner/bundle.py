@@ -5,7 +5,8 @@
 
 `verify(run_dir, lane)` hands back [{"lane", "unit", "reason"}] for every file that is there but breaks its
 rule: a file that merely exists is not done. `unit` is the one to make again, and the first in the list comes
-first. Where a lane already holds its rule (extras, video, pages), that rule is called and not written twice.
+first. `fine_as_it_is` marks the one problem a file can have and still be good to use (the talk's length).
+Where a lane already holds its rule (extras, video, pages), that rule is called and not written twice.
 deliver.py asks for this check right before it sends a lane, and sends nothing that fails it.
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from xml.etree import ElementTree
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -39,8 +40,9 @@ POWERPOINT, PDF = "delivery/deck.pptx", "delivery/deck.pdf"
 PAGE_LANES = {"sales_page": "sales", "checkout_page": "checkout", "vsl_page": "vsl"}
 TOTAL_LENGTH_SHARE = 0.20   # R53: all the voice together, within 20 percent of the talk length asked for
 SHORTEST_VOICE_S = 1.0      # R53: each voice file is longer than 1 second
-_NOT_A_DECK = (OSError, KeyError, zipfile.BadZipFile, ElementTree.ParseError)
 SILENT_DB = -50.0           # a file whose loudest moment is below this has no voice in it
+WRONG_LENGTH = "the voice recording is about %d minutes long and you asked for about %d"
+_NOT_A_DECK = (OSError, KeyError, zipfile.BadZipFile, ElementTree.ParseError)
 
 _CHILD = ("import importlib, json, sys; sys.path.insert(0, sys.argv[1]); "
           "print(json.dumps(getattr(importlib.import_module('runner.' + sys.argv[2]), sys.argv[3])(*sys.argv[4:])))")
@@ -57,12 +59,17 @@ def units(run_dir, asked):
             Unit("pdf/deck", "deck", "local", PDF, _pdf, needs=("powerpoint/deck",), heavy="powerpoint")]
 
 
-def all_units(run_dir, asked) -> List[Unit]:
-    """Every unit of every lane file, so the names always match what the runner really runs."""
-    found = list(units(run_dir, asked))
+def all_units(run_dir, asked) -> Tuple[List[Unit], List[str]]:
+    """Every unit of every lane file, so the names always match what the runner really runs.
+
+    Also the lane files that could not say (a helper they need is missing): one of those never holds the rest."""
+    found, silent = list(units(run_dir, asked)), []
     for item in pkgutil.iter_modules([str(Path(__file__).resolve().parent / "lanes")]):
-        found += importlib.import_module("runner.lanes." + item.name).units(run_dir, asked)
-    return found
+        try:
+            found += importlib.import_module("runner.lanes." + item.name).units(run_dir, asked)
+        except Exception as exc:  # noqa: BLE001 -- the runner keeps asking that lane; deliver.py says it is not made
+            silent.append("%s: %r" % (item.name, exc))
+    return found, silent
 
 
 def in_a_child(given, module: str, name: str, *args: Any) -> Any:
@@ -146,7 +153,7 @@ def _pdf(given):
 
 # --- the done rule (R53) ------------------------------------------------------------------------------------------
 
-def verify(run_dir, lane: str) -> List[Dict[str, str]]:
+def verify(run_dir, lane: str) -> List[Dict[str, Any]]:
     """What is wrong with one lane's finished files; an empty list means the lane is done."""
     root = Path(run_dir)
     asked = tuple(_json(root / "RUN.json").get("asked") or ())
@@ -175,7 +182,7 @@ def _bad(lane: str, unit: str, reason: str) -> Dict[str, str]:
 
 def _older_than_its_parts(root: Path, lane: str, asked) -> List[Dict[str, str]]:
     """A file made here before one of its parts was made again. It still shows the old part."""
-    everything = all_units(root, asked)
+    everything, _silent = all_units(root, asked)
     makes = {unit.name: root / unit.makes for unit in everything}
     out = []
     for unit in everything:
@@ -268,7 +275,7 @@ def _parts_problem(parts, numbers: List[int]) -> str:
     return ""
 
 
-def _voice(root: Path) -> List[Dict[str, str]]:
+def _voice(root: Path) -> List[Dict[str, Any]]:
     """One voice file per slide, longer than a second, not silent; and the whole talk about as long as asked."""
     from runner.lanes import speech
     from webinar_timing import TimingError, ffprobe_duration
@@ -292,13 +299,17 @@ def _voice(root: Path) -> List[Dict[str, str]]:
         return out
     asked, total = plan.minutes * 60.0, sum(seconds.values())
     if abs(total - asked) > TOTAL_LENGTH_SHARE * asked:
+        # One file at a time is made again: the one furthest from its own share of the talk. One that came back no
+        # better means the speaking pace itself is off, and more tries would only cost money. So stay with that one,
+        # and the person is asked after its two tries. shortcut: the cure for the pace is in speech.py.
         words = float(sum(slide.budget for slide in plan.slides))
-        # shortcut: one file is made again, the one furthest from its share. When every file is off by the same
-        # amount (the speaking pace), that cannot fix it, and the person is asked. Fix the pace in speech.py.
-        worst = max(plan.slides, key=lambda s: abs(seconds[s.number] - asked * s.budget / words))
-        out.append(_bad("speech", "voice/slide-%03d" % worst.number,
-                        "the voice recording is about %d minutes long and you asked for about %d"
-                        % (round(total / 60.0), round(plan.minutes))))
+        off = {s.number: abs(seconds[s.number] * words / (asked * s.budget) - 1.0) for s in plan.slides}
+        made_again = [int(line["redo"][-3:]) for line in read_lines(root / "ledger.jsonl")
+                      if line.get("redo") and WRONG_LENGTH.split("%d")[0] in str(line.get("reason"))]
+        pick = next((n for n in made_again if off.get(n, 0.0) > TOTAL_LENGTH_SHARE), None) or max(off, key=off.get)
+        out.append(dict(_bad("speech", "voice/slide-%03d" % pick, WRONG_LENGTH % (round(total / 60.0),
+                                                                                  round(plan.minutes))),
+                        fine_as_it_is=True))
     return out
 
 
@@ -311,7 +322,7 @@ def _loudest_db(file: Path) -> float:
 
 
 def _page(root: Path, lane: str) -> List[Dict[str, str]]:
-    """The page still has its words and a real button (the pages lane's own checks), and it is in as a draft."""
+    """The page has its words, a real button (the pages lane's own checks) and its video, and it is in as a draft."""
     from runner.lanes import pages
     role, out = PAGE_LANES[lane], []
     html = _text(root / "pages" / ("%s.html" % role))
@@ -324,6 +335,9 @@ def _page(root: Path, lane: str) -> List[Dict[str, str]]:
             out.append(_bad(lane, "page/" + role, "the button on the page does not lead anywhere real"))
     except UnitFailed:
         out.append(_bad(lane, "page_copy/" + role, "the words for the page are not all there"))
+    video = _json(root / "delivery" / "video-upload.json").get("ghl_url")
+    if role == "vsl" and video and video not in html and not out:   # this page is made long before the video is
+        out.append(_bad(lane, "page/vsl", "your video is ready now, and it is not on the page yet"))
     put_in = _json(root / "pages" / ("%s-install.json" % role))
     if put_in.get("status") not in ("draft_installed", "zip_files") or put_in.get("every_page_not_live") is not True:
         out.append(_bad(lane, "install/" + role, "the page is not saved as a draft yet"))

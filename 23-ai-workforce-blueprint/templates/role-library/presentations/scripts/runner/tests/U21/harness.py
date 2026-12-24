@@ -305,6 +305,10 @@ class Run:
     def receipt(self, lane):
         return json.loads((self.dir / "delivery" / ("%s-receipt.json" % lane)).read_text())
 
+    def log(self, lane):
+        """What was sent, file by file. The receipt keeps to the contract's three fields; this has the file too."""
+        return json.loads((self.dir / "delivery" / (".sent-%s.json" % lane)).read_text())["sent"]
+
     def redos(self):
         return [line["redo"] for line in self.lines("failed") if line.get("redo")]
 

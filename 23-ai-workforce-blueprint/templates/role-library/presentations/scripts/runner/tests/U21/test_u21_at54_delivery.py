@@ -45,9 +45,11 @@ def test_u21_at54_chat_up_every_file_has_a_receipt(tmp_path, monkeypatch, token)
     run = Run(tmp_path, LANES + ("deck",)).start().finish()
     for lane in LANES + ("deck",):
         receipt = run.receipt(lane)
-        assert set(receipt) == {"lane", "files", "sent", "notes"} and receipt["files"]
+        assert set(receipt) == {"lane", "files", "sent", "notes"} and receipt["files"]   # as in the contract
+        assert all(set(s) == {"to", "t", "id"} for s in receipt["sent"])
+        assert receipt["sent"] == [{key: s[key] for key in ("to", "t", "id")} for s in run.log(lane)]
         for item in receipt["files"]:
-            sent = {s["to"]: s for s in receipt["sent"] if s["file"] == item["file"]}
+            sent = {s["to"]: s for s in run.log(lane) if s["file"] == item["file"]}
             assert set(sent) == ({"chat", "media_library"} if token else {"chat"})
             assert re.fullmatch(r"msg-\d+", sent["chat"]["id"]) and sent["chat"]["t"]
             if token:   # the id is the one the library gave for exactly this file
@@ -145,12 +147,25 @@ def test_u21_no_chat_and_no_link_is_never_called_delivered(tmp_path, monkeypatch
     assert run.state() == "working_and_waiting_on_you"
     assert not (run.dir / "delivery" / "infographic-receipt.json").exists()
     question = json.loads((run.dir / "decisions.jsonl").read_text().splitlines()[-1])
-    assert "I could not reach your chat, and I have no link to give you for: Infographic." in question["question"]
+    assert ("I could not reach your chat, and I have no other way yet to give you: Infographic. Your files are "
+            "safe here.") in question["question"]
     outside.chat_is_up = True
     with open(run.dir / "decisions.jsonl", "a") as book:
         book.write(json.dumps(dict(question, state="answered", answer="A")) + "\n")
     run.finish()
     assert outside.chat == ["infographic.png"]
+
+
+def test_u21_a_downloads_folder_that_will_not_open_is_never_called_delivered(tmp_path, monkeypatch):
+    install_tools(tmp_path, monkeypatch)
+    outside = Outside(tmp_path, monkeypatch, chat=False, token=False, mac=True)
+    (tmp_path / "a-file").write_text("not a folder")
+    outside.downloads = tmp_path / "a-file"
+    run = Run(tmp_path, ("infographic",)).start()
+    run.wait(lambda: run.lines("decision_opened", "receipt/infographic"))
+    assert "no other way yet to give you: Infographic." in run.lines("failed", "receipt/infographic")[-1]["reason"]
+    assert not (run.dir / "delivery" / "infographic-receipt.json").exists() and run.state() != "done"
+    run.stop()
 
 
 def test_u21_the_command_center_link_is_only_for_an_address_a_person_can_open(tmp_path, monkeypatch):
@@ -301,6 +316,7 @@ def test_u21_a_lane_with_nothing_to_make_still_gets_its_receipt(tmp_path, monkey
     run.plan["outline"]["motion_slides"] = []
     run.start().finish()
     assert run.receipt("motion")["files"] == [] and outside.chat == []
+    assert run.receipt("motion")["notes"] == ["There was nothing to make for this one."]
 
 
 def test_u21_every_line_a_person_reads_is_plain(tmp_path, monkeypatch):

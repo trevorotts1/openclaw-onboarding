@@ -11,7 +11,7 @@ import pytest
 
 from runner.decisions import Decisions
 from runner.ledger import now
-from u21_harness import (Outside, Run, bundle, deliver, image_pdf, install_tools, media, pages, picture,
+from u21_harness import (Outside, Run, bundle, deliver, extras, image_pdf, install_tools, media, pages, picture,
                          text_pdf)
 
 EIGHT = ["Slide %d\nWords" % n for n in range(1, 9)]
@@ -143,6 +143,46 @@ def test_u21_a_new_picture_makes_a_new_powerpoint_and_pdf(tmp_path, monkeypatch)
     assert len(run.lines("done", "powerpoint/deck")) == len(run.lines("done", "pdf/deck")) == 2
 
 
+def test_u21_the_video_page_is_made_again_once_the_video_is_ready(tmp_path, monkeypatch):
+    """The page's own words are fine, but its player points at nothing until the video has a link."""
+    install_tools(tmp_path, monkeypatch)
+    Outside(tmp_path, monkeypatch)
+    run = Run(tmp_path, ("deck", "video", "vsl_page")).start().finish()
+    link = "https://files.test/vid-1"
+    page = run.dir / "pages" / "vsl.html"
+    assert link in page.read_text() and bundle.verify(run.dir, "vsl_page") == []
+    done = {name: len(run.lines("done")) - run.lines("done").index(run.lines("done", name)[-1])
+            for name in ("upload/video", "page/vsl", "install/vsl", "receipt/vsl_page")}
+    assert sorted(done, key=done.get, reverse=True) == ["upload/video", "page/vsl", "install/vsl", "receipt/vsl_page"]
+    page.write_text(page.read_text().replace(link, "deck-WEBINAR.mp4"))
+    assert [p["unit"] for p in bundle.verify(run.dir, "vsl_page")][-1] == "page/vsl"
+
+
+def test_u21_a_lane_that_cannot_start_does_not_hold_the_other_lanes_back(tmp_path, monkeypatch):
+    """The email helper is missing. The deck still goes out, the person is told, and the run is not done."""
+    install_tools(tmp_path, monkeypatch)
+    outside = Outside(tmp_path, monkeypatch)
+    here, real = [], extras.units
+
+    def units(run_dir, asked):
+        if "emails" in asked and not here:
+            raise RuntimeError("the helper is not on this computer")
+        return real(run_dir, asked)
+    monkeypatch.setattr(extras, "units", units)
+    monkeypatch.setattr("runner.runner.LANE_RETRY_SECONDS", 0.05)
+    run = Run(tmp_path, ("deck", "emails")).start()
+    run.wait(lambda: run.lines("done", "receipt/deck") and run.lines("decision_opened", "receipt/emails"))
+    assert outside.chat == ["deck.pptx", "deck.pdf"] and run.state() == "working_and_waiting_on_you"
+    question = Decisions(run.dir).get("unit_fix", "receipt/emails")
+    assert "I am not done making your follow-up emails." in question["question"]
+    here.append("it is set up now")
+    run.wait(lambda: any(n.startswith("email/") for n in run.units()) and all(
+        u["state"] == "done" for n, u in run.units().items() if n.startswith("email/")))
+    Decisions(run.dir).answer("unit_fix", "receipt/emails", "A", answered_from="chat")
+    run.finish()
+    assert run.receipt("emails")["files"] and outside.chat[-1] == "follow-up-emails.txt"
+
+
 # --- the loop has an end ------------------------------------------------------------------------------------------------
 
 def test_u21_a_piece_that_stays_broken_is_made_again_twice_and_then_the_person_decides(tmp_path, monkeypatch):
@@ -172,6 +212,45 @@ def test_u21_a_piece_that_stays_broken_is_made_again_twice_and_then_the_person_d
     assert run.redos() == ["voice/slide-003"] * 4
     assert run.receipt("speech")["notes"][0] == (
         "You said to send this as it is. One piece of your speech is not right: the voice for slide 3 is silent.")
+
+
+def test_u21_two_short_voices_are_each_made_again_and_nobody_is_asked(tmp_path, monkeypatch):
+    """The talk is too short because three files were cut off. Each one is made again, one after the other."""
+    install_tools(tmp_path, monkeypatch)
+    Outside(tmp_path, monkeypatch)
+    run = Run(tmp_path, ("speech",))
+    for number in (2, 4, 6):
+        run.broken["voice/slide-%03d" % number] = [lambda run, n=number: media(seconds=run.seconds(n, share=0.1))]
+    run.start().finish()
+    assert 2 <= len(run.redos()) == len(set(run.redos())) <= 3
+    assert set(run.redos()) <= {"voice/slide-002", "voice/slide-004", "voice/slide-006"}
+    assert not run.lines("decision_opened") and bundle.verify(run.dir, "speech") == []
+
+
+def test_u21_a_speaking_pace_that_is_off_never_pays_for_slide_after_slide(tmp_path, monkeypatch):
+    """Every file is too short by the same share, so making one again cannot help: two tries, then the person."""
+    install_tools(tmp_path, monkeypatch)
+    outside = Outside(tmp_path, monkeypatch)
+    monkeypatch.setattr(deliver, "POLL_SECONDS", 0.01)
+    run = Run(tmp_path, ("speech",))
+    made = run.good
+
+    def quick(name, given):
+        if not name.startswith("voice/"):
+            return made(name, given)
+        number = int(name[-3:])   # a remake is a little different each time, so another file is now the worst one
+        return media(seconds=run.seconds(number, share=0.6 + 0.02 * run.made[name] + 0.001 * number))
+    run.good = quick
+    run.start()
+    book, me = Decisions(run.dir), ("unit_fix", "receipt/speech")
+    run.wait(lambda: (book.get(*me) or {}).get("state") == "open")
+    assert len(run.redos()) == 2 and len(set(run.redos())) == 1 and outside.chat == []
+    question = book.get(*me)
+    assert "the voice recording is about 28 minutes long and you asked for about 45." in question["question"]
+    assert question["recommended"] == "B" and question["person_only"]   # good to use as it is; still the person's call
+    book.answer(*me, "B", answered_from="chat")
+    run.finish()
+    assert len(run.redos()) == 2 and run.receipt("speech")["notes"][0].startswith("You said to send this as it is.")
 
 
 def run_seconds(run):
