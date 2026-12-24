@@ -830,5 +830,81 @@ def test_u26_a6_r_ref_9_over_the_limit_is_one_money_question_and_nothing_is_sent
                     and i["status"] != "todo"]
 
 
+# ── KILL: killed while a piece is given its pictures, the run goes on after the restart ──
+# R-LG-1..R-LG-4 for this file. The kill is planted at the write itself: a stand-in for
+# Ledger.note / Ledger.add lets the write land, then raises, so the disk holds exactly the
+# half-done state a dead engine leaves. The next engine start must finish the giving:
+# nothing waiting for ever, nothing made or sent twice.
+
+
+class _Killed(BaseException):
+    """The engine died here. A BaseException, so the engine loop cannot catch it as a fault."""
+
+
+def _kill_plants(install, monkeypatch, where):
+    """A one-shot kill after one write lands: "give" after clip-01's note in _give, "hold"
+    after the prompt-pictures items are added in _hold (before the clips wait for them)."""
+    ledger, armed = install.ledger.Ledger, {"on": True}
+    if where == "give":
+        note = ledger.note
+
+        def dying_note(self, item_id, **facts):
+            note(self, item_id, **facts)
+            if (armed["on"] and item_id == "clip-01" and "legend" in facts
+                    and "reference_pictures" in facts):
+                armed["on"] = False
+                raise _Killed
+        monkeypatch.setattr(ledger, "note", dying_note)
+    else:
+        add = ledger.add
+
+        def dying_add(self, items):
+            add(self, items)
+            if armed["on"] and any(i["id"].startswith("prompt-pictures-") for i in items):
+                armed["on"] = False
+                raise _Killed
+        monkeypatch.setattr(ledger, "add", dying_add)
+
+
+@pytest.mark.parametrize("kind,order,photos", [
+    ("song", dict(ORDER), {}),
+    ("tv", dict(ORDER, video="tv"), {}),
+    ("photo", dict(ORDER), {"people": [{"name": "Maya", "photo": "uploads/star.jpg"}]}),
+])
+@pytest.mark.parametrize("where", ["give", "hold"])
+def test_kill_while_pictures_are_given_the_run_goes_on_after_the_restart(
+        studio, monkeypatch, kind, order, photos, where):
+    studio.writer.on("WRITE reference-plan", text=PLAN)
+    folder = studio.plan(dict(order, **photos), "%s-%s" % (kind, where))
+    _kill_plants(studio.at, monkeypatch, where)
+    if photos and where == "give":
+        run = studio.engine(folder)            # stops at the missing photo; _give not reached
+        assert "photo" in run.items["library"]["error"]
+        (folder / "uploads").mkdir()
+        (folder / "uploads" / "star.jpg").write_text("star", encoding="utf-8")
+    with pytest.raises(_Killed):
+        studio.engine(folder)
+    run = studio.at.ledger.Ledger(folder)       # the disk as the dead engine left it
+    if where == "give":
+        assert run.items["clip-01"].get("reference_pictures") is not None
+    else:
+        assert "prompt-pictures-01" in run.items
+        assert not any(w.startswith("prompt-pictures-")
+                       for w in run.items["clip-01"]["waits_for"])
+    if photos and not (folder / "uploads" / "star.jpg").exists():
+        (folder / "uploads").mkdir()
+        (folder / "uploads" / "star.jpg").write_text("star", encoding="utf-8")
+    run = studio.engine(folder)                  # the restart
+    assert run.finished(), [i["id"] for i in run.items.values() if i["status"] != "done"]
+    for name in ("clip-01", "clip-02"):
+        clip = run.items[name]
+        assert clip["reference_pictures"]
+        assert run.items["prompt-clip-" + name[5:]]["legend"] == clip["legend"]
+    assert all(n == 1 for n in collections.Counter(studio.made).values())   # nothing sent twice
+    if photos:
+        face = next(p for p in run.items["clip-01"]["reference_pictures"] if p["id"] == "face-01")
+        assert face["file"].endswith("star.jpg") and "face-01" not in studio.made
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
