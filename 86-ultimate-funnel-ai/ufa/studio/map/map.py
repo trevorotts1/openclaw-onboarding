@@ -739,13 +739,13 @@ class FunnelMap:
     def _emit_card(self, command, card_kind, payload, title, record_ref, at):
         event = {
             "schema_version": records.SCHEMA_VERSION, **{key: command[key] for key in records.SCOPE},
-            "event_id": f"card:{_digest(command['client_id'], command['run_id'], card_kind, records.canonical(payload), at)}",
             "occurred_at": at, "event_type": "card", "card_kind": card_kind,
             "record": copy.deepcopy(record_ref), "title": _line(title), "state": "done",
             "pictures": [], "content": copy.deepcopy(payload), "next_actions": [],
         }
         if command.get("origin") is not None:
             event["origin"] = copy.deepcopy(command["origin"])
+        event["event_id"] = f"card:{_digest(event)}"  # of the whole card, so the same content a moment later is a new card
         problems = validate.problems(event, _CARD_EVENT, "F64")
         if problems:
             raise records.ContractError("card_event", problems)
