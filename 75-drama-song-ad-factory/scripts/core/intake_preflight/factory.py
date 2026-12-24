@@ -4289,6 +4289,47 @@ def _board_completion(run_dir, run_id):
     return {"ok": True, "move": move}
 
 
+def cmd_resume(a):
+    """resume (--run-dir R | --all): carry on from the ledger. Safe to run any number of times.
+
+    One engine per computer: a second `resume` that cannot get engine.lock returns at once,
+    having changed nothing. With --run-dir, R is put on open-runs.json first, so an engine
+    started another way picks up what this one began."""
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    from engine import ledger  # noqa: PLC0415
+    target = getattr(a, "run_dir", None)
+    if bool(target) == bool(getattr(a, "all", False)):
+        return envelope("resume", "engine", "rejected", "resume-needs-one-run-or-all",
+                        "Give one run with --run-dir, or --all for every open run.")
+    sid = "engine"
+    if target:
+        run = Path(target).expanduser().resolve()
+        sid = run.name or "run"
+        if not (run / ledger.LEDGER).exists():
+            return envelope("resume", sid, "rejected", "no-ledger",
+                            "There is no ledger in that folder, so there is nothing to resume.")
+        ledger.open_run(run)
+    told = ledger.engine()
+    if told is None:
+        return envelope("resume", sid, "ok", "engine-already-running",
+                        "Another engine is already working the open runs. Nothing was changed.",
+                        data={"ran": False})
+    states = [told[str(run)]] if target else list(told.values())
+    errors = [s for s in states if "error" in s]
+    if errors:
+        return envelope("resume", sid, "error", "engine-run-failed",
+                        "An open run could not be worked: %s" % errors[0]["error"][:200],
+                        data={"runs": states})
+    if not states:
+        return envelope("resume", sid, "ok", "no-open-runs",
+                        "There are no open runs.", data={"ran": True, "runs": []})
+    return envelope("resume", sid, "ok", "resumed",
+                    states[0].get("next") or "Nothing moved yet. Run resume again shortly.",
+                    data={"ran": True, "runs": states})
+
+
 def cmd_event(a):
     """event --run-dir <dir> --event <kind>: the continuation controller.
 
@@ -5469,6 +5510,10 @@ def main(argv=None):
                     help="Who checked it; a stage never checks itself.")
     sl.add_argument("--run-id", default=None,
                     help="Store run id; default: the only one.")
+    rs = sub.add_parser("resume", help="Carry on from the ledger: one run (--run-dir) "
+                                     "or every open run (--all). Safe to run any number of times.")
+    rs.add_argument("--run-dir", default=None)
+    rs.add_argument("--all", action="store_true", dest="all")
     ev = sub.add_parser("event", help="Continuation controller: record an "
                         "approval/provider/QC/recovery/restart event and "
                         "enqueue this run's next eligible action.")
@@ -5672,6 +5717,8 @@ def main(argv=None):
         env = cmd_owner(a)
     elif a.cmd == "event":
         env = cmd_event(a)
+    elif a.cmd == "resume":
+        env = cmd_resume(a)
     elif a.cmd == "seal":
         env = cmd_seal(a)
     else:
