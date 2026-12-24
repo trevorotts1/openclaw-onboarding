@@ -233,8 +233,8 @@ const plainCard = {
     { n: 2, text: "No - use the studio's own models.", detail: "", recommended: false },
   ],
   supplementary_explanation: [
-    "Option 1 uses the plan you already pay Agnes for to make the pictures and clips. The song and the talking close-ups are still charged to your studio balance, and that cost is in your estimate.",
-    "Option 2 uses the studio's own models for everything. You pick the quality next and see the cost before anything is made.",
+    "If you use your Agnes plan, the pictures and clips are made with the plan you already pay Agnes for. The song and the talking close-ups are still charged to your studio balance, and that cost is in your estimate.",
+    "If you do not, the studio's own models make everything. You pick the quality next and see the cost before anything is made.",
   ],
 };
 draw(plainCard);

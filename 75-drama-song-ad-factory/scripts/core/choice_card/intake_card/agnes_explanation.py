@@ -11,14 +11,14 @@ no vendor name appears, because the page check forbids one.
 """
 from __future__ import annotations
 
-#: The two paragraphs, in order. Option 1 is the client's own Agnes plan;
-#: option 2 is the studio's own models for everything.
+#: The two paragraphs, in order. The first is the client's own Agnes plan;
+#: the second is the studio's own models for everything.
 PARAGRAPHS = (
-    "Option 1 uses the plan you already pay Agnes for to make the pictures and "
-    "clips. The song and the talking close-ups are still charged to your studio "
-    "balance, and that cost is in your estimate.",
-    "Option 2 uses the studio's own models for everything. You pick the quality "
-    "next and see the cost before anything is made.",
+    "If you use your Agnes plan, the pictures and clips are made with the plan "
+    "you already pay Agnes for. The song and the talking close-ups are still "
+    "charged to your studio balance, and that cost is in your estimate.",
+    "If you do not, the studio's own models make everything. You pick the "
+    "quality next and see the cost before anything is made.",
 )
 
 

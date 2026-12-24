@@ -181,7 +181,7 @@ If your setup already has a build-and-check pair and you say "use my defaults," 
 
 ## STEP 6: Question 3, Who Stars in Your Video?
 
-**What happens.** Time for casting. We ask: *Do you want to create a new character for this video, or use one you've used before?* If you have characters saved with us, we tell you how many (for example, "You have 3 characters saved"). Option 1 is to create new (recommended). Option 2 and up let you use a saved character by name.
+**What happens.** Time for casting. We ask: *Do you want to create a new character for this video, or use one you've used before?* If you have characters saved with us, we tell you how many (for example, "You have 3 characters saved"). The first choice creates a new character (recommended). Every choice after that uses a saved character by name.
 
 **Why it matters.** Your characters are your actors, and your viewers will spend the whole video with them. The Casting Director makes sure they look exactly the same from the first shot to the last. A saved character is also a great way to build recognition across several videos.
 
@@ -304,7 +304,7 @@ Each look is described the same way everywhere, so what you read here is what yo
 
 ## STEP 11: Question 8, Set Your Ceiling (Budget)
 
-**What happens.** The last question sets your spending limit. We ask: *What's the most you want to spend on this video?* Option 1 is the cost on your card, which already includes a 50% redo allowance (recommended). Option 2 is a different maximum that you name.
+**What happens.** The last question sets your spending limit. We ask: *What's the most you want to spend on this video?* The first choice is the cost on your card, which already includes a 50% redo allowance (recommended). The second choice is a different maximum that you name.
 
 **Why it matters.** This is your safety rail. We promise to stay under it. The redo allowance means that if a shot needs to be reshot to meet the standard, there is room in the budget to fix it without stopping to ask you for more.
 
@@ -312,7 +312,7 @@ Each look is described the same way everywhere, so what you read here is what yo
 
 **Great answer:** "1. The recommended price." Clear, and it includes the redo allowance.
 
-**Weak answer (and how to fix it):** "Not too much." We cannot stay under a feeling. Fix it by choosing option 1 or naming a maximum.
+**Weak answer (and how to fix it):** "Not too much." We cannot stay under a feeling. Fix it by choosing the first choice or naming a maximum.
 
 **What Maya said:** "1. The recommended price. And yes, I checked my balances first."
 
