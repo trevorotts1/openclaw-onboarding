@@ -28,10 +28,19 @@
   while a real value here does win. The plist and the store are belt and
   braces, in that order, and neither silently overrides the other.
 
-  The poll runs on the same 5-minute cadence as the watchdog: it scans for
-  intake interviews whose ledger says complete but whose engine was never
-  launched, and dispatches the engine (acquiring working/.lease.json first,
-  FIX 61's dispatch lease). See presentation-intake-poll.sh for the contract.
+  On a Mac the poll runs every minute; on Linux the installer keeps its
+  5-minute cron. It scans for intake interviews whose ledger says complete but
+  whose engine was never launched, and dispatches the engine (acquiring
+  working/.lease.json first, FIX 61's dispatch lease). See
+  presentation-intake-poll.sh for the contract.
+
+  WHY THERE ARE TWO TIMERS. An empty StartCalendarInterval matches every
+  minute (man launchd.plist: a missing field matches any value).
+  StartInterval stays at 300 because the installer
+  (lib-presentation-schedules.sh) refuses to install this file with any other
+  value. launchd never starts a second copy while one is running. To go back
+  to one timer, set StartInterval to 60 here and in the installer's check, and
+  remove StartCalendarInterval.
 
   Uninstall (Named Stop -- do not run unattended):
     launchctl unload ~/Library/LaunchAgents/com.blackceo.presentation-intake-poll.plist
@@ -63,6 +72,8 @@
     </dict>
     <key>StartInterval</key>
     <integer>300</integer>
+    <key>StartCalendarInterval</key>
+    <dict/>
     <key>RunAtLoad</key>
     <false/>
     <key>StandardOutPath</key>
