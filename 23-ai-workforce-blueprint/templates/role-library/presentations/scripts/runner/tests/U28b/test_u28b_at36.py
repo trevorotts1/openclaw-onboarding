@@ -36,9 +36,9 @@ def test_at36_run_started_in_openclaw_killed_and_finished_from_claude_nine(tmp_p
         F.wait_for(lambda: F.events(run_dir, "done")
                    and F.events(run_dir, "started", "copy/slide-002")
                    and F.unit_states(run_dir).get("copy/slide-002") == "started", timeout=20)
-        done_before = {line["unit"] for line in F.events(run_dir, "done")}
         os.kill(child.pid, signal.SIGKILL)
         child.wait(timeout=10)
+        done_before = {line["unit"] for line in F.events(run_dir, "done")}
         assert child.returncode is not None and child.returncode != 0, "the runner was really killed"
         assert F.run_state(run_dir) != "done"
         assert "copy/slide-002" not in done_before
