@@ -149,7 +149,7 @@ def _rule_slide_sop_pair(paths):
     return inner[0].split("/")[-1] == inner[1].split("/")[-1]
 
 
-# Two build outputs of the interview app: the deployed snapshot and the page
+# Three build outputs of the interview app: the deployed snapshot and the page
 # source it was rendered from. Explicit because a name rule would hide a real
 # copy elsewhere; a rename of either path fails the gate on purpose.
 _EXACT_GROUPS = (
@@ -164,6 +164,15 @@ _EXACT_GROUPS = (
         "intake/interview-app/deployed-r2/src/tenant.js",
         GROUPS_DIR + "/creative-media/" + PRESENTATIONS +
         "intake/interview-app/worker/src/tenant.js",
+    )),
+    # lib.js: shared pure logic for both workers, synced deployed-beside-
+    # worker like tenant.js above (82d741d6f gave worker the cond.in support
+    # deployed-r2 already had, making the two copies byte-identical).
+    frozenset((
+        GROUPS_DIR + "/creative-media/" + PRESENTATIONS +
+        "intake/interview-app/deployed-r2/src/lib.js",
+        GROUPS_DIR + "/creative-media/" + PRESENTATIONS +
+        "intake/interview-app/worker/src/lib.js",
     )),
 )
 
