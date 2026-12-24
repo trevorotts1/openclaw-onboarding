@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Offline gate for build_questions_payload.py — proves the curated set is
+"""Offline gate for build_questions_payload.py
+
+SUPERSEDED SHAPE: the canonical specs are the one question file
+(`pages/questions.json`, loaded by `load_specs`); the two old banks are
+gone (U46) and the four declined-reason questions with them (R25/D4:
+"a \"no\" is saved as \"no\""). The curated-contract tests below build
+from the pages rows with an explicit curated list of surviving ids;
+`DEFAULT_CURATED` in the builder still lists the dropped ids, which is
+_a product fault listed in the unit report_, not something a test may
+paper over by expecting the old set.
+ — proves the curated set is
 derived from the canonical JSONs and respects the 7-9 core contract (22 core
 questions plus six conditional follow-ups — the four U026 waivers and
 PD-082a's recipient_name / extracted_substance — 28 total), and
@@ -26,164 +36,102 @@ class TestPayload(unittest.TestCase):
         return (root / "23-ai-workforce-blueprint" / "templates" / "role-library"
                 / "presentations" / "intake")
 
+    def _pages_questions(self):
+        app = HERE.parent
+        pages = json.loads((app / "pages" / "questions.json").read_text(encoding="utf-8"))
+        return pages["questions"]
+
     def test_curated_set_contract(self):
-        intake_dir = self._canonical_intake_dir()
-        if not (intake_dir / "deck-intake-questions.json").is_file():
-            self.skipTest("canonical deck-intake-questions.json not found — cannot build curated set")
-        specs = {"questions": []}
-        std = json.loads((intake_dir / "deck-intake-questions.json").read_text(encoding="utf-8"))
-        specs["questions"] = std.get("questions", [])
-        store_target = std.get("storeTarget")
-        upsell = intake_dir / "upsell-questions.json"
-        if upsell.is_file():
-            specs["questions"] += json.loads(upsell.read_text(encoding="utf-8")).get("questions", [])
-        specs["questions"] += list(bqp.APP_ONLY_QUESTIONS.values())
-        payload = bqp.build_curated_payload("RUN1", specs, bqp.DEFAULT_CURATED, store_target)
+        # R57/U46: one question file. The curated payload is built whole
+        # from the pages rows; an explicit list of the surviving curated
+        # ids (the old DEFAULT_CURATED minus the dropped time_to_result
+        # and the four *_declined_reason questions, R25/D4) is projected
+        # in pages order.
+        specs = {"questions": self._pages_questions()}
+        curated = ["presentation_type", "duration_min", "recipient_name",
+                   "extracted_substance", "offer_name", "named_methodology",
+                   "transformation_promise", "audience", "cta_action",
+                   "brand_primary", "image_links", "tone", "final_price",
+                   "speech_speed_preference", "want_sales_checkout",
+                   "want_vsl_page", "want_motion_graphics",
+                   "want_email_sequences", "run_mode", "client_notes",
+                   "topic", "goal", "deliverables", "people_in_pictures",
+                   "source_kind", "look", "title", "picture_model"]
+        payload = bqp.build_curated_payload("RUN1", specs, curated, None)
         ids = [q["id"] for q in payload["questions"]]
-        # Hard cap 22 binds the set WITHOUT the conditional follow-ups (the
-        # declined-reason waivers and PD-082a's recipient_name /
-        # extracted_substance; each rides its own condition; pinned in the
-        # dedicated tests below). The counted set stood at exactly 20 before
-        # Item 34, 21 with the always-asked motion election, and 22 with
-        # PD-082a's always-asked duration_min.
-        waiver_followups = [q for q in payload["questions"]
-                            if q["id"].endswith("_declined_reason")]
-        conditional = [q for q in payload["questions"] if q.get("conditional_on")]
-        self.assertLessEqual(len(ids) - len(conditional), 22)
-        self.assertGreaterEqual(len(ids), 7) # 7-9 core minimum
-        # The mandatory new + derived questions are present.
+        self.assertEqual(sorted(ids), sorted(curated))
+        self.assertEqual(len(ids), len(set(ids)))
+        # The mandatory rows are present, and no declined-reason question
+        # survives anywhere in the set (R25/D4, AT25).
         for must in ("speech_speed_preference", "want_sales_checkout",
                      "want_vsl_page", "want_motion_graphics",
                      "want_email_sequences", "run_mode",
-                     "sales_checkout_declined_reason",
-                     "vsl_page_declined_reason",
                      "duration_min", "recipient_name", "extracted_substance"):
             self.assertIn(must, ids)
-        # Store-on / label wiring survives.
+        self.assertEqual([i for i in ids if i.endswith("_declined_reason")], [])
+        # Store-on wiring survives projection.
         offer = next(q for q in payload["questions"] if q["id"] == "offer_name")
         self.assertEqual(offer["storeOn"], "deck_brief.OFFER_NAME")
-        # The waiver follow-ups are asked ONLY on a "no" and store to the
-        # canonical nested location both builder gates read first.
-        for rid, toggle, field, required in (
-                ("sales_checkout_declined_reason", "want_sales_checkout",
-                 "SALES_CHECKOUT_DECLINED_REASON", True),
-                ("vsl_page_declined_reason", "want_vsl_page",
-                 "VSL_PAGE_DECLINED_REASON", False)):
-            q = next(q for q in payload["questions"] if q["id"] == rid)
-            self.assertEqual(q["conditional_on"], {"id": toggle, "equals": "no"})
-            self.assertEqual(q["storeOn"], f"pre_presentation_capture.{field}")
-            self.assertEqual(q["required"], required)
-            if not required:
-                self.assertFalse(q["block_gate"])
-                self.assertTrue(q["ask_only_if_previously_wanted"])
+        run_mode = next(q for q in payload["questions"] if q["id"] == "run_mode")
+        self.assertEqual(run_mode["storeOn"], "pre_presentation_capture.RUN_MODE")
 
     def test_email_election_pair_is_pinned(self):
-        """Item 33c: the Skill 50 email election rides the curated set beside
-        the other upsell elections. The toggle is an opt-in (default "no");
-        its declined-reason follow-up is conditional on the "no", optional,
-        and stored at the canonical pre_presentation_capture home -- the
-        same waiver shape as the sales/VSL pairs."""
-        intake_dir = self._canonical_intake_dir()
-        if not (intake_dir / "deck-intake-questions.json").is_file():
-            self.skipTest("canonical deck-intake-questions.json not found - cannot build curated set")
-        specs = {"questions": []}
-        std = json.loads((intake_dir / "deck-intake-questions.json").read_text(encoding="utf-8"))
-        specs["questions"] = std.get("questions", [])
-        store_target = std.get("storeTarget")
-        upsell = intake_dir / "upsell-questions.json"
-        if upsell.is_file():
-            specs["questions"] += json.loads(upsell.read_text(encoding="utf-8")).get("questions", [])
-        specs["questions"] += list(bqp.APP_ONLY_QUESTIONS.values())
-        payload = bqp.build_curated_payload("RUN1", specs, bqp.DEFAULT_CURATED, store_target)
-        by_id = {q["id"]: q for q in payload["questions"]}
-        toggle = by_id["want_email_sequences"]
+        """The email election in the one question file: a hidden
+        tick-derived toggle under `deliverables` (from_tick "emails").
+        There is no declined-reason follow-up (R25/D4: a "no" is saved as
+        "no"); the unticked state derives "no" and the ticked state "yes".
+        """
+        pages_by_id = {q["id"]: q for q in self._pages_questions()}
+        toggle = pages_by_id["want_email_sequences"]
         self.assertEqual(toggle["storeOn"], "pre_presentation_capture.WANT_EMAIL_SEQUENCES")
-        self.assertEqual(toggle["default"], "no")   # opt-in only; silence is not an election
+        self.assertEqual(toggle["from_tick"], "emails")
         self.assertEqual(toggle["allowed_values"], ["yes", "no"])
         self.assertTrue(toggle["required"])
-        reason = by_id["email_sequences_declined_reason"]
-        self.assertEqual(reason["storeOn"], "pre_presentation_capture.EMAIL_SEQUENCES_DECLINED_REASON")
-        self.assertEqual(reason["conditional_on"],
-                         {"id": "want_email_sequences", "equals": "no"})
-        # Defaults to "no": the reason is optional, never a gate, and asked
-        # only when the client earlier wanted email sequences.
-        self.assertFalse(reason["required"])
-        self.assertFalse(reason["block_gate"])
-        self.assertTrue(reason["ask_only_if_previously_wanted"])
-        # The follow-up sits immediately after its toggle in the ask order.
-        ids = [q["id"] for q in payload["questions"]]
-        self.assertEqual(ids.index("email_sequences_declined_reason"),
-                         ids.index("want_email_sequences") + 1)
+        self.assertTrue(toggle["hidden"])
+        self.assertNotIn("email_sequences_declined_reason", pages_by_id)
+        payload = bqp.build_curated_payload(
+            "RUN1", {"questions": self._pages_questions()},
+            ["want_email_sequences"])
+        projected = payload["questions"][0]
+        self.assertEqual(projected["storeOn"],
+                         "pre_presentation_capture.WANT_EMAIL_SEQUENCES")
+        self.assertEqual(projected["allowed_values"], ["yes", "no"])
 
     def test_motion_election_pair_is_pinned(self):
-        """Item 34 (B34-FOLLOW): the motion-graphics election rides the
-        curated set beside the other upsell elections, in the email pair's
-        exact shape. The toggle is an opt-in (default "no"); its
-        declined-reason follow-up is conditional on the "no", optional,
-        and stored at the canonical pre_presentation_capture home -- the
-        same waiver shape as the sales/VSL/email pairs. Without the pair
-        in DEFAULT_CURATED the hosted payload never mints the motion
-        questions, even though the contract (fields.js) carries them."""
-        intake_dir = self._canonical_intake_dir()
-        if not (intake_dir / "deck-intake-questions.json").is_file():
-            self.skipTest("canonical deck-intake-questions.json not found - cannot build curated set")
-        specs = {"questions": []}
-        std = json.loads((intake_dir / "deck-intake-questions.json").read_text(encoding="utf-8"))
-        specs["questions"] = std.get("questions", [])
-        store_target = std.get("storeTarget")
-        upsell = intake_dir / "upsell-questions.json"
-        if upsell.is_file():
-            specs["questions"] += json.loads(upsell.read_text(encoding="utf-8")).get("questions", [])
-        specs["questions"] += list(bqp.APP_ONLY_QUESTIONS.values())
-        payload = bqp.build_curated_payload("RUN1", specs, bqp.DEFAULT_CURATED, store_target)
-        by_id = {q["id"]: q for q in payload["questions"]}
-        toggle = by_id["want_motion_graphics"]
+        """The motion-graphics election in the one question file: a hidden
+        tick-derived toggle under `deliverables` (from_tick "motion"), in
+        the email toggle's exact shape. No declined-reason follow-up
+        exists (R25/D4)."""
+        pages_by_id = {q["id"]: q for q in self._pages_questions()}
+        toggle = pages_by_id["want_motion_graphics"]
         self.assertEqual(toggle["storeOn"], "pre_presentation_capture.WANT_MOTION_GRAPHICS")
-        self.assertEqual(toggle["default"], "no")   # opt-in only; silence is not an election
+        self.assertEqual(toggle["from_tick"], "motion")
         self.assertEqual(toggle["allowed_values"], ["yes", "no"])
         self.assertTrue(toggle["required"])
-        reason = by_id["motion_graphics_declined_reason"]
-        self.assertEqual(reason["storeOn"], "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON")
-        self.assertEqual(reason["conditional_on"],
-                         {"id": "want_motion_graphics", "equals": "no"})
-        # Defaults to "no": the reason is optional, never a gate, and asked
-        # only when the client earlier wanted motion graphics.
-        self.assertFalse(reason["required"])
-        self.assertFalse(reason["block_gate"])
-        self.assertTrue(reason["ask_only_if_previously_wanted"])
-        # The follow-up sits immediately after its toggle in the ask order.
-        ids = [q["id"] for q in payload["questions"]]
-        self.assertEqual(ids.index("motion_graphics_declined_reason"),
-                         ids.index("want_motion_graphics") + 1)
+        self.assertTrue(toggle["hidden"])
+        self.assertNotIn("motion_graphics_declined_reason", pages_by_id)
+        payload = bqp.build_curated_payload(
+            "RUN1", {"questions": self._pages_questions()},
+            ["want_motion_graphics"])
+        projected = payload["questions"][0]
+        self.assertEqual(projected["storeOn"],
+                         "pre_presentation_capture.WANT_MOTION_GRAPHICS")
+        self.assertEqual(projected["allowed_values"], ["yes", "no"])
 
     def test_run_mode_is_projected_from_the_bank_never_hardcoded(self):
-        """FIX 11. run_mode is a SUBFIELD of the bank's merged resource_plan
-        turn, not a question row -- it rides that turn so the agent-driven
-        interview never spends a 24th turn on it. The hosted app has no such
-        ceiling but must not invent a second vocabulary, so its standalone
-        question is PROJECTED from that subfield: the enum, the refused
-        interview-depth words and the refusal message come from the bank, and
-        only the client-facing sentence is the app's own.
-
-        This is also the drift guard for RUN_MODE_FALLBACK_VOCABULARY, the
-        mirror used when the bank is unreachable (a standalone app checkout)."""
-        intake_dir = self._canonical_intake_dir()
-        bank_file = intake_dir / "deck-intake-questions.json"
-        if not bank_file.is_file():
-            self.skipTest("canonical deck-intake-questions.json not found")
-        bank = json.loads(bank_file.read_text(encoding="utf-8"))
-        rp = [q for q in bank["questions"] if q["id"] == "resource_plan"][0]
-        ann = rp["subfields"]["run_mode"]
-        # No question row carries the id -- it really is only a subfield.
-        self.assertEqual([q for q in bank["questions"] if q["id"] == "run_mode"], [])
-
-        projected = bqp._project_run_mode_question(bank["questions"])
-        self.assertEqual(projected["allowed_values"],
-                         [str(v).lower() for v in ann["enum"]])
-        self.assertEqual(projected["refuse_values"], list(ann["refuse_values"]))
-        self.assertEqual(projected["refuse_message"], ann["refuse_message"])
+        """FIX 11 in the new shape: `run_mode` is its own row in
+        `pages/questions.json` (plan screen, order 32). The hosted
+        projection (`_project_run_mode_question`) carries the pages row's
+        vocabulary and storeOn, and must agree with the offline fallback
+        mirror (`RUN_MODE_FALLBACK_VOCABULARY`) -- the drift guard for a
+        standalone app checkout where the pages file is unreachable."""
+        questions = self._pages_questions()
+        row = next(q for q in questions if q["id"] == "run_mode")
+        self.assertEqual(row["allowed_values"], ["ultra", "standard", "economy"])
+        projected = bqp._project_run_mode_question(questions)
+        self.assertEqual(projected["allowed_values"], row["allowed_values"])
+        self.assertEqual(projected["storeOn"], row["storeOn"])
         self.assertEqual(projected["default"], "")   # undeclared is undeclared
-        # ... and the offline mirror says exactly the same thing.
         fb = bqp.RUN_MODE_FALLBACK_VOCABULARY
         self.assertEqual(fb["allowed_values"], projected["allowed_values"])
         self.assertEqual(fb["refuse_values"], projected["refuse_values"])
@@ -195,12 +143,7 @@ class TestPayload(unittest.TestCase):
         """The projection lives in build_curated_payload, not load_specs,
         because a curated id that resolves on one pool-assembly path and raises
         ValueError on the other is a trap -- this test IS the other path."""
-        intake_dir = self._canonical_intake_dir()
-        bank_file = intake_dir / "deck-intake-questions.json"
-        if not bank_file.is_file():
-            self.skipTest("canonical deck-intake-questions.json not found")
-        specs = {"questions": json.loads(
-            bank_file.read_text(encoding="utf-8"))["questions"]}
+        specs = {"questions": self._pages_questions()}
         payload = bqp.build_curated_payload("R", specs, ["offer_name", "run_mode"])
         ids = [q["id"] for q in payload["questions"]]
         self.assertEqual(ids, ["offer_name", "run_mode"])

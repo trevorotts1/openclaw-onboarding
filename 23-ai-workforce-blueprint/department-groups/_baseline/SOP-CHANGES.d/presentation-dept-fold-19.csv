@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/pages/index.html,23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/pages/index.html,d3611d86cc6fdfaf173de5cc245e0f904b081f19f40ce4a884b28a3aa52cbd5c,8dfeb3600b0f0da7f6f8f794d304e8ae73b70ed048a56cf4ad82600ab554748f,ONB-FOLD-19,"onb-page-helpers-2 caps the helpers wait before drawing at one second so a slow or silent drafts call cannot stall the next screen"

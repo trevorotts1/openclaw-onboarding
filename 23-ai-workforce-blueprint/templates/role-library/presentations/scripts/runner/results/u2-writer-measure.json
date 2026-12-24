@@ -1,0 +1,250 @@
+{
+ "rows": [
+  {
+   "provider": "deepseek",
+   "level": "low",
+   "model": "the fast DeepSeek writer model",
+   "state": "done",
+   "sent_at": "2026-12-24T02:28:11.196+00:00",
+   "largest_output_tokens": 393216,
+   "largest_output_from": "deepseek list",
+   "request": {
+    "model": "the fast DeepSeek writer model",
+    "max_tokens": 64000,
+    "stream": true,
+    "stream_options": {
+     "include_usage": true
+    },
+    "thinking": {
+     "type": "enabled"
+    },
+    "reasoning_effort": "low"
+   },
+   "seconds_to_first_piece": 0.441,
+   "thinking_streamed": true,
+   "seconds_to_first_answer_word": 37.193,
+   "total_seconds": 40.543,
+   "thinking_tokens": 6446,
+   "answer_characters": 3873,
+   "whole_answer": true,
+   "finish_reason": "stop",
+   "tokens_in": 2351,
+   "tokens_out": 7290,
+   "note": null,
+   "cost_usd": 0.009453
+  },
+  {
+   "provider": "deepseek",
+   "level": "high",
+   "model": "the fast DeepSeek writer model",
+   "state": "done",
+   "sent_at": "2026-12-24T02:28:51.750+00:00",
+   "largest_output_tokens": 393216,
+   "largest_output_from": "deepseek list",
+   "request": {
+    "model": "the fast DeepSeek writer model",
+    "max_tokens": 64000,
+    "stream": true,
+    "stream_options": {
+     "include_usage": true
+    },
+    "thinking": {
+     "type": "enabled"
+    },
+    "reasoning_effort": "high"
+   },
+   "seconds_to_first_piece": 0.625,
+   "thinking_streamed": true,
+   "seconds_to_first_answer_word": 68.631,
+   "total_seconds": 72.561,
+   "thinking_tokens": 11230,
+   "answer_characters": 6250,
+   "whole_answer": true,
+   "finish_reason": "stop",
+   "tokens_in": 2351,
+   "tokens_out": 12560,
+   "note": null,
+   "cost_usd": 0.015777
+  },
+  {
+   "provider": "deepseek",
+   "level": "max",
+   "model": "the fast DeepSeek writer model",
+   "state": "done",
+   "sent_at": "2026-12-24T02:30:04.312+00:00",
+   "largest_output_tokens": 393216,
+   "largest_output_from": "deepseek list",
+   "request": {
+    "model": "the fast DeepSeek writer model",
+    "max_tokens": 64000,
+    "stream": true,
+    "stream_options": {
+     "include_usage": true
+    },
+    "thinking": {
+     "type": "enabled"
+    },
+    "reasoning_effort": "max"
+   },
+   "seconds_to_first_piece": 1.034,
+   "thinking_streamed": true,
+   "seconds_to_first_answer_word": 261.634,
+   "total_seconds": 265.182,
+   "thinking_tokens": 52026,
+   "answer_characters": 6697,
+   "whole_answer": true,
+   "finish_reason": "stop",
+   "tokens_in": 2351,
+   "tokens_out": 53463,
+   "note": null,
+   "cost_usd": 0.064861
+  },
+  {
+   "provider": "openrouter",
+   "level": "low",
+   "model": "the fast DeepSeek writer model through OpenRouter",
+   "state": "done",
+   "sent_at": "2026-12-24T02:34:29.504+00:00",
+   "largest_output_tokens": 943718,
+   "largest_output_from": "openrouter list",
+   "request": {
+    "model": "the fast DeepSeek writer model through OpenRouter",
+    "max_tokens": 64000,
+    "stream": true,
+    "stream_options": {
+     "include_usage": true
+    },
+    "reasoning": {
+     "effort": "low"
+    },
+    "provider": {
+     "sort": "throughput",
+     "max_price": {
+      "prompt": 0.3,
+      "completion": 1.2
+     }
+    }
+   },
+   "seconds_to_first_piece": 0.247,
+   "thinking_streamed": true,
+   "seconds_to_first_answer_word": 20.43,
+   "total_seconds": 22.353,
+   "thinking_tokens": 7284,
+   "answer_characters": 5848,
+   "whole_answer": true,
+   "finish_reason": "stop",
+   "tokens_in": 2351,
+   "tokens_out": 8586,
+   "note": null,
+   "cost_usd": 0.010898
+  },
+  {
+   "provider": "openrouter",
+   "level": "high",
+   "model": "the fast DeepSeek writer model through OpenRouter",
+   "state": "done",
+   "sent_at": "2026-12-24T02:34:51.861+00:00",
+   "largest_output_tokens": 943718,
+   "largest_output_from": "openrouter list",
+   "request": {
+    "model": "the fast DeepSeek writer model through OpenRouter",
+    "max_tokens": 64000,
+    "stream": true,
+    "stream_options": {
+     "include_usage": true
+    },
+    "reasoning": {
+     "effort": "high"
+    },
+    "provider": {
+     "sort": "throughput",
+     "max_price": {
+      "prompt": 0.3,
+      "completion": 1.2
+     }
+    }
+   },
+   "seconds_to_first_piece": 0.175,
+   "thinking_streamed": true,
+   "seconds_to_first_answer_word": 22.943,
+   "total_seconds": 25.215,
+   "thinking_tokens": 10155,
+   "answer_characters": 7095,
+   "whole_answer": true,
+   "finish_reason": "stop",
+   "tokens_in": 2351,
+   "tokens_out": 11721,
+   "note": null,
+   "cost_usd": 0.014623
+  },
+  {
+   "provider": "openrouter",
+   "level": "max",
+   "model": "the fast DeepSeek writer model through OpenRouter",
+   "state": "done",
+   "sent_at": "2026-12-24T02:35:17.078+00:00",
+   "largest_output_tokens": 943718,
+   "largest_output_from": "openrouter list",
+   "request": {
+    "model": "the fast DeepSeek writer model through OpenRouter",
+    "max_tokens": 64000,
+    "stream": true,
+    "stream_options": {
+     "include_usage": true
+    },
+    "reasoning": {
+     "effort": "max"
+    },
+    "provider": {
+     "sort": "throughput",
+     "max_price": {
+      "prompt": 0.3,
+      "completion": 1.2
+     }
+    }
+   },
+   "seconds_to_first_piece": 0.16,
+   "thinking_streamed": true,
+   "seconds_to_first_answer_word": 34.91,
+   "total_seconds": 37.043,
+   "thinking_tokens": 14118,
+   "answer_characters": 6454,
+   "whole_answer": true,
+   "finish_reason": "stop",
+   "tokens_in": 2351,
+   "tokens_out": 15557,
+   "note": null,
+   "cost_usd": 0.01918
+  }
+ ],
+ "cost_guesses": [
+  {
+   "printed_at": "2026-12-24T02:28:11.195+00:00",
+   "calls": 9,
+   "guess_usd": 0.3334,
+   "most_usd": 0.6979
+  }
+ ],
+ "turned_down": [
+  {
+   "provider": "router",
+   "level": "low",
+   "at": "2026-12-24T02:35:54.433+00:00",
+   "why": "HTTP 401"
+  },
+  {
+   "provider": "router",
+   "level": "high",
+   "at": "2026-12-24T02:35:54.448+00:00",
+   "why": "HTTP 401"
+  },
+  {
+   "provider": "router",
+   "level": "max",
+   "at": "2026-12-24T02:35:54.461+00:00",
+   "why": "HTTP 401"
+  }
+ ],
+ "max_safe_for_bulk": false,
+ "max_safe_for_bulk_note": "OpenRouter's one max call did return the whole answer under a quarter of the room, bulk writing still stays at high, and only the owner's word changes that."
+}

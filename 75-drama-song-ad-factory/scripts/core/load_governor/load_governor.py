@@ -45,8 +45,13 @@ import threading
 import time
 from pathlib import Path
 
+
+# shared-utils/kie_counter.py is loaded lazily by _counter() below, never at
+# import: importing this module (method_plan -> shot_planner -> load_governor)
+# must work in a copied skill tree that carries no shared-utils sibling, and a
+# generation request without the counter still fails closed there.
+
 CAP_ENV = "DSAF_HEAVY_SLOTS"        # heavy-job cap; default 2
-DIR_ENV = "DSAF_GOVERNOR_DIR"       # shared dir override (tests); default below
 DEFAULT_CAP = 2
 MIN_FREE_PCT = 30.0
 POLL_S = 15.0
@@ -67,11 +72,54 @@ class HeavyJobTimeout(LoadGovernorError):
     pass
 
 
-def shared_dir():
-    d = os.environ.get(DIR_ENV)
-    p = Path(d) if d else Path.home() / ".cache" / "drama-song-ad-factory"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+_COUNTER_LOCK = threading.Lock()
+
+
+def _counter():
+    """shared-utils/kie_counter.py (repo checkout or installed skills tree).
+
+    Missing: refuse, never send uncounted. Loaded on first KIE use only, so
+    merely importing this module never requires it."""
+    # ponytail: never hand out a partially initialized module. The three song
+    # lanes reach this on first use together; one lane importing while another
+    # reads sys.modules got the half-built module (no kie_acquire yet), died
+    # before its generation, and the other two broke their barrier after 60 s.
+    # The import below takes the module import lock, so a racing lane waits
+    # for the real module instead. __getattr__ is defined last in
+    # kie_counter, so its presence means the module finished loading.
+    mod = sys.modules.get("kie_counter")
+    if mod is not None and "__getattr__" in mod.__dict__:
+        return mod
+    with _COUNTER_LOCK:
+        mod = sys.modules.get("kie_counter")
+        if mod is not None and "__getattr__" in mod.__dict__:
+            return mod
+        return _load_counter()
+
+
+def _load_counter():
+    dirs = [p / "shared-utils" for p in Path(__file__).resolve().parents]
+    if os.environ.get("OPENCLAW_SKILLS_DIR"):
+        dirs.append(Path(os.environ["OPENCLAW_SKILLS_DIR"]) / "shared-utils")
+    dirs += [Path.home() / ".openclaw" / "skills" / "shared-utils",
+             Path("/data/.openclaw/skills/shared-utils")]
+    for d in dirs:
+        if (d / "kie_counter.py").is_file():
+            if str(d) not in sys.path:
+                sys.path.append(str(d))   # last, so nothing there can hide a module of this skill
+            from kie_counter import (  # noqa: F401  (the one counter; this module only passes it on)
+                DIR_ENV, key_tag, kie_acquire)
+            return sys.modules["kie_counter"]
+    raise KieRateLimitError("KIE_COUNTER_MISSING", "shared-utils/kie_counter.py was not found, so a KIE job cannot "
+                            "be counted. No KIE job was sent. Install or update the onboarding "
+                            "skills, then resubmit it")
+
+
+def __getattr__(name):
+    """The counter's names, passed on unfaked: LG.kie_acquire IS kie_counter.kie_acquire."""
+    if name in ("DIR_ENV", "KIE_MAX", "KIE_WINDOW_S", "key_tag", "kie_acquire", "shared_dir"):
+        return getattr(_counter(), name)
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
 
 
 def slot_cap():
@@ -150,7 +198,7 @@ def heavy_slot(job, *, poll_s=POLL_S, max_wait_s=MAX_WAIT_S, probe=None,
     probe = probe or free_pct
     t0 = time.monotonic()
     fd, announced, why = None, False, ""
-    base = shared_dir() / "heavy-slots"
+    base = _counter().shared_dir() / "heavy-slots"
     base.mkdir(parents=True, exist_ok=True)
     paths = [base / ("slot-%d.lock" % i) for i in range(slot_cap())]
     pct = None
@@ -311,27 +359,6 @@ class KieRateLimitError(LoadGovernorError):
     pass
 
 
-def _counter():
-    """shared-utils/kie_counter.py (repo checkout or installed skills tree). Missing: refuse, never send uncounted."""
-    skills = os.environ.get("OPENCLAW_SKILLS_DIR")
-    dirs = [p / "shared-utils" for p in Path(__file__).resolve().parents]
-    dirs += ([Path(skills) / "shared-utils"] if skills else []) + [
-        Path.home() / ".openclaw" / "skills" / "shared-utils", Path("/data/.openclaw/skills/shared-utils")]
-    for d in dirs:
-        if (d / "kie_counter.py").is_file():
-            if str(d) not in sys.path:
-                sys.path.append(str(d))
-            import kie_counter
-            return kie_counter
-    raise KieRateLimitError("KIE_COUNTER_MISSING", "shared-utils/kie_counter.py was not found, so a KIE job cannot "
-                            "be counted. No KIE job was sent. Install or update the onboarding skills, then resubmit it")
-
-
-def key_tag():
-    """Counter folder name for this KIE key (hash only; the key itself is never written)."""
-    return _counter().key_tag()
-
-
 def kie_pace():
     """(new jobs, seconds) from references/speed-limits.json."""
     counter = _counter()
@@ -339,15 +366,6 @@ def kie_pace():
         return counter.pace()
     except counter.KieCounterError as e:
         raise KieRateLimitError("KIE_PACE_UNREADABLE", str(e)) from e
-
-
-def kie_acquire(sleep=time.sleep, clock=time.time):
-    """Wait for the shared counter to give this process one NEW generation slot; return the slot's time."""
-    counter = _counter()
-    try:
-        return counter.kie_acquire(sleep=sleep, clock=clock)
-    except (counter.KieCounterError, OSError) as e:
-        raise KieRateLimitError("KIE_COUNTER_UNUSABLE", "%s (the job did NOT run, resubmit it)" % e) from e
 
 
 _poll_last = [0.0]
@@ -390,10 +408,17 @@ def kie_request(fn, label="kie", *, generation=False, retries=6, backoff_s=2.0,
     429 / rate-limit reply: the request did NOT run and is not queued. Back off
     2,4,8.. s and resubmit; after `retries` raise KieRateLimitError naming the
     job. A 429 is never counted as submitted and a job is never dropped silently."""
-    acquire = acquire or (kie_acquire if generation else kie_poll_acquire)
+    counter_acquire = acquire is None and generation
+    acquire = acquire or (_counter().kie_acquire if generation else kie_poll_acquire)
     for n in range(retries + 1):
         slot = _tl.__dict__.pop("kie_slot", None) if generation else None
-        slot = slot or acquire()
+        if not slot:
+            try:
+                slot = acquire()
+            except (OSError, RuntimeError) as e:   # the counter's own refusal: pace file gone, folder unwritable
+                if not counter_acquire:
+                    raise
+                raise KieRateLimitError("KIE_COUNTER_UNUSABLE", "%s (the job did NOT run, resubmit it)" % e) from e
         try:
             if generation and slot:
                 _tl.kie_slot = slot

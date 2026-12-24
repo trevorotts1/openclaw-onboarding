@@ -2,18 +2,17 @@
 """Build the mini-app questions_payload from the CANONICAL intake JSONs.
 
 SINGLE SOURCE OF TRUTH: the app never hardcodes a question. It renders the
-exact prompt/help/kind/allowed_values/value_labels from:
+exact rows from:
 
-  standard  -> 23-ai-workforce-blueprint/templates/role-library/presentations/
-               intake/deck-intake-questions.json
-               + intake/upsell-questions.json (the sales/checkout + VSL yes-no)
+  standard  -> interview-app/pages/questions.json (the one question file;
+               the old deck-intake-questions.json + upsell-questions.json
+               bank is gone, and an explicit `--questions` still selects a
+               curated subset from whatever pool load_specs finds)
   signature -> 51-signature-presentation/intake/sp-8-questions.json
                (Skill 51's SACRED 8, q1..q8 + the frame-selection question)
 
-The curated 7-9 core question set for the app is selected by `--questions`
-(comma-separated ids) or defaults to the id list in this script. Edit the JSONs,
-not this script, to change what a client is asked. The app's questions.json is
-generated from this so the shipped UI is a snapshot of the canonical source.
+Edit pages/questions.json (via its generator contract), not this script, to
+change what a client is asked.
 
 The signature set is not curated: it is the whole sp-8 spec, asked as Skill 51
 defines it. Its path here is the port of the miniapp builder's `--set signature`
@@ -294,6 +293,96 @@ def _project_question(q: dict) -> dict:
     return out
 
 
+def _pages_candidates(root: pathlib.Path) -> list[pathlib.Path]:
+    """Where the one question file (pages/questions.json) can sit for `root`:
+    the repo layout, the standalone app layout, and beside this builder."""
+    intake_app = (pathlib.Path("23-ai-workforce-blueprint") / "templates" / "role-library"
+                  / "presentations" / "intake" / "interview-app" / "pages"
+                  / "questions.json")
+    return [
+        root / intake_app,
+        root / "pages" / "questions.json",
+        root.parent / "pages" / "questions.json",
+        root.parent / "questions.json",
+        pathlib.Path(__file__).resolve().parent.parent / "pages" / "questions.json",
+    ]
+
+
+def pages_questions_path(root: pathlib.Path) -> pathlib.Path | None:
+    for cand in _pages_candidates(root):
+        if cand.is_file():
+            return cand
+    return None
+
+
+_ENGINE_MODULE = None
+_ENGINE_TRIED = False
+
+
+def _engine_name() -> str:
+    """Which engine makes the decks, via runner/engine_switch.py (called,
+    never edited). The payload hands it to the page: while the switch says
+    new, the time_to_result row is not in the payload at all, so the page
+    never shows it, never counts it and never requires it. A tree without
+    the switch file keeps today's default, old."""
+    global _ENGINE_MODULE, _ENGINE_TRIED
+    if not _ENGINE_TRIED:
+        _ENGINE_TRIED = True
+        try:
+            import importlib.util
+            # The switch lives under presentations/scripts/runner/ on the
+            # templates side; this file's canonical side has no scripts/, so
+            # walk up to the first ancestor that reaches it.
+            here = pathlib.Path(__file__).resolve().parent
+            path = None
+            for anc in (here, *here.parents):
+                for cand in (anc / "scripts" / "runner" / "engine_switch.py",
+                             anc / "templates" / "role-library" / "presentations"
+                             / "scripts" / "runner" / "engine_switch.py"):
+                    if cand.is_file():
+                        path = cand
+                        break
+                if path is not None:
+                    break
+            if path is None:
+                raise FileNotFoundError("engine_switch.py")
+            spec = importlib.util.spec_from_file_location(
+                "engine_switch_for_payload", str(path))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _ENGINE_MODULE = mod
+        except Exception:  # noqa: BLE001 -- missing switch file: old is the default
+            _ENGINE_MODULE = None
+    if _ENGINE_MODULE is None:
+        return "old"
+    return _ENGINE_MODULE.engine()
+
+
+def build_pages_payload(run_id: str, doc: dict) -> dict:
+    """The standard payload from the one question file, rows verbatim.
+
+    The worker and the page consume these rows as-is (extra fields ride
+    through the worker's validator), and the rows' storeOn values are already
+    qualified, so no projection or id selection happens here. The one
+    exception is M8's time_to_result row: with the engine switch on new it
+    leaves the payload (see _engine_name), and the payload names the engine
+    either way.
+    """
+    questions = list(doc.get("questions") or [])
+    if not questions:
+        raise ValueError("no questions produced — check pages/questions.json")
+    engine = _engine_name()
+    if engine == "new":
+        questions = [q for q in questions if q.get("id") != "time_to_result"]
+    return {
+        "run_id": run_id,
+        "question_set": doc.get("question_set") or "standard",
+        "source": "pages/questions.json",
+        "engine": engine,
+        "questions": questions,
+    }
+
+
 def load_specs(root: pathlib.Path) -> tuple[dict, dict, dict | None]:
     """Load the canonical deck-intake + upsell question specs from the repo.
 
@@ -301,9 +390,9 @@ def load_specs(root: pathlib.Path) -> tuple[dict, dict, dict | None]:
     short field keys (e.g. "OFFER_NAME") to their qualified intake.json sections
     (e.g. "deck_brief.OFFER_NAME").
 
-    Fallback: when the repo tree is not reachable (e.g. running from the
-    standalone app checkout), the app's own questions.json snapshot is used —
-    it is generated FROM these canonical files, so it is a valid source.
+    Fallback: when the old bank files are absent, the one question file
+    (pages/questions.json) is the pool — it is generated from the intake
+    contract, so it is a valid source in the repo and standalone layouts.
     """
     intake_dir = (root / "23-ai-workforce-blueprint" / "templates" / "role-library"
                   / "presentations" / "intake")
@@ -317,19 +406,14 @@ def load_specs(root: pathlib.Path) -> tuple[dict, dict, dict | None]:
         store_target = spec.get("storeTarget")
     if upsell.is_file():
         merged["questions"] += json.loads(upsell.read_text(encoding="utf-8")).get("questions", [])
-    else:
-        # Fallback snapshot (app checkout): pages/questions.json is the curated
-        # projection of the canonical files. When root is the payload/ dir (the
-        # standalone app layout), the snapshot sits one level up at app/pages.
-        for cand in (root / "pages" / "questions.json",
-                     root.parent / "pages" / "questions.json",
-                     root.parent / "questions.json"):
-            if not merged["questions"] and cand.is_file():
-                merged["questions"] = json.loads(cand.read_text(encoding="utf-8")).get("questions", [])
-                break
+    if not merged["questions"]:
+        pages = pages_questions_path(root)
+        if pages is not None:
+            merged["questions"] = json.loads(pages.read_text(encoding="utf-8")).get("questions", [])
     # App-only capture questions (image-link capture) — merged into the pool so
     # the curated set can reference them even when not present in a JSON file.
-    merged["questions"] += list(APP_ONLY_QUESTIONS.values())
+    known = {q.get("id") for q in merged["questions"] if isinstance(q, dict)}
+    merged["questions"] += [q for q in APP_ONLY_QUESTIONS.values() if q["id"] not in known]
     return merged, {"questions": merged["questions"]}, store_target
 
 
@@ -453,7 +537,16 @@ def selftest() -> int:
     root = _project_root(pathlib.Path(__file__).parent)
     ok = True
     specs, _, store_target = load_specs(root)
-    if specs.get("questions"):
+    pages = pages_questions_path(root)
+    if pages is not None:
+        payload = build_pages_payload(
+            "RUNTEST", json.loads(pages.read_text(encoding="utf-8")))
+        ids = [q["id"] for q in payload["questions"]]
+        assert len(ids) == len(set(ids)), "question ids must be unique"
+        assert ids and ids[0] == "presentation_type", "first standard question must be the type-picker (presentation_type)"
+        assert all("prompt" in q and q["prompt"] for q in payload["questions"]), "every question needs a prompt"
+        print(f"[selftest] pages OK: {len(ids)} questions ({ids})")
+    elif specs.get("questions"):
         payload = build_curated_payload("RUNTEST", specs, DEFAULT_CURATED, store_target)
         ids = [q["id"] for q in payload["questions"]]
         # Cap 22 binds the set WITHOUT the conditional follow-ups. A
@@ -584,7 +677,7 @@ def main(argv=None) -> int:
                     help="question set to build (default standard, the curated "
                          "set; signature is Skill 51's SACRED 8 from "
                          "sp-8-questions.json, ported in FIX-PLAN Item 13 S8)")
-    ap.add_argument("--questions", default=",".join(DEFAULT_CURATED), help="comma-separated curated ids (standard set only)")
+    ap.add_argument("--questions", default=None, help="comma-separated curated ids (standard set only; omitted = the one question file)")
     ap.add_argument("--sp-file", default=None, help="override path to sp-8-questions.json (signature set only)")
     ap.add_argument("--out", default=None, help="write payload here (default stdout)")
     ap.add_argument("--selftest", action="store_true")
@@ -605,9 +698,33 @@ def main(argv=None) -> int:
             return 3
         payload = build_signature_payload(args.run_id, sig_spec)
     else:
-        specs, _, store_target = load_specs(root)
-        curated = [x.strip() for x in args.questions.split(",") if x.strip()]
-        payload = build_curated_payload(args.run_id, specs, curated, store_target)
+        pages = pages_questions_path(root)
+        if pages is not None and args.questions is not None:
+            # An explicit hand-made list selects rows from the one question
+            # file, in the order given; an unknown id refuses in plain words.
+            wanted = [x.strip() for x in args.questions.split(",") if x.strip()]
+            rows = {q["id"]: q for q in
+                    json.loads(pages.read_text(encoding="utf-8")).get("questions", [])}
+            unknown = [i for i in wanted if i not in rows]
+            if unknown:
+                print(f"error: --questions names {', '.join(unknown)}, which "
+                      f"are not rows in pages/questions.json", file=sys.stderr)
+                return 2
+            payload = build_pages_payload(
+                args.run_id, json.loads(pages.read_text(encoding="utf-8")))
+            payload["questions"] = [rows[i] for i in wanted]
+        elif pages is not None:
+            payload = build_pages_payload(
+                args.run_id, json.loads(pages.read_text(encoding="utf-8")))
+        else:
+            specs, _, store_target = load_specs(root)
+            wanted = args.questions if args.questions is not None else ",".join(DEFAULT_CURATED)
+            curated = [x.strip() for x in wanted.split(",") if x.strip()]
+            try:
+                payload = build_curated_payload(args.run_id, specs, curated, store_target)
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
     text = json.dumps(payload, indent=2, ensure_ascii=False)
     if args.out:
         pathlib.Path(args.out).write_text(text + "\n", encoding="utf-8")

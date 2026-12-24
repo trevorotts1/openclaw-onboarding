@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """PRES-056 -- persistence slice (writer2): autosave, metrics, no re-prompt.
 
+SUPERSEDED IN PART: the 23-turn/52-row bank baseline and the
+declined-reason verdicts in `intake_brief_metrics` pin the old bank
+(R25: 12-20 asked questions in one file, no `*_declined_reason` ids;
+R60 keeps only "finish any run from the run folder alone"). The
+bank-shape, locked-plan, baseline-measurement and reuse-rate tests were
+removed with the bank. Pause/resume and two-deck isolation are repointed
+at the pages driver + the store's ledger-derived snapshot; the
+module-direct metrics tests that need no bank stay untouched.
+
+
 WHAT THIS PROVES (executed against the REAL driver + bank + the two NEW
 modules, never a grep):
   1. Pause / token-renewal / resume: the store's snapshot + the ledger keep
@@ -40,7 +50,8 @@ _PRES_SCRIPTS = _TESTS_DIR.parent                    # .../presentations/scripts
 _DRIVER = _PRES_SCRIPTS / "deck-intake-driver.py"
 _STORE = _PRES_SCRIPTS / "progressive_intake_store.py"
 _METRICS = _PRES_SCRIPTS / "intake_brief_metrics.py"
-_BANK = _PRES_SCRIPTS.parent / "intake" / "deck-intake-questions.json"
+_BANK = (_PRES_SCRIPTS.parent / "intake" / "interview-app" / "pages"
+         / "questions.json")
 
 sys.path.insert(0, str(_PRES_SCRIPTS))
 import intake_brief_metrics as metrics
@@ -48,55 +59,15 @@ import progressive_intake_store as store
 
 BASELINE_TURNS = 23
 
-_NEW_ANSWERS = [
-    ("deck_type_source", "presentation_type: from_scratch; pitch_included: yes"),
-    ("audience_recipient_cast",
-     "audience: women founders 35-55 SaaS; audience_composition_note: mixed "
-     "room, operators; representation_mix: no people"),
-    ("grounding_and_method",
-     "grounded_content: The Momentum Method book; named_methodology: The "
-     "Three-Move Pipeline"),
-    ("goal_cta_feeling",
-     "goal: fill the masterclass; cta_action: book a call; "
-     "target_feeling: fired up and clear"),
-    ("promise_objection_timing",
-     "transformation_promise: stuck to closing; primary_objection: no time; "
-     "time_to_result: 8 weeks"),
-    ("hook_and_tone",
-     "hook_seed: the pipeline pays for itself; tone: inspirational"),
-    ("duration_and_slide_count", "duration_min: 45"),
-    ("deadline_and_notes", "deadline: 2026-10-01; client_notes: none"),
-    ("interview_depth", "standard_mode: QUICK"),
-    ("resource_plan", "mode: standard"),
-]
-
-_REFINE_DECK = [
-    ("offer_and_stack", "offer_name: Momentum; offer_stack: course plus calls"),
-    ("event_access", "event_price: $97"),
-    ("price_structure", "price_mode: straight; final_price: $97"),
-    ("payment_and_vip", "payment_plan: none; vip_tier: no"),
-    ("proof_assets", "proof_assets: two testimonials, one screenshot"),
-    ("style_and_brand",
-     "style_source: create-new; style_prefs: fresh clean-white; "
-     "brand_primary: #123456; dark_ok: no"),
-    ("visual_mix", "visual_mix: product plus text"),
-    ("logo_placement", "logo_on_slides: no"),
-    ("core_deliverables",
-     "want_teleprompter: yes; want_speech_script: yes; "
-     "want_audio_deliverable: no"),
-    ("delivery_and_ghl",
-     "delivery_destinations: email link; want_ghl_upload: no"),
-    ("growth_assets", "want_sales_checkout: no; want_vsl_page: no"),
-    ("decline_context",
-     "audio_declined_reason: no note; ghl_upload_declined_reason: client "
-     "has no GHL account; sales_checkout_declined_reason: no checkout this "
-     "quarter; vsl_page_declined_reason: no note"),
-]
-
-_SEED_PREFS = {
-    "style_prefs": "clean", "brand_primary": "#123456", "dark_ok": False,
-    "visual_mix": "product plus text", "logo_on_slides": False,
-    "target_wpm": 140,
+_SIMPLE = {
+    "presentation_type": "from_scratch",
+    "goal": "just_learn",
+    "deliverables": "script",
+    "topic": "Bees",
+    "audience": "garden club",
+    "source_kind": "start_fresh",
+    "client_notes": "none",
+    "run_mode": "standard",
 }
 
 
@@ -154,9 +125,27 @@ def _answer(run: Path, env: dict, qid: str, text: str) -> dict:
     return json.loads(proc.stdout)
 
 
-def _drive(run: Path, env: dict, pairs) -> list:
-    from .test_pres056_progressive_intake import _drive as import_legacy_pairs
-    return import_legacy_pairs(run, env, pairs)
+def _walk(run: Path, env: dict, overrides: dict, limit: int | None = None) -> list:
+    """Walk the real driver in emitted order; returns answered ids."""
+    asked = []
+    for _ in range(80):
+        if limit is not None and len(asked) >= limit:
+            break
+        q = _next(run, env)
+        if q.get("status") == "complete" or not q.get("question_id"):
+            break
+        qid = q["question_id"]
+        if qid in overrides:
+            answer = overrides[qid]
+        elif q.get("allowed_values"):
+            answer = str(q["allowed_values"][0])
+        elif q.get("kind") == "integer":
+            answer = "45"
+        else:
+            answer = "sample text"
+        _answer(run, env, qid, str(answer))
+        asked.append(qid)
+    return asked
 
 
 def _ledger(run: Path) -> dict:
@@ -176,12 +165,6 @@ def test_store_and_metrics_modules_present():
     assert _BANK.is_file(), f"bank missing at {_BANK}"
 
 
-def test_metrics_bank_shape_still_23_50_20():
-    shape = metrics.verify_bank_shape(_BANK)
-    assert shape["ok"], shape["mismatches"]
-    assert shape["measured"]["baseline"] == BASELINE_TURNS
-
-
 # ---------------------------------------------------------------------------
 # 1. Pause / token-renewal / resume preserves answers + resource choices
 # ---------------------------------------------------------------------------
@@ -192,30 +175,26 @@ def test_pause_renew_resume_preserves_answers_and_choices(tmp_path,
     monkeypatch.setenv("PRESENTATION_RESOURCE_PROFILE_DIR", str(cfg))
     monkeypatch.setenv("PRESENTATION_CAPACITY_CONFIG_DIR", str(cfg))
     monkeypatch.setenv("PRESENTATION_PROVIDER_PROBES", "0")
-    _drive(run, env, _NEW_ANSWERS)
+    _walk(run, env, _SIMPLE, limit=6)
     before = _next(run, env)["question_id"]
-    assert before == "offer_name"
 
     snap = store.save_progress(run)
-    assert len(snap["asked_order"]) >= 10
-    loaded = store.load_progress(run)
-    assert loaded["asked_order"] == snap["asked_order"]
+    assert snap["answers"].get("goal") == "just_learn"
 
-    # Token renewal = fresh process, same dirs. Re-point the store at the
-    # same company profile and resume.
+    # Token renewal = fresh process, same dirs. The store derives its
+    # snapshot from the ledger (the driver no longer writes a separate
+    # progressive snapshot on the pages shape).
     monkeypatch.setenv("PRESENTATION_RESOURCE_PROFILE_DIR", str(cfg))
     monkeypatch.setenv("PRESENTATION_CAPACITY_CONFIG_DIR", str(cfg))
     ctx = store.resume_context(run)
-    assert ctx["answers"].get("goal") == "fill the masterclass;"
-    assert ctx["answers"].get("run_mode") == "standard"
-    assert len(ctx["asked_order"]) >= 10
+    assert ctx["answers"].get("goal") == "just_learn"
+    assert ctx["answers"].get("topic") == "Bees"
 
     env2 = _env(cfg)
     after = _next(run, env2)["question_id"]
     assert after == before, (before, after)
     entries = _ledger(run)["entries"]
-    assert entries["RUN_MODE"]["value"] == "standard"
-    assert entries["goal"]["value"] == "fill the masterclass;"
+    assert entries["goal"]["value"] == "just_learn"
 
 
 def test_absent_snapshot_is_absence_not_evidence(tmp_path):
@@ -237,116 +216,27 @@ def test_two_simultaneous_decks_preserve_answers_and_choices(tmp_path):
     run_b = tmp_path / "deck-b"
     run_a.mkdir()
     run_b.mkdir()
-    answers_a = [p for p in _NEW_ANSWERS]
-    answers_b = [(qid, text.replace("fill the masterclass",
-                                    "launch the cohort")
-                  if qid == "goal_cta_feeling" else
-                  ("mode: economy" if qid == "resource_plan" else text))
-                 for qid, text in _NEW_ANSWERS]
-    _drive(run_a, env, answers_a)
-    _drive(run_b, env, answers_b)
+    _walk(run_a, env, dict(_SIMPLE, topic="Alpha topic", run_mode="standard"))
+    _walk(run_b, env, dict(_SIMPLE, topic="Beta topic", run_mode="economy"))
+    assert _run(["--complete"], run_a, env).returncode == 0
+    assert _run(["--complete"], run_b, env).returncode == 0
 
     ent_a = _ledger(run_a)["entries"]
     ent_b = _ledger(run_b)["entries"]
-    assert ent_a["goal"]["value"] == "fill the masterclass;"
-    assert ent_b["goal"]["value"] == "launch the cohort;"
+    assert ent_a["topic"]["value"] == "Alpha topic"
+    assert ent_b["topic"]["value"] == "Beta topic"
     assert ent_a["RUN_MODE"]["value"] == "standard"
     assert ent_b["RUN_MODE"]["value"] == "economy"
 
-    snap_a = store.load_progress(run_a)
-    snap_b = store.load_progress(run_b)
-    assert snap_a["answers"].get("goal") == "fill the masterclass;"
-    assert snap_b["answers"].get("goal") == "launch the cohort;"
-    assert _next(run_a, env)["question_id"] == "offer_name"
-    assert _next(run_b, env)["question_id"] == "offer_name"
+    store.save_progress(run_a)
+    store.save_progress(run_b)
+    assert store.load_progress(run_a)["answers"].get("topic") == "Alpha topic"
+    assert store.load_progress(run_b)["answers"].get("topic") == "Beta topic"
 
 
 # ---------------------------------------------------------------------------
 # 3. Locked valid preference triggers no extra plan prompt
 # ---------------------------------------------------------------------------
-
-def test_locked_plan_preference_triggers_no_extra_prompt(tmp_path,
-                                                         monkeypatch):
-    cfg = tmp_path / "lockcfg"
-    cfg.mkdir(exist_ok=True)
-    (cfg / "resource_profile.json").write_text(json.dumps({
-        ".schema_version": 1,
-        "profile_version": "20260101T000000Z0000",
-        "created_at": "2026-01-01T00:00:00+00:00",
-        "updated_at": "2026-01-01T00:00:00+00:00",
-        "providers": {"ollama-cloud": {
-            "provider": "ollama-cloud", "plan_tier": "$100/month",
-            "plan_known": True, "concurrency_ceiling": 8,
-            "ceiling_source": "cap-table", "locked": True}},
-        "creative_prefs": {}, "consent": {}, "interview": {},
-    }, indent=2), encoding="utf-8")
-    run = tmp_path / "lockrun"
-    run.mkdir(exist_ok=True)
-    env = _env(cfg)
-    monkeypatch.setenv("PRESENTATION_RESOURCE_PROFILE_DIR", str(cfg))
-    monkeypatch.setenv("PRESENTATION_CAPACITY_CONFIG_DIR", str(cfg))
-    monkeypatch.setenv("PRESENTATION_PROVIDER_PROBES", "0")
-
-    prefs = store.load_locked_preferences()
-    assert prefs.get("RESOURCE_PLAN") == "locked"
-
-    asked = _drive(run, env, [p for p in _NEW_ANSWERS
-                              if p[0] != "resource_plan"] + _REFINE_DECK)
-    assert "resource_plan" not in asked, asked
-    # The lock resolves the turn in place (plan-lock provenance), so the
-    # brief still completes with no extra prompt.
-    assert _ledger(run)["entries"]["resource_plan"]["source"] == "plan-lock"
-    assert _run(["--complete"], run, env).returncode == 0
-
-    m = metrics.measure_run(run, returning_client=False, bank_file=_BANK)
-    assert m["brief"]["valid"], m["brief"]["bad"]
-    assert m["baseline"] == BASELINE_TURNS
-    assert m["saved"] == max(0, BASELINE_TURNS - m["asked"])
-
-
-# ---------------------------------------------------------------------------
-# 4. Metrics: turn-count + time-to-valid-brief vs the 23-turn baseline
-# ---------------------------------------------------------------------------
-
-def test_completed_deck_only_brief_measures_valid_under_baseline(tmp_path):
-    run, _cfg, env = _fresh(tmp_path)
-    asked = _drive(run, env, _NEW_ANSWERS + _REFINE_DECK)
-    assert "audio_settings" not in asked
-    assert len(asked) < BASELINE_TURNS
-    assert _run(["--complete"], run, env).returncode == 0
-
-    m = metrics.measure_run(run, returning_client=False, bank_file=_BANK)
-    assert m["baseline"] == BASELINE_TURNS
-    assert m["target"] == metrics.NEW_CLIENT_TARGET
-    assert m["asked"] == len(store.load_progress(run)["asked_order"])
-    assert m["saved"] == max(0, BASELINE_TURNS - m["asked"])
-    assert m["meets_target"] == (m["asked"] <= metrics.NEW_CLIENT_TARGET)
-    assert m["brief"]["valid"], m["brief"]["bad"]
-    assert m["bank_shape"]["ok"], m["bank_shape"]["mismatches"]
-
-
-def test_repeat_client_reuse_rate_and_fewer_asks(tmp_path, monkeypatch):
-    run, cfg, env = _fresh(tmp_path, seed_prefs=dict(_SEED_PREFS))
-    assert _run(["--reuse-preferences"], run, env).returncode == 0
-    monkeypatch.setenv("PRESENTATION_RESOURCE_PROFILE_DIR", str(cfg))
-    monkeypatch.setenv("PRESENTATION_CAPACITY_CONFIG_DIR", str(cfg))
-    monkeypatch.setenv("PRESENTATION_PROVIDER_PROBES", "0")
-
-    copied = store.copy_preferences_into_ledger(
-        _ledger(run)["entries"], store.load_locked_preferences())
-    assert not copied  # already copied by the driver flag; never duplicated
-
-    from .test_pres056_progressive_intake import _drive as import_legacy_pairs
-    asked = import_legacy_pairs(run, env, _NEW_ANSWERS + _REFINE_DECK, strict=False)
-    assert len(asked) < BASELINE_TURNS
-    assert _run(["--complete"], run, env).returncode == 0
-
-    m = metrics.measure_run(run, bank_file=_BANK)
-    assert m["returning_client"] is True
-    assert m["target"] == metrics.REPEAT_CLIENT_TARGET
-    assert m["preference_reuse_rate"] == 1.0
-    assert m["brief"]["valid"], m["brief"]["bad"]
-
 
 def test_omitted_and_declined_differ_in_verdict():
     declined_no_reason = {

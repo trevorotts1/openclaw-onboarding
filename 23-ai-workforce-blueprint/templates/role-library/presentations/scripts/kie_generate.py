@@ -49,17 +49,19 @@ INTENTIONAL DIVERGENCE FROM THE PRESENTATION-RENDER TWIN (same text is in the tw
     images, with no Presentations run directory and no nonce, and the nonce check imports
     build_deck.py, which does not sit beside the twin. Porting the gate would make every
     Skill 06 call exit 2.
-  * This copy submits and polls through kie_tasks.py (no initial wait, round-robin every
-    60 seconds, 6,000 second deadline). The twin keeps its own wave submit, a 5 minute wait
-    after the last submit, then serial 60 second polls for up to 100 passes, because no
-    kie_tasks.py sits beside it.
+  * This copy submits and polls through kie_tasks.py (round-robin: one pass looks at every
+    open task, first look at once, then every 5 seconds, 6,000 second deadline). The twin keeps
+    its own submit loop and its own round-robin poll loop, first look at once and then every
+    5 seconds, because no kie_tasks.py sits beside it.
 The result download is an authenticated GET (Bearer + browser User-Agent, http(s) only), identical in both
 copies and to build_deck.download_image (FIX-4; a plain GET returned HTTP 403 live).
 Limits and rates shared by every KIE skill: 07-kie-setup/references/kie-common-rules.md.
 
-RATE CAP: at most 20 createTask requests per rolling 10 seconds. This script submits
-          through kie_tasks.py, which spaces submits to that ceiling (the twin submits in
-          waves of 20 with a 10-second sleep between waves).
+RATE CAP: KIE allows 20 new generation requests per rolling 10 seconds for the whole account.
+          Every submit waits for a turn at the shared counter every skill uses
+          (shared-utils/kie_counter.py, through presentation_job.governor). The twin does the same.
+LOOKS:    each task is looked at 5 seconds after it is sent, then every 5 seconds; one pass looks at
+          every open task and each picture is saved as soon as it is ready.
 
 ENDPOINTS (VERIFIED 2026-06-16, live 200):
     Submit:  POST https://api.kie.ai/api/v1/jobs/createTask
@@ -130,12 +132,15 @@ MODEL_T2I, MODEL_I2I = _image_models()  # catalog-resolved import-time snapshot
 ASPECT_RATIO = "16:9"
 RESOLUTION   = "2K"
 
-RATE_CAP_REQUESTS = 20
-RATE_CAP_WINDOW_S = 10
+INITIAL_POLL_WAIT_S = 5     # first look 5 s after a submit (spec 02 R19)
+POLL_INTERVAL_S     = 5     # then every 5 s; one pass looks at all open tasks
+MAX_POLL_PASSES     = 1200  # 1200 passes at 5 s = 100 minutes
 
-INITIAL_POLL_WAIT_S = 300   # 5 minutes after final submit
-POLL_INTERVAL_S     = 60
-MAX_POLL_PASSES     = 100
+
+def _kie_limits():
+    """(starts allowed, window seconds) from the ONE shared counter - never typed in here."""
+    from presentation_job import governor as _g
+    return _g.KIE_MAX, int(_g.KIE_WINDOW_S)
 
 
 # ---------------------------------------------------------------------------
@@ -325,10 +330,12 @@ def _is_placeholder_value(value: str) -> bool:
 
 
 class RateLimited(Exception):
-    """HTTP 429 from KIE.ai — transient throttling, bounded retry only. Raised
-    by _http_json so the shared lifecycle (kie_tasks) can back off per task
-    without treating it as a terminal failure. PRES-032: a 429 is never silent
-    and never unbounded (KIE_SUBMIT_MAX_429 / max_429_streak bound it)."""
+    """KIE said 429: outside the reply as HTTP 429, or inside the body `code` of
+    an HTTP 200. It did NOT run and is not queued; send it again later."""
+
+
+class CreditsOut(RuntimeError):
+    """KIE said 402: the account's credits are out (a person decides what next)."""
 
 
 class AuthError(Exception):
@@ -355,7 +362,7 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             raw = resp.read().decode()
-            return json.loads(raw)
+            reply = json.loads(raw)
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
             # PERMANENT auth failure (FIX-6): never transient, never retried.
@@ -368,9 +375,9 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
                 "locked/rate-blocked by the provider."
             ) from exc
         if exc.code == 429:
-            # PRES-032: transient throttling — bounded retry by the caller,
-            # never a silent hang, never unlimited.
             raise RateLimited(f"HTTP 429 {method} {url}") from exc
+        if exc.code == 402:
+            raise CreditsOut(f"HTTP 402 {method} {url}: KIE credits are out") from exc
         body_text = exc.read().decode(errors="replace")
         raise RuntimeError(
             f"HTTP {exc.code} {method} {url}\n"
@@ -379,6 +386,17 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
             "you have wired the DEAD endpoint. This script only uses /api/v1/jobs/createTask.\n"
             "Check your call site."
         ) from exc
+    # KIE answers HTTP 200 and still puts 429, 402, 401 or 403 in the body `code`. Always read it.
+    _body_code = reply.get("code") if isinstance(reply, dict) else None
+    if _body_code == 429:
+        raise RateLimited(f"KIE code 429 {method} {url}")
+    if _body_code == 402:
+        raise CreditsOut(f"KIE code 402 {method} {url}: KIE credits are out")
+    if _body_code in (401, 403):
+        raise AuthError(
+            f"KIE code {_body_code} {method} {url}\nResponse: {json.dumps(reply)}\n"
+            "Permanent auth failure — do NOT re-submit.")
+    return reply
 
 
 def _expected_ratio_and_minwidth(slide: dict):
@@ -679,9 +697,18 @@ def main():
     # because the call below passes governor="auto".
     import kie_tasks as _lifecycle
 
+    _gov = _lifecycle.governor_for(Path(__file__).resolve().parent)
+
+    def _tell(code):
+        tell = getattr(_gov, "kie_answer", None)
+        if tell is not None:
+            tell(code, key=api_key)
+
+    _cap, _window = _kie_limits()
     print(f"\n=== KIE.ai generate — {len(slides)} slides ===")
     print(f"Submit endpoint: {CREATE_URL}")
-    print(f"Rate cap: {RATE_CAP_REQUESTS} per {RATE_CAP_WINDOW_S}s\n")
+    print(f"Rate cap: {_cap} per {_window}s, the shared counter every skill uses; first look "
+          f"{INITIAL_POLL_WAIT_S}s, then every {POLL_INTERVAL_S}s\n")
 
     # The lifecycle state lives beside renders_dir (one dir per run/artifact
     # for the CLI; builders pass their own run-scoped dir — see run_kie_tasks).
@@ -733,9 +760,38 @@ def main():
         )
         out_path = renders_dir / f"{slide_name}.png"
 
-        def _make_submit(s=slide):
+        def _make_submit(s=slide, out=out_path, name=slide_name):
             def _go():
-                return _submit_slide(s, api_key)
+                _serve_due_looks()
+                while True:
+                    try:
+                        task_id = _submit_slide(s, api_key)
+                    except RateLimited:
+                        _tell(429)
+                        # Back to the FRONT of the shared line for the retry
+                        # (spec 02 R18), looking at due tasks while it waits.
+                        # The lifecycle already took this attempt's turn, so
+                        # this front turn is the retry attempt's own turn.
+                        try:
+                            lease = _gov.acquire(
+                                "kie", n=1, timeout_s=600.0, poll=False,
+                                kind="slide", front=True, key=api_key,
+                                sleep=_look_and_rest)
+                            _gov.release(lease)
+                        except TypeError:
+                            time.sleep(POLL_INTERVAL_S)
+                        continue
+                    except AuthError:
+                        _tell(401)
+                        raise
+                    except CreditsOut:
+                        _tell(402)
+                        raise
+                    _tell(200)
+                    early_pending[task_id] = {
+                        "slide": name, "out_path": out,
+                        "next": time.time() + INITIAL_POLL_WAIT_S}
+                    return task_id
             return _go
 
         lifecycle_tasks.append({
@@ -746,9 +802,65 @@ def main():
         })
 
     def _poll_once(task_id: str) -> dict:
-        return poll_task_once(task_id, api_key)
+        try:
+            return poll_task_once(task_id, api_key)
+        except RateLimited:
+            _tell(429)
+            raise
+        except AuthError:
+            _tell(401)
+            raise
+        except CreditsOut:
+            _tell(402)
+            raise
+
+    # Early looks (spec 02 R19, row U4-AT19): kie_tasks submits every slide
+    # before it polls, and its governor waits take no sleeper, so this copy
+    # looks at due tasks itself — before each later submit and while a 429
+    # retry waits at the front. A ready picture is saved at once; the lifecycle
+    # then finds it already on disk and copies it instead of downloading again.
+    early_pending: dict = {}   # taskId -> {"slide", "out_path", "next"}
+    early_done: set = set()
+
+    def _serve_due_looks() -> None:
+        now = time.time()
+        for tid, st in list(early_pending.items()):
+            if st["next"] > now:
+                continue
+            try:
+                status = _poll_once(tid)
+            except Exception:  # noqa: BLE001 — the lifecycle tells/fails it in its own poll pass
+                early_pending.pop(tid, None)
+                continue
+            st["next"] = time.time() + POLL_INTERVAL_S
+            if (status or {}).get("state") != "success":
+                continue
+            tmp_path = st["out_path"].parent / (st["out_path"].name + ".early-part")
+            try:
+                _download(status.get("result_url"), tmp_path, api_key)
+                _verify_downloaded(tmp_path, st["slide"])
+                os.replace(str(tmp_path), str(st["out_path"]))
+            except Exception:  # noqa: BLE001 — leave the file to the lifecycle pass
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                early_pending.pop(tid, None)
+                continue
+            early_done.add(st["slide"])
+            early_pending.pop(tid, None)
+
+    def _look_and_rest(seconds: float) -> None:
+        _serve_due_looks()
+        time.sleep(seconds)
 
     def _download_to(url: str, tmp_path: Path) -> None:
+        name = Path(tmp_path).name
+        slide_name = name[:-len(".png.part")] if name.endswith(".png.part") else None
+        done_path = renders_dir / f"{slide_name}.png" if slide_name else None
+        if slide_name in early_done and done_path is not None and done_path.is_file():
+            tmp_path.write_bytes(done_path.read_bytes())
+            return
         _download(url, tmp_path, api_key)
 
     try:
@@ -768,8 +880,10 @@ def main():
                                str(MAX_POLL_PASSES * POLL_INTERVAL_S))),
             governor="auto",
             scripts_dir=Path(__file__).resolve().parent,
-            submit_wave_cap=RATE_CAP_REQUESTS,
-            submit_wave_window_s=float(RATE_CAP_WINDOW_S),
+            # No local count: the shared KIE counter (via the governor) is the pace.
+            submit_wave_cap=0, submit_wave_window_s=0.0,
+            # A 429 never fails a slide (spec 02 R18): it is sent again until it goes.
+            max_429_streak=float("inf"), max_submit_429_streak=float("inf"),
         )
     except _lifecycle.FatalAuth as exc:
         # FIX-6 preserved: a 401/403 is PERMANENT — abort the run now with one

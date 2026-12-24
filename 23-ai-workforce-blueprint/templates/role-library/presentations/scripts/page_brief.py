@@ -103,9 +103,10 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 # ---------------------------------------------------------------------------
 # Exit codes (mirroring the sibling builders' vocabulary)
@@ -176,8 +177,7 @@ TOPIC_KEYS = ("topic", "deck_topic", "presentation_topic", "subject")
 MUST_SUPPLY = "CLIENT_MUST_SUPPLY"
 
 
-class BriefError(RuntimeError):
-    """A fail-closed brief failure (message names the refusing gate)."""
+from signature_page_brief import BriefError  # noqa: E402
 
 
 class BriefValidationError(BriefError):
@@ -1345,6 +1345,305 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"{page}: {rec['outcome'].upper()}: "
                   f"{rec.get('detail', '')}", file=sys.stderr)
     return code
+
+
+# ---------------------------------------------------------------------------
+# Signature pages hand-off (R35, AT35)
+# ---------------------------------------------------------------------------
+# Skills 71, 79 and 82 each carry a small reader (scripts/read_page_brief.py).
+# A run that picked Signature pages hands one compact brief to each skill's
+# work folder: working/skills/<skill>/page-brief.json. The hand-off is live
+# only when all three reader files are present; before that the plan screen
+# shows Simple pages only. Nothing here publishes or spends.
+
+from signature_page_brief import (  # noqa: E402
+    SIGNATURE_BRIEF_NAME,
+    SIGNATURE_BRIEF_SCHEMA,
+    SIGNATURE_BRIEF_VERSION,
+    SIGNATURE_SKILLS,
+    SIGNATURE_SKILL_OUTPUTS,
+    SIGNATURE_SKILL_PAGES,
+    SIGNATURE_WORK_REL,
+    read_skill_page_brief,
+    validate_signature_page_brief,
+)
+SKILL_READER_NAME = "read_page_brief.py"
+PAGE_CHOICE_LABELS = {
+    "simple": "Simple pages",
+    "signature": "Signature pages (stronger, a little longer)",
+}
+_PAGE_LANES = (("sales", "sales_page"), ("checkout", "checkout_page"), ("vsl", "vsl_page"))
+
+
+def _skills_repo_root(repo_root=None) -> Optional[Path]:
+    if repo_root is not None:
+        return Path(repo_root)
+    here = Path(__file__).resolve()
+    for folder in (here, *here.parents):
+        if all((folder / skill).is_dir() for skill, _page, _out in SIGNATURE_SKILLS):
+            return folder
+    return None
+
+
+def signature_pages_live(repo_root=None) -> bool:
+    """True only when all three small reader files are on disk: the hand-off is live."""
+    root = _skills_repo_root(repo_root)
+    if root is None:
+        return False
+    return all((root / skill / "scripts" / SKILL_READER_NAME).is_file()
+               for skill, _page, _out in SIGNATURE_SKILLS)
+
+
+def signature_ready_flags(run_dir=None, repo_root=None) -> List[str]:
+    """The helper readiness flags the plan screen reads. Empty before the hand-off is live."""
+    return ["signature_pages"] if signature_pages_live(repo_root) else []
+
+
+def _norm_page_choice(value: Any) -> str:
+    text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if text in ("signature", "signature_page", "signature_pages"):
+        return "signature"
+    if text in ("simple", "simple_page", "simple_pages"):
+        return "simple"
+    return ""
+
+
+def _run_plan_docs(run_dir) -> Dict[str, Any]:
+    root = Path(run_dir)
+    return {
+        "run": _read_json(root / "RUN.json"),
+        "intake": _read_json(root / "plan" / "intake.json"),
+        "offer": _read_json(root / "plan" / "offer.json"),
+        "outline": _read_json(root / "plan" / "outline.json"),
+        "sp": _read_json(root / "plan" / "sp_intake.json"),
+    }
+
+
+def _brief_text(value: Any, limit: int = 2000) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return "; ".join(part for part in (_brief_text(item, limit) for item in value) if part)
+    if isinstance(value, Mapping):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return str(value).strip()[:limit]
+
+
+def _brief_list(value: Any) -> List[str]:
+    if isinstance(value, str):
+        parts = [part.strip(" -*\t") for part in re.split(r"[\n;]+", value)]
+        return [part for part in parts if part]
+    if isinstance(value, (list, tuple)):
+        return [text for text in (_brief_text(item, 500) for item in value) if text]
+    return []
+
+
+def _first_value(sources: Sequence[Any], keys: Sequence[str]) -> Any:
+    for src in sources:
+        if isinstance(src, Mapping):
+            for key in keys:
+                value = src.get(key)
+                if value not in (None, "", [], {}):
+                    return value
+    return None
+
+
+def _first_text(sources: Sequence[Any], keys: Sequence[str], limit: int = 2000) -> str:
+    return _brief_text(_first_value(sources, keys), limit)
+
+
+def _docs_parts(docs: Mapping[str, Any]):
+    intake = docs["intake"]
+    sp = docs["sp"]
+    brief_in = intake.get("deck_brief") if isinstance(intake.get("deck_brief"), Mapping) else {}
+    answers = sp.get("answers") if isinstance(sp.get("answers"), Mapping) else {}
+    pre = intake.get("pre_presentation_capture") if isinstance(intake.get("pre_presentation_capture"), Mapping) else {}
+    return intake, brief_in, answers, pre
+
+
+def _run_offer(docs: Mapping[str, Any]) -> Dict[str, Any]:
+    intake, brief_in, answers, _pre = _docs_parts(docs)
+    offer_doc = docs["offer"]
+    raw = offer_doc.get("offer") if isinstance(offer_doc.get("offer"), Mapping) else {}
+    sources = (raw, offer_doc, brief_in, intake, answers)
+    return {
+        "name": _first_text(sources, ("name", "offer_name", "offer_title", "offer_product", "OFFER_NAME", "q7"), 400),
+        "price": _first_text(sources, ("price", "final_price", "FINAL_PRICE", "price_display"), 120),
+        "promise": _first_text(sources, ("promise", "transformation_promise", "TRANSFORMATION_PROMISE"), 800),
+        "what_you_get": _brief_list(_first_value(sources, ("what_you_get", "stack", "what_buyer_gets", "OFFER_STACK"))),
+        "proof": _brief_list(_first_value(sources, ("proof", "proof_assets", "PROOF_ASSETS"))),
+        "guarantee": _first_text(sources, ("guarantee", "GUARANTEE"), 600),
+        "close": _first_text(sources, ("close", "CLOSE"), 600),
+    }
+
+
+def _run_brand(docs: Mapping[str, Any]) -> Dict[str, Any]:
+    intake, brief_in, answers, _pre = _docs_parts(docs)
+    sources = (intake, brief_in, answers)
+    brand: Dict[str, Any] = {}
+    raw = intake.get("brand")
+    if isinstance(raw, Mapping):
+        for key, value in raw.items():
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool) and _brief_text(value):
+                brand[key] = _brief_text(value, 400)
+    mapping = {
+        "primary": ("brand_primary", "BRAND_PRIMARY", "brand_color_primary"),
+        "secondary": ("brand_secondary", "BRAND_SECONDARY", "brand_color_secondary"),
+        "accent": ("brand_accent", "BRAND_ACCENT", "brand_color_accent"),
+        "logo": ("logo", "LOGO", "brand_logo"),
+    }
+    for key, keys in mapping.items():
+        value = _first_text(sources, keys, 400)
+        if value and key not in brand:
+            brand[key] = value
+    return brand
+
+
+def _signature_sources(run_dir: Path) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    for name in ("RUN.json", "plan/intake.json", "plan/offer.json", "plan/outline.json", "plan/sp_intake.json"):
+        path = run_dir / name
+        if path.is_file():
+            out.append({"path": name, "sha256": _sha256_file(path)})
+    return out
+
+
+def signature_pages_choice(run_dir, repo_root=None) -> Dict[str, Any]:
+    """What the plan screen shows: Simple pages only until live; for sellers,
+    Signature pages picked first and Simple pages one tap away once live."""
+    live = signature_pages_live(repo_root)
+    root = Path(run_dir)
+    docs = _run_plan_docs(root)
+    run = docs["run"]
+    intake, brief_in, answers, pre = _docs_parts(docs)
+    asked = [str(lane) for lane in (run.get("asked") or [])]
+    goal = _first_text((intake, brief_in, answers), ("goal", "objective", "cta_action", "CTA_ACTION", "q4"), 300).lower()
+    goal = re.sub(r"[^a-z0-9]+", "_", goal).strip("_")
+    selling = ("buy_offer" in goal or any(lane in asked for _role, lane in _PAGE_LANES)
+               or _norm_page_choice(intake.get("pages_kind")) == "signature")
+    for src in (intake, brief_in, answers, pre):
+        if isinstance(src, Mapping):
+            for key in ("want_sales_checkout", "want_vsl_page", "WANT_SALES_CHECKOUT", "WANT_VSL_PAGE"):
+                if str(src.get(key) or "").strip().lower() in ("yes", "true", "1"):
+                    selling = True
+    explicit = _norm_page_choice(run.get("pages"))
+    if not explicit and run.get("signature_pages") is True:
+        explicit = "signature"
+    if not explicit:
+        explicit = _norm_page_choice(intake.get("pages_kind"))
+    if not live:
+        return {"live": False, "selling": bool(selling), "choices": ["simple"], "picked": "simple",
+                "recommended": "simple", "other": None,
+                "labels": {"simple": PAGE_CHOICE_LABELS["simple"]}, "ready": []}
+    recommended = "signature" if selling else "simple"
+    picked = explicit or recommended
+    return {"live": True, "selling": bool(selling), "choices": ["simple", "signature"],
+            "picked": picked, "recommended": recommended,
+            "other": "simple" if picked == "signature" else "signature",
+            "labels": dict(PAGE_CHOICE_LABELS), "ready": ["signature_pages"]}
+
+
+def build_signature_page_brief(run_dir, skill: str) -> Dict[str, Any]:
+    """One compact run brief for one Signature skill work folder. Reads plan/ and RUN.json only."""
+    if skill not in SIGNATURE_SKILL_PAGES:
+        raise BriefError("that page brief belongs to a different skill")
+    root = Path(run_dir)
+    docs = _run_plan_docs(root)
+    run, intake, outline = docs["run"], docs["intake"], docs["outline"]
+    intake, brief_in, answers, _pre = _docs_parts(docs)
+    offer = _run_offer(docs)
+    if not offer["name"]:
+        raise BriefError("the run has no offer yet, so the page brief is not ready to hand over")
+    run_id = _brief_text(run.get("run")) or root.name
+    title = _first_text((run, docs["offer"], outline, intake), ("title",), 400) or "Your presentation"
+    raw_slug = _brief_text(intake.get("deck_slug") or run.get("deck_slug") or run_id)
+    deck_slug = re.sub(r"[^a-z0-9]+", "-", raw_slug.lower()).strip("-") or "presentation"
+    company = (_first_text((intake, docs["offer"], offer), ("company", "business_name", "client_name", "COMPANY"), 400)
+               or offer["name"])
+    asked = [str(lane) for lane in (run.get("asked") or [])]
+    pages = [role for role, lane in _PAGE_LANES if lane in asked] or ["sales", "checkout"]
+    brief: Dict[str, Any] = {
+        "schema": SIGNATURE_BRIEF_SCHEMA,
+        "schema_version": SIGNATURE_BRIEF_VERSION,
+        "brief_id": "%s-%s-brief" % (deck_slug, skill.split("-", 1)[0]),
+        "skill": skill,
+        "page": SIGNATURE_SKILL_PAGES[skill],
+        "output": SIGNATURE_SKILL_OUTPUTS[skill],
+        "run_id": run_id,
+        "deck_slug": deck_slug,
+        "title": title,
+        "company": company,
+        "audience_topic": {
+            "audience": _first_text((intake, brief_in, answers), ("audience", "who_for", "AUDIENCE", "q3"), 1000),
+            "topic": _first_text((intake, brief_in, answers), ("topic", "topic_answer", "subject", "TOPIC", "q1"), 1000),
+        },
+        "goal": _first_text((intake, brief_in, answers), ("goal", "objective", "cta_action", "CTA_ACTION", "q4"), 400),
+        "offer": offer,
+        "brand": _run_brand(docs),
+        "page_set": {"shared_funnel": True, "pages_elected": pages, "this_page": SIGNATURE_SKILL_PAGES[skill]},
+        "publish": {"draft_first": True, "may_publish": False},
+        "provenance": {
+            "run_id": run_id, "deck_slug": deck_slug,
+            "emitter": "scripts/page_brief.py signature pages hand-off",
+            "source_artifacts": _signature_sources(root),
+        },
+    }
+    errors = validate_signature_page_brief(brief)
+    if errors:
+        raise BriefValidationError(errors)
+    return brief
+
+
+def _save_brief_json(path: Path, data: dict) -> Path:
+    import tempfile
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    fd, part = tempfile.mkstemp(dir=str(path.parent), prefix=".", suffix=".part")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(part, path)
+    except BaseException:
+        try:
+            Path(part).unlink()
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def skill_work_dir(run_dir, skill: str) -> Path:
+    """The skill's work folder inside the run folder."""
+    if skill not in SIGNATURE_SKILL_PAGES:
+        raise BriefError("that page brief belongs to a different skill")
+    root = Path(run_dir).resolve()
+    folder = root / SIGNATURE_WORK_REL / skill
+    if root not in folder.parents:
+        raise BriefError("the work folder is not inside the run folder")
+    return folder
+
+
+def hand_off_signature_pages(run_dir, repo_root=None) -> Dict[str, Any]:
+    """Put the run's page brief in Skills 71, 79 and 82 work folders when Signature pages is picked."""
+    choice = signature_pages_choice(run_dir, repo_root)
+    if not choice["live"]:
+        return {"status": "not_live", "written": [], "briefs": []}
+    if choice["picked"] != "signature":
+        return {"status": "simple_pages", "written": [], "briefs": []}
+    root = Path(run_dir).resolve()
+    written: List[str] = []
+    briefs: List[Dict[str, Any]] = []
+    for skill, page, _out in SIGNATURE_SKILLS:
+        brief = build_signature_page_brief(root, skill)
+        target = skill_work_dir(root, skill) / SIGNATURE_BRIEF_NAME
+        _save_brief_json(target, brief)
+        rel = str(target.relative_to(root))
+        written.append(rel)
+        briefs.append({"skill": skill, "page": page, "file": rel, "sha256": _sha256_file(target)})
+    return {"status": "handed_off", "written": written, "briefs": briefs}
 
 
 # ---------------------------------------------------------------------------
