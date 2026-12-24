@@ -14,6 +14,9 @@ in code.
     parse_sheet / make_map / check_map / check_map_matches / check_agreement / save_map
                                           R-SONG-6  the delivery map, sound/delivery.json, and one
                                                     sound/delivery-NN.json per landed lyric sheet
+    one_long_scene / strip_mark           R-VID-4   the writer's ONE LONG SCENE answer marks one
+                                                    part of the map as one long scene (no mark on
+                                                    a missing or strange answer)
     lyrics_brief(seconds)                 the lyric writer's brief: sheet rules and counts
     takes_per_request / requests_needed / build_request / check_request / select_takes
                                           R-SONG-7  V6_1, variety 1, enough requests for 3 takes
@@ -41,6 +44,7 @@ SOUND = "sound"
 MAP_FILE = "sound/delivery.json"
 TAKES_FILE = "sound/takes.json"
 SUNO_ENTRY = "suno-generate"
+MARK = "ONE LONG SCENE:"   # R-VID-4: the lyric writer's one-line answer naming the long-scene part
 
 _SHEETS = {}
 
@@ -247,12 +251,34 @@ def check_tags(text):
     return bad
 
 
+def strip_mark(text):
+    """The lyric sheet without the writer's ONE LONG SCENE answer line: what Suno is sent."""
+    return "\n".join(line for line in str(text or "").splitlines()
+                     if not line.strip().upper().startswith(MARK))
+
+
+def one_long_scene(parts, text):
+    """R-VID-4, R-SONG-6: the part the writer named as one long scene, or None. One answer line
+    whose name is exactly one of the sheet's parts; none, several lines or any other answer mean
+    no mark, never an error."""
+    answers = [line.strip()[len(MARK):].strip() for line in str(text or "").splitlines()
+               if line.strip().upper().startswith(MARK)]
+    if len(answers) != 1:
+        return None
+    said = answers[0].strip("[]().,\"' ").lower()
+    names = [str(p.get("name") or p.get("tag") or "").strip() for p in parts or ()]
+    hits = [name for name in names if said and said in {
+        name.lower(), _tag_base(name).lower(), ("spoken " + _tag_base(name)).lower()}]
+    return hits[0] if len(hits) == 1 else None
+
+
 def parse_sheet(text):
-    """The parts of a lyric sheet in order: name, tag, delivery, lines. [End] closes the song."""
+    """The parts of a lyric sheet in order: name, tag, delivery, lines. [End] closes the song.
+    The writer's ONE LONG SCENE answer line is not a lyric line and is skipped."""
     parts, cur = [], None
     for raw in str(text or "").splitlines():
         line = raw.strip()
-        if not line:
+        if not line or line.upper().startswith(MARK):
             continue
         if line.startswith("[") and line.endswith("]"):
             inner = line[1:-1].strip()
@@ -366,7 +392,10 @@ def lyrics_brief(seconds=None, change=""):
             "Spoken lines are plain sentences the way a person talks, %d words or fewer each, "
             "no rhyme needed." % lines["spoken_words_max"],
             "The chorus is written out in full each time, and the chorus is always sung.",
-            "A part is all spoken or all sung, never mixed inside one part."]
+            "A part is all spoken or all sung, never mixed inside one part.",
+            "One long scene: when one part of the story is one long scene that runs across a cut "
+            "between two pieces, end the sheet with one line, ONE LONG SCENE: <part name>, naming "
+            "a part name that appears once, or ONE LONG SCENE: none."]
     if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
         rows.append("This song is %g seconds long: write %d choruses in full, about %g sung "
                     "words or %g spoken words in all."
@@ -421,16 +450,29 @@ def check_map(doc):
         if ps is not None and (not isinstance(ps, (int, float)) or isinstance(ps, bool) or ps < 0):
             bad.append("part %d (%s) planned_seconds is not a number of seconds: %r"
                        % (i, name, ps))
+        if part.get("long_scene") is not None and part["long_scene"] is not True:
+            bad.append("part %d (%s) long_scene is not true" % (i, name))
         base = _tag_base(name)
         if re.match(r"^Chorus\b", base, re.I) and deliveries != {"sung"}:
             bad.append("part %d (%s): the chorus is always sung" % (i, name))
         bad.extend("part %d: %s" % (i, p) for p in check_tag(name))
+    marked = [str(p.get("name") or "").strip() for p in parts
+              if isinstance(p, dict) and p.get("long_scene") is True]
+    if len(marked) > 1:
+        bad.append("only one part is one long scene (R-VID-4): %s" % ", ".join(marked))
     return _dedupe(bad)
 
 
-def make_map(parts_or_text, seconds=None):
-    """R-SONG-6: the delivery map for a sheet or its parts. Raises SongError if it breaks a rule."""
-    parts = parse_sheet(parts_or_text) if isinstance(parts_or_text, str) else list(parts_or_text)
+def make_map(parts_or_text, seconds=None, long_scene=None):
+    """R-SONG-6, R-VID-4: the delivery map for a sheet or its parts. Raises SongError if it
+    breaks a rule. The part named by `long_scene` (for text: by the writer's ONE LONG SCENE
+    answer) is marked one long scene."""
+    if isinstance(parts_or_text, str):
+        raw, parts = parts_or_text, parse_sheet(parts_or_text)
+        if long_scene is None:
+            long_scene = one_long_scene(parts, raw)
+    else:
+        parts = list(parts_or_text)
     rates = sheet()["budget"]["words_per_second"]
     rows = []
     for part in parts:
@@ -438,8 +480,13 @@ def make_map(parts_or_text, seconds=None):
         delivery = str(part.get("delivery") or "").strip().lower()
         lines = _part_lines(part)
         rate = float(rates.get(delivery) or rates["sung"])
-        rows.append({"name": _tag_base(name), "delivery": delivery, "lines": lines,
-                     "planned_seconds": round(sum(_words(t) for t in lines) / rate, 2)})
+        row = {"name": _tag_base(name), "delivery": delivery, "lines": lines,
+               "planned_seconds": round(sum(_words(t) for t in lines) / rate, 2)}
+        if long_scene is not None and long_scene == row["name"]:
+            row["long_scene"] = True
+        rows.append(row)
+    if long_scene is not None and not any(r.get("long_scene") for r in rows):
+        raise SongError("long_scene %r is not one part of the map" % (long_scene,))
     doc = {"parts": rows}
     if seconds is not None:
         doc["length_s"] = seconds
@@ -513,10 +560,15 @@ def _write_json(path, doc):
     ledger._replace(path, json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
 
 
-def sheet_map_path(sheet_id):
-    """R-SONG-6 (D1): the map file named after its sheet: lyrics-02 -> sound/delivery-02.json."""
-    found = re.match(r"^lyrics-(\d+)", str(sheet_id))
-    return "sound/delivery-%s.json" % found.group(1) if found else MAP_FILE
+def sheet_map_path(sheet_id, folder=None):
+    """R-SONG-6 (D1), U28: the map file named after its sheet, one per version: lyrics-02 ->
+    sound/delivery-02.json, a remade sheet lyrics-01-v2 -> sound/delivery-01-v2.json. With
+    `folder`, only when that file is there; with no sheet id, the map of the sheet in use."""
+    found = re.fullmatch(r"lyrics-(\d+)(-v\d+)?", str(sheet_id or "").strip())
+    if not found:
+        return None if folder is not None else MAP_FILE
+    name = "sound/delivery-%s%s.json" % (found.group(1), found.group(2) or "")
+    return name if folder is None or (Path(folder) / name).is_file() else None
 
 
 def save_map(folder, doc, name=None):
@@ -634,7 +686,8 @@ def check_request(request, seconds=None):
 def build_song(lyrics, style, title, seconds, negative_tags="", vocal_gender=None):
     """The whole sheet in one call: negatives moved, spoken phrase added, map built and checked,
     the request built and checked. Raises SongError listing every problem."""
-    lyrics = str(lyrics or "")
+    raw = str(lyrics or "")
+    lyrics = strip_mark(raw)                       # the answer line never goes to Suno
     style, negative_tags = move_negatives(style, negative_tags)
     problems = check_tags(lyrics)
     if problems:
@@ -645,7 +698,7 @@ def build_song(lyrics, style, title, seconds, negative_tags="", vocal_gender=Non
     doc = None
     if not problems:
         try:
-            doc = make_map(parts)
+            doc = make_map(parts, long_scene=one_long_scene(parts, raw))
         except SongError as why:
             problems.append(str(why))
     if doc is not None:
@@ -712,13 +765,11 @@ class Song:
                     seconds, note if "Your change: " in note else ""))
 
     def _save_sheet_maps(self, run):
-        """D1: one delivery map per landed base sheet, named after its sheet, beside the
-        delivery.json of the sheet in use. A sheet that breaks a rule gets no map; the run
-        goes on with the sheets that hold."""
+        """D1, U28: one delivery map per landed sheet (base and remade versions alike), named
+        after its sheet, beside the delivery.json of the sheet in use. A sheet that breaks a
+        rule gets no map; the run goes on with the sheets that hold."""
         saved = {}
         for item in self._lyrics_items(run):
-            if re.search(r"-v\d+$", str(item["id"])):
-                continue
             text = self._lyrics_from_item(run, item)
             if not text:
                 continue

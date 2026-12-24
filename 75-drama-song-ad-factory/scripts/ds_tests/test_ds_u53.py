@@ -3,6 +3,8 @@
 
 R-SONG-10  a planted take whose spoken opener is sung is flagged and remade once; a planted take
            that always misses still reaches the client with its plain line; the run goes on
+U28        one delivery map per sheet version: a late take of a remade sheet is judged by its own
+           version's map, and words.json of the picked take follows its own version
 
 Free: the real plan, ledger, meter, song part, timings, ladder, sender, decisions and Skill 74 talk
 to the fake KIE on this computer. The fake writes into every song how its parts sound, and a
@@ -1063,6 +1065,78 @@ def test_the_real_detector_over_music_flags_planted_misses_it_can_tell(
         assert got["line"] in (None, line), (first, second, level, got)   # no wrong line, ever
         flagged += got["line"] == line
     assert flagged >= (at_quarter if level == 0.25 else at_half), (opener, level, flagged)
+
+
+# ── U28 point 2: one delivery map per sheet version ─────────────────────────
+#: The first and second remade sheets: v2 sings the intro and speaks Verse 1 ("STS"); v3 sings
+#: every part ("SSS"). The sheet in use is the base sheet 1, LYRICS ("TSS").
+SHEET_V2, SHEET_V3 = OWN_SHEETS["lyrics-02"], OWN_SHEETS["lyrics-03"]
+
+
+def test_words_json_of_the_picked_take_follows_its_own_sheet_map(studio, monkeypatch):
+    """U28 D7: the picked take of sheet 3 writes its words.json with the deliveries of
+    delivery-03.json (its own map), not of delivery.json (the sheet in use, sheet 1)."""
+    run = own_sheet_run(studio, monkeypatch, "SSS", "lyrics-03")
+    end = run.engine(song_choice="Song 1")
+    assert own_maps(run) == ({1: "TSS", 2: "STS", 3: "SSS"}, "TSS")
+    words = json.loads((run.folder / "sound" / "words.json").read_text(encoding="utf-8"))
+    own = json.loads((run.folder / "sound" / "delivery-03.json").read_text(encoding="utf-8"))
+    assert [p["delivery"] for p in own["parts"]] == ["sung", "sung", "sung"]
+    assert [line["delivery"] for line in words["lines"]] == ["sung", "sung", "sung"]
+    picked = run.takes()[0]                                     # Song 1, a take of lyrics-03
+    assert end.items[picked["item"]]["sheet"] == "lyrics-03"
+    assert end.items["cut-plan"]["status"] == "done"
+
+
+def late_sheets(item, plain):
+    """What the fake writer writes: three base sheets and both remade sheets, each with its map."""
+    return {**OWN_SHEETS, "lyrics-01-v2": SHEET_V2, "lyrics-01-v3": SHEET_V3}.get(
+        item["id"], plain(item))
+
+
+def test_a_late_take_of_the_first_remade_sheet_is_judged_by_its_own_version_map(
+        studio, monkeypatch, tmp_path):
+    """U28 D6: two Change-it rounds make lyrics-01-v2 (STS) and lyrics-01-v3 (SSS) and rebuild
+    delivery.json from v3, now the sheet in use. A late take made from lyrics-01-v2 that sounds
+    like v2's map is judged by delivery-01-v2.json; the v3 map in use would flag its Verse 1."""
+    plain = written_lyrics
+    monkeypatch.setattr(sys.modules[__name__], "written_lyrics",
+                        lambda item: late_sheets(item, plain))
+    run = studio((GOOD, GOOD), (GOOD, GOOD), ("STS", "STS"), ("STS", "STS"),
+                 ("SSS", "SSS"), ("SSS", "SSS"))
+    end = run.engine(song_choice="Change it: make the opening happier",
+                     song_choice_2="Change it: make the opening happier",
+                     song_choice_3="Song 1")
+    assert end.decisions["song-choice-3"]["status"] == "answered"
+    assert end.items["cut-plan"]["status"] == "done"
+    assert end.items["song-01-v2"]["sheet"] == "lyrics-01-v2"
+    assert end.items["song-01-v3"]["sheet"] == "lyrics-01-v3"
+    # one map per version: base, first remade and second remade sheets each have their own
+    assert own_maps(run) == ({1: "TSS", 2: "STS", 3: "SSS"}, "SSS")
+    assert json.loads((run.folder / "sound" / "delivery-01-v2.json").read_text(
+        encoding="utf-8")) == song.make_map(SHEET_V2)
+    assert json.loads((run.folder / "sound" / "delivery-01-v3.json").read_text(
+        encoding="utf-8")) == song.make_map(SHEET_V3)
+    assert [p["delivery"] for p in song.load_map(run.folder)["parts"]] == ["sung"] * 3   # v3
+    # the late take: made from lyrics-01-v2, it lands after the sheet in use moved to v3
+    take = tmp_path / "late-v2.wav"
+    take.write_bytes(tone(60, "STS", 99))
+    words = [{"word": w["word"], "start": w["startS"], "end": w["endS"]}
+             for w in words_of(SHEET_V2)]
+    sheet = end.items["song-01-v2"]["sheet"]
+    map_name = delivery_check.sheet_map(sheet, run.folder)
+    assert map_name == "sound/delivery-01-v2.json"
+    assert song.load_map(run.folder, map_name) == song.make_map(SHEET_V2)
+    check = delivery_check.DeliveryCheck()
+    check._hear((str(run.folder), str(take)), run.folder, words, map_name)
+    heard = check.told[(str(run.folder), str(take))]
+    assert (heard["off"], heard["right"], heard["score"], heard["line"]) == (0, 3, 1.0, None)
+    # planted: the map of the sheet in use (v3) flags the same take
+    against_v3 = delivery_check.verdict(
+        delivery_check.listen(str(take), song.load_map(run.folder), words))
+    assert (against_v3["off"], against_v3["line"]) == (1, "verse 1 is spoken, not sung")
+    # a sheet with no map file of its own still reads sound/delivery.json
+    assert delivery_check.sheet_map("lyrics-02-v2", run.folder) is None
 
 
 if __name__ == "__main__":

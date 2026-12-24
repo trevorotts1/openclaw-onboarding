@@ -2,8 +2,8 @@
 
 The word times say where a part is (timings.py), the singing detector says how it sounds
 (singing_detector.score_stem_window), and the delivery map of the sheet the take was sung from
-(sound/delivery-NN.json, or sound/delivery.json when it has none of its own) says how it should
-sound. A request
+(sound/delivery-NN.json, or delivery-NN-vK.json for a remade sheet, or sound/delivery.json when
+it has none of its own) says how it should sound. A request
 with a take that is off is made again: 2 times at most, together with the length rule, and through
 timings.remake(), so the ledger, the ladder and the sender do the rest. In every place of a request
 the best take of all its tries stays. With a spending limit set, a remake that goes over it or has
@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import collections
 import re
-from pathlib import Path
 
 from . import decisions, ladder, meter, song, timings
 
@@ -106,13 +105,10 @@ def verdict(heard):
 
 
 def sheet_map(sheet_id, folder):
-    """The map file of the sheet a take was sung from, or None for sound/delivery.json: no
-    sheet recorded, a remade (-v) sheet (no map of its own is saved for one, and delivery.json
-    is rebuilt from it), or its map file is not there."""
-    if not sheet_id or not re.fullmatch(r"lyrics-\d+", str(sheet_id)):
-        return None
-    name = song.sheet_map_path(sheet_id)
-    return name if (Path(folder) / name).is_file() else None
+    """The map file of the sheet a take was sung from, one per version (sound/delivery-NN.json,
+    or delivery-NN-vK.json for a remade sheet), or None for sound/delivery.json: no sheet
+    recorded, or its map file is not there."""
+    return song.sheet_map_path(sheet_id, folder) if sheet_id else None
 
 
 # ── the engine's turn ───────────────────────────────────────────────────────
