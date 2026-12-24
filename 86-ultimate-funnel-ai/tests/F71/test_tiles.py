@@ -632,6 +632,27 @@ class TestF71A4SourceAndPartial(unittest.TestCase):
         self.assertFalse(covered["details"]["partial"], "ledger covers the period from before start to read time")
         self.assertEqual([1], [row["value"] for row in covered["details"]["rows"]])
 
+    def test_one_campaign_that_covers_the_period_does_not_hide_one_that_does_not(self):
+        read_to_the_end = {"run-a": "2026-12-22T00:00:00Z", "run-b": "2026-12-22T00:00:00Z"}
+        one_not_read = {**read_to_the_end, "run-b": "2026-12-21T12:00:00Z"}
+        for name, b_starts, read_at, partial in (
+                ("both cover it", "2026-12-14T10:00:00Z", read_to_the_end, False),
+                ("run-b starts late", "2026-12-20T10:00:00Z", read_to_the_end, True),
+                ("run-b ends early", "2026-12-14T10:00:00Z", one_not_read, True)):
+            with self.subTest(name):
+                recon = Reconciler(now=Clock(NOW))
+                recon.register_source("meta", lambda client_id, run_id, asked: reading(read_at=read_at[run_id]))
+                world = World(recon=recon)
+                for run_id, starts in (("run-a", "2026-12-14T10:00:00Z"), ("run-b", b_starts)):
+                    world.store.put("campaign", {**example("campaign"), "client_id": "client-a", "run_id": run_id,
+                                                 "location_id": "location-a"})
+                    world.record(assignment(f"{run_id}-1", run_id=run_id, assigned_at=starts),
+                                 outcome(f"{run_id}-2", run_id=run_id, event_at="2026-12-20T12:00:00Z",
+                                         arrived_at="2026-12-20T12:00:00Z"))
+                payload = check_tile_data(world.data("sign_ups", "funnel")["details"])
+                self.assertEqual({"funnel_run-a", "funnel_run-b"}, set(rows_by_key(payload)))
+                self.assertIs(partial, payload["partial"])
+
     def test_reconciliation_for_another_window_marks_partial_and_withholds_cost(self):
         other = {"start": "2026-12-01T00:00:00Z", "end": "2026-12-08T00:00:00Z"}
         recon = shape("reconciliation", period=other, trusted=True, gaps=[], unmatched=[], corrections=[],
