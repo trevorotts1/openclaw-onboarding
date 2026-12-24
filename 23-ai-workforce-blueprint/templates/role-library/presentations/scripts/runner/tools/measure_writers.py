@@ -37,6 +37,14 @@ RESULTS = RUN / "results" / "u2-writer-measure.json"
 REFUSAL = "Proof runs only on the operator box."
 LEVELS = ("low", "high", "max")
 NAMES = {"deepseek": "DeepSeek Direct", "openrouter": "OpenRouter", "router": "the local router"}
+# What kind of model was measured, in plain words. The saved file never carries a model id (R61).
+MODEL_KINDS = {
+    "deepseek": "the fast DeepSeek writer model",
+    "openrouter": "the fast DeepSeek writer model through OpenRouter",
+    "router": "the fast writer model through the local router",
+}
+MAX_SAFE_NOTE = ("OpenRouter's one max call did return the whole answer under a quarter of the "
+                 "room, bulk writing still stays at high, and only the owner's word changes that.")
 KEYS = {"deepseek": "DEEPSEEK_API_KEY", "openrouter": "OPENROUTER_API_KEY",
         "router": "NINEROUTER_API_KEY"}
 # The exact "thinking on" fields of each provider (spec R10). No other form may leave this file.
@@ -224,6 +232,41 @@ def send(provider: str, body: dict, settings: dict) -> dict:
     }
 
 
+def model_kind(provider: str) -> str:
+    return MODEL_KINDS.get(provider, "the fast writer model")
+
+
+def fix_saved(results: dict) -> bool:
+    """Stand the two fixed values in every saved file. True when anything moved.
+
+    `max_safe_for_bulk` stays false: one good max call never raises the bulk level by itself.
+    Saved rows carry the kind of model in plain words, never a model id.
+    """
+    changed = False
+    if results.get("max_safe_for_bulk") is not False:
+        results["max_safe_for_bulk"] = False
+        changed = True
+    if results.get("max_safe_for_bulk_note") != MAX_SAFE_NOTE:
+        results["max_safe_for_bulk_note"] = MAX_SAFE_NOTE
+        changed = True
+    for row in results.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        kind = model_kind(str(row.get("provider") or ""))
+        old = row.get("model")
+        if old != kind:
+            row["model"] = kind
+            changed = True
+        request = row.get("request")
+        if isinstance(request, dict) and "model" in request and request["model"] != kind:
+            request["model"] = kind
+            changed = True
+        if isinstance(old, str) and old and isinstance(row.get("note"), str) and old in row["note"]:
+            row["note"] = row["note"].replace(old, kind)
+            changed = True
+    return changed
+
+
 def save(results: dict) -> None:
     """Written beside, then renamed, so a crash never leaves half a file."""
     beside = RESULTS.with_suffix(".tmp")
@@ -245,6 +288,9 @@ def measure(settings: dict) -> int:
                        "already paid for. I sent nothing. Put the saved file right first.") from exc
     else:
         results, have = {"rows": []}, set()
+    if fix_saved(results):
+        RESULTS.parent.mkdir(parents=True, exist_ok=True)
+        save(results)
     todo = [(p, level) for p in NAMES for level in LEVELS if (p, level) not in have]
     if todo:
         pack = PACK.read_text(encoding="utf-8")
@@ -277,10 +323,14 @@ def measure(settings: dict) -> int:
             from_list = behind
             largest = largest_output(lists[behind].get(models[provider].split("/", 1)[-1]))
         began = datetime.now(timezone.utc)
-        row = {"provider": provider, "level": level, "model": models[provider], "state": "sent",
+        kind = model_kind(provider)
+        saved_request = {k: v for k, v in body.items() if k != "messages"}
+        if "model" in saved_request:
+            saved_request["model"] = kind
+        row = {"provider": provider, "level": level, "model": kind, "state": "sent",
                "sent_at": now(), "largest_output_tokens": largest,
                "largest_output_from": largest and f"{from_list} list",
-               "request": {k: v for k, v in body.items() if k != "messages"}}
+               "request": saved_request}
         results["rows"].append(row)
         save(results)
         try:

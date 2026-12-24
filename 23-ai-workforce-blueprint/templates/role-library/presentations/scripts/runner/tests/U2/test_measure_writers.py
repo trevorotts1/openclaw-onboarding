@@ -214,8 +214,10 @@ def test_own_every_request_has_thinking_on_streaming_room_and_the_pack(tool, fak
         assert body["messages"] == [{"role": "user", "content": PACK.read_text()}]
         assert body.get("provider") == (
             settings["providers"]["openrouter"]["provider_rule"] if provider == "openrouter" else None)
-        assert rows(tool)[provider, level]["request"] == {
-            k: v for k, v in body.items() if k != "messages"}
+        expected_request = {k: v for k, v in body.items() if k != "messages"}
+        expected_request["model"] = tool.model_kind(provider)
+        assert rows(tool)[provider, level]["request"] == expected_request
+        assert rows(tool)[provider, level]["model"] == tool.model_kind(provider)
 
 
 @pytest.mark.parametrize("off", [
@@ -268,6 +270,42 @@ def test_own_saved_cost_never_holds_more_than_six_decimals(tool, settings):
     saved = (HERE.parents[1] / "results" / "u2-writer-measure.json").read_text()
     for figure in re.findall(r'"cost_usd": ([0-9.]+)', saved):
         assert len(figure.split(".", 1)[1]) <= 6, figure
+
+
+def test_u2f2_saved_file_says_max_is_not_safe_for_bulk(tool):
+    assert tool.run() == 0
+    saved = json.loads(tool.RESULTS.read_text())
+    assert saved["max_safe_for_bulk"] is False
+    note = saved["max_safe_for_bulk_note"]
+    assert "OpenRouter" in note and "whole answer" in note and "quarter" in note
+    assert "high" in note and "owner" in note
+
+
+def test_u2f2_repo_saved_file_says_max_is_not_safe_for_bulk():
+    saved = json.loads((HERE.parents[1] / "results" / "u2-writer-measure.json").read_text())
+    assert saved["max_safe_for_bulk"] is False
+    assert saved["max_safe_for_bulk_note"] == (
+        "OpenRouter's one max call did return the whole answer under a quarter of the "
+        "room, bulk writing still stays at high, and only the owner's word changes that.")
+    row = {(r["provider"], r["level"]): r for r in saved["rows"]}[("openrouter", "max")]
+    assert row["whole_answer"] is True and row["thinking_tokens"] == 14118
+
+
+def test_u2f3_saved_file_carries_no_model_id(tool, fake):
+    assert tool.run() == 0
+    text = tool.RESULTS.read_text()
+    saved = json.loads(text)
+    for row in saved["rows"]:
+        assert row["model"] == tool.model_kind(row["provider"])
+        assert row["request"]["model"] == row["model"]
+    sent_models = {body["model"] for _, _, body in fake.calls()}
+    assert sent_models and all(mid not in text for mid in sent_models)
+
+
+def test_u2f3_repo_saved_file_carries_no_model_id():
+    text = (HERE.parents[1] / "results" / "u2-writer-measure.json").read_text()
+    for model_id in ("deepseek-flash", "deepseek/deepseek-v4.1-flash"):
+        assert model_id not in text
 
 
 def test_own_thinking_that_uses_all_the_room_is_not_a_whole_answer(tool, fake):

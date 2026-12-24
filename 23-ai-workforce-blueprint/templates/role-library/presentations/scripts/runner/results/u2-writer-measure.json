@@ -3,13 +3,13 @@
   {
    "provider": "deepseek",
    "level": "low",
-   "model": "deepseek-flash",
+   "model": "the fast DeepSeek writer model",
    "state": "done",
    "sent_at": "2026-12-24T02:28:11.196+00:00",
    "largest_output_tokens": 393216,
    "largest_output_from": "deepseek list",
    "request": {
-    "model": "deepseek-flash",
+    "model": "the fast DeepSeek writer model",
     "max_tokens": 64000,
     "stream": true,
     "stream_options": {
@@ -36,13 +36,13 @@
   {
    "provider": "deepseek",
    "level": "high",
-   "model": "deepseek-flash",
+   "model": "the fast DeepSeek writer model",
    "state": "done",
    "sent_at": "2026-12-24T02:28:51.750+00:00",
    "largest_output_tokens": 393216,
    "largest_output_from": "deepseek list",
    "request": {
-    "model": "deepseek-flash",
+    "model": "the fast DeepSeek writer model",
     "max_tokens": 64000,
     "stream": true,
     "stream_options": {
@@ -69,13 +69,13 @@
   {
    "provider": "deepseek",
    "level": "max",
-   "model": "deepseek-flash",
+   "model": "the fast DeepSeek writer model",
    "state": "done",
    "sent_at": "2026-12-24T02:30:04.312+00:00",
    "largest_output_tokens": 393216,
    "largest_output_from": "deepseek list",
    "request": {
-    "model": "deepseek-flash",
+    "model": "the fast DeepSeek writer model",
     "max_tokens": 64000,
     "stream": true,
     "stream_options": {
@@ -102,13 +102,13 @@
   {
    "provider": "openrouter",
    "level": "low",
-   "model": "deepseek/deepseek-v4.1-flash",
+   "model": "the fast DeepSeek writer model through OpenRouter",
    "state": "done",
    "sent_at": "2026-12-24T02:34:29.504+00:00",
    "largest_output_tokens": 943718,
    "largest_output_from": "openrouter list",
    "request": {
-    "model": "deepseek/deepseek-v4.1-flash",
+    "model": "the fast DeepSeek writer model through OpenRouter",
     "max_tokens": 64000,
     "stream": true,
     "stream_options": {
@@ -141,13 +141,13 @@
   {
    "provider": "openrouter",
    "level": "high",
-   "model": "deepseek/deepseek-v4.1-flash",
+   "model": "the fast DeepSeek writer model through OpenRouter",
    "state": "done",
    "sent_at": "2026-12-24T02:34:51.861+00:00",
    "largest_output_tokens": 943718,
    "largest_output_from": "openrouter list",
    "request": {
-    "model": "deepseek/deepseek-v4.1-flash",
+    "model": "the fast DeepSeek writer model through OpenRouter",
     "max_tokens": 64000,
     "stream": true,
     "stream_options": {
@@ -180,13 +180,13 @@
   {
    "provider": "openrouter",
    "level": "max",
-   "model": "deepseek/deepseek-v4.1-flash",
+   "model": "the fast DeepSeek writer model through OpenRouter",
    "state": "done",
    "sent_at": "2026-12-24T02:35:17.078+00:00",
    "largest_output_tokens": 943718,
    "largest_output_from": "openrouter list",
    "request": {
-    "model": "deepseek/deepseek-v4.1-flash",
+    "model": "the fast DeepSeek writer model through OpenRouter",
     "max_tokens": 64000,
     "stream": true,
     "stream_options": {
@@ -244,5 +244,7 @@
    "at": "2026-12-24T02:35:54.461+00:00",
    "why": "HTTP 401"
   }
- ]
+ ],
+ "max_safe_for_bulk": false,
+ "max_safe_for_bulk_note": "OpenRouter's one max call did return the whole answer under a quarter of the room, bulk writing still stays at high, and only the owner's word changes that."
 }
