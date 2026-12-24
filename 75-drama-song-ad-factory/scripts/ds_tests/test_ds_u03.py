@@ -163,7 +163,8 @@ def problems(sent, jobs, limit_s, fair=0):
         start = times[0] + k * SECONDS
         for who in {w for w, _ in sent}:
             n = sum(w == who and start <= t < start + SECONDS for w, t in sent)
-            if n < fair:
+            left = sum(w == who and t >= start for w, t in sent)
+            if n < min(fair, left):      # fewer than `fair` left and all of them out: it finished, it was not starved
                 bad.append("%s got %d jobs out in window %d" % (who, n, k + 1))
     return bad
 
@@ -183,6 +184,21 @@ def test_the_sending_checks_can_fail(sends):
     assert any("took" in x for x in problems(good[:-1] + [("drama-studio", first + 61)], 120, 60))
     greedy = [("drama-studio" if t < first + SECONDS else who, t) for who, t in good]
     assert "presentation got 0 jobs out in window 1" in problems(greedy, 120, 60, fair=4)
+
+
+@pytest.mark.parametrize("out,wrong", [      # jobs out in windows 1 to 6; every program has 40, every window holds 20
+    # as on GitHub, 24 December 2026: 38 of its 40 were out after five windows, so only 2 were left for the last one
+    ({"drama-studio": [6, 6, 6, 7, 7, 8], "presentation": [8, 8, 8, 7, 7, 2], "kie-skill": [6, 6, 6, 6, 6, 10]}, []),
+    # 24 jobs still waiting when window 3 opened, 3 out
+    ({"drama-studio": [6, 6, 9, 6, 6, 7], "presentation": [8, 8, 3, 8, 8, 5], "kie-skill": [6, 6, 8, 6, 6, 8]},
+     ["presentation got 3 jobs out in window 3"]),
+    # 2 jobs still waiting when window 5 opened, 1 out: nearly finished is not finished
+    ({"drama-studio": [5, 5, 6, 5, 10, 9], "presentation": [10, 10, 9, 9, 1, 1], "kie-skill": [5, 5, 5, 6, 9, 10]},
+     ["presentation got 1 jobs out in window 5"]),
+])
+def test_r_kie_2_fair_turns_are_for_a_program_that_still_has_jobs_waiting(out, wrong):
+    sent = [(who, k * 10.25 + i / 100) for who, windows in out.items() for k, n in enumerate(windows) for i in range(n)]
+    assert problems(sent, 120, 60, fair=4) == wrong
 
 
 # ── R-KIE-1: one number ──────────────────────────────────────────────────────
