@@ -77,7 +77,7 @@ def _first_line(*sources: Any) -> str:
     for source in sources:
         for raw in str(source or "").splitlines():
             line = raw.strip()
-            if line:
+            if line and not line.startswith("[caf]"):  # caf's own notice about its settings, printed before every answer
                 return line
     return ""
 

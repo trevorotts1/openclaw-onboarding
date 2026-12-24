@@ -19,6 +19,15 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
+
+# On a box with a register of tenants, a call to Command Center on this machine must carry its public Host.
+sys.path.append(str(Path(__file__).resolve().parents[4] / "shared-utils"))
+try:
+    from cc_loopback_host import host_header_for
+except ImportError:  # a box whose shared tools are older
+    def host_header_for(_url):
+        return {}
 
 REQUEST_PATH = "/api/approval-requests"                    # POST: ask the owner for a yes
 REQUEST_STATUS_PATH = "/api/approval-requests/{request_id}"  # GET: pending, approved or expired
@@ -52,7 +61,7 @@ def _timeout(env):
 
 def _urllib_request(method, url, headers, body, timeout):
     """One JSON request; (status, parsed JSON or None). Raises _Unreachable when no answer comes."""
-    req = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
+    req = urllib.request.Request(url, data=body, headers={**headers, **host_header_for(url)}, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", "replace")

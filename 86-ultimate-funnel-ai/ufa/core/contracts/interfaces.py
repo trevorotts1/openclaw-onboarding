@@ -257,8 +257,8 @@ class Access(Protocol):
     def binding(self, client_id: str, binding_id: str) -> Optional[Record]:
         """The Binding. There is no way to ask for one by a name."""
 
-    def report(self, client_id: str, binding_id: str) -> Optional[Record]:
-        """An `access_report` shape."""
+    def report(self, client_id: str, binding_id: str, *, run_id: Optional[str] = None) -> Optional[Record]:
+        """An `access_report` shape. Whether the app is on is known only when a run is named."""
 
     def run_view(self, client_id: str, run_id: str, *, after: Optional[str] = None) -> Optional[Record]:
         """What Command Center's read route returns for the run: a `run_view` shape, or None when there is
