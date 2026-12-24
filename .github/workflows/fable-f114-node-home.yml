@@ -1,0 +1,113 @@
+name: fable-f114-node-home-temporary
+
+# TEMPORARY, branch FABLE-F114-ONB only, removed again in the same branch. One real Linux run for F114-A3:
+# the four files that used to name the container home must look in exactly the same places as before, on a
+# server with a real account named node, with only the folder, and with neither; as an ordinary user, as that
+# account, and as root. "Before" is the copy of each file on ufa-app/build.
+
+on:
+  push:
+    branches: [FABLE-F114-ONB]
+    paths: ['.github/workflows/fable-f114-node-home.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  real-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch this branch and the build branch's copies
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/${GITHUB_REPOSITORY}.git" /tmp/w
+          cd /tmp/w
+          git rev-parse HEAD
+          git fetch --quiet --depth 1 origin ufa-app/build
+          git rev-parse FETCH_HEAD
+          mkdir -p /tmp/old
+          for f in shared-utils/ghl_creds.py shared-utils/secret_helper.py shared-utils/llm_score.py 06-ghl-install-pages/tools/cc_board.py; do
+            git show "FETCH_HEAD:$f" > "/tmp/old/$(basename "$f")"
+          done
+          cat > /tmp/compare.py <<'PY'
+          import importlib.util, os, pwd, sys
+          MODE = sys.argv[1]
+          NODE = "/home/node"
+          NEW = {"ghl_creds": "/tmp/w/shared-utils/ghl_creds.py", "secret_helper": "/tmp/w/shared-utils/secret_helper.py",
+                 "llm_score": "/tmp/w/shared-utils/llm_score.py", "cc_board": "/tmp/w/06-ghl-install-pages/tools/cc_board.py"}
+          def load(tag, path):
+              spec = importlib.util.spec_from_file_location(tag, path)
+              mod = importlib.util.module_from_spec(spec); sys.modules[tag] = mod; spec.loader.exec_module(mod); return mod
+          def places(side):
+              m = {n: load(f"{side}_{n}", p if side == "new" else "/tmp/old/" + os.path.basename(p)) for n, p in NEW.items()}
+              out = {"ghl_creds": m["ghl_creds"].store_paths(), "secret_helper": list(m["secret_helper"].ENV_FILE_CANDIDATES),
+                     "llm_score": m["llm_score"]._secret_store_files(),
+                     "cc_board own home": [m["cc_board"].resolve_evidence_base()],
+                     "cc_board node home": [m["cc_board"].resolve_evidence_base({"HOME": NODE})]}
+              return m, out
+          _, old = places("old")
+          mods, new = places("new")
+          who = pwd.getpwuid(os.getuid())
+          print(f"mode={MODE} user={who.pw_name} uid={os.getuid()} home={who.pw_dir} HOME={os.environ.get('HOME')}")
+          answers = {n: mods[n]._node_home() for n in NEW}
+          print("the four answers:", answers)
+          bad = []
+          want = "" if MODE == "neither" else NODE
+          if set(answers.values()) != {want}:
+              bad.append(f"answers {answers}, wanted {want!r}")
+          for name in old:
+              before, after = old[name], new[name]
+              if MODE == "neither":
+                  dropped = [p for p in before if p.startswith(NODE + "/")]
+                  if name.startswith("cc_board"):
+                      dropped = []
+                  elif not dropped:
+                      bad.append(f"{name}: the old copy named nothing under the container home, the control is broken")
+                  if [p for p in dropped if os.path.exists(p)]:
+                      bad.append(f"{name}: a dropped place exists on this server")
+                  before = [p for p in before if p not in dropped]
+              elif not name.startswith("cc_board") and not [p for p in after if p.startswith(NODE + "/")]:
+                  bad.append(f"{name}: nothing under the container home in the new list")
+              print(f"{name}: {len(old[name])} places before, {len(after)} now, same order and places: {before == after}")
+              if before != after:
+                  bad.append(f"{name}:\n  before {before}\n  now    {after}")
+          if MODE != "neither" and new["cc_board node home"] != [NODE + "/.openclaw/clawd/skill6-fix"]:
+              bad.append(f"cc_board with the container home: {new['cc_board node home']}")
+          if bad:
+              print("DIFFERENT:\n" + "\n".join(bad)); sys.exit(1)
+          print("SAME AS BEFORE")
+          PY
+          chmod -R a+rX /tmp/w /tmp/old /tmp/compare.py
+          python3 --version
+      - name: Neither the account nor the folder
+        run: |
+          set -euo pipefail
+          if getent passwd node; then echo "this runner already has the account"; exit 1; fi
+          test ! -e /home/node
+          python3 -B /tmp/compare.py neither
+          sudo python3 -B /tmp/compare.py neither
+          cd /tmp/w && python3 -B -m unittest -v 86-ultimate-funnel-ai/tests/F114/test_f114_node_home.py
+      - name: The folder without the account
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /home/node/.openclaw
+          sudo chmod -R a+rX /home/node
+          if getent passwd node; then exit 1; fi
+          python3 -B /tmp/compare.py folder
+          sudo python3 -B /tmp/compare.py folder
+      - name: A real account named node
+        run: |
+          set -euo pipefail
+          sudo rm -rf /home/node
+          sudo useradd --create-home --shell /bin/bash node
+          getent passwd node
+          sudo -u node mkdir -p /home/node/.openclaw
+          sudo chmod -R a+rX /home/node
+          python3 -B /tmp/compare.py account
+          sudo -u node -H python3 -B /tmp/compare.py account
+          sudo python3 -B /tmp/compare.py account
+          cd /tmp/w
+          F114_EXPECT_NODE_HOME=/home/node python3 -B -m unittest -v 86-ultimate-funnel-ai/tests/F114/test_f114_node_home.py
+          sudo -u node -H env F114_EXPECT_NODE_HOME=/home/node python3 -B -m unittest 86-ultimate-funnel-ai/tests/F114/test_f114_node_home.py
+          sudo env F114_EXPECT_NODE_HOME=/home/node python3 -B -m unittest 86-ultimate-funnel-ai/tests/F114/test_f114_node_home.py

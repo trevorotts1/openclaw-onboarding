@@ -157,6 +157,7 @@
         "shared-utils/cc_loopback_host.py",
         "shared-utils/client_intake",
         "shared-utils/cron-lib.sh",
+        "shared-utils/decision_engine/retrieval",
         "shared-utils/delivery",
         "shared-utils/detect_platform.py",
         "shared-utils/durable-data-root.sh",
@@ -204,6 +205,8 @@
       "note": "Files outside the engine and Skills 6, 44 and 71 that a packed file imports inside a function, loads by path or reads, and the files those name in turn. Skill 71 finds a neighbour skill by its SKILL.md. tests/F114 fails when packed code names a repository file that is not packed; the files left out on purpose are listed there, each with its reason. One is a link in the repository; the builder packs a link to a repository file as that file.",
       "paths": [
         "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+        "23-ai-workforce-blueprint/department-groups.d",
+        "23-ai-workforce-blueprint/department-groups.json",
         "23-ai-workforce-blueprint/full-funnel-pipeline/funnel_rollback.py",
         "23-ai-workforce-blueprint/scripts/decompose-task.py",
         "23-ai-workforce-blueprint/scripts/department_groups.py",
