@@ -191,6 +191,7 @@ class StoreStandIn:
     """Records, commands, events, jobs and leases in one object, like the real store (F04). Everything is
     held as the encoded text, so a record is checked on the way in and again on the way out."""
     FINAL = ("done", "refused", "failed", "cancelled")
+    origin = None  # of the command being carried out; a step or card event that names none is stored with it
 
     def __init__(self, *, host=None, now=None, stage_reporter=None):
         self.host, self.now, self.stage_reporter = host, now or Clock(), stage_reporter
@@ -302,6 +303,8 @@ class StoreStandIn:
                 if stored["given"] != given:
                     raise Conflict("this event id is already used for another event")
                 return records.decode(kind, stored["text"])
+        if self.origin and kind in ("step_event", "card_event") and "origin" not in event:
+            event = {**event, "origin": copy.deepcopy(self.origin)}
         if kind == "step_event" and self.stage_reporter:
             event = self.stage_reporter.add_stage(event, self.get(client_id, "campaign", event["run_id"]),
                                                   self.events(client_id, event["run_id"]))

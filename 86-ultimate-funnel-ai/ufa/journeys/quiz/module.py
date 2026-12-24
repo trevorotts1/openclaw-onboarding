@@ -3,7 +3,7 @@
 Entry points:
   Quiz(store, host=host, skill06=..., skill71=..., now=None, design_root=None)
     .build(client_id, run_id, questions=..., brand=..., brand_file=..., title=..., intro=...,
-           binding_id=None, principal=None)
+           binding_id=None, principal=None, origin=None)
         -> the offered `quiz` stored record; raises Refusal or Conflict when the quiz is refused
            or has not passed the measured checks and the look
     .quiz(client_id, run_id)
@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 from ufa.adapters.skill06 import blocks
 from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import Conflict, NoClient, NotAvailable, Refusal
+from ufa.releases.history.history import write_note
 
 from . import checks, page, rules
 
@@ -159,7 +160,7 @@ class Quiz:
 
     # ---- 1. build: questions and audience links -> checked page -> look-only look -> offered record ---
     def build(self, client_id, run_id, *, questions, brand=None, brand_file=None, title=None, intro=None,
-              binding_id=None, principal=None):
+              binding_id=None, principal=None, origin=None):
         """Build the quiz and offer it only when its measured checks and the look have passed.
 
         Raises Refusal when the plan, the questions, a result link, the brand or the page checks
@@ -232,12 +233,15 @@ class Quiz:
             "form_id": None, "scripts": [], "destination_id": None, "design_system": 2,
             "design_record": design_record, "look_receipt": None, "version_b": None,
             "undo_point": None, "needs_look": True})
-        self.store.put(PAGE_REVISION_KIND, records.new(
-            "stored_record", **scope, kind=PAGE_REVISION_KIND, record_id=record_id, revision=revision, body=body))
+        principal = dict(principal) if principal is not None else dict(CREATED_BY)
+        made_by = {**scope, "principal": principal, "origin": origin}
+        with self.store.transaction(client):
+            self.store.put(PAGE_REVISION_KIND, records.new(
+                "stored_record", **scope, kind=PAGE_REVISION_KIND, record_id=record_id, revision=revision, body=body))
+            write_note(self.store, made_by, record_id, body, revision, self._at(), "Built the quiz page")
 
         binding = self._binding_id(client, binding_id)
         skill71 = self._need(self.skill71, "skill71")
-        principal = dict(principal) if principal is not None else dict(CREATED_BY)
         look_key = self._key("look", run_id, record_id, revision)
         look_command = records.new(
             "command", **scope, command_id=f"cmd:{look_key}", request_key=look_key, source_channel="chat",
@@ -250,8 +254,11 @@ class Quiz:
         if receipt is not None:
             newer = self._next_revision(client, record_id)
             body = records.check_shape("page_revision", dict(body, look_receipt=receipt, needs_look=not passed))
-            self.store.put(PAGE_REVISION_KIND, records.new(
-                "stored_record", **scope, kind=PAGE_REVISION_KIND, record_id=record_id, revision=newer, body=body))
+            with self.store.transaction(client):
+                self.store.put(PAGE_REVISION_KIND, records.new(
+                    "stored_record", **scope, kind=PAGE_REVISION_KIND, record_id=record_id, revision=newer, body=body))
+                write_note(self.store, made_by, record_id, body, newer, self._at(),
+                           f"The look {'passed' if passed else 'did not pass'} on revision {revision}")
             revision = newer
         if not passed:
             raise Refusal("the quiz is not offered: " + str(why))

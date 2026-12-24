@@ -84,7 +84,7 @@ def attach_studio(engine, *, skill71=None, media=None, figma=None, reconciliatio
     modules = (
         Blocks(store, host, now, skill71=skill71),
         PageStyler(store, host, now, skill71=skill71),
-        PageHistory(store, host, now),
+        PageHistory(store, host, now, approvals=engine.approvals),
         FunnelMap(store, now),
         DashboardTiles(outcomes, reconciliation, store=store, now=now),
         QuizView(store, host, now),
