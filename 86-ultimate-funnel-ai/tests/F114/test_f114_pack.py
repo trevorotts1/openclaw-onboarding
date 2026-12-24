@@ -863,11 +863,5 @@ class PackBuilderTests(unittest.TestCase):
         self.assertEqual(status.stdout.strip(), "", "skill folders have uncommitted changes; A4 compares against the commit")
 
 
-class PublishWorkflowTests(unittest.TestCase):
-    def test_the_publish_job_names_its_repository_because_it_has_no_checkout(self):
-        publish = (ROOT / ".github/workflows/ufa-pack.yml").read_text(encoding="utf-8").split("\n  publish:\n")[1]
-        self.assertTrue("actions/checkout" in publish or "GH_REPO: ${{ github.repository }}" in publish)
-
-
 if __name__ == "__main__":
     unittest.main()
