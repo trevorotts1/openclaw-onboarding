@@ -1333,8 +1333,9 @@ already route through it, and a test fails if one stops.
   output is verified. Masters, SRT files, the song, stems needed for lip-sync and receipts
   are never deleted. Every deletion is logged in the receipt; a failed one prints a WARNING.
 - KIE pacing follows `references/kie-rate-limit.md`. Only NEW generation requests (submit
-  and create task: image, video, lip-sync, music, extend) draw from the bucket of at most 20
-  per rolling 15 seconds, shared across all processes, one bucket per KIE key. Status polls,
+  and create task: image, video, lip-sync, music, extend) draw from the one bucket paced at
+  the KIE pace in `references/speed-limits.json` (20 per rolling 10 seconds, counted by
+  `shared-utils/kie_counter.py`), shared across all processes, one bucket per KIE key. Status polls,
   health checks and record-info reads use a separate gentler limiter (1 request per second
   per process by default, `DSAF_KIE_POLL_INTERVAL_S`) and never consume generation tokens.
   A 429 on a generation request means the job did NOT run and is not queued: back off and
@@ -1363,8 +1364,9 @@ for the whole ad (hard audio-length rule, captions = lyrics, face through the
 call to action), and one repair.
 
 - **ONE shared KIE governor across all lanes** (`SharedGovernor`): at most 20
-  NEW generation requests per rolling 15 s in total, **per-lane share
-  floor(18 / N)** (so 3 lanes -> 6 each), and every submit rides
+  NEW generation requests per rolling 10 s in total (the one pace in
+  `references/speed-limits.json`), **per-lane share floor(18 / N)** (so 3 lanes
+  -> 6 each), and every submit rides
   `load_governor.kie_request`, so a 429 is backed off and **resubmitted, never
   dropped**.
 - **Heavy local jobs (ffmpeg) at most 2 at once across all lanes**, through the
@@ -1375,7 +1377,7 @@ call to action), and one repair.
   twice. Every lane plans against the ONE ledger run, so spend stays under the
   run cap across all lanes together.
 - Tests: `python3 scripts/core/test_lane_planner.py` (180 s -> 3 lanes on shot
-  boundaries; 90 s -> 1 lane; shared governor <= 20 per 15 s across 3 lanes on a
+  boundaries; 90 s -> 1 lane; shared governor <= 20 per 10 s across 3 lanes on a
   fake clock; a ledger-known tag is polled).
 
 ## Installation

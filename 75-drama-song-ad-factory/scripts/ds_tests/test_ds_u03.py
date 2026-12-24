@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """U03: one KIE pace number and one shared counter.
 
-R-KIE-1  the window length is written in one place; a planted second copy is found.
+R-KIE-1  the window length is written in one place; a planted second copy is found. No old 15 s pace
+         sentence stays in Skill 75 or shared-utils; a planted old copy in any corrected file is found.
 R-KIE-2  three programs, 40 fake jobs each, one key: never more than 20 in 10 s, out in 60 s, fair turns.
 R-REG-3  two programs, 100 fake jobs at the same moment, one key: never more than 20 in 10 s, out in 50 s.
 
@@ -269,6 +270,62 @@ def test_r_kie_1_a_planted_second_copy_is_found(tmp_path, where, line):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text, encoding="utf-8")
     assert window_copies(tmp_path) == {PACE_FILE, where}
+
+
+_OLD_PACE = re.compile(r"""(?ix) \b(?:20|twenty)\b [^.]{0,60}? \b(?:per|every|each|in|/)\b [^.]{0,25}?
+    \b(?:15|fifteen) [\s-]? (?:s\b|secs?\b|seconds?\b)""")
+_OLD_WINDOW = re.compile(r"""(?ix) \b(?:15|fifteen) [\s-]? (?:s\b|secs?\b|seconds?\b) \b [^.]{0,25}?
+    \b(?:window|bucket)\b""")
+
+
+def old_pace_statements(root):
+    """Files in Skill 75 and shared-utils, prose included, that still state the old 15 s KIE pace."""
+    found = set()
+    for top in ("75-drama-song-ad-factory", "shared-utils"):
+        for base, dirs, files in os.walk(root / top):
+            dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__", "tests", "ds_tests", "department-groups")]
+            for name in files:
+                if name.startswith("test_") or name == "CHANGELOG.md" or not name.endswith(
+                        (".py", ".json", ".js", ".mjs", ".cjs", ".ts", ".sh", ".md", ".txt", ".yaml", ".yml")):
+                    continue
+                path = Path(base) / name
+                flat = " ".join(path.read_text(encoding="utf-8", errors="replace").split())
+                if _OLD_PACE.search(flat) or _OLD_WINDOW.search(flat):
+                    found.add(path.relative_to(root).as_posix())
+    return found
+
+
+def test_r_kie_1_no_old_pace_stays_in_skill_75_or_shared_utils():
+    left = sorted(old_pace_statements(SKILLS))
+    print("old pace statements left: %s" % left)
+    assert left == []
+
+
+@pytest.mark.parametrize("where,line", [      # the old pace each corrected file carried on main
+    ("75-drama-song-ad-factory/SKILL.md", "at most 20 NEW generation requests per rolling 15 s in total"),
+    ("75-drama-song-ad-factory/references/stage-runbook.md", "at most 20 new generation requests per 15 s in total"),
+    ("75-drama-song-ad-factory/scripts/core/never_again.py",
+     '"whole batch in one burst paced at 20 requests "\n"per 15 s (N-79)"'),
+    ("75-drama-song-ad-factory/scripts/core/kie_dispatch/dispatch_gates.py",
+     '"%d ready jobs belong in one burst paced at 20 per 15 s; "'),
+    ("75-drama-song-ad-factory/scripts/core/kie_dispatch/kie_dispatch.py",
+     "paced at 20 per 15 s by the governor (N-79)."),
+])
+def test_r_kie_1_a_planted_old_pace_in_a_corrected_file_is_found(tmp_path, where, line):
+    target = tmp_path / where
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(line + "\n", encoding="utf-8")
+    assert old_pace_statements(tmp_path) == {where}
+
+
+def test_r_kie_1_burst_receipt_reads_the_one_pace_not_a_typed_in_20(tmp_path):
+    """Without speed.pacer the burst receipt takes the pace from the one reader, never a typed-in number."""
+    code = ("import sys, types; sys.path.insert(0, sys.argv[1])\n"
+            "sys.modules['speed'] = types.ModuleType('speed')      # speed.pacer cannot be imported\n"
+            "import kie_dispatch.kie_dispatch as KD\n"
+            "KD._LG.kie_pace = lambda: (7, 2.0)\n"
+            "print(KD.submit_burst([])['paced_per_window'])")
+    assert python(code, S75 / "scripts/core", box=tmp_path).strip() == "7"
 
 
 def lone_tree(root, *parts):
