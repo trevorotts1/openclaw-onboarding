@@ -1,0 +1,1 @@
+../../../../../../../../templates/role-library/presentations/scripts/runner/writer_client.py
