@@ -383,6 +383,45 @@ class TestF71A1CatalogueAndSameNumbersAsF38(unittest.TestCase):
         self.assertEqual({"funnel": {"funnel_run-a": 1, "funnel_run-b": 1}, "source": {"source_meta:ad-1": 2},
                           "audience": {"audience_solo": 2}}, found)
 
+    def by_group(self, world, measure, grouping, filters=None):
+        answer = world.data(measure, grouping, filters=filters, command_id=f"c-{measure}-{grouping}-{bool(filters)}",
+                            request_key=f"r-{measure}-{grouping}-{bool(filters)}")
+        self.assertEqual("done", answer["state"], answer["message"])
+        return {key: row["value"] for key, row in rows_by_key(check_tile_data(answer["details"])).items()}
+
+    def test_a_visit_a_sale_and_a_refund_on_different_days_add_up_to_the_funnel_total(self):
+        world = World()
+        world.store.put("campaign", {**example("campaign"), "client_id": "client-a", "run_id": "run-a",
+                                     "location_id": "location-a"})
+        world.record(
+            assignment(1, unit_id="visit-1"),
+            outcome(2, unit_id="visit-1", outcome_kind="sale", outcome_key="order-1", value=money(500)),
+            outcome(3, unit_id="visit-1", outcome_kind="refund", outcome_key="refund-1", status="refunded",
+                    value=money(100), event_at="2026-12-19T12:00:00Z", arrived_at="2026-12-19T12:00:00Z"),
+            outcome(4, unit_id="never-assigned", outcome_kind="sale", outcome_key="order-2", value=money(9000)))
+        for filters in (None, {"campaign_id": "run-a", "source": None, "ad_network": None}):
+            with self.subTest(filters=filters):
+                days = self.by_group(world, "sales", "day", filters)
+                self.assertEqual({"day_2026-12-15": 0, "day_2026-12-18": 500, "day_2026-12-19": -100}, days)
+                self.assertEqual({"funnel_run-a": sum(days.values())}, self.by_group(world, "sales", "funnel", filters))
+                self.assertEqual({"day_2026-12-15": 0, "day_2026-12-18": 0, "day_2026-12-19": 0},
+                                 self.by_group(world, "sign_ups", "day", filters))
+                self.assertEqual({"day_2026-12-15": 1, "day_2026-12-18": "not counted", "day_2026-12-19": "not counted"},
+                                 self.by_group(world, "visitors", "day", filters))
+
+    def test_a_result_taken_back_on_a_later_day_or_from_another_source_is_not_counted(self):
+        world = World()
+        world.record(
+            assignment(1, unit_id="visit-1"),
+            outcome(2, unit_id="visit-1", outcome_kind="sale", outcome_key="order-1", value=money(500)),
+            outcome(3, unit_id="visit-1", record_type="status_change", outcome_kind="sale", outcome_key="order-1",
+                    status="refunded", first_source=None, latest_source=None,
+                    event_at="2026-12-19T12:00:00Z", arrived_at="2026-12-19T12:00:00Z"))
+        self.assertEqual({"funnel_run-a": 0}, self.by_group(world, "sales", "funnel"))
+        self.assertEqual({"day_2026-12-15": 0, "day_2026-12-18": 0, "day_2026-12-19": 0},
+                         self.by_group(world, "sales", "day"))
+        self.assertEqual({"source_meta:ad-1": 0, "source_unknown": 0}, self.by_group(world, "sales", "source"))
+
 
 # ---- F71-A2 ---------------------------------------------------------------------------------------------------
 class TestF71A2NoModelComparisonAndNoData(unittest.TestCase):

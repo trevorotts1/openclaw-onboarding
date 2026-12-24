@@ -12,7 +12,8 @@ refuses it with what is available; nothing is stored for a refused request.
 
 Numbers are never computed a second way: each measure is the F38 figure of the same meaning (visitors
 from F38's registrations denominator; F36's `counts` None is only the no-assignment gate). A grouped
-number is F38's `compute` over the lines of that one group. A value
+number is F38's `compute` over the lines of that one group; a result whose visitor was assigned, or whose
+later status was recorded, in another group (another day, another source) counts as it does by funnel. A value
 phase one marks unknown comes back as the literal "not counted", never zero. `source` names the phase one
 records read, `last_reconciled_at` is the latest reconciliation read time, and a period the ledger does
 not cover (its first record, last record or reconciliation read lies outside the period) is partial.
@@ -37,6 +38,7 @@ from datetime import date, datetime, timedelta, timezone
 from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 from ufa.measurement.metrics import BusinessMetrics
+from ufa.measurement.metrics.business import _latest
 
 MEASURES = ("visitors", "sign_ups", "sign_up_rate", "bookings", "attendance", "sales", "cost_per_result")
 GROUPINGS = ("funnel", "audience", "page_version", "source", "ad_network", "ad", "day")
@@ -568,7 +570,7 @@ class DashboardTiles:
         # One row a group over all the campaigns read; spend belongs to a campaign, so it is never read here.
         run, location = runs[0], locations.get(runs[0])
         lines = [_in_run(line, run) for each in runs for line in lines_by_run.get(each, [])]
-        arm_map = _first_assignment_arms(lines)
+        arm_map, latest = _first_assignment_arms(lines), _latest(lines)
         groups, order = {}, []
         for line in lines:
             raw, label, prefix = _group_of(line, grouping, arm_map)
@@ -580,6 +582,12 @@ class DashboardTiles:
             group_lines = groups[raw]
             if not any(_in_period(line, period) for line in group_lines):
                 continue
+            # F38 sees one group only: leave out what a later status replaced in any group, and take the experiment
+            # off a result whose visitor was assigned in another group, or F38 would call it unattributed.
+            here = _first_assignment_arms(group_lines)
+            elsewhere = arm_map.keys() - here.keys()
+            group_lines = [{**line, "experiment_id": None} if (line["experiment_id"], line["unit_id"]) in elsewhere else line
+                           for line in group_lines if line["outcome_key"] is None or latest[line["outcome_key"]] is line]
             figures = self._figures(client_id, run, period, group_lines, None, location)
             value = self._value(measure, figures, grouping, group_lines, client_id, run, location, period, cost_allowed)
             rows.append({"row_key": _row_key(prefix, raw), "row_label": _line(label), "_raw": raw, "value": value})
