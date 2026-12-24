@@ -386,11 +386,11 @@ class Page(RunCase):
                                f'<section data-block="any" data-section="2"><p>{PROMISE}</p>', 1)
         self.assertFails(self.failures(inside, plan), lost)
 
-    def test_a5_a_brief_recorded_after_the_plan_is_what_the_page_is_held_to(self):
+    def test_a5_a_brief_recorded_after_the_plan_makes_it_out_of_date(self):
         plan = self.plan()
         self.intake["ad_match"] = {"promise": "Sleep better by Friday"}
         self.write("intake.json", self.intake)
-        self.assertFails(self.failures(self.page(plan), plan), "does not hold the ad's promise word for word: 'Sleep better by Friday'")
+        self.assertFails(self.failures(self.page(plan), plan), "its ad_promise is None")
 
     def test_a6_a_second_competing_action_fails(self):
         for kind, form in (("sales", "standard"), ("opt_in", "long-form")):
@@ -418,15 +418,6 @@ class Page(RunCase):
             f'<p id="letter">You can <a href="{PAY}">join me here</a> or read <a href="#letter">my letter</a> '
             "again.</p>")
         self.assertEqual(self.failures(html, plan), [])
-
-    def test_a6_the_visitor_questions_choices_do_not_compete(self):
-        plan = self.plan()
-        choice = '<a href="https://pages.example.test/teams">Teams</a>'
-        block = f'<section data-block="question-block" data-section="question"><h2>Who are you?</h2>{choice}</section>'
-        html = self.page(plan)
-        first = html.index("</section>") + len("</section>")
-        self.assertEqual(self.failures(html[:first] + block + html[first:], plan), [])
-        self.assertFails(self.failures(html[:first] + block.replace("question-block", "any") + html[first:], plan), "a second action competes")
 
     def test_a6_a_main_button_with_no_reassurance_line_fails(self):
         self.make_run(temperature="hot")

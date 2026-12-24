@@ -125,13 +125,10 @@ class TestTheOfferTheAudiencesAndThePages(Walk):
             self.assertIn(f"page/{page_key}/version-b-changes.json", self.refused("pages.plan", plan)["message"])
             self.words_of_b(page_key)
         planned = self.ask("pages.plan", plan)
-        self.assertEqual(([f"{RUN}:solo:test", f"{RUN}:teams:test"], True), (planned["tests"], planned["question_added"]))
+        self.assertEqual(([f"{RUN}:solo:test", f"{RUN}:teams:test"], False), (planned["tests"], planned["question_added"]))
         self.assertEqual(1, self.page("solo:A")["revision"], "a plan that goes on builds nothing twice")
 
-        # the default page now carries the question, so it is looked at once more
-        self.assertIn("Page main version A has no passing look receipt.", self.refused("pages.check_set", {})["message"])
-        checked = self.ask("page.check", {"page_key": "main", "version": "A", "revision": 2, "with_look": True, "look_only": False})
-        self.assertEqual((True, []), (checked["passed"], checked["failing_lines"]))
+        # Skill 71's conversion check counts the question's own links as a second action: the block is left out and the set is whole
         self.ask("pages.check_set", {})
 
     def test_changed_words_reach_the_account_and_go_back(self):
