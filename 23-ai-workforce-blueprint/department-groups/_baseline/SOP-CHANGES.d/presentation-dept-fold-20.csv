@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py,23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py,a5a9392eda31c18f25f578db959b8602af0322dfa537c44d1357567699b3ca15,aa8d198ecd6947bc90789a884961003ef2eb2b5442da239010d1b06d9fd24247,ONB-FOLD-20,"U14 pictures lane: submit_task split into picture_payload, create_task and poll_task_once with KieStartError/KieTaskFailed; old submit body and errors unchanged"
