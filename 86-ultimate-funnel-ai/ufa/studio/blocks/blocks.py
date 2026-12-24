@@ -17,6 +17,7 @@ import re
 
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
+from ufa.releases.history import markup
 from ufa.releases.history.history import NOTE_KIND, _maker
 
 from . import document
@@ -141,9 +142,9 @@ class Blocks:
                                        retry="never", recovery="Look at the stored revisions first.")
         return current, prior
 
-    def _read_html(self, command, body):
+    def _read_html(self, command, body, name="html_file"):
         try:
-            return self.host.fetch_file(command["client_id"], command["run_id"], body["html_file"]).decode("utf-8")
+            return self.host.fetch_file(command["client_id"], command["run_id"], body[name]).decode("utf-8")
         except (NotAvailable, KeyError, UnicodeDecodeError):
             return None
 
@@ -246,11 +247,17 @@ class Blocks:
         if new_html == html:
             return self._refused(command, "invalid_input", "That command would not change the page.",
                                  retry="never", recovery="Look at the block map and ask for a different change.")
+        code = self._read_html(command, body, "paste_ready_file")
+        new_code = None if code is None else markup.changed_code(html, new_html, code)
+        if new_code is None:
+            return self._refused(command, "check_failed", markup.CODE_DIFFERS, retry="never",
+                                 recovery=markup.BUILD_AGAIN)
         new_revision = current["revision"] + 1
-        new_file = self._store_file(command["client_id"], command["run_id"],
-                                    f"{body['page_key']}/{body['version']}/r{new_revision}.html", new_html.encode("utf-8"))
+        place = f"{body['page_key']}/{body['version']}/r{new_revision}"
+        new_file = self._store_file(command["client_id"], command["run_id"], f"{place}.html", new_html.encode("utf-8"))
+        new_paste = self._store_file(command["client_id"], command["run_id"], f"{place}-paste.html", new_code.encode("utf-8"))
         candidate = copy.deepcopy(prior_body)
-        candidate.update(html_file=new_file, undo_point=wanted, needs_look=prior_body["needs_look"],
+        candidate.update(html_file=new_file, paste_ready_file=new_paste, undo_point=wanted, needs_look=prior_body["needs_look"],
                          look_receipt=copy.deepcopy(prior_body["look_receipt"]))
         record = records.new("stored_record", **{k: command[k] for k in records.SCOPE}, kind="page_revision",
                              record_id=record_id, revision=new_revision, body=candidate)

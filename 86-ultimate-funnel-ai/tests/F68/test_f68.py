@@ -52,6 +52,8 @@ class RowCase(unittest.TestCase):
         stored = self.revision(world, revision=2)["body"]
         self.assertEqual((details["html_file"], 1, False), (stored["html_file"], stored["undo_point"], stored["needs_look"]))
         html = world.host.fetch_file("client-a", "run-a", details["html_file"]).decode("utf-8")
+        self.assertEqual(fx.page_code(html), world.host.fetch_file("client-a", "run-a", stored["paste_ready_file"]).decode("utf-8"),
+                         "the code Skill 6 installs carries the change")
         new = self.assert_only_block_changed(before_html, html, block_id)
         card = fx.cards(world)[0]
         self.assertEqual(("page", "run-a:solo:A", 2, details["html_file"], "draft"),
