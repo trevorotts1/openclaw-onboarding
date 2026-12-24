@@ -39,8 +39,8 @@ from . import asking, promise, question_block, skill71
 VERSION_A, VERSION_B = "A", "B"
 
 # the run's words, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
-# (its image map is one of the two; the layout is in the design record)
-WORDS_FILES = ("copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json",
+# (its image map is one of the two; the layout is in the design record), and the intake its plan is compared with
+WORDS_FILES = ("intake.json", "copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json",
                "image-map-upload/image-map.json", "image-map.json", "responsive-html/design-record.json")
 KEPT_WORDS = "private/run-words"  # the run's own, while a page's words stand in their place
 
@@ -420,6 +420,10 @@ class Skill71Adapter:
         answer = skill71.call(self.host, intake, folder=str(run_dir), timeout=self.timeout)
         if answer.get("exit_code"):
             raise skill71.SkillRefused("write_intake.py", skill71.output_lines(answer), answer.get("exit_code"))
+        plan, ad_promise = self._run_plan(client_id, run_id), promise.ad_promise(brief)
+        if plan is not None and plan.get("ad_promise") != ad_promise:  # the plan is written before the brief is known
+            self.host.keep_file(client_id, run_id, "conversion-plan.json", (json.dumps(
+                {**plan, "ad_promise": ad_promise}, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         fonts = "font-action-plan/font-map.json"
         if self._fetch(client_id, run_id, fonts) is None:
             # Skill 71 has no script for this stage: a worker session (a model) writes the map and checks the fonts online.

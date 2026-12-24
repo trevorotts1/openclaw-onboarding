@@ -23,9 +23,9 @@ class TestOpenWorkspace(World):
         self.assertEqual(SENTENCE, result["message"])
 
     def test_a6_with_no_command_center_it_says_the_sentence_and_the_run_carries_on(self):
-        def out_of_reach(*_):
+        def out_of_reach(*_, **__):
             raise NotAvailable("no Command Center")
-        reports = {"none": lambda *_: None, "out of reach": out_of_reach, "unavailable": lambda *_: shape("access_report", command_center="unavailable")}
+        reports = {"none": lambda *_, **__: None, "out of reach": out_of_reach, "unavailable": lambda *_, **__: shape("access_report", command_center="unavailable")}
         for number, (why, answer) in enumerate(reports.items()):
             self.access.answers["report"] = answer
             self.assertEqual({"app_turned_on": False, "open_path": None, "say": SENTENCE}, self.do("campaign.open_workspace", number)["details"], why)
