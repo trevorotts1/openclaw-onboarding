@@ -1,20 +1,19 @@
 {
   "$schema": "https://openclaw.ai/schemas/intake-section/v1",
   "section": "deck-intake-mini",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "question_set": "standard",
-  "source": "GENERATED from interview-app/schema/intake_fields.js (PRES-006 canonical field-path contract) — edit the contract, not this file. tools/gen_ui_questions.mjs regenerates pages/index.html and this snapshot in one pass so the form can never disagree with the Workers' schema-driven completeness gate. (deployed-r2/public/index.html is PRES-005-owned and server-driven — not regenerated.)",
+  "source": "GENERATED from interview-app/schema/intake_contract.js QUESTION_SET by tools/gen_ui_questions.mjs — edit the contract, not this file. pages/index.html carries the same list.",
   "contract_version": 2,
-  "description": "Curated intake question set for the Presentation Interview app, GENERATED from the one canonical field-path contract. Every question id, prompt, kind, allowed_values, value_labels, storeOn and conditional_on comes from schema/intake_fields.js. The upsell yes/no flags and their verbatim declined-reason waivers store canonically under pre_presentation_capture.* (the storeTarget home every engine consumer reads); the Workers gate completeness against the same contract. Cap 20; this set is 28.",
+  "description": "The interview questions for the mini app, chat and the terminal: 12 for a simple deck, 16 for a selling deck, 19 or 20 for a Signature talk. Rows with no mark are the counted questions; 'with' is a box on that question's screen, 'screen: plan' is a line of the plan screen, 'hidden' is filled by the page. 'recommended' is the answer shown already picked; the first matching 'recommended_when' rule wins over it.",
   "questions": [
     {
       "id": "presentation_type",
-      "order": 0,
+      "order": 1,
       "kind": "enum",
-      "prompt": "What <span class=\"emph\">kind of presentation</span> do you need?",
-      "help": "This is the first thing we need to know — it decides how we build everything else in your brief, from structure to length.",
-      "label": "Presentation type",
       "required": true,
+      "label": "Kind of talk",
+      "prompt": "What kind of presentation do you need?",
       "storeOn": "pre_presentation_capture.PRESENTATION_TYPE",
       "allowed_values": [
         "from_scratch",
@@ -23,31 +22,29 @@
         "signature"
       ],
       "value_labels": {
-        "from_scratch": "From scratch — brainstorm and build a brand-new presentation",
-        "content_personal": "From something I already have, for ONE specific person",
-        "content_general": "From something I already have, for a room or wider audience",
-        "signature": "The full Signature Presentation (100+ slides). You will answer 8 more questions in chat after this form."
-      }
-    },
-    {
-      "id": "duration_min",
-      "order": 0.25,
-      "kind": "integer",
-      "prompt": "How many minutes should the talk run?",
-      "help": "The slide count is derived from this number; there is no separate slide-count question.",
-      "label": "Talk length (minutes)",
-      "required": true,
-      "storeOn": "deck_brief.DURATION_MIN"
+        "from_scratch": "A brand-new talk",
+        "content_personal": "From something I already have, for one person",
+        "content_general": "From something I already have, for a room",
+        "signature": "My Signature talk (100+ slides)"
+      },
+      "recommended": "from_scratch",
+      "recommended_when": [
+        {
+          "on_file": "offer_name",
+          "value": "signature"
+        }
+      ],
+      "why": "This decides the shape of everything else."
     },
     {
       "id": "recipient_name",
-      "order": 0.3,
+      "order": 1.1,
       "kind": "text",
-      "prompt": "What is the name of the person receiving this presentation?",
-      "help": "Asked only for a personal presentation to one named recipient.",
-      "label": "Recipient name",
-      "placeholder": "e.g. Marcus Halloway",
+      "short": true,
       "required": true,
+      "with": "presentation_type",
+      "label": "Who is it for?",
+      "prompt": "Who is it for?",
       "storeOn": "pre_presentation_capture.RECIPIENT_NAME",
       "conditional_on": {
         "id": "presentation_type",
@@ -55,364 +52,1012 @@
       }
     },
     {
-      "id": "extracted_substance",
-      "order": 0.35,
-      "kind": "text",
-      "prompt": "What is the one core idea your existing material must convey?",
-      "help": "Asked only when the deck is built from content you already have — your own words, never a summary.",
-      "label": "Core idea from your material",
-      "required": true,
-      "storeOn": "pre_presentation_capture.EXTRACTED_SUBSTANCE",
-      "conditional_on": {
-        "id": "presentation_type",
-        "in": [
-          "content_personal",
-          "content_general"
-        ]
-      }
-    },
-    {
-      "id": "offer_name",
-      "order": 1,
-      "kind": "text",
-      "prompt": "What are you selling at the end — the exact name of your product or offer?",
-      "help": "The offer sold at the end of the presentation — never invented.",
-      "label": "Offer name",
-      "placeholder": "e.g. The Momentum Method",
-      "required": true,
-      "storeOn": "deck_brief.OFFER_NAME"
-    },
-    {
-      "id": "named_methodology",
-      "order": 1.5,
-      "kind": "text",
-      "prompt": "What is the name of your methodology, framework, or system?",
-      "help": "The branded method name — client-supplied only, never invented for you. If you don&rsquo;t have a named method, say so plainly (e.g. &lsquo;no formal name, we just do X&rsquo;) rather than inventing one — an honest &lsquo;no&rsquo; is still a real answer.",
-      "label": "Named methodology",
-      "placeholder": "e.g. The Three-Move Pipeline System, or 'no formal name'",
-      "required": true,
-      "storeOn": "deck_brief.NAMED_METHODOLOGY"
-    },
-    {
-      "id": "transformation_promise",
+      "id": "topic",
       "order": 2,
       "kind": "text",
-      "prompt": "What transformation does this offer promise?",
-      "help": "The transformation promise drives the whole arc.",
-      "label": "Transformation promise",
-      "placeholder": "e.g. stuck and overwhelmed → clear, confident, closing",
       "required": true,
-      "storeOn": "deck_brief.TRANSFORMATION_PROMISE"
-    },
-    {
-      "id": "time_to_result",
-      "order": 2.5,
-      "kind": "text",
-      "prompt": "How long does it typically take a client to see this result once they start — the real, honest timeframe?",
-      "help": "State the true delivery timeframe in your own words (e.g. &lsquo;8 weeks&rsquo;, &lsquo;about 3 sessions&rsquo;, or &lsquo;it varies, typically N weeks&rsquo;) — never a faster number to sound more impressive.",
-      "label": "Time to result",
-      "placeholder": "e.g. 8 weeks to final, a shift in 2",
-      "required": true,
-      "storeOn": "deck_brief.TIME_TO_RESULT"
+      "label": "Topic",
+      "prompt": "What is it about? Tell me like you would tell a friend.",
+      "storeOn": "intake.topic",
+      "no_recommendation": "Only you know your topic, so I show two examples.",
+      "examples": [
+        "How busy moms can cook a week of dinners in two hours.",
+        "Why small shops lose good workers, and three ways to keep them."
+      ]
     },
     {
       "id": "audience",
       "order": 3,
       "kind": "text",
-      "prompt": "Who is this presentation for?",
-      "help": "Industry, income level, and the pain point that brought them here. This seeds the audience-engine.",
-      "label": "Audience",
-      "placeholder": "e.g. women entrepreneurs, 35-55, tired of inconsistent clients",
       "required": true,
-      "storeOn": "deck_brief.AUDIENCE"
+      "label": "Audience",
+      "prompt": "Who will be in the room?",
+      "storeOn": "deck_brief.AUDIENCE",
+      "recommended": {
+        "from": "on_file"
+      },
+      "why": "I write to the people who will be listening."
+    },
+    {
+      "id": "goal",
+      "order": 4,
+      "kind": "enum",
+      "required": true,
+      "label": "Goal",
+      "prompt": "When it ends, what should people do?",
+      "storeOn": "intake.goal",
+      "allowed_values": [
+        "buy_offer",
+        "book_call",
+        "sign_up",
+        "just_learn",
+        "something_else"
+      ],
+      "value_labels": {
+        "buy_offer": "Buy my offer",
+        "book_call": "Book a call",
+        "sign_up": "Sign up",
+        "just_learn": "Just learn",
+        "something_else": "Something else"
+      },
+      "recommended": "book_call",
+      "recommended_when": [
+        {
+          "on_file": "offer_name",
+          "value": "buy_offer"
+        }
+      ],
+      "why": "The whole talk leads up to this one step."
     },
     {
       "id": "cta_action",
-      "order": 4,
+      "order": 4.1,
       "kind": "text",
-      "prompt": "What is the exact call-to-action — the verb and next step you want them to take?",
-      "help": "This drives the closing slide&rsquo;s action language.",
-      "label": "Call to action",
-      "placeholder": "e.g. book a call, buy the program, join the waitlist",
+      "short": true,
       "required": true,
-      "storeOn": "deck_brief.CTA_ACTION"
+      "with": "goal",
+      "label": "What people do next",
+      "prompt": "Paste the link.",
+      "storeOn": "deck_brief.CTA_ACTION",
+      "box_prompts": {
+        "book_call": "Paste the link.",
+        "sign_up": "Paste the link.",
+        "something_else": "Tell me what."
+      },
+      "box_must": [
+        "something_else"
+      ]
     },
     {
-      "id": "brand_primary",
-      "order": 5,
-      "kind": "logo",
-      "prompt": "Which <span class=\"emph\">logo</span> should appear on the slides?",
-      "help": "If no logo is on file, provide one here — or we build without one and stay on-brand to the presentation system.",
-      "label": "Logo",
-      "required": false,
-      "storeOn": "deck_brief.BRAND_PRIMARY",
-      "logo_on_slides": "deck_brief.LOGO_ON_SLIDES"
-    },
-    {
-      "id": "image_links",
-      "order": 6,
-      "kind": "image_links",
-      "prompt": "Paste any <span class=\"emph\">image links</span> you want used in the deck.",
-      "help": "Product photos, headshots, brand imagery. Optional — add up to 5.",
-      "label": "Image links",
-      "required": false,
-      "storeOn": "deck_brief.IMAGE_LINKS"
+      "id": "needs_offer",
+      "order": 4.2,
+      "kind": "enum",
+      "required": true,
+      "with": "goal",
+      "hidden": true,
+      "prompt": "Offer questions are asked",
+      "allowed_values": [
+        "yes",
+        "no"
+      ],
+      "storeOn": "intake.needs_offer"
     },
     {
       "id": "tone",
-      "order": 7,
-      "kind": "text",
-      "prompt": "Pick a <span class=\"emph\">tone</span> — Inspirational, Tough Love, Challenger, Teacher, Storyteller, High-Energy Hype, or Calm Premium.",
-      "help": "One of the seven named styles, or blend two.",
-      "label": "Tone",
-      "placeholder": "e.g. Inspirational + Teacher",
+      "order": 5,
+      "kind": "multi",
+      "max_picks": 2,
+      "joiner": " + ",
       "required": true,
-      "storeOn": "deck_brief.TONE"
-    },
-    {
-      "id": "final_price",
-      "order": 8,
-      "kind": "text",
-      "prompt": "What is the <span class=\"emph\">final price</span> of the offer?",
-      "help": "The offer price only — what a buyer pays at the end. Set 0 if this is a free-only close.",
-      "label": "Final price",
-      "placeholder": "e.g. $497",
-      "required": true,
-      "storeOn": "deck_brief.FINAL_PRICE"
-    },
-    {
-      "id": "speech_speed_preference",
-      "order": 9,
-      "kind": "enum",
-      "prompt": "At what <span class=\"emph\">pace</span> should we record the audio narration?",
-      "help": "default = recommended setting, medium = slightly faster, fast = high energy.",
-      "label": "Speech speed",
-      "required": true,
-      "storeOn": "intake.json",
-      "key": "speech_speed_preference",
+      "label": "Feel",
+      "prompt": "How should it feel?",
+      "storeOn": "deck_brief.TONE",
       "allowed_values": [
-        "default",
-        "medium",
-        "fast"
+        "Inspirational",
+        "Tough Love",
+        "Challenger",
+        "Teacher",
+        "Storyteller",
+        "High-Energy",
+        "Calm Premium"
+      ],
+      "recommended": "Teacher + Storyteller",
+      "help": "You may pick 2.",
+      "why": "People remember a lesson best when it comes with a story."
+    },
+    {
+      "id": "duration_min",
+      "order": 6,
+      "kind": "integer",
+      "required": true,
+      "label": "Length",
+      "prompt": "How long will you talk?",
+      "storeOn": "deck_brief.DURATION_MIN",
+      "allowed_values": [
+        "10",
+        "20",
+        "45",
+        "60",
+        "90"
       ],
       "value_labels": {
-        "default": "Default pace (recommended)",
-        "medium": "Medium pace",
-        "fast": "Fast pace"
+        "10": "10 minutes",
+        "20": "20 minutes",
+        "45": "45 minutes",
+        "60": "60 minutes",
+        "90": "90 minutes"
+      },
+      "value_help": {
+        "10": "10 to 15 slides",
+        "20": "20 to 28 slides",
+        "45": "45 to 60 slides",
+        "60": "60 to 80 slides",
+        "90": "100 or more slides"
+      },
+      "recommended": "45",
+      "recommended_when": [
+        {
+          "id": "presentation_type",
+          "equals": "signature",
+          "value": "90"
+        }
+      ],
+      "why": "This sets how many slides I make."
+    },
+    {
+      "id": "source_kind",
+      "order": 7,
+      "kind": "enum",
+      "required": true,
+      "label": "Build from",
+      "prompt": "Do you have something I should build from?",
+      "storeOn": "intake.source_kind",
+      "allowed_values": [
+        "upload_file",
+        "paste_link",
+        "talk_it_out",
+        "start_fresh"
+      ],
+      "value_labels": {
+        "upload_file": "Upload a file",
+        "paste_link": "Paste a link",
+        "talk_it_out": "Talk it out",
+        "start_fresh": "No, start fresh"
+      },
+      "recommended": "start_fresh",
+      "recommended_when": [
+        {
+          "id": "presentation_type",
+          "in": [
+            "content_personal",
+            "content_general"
+          ],
+          "value": "upload_file"
+        }
+      ],
+      "why": "Your own words and facts make the talk stronger."
+    },
+    {
+      "id": "extracted_substance",
+      "order": 7.1,
+      "kind": "text",
+      "required": true,
+      "with": "source_kind",
+      "label": "Your material",
+      "prompt": "Paste the link.",
+      "storeOn": "pre_presentation_capture.EXTRACTED_SUBSTANCE",
+      "conditional_on": {
+        "id": "source_kind",
+        "in": [
+          "upload_file",
+          "paste_link",
+          "talk_it_out"
+        ]
+      },
+      "box_prompts": {
+        "upload_file": "Paste a link to your file. Or send the file to your assistant in chat, and type its name here.",
+        "paste_link": "Paste the link.",
+        "talk_it_out": "Tell me the main things you want to say."
       }
+    },
+    {
+      "id": "people_in_pictures",
+      "order": 8,
+      "kind": "enum",
+      "required": true,
+      "label": "People in pictures",
+      "prompt": "Who should be in the pictures?",
+      "storeOn": "intake.people_in_pictures",
+      "allowed_values": [
+        "me",
+        "audience",
+        "me_and_audience",
+        "no_people"
+      ],
+      "value_labels": {
+        "me": "Me (add 1 to 3 photos)",
+        "audience": "People who look like my audience",
+        "me_and_audience": "Me and people like my audience",
+        "no_people": "No people, just design"
+      },
+      "recommended": "me_and_audience",
+      "why": "People trust a talk when they can see you and see themselves."
+    },
+    {
+      "id": "image_links",
+      "order": 8.1,
+      "kind": "image_links",
+      "max_links": 3,
+      "required": false,
+      "with": "people_in_pictures",
+      "label": "Your photos",
+      "prompt": "Paste links to 1 to 3 photos of you.",
+      "storeOn": "deck_brief.IMAGE_LINKS",
+      "conditional_on": {
+        "id": "people_in_pictures",
+        "in": [
+          "me",
+          "me_and_audience"
+        ]
+      }
+    },
+    {
+      "id": "people_who",
+      "order": 8.2,
+      "kind": "enum",
+      "required": true,
+      "with": "people_in_pictures",
+      "label": "Who are they?",
+      "prompt": "Who are they?",
+      "storeOn": "intake.people_who",
+      "conditional_on": {
+        "id": "people_in_pictures",
+        "in": [
+          "audience",
+          "me_and_audience"
+        ]
+      },
+      "allowed_values": [
+        "mostly_women",
+        "mostly_men",
+        "even_mix",
+        "match_audience"
+      ],
+      "value_labels": {
+        "mostly_women": "Mostly women",
+        "mostly_men": "Mostly men",
+        "even_mix": "An even mix",
+        "match_audience": "Match the audience I described"
+      },
+      "recommended": "match_audience",
+      "why": "The pictures should look like the people in the room."
+    },
+    {
+      "id": "brand_primary",
+      "order": 9,
+      "kind": "logo",
+      "required": false,
+      "label": "Logo and colors",
+      "prompt": "Your logo and colors",
+      "storeOn": "deck_brief.BRAND_PRIMARY",
+      "logo_on_slides": "deck_brief.LOGO_ON_SLIDES",
+      "recommended": "none",
+      "recommended_label": "No logo, pick colors for me.",
+      "recommended_when": [
+        {
+          "on_file": "brand_primary",
+          "value": "on_file"
+        }
+      ],
+      "why": "Every slide uses the same look."
+    },
+    {
+      "id": "deliverables",
+      "order": 10,
+      "kind": "multi",
+      "joiner": ", ",
+      "required": true,
+      "label": "Building",
+      "prompt": "What do you want built with it?",
+      "storeOn": "intake.deliverables",
+      "allowed_values": [
+        "script",
+        "voice",
+        "workbook",
+        "infographic",
+        "video",
+        "sales_checkout",
+        "vsl_page",
+        "emails",
+        "motion"
+      ],
+      "value_labels": {
+        "script": "Speaker script and teleprompter",
+        "voice": "Voice recording of the talk",
+        "workbook": "Workbook",
+        "infographic": "One-page infographic",
+        "video": "Video of the talk (also your video sales letter)",
+        "sales_checkout": "Sales page and checkout page",
+        "vsl_page": "Video sales letter page",
+        "emails": "Follow-up emails",
+        "motion": "Moving graphics on 2 slides"
+      },
+      "ticks_too": {
+        "video": "voice"
+      },
+      "recommended": "script, workbook",
+      "recommended_when": [
+        {
+          "id": "goal",
+          "equals": "buy_offer",
+          "value": "script, voice, workbook, video, sales_checkout, vsl_page"
+        }
+      ],
+      "why": "These fit what you want people to do."
     },
     {
       "id": "want_sales_checkout",
-      "order": 10,
+      "order": 10.1,
       "kind": "enum",
-      "prompt": "Do you need a <span class=\"emph\">sales page and checkout page</span> along with the presentation?",
-      "help": "Default yes. A no records a client waiver — you keep the deck and optionally a VSL page.",
-      "label": "Sales page + checkout",
+      "with": "deliverables",
+      "hidden": true,
       "required": true,
-      "storeOn": "pre_presentation_capture.WANT_SALES_CHECKOUT",
+      "prompt": "Ticked on the list",
       "allowed_values": [
         "yes",
         "no"
       ],
-      "value_labels": {
-        "yes": "Yes, build the sales page and checkout page",
-        "no": "No thank you"
-      }
-    },
-    {
-      "id": "sales_checkout_declined_reason",
-      "order": 10.1,
-      "kind": "text",
-      "prompt": "Understood — no sales page or checkout page. In your own words, why don&rsquo;t you want it? (I record this verbatim so nobody later has to guess.)",
-      "help": "Asked only when you declined the sales + checkout pages. Stored word-for-word as your waiver — an empty answer cannot be accepted.",
-      "label": "Why no sales/checkout page",
-      "placeholder": "e.g. we only need the deck for this launch",
-      "required": true,
-      "storeOn": "pre_presentation_capture.SALES_CHECKOUT_DECLINED_REASON",
-      "conditional_on": {
-        "id": "want_sales_checkout",
-        "equals": "no"
-      }
+      "from_tick": "sales_checkout",
+      "storeOn": "pre_presentation_capture.WANT_SALES_CHECKOUT"
     },
     {
       "id": "want_vsl_page",
-      "order": 11,
+      "order": 10.2,
       "kind": "enum",
-      "prompt": "Would you like a <span class=\"emph\">VSL page</span> — a video sales letter — along with this?",
-      "help": "Default no — a VSL page needs the video to exist first.",
-      "label": "VSL page",
+      "with": "deliverables",
+      "hidden": true,
       "required": true,
-      "storeOn": "pre_presentation_capture.WANT_VSL_PAGE",
+      "prompt": "Ticked on the list",
       "allowed_values": [
         "yes",
         "no"
       ],
-      "value_labels": {
-        "yes": "Yes, build the VSL page",
-        "no": "No thank you"
-      }
-    },
-    {
-      "id": "vsl_page_declined_reason",
-      "order": 11.1,
-      "kind": "text",
-      "prompt": "No VSL page, understood. In your own words, why not? (Recorded verbatim as your waiver.)",
-      "help": "Asked only when you declined the VSL page. Stored word-for-word — an empty answer cannot be accepted.",
-      "label": "Why no VSL page",
-      "placeholder": "e.g. we have no hosted video yet",
-      "required": true,
-      "storeOn": "pre_presentation_capture.VSL_PAGE_DECLINED_REASON",
-      "conditional_on": {
-        "id": "want_vsl_page",
-        "equals": "no"
-      }
+      "from_tick": "vsl_page",
+      "storeOn": "pre_presentation_capture.WANT_VSL_PAGE"
     },
     {
       "id": "want_email_sequences",
-      "order": 11.2,
+      "order": 10.3,
       "kind": "enum",
-      "prompt": "Would you like <span class=\"emph\">email follow-up sequences</span> prepared for this launch?",
-      "help": "Default no. If yes, the follow-up emails are written as drafts and nothing is sent until a person approves them.",
-      "label": "Email sequences",
+      "with": "deliverables",
+      "hidden": true,
       "required": true,
-      "storeOn": "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
+      "prompt": "Ticked on the list",
       "allowed_values": [
         "yes",
         "no"
       ],
-      "value_labels": {
-        "yes": "Yes, prepare the email sequences as drafts",
-        "no": "No thank you"
-      }
-    },
-    {
-      "id": "email_sequences_declined_reason",
-      "order": 11.3,
-      "kind": "text",
-      "prompt": "Understood, no email sequences. In your own words, why not? (I record this verbatim so nobody later has to guess.)",
-      "help": "Asked only when you declined the email sequences. Stored word-for-word as your waiver, an empty answer cannot be accepted.",
-      "label": "Why no email sequences",
-      "placeholder": "e.g. we run our own email list",
-      "required": true,
-      "storeOn": "pre_presentation_capture.EMAIL_SEQUENCES_DECLINED_REASON",
-      "conditional_on": {
-        "id": "want_email_sequences",
-        "equals": "no"
-      }
+      "from_tick": "emails",
+      "storeOn": "pre_presentation_capture.WANT_EMAIL_SEQUENCES"
     },
     {
       "id": "want_motion_graphics",
-      "order": 11.4,
+      "order": 10.4,
       "kind": "enum",
-      "prompt": "Would you like <span class=\"emph\">motion graphics</span> in this deck: short video pieces embedded in the deck file for up to two slides?",
-      "help": "Default no. A yes elects motion: each piece is embedded in the deck file itself, with the designed slide as that piece's still image, and the webinar video uses the same pieces. Playback inside PowerPoint is not promised.",
-      "label": "Motion graphics",
+      "with": "deliverables",
+      "hidden": true,
       "required": true,
-      "storeOn": "pre_presentation_capture.WANT_MOTION_GRAPHICS",
+      "prompt": "Ticked on the list",
       "allowed_values": [
         "yes",
         "no"
       ],
-      "value_labels": {
-        "yes": "Yes, add motion graphics to the deck",
-        "no": "No thank you"
+      "from_tick": "motion",
+      "storeOn": "pre_presentation_capture.WANT_MOTION_GRAPHICS"
+    },
+    {
+      "id": "client_notes",
+      "order": 11,
+      "kind": "text",
+      "required": true,
+      "label": "Anything else",
+      "prompt": "Anything else I should know?",
+      "storeOn": "deck_brief.CLIENT_NOTES",
+      "quick": {
+        "value": "no",
+        "label": "No, go."
+      },
+      "recommended": "no",
+      "why": "I have what I need to start."
+    },
+    {
+      "id": "client_notes_tap",
+      "order": 11.1,
+      "kind": "text",
+      "with": "client_notes",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.client_notes_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
       }
     },
     {
-      "id": "motion_graphics_declined_reason",
-      "order": 11.45,
+      "id": "offer_name",
+      "order": 13,
       "kind": "text",
-      "prompt": "Understood, no motion graphics. In your own words, why not? (I record this verbatim so nobody later has to guess.)",
-      "help": "Asked only when you declined motion graphics. Stored word-for-word as your waiver, an empty answer cannot be accepted.",
-      "label": "Why no motion graphics",
-      "placeholder": "e.g. still slides are fine for this talk",
+      "short": true,
       "required": true,
-      "storeOn": "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON",
+      "label": "Offer",
+      "prompt": "What is the offer called?",
+      "signature_note": "A Signature talk always ends with your offer, so I need three quick answers about it.",
+      "storeOn": "deck_brief.OFFER_NAME",
       "conditional_on": {
-        "id": "want_motion_graphics",
-        "equals": "no"
+        "id": "needs_offer",
+        "equals": "yes"
+      },
+      "recommended": {
+        "from": "on_file"
+      },
+      "why": "I use your exact name for it. I never make one up."
+    },
+    {
+      "id": "offer_name_tap",
+      "order": 13.1,
+      "kind": "text",
+      "with": "offer_name",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.offer_name_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
       }
+    },
+    {
+      "id": "final_price",
+      "order": 14,
+      "kind": "text",
+      "short": true,
+      "number": true,
+      "required": true,
+      "label": "Price",
+      "prompt": "What does it cost?",
+      "signature_note": "A Signature talk always ends with your offer, so I need three quick answers about it.",
+      "storeOn": "deck_brief.FINAL_PRICE",
+      "conditional_on": {
+        "id": "needs_offer",
+        "equals": "yes"
+      },
+      "recommended": {
+        "from": "on_file"
+      },
+      "why": "The price on the slides and the pages must match."
+    },
+    {
+      "id": "payment_plan",
+      "order": 14.1,
+      "kind": "text",
+      "short": true,
+      "required": false,
+      "with": "final_price",
+      "switch": "Payment plan",
+      "label": "Payment plan",
+      "prompt": "What is the payment plan?",
+      "storeOn": "deck_brief.PAYMENT_PLAN",
+      "conditional_on": {
+        "id": "needs_offer",
+        "equals": "yes"
+      }
+    },
+    {
+      "id": "vip_tier",
+      "order": 14.2,
+      "kind": "text",
+      "short": true,
+      "required": false,
+      "with": "final_price",
+      "switch": "VIP level",
+      "label": "VIP level",
+      "prompt": "What is the VIP level?",
+      "storeOn": "deck_brief.VIP_TIER",
+      "conditional_on": {
+        "id": "needs_offer",
+        "equals": "yes"
+      }
+    },
+    {
+      "id": "final_price_tap",
+      "order": 14.3,
+      "kind": "text",
+      "with": "final_price",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.final_price_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      }
+    },
+    {
+      "id": "offer_stack",
+      "order": 15,
+      "kind": "text",
+      "required": true,
+      "label": "What the buyer gets",
+      "prompt": "What does the buyer get? List it.",
+      "signature_note": "A Signature talk always ends with your offer, so I need three quick answers about it.",
+      "storeOn": "deck_brief.OFFER_STACK",
+      "conditional_on": {
+        "id": "needs_offer",
+        "equals": "yes"
+      },
+      "recommended": {
+        "from": "on_file"
+      },
+      "why": "People buy when they can see all they get."
+    },
+    {
+      "id": "offer_stack_tap",
+      "order": 15.1,
+      "kind": "text",
+      "with": "offer_stack",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.offer_stack_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      }
+    },
+    {
+      "id": "proof",
+      "order": 16,
+      "kind": "text",
+      "required": true,
+      "label": "Proof",
+      "prompt": "What proof do you have? Wins, numbers, kind words.",
+      "storeOn": "deck_brief.PROOF_ASSETS",
+      "conditional_on": {
+        "id": "goal",
+        "equals": "buy_offer"
+      },
+      "quick": {
+        "value": "None yet. Use my story instead.",
+        "label": "None yet. Use my story instead."
+      },
+      "recommended": "None yet. Use my story instead.",
+      "why": "A true story is proof too."
+    },
+    {
+      "id": "pain_points",
+      "order": 17,
+      "kind": "text",
+      "required": true,
+      "label": "What keeps them up",
+      "prompt": "What keeps your audience up at night? Give me 3.",
+      "storeOn": "intake.pain_points",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      },
+      "recommended": {
+        "from": "draft"
+      },
+      "accept_label": "Yes, use these",
+      "why": "I drafted these from what you told me."
+    },
+    {
+      "id": "pain_points_tap",
+      "order": 17.1,
+      "kind": "text",
+      "with": "pain_points",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.pain_points_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      }
+    },
+    {
+      "id": "story",
+      "order": 18,
+      "kind": "text",
+      "required": true,
+      "label": "Your story",
+      "prompt": "Tell me your story, short version: the low point, the turn, and where you are now.",
+      "storeOn": "intake.story",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      },
+      "no_recommendation": "This is your own story, so I cannot guess it. I show two examples.",
+      "examples": [
+        "I was broke and scared. A friend showed me one simple plan. Now I run a team of ten.",
+        "I froze on stage. I learned to breathe and slow down. Now I speak every month."
+      ]
+    },
+    {
+      "id": "story_tap",
+      "order": 18.1,
+      "kind": "text",
+      "with": "story",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.story_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      }
+    },
+    {
+      "id": "teaching_steps",
+      "order": 19,
+      "kind": "text",
+      "required": true,
+      "label": "What you teach",
+      "prompt": "What are the 3 to 7 steps or secrets you teach?",
+      "storeOn": "intake.teaching_steps",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      },
+      "recommended": {
+        "from": "draft"
+      },
+      "accept_label": "Yes, use these",
+      "why": "I drafted these from what you gave me."
+    },
+    {
+      "id": "teaching_steps_tap",
+      "order": 19.1,
+      "kind": "text",
+      "with": "teaching_steps",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.teaching_steps_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      }
+    },
+    {
+      "id": "signature_frame",
+      "order": 20,
+      "kind": "enum",
+      "required": true,
+      "label": "Style of talk",
+      "prompt": "Pick the style of talk.",
+      "storeOn": "intake.signature_frame",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      },
+      "allowed_values": [
+        "original",
+        "rulebook",
+        "vault",
+        "quest"
+      ],
+      "value_labels": {
+        "original": "The Original",
+        "rulebook": "The Rulebook",
+        "vault": "The Vault",
+        "quest": "The Quest"
+      },
+      "value_help": {
+        "original": "Your story, your steps, your offer.",
+        "rulebook": "You teach the rules that win.",
+        "vault": "You open one secret at a time.",
+        "quest": "You lead the room on a journey."
+      },
+      "recommended": "original",
+      "why": "It works for almost every talk."
+    },
+    {
+      "id": "look",
+      "order": 21,
+      "kind": "look",
+      "required": true,
+      "label": "Look",
+      "prompt": "Pick your look.",
+      "storeOn": "intake.look",
+      "allowed_values": [
+        "A",
+        "B",
+        "C"
+      ],
+      "recommended": "A",
+      "why": "Sample A is the closest to your brand."
+    },
+    {
+      "id": "title",
+      "order": 30,
+      "kind": "text",
+      "short": true,
+      "required": false,
+      "screen": "plan",
+      "ideas": true,
+      "label": "Title",
+      "prompt": "What is the title of your talk?",
+      "storeOn": "intake.title",
+      "recommended": {
+        "from": "draft"
+      },
+      "why": "I like the first one best.",
+      "accept_label": "Use my title. I do not need other ideas."
+    },
+    {
+      "id": "title_tap",
+      "order": 30.1,
+      "kind": "text",
+      "with": "title",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.title_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      },
+      "screen": "plan"
+    },
+    {
+      "id": "picture_model",
+      "order": 31,
+      "kind": "enum",
+      "required": true,
+      "screen": "plan",
+      "label": "Pictures by",
+      "prompt": "Who should make your pictures?",
+      "storeOn": "intake.picture_model",
+      "allowed_values": [
+        "sunburst",
+        "flare",
+        "banana"
+      ],
+      "value_labels": {
+        "sunburst": "GPT Image 2.6 Sunburst",
+        "flare": "Flare",
+        "banana": "Nano Banana 3"
+      },
+      "value_help": {
+        "sunburst": "Best all-round. Cleanest look.",
+        "flare": "The fast one. Strong poster-style layouts.",
+        "banana": "Google's newest. Best when you give it many photos of yourself or your product (up to 14)."
+      },
+      "recommended": "sunburst",
+      "why": "Best all-round. Cleanest look."
     },
     {
       "id": "run_mode",
-      "order": 11.5,
+      "order": 32,
       "kind": "enum",
-      "prompt": "How hard should we run the <span class=\"emph\">build</span> of this deck?",
-      "help": "This is about the BUILD, not this interview. Skip it and you get Standard — we never put a run on Ultra unless you asked for it.",
-      "label": "Run mode",
-      "required": false,
+      "required": true,
+      "screen": "plan",
+      "label": "Speed",
+      "prompt": "How fast should I build it?",
       "storeOn": "pre_presentation_capture.RUN_MODE",
-      "default": "",
       "allowed_values": [
         "ultra",
         "standard",
         "economy"
       ],
       "value_labels": {
-        "ultra": "Ultra: fastest, uses the strongest models, costs the most",
-        "standard": "Standard — the department default",
-        "economy": "Economy — leaner and cheaper"
-      }
+        "ultra": "Ultra",
+        "standard": "Standard",
+        "economy": "Saver"
+      },
+      "value_help": {
+        "ultra": "As many writers at once as your computer can safely run. Fastest.",
+        "standard": "Up to 100 writers at once. Leaves room for your other AI helpers.",
+        "economy": "Uses the plan you already pay for. 3 writers at a time. Much slower."
+      },
+      "recommended": "ultra",
+      "recommended_when": [
+        {
+          "ready": "slow_writer_only",
+          "value": "economy"
+        }
+      ],
+      "slow_writer_line": "Add a DeepSeek key (best) or an OpenRouter key to go much faster.",
+      "why": "Fastest, and still safe for your computer."
     },
     {
-      "id": "ollama_plan",
-      "order": 11.55,
+      "id": "pages_kind",
+      "order": 33,
       "kind": "enum",
-      "prompt": "Are you on the Ollama Cloud $20/month or $100/month plan?",
-      "help": "The $20 plan runs 3 at once; the $100 plan runs 8 at once.",
-      "label": "Ollama Cloud plan",
-      "required": false,
-      "storeOn": "pre_presentation_capture.OLLAMA_PLAN",
-      "default": "",
+      "required": true,
+      "screen": "plan",
+      "label": "Pages",
+      "prompt": "What kind of pages do you want?",
+      "storeOn": "intake.pages_kind",
       "allowed_values": [
-        "$20/month",
-        "$100/month"
+        "simple",
+        "signature"
+      ],
+      "ask_if": {
+        "question_id": "deliverables",
+        "contains_any": [
+          "sales_checkout",
+          "vsl_page"
+        ]
+      },
+      "value_labels": {
+        "simple": "Simple pages",
+        "signature": "Signature pages (stronger, a little longer)"
+      },
+      "needs_ready": {
+        "signature": "signature_pages"
+      },
+      "recommended": "simple",
+      "recommended_when": [
+        {
+          "ready": "signature_pages",
+          "id": "goal",
+          "equals": "buy_offer",
+          "value": "signature"
+        }
+      ],
+      "why": "These are ready first."
+    },
+    {
+      "id": "voice",
+      "order": 34,
+      "kind": "enum",
+      "required": true,
+      "screen": "plan",
+      "label": "Voice",
+      "prompt": "Whose voice should I use?",
+      "storeOn": "intake.voice",
+      "allowed_values": [
+        "studio",
+        "own"
+      ],
+      "ask_if": {
+        "question_id": "deliverables",
+        "contains": "voice"
+      },
+      "value_labels": {
+        "studio": "A studio voice",
+        "own": "My own voice"
+      },
+      "needs_ready": {
+        "own": "own_voice"
+      },
+      "recommended": "studio",
+      "recommended_when": [
+        {
+          "ready": "own_voice",
+          "value": "own"
+        }
+      ],
+      "why": "It is ready to use now."
+    },
+    {
+      "id": "speech_speed_preference",
+      "order": 35,
+      "kind": "enum",
+      "required": true,
+      "screen": "plan",
+      "label": "Pace",
+      "prompt": "How fast should the voice talk?",
+      "storeOn": "intake.json",
+      "key": "speech_speed_preference",
+      "ask_if": {
+        "question_id": "deliverables",
+        "contains": "voice"
+      },
+      "allowed_values": [
+        "default",
+        "medium",
+        "fast"
       ],
       "value_labels": {
-        "$20/month": "$20/month — 3 at once",
-        "$100/month": "$100/month — 8 at once"
-      }
+        "default": "Normal",
+        "medium": "A little faster",
+        "fast": "Fast"
+      },
+      "recommended": "default",
+      "why": "Easy to follow."
     },
     {
-      "id": "deepseek_variant",
-      "order": 11.6,
+      "id": "pick_for_me",
+      "order": 36,
       "kind": "enum",
-      "prompt": "Which DeepSeek variant for the heavy writing?",
-      "help": "Flash is fast and cheap; Pro is the strongest.",
-      "label": "DeepSeek variant",
-      "required": false,
-      "storeOn": "pre_presentation_capture.DEEPSEEK_VARIANT",
-      "default": "",
+      "required": true,
+      "screen": "plan",
+      "label": "If I need you and you do not answer in 15 minutes",
+      "prompt": "If I need you and you do not answer in 15 minutes, should I pick the recommended answer for you?",
+      "storeOn": "intake.pick_for_me",
       "allowed_values": [
-        "flash",
-        "pro"
+        "yes",
+        "no"
       ],
       "value_labels": {
-        "flash": "Flash — fast and cheap",
-        "pro": "Pro — strongest"
-      }
+        "yes": "Pick the recommended answer for me",
+        "no": "Wait for me"
+      },
+      "recommended": "yes",
+      "why": "Your build keeps moving. I never spend more money or publish a page this way.",
+      "after_seconds": 900,
+      "note": "picked for you.",
+      "person_only": [
+        "build_it",
+        "credits_out",
+        "key_refused",
+        "key_cap",
+        "over_budget",
+        "stop",
+        "test_decks_go"
+      ]
     },
     {
-      "id": "openrouter_model",
-      "order": 11.7,
+      "id": "transformation_promise",
+      "order": 37,
       "kind": "text",
-      "prompt": "Which OpenRouter model should Ultra use? (e.g. z-ai/glm-5.3-flash)",
-      "help": "In Ultra mode this model replaces any Ollama-routed step.",
-      "label": "OpenRouter model",
       "required": false,
-      "storeOn": "pre_presentation_capture.OPENROUTER_MODEL",
-      "default": ""
+      "screen": "plan",
+      "label": "The promise",
+      "prompt": "What will change for the people who listen?",
+      "storeOn": "deck_brief.TRANSFORMATION_PROMISE",
+      "recommended": {
+        "from": "draft"
+      },
+      "why": "I drafted this from what you told me.",
+      "accept_label": "Yes, use this"
     },
     {
-      "id": "client_notes",
-      "order": 12,
+      "id": "named_methodology",
+      "order": 38,
       "kind": "text",
-      "prompt": "Anything else important we should <span class=\"emph\">know</span> before we start?",
-      "help": "Extras: target slide count, deadline, proof assets, anything else. Optional.",
-      "label": "Notes",
-      "placeholder": "Anything else we should know?",
+      "short": true,
       "required": false,
-      "storeOn": "deck_brief.CLIENT_NOTES"
+      "screen": "plan",
+      "ideas": true,
+      "label": "Name of what you teach",
+      "prompt": "What do you call the way you teach this?",
+      "storeOn": "deck_brief.NAMED_METHODOLOGY",
+      "recommended": {
+        "from": "draft"
+      },
+      "why": "I like the first one best.",
+      "accept_label": "Use this name. I do not need other ideas.",
+      "none_label": "It has no name. Go on without one."
+    },
+    {
+      "id": "named_methodology_tap",
+      "order": 38.1,
+      "kind": "text",
+      "with": "named_methodology",
+      "hidden": true,
+      "required": true,
+      "prompt": "When and how this answer was given",
+      "storeOn": "intake.named_methodology_tap",
+      "conditional_on": {
+        "id": "presentation_type",
+        "equals": "signature"
+      },
+      "screen": "plan"
+    },
+    {
+      "id": "plan_decisions",
+      "order": 39,
+      "kind": "text",
+      "required": false,
+      "screen": "plan",
+      "hidden": true,
+      "prompt": "Answers given on the plan screen",
+      "storeOn": "intake.plan_decisions"
     }
   ]
 }

@@ -17,6 +17,176 @@
     "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
     "pre_presentation_capture.WANT_MOTION_GRAPHICS"
   ],
+  "new_set_required": {
+    "always": [
+      "pre_presentation_capture.PRESENTATION_TYPE",
+      "intake.json.topic",
+      "deck_brief.AUDIENCE",
+      "intake.json.goal",
+      "deck_brief.CTA_ACTION",
+      "deck_brief.TONE",
+      "deck_brief.DURATION_MIN",
+      "intake.json.deliverables",
+      "pre_presentation_capture.WANT_SALES_CHECKOUT",
+      "pre_presentation_capture.WANT_VSL_PAGE",
+      "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
+      "pre_presentation_capture.WANT_MOTION_GRAPHICS"
+    ],
+    "offer": [
+      "deck_brief.OFFER_NAME",
+      "deck_brief.FINAL_PRICE",
+      "deck_brief.OFFER_STACK"
+    ],
+    "signature": [
+      "intake.json.title",
+      "intake.json.pain_points",
+      "intake.json.story",
+      "intake.json.teaching_steps",
+      "intake.json.signature_frame"
+    ]
+  },
+  "field_map": [
+    {
+      "id": "presentation_type",
+      "status": "kept",
+      "now": "Question 1."
+    },
+    {
+      "id": "duration_min",
+      "status": "kept",
+      "now": "Question 6."
+    },
+    {
+      "id": "recipient_name",
+      "status": "kept",
+      "now": "The box \"Who is it for?\" on question 1."
+    },
+    {
+      "id": "extracted_substance",
+      "status": "merged",
+      "now": "The box on question 7."
+    },
+    {
+      "id": "offer_name",
+      "status": "kept",
+      "now": "Question 13."
+    },
+    {
+      "id": "named_methodology",
+      "status": "derived",
+      "now": "A line on the plan screen. No longer required."
+    },
+    {
+      "id": "transformation_promise",
+      "status": "derived",
+      "now": "The promise line on the plan screen. No longer required."
+    },
+    {
+      "id": "time_to_result",
+      "status": "derived",
+      "now": "Read from question 15 when the person stated a time, else left empty. No longer required."
+    },
+    {
+      "id": "audience",
+      "status": "kept",
+      "now": "Question 3."
+    },
+    {
+      "id": "cta_action",
+      "status": "kept",
+      "now": "Question 4: the button picked, plus the link or the typed words."
+    },
+    {
+      "id": "brand_primary",
+      "status": "kept",
+      "now": "Question 9."
+    },
+    {
+      "id": "image_links",
+      "status": "kept",
+      "now": "The photos on question 8."
+    },
+    {
+      "id": "tone",
+      "status": "kept",
+      "now": "Question 5."
+    },
+    {
+      "id": "final_price",
+      "status": "kept",
+      "now": "Question 14."
+    },
+    {
+      "id": "speech_speed_preference",
+      "status": "kept",
+      "now": "The pace on the plan screen."
+    },
+    {
+      "id": "want_sales_checkout",
+      "status": "kept",
+      "now": "A tick on question 10."
+    },
+    {
+      "id": "sales_checkout_declined_reason",
+      "status": "dropped",
+      "now": "A no is saved as no (owner decision D4)."
+    },
+    {
+      "id": "want_vsl_page",
+      "status": "kept",
+      "now": "A tick on question 10."
+    },
+    {
+      "id": "vsl_page_declined_reason",
+      "status": "dropped",
+      "now": "A no is saved as no (owner decision D4)."
+    },
+    {
+      "id": "want_email_sequences",
+      "status": "kept",
+      "now": "A tick on question 10."
+    },
+    {
+      "id": "email_sequences_declined_reason",
+      "status": "dropped",
+      "now": "A no is saved as no (owner decision D4)."
+    },
+    {
+      "id": "want_motion_graphics",
+      "status": "kept",
+      "now": "A tick on question 10."
+    },
+    {
+      "id": "motion_graphics_declined_reason",
+      "status": "dropped",
+      "now": "A no is saved as no (owner decision D4)."
+    },
+    {
+      "id": "run_mode",
+      "status": "kept",
+      "now": "The speed line on the plan screen."
+    },
+    {
+      "id": "ollama_plan",
+      "status": "not_asked",
+      "now": "Read from the box."
+    },
+    {
+      "id": "deepseek_variant",
+      "status": "not_asked",
+      "now": "Read from the box."
+    },
+    {
+      "id": "openrouter_model",
+      "status": "not_asked",
+      "now": "Picked by the system from the live list."
+    },
+    {
+      "id": "client_notes",
+      "status": "kept",
+      "now": "Question 11."
+    }
+  ],
   "migration": {
     "from_version": 1,
     "to_version": 2,
@@ -28,6 +198,8 @@
   "fields": [
     {
       "id": "presentation_type",
+      "question_set": "both",
+      "old_prompt": "What <span class=\"emph\">kind of presentation</span> do you need?",
       "canonical_path": "pre_presentation_capture.PRESENTATION_TYPE",
       "section": "pre_presentation_capture",
       "kind": "enum",
@@ -46,6 +218,8 @@
     },
     {
       "id": "duration_min",
+      "question_set": "both",
+      "old_prompt": "How many minutes should the talk run?",
       "canonical_path": "deck_brief.DURATION_MIN",
       "section": "deck_brief",
       "kind": "integer",
@@ -56,6 +230,8 @@
     },
     {
       "id": "recipient_name",
+      "question_set": "both",
+      "old_prompt": "What is the name of the person receiving this presentation?",
       "canonical_path": "pre_presentation_capture.RECIPIENT_NAME",
       "section": "pre_presentation_capture",
       "kind": "text",
@@ -66,6 +242,8 @@
     },
     {
       "id": "extracted_substance",
+      "question_set": "both",
+      "old_prompt": "What is the one core idea your existing material must convey?",
       "canonical_path": "pre_presentation_capture.EXTRACTED_SUBSTANCE",
       "section": "pre_presentation_capture",
       "kind": "text",
@@ -76,6 +254,8 @@
     },
     {
       "id": "offer_name",
+      "question_set": "both",
+      "old_prompt": "What are you selling at the end — the exact name of your product or offer?",
       "canonical_path": "deck_brief.OFFER_NAME",
       "section": "deck_brief",
       "kind": "text",
@@ -86,6 +266,8 @@
     },
     {
       "id": "named_methodology",
+      "question_set": "both",
+      "old_prompt": "What is the name of your methodology, framework, or system?",
       "canonical_path": "deck_brief.NAMED_METHODOLOGY",
       "section": "deck_brief",
       "kind": "text",
@@ -96,6 +278,8 @@
     },
     {
       "id": "transformation_promise",
+      "question_set": "both",
+      "old_prompt": "What transformation does this offer promise?",
       "canonical_path": "deck_brief.TRANSFORMATION_PROMISE",
       "section": "deck_brief",
       "kind": "text",
@@ -106,6 +290,8 @@
     },
     {
       "id": "time_to_result",
+      "question_set": "old",
+      "old_prompt": "How long does it typically take a client to see this result once they start — the real, honest timeframe?",
       "canonical_path": "deck_brief.TIME_TO_RESULT",
       "section": "deck_brief",
       "kind": "text",
@@ -116,6 +302,8 @@
     },
     {
       "id": "audience",
+      "question_set": "both",
+      "old_prompt": "Who is this presentation for?",
       "canonical_path": "deck_brief.AUDIENCE",
       "section": "deck_brief",
       "kind": "text",
@@ -126,6 +314,8 @@
     },
     {
       "id": "cta_action",
+      "question_set": "both",
+      "old_prompt": "What is the exact call-to-action — the verb and next step you want them to take?",
       "canonical_path": "deck_brief.CTA_ACTION",
       "section": "deck_brief",
       "kind": "text",
@@ -136,6 +326,8 @@
     },
     {
       "id": "brand_primary",
+      "question_set": "both",
+      "old_prompt": "Which <span class=\"emph\">logo</span> should appear on the slides?",
       "canonical_path": "deck_brief.BRAND_PRIMARY",
       "section": "deck_brief",
       "kind": "logo",
@@ -146,6 +338,8 @@
     },
     {
       "id": "image_links",
+      "question_set": "both",
+      "old_prompt": "Paste any <span class=\"emph\">image links</span> you want used in the deck.",
       "canonical_path": "deck_brief.IMAGE_LINKS",
       "section": "deck_brief",
       "kind": "image_links",
@@ -156,6 +350,8 @@
     },
     {
       "id": "tone",
+      "question_set": "both",
+      "old_prompt": "Pick a <span class=\"emph\">tone</span> — Inspirational, Tough Love, Challenger, Teacher, Storyteller, High-Energy Hype, or Calm Premium.",
       "canonical_path": "deck_brief.TONE",
       "section": "deck_brief",
       "kind": "text",
@@ -166,6 +362,8 @@
     },
     {
       "id": "final_price",
+      "question_set": "both",
+      "old_prompt": "What is the <span class=\"emph\">final price</span> of the offer?",
       "canonical_path": "deck_brief.FINAL_PRICE",
       "section": "deck_brief",
       "kind": "text",
@@ -176,6 +374,8 @@
     },
     {
       "id": "speech_speed_preference",
+      "question_set": "both",
+      "old_prompt": "At what <span class=\"emph\">pace</span> should we record the audio narration?",
       "canonical_path": "intake.json.speech_speed_preference",
       "section": "intake_root",
       "kind": "enum",
@@ -190,6 +390,8 @@
     },
     {
       "id": "want_sales_checkout",
+      "question_set": "both",
+      "old_prompt": "Do you need a <span class=\"emph\">sales page and checkout page</span> along with the presentation?",
       "canonical_path": "pre_presentation_capture.WANT_SALES_CHECKOUT",
       "section": "pre_presentation_capture",
       "kind": "enum",
@@ -206,6 +408,8 @@
     },
     {
       "id": "sales_checkout_declined_reason",
+      "question_set": "old",
+      "old_prompt": "Understood — no sales page or checkout page. In your own words, why don&rsquo;t you want it? (I record this verbatim so nobody later has to guess.)",
       "canonical_path": "pre_presentation_capture.SALES_CHECKOUT_DECLINED_REASON",
       "section": "pre_presentation_capture",
       "kind": "text",
@@ -219,6 +423,8 @@
     },
     {
       "id": "want_vsl_page",
+      "question_set": "both",
+      "old_prompt": "Would you like a <span class=\"emph\">VSL page</span> — a video sales letter — along with this?",
       "canonical_path": "pre_presentation_capture.WANT_VSL_PAGE",
       "section": "pre_presentation_capture",
       "kind": "enum",
@@ -235,6 +441,8 @@
     },
     {
       "id": "vsl_page_declined_reason",
+      "question_set": "old",
+      "old_prompt": "No VSL page, understood. In your own words, why not? (Recorded verbatim as your waiver.)",
       "canonical_path": "pre_presentation_capture.VSL_PAGE_DECLINED_REASON",
       "section": "pre_presentation_capture",
       "kind": "text",
@@ -248,6 +456,8 @@
     },
     {
       "id": "want_email_sequences",
+      "question_set": "both",
+      "old_prompt": "Would you like <span class=\"emph\">email follow-up sequences</span> prepared for this launch?",
       "canonical_path": "pre_presentation_capture.WANT_EMAIL_SEQUENCES",
       "section": "pre_presentation_capture",
       "kind": "enum",
@@ -264,6 +474,8 @@
     },
     {
       "id": "email_sequences_declined_reason",
+      "question_set": "old",
+      "old_prompt": "Understood, no email sequences. In your own words, why not? (I record this verbatim so nobody later has to guess.)",
       "canonical_path": "pre_presentation_capture.EMAIL_SEQUENCES_DECLINED_REASON",
       "section": "pre_presentation_capture",
       "kind": "text",
@@ -277,6 +489,8 @@
     },
     {
       "id": "want_motion_graphics",
+      "question_set": "both",
+      "old_prompt": "Would you like <span class=\"emph\">motion graphics</span> in this deck: short video pieces embedded in the deck file for up to two slides?",
       "canonical_path": "pre_presentation_capture.WANT_MOTION_GRAPHICS",
       "section": "pre_presentation_capture",
       "kind": "enum",
@@ -293,6 +507,8 @@
     },
     {
       "id": "motion_graphics_declined_reason",
+      "question_set": "old",
+      "old_prompt": "Understood, no motion graphics. In your own words, why not? (I record this verbatim so nobody later has to guess.)",
       "canonical_path": "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON",
       "section": "pre_presentation_capture",
       "kind": "text",
@@ -306,6 +522,8 @@
     },
     {
       "id": "run_mode",
+      "question_set": "both",
+      "old_prompt": "How hard should we run the <span class=\"emph\">build</span> of this deck?",
       "canonical_path": "pre_presentation_capture.RUN_MODE",
       "section": "pre_presentation_capture",
       "kind": "enum",
@@ -324,6 +542,8 @@
     },
     {
       "id": "ollama_plan",
+      "question_set": "old",
+      "old_prompt": "Are you on the Ollama Cloud $20/month or $100/month plan?",
       "canonical_path": "pre_presentation_capture.OLLAMA_PLAN",
       "section": "pre_presentation_capture",
       "kind": "enum",
@@ -340,6 +560,8 @@
     },
     {
       "id": "deepseek_variant",
+      "question_set": "old",
+      "old_prompt": "Which DeepSeek variant for the heavy writing?",
       "canonical_path": "pre_presentation_capture.DEEPSEEK_VARIANT",
       "section": "pre_presentation_capture",
       "kind": "enum",
@@ -356,6 +578,8 @@
     },
     {
       "id": "openrouter_model",
+      "question_set": "old",
+      "old_prompt": "Which OpenRouter model should Ultra use? (e.g. z-ai/glm-5.3-flash)",
       "canonical_path": "pre_presentation_capture.OPENROUTER_MODEL",
       "section": "pre_presentation_capture",
       "kind": "text",
@@ -369,8 +593,308 @@
     },
     {
       "id": "client_notes",
+      "question_set": "both",
+      "old_prompt": "Anything else important we should <span class=\"emph\">know</span> before we start?",
       "canonical_path": "deck_brief.CLIENT_NOTES",
       "section": "deck_brief",
+      "kind": "text",
+      "required": false,
+      "block_gate": false,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "topic",
+      "question_set": "new",
+      "canonical_path": "intake.json.topic",
+      "section": "intake_root",
+      "kind": "text",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "goal",
+      "question_set": "new",
+      "canonical_path": "intake.json.goal",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "buy_offer",
+        "book_call",
+        "sign_up",
+        "just_learn",
+        "something_else"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "needs_offer",
+      "question_set": "new",
+      "canonical_path": "intake.json.needs_offer",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "yes",
+        "no"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "source_kind",
+      "question_set": "new",
+      "canonical_path": "intake.json.source_kind",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "upload_file",
+        "paste_link",
+        "talk_it_out",
+        "start_fresh"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "people_in_pictures",
+      "question_set": "new",
+      "canonical_path": "intake.json.people_in_pictures",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "me",
+        "audience",
+        "me_and_audience",
+        "no_people"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "people_who",
+      "question_set": "new",
+      "canonical_path": "intake.json.people_who",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "mostly_women",
+        "mostly_men",
+        "even_mix",
+        "match_audience"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "deliverables",
+      "question_set": "new",
+      "canonical_path": "intake.json.deliverables",
+      "section": "intake_root",
+      "kind": "multi",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "script",
+        "voice",
+        "workbook",
+        "infographic",
+        "video",
+        "sales_checkout",
+        "vsl_page",
+        "emails",
+        "motion"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "payment_plan",
+      "question_set": "new",
+      "canonical_path": "deck_brief.PAYMENT_PLAN",
+      "section": "deck_brief",
+      "kind": "text",
+      "required": false,
+      "block_gate": false,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "vip_tier",
+      "question_set": "new",
+      "canonical_path": "deck_brief.VIP_TIER",
+      "section": "deck_brief",
+      "kind": "text",
+      "required": false,
+      "block_gate": false,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "offer_stack",
+      "question_set": "new",
+      "canonical_path": "deck_brief.OFFER_STACK",
+      "section": "deck_brief",
+      "kind": "text",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "proof",
+      "question_set": "new",
+      "canonical_path": "deck_brief.PROOF_ASSETS",
+      "section": "deck_brief",
+      "kind": "text",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "pain_points",
+      "question_set": "new",
+      "canonical_path": "intake.json.pain_points",
+      "section": "intake_root",
+      "kind": "text",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "story",
+      "question_set": "new",
+      "canonical_path": "intake.json.story",
+      "section": "intake_root",
+      "kind": "text",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "teaching_steps",
+      "question_set": "new",
+      "canonical_path": "intake.json.teaching_steps",
+      "section": "intake_root",
+      "kind": "text",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "signature_frame",
+      "question_set": "new",
+      "canonical_path": "intake.json.signature_frame",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "original",
+        "rulebook",
+        "vault",
+        "quest"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "look",
+      "question_set": "new",
+      "canonical_path": "intake.json.look",
+      "section": "intake_root",
+      "kind": "look",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "A",
+        "B",
+        "C"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "title",
+      "question_set": "new",
+      "canonical_path": "intake.json.title",
+      "section": "intake_root",
+      "kind": "text",
+      "required": false,
+      "block_gate": false,
+      "allowed_values": null,
+      "legacy_aliases": []
+    },
+    {
+      "id": "picture_model",
+      "question_set": "new",
+      "canonical_path": "intake.json.picture_model",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "sunburst",
+        "flare",
+        "banana"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "pages_kind",
+      "question_set": "new",
+      "canonical_path": "intake.json.pages_kind",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "simple",
+        "signature"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "voice",
+      "question_set": "new",
+      "canonical_path": "intake.json.voice",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "studio",
+        "own"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "pick_for_me",
+      "question_set": "new",
+      "canonical_path": "intake.json.pick_for_me",
+      "section": "intake_root",
+      "kind": "enum",
+      "required": true,
+      "block_gate": true,
+      "allowed_values": [
+        "yes",
+        "no"
+      ],
+      "legacy_aliases": []
+    },
+    {
+      "id": "plan_decisions",
+      "question_set": "new",
+      "canonical_path": "intake.json.plan_decisions",
+      "section": "intake_root",
       "kind": "text",
       "required": false,
       "block_gate": false,
