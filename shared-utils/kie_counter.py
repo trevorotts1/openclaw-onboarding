@@ -21,13 +21,18 @@ its extra sends come back as 429 and must be waited out and sent again.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
 import threading
 import time
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:      # Windows
+    fcntl = None
+    import msvcrt
 
 DIR_ENV = "DSAF_GOVERNOR_DIR"
 TICKET_DEAD_S = 60.0   # a ticket nobody has refreshed for this long belongs to a program that died
@@ -78,13 +83,33 @@ def counter_file(env=None):
     return Path(base) / "kie-rate" / key_tag(e) / "stamps.json"
 
 
+def _lock(fd):
+    """Wait until this program alone holds the lock file."""
+    if fcntl:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return
+    while True:      # not LK_LOCK: it tries once a second and gives up after ten
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except PermissionError:      # another program holds it
+            time.sleep(LINE_UP_S / 10)
+
+
+def _unlock(fd):
+    if fcntl:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    else:
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
 @contextlib.contextmanager
 def _locked(path):
     """The rows of the counter file, under the lock every program shares; written back whole."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(path.with_name("bucket.lock")), os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        _lock(fd)
         try:
             try:
                 rows = json.loads(path.read_text(encoding="utf-8"))
@@ -96,7 +121,7 @@ def _locked(path):
             new.write_text(json.dumps(rows), encoding="utf-8")
             os.replace(new, path)          # a program killed here never leaves half a file
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            _unlock(fd)
     finally:
         os.close(fd)
 
