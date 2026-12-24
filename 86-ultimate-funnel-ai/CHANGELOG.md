@@ -6,6 +6,8 @@ All notable changes to this skill are documented here.
 
 ### Added
 - The engine pack the Funnel Studio app runs in the cloud, with the page editor, design import, history, map and quiz view.
+- In the app a landing page is written after the owner's yes: Skill 71's own copy and font stages, version B's words, and one question list before any yes.
+- `offer.answer` takes several answers with one yes.
 
 ### Fixed
 - Every edit of a page also reaches the code Skill 6 installs.

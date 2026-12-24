@@ -123,6 +123,7 @@ python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --
 The engine speaks for the agent, so five actions are decided by the owner alone: `offer.answer`,
 `audiences.decide`, `ads.choose`, `recipe.keep` and `test.give_numbers`. Send the action first with no approval. Nothing is saved: the
 Result is `waiting_on_owner`, and its `details` hold the `approval_id` and, in `plan`, the exact words.
+`offer.answer` takes one `name` and `value`, or `answers`: a list of them, for one yes to all.
 
 1. Show the owner the words in `plan`, all of them and unchanged, also when they are long (up to 2,500
    characters), and the code: the first 6 characters of the `approval_id`.
