@@ -1,7 +1,9 @@
 """delivery_check.py - is each part of a song take spoken or sung, the way its map says? (R-SONG-10)
 
 The word times say where a part is (timings.py), the singing detector says how it sounds
-(singing_detector.score_stem_window), and sound/delivery.json says how it should sound. A request
+(singing_detector.score_stem_window), and the delivery map of the sheet the take was sung from
+(sound/delivery-NN.json, or sound/delivery.json when it has none of its own) says how it should
+sound. A request
 with a take that is off is made again: 2 times at most, together with the length rule, and through
 timings.remake(), so the ledger, the ladder and the sender do the rest. In every place of a request
 the best take of all its tries stays. With a spending limit set, a remake that goes over it or has
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import collections
 import re
+from pathlib import Path
 
 from . import decisions, ladder, meter, song, timings
 
@@ -102,6 +105,16 @@ def verdict(heard):
             "score": round((len(heard) + right - count) / (2 * len(heard)), 3)}
 
 
+def sheet_map(sheet_id, folder):
+    """The map file of the sheet a take was sung from, or None for sound/delivery.json: no
+    sheet recorded, a remade (-v) sheet (no map of its own is saved for one, and delivery.json
+    is rebuilt from it), or its map file is not there."""
+    if not sheet_id or not re.fullmatch(r"lyrics-\d+", str(sheet_id)):
+        return None
+    name = song.sheet_map_path(sheet_id)
+    return name if (Path(folder) / name).is_file() else None
+
+
 # ── the engine's turn ───────────────────────────────────────────────────────
 
 class DeliveryCheck:
@@ -151,18 +164,19 @@ class DeliveryCheck:
                 continue
             going = True
             if key not in self.told:
-                new.append((key, words))
-        for key, words in new[:meter.METER.room(run, "song check", len(new)) if new else 0]:
+                new.append((key, words, sheet_map(item.get("sheet"), run.folder)))
+        for key, words, map_name in new[:meter.METER.room(
+                run, "song check", len(new)) if new else 0]:
             self.told[key] = None
             try:
-                meter.METER.start(run, "song check", self._hear, key, run.folder, words)
+                meter.METER.start(run, "song check", self._hear, key, run.folder, words, map_name)
             except RuntimeError:                   # no thread left to give: the next turn tries again
                 del self.told[key]
         return going
 
-    def _hear(self, key, folder, words):
+    def _hear(self, key, folder, words, map_name=None):
         try:
-            found = verdict(listen(key[1], song.load_map(folder), words))
+            found = verdict(listen(key[1], song.load_map(folder, map_name), words))
         except Exception as why:                   # noqa: BLE001 - a check that fails is no bad take
             found = {"off": 0, "line": None, "score": 0.5, "why": "not checked: %r" % (why,)}
         self.told[key] = found

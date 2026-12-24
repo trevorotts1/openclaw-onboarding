@@ -775,9 +775,10 @@ class Song:
             return acted
         save_map(run.folder, built["delivery_map"])
         self._save_sheet_maps(run)
+        sheet_item = self._lyrics_item(run)
         for item in ready:
             run.note(item["id"], request=built["request"], delivery_map=MAP_FILE,
-                     error=None)
+                     sheet=sheet_item["id"] if sheet_item else None, error=None)
         self.refused.pop(str(run.folder), None)
         return True
 
