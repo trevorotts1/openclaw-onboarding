@@ -512,17 +512,14 @@ class DashboardTiles:
                       or filters["ad_network"] is not None else "no data: the outcome ledger is empty for this campaign")
             return done([], reason, True)
 
-        starts, ends = [], []
-        for run in fresh:
-            for line in live[run]:
-                starts.append(line["event_at"])
-                ends.extend((line["event_at"], line["arrived_at"]))
-            for row in (cons.get(run) or {}).get("sources", []):
-                if row["read_at"]:
-                    ends.append(row["read_at"])
+        def covers(run):
+            ends = [line[key] for line in live[run] for key in ("event_at", "arrived_at")]
+            ends.extend(row["read_at"] for row in (cons.get(run) or {}).get("sources", []) if row["read_at"])
             ends.extend(stored_reads.get(run, []))
+            return min(line["event_at"] for line in live[run]) <= utc_period["start"] and max(ends) >= utc_period["end"]
+
         mismatch = any(cons.get(run) and not _same_window(cons[run]["period"], utc_period) for run in fresh)
-        partial = bool(stale) or utc_period["start"] < min(starts) or utc_period["end"] > max(ends) or mismatch
+        partial = bool(stale) or not all(covers(run) for run in fresh) or mismatch
 
         cost_allowed = grouping == "funnel" and filters["source"] is None and filters["ad_network"] is None
         comparison_recons = {run: None for run in runs}
