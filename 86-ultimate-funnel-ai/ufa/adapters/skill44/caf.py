@@ -77,7 +77,7 @@ def _first_line(*sources: Any) -> str:
     for source in sources:
         for raw in str(source or "").splitlines():
             line = raw.strip()
-            if line:
+            if line and not line.startswith("[caf]"):  # caf's own notice about its settings, printed before every answer
                 return line
     return ""
 
@@ -95,12 +95,13 @@ class Caf:
 
     def run_email_engine(self, run_dir: str, *, folder: Optional[str] = None,
                          timeout_seconds: Optional[int] = None) -> ChildOutcome:
-        """Run Skill 50's one sanctioned command for a run directory inside this run's folder."""
+        """Run Skill 50's one sanctioned command for a run directory inside this run's folder, through its own checks of
+        the words. Its last phase asks for the owner's yes to a send, and here nothing is sent."""
         base = self._folder(SKILL50_NUMBER)
         if base is None:
             return ChildOutcome(False, False, -1, None, "Skill 50 (50-email-engine) is not on this machine",
                                 unavailable=True)
-        argv = ["bash", os.path.join(base, EMAIL_ENTRY), "--run-dir", str(run_dir)]
+        argv = ["bash", os.path.join(base, EMAIL_ENTRY), "--run-dir", str(run_dir), "--upto", "P3-QC"]
         return self._child(argv, settings=EMAIL_SETTINGS, environment=None, folder=folder,
                            timeout_seconds=timeout_seconds)
 
@@ -126,7 +127,9 @@ class Caf:
             return ChildOutcome(False, False, -1, None, safe_line(str(exc)), unavailable=True)
         if answer["timed_out"]:
             return ChildOutcome(False, True, answer["exit_code"], None, "")
-        err = _first_line(answer["error_output"], answer["output"])
+        # Skill 50 says which of its checks failed, and why, in its output; its error output opens with other notices
+        failing = "\n".join(line for line in answer["output"].splitlines() if line.strip().startswith("[FAIL]"))
+        err = _first_line(failing, answer["error_output"], answer["output"])
         if answer["exit_code"] != 0:
             return ChildOutcome(False, False, answer["exit_code"], None, safe_line(err))
         return ChildOutcome(True, False, 0, parse_json(answer["output"]), safe_line(err))

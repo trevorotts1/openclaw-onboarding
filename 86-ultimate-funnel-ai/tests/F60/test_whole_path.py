@@ -4,8 +4,8 @@ Two audiences, a page for each in two versions, and one split between the two ve
 every step is a process of its own, and this test writes no record. What the store holds, the engine's own commands put there.
 
 Played, and nothing else: the client's Convert & Flow account (its browser steps, its two public lists, its custom fields and
-the page a visitor sees), Command Center's inbox, the measured checks of Skill 71 as in test_real_entry.py, and the days that
-pass. Each job for the account goes through Skill 6's own check of its inputs first, and each answer has the shape of Skill 6's
+the page a visitor sees), Command Center's inbox, the browser measurements of Skill 71 as in test_real_entry.py, and the days
+that pass. Each job for the account goes through Skill 6's own check of its inputs first, and each answer has the shape of Skill 6's
 own receipt: a split job always ends as NEEDS_VERIFICATION, because only the owner's proof run can prove a split.
 """
 from __future__ import annotations
@@ -207,13 +207,16 @@ class TestFromTheOwnersYesToAPromotedWinner(Walk):
             *self.agreed(inbox, "automation_write", "form.prerequisites", form, "Make the two hidden fields of the form."))
         forms = {version: self.ask("form.build", {"page_key": "solo", "version": version, "plan_file": fields["plan_file"]})["form_id"] for version in "AB"}
 
-        # publishing: no program here makes a first page live, so with the yes in hand the owner is told to do it, and it is then recorded
+        # publishing: no program here makes a first page live, so with the yes in hand the owner gets the clicks, and the page is recorded once it reads back live
         yes = self.agreed(inbox, "publish", "page.publish", {"kind": "page", "id": f"{RUN}:solo:A", "revision": 1}, "Publish the page for solo owners.")
-        told = self.typed("--client", CLIENT, "--run", RUN, "--action", "page.publish", "--inputs-file", self.file(
-            "publish.json", {"page_key": "solo", "version": "A", "revision": 1, "page_id": pages["solo"]}), *yes, code=3)
-        self.assertIn("ghl_gate did not pass", told["message"], "the yes itself was good: what is missing is the gate's own proof run")
-        self.assertIn("by hand", told["recovery_action"])
+        solo = {"page_key": "solo", "version": "A", "revision": 1, "page_id": pages["solo"]}
+        self.live.write_text("<html><body>Nothing is here yet.</body></html>", encoding="utf-8")
+        told = self.typed("--client", CLIENT, "--run", RUN, "--action", "page.publish", "--inputs-file", self.file("publish.json", solo), *yes, code=3)
+        self.assertIn(f"/page-builder/{pages['solo']} and click Publish at the top right", told["recovery_action"])
+        self.assertEqual(4, len(told["details"]["by_hand"]))
+        self.assertEqual([], self.kept("skill06_publish"))
         self.show_visitors(pages["solo"])
+        self.assertEqual("https://www.example.com/solo", self.ask("page.publish", solo, *yes)["address"])
         [destination] = self.kept("destination")
         self.ask("destination.save", {
             **{field: destination[field] for field in ("destination_id", "promise_id", "target", "approved_tags", "default_page_key")},
@@ -278,6 +281,8 @@ class TestFromTheOwnersYesToAPromotedWinner(Walk):
         revisions = {one["record_id"]: one for one in self.kept("page_revision")}
         winner, page = revisions[f"{RUN}:solo:B"], revisions[f"{RUN}:solo:A"]
         self.assertEqual((2, self.workspace(winner["body"]["html_file"])), (page["revision"], self.workspace(page["body"]["html_file"])))
+        checked = self.ask("page.check", {"page_key": "solo", "version": "A", "revision": 2, "with_look": False, "look_only": False})
+        self.assertEqual((True, []), (checked["passed"], checked["failing_lines"]), "the new version A is held to the words it was built from")
         [release] = self.kept("release")
         self.assertEqual("verified", release["state"])
         learned = [line for path in (self.box / "workspace").rglob("*.jsonl") for line in path.read_text(encoding="utf-8").splitlines() if re.search(r'"winner"|"result"', line)]

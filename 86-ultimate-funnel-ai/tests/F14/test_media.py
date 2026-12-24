@@ -408,6 +408,27 @@ class TestA2FailurePaths(MediaCase):
         self.assertIn("digest stored on the creative", result["message"])
         self.assertEqual([], self.child.calls)
 
+    def test_the_creative_carries_its_stored_picture_and_a_newer_order_takes_its_place(self):
+        old = {**contract_tests.example("creative")["image"], "sha256": "b" * 64}
+        self.store.put("creative", contract_tests.example("creative", creative_id="creative-1", image=old))
+        self.store.put("picture_job", stand_ins.stored("picture_job", {"creative_id": "creative-1", "sha256": SHA}, record_id="job-1"))
+        first = self.media.handle(command_for())  # the order names the creative, so the command need not
+        self.assertEqual("done", first["state"], first["message"])
+        kept = self.store.get("client-a", "creative", "creative-1")
+        self.assertEqual((2, first["details"]["picture"]), (kept["revision"], kept["image"]))
+        self.assertIn({"kind": "creative", "id": "creative-1", "revision": 2}, first["object_refs"])
+        self.store.put("creative", {**kept, "revision": 3, "image": None})  # already uploaded, not yet on the creative
+        again = self.media.handle(command_for(command_id="command-2", request_key="request-2", target={"kind": "creative", "id": "creative-1"}))
+        self.assertEqual("done", again["state"], again["message"])
+        self.assertEqual(first["details"]["picture"], self.store.get("client-a", "creative", "creative-1")["image"])
+        self.assertEqual(1, len([call for call in self.child.calls if call["script"] == "media_upload.py"]))
+
+    def test_a_creative_of_another_campaign_is_not_given_the_picture(self):
+        self.store.put("creative", contract_tests.example("creative", creative_id="creative-1", run_id="run-b", image=None))
+        result = self.media.handle(command_for(target={"kind": "creative", "id": "creative-1"}))
+        self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
+        self.assertIsNone(self.store.get("client-a", "creative", "creative-1")["image"])
+
     def test_a_provider_refusal_is_told_with_a_recovery_step(self):
         media, host, store, clock, child = build(child=ScriptedChild(upload_world="refuses"))
         result = media.handle(command_for())

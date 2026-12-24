@@ -310,6 +310,9 @@ if [ -f "$WAKE" ]; then
   POLL_OUT="$("$PYTHON" "$BRIDGE" poll --base-url "$DS_BASE_URL" --skill-root "$SKILL_ROOT" --runs "$RUNS_DIR")"
   POLL_RC=$?
   if [ "$POLL_RC" -eq 0 ] && [ -n "$POLL_OUT" ]; then
+    # The order is on this computer now. Where the engine's keep-alive is on, it takes its turn at
+    # once instead of at its next minute; everywhere else this does nothing.
+    [ ! -f "$SKILL_ROOT/timer-artifacts/keep-alive.sh" ] || /bin/sh "$SKILL_ROOT/timer-artifacts/keep-alive.sh" --now
     # An order waited and the bridge printed its JSON line: hand that one line
     # to the wake script. A WAKE failure is propagated SEPARATELY from the
     # poll's success (SPEC 9.4): the exit code is the wake's own, and the line

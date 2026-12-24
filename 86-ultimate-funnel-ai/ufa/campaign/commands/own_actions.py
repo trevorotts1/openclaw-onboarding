@@ -58,7 +58,7 @@ class OwnActions:
 
     def _open_workspace(self, command):
         try:
-            report = self.access.report(command["client_id"], command["binding_id"]) if self.access else None
+            report = self.access.report(command["client_id"], command["binding_id"], run_id=command["run_id"]) if self.access else None
         except NotAvailable:
             report = None
         app = report["app"] if report and report["command_center"] == "available" else {"turned_on": False, "open_path": None}
@@ -70,7 +70,8 @@ class OwnActions:
         folder = self.host.skill_folder(23) if self.host else None
         if not folder:
             raise NotAvailable("The sign-in link sender is not on this machine.")
-        answer = self.host.run_child(["bash", posixpath.join(folder, "scripts/send-dashboard-link.sh")], timeout_seconds=180)
+        answer = self.host.run_child(["bash", posixpath.join(folder, "scripts/send-dashboard-link.sh")], timeout_seconds=180,
+                                     optional_settings=("OPENCLAW_OWNER_CHAT_ID", "CC_APP_DIR"))
         code = 9 if answer["timed_out"] else answer["exit_code"]
         if code in (0, 7, 10):
             return self._done(command, "A link was sent to you a short while ago. Please use that one." if code == 7 else
@@ -135,15 +136,18 @@ class OwnActions:
             return self.refuse(command, "missing_prerequisite", f"The yes does not say: {', '.join(missing)}. This one is work for the agent.",
                                "Ask the agent to do it with this yes.")
         target = {name: request["object"][name] for name in ("kind", "id")}
+        kind = records.TARGET_RECORDS.get(target["kind"])  # a yes that names no version is for the one that stands now
+        now = kind and "revision" not in request["object"] and self.store.get(client_id, kind, target["id"])
         inner = records.new("command", **{name: command[name] for name in records.SCOPE}, command_id=f"command:{events.digest('yes', approval_id)}",
                             request_key=f"yes:{events.digest(approval_id)}", source_channel="schedule" if command["source_channel"] == "command_center" else command["source_channel"],
                             principal=command["principal"],
                             binding_id=command["binding_id"], action=request["action"], target=target,
-                            expected_revision=request["object"].get("revision", 0), inputs=inputs, approval_refs=[approval_id],
+                            expected_revision=now["revision"] if now else request["object"].get("revision", 0), inputs=inputs, approval_refs=[approval_id],
                             **({"origin": command["origin"]} if "origin" in command else {}))
-        if not self.store.result_of(client_id, inner["request_key"]):
+        result = self.store.result_of(client_id, inner["request_key"])
+        if not result:
             self.authority.check(inner, request["kind"], request["object"], amount=request["amount"])
-        result = self.submit(inner)  # the owning feature's own gate checks the yes once more as it acts
+            result = self.submit(inner)  # the owning feature's own gate checks the yes once more as it acts
         return self._answer_of(command, result, result["message"],
                                {"approval_id": approval_id, "action": request["action"], "command_id": result["command_id"]})
 
@@ -197,11 +201,12 @@ class OwnActions:
             self.store.put("owner_word", records.new(
                 "stored_record", **{name: command[name] for name in records.SCOPE}, kind="owner_word", record_id=grant["approval_id"], revision=1,
                 body={"action": command["action"], "object": thing, "words": words, "given_by": owner, "command_id": command["command_id"], "used_at": self.at()}))
+            answer = act(owner)
             for asked in self.store.open_commands(client_id, command["run_id"]):  # the question is answered: a stop must not list it as still open
                 said = self.store.result_of(client_id, asked["request_key"])
                 if said and said["state"] == "waiting_on_owner" and said["details"].get("approval_id") == grant["approval_id"]:
-                    self.store.finish_command(records.result_for(asked, "done", "The owner said yes.", self.at(), details={**said["details"], "status": "approved"}))
-            return act(owner)
+                    self.store.finish_command(records.result_for(asked, "done", "The owner said yes.", self.at(), details=answer["details"]))
+            return answer
 
     def _ask_for_the_word(self, command, request):
         campaign = self.store.get(command["client_id"], "campaign", command["run_id"])

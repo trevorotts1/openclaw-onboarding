@@ -787,10 +787,12 @@ class Finish:
         if state in ("verified", "restored"):
             raise _Refuse("conflict", "The test is already finished.", retry="after_fresh_diff",
                           recovery="Read the test's finish record and decision.")
-        if state == "unresolved":
+        # an unresolved test is settled by the owner ending it by hand: that path reads the live page back before anything is promoted
+        if state == "unresolved" and not args.get("operator_confirmed"):
             raise _Refuse("conflict", "The test is unresolved from an earlier finish; read the live page and settle it first.",
-                          retry="after_reconcile", recovery="Read the live page and the split step in Convert & Flow, settle what is live, then finish again.")
-        if state not in ("closed_to_analysis", "awaiting_outcome_maturity", "awaiting_decision"):
+                          retry="after_reconcile", recovery="Have the split ended by hand in Convert & Flow, then send finish.promote again with "
+                                                            "operator_confirmed and a fresh yes; the live page is read back then.")
+        if state not in ("closed_to_analysis", "awaiting_outcome_maturity", "awaiting_decision", "unresolved"):
             raise _Refuse("conflict", f"The test cannot be finished from the state {state}.",
                           retry="after_fresh_diff", recovery="Read the test's present state first.")
 
@@ -855,7 +857,7 @@ class Finish:
                 command, experiment, keep, page_ids,
                 reason="Skill 6's adapter is not connected, so the split cannot be stopped here; follow the by-hand steps.")
 
-        capture = capture_file(self.store, client_id)
+        capture = capture_file(self.host, client_id, run_id, experiment_id)
         if capture is None:
             return self._waiting_operator_required(command, experiment, keep, page_ids)
         child = self._child_command(command, experiment, context, capture)

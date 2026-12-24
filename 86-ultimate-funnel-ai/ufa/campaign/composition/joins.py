@@ -25,8 +25,10 @@ LEDGER_FILE = ("shared-utils", "signature_launch", "design", "learning", "learni
 CONFIRMED = ("confirmed", "attended")
 KINDS = ("sign_up", "payment", "booking", "attendance")
 # A playbook's own word for the result that shows quality, and the counted record that proves it.
-# shortcut: nothing counts a workshop's `proposal` or the generic `quality_check`, so such a test waits; add their record when one is counted.
-QUALITY_RECORD = {"purchase": "sale", "qualified_call": "attendance", "attended_tour": "attendance"}
+# A workshop is checked by proposals or paid engagements (REA 3): only the paid engagement is counted.
+QUALITY_RECORD = {"purchase": "sale", "qualified_call": "attendance", "attended_tour": "attendance", "proposal": "sale"}
+# The generic `quality_check` names no record of its own: it is each person who came or paid after signing up, counted once.
+CAME_OR_PAID = ("attendance", "sale")
 # The id each record carries from the account it came from: the same id twice is the same record.
 OWN_ID = {"sign_up": "source_record_id", "payment": "event_id", "booking": "booking_record_id", "attendance": "source_record_id"}
 HANDED_OVER = "convert_and_flow_records"  # the host's own reader of what Convert & Flow hands over, when it has one
@@ -132,6 +134,9 @@ class Counting:
             for word, kind in ((metric, "registration"), (quality, QUALITY_RECORD.get(quality))):  # the sign-up is every page's own result
                 if kind in mature:
                     mature[word] = mature[kind]
+            if quality == "quality_check" and any(kind in mature for kind in CAME_OR_PAID):
+                mature[quality] = len({line["unit_id"] for line in last.values() if line["unit_id"] in old
+                                       and line["outcome_kind"] in CAME_OR_PAID and line["status"] in CONFIRMED})
             counts[row["version"]] = records.check_shape("outcome_counts", {
                 "assigned": row["visits"], "by_kind": {metric: row["sign_ups"]}, "unattributed": 0,
                 "mature_by_kind": mature if lines is not None else None})

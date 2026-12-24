@@ -315,10 +315,8 @@ class TestTheOtherLooksStayAsTheyWere(unittest.TestCase):
         for action in ("page.build", "page.build_version_b", "page.check"):
             self.assertEqual("done", r.adapter.handle(rig.fresh_command(action))["state"])
         script = str(r.skill_dir / "scripts" / "visual_repair.py")
-        # F22FU3-A4: page.build names its builder session as the look-only look does; the other two looks are unchanged.
-        self.assertEqual([[sys.executable, script, run_dir, "--builder-session", "ufa-skill71-command-1"],
-                          [sys.executable, script, run_dir], [sys.executable, script, run_dir]],
-                         r.called("visual_repair.py"))
+        # every look names its builder session: Skill 71's real look refuses a page without one
+        self.assertEqual([[sys.executable, script, run_dir, "--builder-session", "ufa-skill71-command-1"]] * 3, r.called("visual_repair.py"))
         self.assertEqual([], r.called("pictures.py"))
 
 
