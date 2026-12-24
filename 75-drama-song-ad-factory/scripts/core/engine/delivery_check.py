@@ -107,8 +107,9 @@ class DeliveryCheck:
         takes = timings._takes(run)
         if self._listen(run, takes):
             return True
-        if (any(s.get("remade") for s in out)      # until it is back, takes.json has other numbers
-                or not all(self._heard(run, take) for take in takes)):
+        # While a remade song is out, the numbers in takes.json are not the client's. timings.py saves
+        # no word times then, so a fourth take that shows up there is never heard, or made again.
+        if not all(self._heard(run, take) for take in takes):
             return False
         if not all([self._settle(run, s, takes) for s in songs if s not in out]) or out:
             return False
