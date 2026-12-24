@@ -1935,7 +1935,8 @@ def main():
                             exemptions=declared_exemptions)
                         width_results[width]["layout"] = layout_report
                         errors.extend(layout_report["failures"])
-                        comp_lines = (composition.page_failures(layout_data, composition.composition_cues(brand))
+                        comp_lines = (composition.page_failures(
+                                          layout_data, composition.composition_cues(brand, intake.get("design_style")))
                                       + composition_pixel_failures(page))
                         width_results[width]["composition"] = {"failures": comp_lines}
                         errors.extend(comp_lines)
