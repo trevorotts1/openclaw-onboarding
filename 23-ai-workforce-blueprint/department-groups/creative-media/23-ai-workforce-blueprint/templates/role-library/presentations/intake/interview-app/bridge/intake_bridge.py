@@ -50,6 +50,16 @@ inside the run dir, atomic write, crash-safe):
     acks, and completes — one active execution per run, ownership recoverable
     (launch_ledger's claim TTL takes over a crashed poller's claim).
 
+HOW OFTEN THE BOX ASKS "ANYTHING NEW?"
+--------------------------------------
+Every 5 seconds while an interview is open for this box, every 60 seconds the
+rest of the time. `new` and `resume` start one background `watch` that does
+this; `poll` starts it too when it finds an open interview. An interview counts
+as open until 30 minutes after its last answer. Only one poll runs at a time per
+box, worker and tenant, and the newest watch replaces the one before it. To stop
+the watch, delete its `.watch` file (see _box_state); it ends within a few
+seconds.
+
 It mirrors the canonical intake-miniapp bridge (intake_bridge.py) for the
 hosted-session path, and adds the /api/dept-start hand-off for the static-app
 path. Stdlib only (urllib) — nothing to install on a box.
@@ -60,6 +70,8 @@ INTAKE_ADMIN_TOKEN (never from argv, never logged).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import importlib
 import hmac
@@ -1696,6 +1708,8 @@ def cmd_resume(args) -> int:
         print("error: session.json has no company_id; cannot resume",
               file=sys.stderr)
         return 2
+    # main() starts the background watch for this tenant.
+    args.company_id, args.installation_id = company_id, record.get("installation_id") or ""
     status, resp = _http("POST", args.worker_url.rstrip("/") + "/api/sessions/renew",
                          token=admin,
                          body={"session_id": session_id, "company_id": company_id})
@@ -2074,7 +2088,7 @@ def _processed_ledger(args) -> set:
     except FileNotFoundError:
         return set()
     done: set = set()
-    legacy = False
+    legacy: set = set()
     for line in raw.splitlines():
         line = line.strip()
         if not line:
@@ -2088,12 +2102,13 @@ def _processed_ledger(args) -> set:
             except json.JSONDecodeError:
                 continue  # torn tail line from a crashed append — skip
         else:
-            legacy = True
-            done.update(line.split())
-    if legacy:
-        # Upgrade transparently: fold legacy ids into the versioned format.
+            legacy.update(line.split())
+    todo = sorted(legacy - done)
+    done |= legacy
+    if todo:
+        # Upgrade transparently, once per id: this runs on every poll.
         try:
-            _append_checkpoint_lines(led, [{"session_id": s, "version": _next_version(done), "recorded_at": 0, "migrated_from": "legacy-ledger"} for s in sorted(done)])
+            _append_checkpoint_lines(led, [{"session_id": s, "version": _next_version(done), "recorded_at": 0, "migrated_from": "legacy-ledger"} for s in todo])
         except OSError:
             pass
     return done
@@ -2146,7 +2161,202 @@ def _shared_dir_forbidden(args, sid: str) -> bool:
     return any(other != sid for other in processed)
 
 
+# ---- how often this box asks "anything new?" ----------------------------------
+
+FAST_POLL_S = 5            # while an interview is open for this box
+SLOW_POLL_S = 60           # the rest of the time
+QUIET_AFTER_S = 30 * 60    # this long after the last answer, back to the slow pace
+LINK_LIFE_S = 7 * 86400    # the worker closes a link after 7 days; stop looking then
+
+
+def _box_state(args) -> pathlib.Path:
+    """This box's notes for one worker and one tenant: `.lock` (a poll is
+    running), `.watch` (which watch is current) and one small file per
+    submission naming the folder it is built in."""
+    try:
+        _load_presentation_job()
+        base = importlib.import_module("presentation_job.oc_paths").state_dir()
+    except (ImportError, ValueError):  # department scripts missing or box paths in conflict
+        base = pathlib.Path(args.run_dir).expanduser().resolve()
+    key = "|".join((args.worker_url.rstrip("/"), *_tenant_scope(args)))
+    state = base / ("intake-poll-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:16])
+    state.mkdir(parents=True, exist_ok=True)
+    return state
+
+
+@contextlib.contextmanager
+def _poll_lock(args, take_over: bool = False):
+    """One poll at a time. Yields None when another poll is running, else a
+    function that says whether this process is still the current watch.
+
+    take_over=True (the watch) first writes its own name in `.watch`: the watch
+    that runs now sees the newer name, ends, and this one waits for its lock."""
+    state = _box_state(args)
+    current, me = state / ".watch", uuid.uuid4().hex
+    with open(state / ".lock", "w", encoding="utf-8") as fh:
+        if take_over:
+            mine = state / f".watch.{me}"
+            mine.write_text(me, encoding="utf-8")
+            os.replace(mine, current)
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | (0 if take_over else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield None
+            return
+
+        def still_current() -> bool:
+            try:
+                return current.read_text(encoding="utf-8") == me
+            except OSError:
+                return False
+        yield still_current
+
+
+def _submission_home(args, sid: str, run_dir: pathlib.Path) -> pathlib.Path:
+    """The folder this submission was first built in. Two pollers given
+    different runs folders must never build (and pay for) one submission twice."""
+    note = _box_state(args) / sid
+    try:
+        first = note.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        first = ""
+    if first and pathlib.Path(first).is_dir():
+        return pathlib.Path(first)
+    note.write_text(str(run_dir), encoding="utf-8")
+    return run_dir
+
+
+def _open_links(args, runs_root: pathlib.Path) -> set:
+    """Tokens of the interviews `new` handed out for this tenant that have not
+    been picked up yet. Reads local files only."""
+    done = _processed_ledger(args)
+    links = set()
+    for path in runs_root.glob("*/session.json"):
+        try:
+            if time.time() - path.stat().st_mtime > LINK_LIFE_S:
+                continue
+            rec = json.loads(path.read_text(encoding="utf-8"))
+            tenant = (rec.get("company_id"), rec.get("installation_id"))
+            if (rec.get("token") and tenant == _tenant_scope(args)
+                    and done.isdisjoint((rec.get("session_id"), rec.get("intake_session_id")))):
+                links.add(rec["token"])
+        except (OSError, ValueError, AttributeError):
+            continue
+    return links
+
+
+def _look(args, links: dict, now: float) -> None:
+    """Ask the worker about one open link, each link at most once a minute.
+    A new answer keeps the fast pace; a closed link stops counting. When the
+    worker does not answer, nothing changes.
+
+    shortcut: the worker reports WHICH questions are answered, so changing an
+    answer does not count as activity; upgrade when it reports a last-answer time."""
+    due = [t for t, link in links.items() if not link["closed"] and now - link["looked"] >= SLOW_POLL_S]
+    if not due:
+        return
+    token = min(due, key=lambda t: links[t]["looked"])
+    link = links[token]
+    link["looked"] = now
+    try:
+        status, resp = _http("GET", args.worker_url.rstrip("/") + "/api/sessions/"
+                             + urllib.parse.quote(token, safe=""), timeout=5)
+    except Exception:  # noqa: BLE001 — the worker did not answer: keep the last known state
+        return
+    if status == 200 and resp.get("answered") != link["answered"]:
+        link.update(answered=resp.get("answered"), active=now)
+    elif status == 409:  # sent: stay fast until this box has picked it up
+        link.update(closed=True, active=now)
+    elif status in (404, 410):  # expired or replaced by a newer link
+        link.update(closed=True, active=float("-inf"))
+
+
+def cmd_watch(args) -> int:
+    """Poll in the background: every FAST_POLL_S while an interview is open for
+    this box, every SLOW_POLL_S otherwise. Ends when a newer watch takes over,
+    when its `.watch` file is deleted, or when the runs folder is gone.
+
+    shortcut: keys are read once, at the start; a changed key is used from the
+    next `new` or `resume` on."""
+    if _load_presentation_job() is not None:
+        importlib.import_module("presentation_job.env_store").load_into_process()
+    if not os.environ.get("INTAKE_ADMIN_TOKEN"):
+        print("error: INTAKE_ADMIN_TOKEN is not set, so this box cannot ask for "
+              "finished interviews. Set it, then run `new`, `resume` or `poll` again.",
+              file=sys.stderr)
+        return 2
+    runs_root = pathlib.Path(args.run_dir).expanduser()
+    never = float("-inf")
+    links: dict = {}
+    driven: dict = {}
+    polled = never
+    with _poll_lock(args, take_over=True) as still_current:
+        while runs_root.is_dir() and still_current():
+            now = time.monotonic()
+            try:
+                links = {t: links.get(t) or {"active": now, "looked": never, "answered": None, "closed": False}
+                         for t in _open_links(args, runs_root)}
+                is_open = any(now - link["active"] < QUIET_AFTER_S for link in links.values())
+                # Half a step of slack: a tick that lands a hair early still polls.
+                if now - polled > (FAST_POLL_S if is_open else SLOW_POLL_S) - FAST_POLL_S / 2:
+                    polled = now
+                    _poll_once(args, driven)
+                _look(args, links, now)
+            except (Exception, SystemExit) as exc:  # noqa: BLE001 — a failed poll must not stop the next one
+                print(json.dumps({"status": "poll_failed", "retry": "next poll",
+                                  "error": f"{type(exc).__name__}: {exc}"}), file=sys.stderr, flush=True)
+            time.sleep(max(0.0, now + FAST_POLL_S - time.monotonic()))
+    return 0
+
+
+def _watch_alive(args) -> bool:
+    """True when a watch (or a poll) holds this box's lock right now."""
+    with open(_box_state(args) / ".lock", "w", encoding="utf-8") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        return False
+
+
+def _start_watch(args, runs_root: pathlib.Path):
+    """Start `watch` in the background unless one is already running. It
+    outlives this command and writes to <runs folder>/intake-watch.log. The
+    admin token travels in the environment, never on the command line."""
+    if _watch_alive(args):
+        return None
+    company, installation = _tenant_scope(args)
+    try:
+        runs_root = runs_root.resolve(strict=True)
+        with open(runs_root / "intake-watch.log", "a", encoding="utf-8") as log:
+            return subprocess.Popen(
+                [sys.executable, str(pathlib.Path(__file__).resolve()), "watch",
+                 f"--worker-url={args.worker_url}", f"--run-dir={runs_root}",
+                 f"--poll-ledger={getattr(args, 'poll_ledger', '')}",
+                 f"--company-id={company}", f"--installation-id={installation}"],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    except OSError as exc:
+        print(f"warning: the interview link works, but this box could not start its "
+              f"background check for finished interviews ({exc}). Run `intake_bridge.py "
+              f"poll` to pick the interview up once it is finished.", file=sys.stderr)
+    return None
+
+
 def cmd_poll(args) -> int:
+    """One poll, then the background watch if an interview is still open."""
+    with _poll_lock(args) as lock:
+        if lock is None:
+            print(json.dumps({"status": "poll_already_running"}))
+            return 0
+        rc = _poll_once(args)
+    runs_root = pathlib.Path(args.run_dir).expanduser()
+    if getattr(args, "per_session_dirs", True) and _open_links(args, runs_root):
+        _start_watch(args, runs_root)
+    return rc
+
+
+def _poll_once(args, driven: dict | None = None) -> int:
     """PRES-008: discover finished intakes and drive each through the durable
     submission states. There is NO boolean processed ledger any more — a
     session's durable state document (working/checkpoints/
@@ -2155,7 +2365,11 @@ def cmd_poll(args) -> int:
     worker_acknowledged or blocked_actionable. rc=0 from cmd_ingest means
     COMPLETE, never merely "the card exists": 202 deferrals, dispatch
     refusals, held leases, and backoff all leave the submission retryable,
-    so the next poll re-drives it."""
+    so the next poll re-drives it.
+
+    `driven` (the watch only) holds when each submission was last tried. Polling
+    every few seconds must not mean starting a build every few seconds: one that
+    did not come up is tried again after SLOW_POLL_S."""
     if _ll is None:
         print("error: launch_ledger.py not importable — cannot drive durable "
               "submission states (PRES-008)", file=sys.stderr)
@@ -2201,7 +2415,7 @@ def cmd_poll(args) -> int:
         # is the explicit legacy opt-out for a single-session run root.
         run_dir = pathlib.Path(args.run_dir).expanduser().resolve()
         if _per_session_dirs_active(args, intakes=len(intakes)):
-            run_dir = run_dir / sid
+            run_dir = _submission_home(args, sid, run_dir / sid)
         elif _shared_dir_forbidden(args, sid):
             print(json.dumps({"status": "shared_target_dir_forbidden",
                               "session_id": sid,
@@ -2209,6 +2423,10 @@ def cmd_poll(args) -> int:
                   file=sys.stderr)
             rejected += 1
             continue
+        if driven is not None:
+            if time.monotonic() - driven.get(str(sid), float("-inf")) < SLOW_POLL_S:
+                continue
+            driven[str(sid)] = time.monotonic()
         # Reuse the ingest machinery via a synthetic args namespace.
         # PRES-009 QC repair (F3c): carry the tenant scope into cmd_ingest so
         # its /api/intake?id= fetch is tenant-scoped like the list call.
@@ -2240,9 +2458,10 @@ def cmd_poll(args) -> int:
             blocked += 1
         else:
             deferred += 1
-    print(json.dumps({"status": "poll_done", "discovered": len(intakes),
-                      "completed": completed, "deferred": deferred,
-                      "blocked": blocked, "crashed": crashes, "rejected": rejected}))
+    if driven is None or completed + deferred + blocked + crashes + rejected:
+        print(json.dumps({"status": "poll_done", "discovered": len(intakes),
+                          "completed": completed, "deferred": deferred,
+                          "blocked": blocked, "crashed": crashes, "rejected": rejected}), flush=True)
     return 0
 
 
@@ -2285,6 +2504,14 @@ def main(argv=None) -> int:
                    help="bounded list pages per poll (PRES-023 pagination; default 10)")
     p.add_argument("--verbose", action="store_true")
     p.set_defaults(func=cmd_poll, per_session_dirs=True)
+    w = sub.add_parser("watch", help="keep polling in the background: every 5 seconds while an interview is "
+                       "open, every 60 seconds otherwise (`new`, `resume` and `poll` start it)")
+    w.add_argument("--worker-url", required=True)
+    w.add_argument("--run-dir", required=True, help="runs folder that holds the interviews `new` opened")
+    w.add_argument("--poll-ledger", default="", help="path to the poll ledger (same as poll)")
+    w.add_argument("--company-id", default="", help="tenant company id (same as poll)")
+    w.add_argument("--installation-id", default="", help="fleet installation id (same as poll)")
+    w.set_defaults(func=cmd_watch, per_session_dirs=True, max_pages=10, verbose=False)
 
     m = sub.add_parser("mint", help="open a hosted intake session and print the capability link")
     m.add_argument("--worker-url", required=True)
@@ -2320,7 +2547,10 @@ def main(argv=None) -> int:
     l.add_argument("--runs-dir", default="", help="root for per-presentation run dirs (same resolution as `new`)")
     l.set_defaults(func=cmd_list)
     args = ap.parse_args(argv)
-    return args.func(args)
+    rc = args.func(args)
+    if rc == 0 and args.cmd in ("new", "resume"):
+        _start_watch(args, _runs_root(args.runs_dir))
+    return rc
 
 
 if __name__ == "__main__":
