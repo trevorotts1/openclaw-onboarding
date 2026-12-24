@@ -12,7 +12,7 @@ from .journal import InstallationBlocked, open_journal, digest
 from .media import campaign_media_folder, upload_media
 from .native import draft_page, verify_domain
 from .plan import IDENTITY, identity, install_plan
-from .provider import ensure_agent, ensure_workflow, managed_client, workflow_digest
+from .provider import ensure_agent, ensure_workflow, managed_client, workflow_digest, captured_working_hours
 
 __all__ = ["InstallationBlocked", "claim_inbound", "command", "install", "upload_media"]
 
@@ -168,9 +168,14 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
     scope = identity(job)
     api = HighLevel(plan["locationId"])
     bridge = managed_client(job)
+    initial_actions = bridge.agent_action_capture(plan, None)
+    initial_hours_digest = digest(captured_working_hours(initial_actions))
     with open_journal(journal, scope) as state:
         readiness = bridge.preflight(plan)
         _verify_readiness(plan, readiness)
+        checked_actions = bridge.agent_action_capture(plan, None)
+        if digest(captured_working_hours(checked_actions)) != initial_hours_digest:
+            raise InstallationBlocked("The approved working hours changed during preflight")
         _pin(state, bridge)
         bindings = _monitor(emit, "page", lambda: draft_page(bridge, plan, readiness, fragment, state))
         bindings["mediaFolderId"] = campaign_media_folder(job, journal, api)
@@ -180,6 +185,9 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
         from .provider import native_agent_body
         agent_body = native_agent_body(plan, readiness)
         action_settings = bridge.agent_action_capture(plan, None)
+        captured_working_hours(action_settings)
+        if digest(action_settings["workingHours"]) != initial_hours_digest:
+            raise InstallationBlocked("The approved working hours changed during installation")
         responder_digest = digest([scope["companyId"], scope["workspaceId"], scope["locationId"],
                                    scope["campaignId"], {k: v for k, v in agent_body.items() if k != "name"},
                                    action_settings["actions"], action_settings["workingHours"],

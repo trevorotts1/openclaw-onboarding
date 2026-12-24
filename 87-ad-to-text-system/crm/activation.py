@@ -4,11 +4,12 @@ from __future__ import annotations
 from .captured import run_capture
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
-from .provider import native_agent_body, _matches
+from .provider import native_agent_body, _matches, captured_working_hours
 
 
 def check_actions(client, plan, readiness):
     capture = client.agent_action_capture(plan, None)
+    captured_working_hours(capture)
     actions = capture.get("actions")
     if (capture.get("schema") != "ats.ghl.actions-capture.v1"
             or capture.get("locationId") != client.location or capture.get("revision") != plan["revision"]
@@ -26,10 +27,6 @@ def check_actions(client, plan, readiness):
             or len({a.get("name") for a in actions}) != len(actions)
             or any(not isinstance(a.get("details"), dict) or not a["details"] for a in actions)):
         raise InstallationBlocked("The approved Skill 38 action set is incomplete or contains an extra writer")
-    hours = capture.get("workingHours")
-    if (not isinstance(hours, dict) or hours.get("channels") != ["SMS"]
-            or hours.get("offHoursAutoReply", {}).get("enabled") is not False):
-        raise InstallationBlocked("Working hours cannot introduce another opener")
     return capture
 
 

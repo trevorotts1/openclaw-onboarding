@@ -319,10 +319,11 @@ class ManagedClient:
         return plan["goal"] == "guide"
 
     def agent_settings(self, plan, agent_id):
+        hours = self._section("agentActionCapture").get("workingHours")
+        from .provider import _matches, validate_working_hours
+        validate_working_hours(hours)
         raw = self.api.request("GET", f"/conversation-ai/agents/{native_id(agent_id)}", version="v3")
         raw = self.checked_responder(plan, agent_id, raw)
-        hours = self._section("agentActionCapture").get("workingHours")
-        from .provider import _matches
         observed = self.api.request("GET", f"/conversation-ai/agents/{agent_id}/working-hours")
         return {"runtime": "native_ghl", "mode": raw.get("mode"), "nonPrimary": raw.get("isPrimary") is False,
                 "workingHoursVerified": isinstance(hours, dict) and observed.get("success") is True

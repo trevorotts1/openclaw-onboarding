@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from importlib import import_module
 import os
+import math
 import uuid
 
 from .highlevel import ProviderRejected, native_id
@@ -42,7 +43,61 @@ def _matches(observed, expected):
     return type(observed) is type(expected) and observed == expected
 
 
+
+def validate_working_hours(hours):
+    """Validate the complete v3 capture before any provider mutation."""
+    required = {"enabled", "channels", "timezoneMode", "schedule",
+                "continueConversations", "offHoursAutoReply", "followUp"}
+    if (not isinstance(hours, dict) or set(hours) != required
+            or type(hours["enabled"]) is not bool or hours["channels"] != ["SMS"]
+            or hours["timezoneMode"] not in ("contact", "business")):
+        raise InstallationBlocked("The approved SMS working-hours capture is incomplete")
+    schedule = hours["schedule"]
+    days = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+    if not isinstance(schedule, dict) or set(schedule) != days:
+        raise InstallationBlocked("The complete seven-day working-hours schedule is required")
+    fields = {"startHour", "startMinute", "endHour", "endMinute"}
+    for day in schedule.values():
+        if (not isinstance(day, dict) or set(day) != {"enabled", "slots"}
+                or type(day["enabled"]) is not bool or not isinstance(day["slots"], list)):
+            raise InstallationBlocked("Malformed working-hours schedule")
+        for slot in day["slots"]:
+            if (not isinstance(slot, dict) or set(slot) != fields
+                    or any(type(slot[k]) not in (int, float) or not math.isfinite(slot[k]) for k in fields)
+                    or not 0 <= slot["startHour"] <= 23 or not 0 <= slot["endHour"] <= 23
+                    or not 0 <= slot["startMinute"] <= 59 or not 0 <= slot["endMinute"] <= 59):
+                raise InstallationBlocked("Malformed working-hours interval")
+    continuation = hours["continueConversations"]
+    if (not isinstance(continuation, dict) or set(continuation) != {"enabled", "inactivityTimeout"}
+            or type(continuation["enabled"]) is not bool):
+        raise InstallationBlocked("The working-hours continuation setting is incomplete")
+    timeout = continuation["inactivityTimeout"]
+    if (not isinstance(timeout, dict) or set(timeout) != {"value", "unit"}
+            or type(timeout["value"]) not in (int, float) or not math.isfinite(timeout["value"])
+            or timeout["unit"] not in ("minutes", "hours")
+            or not (5 <= timeout["value"] <= 1440 if timeout["unit"] == "minutes"
+                    else 1 <= timeout["value"] <= 24)):
+        raise InstallationBlocked("The working-hours inactivity timeout is invalid")
+    reply = hours["offHoursAutoReply"]
+    if (not isinstance(reply, dict) or reply.get("enabled") is not False
+            or type(reply.get("message")) is not str or reply.get("sendNotification", False) is not False):
+        raise InstallationBlocked("The off-hours opener and notifications must remain disabled")
+    follow = hours["followUp"]
+    if (not isinstance(follow, dict) or set(follow) != {"enabled", "message"}
+            or follow["enabled"] is not False or type(follow["message"]) is not str
+            or not follow["message"].strip()):
+        raise InstallationBlocked("Follow-up must be explicitly disabled with a captured inert message")
+    return hours
+
+
+def captured_working_hours(capture):
+    if not isinstance(capture, dict):
+        raise InstallationBlocked("The approved working-hours capture is unavailable")
+    return validate_working_hours(capture.get("workingHours"))
+
+
 def ensure_agent(api, state, plan, readiness, bridge):
+    captured_working_hours(bridge.agent_action_capture(plan, None))
     if readiness.get("agentApi") != "v3":
         return bridge.ensure_agent(plan, state)
     agent_name = plan["name"]
@@ -96,10 +151,26 @@ def _create_agent(api, state, plan, readiness, bridge, body, agent_name):
 
 def attach_agent_actions(api, state, plan, agent_id, readiness, bridge):
     capture = bridge.agent_action_capture(plan, agent_id)
+    hours = captured_working_hours(capture)
     if (capture.get("schema") != "ats.ghl.actions-capture.v1"
             or capture.get("locationId") != api.location or capture.get("revision") != plan["revision"]
             or capture.get("goal") != plan["goal"] or not capture.get("translationReceipt")):
         raise InstallationBlocked("The approved Skill 38 action capture is unavailable for this deployment")
+    hours_endpoint = f"/conversation-ai/agents/{agent_id}/working-hours"
+
+    def observe_hours(_id, _key):
+        try:
+            raw = api.request("GET", hours_endpoint)
+        except ProviderRejected as exc:
+            if exc.status == 404:
+                return None
+            raise
+        if raw.get("success") is not True or not _matches(raw.get("data"), hours):
+            raise InstallationBlocked("Native agent has different working hours; preserve them for review")
+        return {"id": agent_id}
+
+    # Reject an existing mismatched or enabled follow-up before writing actions.
+    observe_hours(None, None)
     specs = capture.get("actions")
     goal_actions = {"book": "appointmentBooking", "qualify": "updateContactField",
                     "guide": "triggerWorkflow", "close": "triggerWorkflow"}
@@ -153,26 +224,6 @@ def attach_agent_actions(api, state, plan, agent_id, readiness, bridge):
     after = inventory()
     if len(after) != len(names) or {row.get("name") for row in after} != names:
         raise InstallationBlocked("Native agent contains unexpected actions")
-    hours = capture.get("workingHours")
-    if (not isinstance(hours, dict) or set(hours) != {"enabled", "channels", "timezoneMode", "schedule",
-                                                      "continueConversations", "offHoursAutoReply"}
-            or hours["channels"] != ["SMS"] or hours["timezoneMode"] not in ("contact", "business")
-            or not isinstance(hours["offHoursAutoReply"], dict)
-            or hours["offHoursAutoReply"].get("enabled") is not False):
-        raise InstallationBlocked("The approved SMS working hours and disabled off-hours opener are required")
-    hours_endpoint = f"/conversation-ai/agents/{agent_id}/working-hours"
-
-    def observe_hours(_id, _key):
-        try:
-            raw = api.request("GET", hours_endpoint)
-        except ProviderRejected as exc:
-            if exc.status == 404:
-                return None
-            raise
-        if raw.get("success") is not True or not _matches(raw.get("data"), hours):
-            raise InstallationBlocked("Native agent has different working hours; preserve them for review")
-        return {"id": agent_id}
-
     def write_hours(_key):
         raw = api.request("POST", hours_endpoint, body=hours)
         if raw.get("success") is not True:
