@@ -22,6 +22,8 @@ Contract:
   pin cannot satisfy the request we PARK with a reason - never silently
   override the pin, never fall back (directive 16: architecture is
   model-agnostic; explicit model wins).
+- Catalog rows marked pin_only serve an explicit pin only; unpinned routing
+  never selects them.
 - Unmet capability parks with a reason, no model id. Undetermined catalog data
   (NOT_PUBLISHED / empty lists / no such field) never becomes support: it is
   reported as undetermined and, for capabilities, blocks selection
@@ -618,8 +620,11 @@ def route(req, catalog_path=None):
 
     # Eligible set: proven-unmet capability blocks; undetermined capability
     # also blocks (fail-closed); constraints block only on proven mismatch.
+    # pin_only rows serve an explicit pin only, so the unpinned pool excludes
+    # them and routing matches a catalog without those rows.
+    pool = [m for m in models if not m.get("pin_only")]
     considered, eligible_rows = [], []
-    for index, model in enumerate(models):
+    for index, model in enumerate(pool):
         model_id = model.get("canonical_model_id")
         ok, unmet, undetermined, warnings, notes = _evaluate(
             model, caps, req, house_band)
@@ -635,7 +640,7 @@ def route(req, catalog_path=None):
             eligible_rows.append((model, row))
 
     if not eligible_rows:
-        total = len(models)
+        total = len(pool)
         detail = []
         for row in considered:
             for item in row["unmet"]:

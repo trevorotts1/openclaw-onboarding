@@ -106,14 +106,13 @@ PROBE = '''from account import FakeSkill6
 def run_probe():
     return FakeSkill6().raw_probe
 '''
-# Skill 6's own verifier, and so its own publish gate; only the browser session it opens is played.
-VERIFIER = f'''import contextlib
-from pathlib import Path
-exec(compile(Path({str(REPO / SKILL6 / "tools/ghl_verify.py")!r}).read_text(encoding="utf-8"), "ghl_verify.py", "exec"))
-_live_browser_session = contextlib.nullcontext
+SESSION = '''import contextlib
+@contextlib.contextmanager
+def _live_browser_session(name):
+    yield name
 '''
 # The browser that reads the draft back shows exactly the code the account was given; the adapter's own read-back judges it.
-BROWSER = f'''import os, shlex, sys
+BROWSER = f'''import hashlib, shlex, sys
 from pathlib import Path
 from account import asked
 import importlib.util
@@ -121,18 +120,18 @@ spec = importlib.util.spec_from_file_location("real_ghl_builder", {str(REPO / SK
 real = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(real)
 strip_non_visible_html = real.strip_non_visible_html
-os.environ["GHL_VERIFY_NONCE_DIR"] = str(Path(__file__).parent / "nonces")  # the proof of a read-back stays on the scratch box
-def render_check(url, marker, run_dir, step, **_more):
-    render = Path(run_dir) / "render"
-    served, png, console = render / "served.html", render / "served.png", render / "console.json"
-    served.write_text("".join(one["code"] or "" for one in asked()), encoding="utf-8")
-    png.write_bytes(b"\\x89PNG")
-    console.write_text("[]")
-    seen = marker in strip_non_visible_html(served.read_text(encoding="utf-8"))
-    return {{"ok": seen, "marker_in_rendered_dom": seen, "http": 200, "render_errors": [], "visible_text_len": 500, "dom_bytes": served.stat().st_size,
-             "dom_path": str(served), "png_path": str(png), "console_path": str(console)}}
+def render_check(url, marker, run_dir, step, timeout):
+    dom = "".join(one["code"] or "" for one in asked())
+    shown = marker in strip_non_visible_html(dom)
+    said = {{"ok": shown, "marker_in_rendered_dom": shown, "http": 200, "render_errors": []}}
+    for kind, content in (("dom", dom), ("png", "PNG"), ("console", "nothing")):  # the three files Skill 6's gate reads again
+        kept = Path(run_dir) / "render" / f"served.{{kind}}"
+        kept.write_text(content, encoding="utf-8")
+        said.update({{f"{{kind}}_path": str(kept), f"{{kind}}_sha256": hashlib.sha256(kept.read_bytes()).hexdigest()}})
+    return said
 def browser_cmd(*argv):
-    return shlex.join([sys.executable, "-c", "import sys; sys.argv[1] == 'screenshot' and open(sys.argv[2], 'wb').write(b'PNG')", *argv])
+    shot = "import sys; sys.argv[1] == 'screenshot' and open(sys.argv[2], 'wb').write(b'PNG')"
+    return " ".join([shlex.join([sys.executable, "-c", shot]), *argv])
 '''
 
 
@@ -151,10 +150,11 @@ class Walk(unittest.TestCase):
         (self.folder / "home").mkdir()
         self.env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.folder / "home"),
                     "OPENCLAW_ROOT": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
-        self.lay(f"{SKILL71}/scripts", {"validate_page.py": PAGE_CHECK, "validate_design.py": DESIGN_CHECK, "visual_repair.py": LOOK, "render_page.py": PICTURED,
+        self.lay(f"{SKILL71}/scripts", {"validate_page.py": PAGE_CHECK, "validate_design.py": DESIGN_CHECK, "visual_repair.py": LOOK,
+                                        "render_page.py": PICTURED,
                                         "visual_check.py": (REPO / SKILL71 / "scripts/visual_check.py").read_text(encoding="utf-8")})  # the real one, beside the played pictures
         self.lay(CONVERSION, {"conversion_check.py": PLAN_CHECK})
-        self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": VERIFIER, "ghl_builder.py": BROWSER})
+        self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": SESSION, "ghl_builder.py": BROWSER})
         self.lay(f"{SKILL6}/tools/playwright_recipes", {"host.py": RECIPES})
 
     def lay(self, folder, played):

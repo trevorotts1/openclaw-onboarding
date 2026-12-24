@@ -2,6 +2,16 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.1] - December 23, 2026
+
+### Fixed
+- A page plan with an ad match brief, and a split test whose version B changes words, pass Skill 71's real checks.
+- Every look names the session that built the page, so version B, page plans and quizzes no longer stop at the look.
+- The owner can choose the ads, order a picture from the stored prompt, and see that picture on the ad.
+- A page picture for another location than the box's own is refused before anything is sent.
+- Calls to Command Center carry the box's own public address, so its yeses, cards and events are let in.
+- Follow-up emails can be written, and an early "done" no longer locks a finished test.
+
 ## [v1.0.0] - December 23, 2026
 
 ### Added

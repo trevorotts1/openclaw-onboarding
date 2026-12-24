@@ -25,9 +25,11 @@ THE SIX AXES (all must be zero)
                 (behavioural: this is the check a doc edit cannot satisfy)
   D_ratio       a row on the 2.6 route whose `aspect_ratios` set is not
                 exactly the vendor-served 2.6 set (derived at check time from
-                the vendor registry enum): a ratio it CLAIMS that 2.6
+                the vendor registry enum; Economy rows, which the vendor
+                registry does not carry, are held to the 8 ratios their
+                vendor pages list): a ratio it CLAIMS that its route
                 does not serve (27:16, 16:27, 9:8, 8:9), or a ratio it
-                fails to advertise that 2.6 does serve
+                fails to advertise that its route does serve
   D_prose_bare  a `default` claim within 40 chars of a BARE version token in a
                 GPT-Image context, with no model prefix on that token — the
                 same class D_prose catches when the prefix is spelled out.
@@ -77,6 +79,9 @@ GPT_IMAGE_CTX = re.compile(r"gpt[-_ ]?image|sunburst", re.I)
 #   models[].input_fields.aspect_ratio.enum
 # Read at check time so the guard tracks the vendor, not a pasted copy.
 VENDOR_MODEL_ID = "gpt-image-2-6/sunburst-text-to-image"
+# The vendor Economy pages serve exactly these 8 ratios (1K only); the vendor
+# registry above carries no Economy row to derive them from.
+ECONOMY_26_RATIOS = frozenset({"auto", "1:1", "16:9", "9:16", "3:2", "2:3", "21:9", "4:3"})
 
 
 def load_vendor_26_ratios(root: Path) -> frozenset:
@@ -263,8 +268,9 @@ def audit(root: Path):
                 ratio.append((label, "none", "default row declares no aspect-ratio set"))
                 continue
             claimed_set = [str(r) for r in claimed]
-            extra = [r for r in claimed_set if r not in vendor_26_ratios]
-            missing = [r for r in sorted(vendor_26_ratios) if r not in claimed_set]
+            expected_ratios = ECONOMY_26_RATIOS if "economy" in label.lower() else vendor_26_ratios
+            extra = [r for r in claimed_set if r not in expected_ratios]
+            missing = [r for r in sorted(expected_ratios) if r not in claimed_set]
             if extra:
                 ratio.append((label, ",".join(extra),
                               "claims ratio(s) the 2.6 route does not serve"))
@@ -365,6 +371,17 @@ def self_test() -> int:
              "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "16:9", "9:16",
                                "4:3", "3:4", "21:9", "27:16", "16:27", "9:8",
                                "8:9"]},
+            # deliberate Economy D_ratio defect: claims 27:16 (not an Economy
+            # ratio) and drops 21:9 (an Economy ratio) — held to its own 8
+            {"canonical_model_id": "gpt-image-2-6/economy-text-to-image",
+             "family": "gpt-image-2-6/economy", "status": "default",
+             "aspect_ratios": ["auto", "1:1", "16:9", "9:16", "3:2", "2:3",
+                               "27:16", "4:3"]},
+            # clean Economy row: exactly the 8 vendor Economy ratios
+            {"canonical_model_id": "gpt-image-2-6/economy-image-to-image",
+             "family": "gpt-image-2-6/economy", "status": "default",
+             "aspect_ratios": ["auto", "1:1", "16:9", "9:16", "3:2", "2:3",
+                               "21:9", "4:3"]},
         ]}), encoding="utf-8")
         (root / "docs.md").write_text(
             "GPT Image " + m25d + " Sunburst is the default for everything.\n"
@@ -387,8 +404,12 @@ def self_test() -> int:
         decoy_ok = not any("Python" in s for s in bare_line)
         ratio_extra_ok = any("27:16" in vals for _, vals, _ in ratio)
         ratio_missing_ok = any("5:4" in vals for _, vals, _ in ratio)
-        print("self-test stale fixture: DEFECTS=%d prose_named=%s bare_ok=%s decoy_ok=%s ratio_extra=%s ratio_missing=%s"
-              % (total, named, bare_ok, decoy_ok, ratio_extra_ok, ratio_missing_ok))
+        economy_extra_ok = any("economy" in mid and "27:16" in vals for mid, vals, _ in ratio)
+        economy_missing_ok = any("economy" in mid and "21:9" in vals for mid, vals, _ in ratio)
+        economy_clean_ok = not any("economy-image-to-image" in mid for mid, _, _ in ratio)
+        print("self-test stale fixture: DEFECTS=%d prose_named=%s bare_ok=%s decoy_ok=%s ratio_extra=%s ratio_missing=%s economy_extra=%s economy_missing=%s economy_clean=%s"
+              % (total, named, bare_ok, decoy_ok, ratio_extra_ok, ratio_missing_ok,
+                 economy_extra_ok, economy_missing_ok, economy_clean_ok))
         if total < 5 or not named:
             print("FAIL: stale fixture was not caught (expected >=5 defects incl. docs.md)")
             failures += 1
@@ -403,6 +424,15 @@ def self_test() -> int:
             failures += 1
         if not ratio_missing_ok:
             print("FAIL: a 2.6 default row dropping 5:4 was not caught")
+            failures += 1
+        if not economy_extra_ok:
+            print("FAIL: an Economy row claiming 27:16 was not caught")
+            failures += 1
+        if not economy_missing_ok:
+            print("FAIL: an Economy row dropping 21:9 was not caught")
+            failures += 1
+        if not economy_clean_ok:
+            print("FAIL: a clean Economy row (exact 8 vendor ratios) was reported")
             failures += 1
 
     live, prose, rows, ratio, bare, dispatch = audit(ROOT)

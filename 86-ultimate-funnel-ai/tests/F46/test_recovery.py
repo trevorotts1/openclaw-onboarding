@@ -89,6 +89,7 @@ class FakeAccess:
 
 class RefusingPublishSkill06(stand_ins.ModuleStandIn):
     """Works for page.put_back and refuses page.publish."""
+    by_hand = None
 
     def __init__(self, *, now):
         super().__init__("skill06", now=now)
@@ -98,6 +99,10 @@ class RefusingPublishSkill06(stand_ins.ModuleStandIn):
         self.actions.append(command["action"])
         if command["action"] == "page.publish":
             records.check("command", command)
+            if self.by_hand:
+                return records.result_for(command, "refused", "One click is yours.", records.time_text(self.now()), failure_code="unavailable",
+                                          retry="after_owner", details={"by_hand": self.by_hand},
+                                          recovery_action="Open the page and click Publish. Then tell your agent, who sends page.publish again.")
             return records.result_for(command, "failed", "The provider refused it.", records.time_text(self.now()),
                                       failure_code="provider_refused", recovery_action="Read what the provider says.")
         return super().handle(command)
@@ -583,6 +588,19 @@ class TestRestorationIsNotDeclaredByACommandAlone(RestoreCase):
         self.assertEqual("provider_refused", result["failure_code"])
         self.assertEqual(["page.put_back", "page.publish"], world.skill06.actions)
         self.assertEqual("unknown", world.store.get("client-a", "release", "release-1")["state"])
+
+    def test_a_publish_that_waits_for_the_owners_click_locks_nothing_and_can_be_sent_again(self):
+        world = World(self, skill06=None)
+        world.skill06 = RefusingPublishSkill06(now=world.clock)
+        world.skill06.by_hand = ["Click the blue Publish button."]
+        world.recovery.skill06 = world.skill06
+        before = world.store.get("client-a", "release", "release-1")
+        result = world.restore()
+        self.assertEqual(("refused", "unavailable", "after_owner"), (result["state"], result["failure_code"], result["retry"]))
+        self.assertIn("click Publish", result["recovery_action"])
+        self.assertIn("page.restore", result["recovery_action"])
+        self.assertEqual(before, world.store.get("client-a", "release", "release-1"))
+        self.assertFalse(world.recovery.switches_locked("client-a", "run-a", "solo"))
 
     def test_an_answer_that_never_came_is_unknown_and_never_success(self):
         world = World(self, skill06_world="no_answer")

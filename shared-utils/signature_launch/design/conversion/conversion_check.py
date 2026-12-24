@@ -263,8 +263,6 @@ class PageCheck:
                                            node.attrs.get("class", ""), re.I) is not None)
             if node.tag != "a" and shells.intersection(node.up()):
                 continue  # the form's own send and close controls
-            if node.tag == "a" and any(n.attrs.get("data-block") == RULES["question_block"] for n in node.up()):
-                continue  # the visitor question's own choices, each a link to the same offer's page for that audience
             if self.does_main_action(node):
                 if looks_like_one and not any(n.hidden() for n in node.up()):
                     self.main_buttons.append(node)
@@ -432,11 +430,12 @@ class PageCheck:
         self.check_phone(phone)
 
 
-def stale(plan, intake):
+def stale(plan, run_dir, intake):
     """What changed in the run since the plan was written."""
     kind, form = cp.page_kinds.normalize(intake.get("page_kind")), intake.get("copy_version")
     now = {"page_kind": kind, "copy_version": form, "sections": cp.canonical_sections(kind, form),
-           "temperature": cp.temperature_of(intake)}
+           "temperature": cp.temperature_of(intake),
+           "ad_promise": cp.ad_promise(run_dir, intake)}
     return [f"the plan is out of date: its {name} is {plan.get(name)!r}, the run's is {value!r}"
             for name, value in now.items() if plan.get(name) != value]
 
@@ -472,11 +471,9 @@ def check_page(run_dir, html, phone):
     """(every failure of the built page, by name; notes). No failure is a pass."""
     intake = cp.read_json(Path(run_dir) / "intake.json")
     plan = cp.read_json(Path(run_dir) / cp.PLAN_FILE)
-    # an ad matched to the page after the plan was written: the page is held to that ad's promise
-    plan["ad_promise"] = cp.ad_promise(run_dir, intake)
     check = PageCheck(html, plan, cp.approved_text(run_dir))
     check.run(phone)
-    return stale(plan, intake) + check.failures, check.notes
+    return stale(plan, run_dir, intake) + check.failures, check.notes
 
 
 def main(argv=None):

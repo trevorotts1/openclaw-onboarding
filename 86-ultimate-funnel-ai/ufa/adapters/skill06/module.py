@@ -29,9 +29,11 @@ class Skill06:
     """The `skill06` module: page installation, publishing gate, put-back and the other Skill 6 calls."""
     module = "skill06"
 
-    def __init__(self, host, store, approvals, authority, skill71=None, *, probes=None, now=None, bridge=None):
+    def __init__(self, host, store, approvals, authority, skill71=None, *, probes=None, now=None, bridge=None,
+                 page_read=None):
         self.host, self.store, self.approvals, self.authority = host, store, approvals, authority
         self.skill71, self.now = skill71, now or utcnow
+        self.page_read = page_read  # one address as a visitor gets it, the reader F45 and F46 use
         self.bridge = bridge or Skill6Bridge(host)
         if probes is not None:
             self.bridge._probes = probes
@@ -631,13 +633,10 @@ class Skill06:
                 raise
             raise Skill6CallError("refused", clip("Skill 6's publish gate refused: " + exc.message), failure_code="not_authorized",
                                   retry="after_owner",
-                                  recovery="Have the owner decide a publish approval that names this page and location, then ask again.") from None
+                                  recovery="Settle the reason Skill 6 gives, then send page.publish again. Nobody publishes this page before the gate passes.") from None
         value = self.bridge.publish_page(ctx.client_id, ctx.run_id, page_id, command["location_id"], body.get("preview_address"))
         if isinstance(value, dict) and value.get("owner_proof_run_required"):
-            raise Skill6CallError("refused", clip(value.get("line") or "The first live publish is an owner-gated proof run on the owner's test list; it is not run by this build."),
-                                  failure_code="unavailable", retry="after_owner",
-                                  recovery="Run the first live publish as the owner-gated proof run on the owner's test list: the owner publishes the page by hand in "
-                                           "Convert & Flow and destination.save records it.")
+            value = self._served_live(ctx, body, at) or self._press_publish(ctx, command, body)
         address = value.get("address") if isinstance(value, dict) else None
         read_back_at = value.get("read_back_at") if isinstance(value, dict) else None
         if not https_ok(address) or not time_ok(read_back_at):
@@ -651,6 +650,27 @@ class Skill06:
                    "address": address, "read_back_at": read_back_at}
         return records.result_for(command, "done", "Published the page after the owner's decided yes and read it back.", at,
                                   details=details, object_refs=[object_ref])
+
+    def _served_live(self, ctx, body, at):
+        """The live address and time when a visitor already gets every code block of this revision there, or None."""
+        address = body["seo"]["canonical"]
+        got = self.page_read(address) if self.page_read else {}
+        served = "".join((got.get("body") or "").split())
+        codes = ["".join(self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"]).decode("utf-8").split()) for b in body["blocks"]]
+        return {"address": address, "read_back_at": at} if got.get("ok") and all(code in served for code in codes) else None
+
+    def _press_publish(self, ctx, command, body):
+        """Skill 6 has no publish operation until its first live proof run: the owner gets the exact clicks."""
+        builder, address = self._builder_url(command["location_id"], body["page_id"]), body["seo"]["canonical"]
+        by_hand = [clip(line) for line in (
+            f"Sign in to Convert & Flow as {ctx.location_name}, then open this page's editor: {builder}",
+            "Click the blue Publish button at the top right. If Convert & Flow asks you to confirm, confirm.",
+            f"Open {address} in a private browser window and check that the new page shows.",
+            "Tell your agent it is published. The agent sends page.publish again with the same yes; the engine then reads the address itself and records the page as live.")]
+        raise Skill6CallError("refused", f"Your yes is good and every check passed, but version {body['version']} of {body['page_key']} is not live yet: "
+                              "the engine cannot press Publish before an owner-gated proof run, so one click is yours.",
+                              failure_code="unavailable", retry="after_owner", details={"by_hand": by_hand},
+                              recovery=f"Open {builder} and click Publish at the top right. Then tell your agent, who sends page.publish again.")
 
     # ---- page.put_back -----------------------------------------------------------------------------------
     def _put_back(self, command, at):

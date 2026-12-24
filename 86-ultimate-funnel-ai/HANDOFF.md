@@ -187,6 +187,8 @@ MERGED in this table means folded into the build branch `ufa/build`. Nothing is 
 
 ## Unresolved live dependencies
 
+- **Where a split's own capture goes.** Skill 6 stops a split and reads its numbers only with a capture made on that same split and signed by a second person. `06-ghl-install-pages/tools/ghl_split_finish_capture_checklist.sh bind <evidence-dir> ...` writes it; the evidence dir is `split/<experiment id>` in the run folder, with every character other than a letter, a digit, `.`, `_` or `-` written as `-`. With no capture there, `split.finish` and `finish.promote` give the owner the by-hand steps.
+
 These need a machine or an account that the offline build does not have; the engine refuses or switches off until one is handed in, and never pretends. The first three are the ones that stopped a real client from using the engine from start to finish; each says whether it is wired now (with the command) or still open.
 
 1. **A command an agent can run** (the run script, `ufa/campaign/commands/run.py`): **wired**. `python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]` builds `ufa.campaign.composition.compose()`, makes the Command with `campaign/commands/doors.py` `command_for` (door `chat`), calls `engine.dispatcher.submit` and prints the Result as one JSON line (exit 0 for done or waiting, 3 for refused, 4 for failed); an action that needs no campaign yet (`campaign.start`) works without `--run`. No model call, no network of its own.
