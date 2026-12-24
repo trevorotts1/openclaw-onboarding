@@ -126,6 +126,7 @@ def extras(bible_text, plan_text):
     people = [person["name"] for person in bible["characters"]]
     known = {name.upper(): name for names in story.names(bible_text).values() for name in names}
     rows, refused, count = [], [], collections.Counter()
+    there = {r["label"] for r in floor(bible_text)}   # a line repeating a floor picture is refused too
 
     def add(shot, who, label, scene, why):
         count[shot] += 1
@@ -148,7 +149,8 @@ def extras(bible_text, plan_text):
             (not story._value_ok(shows), "it does not say what it shows"),
             (len(who) > 1 and not (len(set(who)) == len(who) <= slots and set(who) <= set(people)),
              "a picture together is of 2 to %d different people" % slots),
-            (label.strip(" .") in [r["label"] for r in rows], "it is there already"),
+            (label.strip(" .") in there or label.strip(" .") in [r["label"] for r in rows],
+             "it is there already"),
         ) if wrong), None)
         if bad:
             refused.append({"line": line, "why": bad})
@@ -380,10 +382,20 @@ def _hold(run):
 
 def _money(run, rows):
     """(the pictures that may be made, the price), or None while the client has to say. Only the
-    client can say yes to a price over the limit (R-DEC-6); on No the added pictures stay out."""
+    client can say yes to a price over the limit (R-DEC-6); on No the added pictures stay out.
+    With a limit set and no known total, the same card names the part with no price first (the
+    pattern of ladder._money_verdict); on No nothing paid is sent. No limit: R-REF-9 asks only
+    when the list would push the run over a limit, so there is nothing to ask."""
     cost, limit = price(run, rows), ladder.spend_limit_usd(run)
-    if cost["usd"] is None or limit is None or cost["usd"] <= limit:
+    if limit is None or (cost["usd"] is not None and cost["usd"] <= limit):
         return rows, cost
+    if cost["usd"] is None:
+        asked = decisions.ask(run, MONEY, kind="money", ask=(
+            "We have no known price for %s. Is spending within your $%.2f limit OK?"
+            % (", ".join(cost["left"]), limit)), options=["Yes", "No"])
+        if asked["status"] != "answered":
+            return None
+        return (rows, cost) if ladder._yes_answer(asked) else None
     fewer = [r for r in rows if not r.get("scene")]
     small = price(run, fewer)
     fits = small["usd"] <= limit

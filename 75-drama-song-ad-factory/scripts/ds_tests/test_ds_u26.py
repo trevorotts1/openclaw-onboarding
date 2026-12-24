@@ -335,7 +335,8 @@ def test_u26_a2_r_ref_2_an_added_picture_names_its_scene_or_is_refused(install):
         "MAYA + KITCHEN | waving | scene 2 | they wave": "together",
         "MAYA + MAYA | waving | scene 2 | they wave": "together",
         "one more nice picture of MAYA": "nobody",
-        PLAN.splitlines()[0]: "already"}
+        PLAN.splitlines()[0]: "already",
+        "MAYA | face | scene 1 | she needs her face again": "already"}
     rows, refused = refs.library(STORY, "\n".join([PLAN, *planted]))
     assert [r["line"] for r in refused] == list(planted)
     for line, word in planted.items():
@@ -798,6 +799,35 @@ def test_u26_a6_r_ref_9_over_the_limit_is_one_money_question_and_nothing_is_sent
         a.decisions.answer(tight, "money-pictures", "No", "question box")
         run, sent = go(tight, a.decisions.work)
         assert sent == [] and len(money(run)) == 1
+
+        # a limit set but the clip price missing from the list: the total is unknowable, so one
+        # money question names the unpriced part and nothing is sent until the client answers
+        def no_clip_price(rows):
+            rows[HAPPYWAN].pop("pricing", None)
+        lists(a, tmp_path, monkeypatch, image=fake_prices, video=no_clip_price)
+        unknown = studio.plan(name="unknown", spend_limit_usd=full)
+        for _ in range(3):
+            run, sent = go(unknown)
+            assert sent == [] and len(money(run)) == 1
+        asked = money(run)[0]
+        assert asked["status"] == "open" and "video clips" in asked["ask"]
+        assert run.items["library"]["status"] == "ready"
+        assert not [i for i in run.items.values() if i["kind"] in ("picture", "sound")
+                    and i["status"] != "todo"]
+        # yes: the pictures go out, and nothing is asked again
+        assert a.decisions.answer(unknown, asked["id"], "Yes", "question box")["saved"]
+        run, sent = go(unknown, a.decisions.work)
+        assert len(sent) == 18 and [d["status"] for d in money(run)] == ["answered"]
+        # no: no paid picture is sent, however often the engine runs
+        unknown_no = studio.plan(name="unknown-no", spend_limit_usd=full)
+        run, sent = go(unknown_no)
+        assert sent == [] and len(money(run)) == 1
+        assert a.decisions.answer(unknown_no, "money-pictures", "No", "question box")["saved"]
+        for _ in range(3):
+            run, sent = go(unknown_no, a.decisions.work)
+            assert sent == [] and len(money(run)) == 1
+        assert not [i for i in run.items.values() if i["kind"] in ("picture", "sound")
+                    and i["status"] != "todo"]
 
 
 if __name__ == "__main__":
