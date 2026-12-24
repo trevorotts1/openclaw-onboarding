@@ -978,18 +978,15 @@ def test_a_yes_to_more_songs_is_not_asked_again(desk):
 
 # credits ─────────────────────────────────────────────────────────────────────
 
-def test_no_credits_is_one_message_and_a_look_every_five_minutes(desk, monkeypatch):
-    from intake_preflight import factory
-    doc = factory.client_messages_doc()            # the page that "Show me how" opens, when it is there
-    doc["messages"]["problem-credits-out"]["link"] = "https://example.com/credits"
-    monkeypatch.setattr(factory, "client_messages_doc", lambda: doc)
+def test_no_credits_is_one_message_and_a_look_every_five_minutes(desk):
     one = desk()
     one.kie.credits = 0
     one.plan(clip("clip-01"), clip("clip-02"))
     one.go(31 * MINUTE)
     assert one.kie.sends == [] and one.opened() == ["credits"] and one.awake
     assert len(one.messages()) == 1 and three_parts(one.messages()[0])
-    assert "https://example.com/credits" in one.messages()[0]
+    page = {"label": "Show me how", "link": "https://kie.ai/pricing"}  # out of client-messages.json
+    assert one.run.decisions["credits"]["show"] == [page] and page["link"] in one.messages()[0]
     looks = [at for at, _ in one.kie.asked]
     assert len(looks) == 7 and all(b - a <= 5 * MINUTE for a, b in zip(looks, looks[1:]))
     one.tap("credits", "I added credits")          # it is looked at now; still none: told again
@@ -1022,7 +1019,7 @@ def test_credits_that_are_ours_to_add_ask_nothing_of_the_client(desk):
     one.kie.credits = 0
     one.plan(clip("clip-01"))
     one.go(HOUR)
-    assert "Our team has been told." in one.messages()[0]
+    assert "Our team has been told." in one.messages()[0] and "http" not in one.messages()[0]
     assert one.reminded() == 0
     one.tap("credits", "OK")
     one.go(20 * MINUTE)

@@ -44,9 +44,6 @@ HOLD = "better-take"                                       # as in clips.py: no 
 MOUTHS = "mouth_lines_passed"                              # on a clip item, from the mouth check
 LAST_CALL_S = 300
 
-# What the client reads. shortcut: references/client-messages.json has no such line yet.
-ULTRA_PRICE = "About $%.2f for the clips: two tries at every scene."
-
 
 def mixed(request):
     """A start or end picture together with a reference: the one thing no model list says no to."""
@@ -102,7 +99,8 @@ def ultra(length_s):
         "model": mode["video_model"], "input": {"duration": length_s, "resolution": size}}}, lists), 2)
     asked = next(q for q in questionnaire.load_questions()["questions"] if q["id"] == "quality")
     line = next(c["detail"] for c in asked["which_tools"]["video_maker"]["choices"] if c["id"] == mode["id"])
-    return {"size": size, "usd": usd, "price_line": ULTRA_PRICE % usd,
+    return {"size": size, "usd": usd,
+            "price_line": decisions.client_line("ultra-price", price="$%.2f" % usd),
             "size_line": None if size == mode["resolution"] else line.replace(mode["resolution"], size)}
 
 

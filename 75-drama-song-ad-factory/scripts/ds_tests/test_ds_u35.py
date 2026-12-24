@@ -45,6 +45,7 @@ import test_ds_u33 as u33                                                       
 from choice_card.intake_card import questionnaire                               # noqa: E402
 from engine import eyes, join, ladder, ledger, reference_planner, video_happywan   # noqa: E402
 from engine.testing.fake_writer import FakeWriter                               # noqa: E402
+from intake_preflight import factory                                            # noqa: E402
 
 PRIME, STANDARD, MINUTE = u33.PRIME, u33.STANDARD, 60
 ONE, TWO = "clip-01", "clip-01-take-2"
@@ -153,6 +154,10 @@ def test_u35_a1_the_price_line_is_of_two_takes_and_one_line_says_1080p(tmp_path,
     plant_price(tmp_path, monkeypatch, BOTH_SIZES)
     assert video_happywan.ultra(60) == dict(told, size="4K", usd=60.0, size_line=None, price_line=(
         "About $60.00 for the clips: two tries at every scene."))
+    doc = factory.client_messages_doc()                    # the line is the message file's, not the code's
+    doc["messages"]["ultra-price"]["what_went_wrong"] = "Theirs: {price}."
+    monkeypatch.setattr(factory, "client_messages_doc", lambda: doc)
+    assert video_happywan.ultra(60)["price_line"] == "Theirs: $60.00."
     monkeypatch.setitem(ladder.LISTS, "video", LISTED)     # the list as it is shipped
     row = ladder._row(ladder._catalogs(), "video", PRIME)
     told = video_happywan.ultra(10)

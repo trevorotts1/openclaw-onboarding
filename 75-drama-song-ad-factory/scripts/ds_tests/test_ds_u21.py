@@ -990,7 +990,8 @@ def test_t04_19_plain_words_find_the_right_option(root, card, reply, option):
     assert (told["saved"], rec["answer"]) == (option is not None, option), told
     if option is None:
         assert told["say"] == (
-            decisions.MONEY if card == "money" and reply in ("you pick", "recommended") else
+            "This one is about money, so only you can say yes or no." if card == "money" and reply in (
+                "you pick", "recommended") else
             "I did not catch that. Tap one, or say yes or no." if card == "money" else
             "I did not catch that. Tap one, or say recommended.")
 
@@ -1008,7 +1009,8 @@ def test_change_it_without_words_asks_what_and_takes_the_next_words(root):
 
     decisions.ask(run, "delivery")                  # "Want anything changed?" "Yes"
     decisions.ask(run, "money-01", kind="money", ask="About $4 more. OK?")
-    assert decisions.answer(run.folder, "delivery", "yes", "Telegram")["say"] == decisions.WHAT
+    assert decisions.answer(run.folder, "delivery", "yes", "Telegram")["say"] == (
+        "What should we change? Tell us in your own words.")
     both = decisions.hand_in("yes", "Telegram", str(run.folder))            # yes to which one?
     assert both["saved"] is False and "Which one is this about?" in both["say"]
 

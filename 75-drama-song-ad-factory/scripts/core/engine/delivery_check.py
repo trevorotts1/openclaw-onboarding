@@ -38,14 +38,6 @@ CALLED = {"Intro": "the opening", "Outro": "the ending"}
 #: two rules disagreeing) is "could not tell", never a miss.
 SPOKEN_PCR_MAX, SPOKEN_MIN_NOTES = 0.5, 3
 
-# What the client reads. shortcut: references/client-messages.json has no such lines yet.
-LINE = "In song %d %s."
-OVER = ("Songs that miss the plan are made again. That can cost up to $%.2f more, and your limit is "
-        "$%.2f. Is that OK?")
-NO_PRICE = ("Songs that miss the plan are made again. We have no known price for that. Is spending "
-            "within your $%.2f limit OK?")
-NO_NOTE = "You get the songs as they are."
-
 
 # ── one take ────────────────────────────────────────────────────────────────
 
@@ -207,9 +199,11 @@ class DeliveryCheck:
             if None not in (spent, price) and spent + price * (1 + out) <= limit + 1e-9:
                 return True
             left = sum(timings.REMAKES - s.get("remade", 0) for s in songs)
-            asked = decisions.ask(run, MONEY, kind="money", ask=NO_PRICE % limit if price is None
-                                  else OVER % (price * left, limit),
-                                  options=["Yes", {"label": "No", "note": NO_NOTE}])
+            most = "$%.2f" % limit
+            says = decisions.client_line("songs-again-no-price", limit=most) if price is None else (
+                decisions.client_line("songs-again-cost", limit=most, more="$%.2f" % (price * left)))
+            asked = decisions.ask(run, MONEY, kind="money", ask=says, options=[
+                "Yes", {"label": "No", "note": decisions.client_line("songs-as-is")}])
         return None if asked["status"] == "open" else ladder._yes_answer(asked)
 
     def _change_it(self, run):
@@ -246,7 +240,7 @@ class DeliveryCheck:
             run.decision(latest["id"], remade={latest["id"]: "%s-%d" % (
                 latest["card"], latest["round"] + 1)})
             song.Song()._takes(run)
-            self._ask(run, timings._takes(run), NO_NOTE + " Which one?")
+            self._ask(run, timings._takes(run), decisions.client_line("songs-as-is-pick"))
             return False
 
         baseline = latest.get("change_from")
@@ -335,7 +329,7 @@ class DeliveryCheck:
             return False
         run.decision(latest["id"], remade={latest["id"]: "%s-%d" % (
             latest["card"], latest["round"] + 1)})
-        self._ask(run, takes, None if made else NO_NOTE + " Which one?")
+        self._ask(run, takes, None if made else decisions.client_line("songs-as-is-pick"))
         return False
 
     def _ask(self, run, takes, ask_text):
@@ -354,7 +348,8 @@ class DeliveryCheck:
         for n, look in looks.items():
             f = found.get(n, {})
             run.land(look["id"], map_score=f.get("score"), right=f.get("right"),
-                     parts=f.get("parts"), says=LINE % (n, f["line"]) if f.get("line") else None,
+                     parts=f.get("parts"), says=decisions.client_line(
+                         "song-off-plan", song=n, parts=f["line"]) if f.get("line") else None,
                      why=f.get("why"))
 
 

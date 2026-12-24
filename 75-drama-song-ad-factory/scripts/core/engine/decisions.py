@@ -39,26 +39,34 @@ KINDS = ("approval", "money", "problem", "quick-test", "delivery")   # the only 
 FIELDS = ("id", "run", "kind", "ask", "options", "recommended", "show", "status", "opened_at",
           "reminders", "answered_by", "answered_at", "answer", "change_words", "parts", "step",
           "card", "round", "number")
+
+
+def client_line(code, **facts):
+    """One line for the client: the first part of this message in references/client-messages.json.
+    When it is not there the client reads the safe words, and nothing stops."""
+    from intake_preflight import factory
+    return factory.client_message(code, facts)["what_went_wrong"]
+
+
 #: The usual cards. `step` is what question 15 calls it. Songs come in as options from the asker.
 CARDS = {
     "script-ok": {"kind": "approval", "step": "script", "options": ["Good to go", "Change it"],
-                  "ask": "Here is the story and the words. Good to go?"},
+                  "ask": client_line("card-script-ok")},
     "song-choice": {"kind": "approval", "step": "sound", "options": ["Change it"],
-                    "ask": "Three songs for your video. Which one?"},
+                    "ask": client_line("card-song-choice")},
     "sound-ok": {"kind": "approval", "step": "sound", "options": ["Sounds right", "Change it"],
-                 "ask": "Here are the voices and the music. Sound right?"},
+                 "ask": client_line("card-sound-ok")},
     "pictures-ok": {"kind": "approval", "step": "pictures", "options": ["Looks right", "Change it"],
-                    "ask": "Here are your characters and places. Look right?"},
+                    "ask": client_line("card-pictures-ok")},
     "quick-test": {"kind": "quick-test", "options": ["Yes", "Change something", "Stop here"],
-                   "ask": "Here is your quick test. Make the full video?"},
+                   "ask": client_line("card-quick-test")},
     "delivery": {"kind": "delivery", "options": ["No, it is great", "Change something"],
-                 "ask": "Your video is ready. Want anything changed?"},
+                 "ask": client_line("card-delivery")},
 }
 
-HELP = "I did not catch that. Tap one, or say recommended."
-HELP_YES_NO = "I did not catch that. Tap one, or say yes or no."
-MONEY = "This one is about money, so only you can say yes or no."
-WHAT = "What should we change? Tell us in your own words."
+#: Which line answers a reply that does not fit.
+HELP, HELP_YES_NO = "answer-help", "answer-help-yes-no"
+MONEY, WHAT = "answer-money", "answer-what"
 
 LOOK_EVERY_S = 10           # places are looked at this often, so an answer is everywhere in 30 s
 AWAY_S = 300                # a place that is not connected is tried again this often
@@ -179,22 +187,23 @@ def answer(run_dir, name, reply, place, clock=time.time):
     {"saved": did it count, "say": what to tell the client}. Every place comes through here."""
     folder, rec = Path(run_dir) / FOLDER, read(run_dir, name)
     if rec is None:
-        return {"saved": False, "say": "Nothing is waiting for an answer there."}
+        return {"saved": False, "say": client_line("answer-nothing-there")}
     if rec["status"] != "open":
-        return {"saved": False, "say": "This was already answered. " + closing(rec)}
+        return {"saved": False, "say": client_line("answer-already") + " " + closing(rec)}
     waiting = folder / (name + ".change")                      # "Change it" came without the words
     option, words, say = understand(rec, reply, waiting.exists())
     if option is None:
         if say == WHAT:
             waiting.touch()
-        return {"saved": False, "say": say}
+        return {"saved": False, "say": client_line(say)}
     line = {"answer": option, "change_words": words, "answered_by": place,
             "answered_at": round(clock(), 3)}
     if not _first(folder / (name + ".answer.json"), line):
         return {"saved": False,
-                "say": "This was already answered. " + closing(read(run_dir, name))}
+                "say": client_line("answer-already") + " " + closing(read(run_dir, name))}
     ledger.open_run(run_dir)                                   # a finished run may have work again
-    return {"saved": True, "say": "Thank you. " + closing(dict(rec, status="answered", **line))}
+    return {"saved": True, "say": client_line("answer-saved") + " " + closing(
+        dict(rec, status="answered", **line))}
 
 
 def _first(path, line):
@@ -229,7 +238,7 @@ def _tokens(text):
 
 
 def understand(rec, reply, changing=False):
-    """(the option, the client's change words, what to say when it does not fit)."""
+    """(the option, the client's change words, which line to say when it does not fit)."""
     import client_yes
     labels, said = [o["label"] for o in rec["options"]], _tokens(reply)
     parts = {label: _tokens(label) for label in labels}
@@ -276,7 +285,7 @@ def words(rec):
     """The card in plain lines, the same in every place."""
     if rec["parts"]:
         return "What went wrong: %s\nWhat to do: %s\nGetting back on track: %s" % tuple(rec["parts"])
-    again = ["Here it is again, with your change."] if rec["round"] > 1 else []
+    again = [client_line("card-again")] if rec["round"] > 1 else []
     return "\n".join(again + [rec["ask"]] + ["%s: %s" % (o["label"], o["note"])
                                              for o in rec["options"] if o.get("note")])
 
@@ -289,15 +298,15 @@ def labels(rec):
 def numbered(rec):
     told = ["%d. %s" % pair for pair in enumerate(labels(rec), 1)]
     count = [str(n) for n in range(1, len(told) + 1)]
-    return "\n".join(told + ["Reply %s or %s." % (", ".join(count[:-1]), count[-1])])
+    return "\n".join(told + [client_line("card-reply", numbers=", ".join(count[:-1]), last=count[-1])])
 
 
 def closing(rec):
     """What every other place says once it is over."""
     if rec["status"] == "closed":
-        return "This is taken care of. Nothing is needed from you."
-    again = " We will show it to you again." if rec["change_words"] and _items(rec) else ""
-    return "Answered: %s.%s" % (rec["answer"], again)
+        return client_line("card-closed")
+    again = " " + client_line("card-comes-back") if rec["change_words"] and _items(rec) else ""
+    return client_line("card-answered", answer=rec["answer"]) + again
 
 
 def _items(rec):
@@ -510,7 +519,7 @@ def _chat(folder, d, mark):
         text, files = _to_read(d)
         if len(text) > 3000:                                   # too long for one message
             files, text = d["show"], ""
-        lines = (["Still waiting on you. Your video is saved."] if d["reminders"] else []) + [
+        lines = ([client_line("card-reminder")] if d["reminders"] else []) + [
             words(d)] + ([text] if text else []) + _links(d)
         more = []
         if channel in BUTTONS:
@@ -598,8 +607,8 @@ def hand_in(reply, place, run_dir=None, name=None):
     waiting = [r for r in _all(run_dir or "") if r["status"] == "open"] if not name else []
     if not name and len(waiting) != 1:
         return {"saved": False, "say": "\n".join(
-            ["More than one thing is waiting for you. Which one is this about?"]
-            + [r["ask"] for r in waiting]) if waiting else "Nothing is waiting for an answer."}
+            [client_line("answer-which-one")]
+            + [r["ask"] for r in waiting]) if waiting else client_line("answer-nothing")}
     return answer(run_dir or "", name or waiting[0]["id"], reply, place)
 
 
