@@ -304,7 +304,7 @@ def test_kie_has_no_inflight_or_daily_ceiling_and_two_per_second_twenty_per_wind
     assert cfg["max_inflight"] is None and cfg["daily_cap"] == 0
     assert cfg["poll_counts_toward_rps"] is False
     model = governor.provider_config("deepseek-direct")
-    assert model["max_inflight"] == 400 and model["burst"] == 400   # untouched (U8's row)
+    assert model["max_inflight"] >= 2500 and model["burst"] >= 2500   # U8 AT72b sets 2500 (was 400)
 
 
 def test_selftest_for_kie_uses_a_private_counter_and_passes(tmp_path):

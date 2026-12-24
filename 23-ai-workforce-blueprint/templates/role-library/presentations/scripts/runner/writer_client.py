@@ -87,6 +87,26 @@ LEVELS = {
 # settings and providers.yaml
 # --------------------------------------------------------------------------------------------------
 
+def _strip_inline_comment(body: str) -> str:
+    """Drop a YAML trailing comment outside quotes (a '#' at start or after whitespace)."""
+    quote = ""
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if quote:
+            if quote == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (i == 0 or body[i - 1] in " \t"):
+            return body[:i].rstrip()
+        i += 1
+    return body
+
+
 def _yaml_subset(text: str) -> dict:
     """The block-mapping subset providers.yaml uses (2-space indents), no third-party dependency."""
     root: dict = {}
@@ -96,7 +116,7 @@ def _yaml_subset(text: str) -> dict:
         if not line.strip() or line.strip().startswith("#"):
             continue
         indent = len(line) - len(line.lstrip(" "))
-        body = line.strip()
+        body = _strip_inline_comment(line.strip())
         if ":" not in body:
             continue
         key, _, rest = body.partition(":")
@@ -1490,12 +1510,12 @@ class WriterClient:
         kind = getattr(unit, "kind", "bulk")
         if kind == "strong":
             return picks.get("strong")
+        if kind == "check":
+            return picks.get("checker")
         if rung >= 4:
             return picks.get("strong")
         if rung == 3:
             return picks.get("next")
-        if kind == "check":
-            return picks.get("checker")
         if kind == "bulk":
             return picks.get("bulk")
         return None

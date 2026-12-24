@@ -89,6 +89,19 @@ def test_at24_checker_order_is_the_spec_order_and_skips_free_models(tmp_path):
     assert picks["checker"].family == "gemini"
 
 
+def test_at24_checker_family_differs_from_bulk_at_every_rung(tmp_path):
+    # U8-D1: a check unit must get the checker pick at rungs 1-4, never the rung-3
+    # next writer or the rung-4 strong writer (both can share the bulk family).
+    for label, box, live in (("both", H.box_both(), H.live_all()),
+                             ("router", H.box_router(), {"router": list(H.ROUTER_LIVE)})):
+        client, picks = _picks(box, live, tmp_path / label)
+        bulk_family = wc.family_of(picks["bulk"].model)
+        for rung in (1, 2, 3, 4):
+            picked = client.pick(_unit("check", "copy_check/slide-001"), rung)
+            assert picked is picks["checker"], (label, rung, picked)
+            assert wc.family_of(picked.model) != bulk_family, (label, rung, picked.model)
+
+
 def test_family_of_splits_the_families_the_checker_rule_names():
     assert wc.family_of("deepseek-flash") == "deepseek"
     assert wc.family_of("ds/deepseek-flash") == "deepseek"

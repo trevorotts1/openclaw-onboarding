@@ -14,6 +14,7 @@ PROVIDERS = SCRIPTS / "presentation_job" / "providers.yaml"
 sys.path[:0] = [str(SCRIPTS), str(HERE)]
 
 import harness as H  # noqa: E402
+from runner import writer_client as wc  # noqa: E402
 
 # Every model id written in the spec, Part 3 (05): writer ids and picture/video ids.
 SPEC_MODEL_IDS = [
@@ -56,6 +57,23 @@ def test_at72b_providers_yaml_carries_the_real_kie_pace_and_deepseek_numbers():
     assert data["openrouter"]["provider_sort"] == "throughput"
     assert data["openrouter"]["max_price_prompt"] == 0.30
     assert data["openrouter"]["max_price_completion"] == 1.20
+
+
+def test_at72_subset_yaml_fallback_strips_inline_comments_through_writer_settings():
+    # U8-D2: on a box without PyYAML, load_providers falls back to _yaml_subset.
+    # Inline comments in providers.yaml must not leak into scalar values.
+    data = wc._yaml_subset(PROVIDERS.read_text(encoding="utf-8"))
+    settings = wc.WriterSettings.from_providers(data)
+    assert settings.output_room_tokens == 64000
+    assert isinstance(settings.output_room_tokens, int)
+    assert settings.stall_first_seconds == 30 and settings.stall_between_seconds == 20
+    assert settings.start_width == 100 and settings.standard_cap == 100
+    assert settings.u2_results == "results/u2-writer-measure.json"
+    assert data["deepseek"]["max_inflight"] == 2500
+    # A '#' inside quotes is part of the value, not a comment.
+    quoted = wc._yaml_subset("writer:\n  note: 'a # b'  # trailing\n  room: 5 # five\n")
+    assert quoted["writer"]["note"] == "a # b"
+    assert quoted["writer"]["room"] == 5
 
 
 def test_at72c_a_new_flash_id_on_the_live_list_is_used_and_the_run_still_starts(tmp_path):
