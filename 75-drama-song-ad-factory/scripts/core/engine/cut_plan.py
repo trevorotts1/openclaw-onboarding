@@ -15,7 +15,9 @@ The item `cut-plan` lands with <run>/cut-plan.json; all times are seconds from t
     {"length_s", "longest_s", "pieces": [{"piece": 1, "start", "end", "length_s",
      "ask_s": the length in whole seconds, rounded up, that the video maker is asked for,
      "tight": the cut that ends this piece is between two words and not in a gap,
-     "lines": [the lines of words.json that are heard in it]}]}
+     "lines": [the lines of words.json that are heard in it],
+     "continuous": true, only when it goes on in a scene of the piece before (a TV drama: the lines of
+     a song name no scene)}]}
 Each `sound-piece-NN` lands with its file, its voice_file, start_s and length_s.
 """
 from __future__ import annotations
@@ -144,7 +146,7 @@ def plan(run_dir, longest):
                       % ("words.json" if length else "master.wav"))
     lines = timed.get("lines") or []
     found = cuts(timed["words"], lines, length, longest)
-    edges, pieces = [0.0] + [at for at, _ in found] + [length], []
+    edges, pieces, scenes = [0.0] + [at for at, _ in found] + [length], [], set()
     for n, (start, end) in enumerate(zip(edges, edges[1:]), 1):
         long = round(end - start, 9)
         pieces.append({
@@ -152,6 +154,9 @@ def plan(run_dir, longest):
             "tight": n <= len(found) and found[n - 1][1],
             "lines": [{k: v for k, v in line.items() if k != "words"} for line in lines
                       if line["start"] < end and line["end"] > start]})
+        scenes, before = {line["scene"] for line in pieces[-1]["lines"] if "scene" in line}, scenes
+        if scenes & before:
+            pieces[-1]["continuous"] = True
     return {"length_s": length, "longest_s": longest, "pieces": pieces}
 
 

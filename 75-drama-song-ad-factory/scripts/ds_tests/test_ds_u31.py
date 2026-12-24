@@ -257,6 +257,21 @@ def test_r_cut_2_reads_the_timings_of_a_song_and_of_a_tv_drama(tmp_path):
         assert [[x["text"] for x in p["lines"]] for p in doc["pieces"]] == [[text] for text in sheet]
 
 
+def test_r_vid_4_only_a_piece_that_shares_a_scene_with_the_one_before_is_continuous(tmp_path):
+    song = cut_plan.plan(make_run(tmp_path / "song", 18, sung(18, 6, 12.5)), 10)
+    assert not any("continuous" in p for p in song["pieces"])        # a song's lines name no scene
+    lines, at = [("MAYA", "I counted it twice."), ("Tasha", "And it is not enough?"),
+                 ("MAYA", "Then teach the class.")], 0.0
+    for scenes, want in (((1, 1, 2), [None, True, None]), ((1, 2, 2), [None, None, True]),
+                         ((1, 2, 1), [None, None, None])):
+        doc = cut_plan.plan(make_run(tmp_path / ("tv-%s" % "".join(map(str, scenes))), 18, tv_drama.words_document(
+            {"placements": [dict(line=n, scene=scenes[n - 1], act=1, speaker=who, feeling="quiet",
+                                 gap_s=0.5, words=text, start=6.0 * (n - 1), end=6.0 * n - 1)
+                            for n, (who, text) in enumerate(lines, 1)]})), 10)
+        assert [p.get("continuous") for p in doc["pieces"]] == want
+        assert [len(p["lines"]) for p in doc["pieces"]] == [1, 1, 1]       # one line in each piece
+
+
 def test_r_cut_2_long_quiet_stretches(tmp_path):
     assert lengths(planned(tmp_path / "a", 60, {"words": [], "lines": []}, 45)) == [45, 15]
     timed = sung(80, 31, wide=22)                                     # quiet from 20 to 42
