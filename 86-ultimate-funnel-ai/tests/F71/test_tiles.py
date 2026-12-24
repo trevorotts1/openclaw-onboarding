@@ -370,6 +370,19 @@ class TestF71A1CatalogueAndSameNumbersAsF38(unittest.TestCase):
                          command_id="c-one", request_key="r-one")["details"]
         self.assertEqual({"source_meta:ad-1": 1}, {row["row_key"]: row["value"] for row in one["rows"]})
 
+    def test_two_locations_may_use_the_same_provider_key(self):
+        world = World()
+        for number, run_id, location_id in ((1, "run-a", "location-a"), (2, "run-b", "location-b")):
+            world.store.put("campaign", {**example("campaign"), "client_id": "client-a", "run_id": run_id,
+                                         "location_id": location_id})
+            world.record(outcome(number, run_id=run_id, location_id=location_id, provider_key="contact-7"))
+        found = {}
+        for grouping in ("funnel", "source", "audience"):
+            answer = world.data("sign_ups", grouping, command_id=f"c-{grouping}", request_key=f"r-{grouping}")
+            found[grouping] = {key: row["value"] for key, row in rows_by_key(answer["details"]).items()}
+        self.assertEqual({"funnel": {"funnel_run-a": 1, "funnel_run-b": 1}, "source": {"source_meta:ad-1": 2},
+                          "audience": {"audience_solo": 2}}, found)
+
 
 # ---- F71-A2 ---------------------------------------------------------------------------------------------------
 class TestF71A2NoModelComparisonAndNoData(unittest.TestCase):

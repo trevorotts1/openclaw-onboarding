@@ -269,8 +269,9 @@ def _digest(*parts):
 
 
 def _in_run(line, run_id):
-    """A copy of the line that counts under one run_id; its visitor and result stay those of their own campaign."""
-    own = {key: line[key] and _digest(line["run_id"], line[key]) for key in ("unit_id", "outcome_key")}
+    """A copy of the line that counts under one run_id; its delivery, visitor and result stay those of their own campaign."""
+    own = {key: line[key] and _digest(line["run_id"], line[key])
+           for key in ("provider_key", "unit_id", "outcome_key")}
     return {**line, **own, "run_id": run_id}
 
 
