@@ -187,9 +187,11 @@ Result:
   reading handed in (`Engine(page_read=...)` is left out).
 - **No report channel.** With no approved sending channel, `report.send` reports that nothing was
   sent.
-- **No live publish yet.** `page.publish` answers "owner proof run required": the first live
-  publish is an owner-gated proof run, so through the engine a page reaches Convert & Flow as a
-  draft.
+- **No live publish yet.** The engine does not press Publish ("owner proof run required"). With the
+  yes given and both gates passed, `page.publish` gives the owner the exact clicks. Give the owner
+  those lines word for word. Once the owner has clicked, send `page.publish` again with the same
+  yes: the engine reads the live address itself and records the page as published only if it finds
+  this version there.
 
 ## Nothing live on its own
 

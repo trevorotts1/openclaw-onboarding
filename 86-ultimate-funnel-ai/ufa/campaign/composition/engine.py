@@ -86,7 +86,7 @@ class Engine:
 
     What only a machine or an account can give is handed in, and left out it stays switched off:
     `plai` and `plai_browser` (a PLAi connection the owner has proven, F16), `page_fetch` (reads one web
-    page for F06), `page_read` (one address read back live for F45 and F46), `report_channel` (F49),
+    page for F06), `page_read` (one address read back live for F25, F45 and F46), `report_channel` (F49),
     `tracking_reader` (F46), `conversation_rules` (F28). The daily import counts the Convert & Flow records a
     host hands over with `convert_and_flow_records(client_id, run_id, period)`; a host without it hands over nothing.
 
@@ -155,6 +155,7 @@ class Engine:
                                  tracking_reader=tracking_reader)
         self.finish = Finish(store, host, now, authority=self.authority, history=self.history, skill06=self.skill06,
                              recovery=self.recovery, learning_ledger=self.learning_ledger, http_get=page_read)
+        self.skill06.page_read = self.finish.http_get
         self.personas = Personas(store, intake=self.intake, playbooks=self.playbooks, routes=self.routes, skill71=self.skill71,
                                  history=self.history, experiments=self.experiments, learning_ledger=self.learning_ledger,
                                  access=self.access, now=now)

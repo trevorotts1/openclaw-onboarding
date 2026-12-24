@@ -193,6 +193,7 @@ class TestNoFakeEndingOrUnprovenSelectors(Base):
 
     def test_with_no_approved_capture_nothing_is_sent_and_the_owner_gets_the_by_hand_steps(self):
         world = World(self, capture=False)
+        world.host.keep_file("client-a", "run-a", "split/experiment-2/split-finish-capture.json", b"{}")  # another test's own
         world.ready()
         answer = self.result(world.promote())
         self.assertEqual(("waiting_on_owner", PATH_OPERATOR_REQUIRED), (answer["state"], answer["details"]["path"]))

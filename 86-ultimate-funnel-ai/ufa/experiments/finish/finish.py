@@ -855,7 +855,7 @@ class Finish:
                 command, experiment, keep, page_ids,
                 reason="Skill 6's adapter is not connected, so the split cannot be stopped here; follow the by-hand steps.")
 
-        capture = capture_file(self.store, client_id)
+        capture = capture_file(self.host, client_id, run_id, experiment_id)
         if capture is None:
             return self._waiting_operator_required(command, experiment, keep, page_ids)
         child = self._child_command(command, experiment, context, capture)

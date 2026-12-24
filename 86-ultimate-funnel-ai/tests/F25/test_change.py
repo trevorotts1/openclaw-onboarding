@@ -278,8 +278,18 @@ class TestPublishGate(unittest.TestCase):
             res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
             self.assertEqual(("refused", "unavailable"), (res["state"], res["failure_code"]))
             self.assertIn("owner-gated proof run", res["message"])
-            self.assertIn("owner-gated proof run", res["recovery_action"])
-            self.assertIsNone(w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1"))
+            builder = "https://app.gohighlevel.com/v2/location/location-a/page-builder/page-1"
+            self.assertIn(f"Open {builder} and click Publish", res["recovery_action"])
+            self.assertIn(builder, res["details"]["by_hand"][0])
+            self.assertIn("blue Publish button at the top right", res["details"]["by_hand"][1])
+            address, asked = w.store.get("client-a", "skill06_current", "run-a:solo:A")["body"]["seo"]["canonical"], []
+            for served, state in (("<p>the old page</p>", "refused"), (code, "done")):
+                w.module.page_read = lambda url: asked.append(url) or {"ok": True, "body": served}
+                self.assertIsNone(w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1"))
+                res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
+                self.assertEqual(state, res["state"], "only a page read back live is recorded as published")
+            self.assertEqual([address] * 2, asked)
+            self.assertEqual(address, w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1")["body"]["address"])
 
 
 class TestPutBack(unittest.TestCase):

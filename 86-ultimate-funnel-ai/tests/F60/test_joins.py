@@ -104,9 +104,7 @@ class TestTheWirings(World):
                                                             "seo": seo_payload({"title": "Evening class", "description": "Outline your book in one evening.",
                                                                                 "keywords": ["book class"], "author": "Example Company",
                                                                                 "canonical": "https://www.example.com/solo"}, "")}))
-        capture = self.host.keep_file(CLIENT, RUN, "split/approved-capture.json", b'{"approved": true}\n')
-        self.store.put("split_capture", records.new("stored_record", **SCOPE, kind="split_capture", record_id=f"{RUN}:approved", revision=1,
-                                                    body={"capture_file": capture, "approved_by": "independent-reviewer"}))
+        self.host.keep_file(CLIENT, RUN, "split/experiment-1/split-finish-capture.json", b'{"approved": true}\n')
         asked = self.ask("approval.ask", {"request": {
             "kind": "traffic_routing", "action": "split.start",
             "object": {"kind": "experiment", "id": "experiment-1", "revision": 1},

@@ -346,6 +346,10 @@ class Recovery:
                                               page_id, needs_yes)
                 answer = records.check("result", self.skill06.handle(asked))
                 sent[step] = answer["state"]
+                if (answer.get("details") or {}).get("by_hand"):
+                    # Nothing live changed: the draft is back and only the owner's click is missing, so nothing is locked.
+                    return self._refuse(command, at, "unavailable", "after_owner", answer["message"],
+                                        answer["recovery_action"].replace("page.publish", "page.restore"))
                 if answer["state"] != "done":
                     return self._fail_restore(command, prior_release, body, page_id, address, at, answer, step)
             release = self._put_release(release, "applied", release.get("restore_ref"))

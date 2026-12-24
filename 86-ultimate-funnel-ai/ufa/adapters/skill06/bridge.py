@@ -113,8 +113,7 @@ def _value(op, args):
             page_id=args["page_id"], evidence_root=args["evidence_root"], store_dir=args["store_dir"])
         return {"approved": True, "approval_ref": rec.get("approval_ref")}
     if op == "publish_page":
-        return {"owner_proof_run_required": True,
-                "line": "The first live publish is an owner-gated proof run on the owner's test list; no publish operation exists in Skill 6 yet."}
+        return {"owner_proof_run_required": True}  # no publish operation exists in Skill 6 yet; module.py gives the owner the clicks
     if op == "upload_media":
         return _upload(args)
     if op == "page_step":
