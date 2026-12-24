@@ -194,7 +194,7 @@ def build(*, state="planned", html_a="<section>Version A</section>", html_b="<se
           capture=None, place=True, step_url="https://www.example.com/solo"):
     """A fresh store, host and stand-ins for one test. Returns a SimpleNamespace.
 
-    capture is the workspace path of a stored approved capture record (`split_capture`), or None.
+    capture is the workspace path of an approved capture to lay in the run folder, or None.
     place=False leaves the page's funnel step records out, to test what happens without them.
     """
     now = stand_ins.Clock()
@@ -221,8 +221,7 @@ def build(*, state="planned", html_a="<section>Version A</section>", html_b="<se
         store.put("skill06_current", stored("skill06_current", f"{RUN}:{key}:A",
                                             {**PLACE, "page_id": "page-1", "seo": dict(SEO)}))
     if capture is not None:
-        store.put("split_capture", stored("split_capture", f"{RUN}:approved",
-                                          {"capture_file": capture, "approved_by": "independent-reviewer"}))
+        host.keep_file(CLIENT, RUN, capture, b"{}")
     if authorities is None:
         authorities = GrantAll(exp)
     access_answers = None
@@ -259,4 +258,4 @@ def run_split(parts, action, **changes):
 
 
 EVIDENCE = "runs/run-a/split/start.json"
-CAPTURE = "runs/run-a/split/approved-capture.json"
+CAPTURE = f"runs/{CLIENT}/{RUN}/split/{EXPERIMENT}/split-finish-capture.json"

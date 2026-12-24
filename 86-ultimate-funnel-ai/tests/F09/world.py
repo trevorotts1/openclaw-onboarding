@@ -59,7 +59,7 @@ class World(unittest.TestCase):
         self.modules = {name: stand_ins.ModuleStandIn(name, now=self.now) for name in self.MODULES}
         self.pending, self.report = [], shape("access_report")
         self.access = stand_ins.ModuleStandIn("access", now=self.now, answers={
-            "report": lambda *_: copy.deepcopy(self.report),
+            "report": lambda *_, **__: copy.deepcopy(self.report),
             "run_view": lambda *_: shape("run_view", pending_actions=copy.deepcopy(self.pending))})
         self.orders = stand_ins.WorkOrdersStandIn(self.store, stage_reporter=self.reporter, now=self.now)
         self.start()

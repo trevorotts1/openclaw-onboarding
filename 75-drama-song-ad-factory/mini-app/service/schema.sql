@@ -193,6 +193,11 @@
 --                         OPTIONAL (U20) VAPID material. Read from env, never
 --                         stored, echoed or printed. The send path refuses while
 --                         they are unset.
+--   DS_WRITER_URL / DS_WRITER_MODEL / DS_WRITER_KEY
+--                         OPTIONAL (U19). The operator's own writing model, asked
+--                         once when a client pastes a page link (page-read.js).
+--                         Unset, the client is told the page could not be read
+--                         and types the answers. Never a client's key.
 --
 -- Two secrets, per section 3.2. There is no per-client secret, no operator key
 -- on a client box, and no client credential here of any kind. The U20 web-push
