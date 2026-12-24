@@ -1,0 +1,484 @@
+{
+  "about": "Every client-facing error in three plain parts (R-ERR-1 to R-ERR-3). One list for every place; the code name stays in the ledger and the operator report beside the same three parts.",
+  "follow_up_code": "problem-still-stuck",
+  "labels": {
+    "getting_back_on_track": "Getting back on track",
+    "what_to_do": "What to do",
+    "what_went_wrong": "What went wrong"
+  },
+  "messages": {
+    "ACCEPTANCE_NOT_PROVEN": {
+      "getting_back_on_track": "Your pick is final. We go on with it right away.",
+      "what_to_do": "Tell us song 1, 2 or 3.",
+      "what_went_wrong": "One song check did not finish. You can still pick a song."
+    },
+    "AI_ROLE_BINDINGS_MISSING": {
+      "getting_back_on_track": "Pick the writing setup again in the questions. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The writing setup is not saved yet. The computer needs one more step."
+    },
+    "AI_ROLE_BINDINGS_REFUSED": {
+      "getting_back_on_track": "Pick the writing setup again in the questions, or ask the team. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The writing setup did not pass its check."
+    },
+    "AI_ROLE_BINDINGS_UNREADABLE": {
+      "getting_back_on_track": "We read the setup again. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The saved writing setup did not open."
+    },
+    "BLUEPRINT_INVALID": {
+      "getting_back_on_track": "We fix the story plan and check it again. Nothing was charged.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The story plan has a gap and did not pass its check."
+    },
+    "EMERGENCY_OWNER_MODULE_MISSING": {
+      "getting_back_on_track": "The team is told and will set it up. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A helper that finds the on-call person is missing."
+    },
+    "FINAL_RECAP_BROKEN": {
+      "getting_back_on_track": "We build it again from your saved work. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "We could not build the final summary for you."
+    },
+    "FINAL_RECAP_NOT_SENT": {
+      "getting_back_on_track": "We send it again. Nothing was made or charged twice.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "We could not send the final summary to your chat."
+    },
+    "GATE_TOOL_ERROR": {
+      "getting_back_on_track": "We check the last saved step again. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The check that protects each step hit a small error."
+    },
+    "ILLEGAL_TRANSITION": {
+      "getting_back_on_track": "We put the step back in order and try again. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This step was asked to jump past a step it needs."
+    },
+    "INTAKE_HANDOFF_UNVERIFIED": {
+      "getting_back_on_track": "We check your answers again before any paid work. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Your answers are safe, but the start check is not done yet."
+    },
+    "INTAKE_NOT_CONFIRMED": {
+      "getting_back_on_track": "On yes we start right away with the same answers.",
+      "what_to_do": "Say yes to confirm your plan again.",
+      "what_went_wrong": "The last yes on your answers is not saved yet."
+    },
+    "INTAKE_SESSION_UNREADABLE": {
+      "getting_back_on_track": "We read your answers again and keep them safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Your saved answers did not open."
+    },
+    "LEASE_EXPIRED_WAITING": {
+      "getting_back_on_track": "We pick the step back up and go on. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The worker that held this step let go."
+    },
+    "MODE_CONFLICT": {
+      "getting_back_on_track": "We keep the way the run chose and go on. Nothing new was charged.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This run already picked a way to make the songs."
+    },
+    "MUSIC_ACTION_REQUIRED": {
+      "getting_back_on_track": "Nothing was changed. Your music is safe.",
+      "what_to_do": "Check the music command and try again.",
+      "what_went_wrong": "The music step needs a clear action word."
+    },
+    "MUSIC_NOT_COMPLETE": {
+      "getting_back_on_track": "We finish the music first, then the video goes on. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The music is not finished yet, so the next step waits."
+    },
+    "MUSIC_OWNER_REQUIRED": {
+      "getting_back_on_track": "Nothing was changed. Your music is safe.",
+      "what_to_do": "Check the music command and try again.",
+      "what_went_wrong": "The music step needs a worker name to hold it."
+    },
+    "NOT_OWNER": {
+      "getting_back_on_track": "The worker that holds it keeps going. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Another worker holds this step right now."
+    },
+    "OPERATOR_DECISION_REJECTED": {
+      "getting_back_on_track": "We check the note again and keep your run as it was.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The team note about this step did not fit the rules."
+    },
+    "OPERATOR_DECISION_UNREADABLE": {
+      "getting_back_on_track": "We check the note again and keep your run as it was.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The team note about this step did not open."
+    },
+    "PRODUCTION_COMPLETION_APPROVALS_UNAVAILABLE": {
+      "getting_back_on_track": "We read your approvals again. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The list of your approvals did not open."
+    },
+    "PRODUCTION_GO_INVALID": {
+      "getting_back_on_track": "We show you the plan again and ask once more.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The go-ahead for the paid step did not fit."
+    },
+    "PRODUCTION_GO_NOT_A_GO": {
+      "getting_back_on_track": "We wait for your words. Nothing is made or charged yet.",
+      "what_to_do": "Say yes to start, or tell us what to change.",
+      "what_went_wrong": "That reply does not say go yet."
+    },
+    "PRODUCTION_ORDER_UNKNOWN_STAGE": {
+      "getting_back_on_track": "Nothing was changed. Your run is safe.",
+      "what_to_do": "Check the step name and try again.",
+      "what_went_wrong": "That step name is not in the plan."
+    },
+    "PRODUCTION_ORDER_VIOLATION": {
+      "getting_back_on_track": "We finish that step first, then this one goes on. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A step before this one has not finished yet."
+    },
+    "PRODUCTION_PREDECESSOR_EVIDENCE_MISSING": {
+      "getting_back_on_track": "We make that step again, then go on. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A step before this one is marked done, but its files are gone."
+    },
+    "PRODUCTION_PROCESS_UNAVAILABLE": {
+      "getting_back_on_track": "The team is told. Your saved work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A helper that checks each step is missing on this box."
+    },
+    "PRODUCTION_PROCESS_UNVERIFIED": {
+      "getting_back_on_track": "We check the last step again before we go on.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This step is not clear to start yet."
+    },
+    "PRODUCTION_STAGE_NOT_RUNNABLE": {
+      "getting_back_on_track": "We wait for the step it needs, then go on. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This step is not ready to start yet."
+    },
+    "REGISTRY_CONTRACT_INVALID": {
+      "getting_back_on_track": "The team is told and will fix it. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A step on our side is not set up right."
+    },
+    "SCRIPT_AWAITING_APPROVAL": {
+      "getting_back_on_track": "On approve we make the song. On change we fix it and show you.",
+      "what_to_do": "Say approve, or tell us what to change.",
+      "what_went_wrong": "Your script is in your chat and needs your OK."
+    },
+    "SKILL_UPDATED": {
+      "getting_back_on_track": "Nothing was changed. Your run is safe.",
+      "what_to_do": "Restart the run process, then ask again.",
+      "what_went_wrong": "The skill changed after this run started."
+    },
+    "SONG_CONSTITUENT_EVIDENCE_MISSING": {
+      "getting_back_on_track": "Your pick is final. We go on with it right away.",
+      "what_to_do": "Tell us song 1, 2 or 3.",
+      "what_went_wrong": "One song check did not finish. You can still pick a song."
+    },
+    "SONG_FAILURE_AWAITING_CLIENT": {
+      "getting_back_on_track": "Your pick is final. On your word we go on right away.",
+      "what_to_do": "Pick the song you like, or ask for new songs.",
+      "what_went_wrong": "One song did not pass its check. You pick what is next."
+    },
+    "SONG_FORK_UNREADABLE": {
+      "getting_back_on_track": "We wait for your words. Nothing new was charged.",
+      "what_to_do": "Tell us again which song you want.",
+      "what_went_wrong": "Your last answer about the songs did not save."
+    },
+    "SONG_GATE_BROKEN": {
+      "getting_back_on_track": "We check the songs again. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The song check hit a small error on our side."
+    },
+    "SONG_PICK_MISSING": {
+      "getting_back_on_track": "We wait for your pick. Your songs are safe.",
+      "what_to_do": "Tell us song 1, 2 or 3.",
+      "what_went_wrong": "You have not picked a song yet, so the pictures have not started."
+    },
+    "SONG_PICK_REFUSED": {
+      "getting_back_on_track": "We wait for your pick. Nothing new was charged.",
+      "what_to_do": "Tell us song 1, 2 or 3 again.",
+      "what_went_wrong": "We could not use that song pick."
+    },
+    "SONG_WHICH_VERSION": {
+      "getting_back_on_track": "We wait for your pick. The songs are safe.",
+      "what_to_do": "Tell us song 1, 2 or 3.",
+      "what_went_wrong": "More than one song fits that answer."
+    },
+    "STAGE_NOT_CLAIMABLE": {
+      "getting_back_on_track": "We leave the step as it is. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This step is already finished or closed."
+    },
+    "STEP_GATE_MISSING": {
+      "getting_back_on_track": "The team is told. Your saved work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The safety check for the steps is missing."
+    },
+    "STEP_GATE_REFUSED": {
+      "getting_back_on_track": "We check the last saved step again. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The safety check said no to this step for now."
+    },
+    "TESTIMONIAL_PERMISSION_MISSING": {
+      "getting_back_on_track": "We wait for their OK. Nothing paid starts before it.",
+      "what_to_do": "Get their OK, then say go.",
+      "what_went_wrong": "This story is about a real person and we have no OK."
+    },
+    "UNKNOWN_PRICE": {
+      "getting_back_on_track": "We look up the price first. Nothing is charged until you say yes.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "We do not know the price of this step yet."
+    },
+    "approval-runner-missing": {
+      "getting_back_on_track": "The team is told. Your pictures are safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A helper that sends the picture OK is missing."
+    },
+    "awaiting-approval": {
+      "getting_back_on_track": "As soon as you answer, the work goes on right away.",
+      "what_to_do": "Open the card in your chat or on the web page.",
+      "what_went_wrong": "The run waits for your OK on something you asked to see."
+    },
+    "awaiting-dispatch": {
+      "getting_back_on_track": "The engine starts it right away.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The next step is ready to start."
+    },
+    "awaiting-human": {
+      "getting_back_on_track": "The team is told, and the run goes on once they reply. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This step needs a person on our team to look."
+    },
+    "awaiting-provider-completion": {
+      "getting_back_on_track": "We keep checking, and your video goes on by itself.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The video maker is still making one part."
+    },
+    "awaiting-retry-authorized": {
+      "getting_back_on_track": "We try that part again as soon as it is allowed. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "One part is waiting for a retry to be allowed."
+    },
+    "bad-request": {
+      "getting_back_on_track": "Nothing was changed. Your work is safe.",
+      "what_to_do": "Check the command and try again.",
+      "what_went_wrong": "The command has a word that does not fit."
+    },
+    "continuation-waiting": {
+      "getting_back_on_track": "We pick it up as soon as the step or your answer is here.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The run is waiting on a step or your answer."
+    },
+    "engine-run-failed": {
+      "getting_back_on_track": "We try that run again on the next turn. Your work is saved.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The engine could not work one run this time."
+    },
+    "intake-failed": {
+      "getting_back_on_track": "Nothing was saved or charged. You can start again.",
+      "what_to_do": "Check your answers and try again.",
+      "what_went_wrong": "The notes for your order did not fit."
+    },
+    "music-run-id-ambiguous": {
+      "getting_back_on_track": "The team is told to name the run. Your music is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The music step could not tell which run it belongs to."
+    },
+    "no-ledger": {
+      "getting_back_on_track": "Nothing was changed. Your order is safe.",
+      "what_to_do": "Start the order first, then run resume again.",
+      "what_went_wrong": "There is no saved work to carry on yet."
+    },
+    "no-runnable-action": {
+      "getting_back_on_track": "We wait for the step it needs, then go on. Your work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "No step can run right now. The run is not done."
+    },
+    "preflight-failed": {
+      "getting_back_on_track": "We look at what the check said and fix it. Nothing was charged.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A check before we started did not pass."
+    },
+    "problem-clips-failing": {
+      "getting_back_on_track": "We are making that part again a different way. The rest of your video is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "One part of your video did not come out right."
+    },
+    "problem-credits-out": {
+      "variants": {
+        "client": {
+          "getting_back_on_track": "We check every 5 minutes. When credits are there, your video picks up where it stopped.",
+          "what_to_do": "Add credits to your KIE account. Tap \"Show me how\".",
+          "what_went_wrong": "The video maker has no credits left."
+        },
+        "operator": {
+          "getting_back_on_track": "We check every 5 minutes. When credits are there, your video picks up where it stopped.",
+          "what_to_do": "You do not need to do anything. Our team has been told.",
+          "what_went_wrong": "The video maker has no credits left."
+        }
+      }
+    },
+    "problem-link-dead": {
+      "getting_back_on_track": "As soon as it arrives we carry on. Everything else is still being made.",
+      "what_to_do": "Send the link again.",
+      "what_went_wrong": "The link you sent could not be opened."
+    },
+    "problem-more-money": {
+      "getting_back_on_track": "On Yes we carry on right away. On No we stop here and keep what is made.",
+      "what_to_do": "We need your OK to spend up to {limit}. Tap Yes or No.",
+      "what_went_wrong": "Your video needs about {shortfall} more. That is over your limit."
+    },
+    "problem-photo-unusable": {
+      "getting_back_on_track": "As soon as it arrives we carry on. Everything else is still being made.",
+      "what_to_do": "Send it again as a JPG or PNG. Tap \"Send a photo\".",
+      "what_went_wrong": "We could not open the photo you sent."
+    },
+    "problem-run-not-found": {
+      "getting_back_on_track": "Once the run folder is right, we pick up where it stopped.",
+      "what_to_do": "Check the run folder and try again.",
+      "what_went_wrong": "We could not find your video yet."
+    },
+    "problem-service-down": {
+      "getting_back_on_track": "We keep trying. When it answers, your video goes on by itself.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The video maker is slow to answer."
+    },
+    "problem-session-no-chat": {
+      "getting_back_on_track": "The work goes on by itself once the chat is open. OpenRouter ends this wait.",
+      "what_to_do": "Open the chat window.",
+      "what_went_wrong": "Your computer needs its chat window open. It is not open now."
+    },
+    "problem-still-stuck": {
+      "getting_back_on_track": "Our team has been told and is looking at it now. Your work is saved.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "That part of your video is still stuck."
+    },
+    "problem-unknown": {
+      "getting_back_on_track": "Your work is saved and we are trying another way. If it is still stuck in 15 minutes, we will tell you what we need.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Something went wrong that we have not seen before."
+    },
+    "problem-video-maker-busy": {
+      "getting_back_on_track": "We keep checking. Your video goes on by itself.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The video maker is busy. Some clips take longer."
+    },
+    "qc-input-invalid": {
+      "getting_back_on_track": "We check the note again and keep your work safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A check note for this step had the wrong shape."
+    },
+    "qc-input-unreadable": {
+      "getting_back_on_track": "We read the note again and keep your work safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A check note for this step did not open."
+    },
+    "regenerate_still": {
+      "getting_back_on_track": "We make the picture, then your change goes on. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "A picture has to be made again before the change is saved."
+    },
+    "resume-needs-one-run-or-all": {
+      "getting_back_on_track": "Nothing was changed. Your runs are safe.",
+      "what_to_do": "Run it again with one run folder, or use all.",
+      "what_went_wrong": "The resume command needs one run or all runs."
+    },
+    "runbook-row-missing": {
+      "getting_back_on_track": "The team is told. Your saved work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The plan for the next step is missing on this box."
+    },
+    "script-checks-failed": {
+      "getting_back_on_track": "We fix the small problem and show you the script. Nothing new was charged.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Your script has a small problem, so we did not send it."
+    },
+    "script-delivery-failed": {
+      "getting_back_on_track": "We send the script again. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Your script did not reach the chat."
+    },
+    "shot-note-not-applied": {
+      "getting_back_on_track": "We keep your note and apply it on the next turn. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "One note about a picture did not apply yet."
+    },
+    "stage-list-unavailable": {
+      "getting_back_on_track": "The team is told. Your saved work is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The list of steps did not open on this box."
+    },
+    "state-file-missing": {
+      "getting_back_on_track": "Nothing was changed. Once the run exists we go on.",
+      "what_to_do": "Start the run first, then try this command again.",
+      "what_went_wrong": "This run folder has no saved step file yet."
+    },
+    "state-unreadable": {
+      "getting_back_on_track": "We read the file again and keep your work safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The saved step file for this run did not open."
+    },
+    "storyboard-approval-required": {
+      "getting_back_on_track": "On GO we make the clips. On change we fix that shot and show you.",
+      "what_to_do": "Say GO, or tell us which shot to change.",
+      "what_went_wrong": "Your pictures are in your chat and need your OK."
+    },
+    "storyboard-failed": {
+      "getting_back_on_track": "We try the same step again. Your pictures are safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The picture OK step stopped before it finished."
+    },
+    "studio-presentation-mismatch": {
+      "getting_back_on_track": "We keep the newest card open and wait for your answer.",
+      "what_to_do": "Open the newest card and answer again.",
+      "what_went_wrong": "The web page answer was for an old version."
+    },
+    "studio-presentation-unverified": {
+      "getting_back_on_track": "We keep the card open and wait for your answer. Nothing was lost.",
+      "what_to_do": "Open the newest card and answer again.",
+      "what_went_wrong": "The answer on the web page did not match our record."
+    },
+    "studio-publish-failed": {
+      "getting_back_on_track": "Your chat copy works, so the run goes on here.",
+      "what_to_do": "Answer right here in this chat.",
+      "what_went_wrong": "The extra web page did not take this card."
+    },
+    "studio-song-choice-unknown": {
+      "getting_back_on_track": "We wait for your pick. All three songs are safe.",
+      "what_to_do": "Pick song 1, 2 or 3 from the list.",
+      "what_went_wrong": "That song number is not one of the songs we offered."
+    },
+    "unknown-event": {
+      "getting_back_on_track": "Nothing was changed. Your run is safe.",
+      "what_to_do": "Pick one of the event words the command lists.",
+      "what_went_wrong": "That event word is not one the engine knows."
+    }
+  },
+  "parts": [
+    "what_went_wrong",
+    "what_to_do",
+    "getting_back_on_track"
+  ],
+  "places": [
+    "mini_app",
+    "telegram",
+    "question_box",
+    "command_center",
+    "factory"
+  ],
+  "safe_message_code": "problem-unknown",
+  "schema": "blackceo.client-messages/v1",
+  "settings": {
+    "kie_key_owner": {
+      "default": "client",
+      "note": "Checked against 07-kie-setup: no box records who owns its KIE key; a client box uses the client's own key (references/kie-common-rules.md), so client is the default.",
+      "values": [
+        "client",
+        "operator"
+      ]
+    }
+  }
+}

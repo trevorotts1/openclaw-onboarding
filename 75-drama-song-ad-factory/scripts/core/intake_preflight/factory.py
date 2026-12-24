@@ -127,7 +127,8 @@ class _ExitOneParser(argparse.ArgumentParser):
 
     def error(self, message):
         self.print_usage(sys.stderr)
-        self.exit(EXIT["error"], "%s: error: %s\n" % (self.prog, message))
+        self.exit(EXIT["error"], "%s: error: %s\n\n%s\n" % (
+            self.prog, message, client_message("bad-request")["text"]))
 
 
 #: Part D fallback when lane_size.py is not importable (W2-A-U1 not landed).
@@ -160,7 +161,81 @@ def envelope(command, run_id, outcome, reason_code, next_action,
             or {"expected": None, "current": run_id}}
     if outcome != "ok":
         env["client_explanation"] = _client_explanation(reason_code, env, data)
+        env["client_message"] = client_message(reason_code,
+                                               (data or {}).get("explain_facts"))
     return env
+
+
+# ── U24a: client errors in three plain parts (references/client-messages.json) ─
+CLIENT_MESSAGES_FILE = (Path(__file__).resolve().parents[3] / "references"
+                        / "client-messages.json")
+CLIENT_MESSAGE_PARTS = ("what_went_wrong", "what_to_do", "getting_back_on_track")
+CLIENT_MESSAGE_LABELS = {"what_went_wrong": "What went wrong",
+                         "what_to_do": "What to do",
+                         "getting_back_on_track": "Getting back on track"}
+CLIENT_PLACES = ("mini_app", "telegram", "question_box", "command_center", "factory")
+_SAFE_MESSAGE = {
+    "what_went_wrong": "Something went wrong that we have not seen before.",
+    "what_to_do": "You do not need to do anything.",
+    "getting_back_on_track": ("Your work is saved and we are trying another way. "
+                              "If it is still stuck in 15 minutes, we will tell you what we need."),
+}
+
+
+def client_messages_doc(path=None):
+    """The ONE client message list; {} when the file is absent or unreadable."""
+    try:
+        with open(path or CLIENT_MESSAGES_FILE, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) and isinstance(doc.get("messages"), dict) else {}
+
+
+def _fill_client_text(text, facts):
+    out = str(text)
+    for name, value in (facts or {}).items():
+        out = out.replace("{%s}" % name, str(value))
+    return out
+
+
+def client_message(code, facts=None, settings=None, doc=None):
+    """R-ERR-1 / R-ERR-3: three plain parts for any code, or the safe message.
+
+    The code name never appears in the words the client reads; it stays beside
+    them in the envelope, the ledger and the operator report. ``settings`` may
+    be a dict or a settings-file path; ``kie_key_owner`` picks the credits
+    wording (client by default, or operator). An unknown code gets the safe
+    message, never a blank or a code."""
+    doc = client_messages_doc() if doc is None else doc
+    if isinstance(settings, (str, Path)):
+        settings = _read_json(settings, None) or {}
+    settings = settings if isinstance(settings, dict) else {}
+    default_owner = (((doc.get("settings") or {}).get("kie_key_owner") or {})
+                     .get("default") or "client")
+    owner = settings.get("kie_key_owner")
+    if owner not in ("client", "operator"):
+        owner = default_owner
+    entry = (doc.get("messages") or {}).get(str(code))
+    if isinstance(entry, dict) and isinstance(entry.get("variants"), dict):
+        entry = entry["variants"].get(owner)
+    used_safe = not (isinstance(entry, dict) and all(
+        isinstance(entry.get(k), str) and entry[k].strip() for k in CLIENT_MESSAGE_PARTS))
+    if used_safe:
+        entry = _SAFE_MESSAGE
+    parts = {k: _fill_client_text(entry[k], facts) for k in CLIENT_MESSAGE_PARTS}
+    text = "\n\n".join("%s: %s" % (CLIENT_MESSAGE_LABELS[k], parts[k])
+                       for k in CLIENT_MESSAGE_PARTS)
+    out = {k: parts[k] for k in CLIENT_MESSAGE_PARTS}
+    out.update(text=text, used_safe_message=used_safe)
+    return out
+
+
+def client_message_for_place(place, code, facts=None, settings=None):
+    """R-ERR-4: the same three plain parts in every place a client reads them."""
+    if place not in CLIENT_PLACES:
+        raise ValueError("unknown client message place: %r" % (place,))
+    return client_message(code, facts=facts, settings=settings)
 
 
 def _client_explanation(code, env, data=None):
@@ -4289,6 +4364,208 @@ def _board_completion(run_dir, run_id):
     return {"ok": True, "move": move}
 
 
+# ── U24a: the status command, unknown errors and the 15-minute follow-up ─────
+
+def _status_waiting(state):
+    """R-ERR-5: one plain line saying what the run is waiting for, no codes."""
+    asks = [d for d in (state.get("decisions") or []) if d.get("status") == "open"]
+    for ask in asks:
+        if ask.get("kind") == "problem":
+            return str(ask.get("ask") or "A problem needs a fix.")
+    for ask in sorted(asks, key=lambda d: d.get("kind") != "money"):
+        return str(ask.get("ask") or "Your answer.")
+    items = state.get("items") or []
+    if items and all(i.get("status") == "done" for i in items):
+        return "Nothing. The run is finished."
+    if any(i.get("status") in ("check_failed", "retry") for i in items):
+        return "Nothing. The engine is trying that part again."
+    return "Nothing. The engine is working by itself."
+
+
+def _status_state(run_dir):
+    """STATE.json, or the same state rebuilt from ledger.jsonl; None for no run."""
+    state = _read_json(Path(run_dir) / "STATE.json", None)
+    if not isinstance(state, dict) or not isinstance(state.get("items"), list):
+        if not (Path(run_dir) / "ledger.jsonl").exists():
+            return None
+        try:
+            core = str(Path(__file__).resolve().parent.parent)
+            if core not in sys.path:
+                sys.path.insert(0, core)
+            from engine import ledger  # noqa: PLC0415
+            state = ledger.Ledger(run_dir).state()
+        except Exception:                            # noqa: BLE001
+            return None
+    if not state.get("next"):
+        try:
+            core = str(Path(__file__).resolve().parent.parent)
+            if core not in sys.path:
+                sys.path.insert(0, core)
+            from engine import ledger as _ld  # noqa: PLC0415
+            state["next"] = _ld.next_line(state)
+        except Exception:                            # noqa: BLE001
+            state["next"] = ("%s of %s parts done. Nothing is needed from you right now."
+                             % (state.get("done", 0), state.get("total", 0)))
+    return state
+
+
+def cmd_status(a):
+    """status --run-dir R (R-ERR-5): where the run is, what it waits for, what comes next.
+
+    Plain words only: no code name and no file path. Exit 0 when the run can be
+    read; a missing run answers in the three plain parts and exits 1."""
+    run_dir = Path(a.run_dir).expanduser().resolve()
+    state = _status_state(run_dir)
+    if state is None:
+        sys.stdout.write(client_message("problem-run-not-found")["text"] + "\n")
+        return EXIT["error"]
+    lines = ["Your video: %s of %s parts done." % (state.get("done", 0), state.get("total", 0)),
+             "What it is waiting for: %s" % _status_waiting(state),
+             "What the engine will do next: %s" % state.get("next", "")]
+    sys.stdout.write("\n".join(lines) + "\n")
+    return EXIT["ok"]
+
+
+TROUBLE_WAIT_S = 15 * 60
+TROUBLE_FILE = ("control", "client-trouble.json")
+OPERATOR_REPORT = "operator-report.jsonl"
+CLIENT_NOTICES = ("control", "client-notices.jsonl")
+_LADDER_ROADS = ("send the same request again", "a different writer rewrites it",
+                 "the other maker", "split it in two", "the other video model",
+                 "wait 15 minutes, then start again from step 2")
+STUCK_STATUSES = ("todo", "writing", "ready", "sending", "sent", "landed",
+                  "check_failed", "retry", "waiting_client")
+
+
+def _jsonl_append(path, row):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _trouble_path(run_dir):
+    return Path(run_dir).joinpath(*TROUBLE_FILE)
+
+
+def _trouble_load(run_dir):
+    doc = _read_json(_trouble_path(run_dir), {})
+    rows = doc.get("troubles") if isinstance(doc, dict) else None
+    return rows if isinstance(rows, list) else []
+
+
+def _trouble_save(run_dir, troubles):
+    _write_json(_trouble_path(run_dir), {"troubles": troubles})
+
+
+def _run_ledger(run_dir, clock=time.time):
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    from engine import ledger  # noqa: PLC0415
+    return ledger, ledger.Ledger(run_dir, clock)
+
+
+def _ladder_step(run, item_id):
+    """R-KIE-6: the next way to make this item, recorded on its ledger line."""
+    item = run.items[item_id]
+    kind = item.get("kind") or "clip"
+    step = int(item.get("ladder_step") or 0) + 1
+    if step > len(_LADDER_ROADS):          # last rung: wait, then back to step 2
+        step = 2
+    road = _LADDER_ROADS[step - 1]
+    status = item.get("status")
+    if status in ("check_failed", "sending", "sent"):
+        run.move(item_id, "retry")
+        status = "retry"
+    if status == "retry":
+        run.move(item_id, "writing" if kind == "text" else "ready")
+    run.note(item_id, ladder_step=step, ladder_road=road)
+    return {"step": step, "road": road, "status": run.items[item_id]["status"]}
+
+
+def unknown_error(run_dir, item_id, detail, code=None, clock=time.time, settings=None):
+    """R-ERR-3: one error the list does not know, thrown in a run.
+
+    The client sees the safe message with its three parts; the operator report
+    and the ledger hold the raw detail and the code beside those same parts,
+    and the item goes down the ladder (R-KIE-6). At minute 15, if it is still
+    stuck, trouble_tick sends the follow-up message and tells the operator."""
+    _ledger_mod, run = _run_ledger(run_dir, clock)
+    now = float(clock())
+    ladder = _ladder_step(run, item_id) if item_id in run.items else None
+    plain = client_message("problem-unknown", settings=settings)
+    operator = {
+        "at": now, "kind": "unknown-error", "code": str(code or "problem-unknown"),
+        "raw_detail": str(detail)[:2000], "item": item_id,
+        "ladder_step": (ladder or {}).get("step"),
+        "ladder_road": (ladder or {}).get("road"),
+        "what_went_wrong": plain["what_went_wrong"],
+        "what_to_do": plain["what_to_do"],
+        "getting_back_on_track": plain["getting_back_on_track"],
+    }
+    _jsonl_append(Path(run_dir) / OPERATOR_REPORT, operator)
+    if ladder is not None:
+        run.log("ladder", item=item_id, step=ladder["step"], road=ladder["road"],
+                code=operator["code"], detail=str(detail)[:500],
+                what_went_wrong=plain["what_went_wrong"],
+                what_to_do=plain["what_to_do"],
+                getting_back_on_track=plain["getting_back_on_track"])
+    tid = "trouble-%s" % item_id
+    troubles = [t for t in _trouble_load(run_dir) if t.get("id") != tid]
+    troubles.append({"id": tid, "item": item_id, "detail": str(detail)[:2000],
+                     "code": operator["code"], "first_seen": now,
+                     "status": "stuck", "follow_up_sent": False,
+                     "operator_notified": False})
+    _trouble_save(run_dir, troubles)
+    return {"client_message": plain, "operator_report": operator, "ladder": ladder,
+            "follow_up_at": now + TROUBLE_WAIT_S}
+
+
+def trouble_tick(run_dir, clock=time.time):
+    """R-ERR-3 / T04-29: minute-15 follow-up for unknown errors still stuck.
+
+    An item that finished before minute 15 is marked fixed and sends nothing.
+    One still stuck at minute 15 sends the follow-up message to the client and
+    the operator notice, once each, never twice."""
+    if not _trouble_path(run_dir).exists():
+        return []
+    now = float(clock())
+    _ledger_mod, run = _run_ledger(run_dir, clock)
+    follow = client_message("problem-still-stuck")
+    events, troubles = [], _trouble_load(run_dir)
+    for row in troubles:
+        if row.get("status") != "stuck":
+            continue
+        item = run.items.get(row.get("item"))
+        if item is None or item.get("status") not in STUCK_STATUSES:
+            row["status"] = "fixed"
+            continue
+        if now - float(row.get("first_seen") or now) < TROUBLE_WAIT_S:
+            continue
+        if not row.get("follow_up_sent"):
+            row["follow_up_sent"] = True
+            _jsonl_append(Path(run_dir).joinpath(*CLIENT_NOTICES), {
+                "at": now, "to": "client", "item": row.get("item"),
+                "what_went_wrong": follow["what_went_wrong"],
+                "what_to_do": follow["what_to_do"],
+                "getting_back_on_track": follow["getting_back_on_track"],
+                "text": follow["text"]})
+            events.append({"to": "client", "message": follow, "item": row.get("item")})
+        if not row.get("operator_notified"):
+            row["operator_notified"] = True
+            notice = {"at": now, "kind": "still-stuck", "code": "problem-still-stuck",
+                      "raw_detail": row.get("detail", ""), "item": row.get("item"),
+                      "what_went_wrong": follow["what_went_wrong"],
+                      "what_to_do": follow["what_to_do"],
+                      "getting_back_on_track": follow["getting_back_on_track"]}
+            _jsonl_append(Path(run_dir) / OPERATOR_REPORT, notice)
+            run.log("operator-notice", item=row.get("item"), code="problem-still-stuck")
+            events.append({"to": "operator", "notice": notice, "item": row.get("item")})
+    _trouble_save(run_dir, troubles)
+    return events
+
+
 def cmd_resume(a):
     """resume (--run-dir R | --all): carry on from the ledger. Safe to run any number of times.
 
@@ -5627,6 +5904,9 @@ def main(argv=None):
     an.add_argument("--reply", required=True, help="The client's own words.")
     an.add_argument("--from", dest="message_id", required=True, metavar="MESSAGE_ID",
                     help="Id of the client's message the words came from.")
+    st = sub.add_parser("status", help="Where the run is, what it is waiting for, "
+                        "and what the engine will do next, in plain words.")
+    st.add_argument("--run-dir", required=True, help="Run dir whose STATE.json is read.")
     c = sub.add_parser("card", help=_card_help())
     c.add_argument("--format", default="text",
                    choices=("text", "openclaw-json", "telegram-json", "studio-json", "session-json"),
@@ -5694,6 +5974,8 @@ def main(argv=None):
         if not a.message_id.strip():
             ap.error("--from needs the id of the client's message")
         return cmd_answer(a)
+    if a.cmd == "status":
+        return cmd_status(a)
     if a.cmd == "card":
         import os
         core = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
