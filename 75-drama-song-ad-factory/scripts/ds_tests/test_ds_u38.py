@@ -200,7 +200,7 @@ def test_awkward_words_come_through_as_they_were_typed(width, height):
         """What FFmpeg's text filter shows. Its own commands are {\\fs..}; no other one is there."""
         out = re.sub(r"(?<!\\){\\fs\d+}", "", said)
         assert not re.search(r"(?<!\\)[{}]", out)
-        return out.replace("\\{", "{").replace("\\}", "}").replace("\\N", "\n").replace("\\⁠", "\\")
+        return out.replace("\\{", "{").replace("\\}", "}").replace("\\N", "\n").replace("\\\u2060", "\\")
 
     (_, card), = written(PLAIN, texts, "card")
     assert [typed(line) for line in card.split("\n\n")] == want
