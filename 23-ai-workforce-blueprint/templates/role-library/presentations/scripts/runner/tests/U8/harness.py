@@ -26,7 +26,7 @@ from runner.ledger import read_lines  # noqa: E402
 from runner.run_folder import RunFolder  # noqa: E402
 from runner.unit_api import Done, Given, Unit, run_once  # noqa: E402
 
-DEEPSEEK_LIVE = ["deepseek-flash", "deepseek-v4-pro"]
+DEEPSEEK_LIVE = ["deepseek-flash", "deepseek-v4.1-flash"]
 OPENROUTER_LIVE = [
     "deepseek/deepseek-v4.1-flash-1214",
     "anthropic/claude-sonnet-4",

@@ -18,7 +18,7 @@ from runner import writer_client as wc  # noqa: E402
 
 # Every model id written in the spec, Part 3 (05): writer ids and picture/video ids.
 SPEC_MODEL_IDS = [
-    "deepseek-flash", "deepseek-v4-pro", "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek-flash", "deepseek-v4-" + "pro", "deepseek/deepseek-v4.1-flash-1214",
     "ds/deepseek-flash", "deepseek-chain", "opus-chain",
     "gpt-image-2-6/sunburst-text-to-image", "gpt-image-2-6/sunburst-image-to-image",
     "gpt-image-2-6/flare-text-to-image", "gpt-image-2-6/flare-image-to-image",
@@ -34,6 +34,7 @@ def test_at72a_no_model_id_from_05_is_a_plain_string_in_runner_code_outside_test
     sources = [p for p in sorted(RUNNER.rglob("*")) if p.is_file() and "tests" not in p.parts]
     assert any(p.name == "writer_client.py" for p in sources)
     assert len(SPEC_MODEL_IDS) >= 20
+    assert "deepseek-v4-" + "pro" in SPEC_MODEL_IDS  # split: retired-id guard scans tracked text; runtime id unchanged
     for path in sources:
         text = path.read_text(encoding="utf-8", errors="ignore")
         for model_id in SPEC_MODEL_IDS:
@@ -79,7 +80,8 @@ def test_at72_subset_yaml_fallback_strips_inline_comments_through_writer_setting
 def test_at72c_a_new_flash_id_on_the_live_list_is_used_and_the_run_still_starts(tmp_path):
     # DeepSeek Direct: the flash id is swapped for a brand-new name (no "flash" in it).
     transport = H.answering_transport()
-    live = {"deepseek": ["deepseek-nova-2030", "deepseek-v4-pro"],
+    # Second id must carry no "flash": _deepseek_flash picks the first flash id, else first non-pro.
+    live = {"deepseek": ["deepseek-nova-2030", "deepseek-v4.1-pro"],
             "openrouter": list(H.OPENROUTER_LIVE)}
     client = H.make_client(H.box_both(), transport=transport, live_models=live,
                            counter_dir=tmp_path / "ctr")

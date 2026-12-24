@@ -247,7 +247,7 @@ def test_outline_goes_through_the_strong_writer_with_thinking_on(tmp_path):
                  deepseek_base="http://fake.deepseek/v1", openrouter_base="http://fake.openrouter/v1")
     client = wc.WriterClient(
         box=box, transport=transport,
-        live_models={"deepseek": ["deepseek-flash", "deepseek-v4-pro"],
+        live_models={"deepseek": ["deepseek-flash", "deepseek-v4.1-flash"],
                      "openrouter": ["deepseek/deepseek-v4.1-flash-1214", "anthropic/claude-sonnet-4",
                                     "openai/gpt-4o", "google/gemini-2.5-pro", "google/gemini-2.5-flash"]},
         counter_dir=tmp_path / "counter", u2_results_path=tmp_path / "no-u2.json")

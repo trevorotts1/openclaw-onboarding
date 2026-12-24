@@ -61,13 +61,13 @@ def test_at24_the_deepseek_key_only_box_uses_the_named_exception_and_receipt_lin
                            tmp_path / "ds")
     bulk, strong, checker = picks["bulk"], picks["strong"], picks["checker"]
     assert wc.family_of(checker.model) == wc.family_of(bulk.model) == wc.family_of(strong.model)
-    assert checker.model == "deepseek-v4-pro", "DeepSeek Direct pro checks when there is no other key"
+    assert checker.model == "deepseek-v4.1-flash", "DeepSeek Direct second id checks when there is no other key"
     exception = client.checker_exception()
     assert exception is not None
     assert exception["same_family"] is True
     assert exception["receipt_line"] == "Add an OpenRouter key so a different model can check the work."
     assert exception["writer_model"] == "deepseek-flash"
-    assert exception["checker_model"] == "deepseek-v4-pro"
+    assert exception["checker_model"] == "deepseek-v4.1-flash"
     # A box with both keys never carries the exception line.
     both, _ = _picks(H.box_both(), H.live_all(), tmp_path / "both")
     assert both.checker_exception() is None
