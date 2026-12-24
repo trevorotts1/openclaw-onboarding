@@ -32,6 +32,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -89,6 +90,28 @@ def tone(length_s, sound="", number=0):
     return out.getvalue()
 
 
+def words_of(lyrics):
+    """Aligned words for one lyric sheet, the way Suno hands them back: a word every half second."""
+    sheet = [line for line in lyrics.splitlines() if line and not line.startswith("[")]
+    return [{"word": word, "success": True, "startS": 1.0 + n / 2, "endS": 1.4 + n / 2}
+            for n, word in enumerate(" ".join(sheet).split())]
+
+
+def written_lyrics(item):
+    """What the fake writer writes for a lyric sheet: the sheet as it stands, its opening line
+    in the client's words when the item's note carries them (the same number of words, so the
+    parts keep their places)."""
+    note = item.get("note") or ""
+    if "Your change: " not in note:
+        return LYRICS
+    said = re.findall(r"[A-Za-z']+", note.rsplit("Your change: ", 1)[1])
+    opener = "The phone rang at midnight."
+    tokens = (said + opener.split())[:len(opener.split())]
+    if not tokens:
+        return LYRICS
+    return LYRICS.replace(opener, " ".join([tokens[0].capitalize()] + tokens[1:]) + ".", 1)
+
+
 def sound_of(path):
     with wave.open(str(path), "rb") as f:
         return f.readframes(20).split(b"|")[0].decode()
@@ -113,7 +136,7 @@ class Suno(FakeKie):
 
     def __init__(self, songs):
         super().__init__(seconds=0.0)
-        self.songs, self.tracks = list(songs), {}
+        self.songs, self.tracks, self.lyrics_by_task = list(songs), {}, {}
         words = [{"word": word, "success": True, "startS": 1.0 + n / 2, "endS": 1.4 + n / 2}
                  for n, word in enumerate(" ".join(SHEET).split())]
         self.on(timings.TIMING, sync={"alignedWords": words})
@@ -121,7 +144,15 @@ class Suno(FakeKie):
     def _create(self, asked):
         told = super()._create(asked)
         task = (told.get("data") or {}).get("taskId")
+        if asked["model"] == timings.TIMING:
+            # word times for the song that was timed, in its own words (a remade sheet sings new
+            # words); a planted empty answer stays empty
+            inner = ((told.get("data") or {}).get("data") or {})
+            lyrics = self.lyrics_by_task.get((asked.get("input") or {}).get("task_id"))
+            if inner.get("alignedWords") and lyrics:
+                told["data"]["data"] = {"alignedWords": words_of(lyrics)}
         if task and asked["model"] == GENERATE:
+            self.lyrics_by_task[task] = (asked.get("input") or {}).get("lyrics") or ""
             made = self.songs.pop(0) if len(self.songs) > 1 else self.songs[0]
             for n, one in enumerate(made):
                 sound, length = one if isinstance(one, tuple) else (one, 60)
@@ -172,7 +203,16 @@ def not_built_yet(run):
     for item in list(run.items.values()):
         if item["kind"] == "text" and item["status"] == "todo" and run.can_start(item):
             run.move(item["id"], "writing")
-            run.land(item["id"])
+            seen = getattr(run, "fake_writer_seen", None)
+            if seen is not None:
+                seen.append((item["id"], item.get("note") or ""))
+            if item["id"].startswith("lyrics"):
+                path = run.folder / "words" / (item["id"] + ".txt")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(written_lyrics(item), encoding="utf-8")
+                run.land(item["id"], file=str(path))
+            else:
+                run.land(item["id"])
         elif item["status"] == "ready" and (item["id"] == "cut-plan" or item["id"].startswith(
                 "check-") and not item["id"].startswith("check-take-")):
             run.land(item["id"])
@@ -192,6 +232,7 @@ class Run:
 
     def __init__(self, folder, monkeypatch, songs, **order):
         self.patch, self.kie, self.home, self.first = monkeypatch, Suno(songs), folder, []
+        self.writer_seen = []                        # (text item id, its note) the fake writer was given
         (folder / "data").mkdir()
         for name, value in settings(folder, self.kie.url).items():
             monkeypatch.setenv(name, str(value))
@@ -216,6 +257,7 @@ class Run:
         end = time.monotonic() + 90
 
         def client(run):
+            run.fake_writer_seen = self.writer_seen
             for name, reply in answers.items():
                 name = name.replace("_", "-")
                 if run.decisions.get(name, {}).get("status") == "open":
@@ -480,6 +522,10 @@ def test_two_remakes_at_once_are_counted_together(studio):
 
 # ── "Change it" on the song card ─────────────────────────────────────────────
 
+def shown_files(end, card="song-choice-2"):
+    return {s["label"]: s["file"] for s in end.decisions[card]["show"]}
+
+
 def test_change_it_remakes_the_songs_once_and_the_card_comes_back(studio):
     run = studio((GOOD, GOOD), (GOOD, GOOD))
     end = run.engine(song_choice="Change it: make the opening happier")
@@ -487,13 +533,32 @@ def test_change_it_remakes_the_songs_once_and_the_card_comes_back(studio):
     assert sorted(i["id"] for i in end.items.values() if i["id"].startswith("song-")) == [
         "song-01", "song-01-v2", "song-02", "song-02-v2"]
     assert end.decisions["song-choice"]["status"] == "answered"
-    assert end.decisions["song-choice-2"]["status"] == "open"          # asked again, not stalled
-    assert [o["label"] for o in end.decisions["song-choice-2"]["options"]] == [
-        "Song 1", "Song 2", "Song 3", "Change it"]
+    second = end.decisions["song-choice-2"]
+    assert second["status"] == "open"                                  # asked again, not stalled
+    assert "You get the songs as they are." not in second["ask"]        # the new songs, not as-is
+    assert [o["label"] for o in second["options"]] == ["Song 1", "Song 2", "Song 3", "Change it"]
+    # the client's words reached the writer of the one sheet behind the songs shown
+    sheet = end.items["lyrics-01-v2"]
+    assert sheet["note"].endswith(". Your change: make the opening happier")
+    assert ("lyrics-01-v2", sheet["note"]) in run.writer_seen
+    assert "lyrics-02-v2" not in end.items and "lyrics-03-v2" not in end.items
+    # and the new songs were made from that new sheet, not from the order as it stood
+    new_lyrics = Path(sheet["file"]).read_text(encoding="utf-8")
+    assert new_lyrics != LYRICS and "opening happier" in new_lyrics
+    assert {s["lyrics"] for s in run.kie.sent()[:2]} == {LYRICS}
+    assert {s["lyrics"] for s in run.kie.sent()[2:]} == {new_lyrics}
     assert [i["note"].endswith(". Your change: make the opening happier")
-            for i in end.items.values() if i.get("remakes")] == [True, True]
+            for i in end.items.values()
+            if i["id"].startswith("song-") and i.get("remakes")] == [True, True]
+    # the next round shows the new takes, and every one of them was heard and settled
+    assert [s["file"] for s in second["show"]] == [t["file"] for t in run.takes()]
+    assert {t["item"] for t in run.takes()} == {"song-01-v2", "song-02-v2"}
+    for take in run.takes():
+        assert end.items[take["item"]]["heard"][take["file"]]["score"] == 1.0
+    picked = shown_files(end)["Song 2"]
     end = run.engine(song_choice_2="Song 2")                           # the run goes on from the new card
     assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 4
+    assert (run.folder / "sound" / "master.wav").read_bytes() == Path(picked).read_bytes()
     sends = len(run.kie.sends)
     run.engine()
     assert len(run.kie.sends) == sends                                 # and never sends again
@@ -503,11 +568,16 @@ def test_change_it_with_no_tries_left_asks_again_as_the_songs_are(studio):
     run = studio((OPENER_SUNG, OPENER_SUNG))
     end = run.engine(song_choice="Change it: make the opening happier")
     assert len(run.kie.sent()) == 6 and remade(end) == [2, 2]          # the 2 tries are already used up
+    assert not any(i.get("remakes") for i in end.items.values())       # nothing made, nothing sent
+    assert not any("Your change" in note for _, note in run.writer_seen)
     again = end.decisions["song-choice-2"]
     assert again["status"] == "open" and "You get the songs as they are." in again["ask"]
+    assert [s["file"] for s in again["show"]] == [t["file"] for t in run.takes()]
     assert missed(run, end) == []
+    picked = shown_files(end)["Song 1"]
     end = run.engine(song_choice_2="Song 1")                           # a picked song goes on
     assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 6
+    assert (run.folder / "sound" / "master.wav").read_bytes() == Path(picked).read_bytes()
 
 
 def test_change_it_over_the_limit_is_a_money_question_first(studio):
@@ -519,12 +589,94 @@ def test_change_it_over_the_limit_is_a_money_question_first(studio):
         assert len(run.kie.sent()) == 2 and "song-choice-2" not in end.decisions, [
             (d["status"], d.get("answer")) for d in money(end)]
         assert [(d["id"], d["status"]) for d in money(end)] == [("money-songs", "open")], money(end)
+        assert not any(i.get("remakes") for i in end.items.values())   # nothing made before a Yes
+        assert not any("Your change" in note for _, note in run.writer_seen)
     end = run.engine(money_songs="Yes")
     assert len(run.kie.sent()) == 4 and sorted(
-        i["id"] for i in end.items.values() if i.get("remakes")) == ["song-01-v2", "song-02-v2"]
+        i["id"] for i in end.items.values()
+        if i["id"].startswith("song-") and i.get("remakes")) == ["song-01-v2", "song-02-v2"]
+    assert "lyrics-01-v2" in end.items
     assert end.decisions["song-choice-2"]["status"] == "open"
+    assert "You get the songs as they are." not in end.decisions["song-choice-2"]["ask"]
+    assert [s["file"] for s in end.decisions["song-choice-2"]["show"]] == [
+        t["file"] for t in run.takes()]
+    picked = shown_files(end)["Song 3"]
     end = run.engine(song_choice_2="Song 3", money_length="Yes")       # (U29 asks about the picked song)
     assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 4
+    assert (run.folder / "sound" / "master.wav").read_bytes() == Path(picked).read_bytes()
+
+
+def test_change_it_over_the_limit_and_no_makes_nothing(studio):
+    run = studio((GOOD, GOOD), (GOOD, GOOD))
+    run.limit(billed(run, 0.9))
+    end = run.engine(song_choice="Change it: make the opening happier")
+    assert [(d["id"], d["status"]) for d in money(end)] == [("money-songs", "open")]
+    end = run.engine(money_songs="No")
+    assert len(run.kie.sent()) == 2                                    # nothing sent on a No
+    assert not any(i.get("remakes") for i in end.items.values())
+    assert not any("Your change" in note for _, note in run.writer_seen)
+    again = end.decisions["song-choice-2"]
+    assert again["status"] == "open" and "You get the songs as they are." in again["ask"]
+    assert [s["file"] for s in again["show"]] == [t["file"] for t in run.takes()]
+    picked = shown_files(end)["Song 1"]
+    end = run.engine(song_choice_2="Song 1", money_length="Yes")       # (U29 asks about the picked song)
+    assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 2
+    assert (run.folder / "sound" / "master.wav").read_bytes() == Path(picked).read_bytes()
+
+
+def test_change_it_twice_uses_the_new_words_each_time(studio):
+    run = studio((GOOD, GOOD), (GOOD, GOOD))
+    end = run.engine(song_choice="Change it: make the opening happier")
+    assert len(run.kie.sent()) == 4 and end.decisions["song-choice-2"]["status"] == "open"
+    end = run.engine(song_choice_2="Change it: make the ending happier")
+    assert len(run.kie.sent()) == 6                                    # one more bounded round, no more
+    sheet = end.items["lyrics-01-v3"]
+    assert sheet["note"].endswith(". Your change: make the ending happier")
+    assert ("lyrics-01-v3", sheet["note"]) in run.writer_seen
+    new_lyrics = Path(sheet["file"]).read_text(encoding="utf-8")
+    assert "ending happier" in new_lyrics
+    assert {s["lyrics"] for s in run.kie.sent()[4:]} == {new_lyrics}
+    third = end.decisions["song-choice-3"]
+    assert third["status"] == "open" and "You get the songs as they are." not in third["ask"]
+    assert [s["file"] for s in third["show"]] == [t["file"] for t in run.takes()]
+    assert {t["item"] for t in run.takes()} == {"song-01-v3", "song-02-v3"}
+    for take in run.takes():
+        assert end.items[take["item"]]["heard"][take["file"]]["score"] == 1.0
+    picked = shown_files(end, "song-choice-3")["Song 1"]
+    end = run.engine(song_choice_3="Song 1")
+    assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 6
+    assert (run.folder / "sound" / "master.wav").read_bytes() == Path(picked).read_bytes()
+
+
+def test_change_it_survives_kills_after_the_copy_and_after_the_sends(studio, monkeypatch):
+    monkeypatch.setattr(ledger, "LOST_SEND_WAIT_S", 0.05)
+    monkeypatch.setattr(timings, "AGAIN_S", 0.05)
+    monkeypatch.setattr(kie_counter, "TICKET_DEAD_S", 0.05)
+    for cut, sent_at_kill in (("change lyrics copy", 2), ("change sent", None)):
+        run = studio((GOOD, GOOD), (GOOD, GOOD))
+        run.engine()                                                   # the card is open
+        decisions.answer(run.folder, "song-choice",
+                         "Change it: make the opening happier", "question box")
+        dead = subprocess.run([sys.executable, __file__, "--child", str(run.home), run.kie.url, cut],
+                              capture_output=True, text=True, timeout=120)
+        assert dead.returncode == 9, dead.stderr
+        half = ledger.Ledger(run.folder)
+        assert "lyrics-01-v2" in half.items, cut
+        if sent_at_kill is not None:
+            assert len(run.kie.sent()) == sent_at_kill, cut
+            assert not any(i["id"].startswith("song-") and i.get("remakes")
+                           for i in half.items.values()), cut
+        else:
+            assert 3 <= len(run.kie.sent()) <= 4, cut                  # a copy was on its way
+        end = run.engine()                                             # resumes where it died
+        assert len(run.kie.sent()) == 4, cut                           # and never pays twice
+        second = end.decisions["song-choice-2"]
+        assert second["status"] == "open", cut
+        assert [s["file"] for s in second["show"]] == [t["file"] for t in run.takes()], cut
+        picked = shown_files(end)["Song 2"]
+        end = run.engine(song_choice_2="Song 2")
+        assert end.items["cut-plan"]["status"] == "done" and len(run.kie.sent()) == 4, cut
+        assert (run.folder / "sound" / "master.wav").read_bytes() == Path(picked).read_bytes(), cut
 
 
 @pytest.mark.parametrize("cut", ["heard", "sent back", "on its way"])
@@ -557,7 +709,8 @@ def child(home, kie, cut):
             return super().score_stem_window(*part)
 
     sender.LOOK_GAPS_S, decisions.FACES = ((float("inf"), 0.01),), {}
-    meter.METER, sys.modules["singing_detector"] = pretend_computer(), Waits()
+    meter.METER = pretend_computer()
+    sys.modules["singing_detector"] = Detector() if cut.startswith("change") else Waits()
 
     def dies_after(real):
         def noted(run, name, *steps, **facts):
@@ -566,12 +719,26 @@ def child(home, kie, cut):
                 both.set()
             if {"heard": any(h["off"] for h in (facts.get("heard") or {}).values()),
                     "sent back": "remade" in facts,
-                    "on its way": steps[-1:] == ("sent",) and "remade" in run.items[name]}[cut]:
+                    "on its way": steps[-1:] == ("sent",) and "remade" in run.items[name],
+                    "change sent": steps[-1:] == ("sent",)
+                    and bool(run.items[name].get("remakes"))
+                    and all(i["status"] == "sent" for i in run.items.values()
+                            if i["kind"] == "sound" and i.get("remakes")),
+                    "change lyrics copy": False}[cut]:
                 os._exit(9)
         return noted
 
     ledger.Ledger.note = dies_after(ledger.Ledger.note)
     ledger.Ledger.move = dies_after(ledger.Ledger.move)
+    real_add = ledger.Ledger.add
+
+    def dies_on_add(self, items):
+        real_add(self, items)
+        if cut == "change lyrics copy" and any(
+                str(i.get("id", "")).startswith("lyrics-") and i.get("remakes") for i in items):
+            os._exit(9)
+
+    ledger.Ledger.add = dies_on_add
     made = parts()
     ledger._workers = lambda: made
     ledger.engine(sleep=lambda s: time.sleep(0.01))
