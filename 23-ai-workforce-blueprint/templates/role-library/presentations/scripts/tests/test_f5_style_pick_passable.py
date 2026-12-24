@@ -146,6 +146,15 @@ def _walk_to_complete(run_dir: Path) -> None:
             _run_driver(run_dir, "--answer", HOST_TURN,
                         "match brand, navy and gold, dark is fine")
             continue
+        if qid == "pick_for_me":
+            # SETUP: the decline. The row's first allowed value is "yes" (the
+            # recommended one), so the generic walker below would script an
+            # explicit opt-in -- the opposite of what this test's name says.
+            # Answering "no" is also the only completable form: the row is
+            # required, so the driver refuses both an empty answer and a
+            # --complete with the row still open.
+            _run_driver(run_dir, "--answer", qid, "no")
+            continue
         if qid == "pitch_included" and "no" in vals:
             # SETUP: an informational deck. The commercial turns are then not
             # asked at all, so a fixture about some OTHER behaviour does not
