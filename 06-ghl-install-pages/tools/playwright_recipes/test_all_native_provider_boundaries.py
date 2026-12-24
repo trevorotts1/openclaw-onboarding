@@ -12,9 +12,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import editor_replay
 import host
 import recipe_cli
 import skill6_playwright as runner
+import split_finish
 from receipt_validation import CREATE_ROOTS
 from test_native_provider_boundaries import form_cases, other_cases, probes
 
@@ -29,6 +31,10 @@ def native_cases(root):
  yield 'marketing_quiz_creation','quizzes.create',marketing_quiz()
  from test_split_variant_native import inputs as split_variant
  yield 'native_split_variant','funnels.split_variant',split_variant()
+ from test_split_finish import inputs as split_finish_inputs
+ yield 'native_split_finish','funnels.split_finish',split_finish_inputs()
+ from test_split_stats import inputs as split_stats_inputs
+ yield 'native_split_stats','funnels.split_stats',split_stats_inputs()
  from test_survey_multiline_configuration import configuration as survey_multiline_properties
  yield 'survey_multiline_properties','surveys.configure',survey_multiline_properties()
  from test_address_parent import inputs as address_parent
@@ -169,8 +175,8 @@ class CompleteNativeProviderBoundaries(unittest.TestCase):
                     and node.func.id=='add' and node.args):
                 named |= literal_action(node.args[0])
         self.assertTrue(named <= covered,named-covered)
-        self.assertEqual(len(covered),76,'Update the bounded fixtures for newly added dynamic compiler actions')
-        self.assertEqual(len(rows),104)
+        self.assertEqual(len(covered),78,'Update the bounded fixtures for newly added dynamic compiler actions')
+        self.assertEqual(len(rows),106)
 
     def test_no_current_native_job_delegates_to_status_only_api_or_extension_callback(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -193,6 +199,127 @@ class CompleteNativeProviderBoundaries(unittest.TestCase):
                         self.assertFalse(Path(evidence,'provider-state.json').exists(),result)
                         self.assertNotIn(result['status'],
                             ('API_STEPS_COMPLETE','EDITOR_STEPS_COMPLETE','ALREADY_EXECUTED'),result)
+
+
+def split_jobs():
+    from test_split_finish import inputs as finish_inputs
+    from test_split_stats import inputs as stats_inputs
+    finish = runner.validate_job(recipe_cli.compile_recipe('funnels.split_finish', finish_inputs()), Path('.'))
+    stats = runner.validate_job(recipe_cli.compile_recipe('funnels.split_stats', stats_inputs()), Path('.'))
+    return finish, stats
+
+
+def finish_result(job, kept_page_id=None):
+    data = job['steps'][0]['payload']
+    expected = data['control_page_id'] if data['keep'] == 'A' else data['variant_page_id']
+    return {'status': 'SPLIT_FINISHED_AND_REOPENED', 'editor_url': data['start_url'],
+            'kept': data['keep'], 'kept_page_id': expected if kept_page_id is None else kept_page_id,
+            'configuration_sha256': split_finish.configuration_hash(data),
+            'independent_readback': 'VERIFIED', 'functional_verified': False}
+
+
+def stats_result(job, numbers=None):
+    data = job['steps'][0]['payload']
+    return {'status': 'SPLIT_STATS_READ', 'editor_url': data['start_url'],
+            'numbers': numbers if numbers is not None else [
+                {'version': 'A', 'visits': 700, 'sign_ups': 70},
+                {'version': 'B', 'visits': 1234, 'sign_ups': None}],
+            'read_at': '2026-12-22T12:00:00Z', 'source': 'convert_and_flow',
+            'configuration_sha256': split_finish.configuration_hash(data),
+            'independent_readback': 'VERIFIED', 'functional_verified': False}
+
+
+def journal_for(job, result):
+    step = job['steps'][0]
+    return {'fingerprint': runner.sha(json.dumps(job, sort_keys=True)), 'location_id': job['location_id'],
+            'status': 'NEEDS_VERIFICATION', 'current_step': step['id'], 'current_step_status': 'FINISHED',
+            'results': [{'id': step['id'], 'action': step['action'], 'result': result}],
+            'verification_required': [step['id']]}
+
+
+class SplitReplayResultValidation(unittest.TestCase):
+    def test_finish_and_stats_results_validate_and_replay(self):
+        finish, stats = split_jobs()
+        for job, result in ((finish, finish_result(finish)), (stats, stats_result(stats))):
+            step = job['steps'][0]
+            with self.subTest(action=step['action']):
+                self.assertEqual(result, editor_replay._result(step, result, job))
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory, 'state.json')
+                    path.write_text(json.dumps(journal_for(job, result)))
+                    replay = editor_replay.completed_editor_replay(path, job, journal_for(job, result)['fingerprint'])
+                self.assertEqual('NEEDS_VERIFICATION', replay['status'])
+                self.assertEqual([result], [row['result'] for row in replay['results']])
+                self.assertEqual([step['id']], replay['verification_required'])
+
+    def test_kept_version_must_match_the_requested_plan(self):
+        finish, _ = split_jobs()
+        step = finish['steps'][0]
+        self.assertEqual(finish_result(finish), editor_replay._result(step, finish_result(finish), finish))
+        from test_split_finish import inputs as finish_inputs
+        keep_a = runner.validate_job(recipe_cli.compile_recipe('funnels.split_finish', finish_inputs(keep='A')), Path('.'))
+        step_a = keep_a['steps'][0]
+        self.assertEqual(('A', 'CONTROL'), (finish_result(keep_a)['kept'], finish_result(keep_a)['kept_page_id']))
+        self.assertEqual(finish_result(keep_a), editor_replay._result(step_a, finish_result(keep_a), keep_a))
+        with self.assertRaises(runner.Stop):
+            editor_replay._result(step_a, finish_result(keep_a, 'VARIANT'), keep_a)
+        for changes in ({'kept': 'A'}, {'kept_page_id': 'CONTROL'}, {'kept_page_id': 'OTHER'},
+                        {'status': 'SPLIT_VARIANT_SAVED_AND_REOPENED'},
+                        {'editor_url': 'https://app.convertandflow.com/v2/location/LOC/dashboard'},
+                        {'configuration_sha256': '0' * 64}, {'independent_readback': 'REQUIRED'},
+                        {'functional_verified': True}, {'extra': 1}):
+            bad = {**finish_result(finish), **changes}
+            with self.subTest(changes=changes), self.assertRaises(runner.Stop):
+                editor_replay._result(step, bad, finish)
+        missing = {key: value for key, value in finish_result(finish).items() if key != 'kept'}
+        with self.assertRaises(runner.Stop):
+            editor_replay._result(step, missing, finish)
+
+    def test_stats_numbers_must_be_two_readable_version_rows_or_null(self):
+        _, stats = split_jobs()
+        step = stats['steps'][0]
+        for numbers in ([{'version': 'A', 'visits': None, 'sign_ups': None},
+                         {'version': 'B', 'visits': 0, 'sign_ups': 12}],
+                        [{'version': 'A', 'visits': 700, 'sign_ups': 70},
+                         {'version': 'B', 'visits': 1234, 'sign_ups': 112}]):
+            with self.subTest(numbers=numbers):
+                result = stats_result(stats, numbers)
+                self.assertEqual(result, editor_replay._result(step, result, stats))
+        for changes in (
+                {'status': 'SPLIT_FINISHED_AND_REOPENED'},
+                {'source': 'given_by_owner'}, {'source': 'not_counted'},
+                {'read_at': '2026-12-22'}, {'read_at': None},
+                {'configuration_sha256': '0' * 64}, {'independent_readback': 'REQUIRED'},
+                {'functional_verified': True},
+                {'numbers': [{'version': 'A', 'visits': 1, 'sign_ups': 1}]},
+                {'numbers': [{'version': 'B', 'visits': 1, 'sign_ups': 1},
+                             {'version': 'A', 'visits': 1, 'sign_ups': 1}]},
+                {'numbers': [{'version': 'A', 'visits': -1, 'sign_ups': 1},
+                             {'version': 'B', 'visits': 1, 'sign_ups': 1}]},
+                {'numbers': [{'version': 'A', 'visits': True, 'sign_ups': 1},
+                             {'version': 'B', 'visits': 1, 'sign_ups': 1}]},
+                {'numbers': [{'version': 'A', 'visits': '700', 'sign_ups': 1},
+                             {'version': 'B', 'visits': 1, 'sign_ups': 1}]},
+                {'numbers': [{'version': 'A', 'visits': 1, 'sign_ups': 1, 'extra': 1},
+                             {'version': 'B', 'visits': 1, 'sign_ups': 1}]},
+                {'extra': 1}):
+            bad = {**stats_result(stats), **changes}
+            with self.subTest(changes=changes), self.assertRaises(runner.Stop):
+                editor_replay._result(step, bad, stats)
+        missing = {key: value for key, value in stats_result(stats).items() if key != 'read_at'}
+        with self.assertRaises(runner.Stop):
+            editor_replay._result(step, missing, stats)
+
+    def test_replay_refuses_a_tampered_split_journal(self):
+        finish, stats = split_jobs()
+        for job, result in ((finish, finish_result(finish)), (stats, stats_result(stats))):
+            step = job['steps'][0]
+            journal = journal_for(job, {**result, 'configuration_sha256': '0' * 64})
+            with self.subTest(action=step['action']), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory, 'state.json')
+                path.write_text(json.dumps(journal))
+                with self.assertRaises(runner.Stop):
+                    editor_replay.completed_editor_replay(path, job, journal['fingerprint'])
 
 
 if __name__=='__main__':unittest.main()

@@ -22,6 +22,7 @@ EXIT CODES:
 """
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -33,6 +34,8 @@ sys.path.insert(0, str(HERE))
 
 import ad_build_check as abc  # noqa: E402
 import ad_director as ad      # noqa: E402
+import build_ad_text_doc as btd  # noqa: E402
+import build_plai_brief as bpb   # noqa: E402
 
 AF_COVERAGE = HERE / "working" / "af-coverage.json"
 
@@ -61,6 +64,11 @@ _PRIMARY_TEXTS = [
     f'  {i + 1}. “Your café” ☕ — here’s the next step.\n\nSecond paragraph.  '
     for i in range(10)
 ]
+_HEADLINES = [f"Headline {i + 1}: plan your next step" for i in range(10)]
+
+
+def _image_sha(i: int) -> str:
+    return hashlib.sha256(f"ad{i}".encode("utf-8")).hexdigest()
 
 
 def _good_qc(maker: str, grader: str, session_id: str = "sess-default") -> dict:
@@ -96,6 +104,10 @@ def _good(rd: Path) -> None:
         "brief_complete": True,
         "job_id": "fbad-good-001",
         "show_name": "A Real Show",
+        "client_id": "client-a",
+        "location_id": "loc",
+        "promise_id": "promise-1",
+        "goal": "Registrations",
         "audience_profile_ref": "working/inputs/audience.md",
         "money_ceiling_usd": 5.0,
         "estimated_cost_usd": 0.65,
@@ -137,7 +149,7 @@ def _good(rd: Path) -> None:
     _write(rd, "working/s3-headlines.md", "# 10 headlines (fixture)\n")
     _write(rd, "working/checkpoints/s3-receipt.json", {
         "headline_count": 10,
-        "headlines": [{"shape": abc.HEADLINE_SHAPES_LOCKED[i % 4], "text": f"Headline {i + 1}"}
+        "headlines": [{"shape": abc.HEADLINE_SHAPES_LOCKED[i % 4], "text": _HEADLINES[i]}
                       for i in range(10)],
     })
     # S4 image prompts
@@ -153,7 +165,8 @@ def _good(rd: Path) -> None:
         "image_count": 10,
         "images": [{"kie_task_id": f"a27542cb60343417e562afc2be65da{i:02d}",
                     "width": 1500, "height": 1500,
-                    "model": "gpt-image-2-6/sunburst-text-to-image", "would_cross": False}
+                    "model": "gpt-image-2-6/sunburst-text-to-image", "would_cross": False,
+                    "sha256": _image_sha(i)}
                    for i in range(10)],
         "_pad": _PAD * 2,
     })
@@ -165,38 +178,40 @@ def _good(rd: Path) -> None:
         "layer2": [{"name": "Audiobooks", "resolved": True, "meta_id": "6003123299417"}],
         "layer3": [{"name": "Self improvement", "resolved": True, "meta_id": "6002868910910"}],
     }
-    _write(rd, "working/checkpoints/s6-targeting.json", {
-        "groups": [copy.deepcopy(group) for _ in range(3)],
-    })
+    groups = []
+    for name in ("Core fans", "Warm listeners", "Book writers"):
+        g = copy.deepcopy(group)
+        g["name"] = name
+        groups.append(g)
+    _write(rd, "working/checkpoints/s6-targeting.json", {"groups": groups})
     _write(rd, "working/checkpoints/s6-targeting-brief.md", "# targeting brief (fixture)\n")
-    # S7 deliver
+    # S7 deliver — external delivery proof (idx, hosted URL in this location, HTTP 200,
+    # media id and the exact digest of the image receipt) plus the approved handoff inputs.
     _write(rd, "working/checkpoints/s7-deliver-receipt.json", {
         "counts": {"selection": 10, "bodies": 10, "headlines": 10,
                    "prompts": 10, "images": 10},
-        "delivered": [{"image_url": f"https://storage.googleapis.com/msgsndr/loc/ad{i}.png",
-                       "http_status": 200} for i in range(10)],
-        "adtext_block_pairs": 10,
-        "adtext_matches_copy": True,
+        "delivered": [{"idx": i, "image_url": f"https://storage.googleapis.com/msgsndr/loc/ad{i}.png",
+                       "http_status": 200, "file_id": f"file-{i}", "sha256": _image_sha(i)}
+                      for i in range(10)],
         "campaign_id": "fbad-good-001",
-        "_pad": _PAD * 2,
-    })
-    _write(rd, "working/s7-plai-brief.json", {
-        "campaign_name": "A Real Show — guest recruit",
-        "objective": "OUTCOME_TRAFFIC",
-        "image_links": [f"https://storage.googleapis.com/msgsndr/loc/ad{i}.png"
-                        for i in range(10)],
-        "primary_texts": _PRIMARY_TEXTS,
-        "headlines": ["headline " + str(i) for i in range(10)],
-        "targeting_groups": [group["name"]],
+        "client_id": "client-a", "location_id": "loc", "promise_id": "promise-1",
+        "goal": "Registrations", "objective": "OUTCOME_LEADS",
         "placements": ["facebook_feed", "instagram_feed"],
         "destination_url": "https://example-show.com/apply",
+        "destination_ref": "class-main-step", "usage_rights_ref": "usage-approved-1",
         "_pad": _PAD * 2,
     })
-    # PUBLISH
+    # The ad-text document and the PLAI brief are built together from the shared records.
+    btd.build(rd)
+    bpb.build(rd, "A Real Show — guest recruit")
+    # PUBLISH: a signed approval bound to the exact approved content.
+    handoff = abc.compose_handoff(rd)
+    digest = abc.handoff_content_digest(handoff["records"], handoff["groups"], handoff["context"])
     _write(rd, "working/checkpoints/approval-receipt.json", {
         "approved_by": "Owner Name",
         "approval_received_at": "2026-06-25T18:00:00-0400",
         "owner_confirmed": True,
+        abc.APPROVAL_CONTENT_FIELD: digest,
     })
     # QC scorecards (Gate A..E) — independent (grader != maker), graders are REGISTERED
     # role slugs, and each grader_session_id ties back to the ledger's qc_sessions[].
@@ -433,6 +448,63 @@ def _bad_plai(rd):
     _write(rd, "working/s7-plai-brief.json", pb)
 
 
+def _bad_plai_headline(rd):
+    _good(rd)
+    pb = _load(rd, "working/s7-plai-brief.json")
+    pb["headlines"][0] = "headline 1"
+    _write(rd, "working/s7-plai-brief.json", pb)
+
+
+def _bad_plai_shuffled(rd):
+    _good(rd)
+    pb = _load(rd, "working/s7-plai-brief.json")
+    pb["headlines"][0], pb["headlines"][1] = pb["headlines"][1], pb["headlines"][0]
+    _write(rd, "working/s7-plai-brief.json", pb)
+
+
+def _bad_plai_targeting(rd):
+    _good(rd)
+    pb = _load(rd, "working/s7-plai-brief.json")
+    pb["targeting_groups"] = ["(derive in PLAI from the targeting brief)"]
+    _write(rd, "working/s7-plai-brief.json", pb)
+
+
+def _bad_plai_objective(rd):
+    _good(rd)
+    pb = _load(rd, "working/s7-plai-brief.json")
+    pb["objective"] = "OUTCOME_TRAFFIC"
+    _write(rd, "working/s7-plai-brief.json", pb)
+
+
+def _bad_plai_placements(rd):
+    _good(rd)
+    pb = _load(rd, "working/s7-plai-brief.json")
+    pb["placements"] = ["facebook_feed"]
+    _write(rd, "working/s7-plai-brief.json", pb)
+
+
+def _bad_plai_delivery(rd):
+    _good(rd)
+    r = _load(rd, "working/checkpoints/s7-deliver-receipt.json")
+    r["delivered"][0]["http_status"] = 500
+    _write(rd, "working/checkpoints/s7-deliver-receipt.json", r)
+
+
+def _bad_adtext_missing_doc(rd):
+    _good(rd)
+    r = _load(rd, "working/checkpoints/s7-deliver-receipt.json")
+    (rd / r["adtext_doc_path"]).unlink()
+
+
+def _bad_adtext_swapped(rd):
+    _good(rd)
+    pb = _load(rd, "working/s7-plai-brief.json")
+    r = _load(rd, "working/checkpoints/s7-deliver-receipt.json")
+    p = rd / r["adtext_doc_path"]
+    text = p.read_text()
+    p.write_text(text.replace(pb["primary_texts"][0], pb["primary_texts"][1], 1))
+
+
 def _bad_board(rd):
     _good(rd)
     r = _load(rd, "working/checkpoints/s7-deliver-receipt.json")
@@ -535,7 +607,15 @@ CASES = [
     ("AF-FBAD-FANOUT", "_chk_fanout", _bad_fanout, _good),
     ("AF-FBAD-GHL-URL", "_chk_ghl_url", _bad_ghl_url, _good),
     ("AF-FBAD-ADTEXT-DOC", "_chk_adtext_doc", _bad_adtext, _good),
+    ("AF-FBAD-ADTEXT-DOC", "_chk_adtext_doc", _bad_adtext_missing_doc, _good),
+    ("AF-FBAD-ADTEXT-DOC", "_chk_adtext_doc", _bad_adtext_swapped, _good),
     ("AF-FBAD-PLAI-FIELDS", "_chk_plai_fields", _bad_plai, _good),
+    ("AF-FBAD-PLAI-FIELDS", "_chk_plai_fields", _bad_plai_headline, _good),
+    ("AF-FBAD-PLAI-FIELDS", "_chk_plai_fields", _bad_plai_shuffled, _good),
+    ("AF-FBAD-PLAI-FIELDS", "_chk_plai_fields", _bad_plai_targeting, _good),
+    ("AF-FBAD-PLAI-FIELDS", "_chk_plai_fields", _bad_plai_objective, _good),
+    ("AF-FBAD-PLAI-FIELDS", "_chk_plai_fields", _bad_plai_placements, _good),
+    ("AF-FBAD-PLAI-FIELDS", "_chk_plai_fields", _bad_plai_delivery, _good),
     ("AF-FBAD-BOARD", "_chk_board", _bad_board, _good),
     ("AF-FBAD-PACKAGE-QC", "_chk_package_qc", _bad_package_qc, _good),
     ("AF-FBAD-QC-INDEPENDENCE", "_chk_qc_independence", _bad_independence, _good),
@@ -626,9 +706,10 @@ def _probe_plai_copy_transfer():
         brief = _load(rd, brief_path)
         if brief.get("primary_texts") != _PRIMARY_TEXTS or abc._chk_plai_fields(rd):
             failures.append("PLAI brief did not export all 10 exact ordered S2 texts.")
-        if brief.get("headlines") != [f"Headline {i + 1}" for i in range(10)]:
-            failures.append("PLAI brief changed the existing S3 headline transfer.")
-        if brief.get("image_links") != [d["image_url"] for d in abc._s7_receipt(rd)["delivered"]]:
+        if brief.get("headlines") != _HEADLINES:
+            failures.append("PLAI brief did not copy the ten exact S3 headlines in order.")
+        if brief.get("image_links") != [d["image_url"] for d in
+                                        sorted(abc._s7_receipt(rd)["delivered"], key=lambda d: d["idx"])]:
             failures.append("PLAI brief changed the existing S7 image order.")
 
         for label, values in [
@@ -655,6 +736,62 @@ def _probe_plai_copy_transfer():
             proc = subprocess.run(cli, capture_output=True, text=True)
             if proc.returncode == 0 or (rd / brief_path).exists():
                 failures.append(f"PLAI brief CLI did not fail closed for {label}.")
+    return failures
+
+
+def _probe_plai_handoff():
+    """F15: shared creative record, external delivery proof, count-only refusal and signed
+    PUBLISH before handoff."""
+    failures = []
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+
+        rd = _mk_run(tmp)
+        _good(rd)
+        ins = abc.inspect_plai_handoff(rd)
+        if not ins["can_submit"] or not ins["external_delivery"]["proved"]:
+            failures.append(f"F15: valid run inspection not submittable: {ins['problems'][:1]}")
+        if len(ins["comparisons"]) != 10 or not all(c["match"] for c in ins["comparisons"]):
+            failures.append("F15: valid run does not compare ten matching creative records.")
+        if not ins["publish"]["signed"] or not ins["publish"]["bound_to_content"]:
+            failures.append("F15: valid run did not record a signed, content-bound PUBLISH approval.")
+        result = bpb.handoff(rd)
+        if not result.get("handoff") or not (rd / "working/s7-plai-handoff.json").is_file():
+            failures.append(f"F15: handoff did not run on a valid approved run: {result}")
+
+        rd = _mk_run(tmp)
+        _good(rd)
+        (rd / "working/checkpoints/approval-receipt.json").unlink()
+        result = bpb.handoff(rd)
+        if result.get("handoff") or (rd / "working/s7-plai-handoff.json").exists():
+            failures.append("F15: handoff ran without a signed PUBLISH approval.")
+        if abc.inspect_plai_handoff(rd)["can_submit"]:
+            failures.append("F15: inspection allowed submit without signed PUBLISH.")
+
+        rd = _mk_run(tmp)
+        _good(rd)
+        s3 = _load(rd, "working/checkpoints/s3-receipt.json")
+        s3["headlines"][0]["text"] = "Headline 1: edited after approval"
+        _write(rd, "working/checkpoints/s3-receipt.json", s3)
+        btd.build(rd)
+        bpb.build(rd, "A Real Show — guest recruit")
+        result = bpb.handoff(rd)
+        if result.get("handoff") or (rd / "working/s7-plai-handoff.json").exists():
+            failures.append("F15: handoff ran after the approved copy was edited (approval not invalidated).")
+
+        rd = _mk_run(tmp)
+        _good(rd)
+        (rd / "working/s5-images").mkdir(parents=True, exist_ok=True)
+        (rd / "working/s5-images/ad0.png").write_bytes(b"\x89PNG\r\n\x1a\nlocal-only")
+        r = _load(rd, "working/checkpoints/s7-deliver-receipt.json")
+        r["success"] = True
+        r["delivered"][0]["http_status"] = 0
+        _write(rd, "working/checkpoints/s7-deliver-receipt.json", r)
+        ins = abc.inspect_plai_handoff(rd)
+        if ins["external_delivery"]["proved"] or ins["can_submit"]:
+            failures.append("F15: local file or success flag was treated as external delivery proof.")
+        if "AF-FBAD-PLAI-FIELDS" not in abc._chk_plai_fields(rd):
+            failures.append("F15: PLAI field check accepted a delivery without external proof.")
     return failures
 
 
@@ -703,6 +840,7 @@ def main():
 
     failures.extend(_probe_kie_credit_body_code())
     failures.extend(_probe_plai_copy_transfer())
+    failures.extend(_probe_plai_handoff())
 
     AF_COVERAGE.parent.mkdir(parents=True, exist_ok=True)
     AF_COVERAGE.write_text(json.dumps({"triggered": sorted(triggered)}, indent=2))

@@ -7,7 +7,7 @@ else:
     from skill6_playwright import Stop
 
 
-COMMON = {'location_id', 'location_name', 'start_url', 'auth_activation', 'publish'}
+COMMON = {'location_id', 'location_name', 'start_url', 'auth_activation', 'publish', 'plain_names'}
 CONTAINER = {'container_name', 'page_name', 'path', 'file', 'marker', 'code_id', 'seo', 'placement'}
 CODE = {'file', 'marker', 'code_id', 'append', 'element_id', 'expected_name', 'section_id', 'seo', 'placement'}
 CHECKOUT = {'page_id', 'step_id', 'component_id', 'tab_id', 'frame_name', 'adapter_capture',
@@ -40,6 +40,10 @@ FIELDS = {
     'funnels.split_variant': {'funnel_id', 'step_id', 'funnel_name', 'page_name', 'step_url',
         'control_page_id', 'expected_variant_id', 'allow_creation', 'expected_control_traffic',
         'control_traffic', 'expected_active', 'active', 'traffic_change_authorized'},
+    'funnels.split_finish': {'funnel_id', 'step_id', 'funnel_name', 'page_name', 'step_url',
+        'control_page_id', 'variant_page_id', 'keep', 'loser_stored_sha256', 'capture_file'},
+    'funnels.split_stats': {'funnel_id', 'step_id', 'funnel_name', 'page_name', 'step_url',
+        'control_page_id', 'variant_page_id', 'capture_file'},
 }
 REQUIRED = {
     **{name: {'container_name', 'page_name', 'path'} for name in ('funnels.create', 'funnels.add_page', 'websites.create', 'websites.add_page')},

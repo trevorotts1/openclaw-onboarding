@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "description": "Starting values for F46's four named alerts and its 30-minute stuck-stage check. One measure per alert.",
+  "page_error_spike": {
+    "failures": 3,
+    "of_last": 5
+  },
+  "tracking_stopped": {
+    "minutes_without_tracking_event": 60
+  },
+  "slow_page": {
+    "seconds": 4,
+    "checks_in_a_row": 3
+  },
+  "disconnected": {
+    "checks_in_a_row": 2
+  },
+  "stuck_stage": {
+    "minutes": 30
+  }
+}

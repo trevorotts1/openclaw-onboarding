@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "id": "W01",
+  "name": "Web capture",
+  "channels": ["web_form"],
+  "trigger": {
+    "type": "contact_tag",
+    "title": "Tag Added",
+    "field": "tagsAdded",
+    "source": "hidden_tags_field",
+    "source_field": "Tags",
+    "value": "ufa-{page_key}-{version}"
+  },
+  "restrictions": {
+    "by_page": "Only the page whose form wrote the version tag.",
+    "by_form": "Only the form copy built for that page and that version; any other form is rejected.",
+    "by_channel": ["web_form"]
+  },
+  "steps": [
+    {
+      "id": "hand-to-intake",
+      "type": "webhook",
+      "name": "Hand the sign-up to the shared intake",
+      "attributes": {"method": "POST", "url": "{intake_webhook}", "customData": [], "headers": []}
+    }
+  ],
+  "stops": [
+    "Reject any other form and any test send.",
+    "A missing visit reference means an unknown source, not a lost registration."
+  ]
+}

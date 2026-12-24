@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0",
+  "id": "W05",
+  "name": "Booking and attendance",
+  "channels": ["calendar_booking", "appointment_update"],
+  "triggers": [
+    {"type": "customer_booked_appointment", "title": "Customer Booked Appointment", "restrict_to": "selected_calendar"},
+    {"type": "appointment_update", "title": "AppointmentUpdate", "restrict_to": "selected_calendar"}
+  ],
+  "restrictions": {
+    "by_source": "One integration per source; only appointments of the selected calendar are followed.",
+    "by_channel": ["calendar_booking", "appointment_update"]
+  },
+  "steps": [
+    {
+      "id": "set-event-start",
+      "type": "set_event_start",
+      "name": "Set the appointment start before relative waits",
+      "attributes": {"required": ["event_id", "starts_at", "zone"]}
+    },
+    {
+      "id": "record-booking",
+      "type": "webhook",
+      "name": "Record the confirmed booking",
+      "attributes": {"method": "POST", "url": "{events_webhook}", "event": "appointment.booked",
+                     "fields": ["calendar_id", "booking_source", "booking_record_id", "contact_id", "event_id"]}
+    },
+    {
+      "id": "reuse-owner",
+      "type": "reuse_assigned_owner",
+      "name": "Reuse the owner already assigned to this contact",
+      "attributes": {"fallback": "event_owner"}
+    },
+    {
+      "id": "send-confirmation",
+      "type": "send_now",
+      "name": "Send the booking confirmation",
+      "attributes": {"respect_consent": true, "respect_stop": true, "respect_quiet_hours": true,
+                     "zone": "recipient", "never_for_test": true}
+    },
+    {
+      "id": "remind-24h",
+      "type": "wait_until",
+      "name": "Send the 24 hour reminder",
+      "attributes": {"anchor": "event_start", "offset_minutes": 1440, "respect_consent": true,
+                     "respect_stop": true, "respect_quiet_hours": true, "zone": "recipient",
+                     "never_after_event": true, "never_for_test": true, "cancel_on": ["cancelled", "rescheduled"]}
+    },
+    {
+      "id": "remind-1h",
+      "type": "wait_until",
+      "name": "Send the 1 hour reminder",
+      "attributes": {"anchor": "event_start", "offset_minutes": 60, "respect_consent": true,
+                     "respect_stop": true, "respect_quiet_hours": true, "zone": "recipient",
+                     "never_after_event": true, "never_for_test": true, "cancel_on": ["cancelled", "rescheduled"]}
+    },
+    {
+      "id": "read-attendance",
+      "type": "read_attendance_source",
+      "name": "Read attendance from a source separate from booking",
+      "attributes": {"separate_from_booking": true, "unknown_when_missing": true, "after": "event_start",
+                     "statuses": ["attended", "missed", "unknown"]}
+    }
+  ],
+  "stops": [
+    "Attendance is never taken from the booking itself: attended and missed come only from a source separate from booking.",
+    "A reschedule cancels the old reminders, anchors new ones to the new start and keeps the same assigned owner.",
+    "A cancelled appointment is never counted as missed; a reminder never runs at or after the event start."
+  ]
+}

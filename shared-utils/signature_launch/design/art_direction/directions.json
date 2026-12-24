@@ -1,0 +1,158 @@
+{
+  "schema": "signature-launch-art-direction/v1",
+  "rule": "Each direction is a recipe for feeling, never for color. A color value or a color name in this file is a defect: every color comes from the client's own brand file.",
+  "directions": [
+    {
+      "id": "editorial-luxe",
+      "name": "Editorial Luxe",
+      "feeling": "A slow page turn through a fine magazine: poised, expensive, in no hurry.",
+      "suits_styles": ["A", "C"],
+      "fonts": {
+        "display": ["Playfair Display", "Bodoni Moda"],
+        "body": ["Source Sans 3", "Lora"],
+        "accent": ["Jost", "Tenor Sans"]
+      },
+      "shape_language": "Tall rectangles, hairline rules and offset frames, with large headlines set off center.",
+      "density": "airy",
+      "photo_treatments": ["overlay-light", "break-the-frame", "card-overlaps-photo", "caption-over-photo"],
+      "motion": "soft",
+      "fits": "Premium services, beauty, fashion, weddings and other high-end offers sold on taste.",
+      "avoid": ["crowded rows of small cards", "heavy shadows", "more than one script line on a screen"],
+      "look_words": ["editorial", "luxe", "luxury", "magazine", "elegant", "fashion", "refined", "chic", "couture", "sophisticated", "masthead"],
+      "audience_words": ["luxury", "premium", "high end", "exclusive", "fashion", "beauty", "skincare", "bride", "bridal", "wedding", "jewelry", "interior design", "stylist", "boutique", "affluent", "high ticket"]
+    },
+    {
+      "id": "bold-stage",
+      "name": "Bold Stage",
+      "feeling": "House lights down, one voice, one spotlight: big, certain and full of drive.",
+      "suits_styles": ["A", "C", "B"],
+      "fonts": {
+        "display": ["Bebas Neue", "Anton"],
+        "body": ["Barlow", "Work Sans"],
+        "accent": ["Oswald", "Barlow Condensed"]
+      },
+      "shape_language": "One oversized shape per section, full-width bands and a hard jump in scale between headline and text.",
+      "density": "dense",
+      "photo_treatments": ["overlay-dark-scrim", "band-over-texture", "break-the-frame", "section-intersect"],
+      "motion": "lively",
+      "fits": "Speakers, live events, challenges and offers that ask people to act now.",
+      "avoid": ["thin type at small sizes", "long paragraphs in capitals", "two loud sections in a row"],
+      "look_words": ["bold", "stage", "loud", "dramatic", "high contrast", "spotlight", "concert", "oversized", "powerful", "theatrical"],
+      "audience_words": ["speaker", "keynote", "conference", "summit", "live event", "workshop", "challenge", "bootcamp", "sales team", "salespeople", "ambitious", "performer", "motivation", "on stage"]
+    },
+    {
+      "id": "warm-community",
+      "name": "Warm Community",
+      "feeling": "A kitchen table with one more chair pulled up: friendly, easy and glad you came.",
+      "suits_styles": ["B", "C"],
+      "fonts": {
+        "display": ["Fredoka", "Baloo 2"],
+        "body": ["Nunito", "Figtree"],
+        "accent": ["Quicksand", "Lexend"]
+      },
+      "shape_language": "Circles, pills and soft curves, with groups of faces close together.",
+      "density": "balanced",
+      "photo_treatments": ["mask-circle", "mask-pill", "card-overlaps-photo", "band-light-field"],
+      "motion": "soft",
+      "fits": "Parents, families, clubs, beginners and groups where belonging is part of the offer.",
+      "avoid": ["empty rooms with nobody in them", "stiff posed portraits", "sharp angled cuts"],
+      "look_words": ["warm", "community", "friendly", "welcoming", "cozy", "playful", "homey", "inviting", "handmade", "cheerful", "rounded"],
+      "audience_words": ["community", "communities", "mom", "mother", "dad", "parent", "family", "families", "kid", "children", "neighbor", "neighborhood", "membership", "teacher", "beginner", "caregiver", "volunteer", "nonprofit", "sisterhood"]
+    },
+    {
+      "id": "modern-authority",
+      "name": "Modern Authority",
+      "feeling": "The advisor who answers in one sentence: clear, current and sure of the facts.",
+      "suits_styles": ["C", "A"],
+      "fonts": {
+        "display": ["Sora", "Space Grotesk"],
+        "body": ["IBM Plex Sans", "DM Sans"],
+        "accent": ["IBM Plex Mono", "Manrope"]
+      },
+      "shape_language": "A strict grid, aligned edges, thin rules and numbered rows.",
+      "density": "balanced",
+      "photo_treatments": ["overlay-light", "band-light-field", "section-intersect", "split"],
+      "motion": "soft",
+      "fits": "Consultants, founders, executives and professional firms selling judgment and results.",
+      "avoid": ["decorative script type", "stock office scenes", "icons standing in for words"],
+      "look_words": ["modern", "authority", "clean", "corporate", "professional", "structured", "sleek", "minimal", "minimalist", "crisp", "trusted"],
+      "audience_words": ["executive", "consultant", "advisor", "corporate", "founder", "startup", "b2b", "agency", "agencies", "software", "finance", "financial", "investor", "accountant", "attorney", "lawyer", "business owner", "leadership team", "career", "paying client"]
+    },
+    {
+      "id": "quiet-wellness",
+      "name": "Quiet Wellness",
+      "feeling": "A long breath out: calm, gentle and unhurried, with room around every thought.",
+      "suits_styles": ["B", "C", "A"],
+      "fonts": {
+        "display": ["Cormorant Garamond", "Marcellus"],
+        "body": ["Mulish", "Karla"],
+        "accent": ["Raleway", "Josefin Sans"]
+      },
+      "shape_language": "Wide margins, long low horizons and one gentle curve per section.",
+      "density": "airy",
+      "photo_treatments": ["band-light-field", "overlay-light", "mask-arch", "caption-over-photo"],
+      "motion": "soft",
+      "fits": "Wellness, therapy, rest, nutrition and healing offers for people who are worn out.",
+      "avoid": ["countdown pressure", "busy photos behind words", "stacked calls to action"],
+      "look_words": ["quiet", "wellness", "calm", "serene", "soft", "gentle", "airy", "peaceful", "spa", "zen", "natural", "organic", "soothing"],
+      "audience_words": ["wellness", "calm", "stress", "stressed", "anxiety", "anxious", "burnout", "burned out", "exhausted", "sleep", "yoga", "meditation", "mindfulness", "healing", "therapy", "therapist", "self care", "nutrition", "breathwork", "grief"]
+    },
+    {
+      "id": "faith-and-purpose",
+      "name": "Faith and Purpose",
+      "feeling": "Morning light through a tall window: hopeful, reverent and meant for something.",
+      "suits_styles": ["C", "A", "B"],
+      "fonts": {
+        "display": ["Cinzel", "Fraunces"],
+        "body": ["Spectral", "Nunito Sans"],
+        "accent": ["Montserrat", "Cabin"]
+      },
+      "shape_language": "Tall upright shapes, a clear center line and one quiet mark of ornament.",
+      "density": "airy",
+      "photo_treatments": ["overlay-light", "mask-arch", "band-light-field", "overlay-dark-scrim"],
+      "motion": "soft",
+      "fits": "Churches, ministries, faith-led teachers and offers built around a calling.",
+      "avoid": ["religious symbols the client did not supply", "guilt or fear in the pictures", "party energy"],
+      "look_words": ["faith", "purpose", "reverent", "hopeful", "uplifting", "sacred", "sanctuary", "church", "inspirational", "stained glass"],
+      "audience_words": ["faith", "faith community", "church", "church leader", "ministry", "ministries", "pastor", "christian", "bible", "prayer", "gospel", "believer", "congregation", "devotional", "spiritual", "worship", "purpose", "god"]
+    },
+    {
+      "id": "street-energy",
+      "name": "Street Energy",
+      "feeling": "A block party poster still wet from the press: fast, loud and proud of where it is from.",
+      "suits_styles": ["C", "A"],
+      "fonts": {
+        "display": ["Kanit", "Syne"],
+        "body": ["Archivo", "Rubik"],
+        "accent": ["Chakra Petch", "Permanent Marker"]
+      },
+      "shape_language": "Poster blocks, overlaps, tilted labels and type that runs to the edge.",
+      "density": "dense",
+      "photo_treatments": ["overlay-dark-scrim", "break-the-frame", "band-over-texture", "mask-diagonal"],
+      "motion": "lively",
+      "fits": "Music, streetwear, sport, youth and creator offers with a scene behind them.",
+      "avoid": ["borrowed slang the client does not use", "polite centered layouts", "clip-art graffiti"],
+      "look_words": ["street", "energy", "urban", "graffiti", "gritty", "edgy", "raw", "poster", "sticker", "hip hop", "sneaker", "skate", "collage"],
+      "audience_words": ["streetwear", "sneaker", "hip hop", "music", "musician", "producer", "rapper", "dancer", "dj", "youth", "teen", "gen z", "creator", "skater", "gamer", "gaming", "nightlife", "barber", "gym", "athlete", "boxing", "food truck"]
+    },
+    {
+      "id": "heritage-classic",
+      "name": "Heritage Classic",
+      "feeling": "A family name over the door for generations: steady, proud and built to last.",
+      "suits_styles": ["A", "C"],
+      "fonts": {
+        "display": ["Libre Caslon Display", "EB Garamond"],
+        "body": ["Libre Baskerville", "Merriweather"],
+        "accent": ["Alegreya Sans", "Libre Franklin"]
+      },
+      "shape_language": "Framed rectangles, double rules, even columns and centered titles used sparingly.",
+      "density": "balanced",
+      "photo_treatments": ["split", "caption-over-photo", "card-overlaps-photo", "overlay-light"],
+      "motion": "none",
+      "fits": "Family businesses, estate and retirement work, museums, schools and crafts with a history.",
+      "avoid": ["trend type", "tilted or cut photos", "anything that moves on its own"],
+      "look_words": ["heritage", "classic", "traditional", "timeless", "vintage", "heirloom", "old world", "letterpress", "established", "stately", "archival"],
+      "audience_words": ["heritage", "legacy", "tradition", "traditional", "generation", "genealogy", "family history", "family business", "history", "estate", "retirement", "retiree", "senior", "alumni", "craftsmanship", "heirloom", "antique", "museum", "veteran", "grandparent"]
+    }
+  ]
+}

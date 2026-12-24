@@ -1759,6 +1759,77 @@
    "dept_owner": "openclaw-maintenance",
    "intent_triggers": [],
    "execution_sops": []
+  },
+  {
+   "skill": "86",
+   "slug": "ultimate-funnel-ai",
+   "name": "ultimate-funnel-ai",
+   "client_facing": true,
+   "description": "Plan, connect, measure and improve an ad-to-outcome campaign.",
+   "departments": [
+    "marketing",
+    "paid-advertisement",
+    "web-development",
+    "funnels",
+    "crm",
+    "graphics"
+   ],
+   "roles": [
+    {
+     "dept": "marketing",
+     "primary": true,
+     "slug": "funnel-strategist"
+    },
+    {
+     "dept": "paid-advertisement",
+     "primary": false,
+     "slug": "facebook-instagram-ad-run-producer"
+    },
+    {
+     "dept": "marketing",
+     "primary": false,
+     "slug": "conversion-copywriter"
+    },
+    {
+     "dept": "web-development",
+     "primary": false,
+     "slug": "landing-page-specialist"
+    },
+    {
+     "dept": "graphics",
+     "primary": false,
+     "slug": "ad-creative-specialist"
+    },
+    {
+     "dept": "crm",
+     "primary": false,
+     "slug": "automation-workflow-specialist"
+    },
+    {
+     "dept": "marketing",
+     "primary": false,
+     "slug": "marketing-analytics-specialist"
+    },
+    {
+     "dept": "web-development",
+     "primary": false,
+     "slug": "conversion-rate-optimization-cro-specialist"
+    },
+    {
+     "dept": "funnels",
+     "primary": false,
+     "slug": "funnel-qa-conversion-verification-specialist"
+    }
+   ],
+   "intent_triggers": [
+    "match my ads to pages and test them",
+    "fill my class and keep improving the campaign",
+    "show which ads brought people who showed up",
+    "improve my ad to booking results"
+   ],
+   "execution_sops": [
+    "funnel-optimization"
+   ]
   }
  ]
 }

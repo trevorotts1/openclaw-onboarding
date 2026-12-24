@@ -1,5 +1,7 @@
 {
   "schema": "skill71-wireframe-build-spec/v1",
+  "layout_line": "LAYOUT — {drawing}",
+  "layout_line_note": "Design system 2 only (intake.json design_system 2): each section's wireframe and mockup prompt carries one LAYOUT line, the drawing text of the section design that the chosen layout (D07, shared-utils/signature_launch/design/recipes) gives that section. A design system 1 run carries none and its prompts are unchanged byte for byte.",
   "purpose": "The wireframe stages' prompt and reference contract. scripts/wireframe_spec.py reads this file; scripts/stage_executor.py composes the build-spec block from it into every desktop-wireframe and mobile-tablet prompt and attaches the style reference it names. Owner reading, 2026-10-19: files 1, 3 and 4 of the Drive wireframes folder are the look to follow; the greyscale Set for Life sheet is not a style target.",
   "style_references": {
     "standard": {

@@ -1,7 +1,7 @@
 ---
 name: blackceo-signature-page
 description: Build, revise, QC, and hand off BlackCEO Signature funnel pages end to end, including Standard or Long-Form copy, font/action planning, desktop/mobile wireframes, visual-direction mockups, image intelligence and prompts, generated-image QC, image maps, responsive HTML, GHL installation/testing, and authorized publishing. Use when a user asks for a BlackCEO Signature landing, signature sales page, opt-in, registration, challenge, booking, squeeze, webinar/event, or comparable focused-conversion page, or asks to apply the BlackCEO page, image, Secret Super Sauce, or visual-direction system. The signature sales page and the signature landing (opt-in) page are the two page kinds of this skill's landing role (`--page-kind sales|opt_in`). Direct-response sales pages (VSL, 8-section main, high-ticket, order-bump asset stacks) belong to Skill 56 `sales-page-assets`.
-version: 1.3.42
+version: 1.3.43
 ---
 
 # BlackCEO Signature Page — Skill 71
@@ -253,3 +253,13 @@ For onboarding-repo integration, read `REPO-INTEGRATION.md`. The repo's native-s
 `--break-system-packages`, never create a venv, never tell the client. If the import fails, check with
 `bash update-skills.sh --check` and run the one sanctioned fix from `83-black-friday-launcher`:
 `python3 -m launcher_core.cli dependencies --install`.
+
+## Design system 2 wiring (D16)
+
+Design system 2 is chosen at intake; a run with no design system value is design system 1 and behaves exactly as before. Intake records the switch and its inputs (`scripts/write_intake.py`): `--design-system 2` (or 1), `--traffic-temperature cold|warm|hot` and `--ad-match <ad-match.json>`. For design system 2 the intake carries `brand_flags.layout_thresholds.single_cta_design: true` and the run-local brand file gets the same flag (one button treatment is intended; the old CTA-sameness metric must not punish it).
+
+Run order for a design system 2 page: copy stage -> `python3 ../shared-utils/signature_launch/design/conversion/conversion_plan.py <run_dir>` once (name an approved reassurance sentence with `--reassurance` when the copy has no small line under its buttons) -> D13 assembler (`scripts/assemble_page.py`) -> measured checks (`scripts/validate_design.py`) and conversion check -> the look and this repair loop (`scripts/visual_repair.py`) -> Version B (D15). The conversion plan's `needs` list names what still needs an approved sentence before assembly or look.
+
+The `responsive-html` stage contract now also runs `scripts/validate_design.py`, the D08 conversion check and `scripts/visual_check.py verify`; `ghl-install-test` also runs `scripts/visual_check.py verify --live` on the two live pictures. Each answers "not applicable" and exits 0 for design system 1. A design system 2 page cannot close `responsive-html` without a passing look receipt.
+
+The look is a model's scoring of the page's pictures against `references/visual-standard.md`, with the sight test first and the same Review Receipt v2 either way. `scripts/visual_repair.py <run_dir>` runs at most three rounds: a failed look's named lines and places map to one allowed repair each (swap a section design, move a token one step, re-crop a picture, change a ground, or remake one picture only with a recorded paid-picture approval). Copy is never changed by a repair; after a repair only the failed lines are scored again. After the third failed round the page stops with the exact lines still failing named, the look reads blocked and the board card goes to blocked. Contracts and artifacts: `references/design-system-2.md`, `references/artifact-contracts.md`, `references/qc-contract.md`; the live checks: `references/html-qc-rubric.md`.

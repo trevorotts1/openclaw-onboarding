@@ -46,6 +46,7 @@ MODULES = [
     "test_item_gate.py",
     "test_supplied_size_check.py",
     "test_swarm_runner.py",
+    "test_swarm_runner_session_id.py",
     "test_browser_hygiene.py",
     "test_shipper.py",
     "test_suppress_fixture.py",

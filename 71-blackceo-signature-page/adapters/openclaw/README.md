@@ -35,3 +35,7 @@ One answers file per run (the shared client-intake answers file, written by `sha
 - Never default price, offer name and claims, representation, community or bonus truth, entitlement, or paid-render approval. These pause the build until the client answers.
 
 The adapter changes HOW the client is asked and told, never WHAT the gates enforce.
+
+## The look and repair loop under OpenClaw (D16)
+
+Under OpenClaw an OpenClaw reviewer session does the looking, started in its own session and never the session that built the page. The sight test comes first: the reviewer session reads the word on `sight_test.picture`, runs `scripts/visual_check.py sight-test`, then scores the packet and writes the same Review Receipt v2 files with `scripts/write_review.py`. OpenClaw and claude-nine share the same packet, the same written standard and `scripts/visual_repair.py` (at most three repair rounds; copy never changed; only a recorded paid-picture approval allows one picture to be remade), and the same `item_blocked` / `item_closed` look events.

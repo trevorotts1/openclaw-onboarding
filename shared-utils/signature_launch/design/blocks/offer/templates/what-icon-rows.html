@@ -1,0 +1,14 @@
+<section class="sl-offer" data-block="{{block}}" data-section="{{section}}" data-ground="{{ground}}">
+{{>head}}
+<div class="sl-offer-inner">
+<ul class="sl-offer-list" role="list">
+{{#inclusions}}
+<li class="sl-offer-item">
+<svg class="sl-offer-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="{{icon}}"/></svg>
+{{>entry}}
+</li>
+{{/inclusions}}
+</ul>
+{{>end}}
+</div>
+</section>

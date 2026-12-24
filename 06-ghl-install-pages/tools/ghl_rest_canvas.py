@@ -1280,8 +1280,9 @@ def is_ghl_media_url(src: str, *, extra_hosts: tuple[str, ...] = ()) -> bool:
     the GHL media upload returns) and any ``*.leadconnectorhq.com`` host (the GHL
     services/CDN family), plus any host in ``extra_hosts`` (a sub-account's custom
     media domain). Rejects external hot-links, ``data:`` / ``file:`` placeholders,
-    bare/relative paths, and an arbitrary non-GHL ``storage.googleapis.com`` bucket
-    (the ``/msgsndr/`` path segment is required for the GCS host)."""
+    bare/relative paths, an arbitrary non-GHL ``storage.googleapis.com`` bucket,
+    and any non-https GCS address or one whose path does not start with
+    ``/msgsndr/`` (the first path segment is required for the GCS host)."""
     if not isinstance(src, str) or not src.strip():
         return False
     s = src.strip()
@@ -1299,7 +1300,7 @@ def is_ghl_media_url(src: str, *, extra_hosts: tuple[str, ...] = ()) -> bool:
     if host == GHL_MEDIA_HOST_SUFFIX.lstrip(".") or host.endswith(GHL_MEDIA_HOST_SUFFIX):
         return True
     if host == GHL_MEDIA_GCS_HOST:
-        return GHL_MEDIA_GCS_PATH_MARK in (parsed.path or "")
+        return parsed.scheme == "https" and (parsed.path or "").startswith(GHL_MEDIA_GCS_PATH_MARK)
     return False
 
 
