@@ -570,6 +570,86 @@ class Writing(unittest.TestCase):
         self.assertEqual(build([bad], owner="Send other pictures.")[:2], ("Send other pictures.", 1), "nobody writes when only the owner can help")
         self.assertEqual(build([good])[1:], (1, []))
 
+    def test_a_job_cut_off_again_and_again_still_ends_after_two_rewrites(self):
+        """Each computer finds only what the one before it had kept when its time was up: Skill 71's own runner is cut while the writer works."""
+        import shutil
+        import subprocess
+
+        bad = [rig.look_doc("failed", failing_lines=[("doubts_answered", "The same line stands under every button.")])] * 3
+
+        class Host(rig.ScriptedSkill71Host):
+            writes_pages = True
+
+            def _child(self, argv, environment, folder, input_text, timeout_seconds):
+                name, run = Path(argv[1]).name, Path(folder or self.folder)
+                if name in ("desk.py", "conversion_plan.py"):
+                    if argv[2] == "look":
+                        desk.write(run / "writing/look-repair.json", {"owner": "", "defects": f"Look {argv[5]}.\n- The same line\n- Another"})
+                    return self._answer(0)
+                if name == "visual_repair.py":
+                    self.did.append("look")
+                    if self.cut_at == "LOOKING":
+                        shutil.copytree(run, self.kept)
+                        self.cut_at = None  # what this computer still does after its time was up, nobody gets
+                if name == "swarm_runner.py":
+                    state = run / "private/runner-state.json"
+                    told = (desk.read(state).get("nodes") or {}).get("copy:work:stage", {}).get("retry_context", "")
+                    self.did.append(told)
+                    if self.cut_at and self.cut_at in told:
+                        copies = [sys.executable, "-c", "import shutil, sys; shutil.copytree(*sys.argv[1:])", str(run), str(self.kept)]
+                        done = subprocess.run([sys.executable, str(SKILL_71 / "scripts/swarm_runner.py"), str(run), "--stages", "copy,font-action-plan",
+                                               "--runtime", "generic-shell", "--worker-cmd", " ".join(f"'{one}'" for one in copies)],
+                                              capture_output=True, text=True, timeout=120)
+                        return self._answer(done.returncode, done.stdout + done.stderr)
+                    desk.write(state, {"nodes": {"copy:work:stage": {"status": "done", "attempts": [{}]}}})
+                    desk.write(run / "font-action-plan/font-map.json", {})
+                    return self._answer(0)
+                return super()._child(argv, environment, folder, input_text, timeout_seconds)
+
+        with tempfile.TemporaryDirectory() as folder:
+            computers = []
+
+            def computer(cut_at=None):
+                workspace = Path(folder) / str(len(computers))
+                run = workspace / "runs" / rig.CLIENT / rig.RUN
+                if computers:
+                    shutil.copytree(computers[-1].kept, run)
+                (workspace / "skill71").mkdir(parents=True)
+                host = Host(str(workspace), look_plan=bad)
+                host.did, host.cut_at, host.kept = [], cut_at, workspace / "kept"
+                computers.append(host)
+                adapter = rig.Skill71Adapter(host, rig.stand_ins.StoreStandIn(host=host, now=rig.stand_ins.Clock(),
+                                                                             stage_reporter=rig.stand_ins.StageReporterStandIn()))
+                said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e",
+                        "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(9))}
+                adapter._latest_body = lambda _client, _run, kind: offer(**said) if kind == "offer" else None
+                ended = adapter.handle(rig.page_revision_commands({"page_kind": "opt_in"}))
+                self.assertEqual(host.kept.exists(), bool(cut_at), ended["message"])
+                return host.did, ended, run
+
+            first, second = ("\nLook %d.\n- The same line\n- Another\n" % turn for turn in (0, 1))
+            did = computer(cut_at="Look 0.")[0]
+            self.assertEqual((did[0], did[1], len(did)), ("", "look", 3))
+            did = computer(cut_at="Look 1.")[0]
+            self.assertTrue(did[0].endswith(adapter_module.RETURNED + first), "the writer hears again what it was sent back for")
+            self.assertEqual((did[1], len(did)), ("look", 3))
+            did = computer(cut_at="LOOKING")[0]
+            self.assertTrue(did[0].endswith(adapter_module.RETURNED + second))
+            did, ended, run = computer()
+            self.assertEqual(did, ["", "look"], "both rewrites are used, so this look is the last")
+            self.assertRegex(ended["message"], "The page is not offered, because the look still marks down")
+            self.assertEqual(desk.read(run / adapter_module.LOOK_COUNT), {}, "an ask after the answer starts anew")
+
+            computers.clear()
+            shutil.rmtree(folder)
+            for _ in range(adapter_module.MOST_LOOKS):
+                computer(cut_at="LOOKING")
+            did, ended, run = computer()
+            self.assertEqual(did, [""], "no fourth look at the same words")
+            self.assertEqual(ended["state"], "failed")
+            self.assertIn("the look at it was cut off 3 times before it ended", ended["message"])
+            self.assertEqual(desk.read(run / adapter_module.LOOK_COUNT), {})
+
     def test_a_reviewer_that_stopped_is_asked_once_more_and_its_reason_is_told(self):
         from unittest import mock
 
