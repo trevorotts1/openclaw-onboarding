@@ -15,6 +15,7 @@ const createFromAd = [
   /^(?:turn|convert|make) (?:my|our|this|an|the) ads? into (?:a |an )?(?:text|text message|sms|text me now) (?:campaign|funnel)$/,
   /^(?:(?:create|build|make|set up|start|run|i want|i need|i'd like) )?(?:(?:an|my|our|some|the) )?ads? (?:so|where|that (?:let|lets)) (?:people|customers|leads|prospects) (?:can )?text (?:me|us)(?: now)?$/,
   /^(?:get |have |let |i want |i need |i'd like )(?:people|customers|leads|prospects) (?:to (?:be able to )?)?text (?:me|us) (?:from|through|directly from) (?:my|our|an|the|this) ads?$/,
+  /^(?:build|make|create|set up|start)(?: me)? (?:a |an |the )?(?:landing page|page|site|website) (?:where|so|that) (?:customers|people|leads|prospects|visitors) (?:can )?(?:tap|click) (?:to )?text (?:me|us)(?: now)? (?:from|off|on) (?:my|our|the|this|an|a) ads?$/,
 ];
 
 /**
@@ -62,6 +63,9 @@ export function parseAdToTextIntent(message, inContext = false) {
   if (isNew) name = name.replace(/^new /, '');
   if (isExport) name = name.replace(/ for another ai$/, '').replace(/ (?:playbook|instructions)$/, '');
   if (!id && !isExport) name = name.replace(/ for (?:my|our|this) (?:offer|consultation|business|product|service|event|webinar|book|course)$/, '');
+  // "add to text" and "add the text" are common spoken mishearings of "ad to text".
+  // Accept them only inside a complete command with an explicit action verb.
+  if (!target.test(name)) name = name.replace(/\badd (?:to|the) text\b/, 'ad to text');
   if (!target.test(name)) name = name.replace(/ (?:campaign|project|workspace)$/, '');
   if (!target.test(name) && !(name === '87' && /^(?:run|use|open|start)$/.test(verb))) return null;
   return { verb: isNew ? 'new' : isExport ? 'export' : 'resume', ...(id && { id }) };
