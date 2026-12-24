@@ -164,7 +164,7 @@
         "reference_audio_urls",
         "reference_task_type"
       ],
-      "price_note": "read live (Skill 74 `price --model happywan/video --units SECONDS`); input video seconds are billed too",
+      "price_note": "read live; input video seconds are billed too",
       "source_url": "https://docs.kie.ai/market/happywan/video.md",
       "last_verified_at": "2026-12-23",
       "active": true,
@@ -222,7 +222,7 @@
         "reference_task_type",
         "dynamic_range"
       ],
-      "price_note": "read live (Skill 74 `price --model happywan/video-prime`); input video seconds are billed too",
+      "price_note": "read live",
       "source_url": "https://docs.kie.ai/market/happywan/video-prime.md",
       "last_verified_at": "2026-12-23",
       "active": true,
