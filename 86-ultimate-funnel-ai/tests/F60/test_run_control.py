@@ -87,8 +87,10 @@ class TestRunControl(only.TestWhatOnlyATestWroteBefore):
         self.assertEqual(first, self.ask("approval.act", go))
         # the schedule asks for its weekly report without a version: the owner's yes reaches the sender, which says what is missing
         subprocess.run([sys.executable, "-c", A_WEEK_ON], cwd=entry.ENGINE, env=self.env, check=True, capture_output=True, timeout=300)
-        report, = self.kept("report")
-        asked, = [r for r in self.inbox.requests.values() if r["object_key"] == report["report_id"]]
+        # in a month's first week last month's review is stored beside the week's report, and the owner is asked for the week's only
+        starts = {r["report_id"]: r["period"]["start"] for r in self.kept("report")}
+        asked, = [r for r in self.inbox.requests.values() if r["object_key"] in starts]
+        self.assertEqual(max(starts.values()), starts[asked["object_key"]])
         self.inbox.owner_decides(asked["request_id"])
         self.assertIn("No proven email channel is connected", self.refused("approval.act", {"approval_id": asked["request_id"]}))
 
