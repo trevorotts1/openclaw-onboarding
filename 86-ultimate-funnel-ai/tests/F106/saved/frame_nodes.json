@@ -1,0 +1,147 @@
+{
+  "name": "Demo class file",
+  "lastModified": "2026-12-20T10:00:00Z",
+  "thumbnailUrl": "https://s3.example.com/thumbnail.png",
+  "version": "1234567890",
+  "role": "owner",
+  "editorType": "figma",
+  "linkAccess": "view",
+  "nodes": {
+    "1:2": {
+      "document": {
+        "id": "1:2",
+        "name": "Landing frame",
+        "type": "FRAME",
+        "visible": true,
+        "absoluteBoundingBox": {"x": 0, "y": 0, "width": 1440, "height": 900},
+        "fills": [
+          {"type": "SOLID", "color": {"r": 0.9333, "g": 0.9333, "b": 0.9333, "a": 1}, "opacity": 1, "visible": true},
+          {"type": "SOLID", "color": {"r": 0.0667, "g": 0.1333, "b": 0.2, "a": 1}, "opacity": 1, "visible": true}
+        ],
+        "effects": [{"type": "DROP_SHADOW", "visible": true, "radius": 12}],
+        "children": [
+          {
+            "id": "1:3",
+            "name": "Headline",
+            "type": "TEXT",
+            "visible": true,
+            "absoluteBoundingBox": {"x": 120, "y": 80, "width": 900, "height": 60},
+            "characters": "Outline your book in one evening.",
+            "style": {"fontFamily": "Example Sans", "fontWeight": 700, "fontSize": 48},
+            "fills": [{"type": "SOLID", "color": {"r": 0.0667, "g": 0.1333, "b": 0.2, "a": 1}, "visible": true}]
+          },
+          {
+            "id": "1:4",
+            "name": "Hero picture",
+            "type": "RECTANGLE",
+            "visible": true,
+            "absoluteBoundingBox": {"x": 120, "y": 160, "width": 600, "height": 400},
+            "fills": [
+              {"type": "IMAGE", "imageRef": "imgRef1", "scaleMode": "FILL", "visible": true},
+              {"type": "SOLID", "color": {"r": 0.0667, "g": 0.1333, "b": 0.2, "a": 1}, "visible": true},
+              {"type": "GRADIENT_LINEAR", "gradientStops": [{"position": 0, "color": {"r": 1, "g": 0, "b": 0, "a": 1}}], "visible": true},
+              {"type": "IMAGE", "imageRef": "hiddenRef", "scaleMode": "FILL", "visible": false}
+            ]
+          },
+          {
+            "id": "1:5",
+            "name": "Subhead",
+            "type": "TEXT",
+            "visible": true,
+            "absoluteBoundingBox": {"x": 120, "y": 620, "width": 500, "height": 30},
+            "characters": "Free class on Thursday.",
+            "style": {"fontFamily": "Example Sans", "fontWeight": 400, "fontSize": 20},
+            "fills": [{"type": "SOLID", "color": {"r": 0.9333, "g": 0.9333, "b": 0.9333, "a": 1}, "visible": true}]
+          },
+          {
+            "id": "1:6",
+            "name": "CTA",
+            "type": "TEXT",
+            "visible": true,
+            "absoluteBoundingBox": {"x": 760, "y": 620, "width": 200, "height": 30},
+            "characters": "Save your seat.",
+            "style": {"fontFamily": "Example Serif", "fontWeight": 600, "fontSize": 18},
+            "fills": [{"type": "SOLID", "color": {"r": 0.0667, "g": 0.1333, "b": 0.2, "a": 1}, "visible": true}]
+          },
+          {
+            "id": "1:7",
+            "name": "Hidden note",
+            "type": "TEXT",
+            "visible": false,
+            "absoluteBoundingBox": {"x": 0, "y": 0, "width": 100, "height": 20},
+            "characters": "Do not bring this hidden layer.",
+            "style": {"fontFamily": "Hidden Font", "fontWeight": 400, "fontSize": 12}
+          },
+          {
+            "id": "1:8",
+            "name": "Second picture",
+            "type": "RECTANGLE",
+            "visible": true,
+            "absoluteBoundingBox": {"x": 800, "y": 160, "width": 400, "height": 300},
+            "fills": [{"type": "IMAGE", "imageRef": "imgRef2", "scaleMode": "FIT", "visible": true}]
+          },
+          {
+            "id": "1:9",
+            "name": "Repeat picture",
+            "type": "RECTANGLE",
+            "visible": true,
+            "absoluteBoundingBox": {"x": 800, "y": 500, "width": 120, "height": 80},
+            "fills": [{"type": "IMAGE", "imageRef": "imgRef1", "scaleMode": "FILL", "visible": true}]
+          },
+          {
+            "id": "1:10",
+            "name": "Disabled tint",
+            "type": "RECTANGLE",
+            "visible": true,
+            "absoluteBoundingBox": {"x": 10, "y": 10, "width": 40, "height": 40},
+            "fills": [{"type": "SOLID", "color": {"r": 0, "g": 0, "b": 1, "a": 1}, "opacity": 0, "visible": true}]
+          },
+          {
+            "id": "1:11",
+            "name": "Hidden group",
+            "type": "GROUP",
+            "visible": false,
+            "children": [
+              {
+                "id": "1:12",
+                "name": "Inside hidden",
+                "type": "TEXT",
+                "visible": true,
+                "absoluteBoundingBox": {"x": 10, "y": 10, "width": 100, "height": 20},
+                "characters": "Inside a hidden group.",
+                "style": {"fontFamily": "Hidden Font", "fontWeight": 400, "fontSize": 14}
+              }
+            ]
+          }
+        ]
+      },
+      "components": {},
+      "componentSets": {},
+      "styles": {},
+      "schemaVersion": 0
+    },
+    "9:9": {
+      "document": {
+        "id": "9:9",
+        "name": "Other frame not read",
+        "type": "FRAME",
+        "visible": true,
+        "absoluteBoundingBox": {"x": 0, "y": 0, "width": 800, "height": 600},
+        "fills": [{"type": "SOLID", "color": {"r": 1, "g": 0, "b": 0, "a": 1}, "visible": true}],
+        "children": [
+          {
+            "id": "9:10",
+            "name": "Other text",
+            "type": "TEXT",
+            "visible": true,
+            "absoluteBoundingBox": {"x": 1, "y": 1, "width": 10, "height": 10},
+            "characters": "Another frame's words.",
+            "style": {"fontFamily": "Other Font", "fontWeight": 500, "fontSize": 30}
+          }
+        ]
+      },
+      "components": {},
+      "styles": {}
+    }
+  }
+}

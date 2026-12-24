@@ -1,0 +1,12 @@
+{
+  "error": false,
+  "status": 200,
+  "meta": {
+    "images": {
+      "imgRef1": "https://s3.example.com/pic1.png",
+      "imgRef2": "https://s3.example.com/pic2.png",
+      "unusedRef": "https://s3.example.com/unused.png",
+      "hiddenRef": "https://s3.example.com/hidden.png"
+    }
+  }
+}

@@ -11,6 +11,9 @@ from __future__ import annotations
 import copy
 import hashlib
 
+from ufa.core.contracts import records
+from ufa.releases.history.history import write_note
+
 
 class Skill71WithStoredLook:
     module = "skill71"
@@ -43,11 +46,14 @@ class Skill71WithStoredLook:
         held = body.get("look_receipt") if isinstance(body.get("look_receipt"), dict) else {}
         if not body.get("needs_look") and held.get("status") == "passed":
             return  # the revision already holds a passing look receipt
-        kept = self.store.put("page_revision", {
-            "schema_version": current["schema_version"],
-            **{name: current[name] for name in ("client_id", "workspace_id", "location_id", "run_id")},
-            "kind": "page_revision", "record_id": record_id, "revision": revision + 1,
-            "body": {**copy.deepcopy(body), "look_receipt": receipt, "needs_look": False}})
+        with self.store.transaction(client_id):
+            kept = self.store.put("page_revision", {
+                "schema_version": current["schema_version"],
+                **{name: current[name] for name in ("client_id", "workspace_id", "location_id", "run_id")},
+                "kind": "page_revision", "record_id": record_id, "revision": revision + 1,
+                "body": {**copy.deepcopy(body), "look_receipt": receipt, "needs_look": False}})
+            write_note(self.store, command, record_id, body, revision + 1, records.time_text(self.now()),
+                       f"The look passed on revision {revision}")
         self._move_destination(command, page_key, version, revision, kept["revision"])
 
     def _move_destination(self, command, page_key, version, old, new):

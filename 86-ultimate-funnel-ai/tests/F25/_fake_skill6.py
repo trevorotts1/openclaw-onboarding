@@ -23,6 +23,7 @@ class FakeSkill6:
         self.world = world
         self.requests = []
         self.uploads = []
+        self.closed_pages = ()
         self.page_ids = list(page_ids or ["page-1", "page-2", "page-3", "page-4"])
         self.funnel_ids = dict(funnel_ids or {})
         self.fail_operations = {}   # operation -> (status, reason)
@@ -87,6 +88,13 @@ class FakeSkill6:
                 value = {"url": f"https://media.example.com/{args['name']}", "fileId": f"file-{len(self.uploads)}"}
             elif op == "page_step":
                 value = dict(self.page_step)
+            elif op == "visit":
+                if args["address"] in self.closed_pages:
+                    return _fail("the page answered HTTP 404", "RuntimeError")
+                value = {}
+                for view in ("phone", "desktop"):
+                    value[view] = str(Path(args["folder"]) / f"{view}.png")
+                    Path(value[view]).write_bytes(f"{view} of {args['address']}".encode("utf-8"))
             elif op == "record_ids":
                 value = {"path": args["run_dir"] + "/routing/id-handoff.json",
                          "objects": {"funnel": {"id": args["funnel_id"]},

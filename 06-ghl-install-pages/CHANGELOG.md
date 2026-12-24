@@ -1,3 +1,7 @@
+## [v27.1.124] - 2026-12-24 - Preview links on an account's own link address
+
+- When a page's Preview link points to the account's own link address, Skill 6 asks its host to open that address before it reads the page back (LINKHOST).
+
 ## [v27.1.123] - 2026-12-23 - media address rule, and the 999 edition's version number
 
 - A picture address on `storage.googleapis.com` counts as uploaded only when it is `https` and its path starts with `/msgsndr/` (D13FU1).

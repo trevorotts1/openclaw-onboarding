@@ -259,12 +259,26 @@ class OpenClawHost:
         own = {name: value for name, value in self._settings.items() if name.startswith("OPENCLAW_") and isinstance(value, str)}
         return self.run_child(["openclaw", *argv], environment={**own, **environment}, folder=folder, timeout_seconds=timeout_seconds)
 
+    def _worker_start(self, session, folder):
+        """From OpenClaw 2026.8.1 `agent --local` refuses while the box's Gateway runs, and `agent exec`, new in that
+        version, runs beside it in a session of its own. An older one answers with the help of plain `agent`."""
+        asked = self._openclaw(["agent", "exec", "--help"])
+        if asked["timed_out"] or asked["exit_code"] or "agent exec" in asked["output"]:
+            return ["agent", "exec", "--cwd", folder]  # no answer: the start itself then says what is wrong
+        if "--local" in asked["output"] and "--message-file" in asked["output"]:
+            return ["agent", "--local", "--session-id", session]
+        return None
+
     def _run_a_worker(self, client_id, run_id, role, instructions):
         """One Skill 71 worker session, the way Skill 71 starts its own reviewer. It has ended when this returns."""
         session, folder = f"ufa-{role}-{uuid.uuid4().hex}", self.run_folder(client_id, run_id)
-        kept = self.keep_file(client_id, run_id, f"workers/{session}.md", f"The run folder is {folder}\n\n{instructions}\n".encode("utf-8"))
+        kept = self.keep_file(client_id, run_id, f"workers/{session}.md", f"The run folder is {folder}\nSend no message to anyone.\n\n{instructions}\n".encode("utf-8"))
         named = {"SKILL71_REVIEWER_SESSION": session} if role == "reviewer" else {}
-        done = self._openclaw(["agent", "--local", "--session-id", session, "--message-file", str(self._workspace() / kept)],
+        start = self._worker_start(session, folder)
+        if start is None:
+            return {"session_id": None, "state": "unavailable",
+                    "line": "This box's OpenClaw is too old to start a page worker; update OpenClaw to 2026.8.1 or newer."}
+        done = self._openclaw([*start, "--message-file", str(self._workspace() / kept)],
                               folder=folder, timeout_seconds=WORKER_SECONDS, OPENCLAW_SESSION_ID=session, **named)
         if done["timed_out"] or done["exit_code"]:
             return {"session_id": None, "state": "unavailable",

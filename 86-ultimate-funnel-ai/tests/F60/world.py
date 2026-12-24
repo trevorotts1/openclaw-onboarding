@@ -37,7 +37,7 @@ PROFILE = """**QID:** company_name
 ANSWERS = {"offer_name": "The room where owners grow", "primary_action": "Register", "quality_outcome": "Attended",
            "terms": "Free to join.", "start_date": "2027-02-04", "brand_colour": "#112233"}
 TAGS = {"solo-founders": "solo", "people-chasing-contracts": "contracts", "creators": "creators"}
-SEO = {"title": "The room where owners grow", "description": "One evening for owners.", "keywords": ["owners event"],
+SEO = {"title": "The room where owners grow", "description": "One evening for owners.", "keywords": ["evening class", "outline your", "register"],
        "author": "Example Company"}
 
 

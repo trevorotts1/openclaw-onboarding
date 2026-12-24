@@ -151,7 +151,7 @@
     },
     {
       "id": "steps-two-groups",
-      "drawing": "The intro stands on a very light full-width line-art field; under it the steps are read in two panels side by side, the first few on the opposite ground and the rest outlined on the section's own, one numbering running through both, each number in plain display type with its full words (on a phone one panel follows the other).",
+      "drawing": "The intro stands on a very light full-width line-art field; under it the steps are read in two panels side by side, the first few on the opposite ground and the rest outlined on the section's own, one numbering running through both, each number in plain display type with its full words (on a phone one panel follows the other). A field the page builder draws itself fills the whole section.",
       "grounds": ["ground_light", "ground_dark"],
       "copy": {
         "headline": {"kind": "text", "required": false},
