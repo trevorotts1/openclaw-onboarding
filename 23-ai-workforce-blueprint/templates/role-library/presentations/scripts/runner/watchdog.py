@@ -160,6 +160,17 @@ def _is_terminal(run_dir: Path) -> bool:
     return data.get("state") in ("done", "stopped_by_you")
 
 
+def _terminal_on_disk(run_dir: Path) -> bool:
+    """True only when RUN.json on disk says done or stopped_by_you. A missing file is not terminal
+    here, so starting a twin for a folder still being made keeps working; _is_terminal (the twin
+    and the reboot net) stays stricter."""
+    try:
+        data = json.loads((Path(run_dir) / "RUN.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return data.get("state") in ("done", "stopped_by_you")
+
+
 def _done_count(run_dir: Path) -> int:
     try:
         lines = _ledger.read_lines(Path(run_dir) / _ledger.LEDGER_FILE)
@@ -204,6 +215,8 @@ def start_twin(run_dir: Path, runner_argv: Optional[Sequence[str]] = None, pytho
                check_seconds: Optional[float] = None) -> Optional[subprocess.Popen]:
     """Start a twin for this run if none is alive. Returns the new process, or None when a twin is already there."""
     run_dir = Path(run_dir).resolve()
+    if _terminal_on_disk(run_dir):
+        return None  # a finished or stopped run is never given a twin that could restart it
     if twin_alive(run_dir):
         return None
     argv = [str(python or sys.executable), "-m", "runner.watchdog", "twin", "--run-dir", str(run_dir)]
@@ -233,6 +246,8 @@ class TwinKeeper:
         if not force and self._checked is not None and moment - self._checked < self.check_seconds:
             return False
         self._checked = moment
+        if _terminal_on_disk(self.run_dir):
+            return False
         if twin_alive(self.run_dir):
             return False
         return start_twin(self.run_dir, self.runner_argv, python=self.python) is not None

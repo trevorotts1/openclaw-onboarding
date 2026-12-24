@@ -17,10 +17,12 @@ from pathlib import Path
 
 import pytest
 
-RUNNER = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(RUNNER))
-import safe_width  # noqa: E402
-from safe_width import BUSY_LINE, GB, MB, SafeWidth, hardware_budget  # noqa: E402
+HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE.parents[2]
+RUNNER = SCRIPTS / "runner"
+sys.path[:0] = [str(SCRIPTS), str(HERE)]
+from runner import safe_width  # noqa: E402
+from runner.safe_width import BUSY_LINE, GB, MB, SafeWidth, hardware_budget  # noqa: E402
 
 UNIT = 30 * MB
 
@@ -230,10 +232,10 @@ def test_at67_c_units_in_flight_are_added_back(tmp_path):
 def test_at67_d_the_open_file_allowance_is_raised_at_start(tmp_path):
     code = ("import json, resource, sys; sys.path.insert(0, sys.argv[1]);"
             "resource.setrlimit(resource.RLIMIT_NOFILE, (256, 10240));"
-            "import safe_width; g = safe_width.SafeWidth(saved=sys.argv[2]);"
+            "from runner import safe_width; g = safe_width.SafeWidth(saved=sys.argv[2]);"
             "print(json.dumps([g.report()['open_files_before'], g.report()['open_files_after'],"
             " resource.getrlimit(resource.RLIMIT_NOFILE)[0], g.width]))")
-    out = subprocess.run([sys.executable, "-c", code, str(RUNNER), str(tmp_path / "w.json")],
+    out = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(tmp_path / "w.json")],
                          capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     before, after, really, width = json.loads(out.stdout)

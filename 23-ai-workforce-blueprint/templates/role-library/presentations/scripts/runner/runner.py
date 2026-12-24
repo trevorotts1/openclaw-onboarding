@@ -21,7 +21,10 @@ The provider limit is `provider_limit`: an int, a callable(in_flight) -> room, o
 `room(in_flight)` or `limit()`. A single `writer` or a `writers` object with `writer_for(unit, rung)`
 supplies `given.writer` for bulk, strong and check units; every other kind gets None. `usd_per_credit`
 turns provider credits into dollars for the money guard. Nothing here types a model id, a provider
-limit or a price: they arrive at run time.
+limit or a price: they arrive at run time. `runner_argv` is the exact command that started this
+runner (the real program and the doors pass it); with it, the runner starts its watchdog twin and
+checks it while it runs. Without it -- a Runner built in-process by a test with its own writer --
+no twin is started, as before.
 """
 from __future__ import annotations
 
@@ -143,7 +146,8 @@ class Runner:
                  provider_limit: Any = None, safe_width: Any = None, money: Any = None,
                  usd_per_credit: float = 0.0, clock: Callable[[], float] = time.monotonic,
                  tick_seconds: float = TICK_SECONDS, idle_seconds: float = IDLE_SECONDS,
-                 warn: Optional[Callable[[str], None]] = None) -> None:
+                 warn: Optional[Callable[[str], None]] = None,
+                 runner_argv: Optional[Sequence[str]] = None) -> None:
         self.path = Path(path).resolve()
         if modules is None:
             modules = discover_lanes(lanes_dir)
@@ -158,6 +162,8 @@ class Runner:
         self._tick_seconds, self._idle_seconds = float(tick_seconds), float(idle_seconds)
         self._stop = threading.Event()
         self.warnings: List[str] = []
+        self._runner_argv = [str(part) for part in runner_argv] if runner_argv else None
+        self._twin_keeper = None
         self._warn_out = warn or (lambda line: print(f"WARNING: {line}", file=sys.stderr, flush=True))
         self._warned: set = set()
         self._lane_retry_at: Dict[str, float] = {}
@@ -197,6 +203,8 @@ class Runner:
             self._folder, self._ledger = folder, folder.ledger
             self.run_dir = folder.path
             self.run_id = str(folder.run.get("run") or "")
+            self._attach_writer_sinks()
+            self._after_lock()
             self._prepare_guards()
             if not self._modules:
                 self._warn("No lanes were found for this run, so nothing was started.")
@@ -247,6 +255,80 @@ class Runner:
         self._warn("No cost guess was found in this run folder, so the run goes on and the money guard "
                    "will not ask about cost.")
         return MoneyGuard(0.0, usd_per_credit=self._usd_per_credit)
+
+    # --- the writer's ledger lines and the twin -----------------------------------
+    # ponytail: the sink is set wherever a `sink` attribute is found within three hops of the
+    # writer/writers handed in (client, its BoundWriters, a holder's fields). No new interface.
+
+    def _attach_sink(self, obj: Any, seen: Optional[set] = None, depth: int = 0) -> None:
+        if obj is None or depth > 3:
+            return
+        seen = set() if seen is None else seen
+        if id(obj) in seen:
+            return
+        seen.add(id(obj))
+        if hasattr(obj, "sink"):
+            try:
+                obj.sink = self._ledger.send
+            except Exception:  # noqa: BLE001 -- a writer that refuses a sink writes no lines; the run goes on
+                pass
+        try:
+            values = list(vars(obj).values())
+        except TypeError:
+            return
+        for value in values:
+            if hasattr(value, "sink") or hasattr(value, "__dict__"):
+                self._attach_sink(value, seen, depth + 1)
+
+    def _attach_writer_sinks(self) -> None:
+        """Give the writer client the ledger's send, now the run folder is open (W1-D1).
+
+        WriterClient._emit falls back to memory only while sink is None, so without this the
+        submitting / thinking_used_all_room lines the contract asks for never reach the ledger,
+        and a submitting tag is not on disk before the paid call. Note the limit: the writer
+        client sends no task id and offers no lookup by tag, so after a hard kill the one
+        in-flight writer call may be sent again on the restart; the KIE lanes instead ask
+        about their open tag / task ids before paying twice.
+        """
+        self._attach_sink(self._writer)
+        self._attach_sink(self._writers)
+
+    def _after_lock(self) -> None:
+        """The run lock is held (RunFolder.__enter__): say so by pid file, and start the twin.
+
+        A twin is started only when the caller gave the exact command that started this runner
+        (runner_argv from main() or a door). A Runner built in-process by a test with its own
+        writer keeps working as before and starts nothing.
+        """
+        if self._folder is None or self._ledger is None:
+            return
+        try:
+            from . import watchdog as watchdog_module
+
+            watchdog_module.write_runner_pid(self.run_dir)
+        except Exception as exc:  # noqa: BLE001 -- the pid file must never stop the run itself
+            self._warn(f"The runner could not save its process number. The run goes on. ({exc})")
+            return
+        if not self._runner_argv or not self._modules:
+            return
+        if self._folder.run.get("state") in ("done", "stopped_by_you"):
+            return  # a finished or stopped run is never given a twin that could restart it
+        try:
+            self._twin_keeper = watchdog_module.TwinKeeper(self.run_dir, list(self._runner_argv))
+            self._twin_keeper.check(force=True)
+        except Exception as exc:  # noqa: BLE001
+            self._twin_keeper = None
+            self._warn(f"The runner could not start its twin program. The run goes on. ({exc})")
+
+    def _check_twin(self) -> None:
+        if self._twin_keeper is None or self._folder is None:
+            return
+        if self._folder.run.get("state") in ("done", "stopped_by_you"):
+            return
+        try:
+            self._twin_keeper.check(now=self._clock())
+        except Exception as exc:  # noqa: BLE001 -- checking the twin must never stop the loop
+            self._warn(f"The runner could not check its twin program. The run goes on. ({exc})")
 
     def _say_busy(self, event: str, line: str) -> None:
         try:
@@ -435,6 +517,7 @@ class Runner:
             self._folder.tick(wait_s=0.0)
             if self._folder.run.get("state") == "stopped_by_you":
                 return
+            self._check_twin()
             self._ask_lanes()
             self._collect_results(now)
             self._check_done_files(now)
@@ -576,13 +659,19 @@ class Runner:
         source = self._writers if self._writers is not None else self._writer
         if source is None:
             return None
+        writer, found = None, False
         for method in ("writer_for", "for_unit"):
             maker = getattr(source, method, None)
             if callable(maker):
-                return maker(unit, rung)
-        if callable(source) and not hasattr(source, "write"):
-            return source(unit, rung)
-        return source
+                writer, found = maker(unit, rung), True
+                break
+        if not found and callable(source) and not hasattr(source, "write"):
+            writer = source(unit, rung)
+        elif not found:
+            writer = source
+        if writer is not None and self._ledger is not None:
+            self._attach_sink(writer)
+        return writer
 
     def _inputs_for(self, unit: Unit) -> Dict[str, Path]:
         inputs: Dict[str, Path] = {}
@@ -1005,13 +1094,86 @@ class Runner:
                 "units": len(self._units), "done": done, "warnings": list(self.warnings)}
 
 
+def _show_plain(exc: BaseException, run_dir: Optional[Path]) -> None:
+    """One plain three-part message for a failure a person can act on; never a traceback."""
+    try:
+        from .errors import show_error
+
+        place_dir = run_dir if run_dir is not None and run_dir.is_dir() else None
+        print(show_error("unexpected", detail=repr(exc), run_dir=place_dir, place="terminal").text,
+              file=sys.stderr, flush=True)
+    except Exception:  # noqa: BLE001 -- even the error shower failing must say something plain
+        print("The builder could not start. Fix that and start again.", file=sys.stderr, flush=True)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Run one presentation job folder.")
     parser.add_argument("--run-dir", required=True)
+    parser.add_argument("--lanes-dir", default=None,
+                        help="folder holding lane files (default: the lanes beside this file)")
     args = parser.parse_args(argv)
-    runner = Runner(Path(args.run_dir))
-    summary = runner.run()
+    run_dir = Path(args.run_dir)
+    # The real way in (engine_switch and the watchdog spawn exactly this program): build the
+    # writer client the way writer_client.py itself offers -- its own box detection and
+    # settings, no model id, limit or price typed here -- and hand it and its limit to Runner.
+    # A box with no writer key still builds a client; its writes then fail in plain words
+    # (NO_WRITER_REASON, ask="slow_provider") instead of crashing here.
+    client = None
+    try:
+        from .writer_client import WriterClient
+
+        client = WriterClient.detect()
+    except Exception as exc:  # noqa: BLE001 -- missing settings are a plain error, not a traceback
+        # Say so plainly, then run on without a writer: local work still finishes, and writing
+        # units fail in plain words instead of the whole run refusing to start. (A minimal
+        # scripts copy with no providers.yaml is exactly this case.)
+        _show_plain(exc, run_dir)
+    # The twin restarts this runner with this same command (W1-D3). The doors that start the
+    # runner another way (doors/claude.py) pass their own argv through Runner(runner_argv=...).
+    twin_argv = [sys.executable, "-m", "runner.runner", "--run-dir", str(run_dir)]
+    if args.lanes_dir:
+        twin_argv += ["--lanes-dir", str(args.lanes_dir)]
+    runner = Runner(run_dir, lanes_dir=args.lanes_dir, writers=client, provider_limit=client,
+                    runner_argv=twin_argv)
+    while True:
+        try:
+            summary = runner.run()
+            break
+        except Exception as exc:  # noqa: BLE001 -- one plain message, never a traceback for the person
+            from .run_folder import RunBusy
+
+            if not isinstance(exc, RunBusy):
+                _show_plain(exc, run_dir)
+                return 1
+            # Another runner (started from another door, or restarted by the twin) has this
+            # folder. Wait for it the way a second start from chat behaves: when it lets go,
+            # either the run is finished or this start takes the lock and carries on.
+            print("Another builder is already working on this folder, so this start waits for it.",
+                  file=sys.stderr, flush=True)
+            state = _wait_for_other_runner(run_dir)
+            if state is not None:
+                summary = {"state": state}
+                break
+            runner = Runner(run_dir, lanes_dir=args.lanes_dir, writers=client, provider_limit=client,
+                            runner_argv=twin_argv)
     return 0 if summary.get("state") in ("done", "stopped_by_you") else 1
+
+
+def _wait_for_other_runner(run_dir: Path) -> Optional[str]:
+    """Wait while another runner holds the run lock. Returns the run state once it lets go
+    at a terminal state (done / stopped_by_you), else None when this start should try again."""
+    from . import watchdog as watchdog_module
+
+    while True:
+        try:
+            state = str(json.loads((run_dir / "RUN.json").read_text(encoding="utf-8")).get("state") or "")
+        except (OSError, ValueError):
+            state = ""
+        if state in ("done", "stopped_by_you") and not watchdog_module.runner_alive(run_dir):
+            return state
+        if not watchdog_module.runner_alive(run_dir):
+            return state if state in ("done", "stopped_by_you") else None
+        time.sleep(0.1)
 
 
 if __name__ == "__main__":
