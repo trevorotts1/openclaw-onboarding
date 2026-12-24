@@ -39,7 +39,8 @@ import pytest
 SKILL = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILL / "scripts" / "core"))
 
-from engine import cut_plan, ladder, ledger, planner, reference_planner, timings   # noqa: E402
+from engine import (cut_plan, ladder, ledger, planner, reference_planner, timings,   # noqa: E402
+                    tv_drama)
 
 FRAME = 1 / 24
 ORDER = {"video": "music", "length_s": 90, "longest_clip_s": 45, "takes_per_clip": 1,
@@ -147,6 +148,10 @@ def test_r_cut_1_no_plan_without_the_finished_sound(tmp_path):
     (tmp_path / "sound" / "master.wav").write_bytes(b"")               # there, and no sound
     with pytest.raises(cut_plan.NoSound, match="sound/master.wav"):
         cut_plan.plan(tmp_path, 45)
+    make_run(tmp_path, 90, timed)
+    (tmp_path / "sound" / "words.json").unlink()                       # the sound without its words
+    with pytest.raises(cut_plan.NoSound, match="sound/words.json"):
+        cut_plan.plan(tmp_path, 45)
 
 
 # ── R-CUT-2 ─────────────────────────────────────────────────────────────────
@@ -234,6 +239,24 @@ def test_r_cut_2_a_sound_shorter_than_one_piece_is_one_piece(tmp_path, length):
     assert problems(doc, sung(length), 45, shortest=0) == [] and lengths(doc) == [length]
 
 
+def test_r_cut_2_reads_the_timings_of_a_song_and_of_a_tv_drama(tmp_path):
+    """words.json as timings.py and tv_drama.py write it: three lines, half a second between them."""
+    sheet, spans = ["I packed my bag", "and left the town", "for good tonight love"], [
+        (0, 6), (6.5, 14), (14.5, 20)]
+    sung_words = [{"word": word, "start": start, "end": end} for word, (start, end) in zip(
+        " ".join(sheet).split(), [(0, 1), (1, 2), (2, 4), (4, 6), (6.5, 8), (8, 10), (10.5, 12), (12, 14),
+                                  (14.5, 16), (16, 17), (17, 18), (18, 20)])]       # a breath at 10
+    lines, words, _ = timings.lines_of(
+        {"parts": [{"name": "Verse 1", "delivery": "sung", "lines": sheet}]}, sung_words)
+    drama = tv_drama.words_document({"placements": [
+        dict(line=n, scene=1, act=1, speaker="MAYA", feeling="quiet", gap_s=0.5, words=text, start=a, end=b)
+        for n, (text, (a, b)) in enumerate(zip(sheet, spans), 1)]})
+    for name, timed in (("song", {"lines": lines, "words": words}), ("tv", drama)):
+        doc = planned(tmp_path / name, 20, timed, 13)
+        assert lengths(doc) == [6.25, 8.0, 5.75]                      # 10.25 is inside a line
+        assert [[x["text"] for x in p["lines"]] for p in doc["pieces"]] == [[text] for text in sheet]
+
+
 def test_r_cut_2_long_quiet_stretches(tmp_path):
     assert lengths(planned(tmp_path / "a", 60, {"words": [], "lines": []}, 45)) == [45, 15]
     timed = sung(80, 31, wide=22)                                     # quiet from 20 to 42
@@ -276,10 +299,13 @@ def song_by_chance(seed):
 
 @pytest.mark.parametrize("longest", [45, 30, 15, 10])
 def test_r_cut_2_every_rule_holds_on_any_song(tmp_path, longest):
+    # With 10-second clips 10.4 seconds at the end can only be cut in 0.4 of them, so a cut before
+    # it may have to leave its own last gap (the test above). From 12 up there is always room.
+    may = {"not the last gap"} if longest < 12 else set()
     for seed in range(40):
         length, timed = song_by_chance(seed)
         doc = cut_plan.plan(make_run(tmp_path, length, timed), longest)
-        assert problems(doc, timed, longest) == [], "song %d" % seed
+        assert set(problems(doc, timed, longest)) <= may, "song %d" % seed
 
 
 def test_the_check_goes_red_on_a_planted_bad_plan(tmp_path):
@@ -439,7 +465,7 @@ def test_the_engine_runs_this_part():
 
 
 def test_r_cut_1_the_run_waits_for_its_sound_and_goes_on_by_itself(studio):
-    run = studio()
+    run = studio(longest_clip_s=90)                                   # the model list says 45
     for _ in range(2):                                                # a second look changes nothing
         items = run.engine()
         assert (items["cut-plan"]["status"], items["cut-plan"]["error"]) == (
