@@ -53,16 +53,24 @@ def load_engine():
     web_key = os.environ.get("GOHIGHLEVEL_FIREBASE_API_KEY")
     if web_key:
         transport.FIREBASE_TOKEN_URL = "https://securetoken.googleapis.com/v1/token?key=" + quote(web_key, safe="")
-    require(os.environ.get("GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN"), "missing managed workflow connection")
+    require(callable(getattr(transport, "_resolve_refresh_token", None)) and transport._resolve_refresh_token(), "missing managed workflow connection")
     return adapter, endpoints, contract, write_lock, snapshot_manager, safety_gate, degrade
 
 
-def read_reference(client, identifier):
+def read_reference(client, identifier, *, operator=None):
     """Refresh observed controls only. Never copy an example code, bot ID or access URL."""
     client.check_location()
     identifier = native_id(identifier)
     adapter, paths, *_ = load_engine()
-    op = adapter.InternalAdapter(client.location)
+    op = operator if operator is not None else adapter.InternalAdapter(client.location)
+    # Reference collection is also a managed provider operation; use the same
+    # reviewed principal requirement as the workflow writer, including reads.
+    from .principal_binding import bind_transport
+    bind_transport(op.transport, client._section("skill44").get("principalBinding"),
+                   scope=client.scope, permission=client.profile["permissionRevision"],
+                   company=client._section("target")["providerCompanyId"],
+                   tenant=os.environ.get("AD_TO_TEXT_TENANT_ID"),
+                   installation=client.routes["installationId"])
     answer = op.get_workflow(identifier)
     require(answer.ok, "reference workflow not readable")
     row = answer.data
@@ -212,6 +220,12 @@ class Workflow:
         self.reference = client._section("skill44")["reference"]["workflowId"]
         adapter, self.paths, self.contract, self.locks, self.snapshots, self.gate, self.degrade = load_engine()
         self.op = adapter.InternalAdapter(self.location)
+        from .principal_binding import bind_transport
+        self.principal_binding = self.client._section("skill44").get("principalBinding")
+        bind_transport(self.op.transport, self.principal_binding, scope=self.client.scope,
+                       permission=self.client.profile["permissionRevision"], company=self.company,
+                       tenant=os.environ.get("AD_TO_TEXT_TENANT_ID"),
+                       installation=self.client.routes["installationId"])
 
     def read(self, identifier):
         identifier = native_id(identifier)
@@ -269,8 +283,9 @@ class Workflow:
                       name=draft["name"], folderId=draft["folderId"], targetActionId=root)
 
         def observe(identifier, key):
-            rows = self.client.api.request("GET", "/workflows/", query={"locationId": self.location}).get("workflows")
-            require(isinstance(rows, list), "missing location workflow inventory")
+            self.client.check_location()
+            from .workflow_inventory import bounded_inventory
+            rows = bounded_inventory(self.location, self.company, self.reference, self.principal_binding)
             matches = [row for row in rows if row.get("name") == draft["name"]]
             if not matches:
                 return None
@@ -293,7 +308,7 @@ class Workflow:
                                       location_id=self.location, workflow_name=draft["name"])
             except self.gate.SafetyRefused:
                 raise InstallationBlocked("Skill 44 needs the matching automation_write approval and location grant") from None
-            reference = read_reference(self.client, self.reference)
+            reference = read_reference(self.client, self.reference, operator=self.op)
             require(reference["version"] == self.client._section("skill44")["reference"]["version"],
                     "reference changed after approval")
 

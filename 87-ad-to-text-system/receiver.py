@@ -16,7 +16,7 @@ import time
 
 from crm.inbound import _timestamp, inbound_sms_event
 from crm.journal import digest
-from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
+from ghl_ingress import IDENTITY, MissingDeliveryReadback, classify, identity_of, live_routes, lookup_event, process, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
                            source_key, state_dir)
 
@@ -30,6 +30,9 @@ def initialize():
             received INTEGER NOT NULL, expires INTEGER NOT NULL,
             raw BLOB, kid TEXT, signature TEXT, request TEXT)""")
         db.execute("CREATE INDEX IF NOT EXISTS webhook_work ON webhook(state,received)")
+        db.execute("""CREATE TABLE IF NOT EXISTS inbound_issue(
+            campaign TEXT NOT NULL, revision INTEGER NOT NULL, reason TEXT NOT NULL,
+            observed INTEGER NOT NULL, PRIMARY KEY(campaign, revision, reason))""")
         # A crash or lost reply cannot establish that no claim was made.
         db.execute("UPDATE webhook SET state='uncertain' WHERE state='processing'")
 
@@ -126,9 +129,12 @@ def dispatch(request, *, observe=False):
             require(db.execute("""UPDATE webhook SET state=?,raw=NULL,kid=NULL,signature=NULL,request=NULL
                                   WHERE key=? AND state='processing'""", (decision, key)).rowcount == 1)
         return response
-    except Exception:
+    except Exception as error:
         with closing(database()) as db, db:
             db.execute("UPDATE webhook SET state='uncertain' WHERE key=? AND state='processing'", (key,))
+            if isinstance(error, MissingDeliveryReadback):
+                db.execute("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,?,?)",
+                           (request["campaignId"], request["revision"], "delivery_readback_missing", int(time.time()*1000)))
         raise
 
 
@@ -140,6 +146,7 @@ def maintain():
         db.execute("""UPDATE webhook SET raw=NULL,signature=NULL,kid=NULL,request=NULL
                       WHERE received<=? AND raw IS NOT NULL AND state!='processing'""", (now - 180,))
         db.execute("DELETE FROM snapshot WHERE sent<?", (now - 15,))
+        db.execute("DELETE FROM inbound_issue WHERE observed<?", ((now - retention())*1000,))
         db.execute("DELETE FROM webhook WHERE received<? AND state!='processing'", (now - retention(),))
         row = db.execute("SELECT request FROM webhook WHERE state='observe' ORDER BY received LIMIT 1").fetchone()
     if row:
@@ -273,7 +280,12 @@ def route_reports():
                 expiry = min(max(active),route["expiresAt"],route["observedAt"]+86400)
                 routes.append({**{k:route[k] for k in ("campaignId","revision","number","prefix")},
                                "expires":int(expiry*1000)})
-            post("receiver-status",{"observed":int(now*1000),"pilot":bool(contacts),
+            active_campaigns = {(r["campaignId"], r["revision"]) for r in routes}
+            with closing(database()) as db:
+                issues = [{"campaignId": c, "revision": rev, "reason": reason, "observed": at}
+                          for c, rev, reason, at in db.execute("SELECT campaign,revision,reason,observed FROM inbound_issue")
+                          if (c, rev) in active_campaigns and at <= int(now*1000)]
+            post("receiver-status",{"observed":int(now*1000),"pilot":bool(contacts),"inboundIssues":issues,
                                     "contactDigest":hashlib.sha256(json.dumps(contacts,separators=(",",":")).encode()).hexdigest(),
                                     "routes":routes},timeout=10)
         except Exception:
