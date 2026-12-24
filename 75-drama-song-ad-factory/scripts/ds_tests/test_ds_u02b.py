@@ -11,7 +11,7 @@ Client-facing surfaces scanned here (each in the clean copy): the skill page
 `SKILL.md`, the client guide, the engine's client messages, the mini app's
 questions file and the mini-app check that mirrors the Agnes text, plus the
 intake cards as they are really built by `intake_card` (every question's
-block and live step, and the Agnes studio screen). Texts only an agent, an
+block and live step). Texts only an agent, an
 operator or a test reads (docstrings, comments, argparse help, admin pages,
 internal references, history and fixtures) are not scanned. The words are
 matched the way a reader sees them: "Option 2", "option-2", "Option **3**",
@@ -119,7 +119,7 @@ def built_card(clean_install):
 
 
 def rendered_cards(ic):
-    """Every question as the client meets it: card block, live step, Agnes screen."""
+    """Every question as the client meets it: card block and live step."""
     texts = []
     for q in ic.QUESTIONS:
         texts += [ic._block(1, 1, q), ic._question_step(1, 1, q)]
@@ -127,8 +127,6 @@ def rendered_cards(ic):
               "ask": "Which way?", "options": [("Alpha", None), ("Beta choice", None)],
               "recommended": 1, "reason": "it fits best."}
     texts.append(ic._question_step(1, 1, varies))
-    screen = ic._studio_screen(ic._agnes_q("unknown"), [])
-    texts.append("\n".join(screen.get("supplementary_explanation") or []))
     return "\n".join(texts)
 
 

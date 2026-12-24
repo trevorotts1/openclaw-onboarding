@@ -15,6 +15,7 @@
 // =============================================================================
 import { DEFAULT_OPTIONS, PAGES, state, render } from "../studio.js";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ENTRYPOINTS } from "../api-client.js";
 import { encode, toSvg, toElement } from "../qr.js";
@@ -65,11 +66,17 @@ rule("verifier accepts a real 200 + attachment + matching length", goodVerdict.o
 rule("a save is only offered through triggerSave()", typeof triggerSave === "function");
 rule("verifyDownload() is exported for the delivery page", typeof verifyDownload === "function");
 
-// Exercise the actual question renderer with the canonical Agnes export.
+// Exercise the actual question renderer with the mini app's one questions file.
 // No browser service or provider is called, and neither option is selected.
 const cardPath = fileURLToPath(new URL("../../../scripts/core/choice_card/intake_card/intake_card.py", import.meta.url));
 const exported = JSON.parse(execFileSync("python3", [cardPath, "--format", "studio-json"], { encoding: "utf8" }));
-const agnes = exported.questions.find((q) => q.id === "agnes");
+const questionsFile = fileURLToPath(new URL("../questions.json", import.meta.url));
+rule("studio-json is the mini app's one questions file",
+  JSON.stringify(exported) === JSON.stringify(JSON.parse(readFileSync(questionsFile, "utf8"))));
+const ownPlanChoices = (((exported.questions.find((q) => q.id === "quality") || {}).which_tools || {}).video_maker || {}).choices || [];
+rule("the own-plan pick is carried under quality.which_tools",
+  ownPlanChoices.some((c) => c.id === "own-plan" && c.shown_when_own_plan === true));
+const question = exported.questions.find((q) => q.id === "permission");
 const walk = (n) => [n, ...(n.children || []).flatMap(walk)];
 function element(tag) {
   return {
@@ -84,18 +91,17 @@ function element(tag) {
 }
 const nodes = Object.fromEntries(["main", "steps-nav", "rail", "rail-fill", "step-label", "status"].map((id) => [id, element("div")]));
 globalThis.document = { createElement: element, getElementById: (id) => nodes[id] || null };
-Object.assign(state, { page: "questions", questions: [agnes], visible: [agnes], visibleFrom: null, qIndex: 0, picks: [], texts: [], replies: [] });
+Object.assign(state, { page: "questions", questions: [question], visible: [question], visibleFrom: null, qIndex: 0, picks: [], texts: [], replies: [] });
 state.visibleFrom = state.questions;
 render();
 const drawn = walk(nodes.main);
-const paragraphs = drawn.filter((n) => n.tagName === "P").map((n) => n.textContent);
+const heading = drawn.find((n) => n.tagName === "H1");
 const radios = drawn.filter((n) => n.tagName === "INPUT" && n.attrs.type === "radio");
-rule("Agnes supplementary explanation is drawn by the actual consumer",
-  Array.isArray(agnes.supplementary_explanation) && agnes.supplementary_explanation.length > 0
-    && agnes.supplementary_explanation.every((text) => paragraphs.includes(text)));
-rule("Agnes retains both exact option identities and no automatic pick",
-  radios.length === 2 && radios.map((n) => n.attrs.value).join(",") === "1,2"
-    && radios.every((n) => !n.checked) && state.picks.length === 0);
+rule("the actual consumer draws the question's own title and both options",
+  Boolean(heading && heading.textContent === question.title)
+    && radios.length === 2 && radios.map((n) => n.attrs.value).join(",") === "1,2");
+rule("a question with no recommended answer makes no automatic pick",
+  radios.every((n) => !n.checked) && state.picks.length === 0);
 delete globalThis.document;
 
 console.log(results.join("\n"));
