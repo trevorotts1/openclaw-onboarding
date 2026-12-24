@@ -128,8 +128,7 @@
         "where": "openclaw",
         "rate_limits": {
           "calls_at_once_per_account": {
-            "deepseek-flash": 2500,
-            "deepseek-v4-pro": 500
+            "deepseek-flash": 2500
           },
           "source": "https://api-docs.deepseek.com/quick_start/rate_limit"
         },
@@ -140,15 +139,7 @@
             "output_room": null,
             "price_per_million_tokens": null,
             "source": "https://api-docs.deepseek.com/quick_start/rate_limit",
-            "read": "The page names deepseek-flash (updated to version V4.1-Flash-1214) and deepseek-v4-pro, and their calls-at-once limits. It states no context size, output room or price."
-          },
-          "deepseek-v4-pro": {
-            "role": "checker candidate",
-            "context_size": null,
-            "output_room": null,
-            "price_per_million_tokens": null,
-            "source": "https://api-docs.deepseek.com/quick_start/rate_limit",
-            "read": "The page names it and gives 500 calls at once. No context size, output room or price is stated. The engine picks a different checker from the road's own /v1/models list; when the road has only one working model, it marks the run checker: same model (R-PW-4)."
+            "read": "The page names deepseek-flash (updated to version V4.1-Flash-1214) and its calls-at-once limit. It states no context size, output room or price. The engine picks a different checker from the road's own /v1/models list; when the road has only one working model, it marks the run checker: same model (R-PW-4)."
           }
         }
       }

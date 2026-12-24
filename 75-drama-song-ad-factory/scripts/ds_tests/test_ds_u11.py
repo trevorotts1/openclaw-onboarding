@@ -128,7 +128,7 @@ def test_u11_a1_r_road_1_the_order_and_start_models_come_from_the_data_file():
     assert flash["price_per_million_tokens"]["output_usd_max"] == 3.65
     assert data["roads"]["deepseek-direct"]["writer"] == "deepseek-flash"
     assert data["roads"]["deepseek-direct"]["facts"]["rate_limits"][
-        "calls_at_once_per_account"] == {"deepseek-flash": 2500, "deepseek-v4-pro": 500}
+        "calls_at_once_per_account"] == {"deepseek-flash": 2500}
 
     assert data["tip"]["text"] == (
         "Adding OpenRouter makes the writing much faster. "
@@ -144,7 +144,7 @@ def test_u11_a1_r_road_1_first_answering_road_wins_and_swapping_data_changes_it(
     with FakeWriter(seconds=0) as first, FakeWriter(seconds=0) as second:
         first.models = [model_row("deepseek/deepseek-v4.1-flash-1214"),
                         model_row("z-ai/glm-5.3", 48000)]
-        second.models = [model_row("deepseek-flash"), model_row("deepseek-v4-pro", 48000)]
+        second.models = [model_row("deepseek-flash"), model_row("deepseek-v4.1-flash", 48000)]
         env = {"OPENROUTER_API_KEY": "fake", "DEEPSEEK_API_KEY": "fake",
                "DS_ROAD_OPENROUTER_URL": first.url + "/v1",
                "DS_ROAD_DEEPSEEK_URL": second.url + "/v1"}
@@ -168,7 +168,7 @@ def test_u11_a1_r_road_1_first_answering_road_wins_and_swapping_data_changes_it(
         chosen = roads.choose(profile="openclaw", data=swapped, env=env)
         assert chosen["road"] == "deepseek-direct" and chosen["url"] == second.url + "/v1"
         assert chosen["writer_model"] == "deepseek-flash"
-        assert chosen["checker_model"] == "deepseek-v4-pro"
+        assert chosen["checker_model"] == "deepseek-v4.1-flash"
         assert chosen["checker_same_model"] is False
 
 
@@ -178,7 +178,7 @@ def test_u11_a1_r_road_1_a_silent_road_is_passed_over_for_the_next_one(lane):
         first.models = [model_row("deepseek/deepseek-v4.1-flash-1214"),
                         model_row("z-ai/glm-5.3", 48000)]
         first.on("Road test", busy=True, times=1)           # tiny call gets 429
-        second.models = [model_row("deepseek-flash"), model_row("deepseek-v4-pro", 48000)]
+        second.models = [model_row("deepseek-flash"), model_row("deepseek-v4.1-flash", 48000)]
         env = {"OPENROUTER_API_KEY": "fake", "DEEPSEEK_API_KEY": "fake",
                "DS_ROAD_OPENROUTER_URL": first.url + "/v1",
                "DS_ROAD_DEEPSEEK_URL": second.url + "/v1"}
@@ -263,7 +263,7 @@ def test_u11_a1_r_road_1_missing_openrouter_key_uses_next_road_and_tips_once(lan
     data = roads.load()
     tip_text = data["tip"]["text"]
     with FakeWriter(seconds=0) as deep:
-        deep.models = [model_row("deepseek-flash"), model_row("deepseek-v4-pro", 48000)]
+        deep.models = [model_row("deepseek-flash"), model_row("deepseek-v4.1-flash", 48000)]
         monkeypatch.setenv("DS_PROFILE", "openclaw")
         monkeypatch.setenv("DEEPSEEK_API_KEY", "fake")
         monkeypatch.setenv("DS_ROAD_DEEPSEEK_URL", deep.url + "/v1")
@@ -276,7 +276,7 @@ def test_u11_a1_r_road_1_missing_openrouter_key_uses_next_road_and_tips_once(lan
             chosen = roads.prepare(run)
             assert chosen["road"] == "deepseek-direct"
             assert chosen["writer_model"] == "deepseek-flash"
-            assert chosen["checker_model"] == "deepseek-v4-pro"
+            assert chosen["checker_model"] == "deepseek-v4.1-flash"
             assert chosen["tip_due"] is True and chosen["tip"] == tip_text
             runs.append((run, chosen))
         assert runs[0][1]["tip_shown"] is True and runs[1][1]["tip_shown"] is False
@@ -401,7 +401,7 @@ def test_u11_a3_r_int_9_openrouter_removed_on_both_profiles_starts_and_tips_once
 
     # openclaw: no OpenRouter key; DeepSeek Direct is on the box; tip shows once
     with FakeWriter(seconds=0) as deep:
-        deep.models = [model_row("deepseek-flash"), model_row("deepseek-v4-pro", 48000)]
+        deep.models = [model_row("deepseek-flash"), model_row("deepseek-v4.1-flash", 48000)]
         monkeypatch.delenv("DS_ROAD_ROUTER_URL", raising=False)
         monkeypatch.setenv("DS_PROFILE", "openclaw")
         monkeypatch.setenv("DEEPSEEK_API_KEY", "fake")
@@ -413,7 +413,7 @@ def test_u11_a3_r_int_9_openrouter_removed_on_both_profiles_starts_and_tips_once
             chosen = roads.prepare(run)
             assert chosen["road"] == "deepseek-direct"
             assert chosen["writer_model"] == "deepseek-flash"
-            assert chosen["checker_model"] == "deepseek-v4-pro"
+            assert chosen["checker_model"] == "deepseek-v4.1-flash"
             assert chosen["tip_due"] is True
             runs.append((run, folder))
         tips = []
@@ -537,7 +537,7 @@ def test_u11_a4_r_run_1_same_fake_order_same_plan_and_final_checksum(lane, monke
                        model_row("openrouter/z-ai/glm-5.3", 48000)]
         openclaw.models = [model_row("deepseek/deepseek-v4.1-flash-1214"),
                            model_row("z-ai/glm-5.3", 48000)]
-        deep.models = [model_row("deepseek-flash"), model_row("deepseek-v4-pro", 48000)]
+        deep.models = [model_row("deepseek-flash"), model_row("deepseek-v4.1-flash", 48000)]
         got = [
             one("claude-nine", nine, {"DS_ROAD_ROUTER_URL": nine.url + "/v1"}, "nine"),
             one("openclaw", openclaw, {"OPENROUTER_API_KEY": "fake",
@@ -556,7 +556,7 @@ def test_u11_a4_r_run_1_same_fake_order_same_plan_and_final_checksum(lane, monke
     assert [row["lock"]["writer_model"] for row in got] == [
         "ds/deepseek-flash", "deepseek/deepseek-v4.1-flash-1214", "deepseek-flash"]
     assert [row["lock"]["checker_model"] for row in got] == [
-        "openrouter/z-ai/glm-5.3", "z-ai/glm-5.3", "deepseek-v4-pro"]
+        "openrouter/z-ai/glm-5.3", "z-ai/glm-5.3", "deepseek-v4.1-flash"]
     for row in got:
         assert row["state"]["next"] == "Everything is done. Your video is ready."
         assert len(row["checksum"]) == 64
