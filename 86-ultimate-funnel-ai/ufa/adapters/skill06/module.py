@@ -332,13 +332,10 @@ class Skill06:
             out.append({"view": view, "file": kept})
         return out
 
-    def _look(self, command, ctx, page_key, version, revision, look_only):
-        if self.skill71 is None:
-            raise Skill6CallError("refused", "Skill 71's adapter is not attached, so the live pictures cannot be scored by the look.",
-                                  failure_code="missing_prerequisite", retry="never",
-                                  recovery="Attach Skill 71's page adapter (F22) and install the revision again.")
-        suffix = ":look"
-        look_command = records.check("command", {
+    def _ask_page_check(self, command, ctx, page_key, version, revision, *, with_look, look_only=False):
+        """Skill 71's page.check on one stored revision, as this command's own next step."""
+        suffix = ":look" if with_look else ":check"
+        return self.skill71.handle(records.check("command", {
             "schema_version": records.SCHEMA_VERSION,
             **{key: command[key] for key in ("client_id", "workspace_id", "location_id", "run_id", "source_channel",
                                              "principal", "binding_id")},
@@ -346,9 +343,16 @@ class Skill06:
             "request_key": command["request_key"][:128 - len(suffix)] + suffix,
             "action": "page.check", "target": {"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}"},
             "expected_revision": revision,
-            "inputs": {"page_key": page_key, "version": version, "revision": revision, "with_look": True, "look_only": look_only},
-            "approval_refs": []})
-        result = self.skill71.handle(look_command)
+            "inputs": {"page_key": page_key, "version": version, "revision": revision, "with_look": with_look,
+                       "look_only": look_only},
+            "approval_refs": []}))
+
+    def _look(self, command, ctx, page_key, version, revision, look_only):
+        if self.skill71 is None:
+            raise Skill6CallError("refused", "Skill 71's adapter is not attached, so the live pictures cannot be scored by the look.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Attach Skill 71's page adapter (F22) and install the revision again.")
+        result = self._ask_page_check(command, ctx, page_key, version, revision, with_look=True, look_only=look_only)
         if not isinstance(result, dict) or result.get("state") != "done":
             message = result.get("message") if isinstance(result, dict) else "no answer"
             raise Skill6CallError("failed", clip("The look of the live pictures did not finish: " + str(message)),
@@ -539,6 +543,11 @@ class Skill06:
             pictures = self._store_live_pictures(command, ctx, rb, page_key, version, revision)
             if body.get("design_system") == 2:
                 self._look(command, ctx, page_key, version, revision, look_only=False)
+            elif self.skill71 is not None:
+                try:  # its yes shows the measured checks (Design 8); an older design is not held back by them
+                    self._ask_page_check(command, ctx, page_key, version, revision, with_look=False)
+                except Refusal:
+                    pass
         except Skill6CallError as exc:
             note = ""
             if live and current and same_version:

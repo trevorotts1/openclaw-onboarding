@@ -48,6 +48,21 @@ class TestPageChecks(unittest.TestCase):
         self.assertEqual("applied", world.store.find("client-a", "release")[-1]["state"])
         self.assertEqual(([], [], {}), (world.host.children, world.host.workers, world.host.messages), "no model call")
 
+    def test_what_a_failed_check_kept_is_not_rolled_back_with_its_candidate(self):
+        world = self.seed(passed=False, failing_lines=["validate_page.py: h1 is missing its text"])
+        kept = {"revision": 2, "measured_checks": [], "pictures": [{"view": "phone", "file": "solo/A/r2-390.png"}]}
+        answer = world.skill.handle
+
+        def check(command):  # as F22's adapter does, inside the change's own transaction
+            world.store.put("page_checks", records.new(
+                "stored_record", **{name: command[name] for name in records.SCOPE}, kind="page_checks",
+                record_id=f"{PAGE}:r2", revision=1, body=kept))
+            return answer(command)
+        world.skill.handle = check
+        story = sections_of(fx.SECTION_PAGE)[1]
+        self.assertTrue(world.handle(fx.change_command("page.hide_section", story["block_id"]))["details"]["needs_look"])
+        self.assertEqual(kept, world.store.get("client-a", "page_checks", f"{PAGE}:r2")["body"])
+
     def test_a_failing_check_stores_a_failed_draft_a_blocked_card_and_never_offers_it(self):
         lines = ["validate_page.py: h1 is missing its text",
                  "contrast: h1.hero in section hero: 2.4 to 1, needs 4.5 to 1 (phone)"]

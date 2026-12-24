@@ -527,6 +527,7 @@ class PageStyler(History):
                                   record_id=page_id, revision=new_revision, body=body)
             with self.store.transaction(client_id):
                 self.store.put("page_revision", blocked)
+                self._put_checks(need.answer)
                 self._write_note(command, page_id, body, new_revision, _one_line(lines[0]), "change")
                 failing = ["Needs the look: " + _one_line(line) for line in need.answer["failing_lines"][:10]] or \
                           ["Needs the look: Skill 71's check did not pass."]

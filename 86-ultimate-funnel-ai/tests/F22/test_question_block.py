@@ -91,7 +91,9 @@ class TestAddQuestion(unittest.TestCase):
         r = rig.Rig(self)
         self.assertEqual("done", add_question(r)["state"])
         names = [Path(argv[1]).name for argv in r.argvs() if "--help" not in argv]
-        self.assertEqual(["validate_page.py", "validate_design.py", "conversion_check.py"], names)
+        self.assertEqual(["validate_page.py", "validate_design.py", "conversion_check.py", "pictures.py"], names)
+        kept = r.store.get(rig.CLIENT, "page_checks", f"{rig.RUN}:solo:A:r2")["body"]
+        self.assertEqual((3, 2), (len(kept["measured_checks"]), len(kept["pictures"])), "its own checks and pictures")
 
     def test_when_skill_71_refuses_the_block_it_is_left_out_and_the_quiz_link_offered(self):
         for script, output in (("validate_design.py", "FAIL: contrast on the question choice is 2.0 to 1"),

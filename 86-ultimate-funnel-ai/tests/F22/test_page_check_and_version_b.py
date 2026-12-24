@@ -66,6 +66,42 @@ class TestPageCheck(unittest.TestCase):
         self.assertEqual([True, False, True, True], [c["passed"] for c in kept()["body"]["measured_checks"]])
         self.assertIn("contrast is 2.0 to 1", kept()["body"]["measured_checks"][1]["detail"])
 
+    def edited(self, r, words="Start tonight"):
+        """Revision 2 as an edit stores it: its own words, and the pictures of the revision before it."""
+        first = r.store.get(rig.CLIENT, "page_revision", f"{rig.RUN}:solo:A", revision=1)
+        html = rig.FIXTURE_HTML.replace("Start today", words)
+        file = r.host.keep_file(rig.CLIENT, rig.RUN, "solo/A/r2.html", html.encode("utf-8"))
+        r.store.put("page_revision", {**first, "revision": 2, "body": {**first["body"], "html_file": file}})
+        result = page_check(r, revision=2, with_look=False)
+        return result, r.store.get(rig.CLIENT, "page_checks", f"{rig.RUN}:solo:A:r2")
+
+    def test_a_revision_that_carries_an_earlier_pages_pictures_is_pictured_itself(self):
+        r = rig.Rig(self)
+        result, kept = self.edited(r)
+        self.assertTrue(result["details"]["passed"])
+        self.assertEqual(["phone", "desktop"], [one["view"] for one in kept["body"]["pictures"]])
+        self.assertTrue(kept["body"]["pictures"][0]["file"].endswith("solo/A/r2-390.png"))
+        self.assertEqual(rig.PNG_1440, r.host.fetch_file(rig.CLIENT, rig.RUN, kept["body"]["pictures"][1]["file"]))
+        self.assertFalse((Path(r.host.run_folder(rig.CLIENT, rig.RUN)) / "solo/A/r2-pictures").exists())
+        page_check(r, revision=2, with_look=False)
+        self.assertEqual(1, len(r.called("pictures.py")), "a second check does not draw it again")
+
+    def test_a_picture_that_cannot_be_made_is_left_out_and_never_fails_the_check(self):
+        class NoBrowser(rig.ScriptedSkill71Host):
+            def _child(self, argv, *more):
+                if Path(argv[1]).name == "pictures.py":
+                    return self._answer(1, "FAIL: there is no browser")
+                return super()._child(argv, *more)
+        result, kept = self.edited(rig.Rig(self, host_class=NoBrowser))
+        self.assertTrue(result["details"]["passed"])
+        self.assertEqual([], kept["body"]["pictures"], "the page's earlier picture is not offered as this one's")
+
+    def test_a_page_whose_pictures_are_its_own_is_not_pictured_again(self):
+        r = rig.Rig(self)
+        page_check(r, with_look=False)
+        self.edited(r, words="Start today")  # the same page put back
+        self.assertEqual([], r.called("pictures.py"))
+
     def test_without_a_look_no_receipt_is_reported(self):
         r = rig.Rig(self)
         result = page_check(r, with_look=False)
@@ -263,7 +299,7 @@ class TestNoUncontrolledEditsOrLiveGeneration(unittest.TestCase):
         self.assertNotIn("picture.make", asked)
         self.assertEqual(["write_intake.py", "assemble_page.py", "validate_page.py", "validate_design.py",
                           "conversion_check.py", "visual_repair.py", "validate_page.py", "validate_design.py",
-                          "conversion_check.py"], asked)
+                          "conversion_check.py", "pictures.py"], asked)  # pictures.py is the look's own browser, never paid
 
     def test_every_edit_is_a_new_revision_and_the_earlier_ones_stay(self):
         r = rig.Rig(self)

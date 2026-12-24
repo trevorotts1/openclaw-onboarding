@@ -167,7 +167,8 @@ class Blocks:
         passed = answer.get("state") == "done" and bool(details.get("passed"))
         lines = list(details.get("failing_lines") or []) if answer.get("state") == "done" else [
             answer.get("message") or "The page check gave no answer."]
-        return {"passed": passed, "failing_lines": lines, "look_receipt": details.get("look_receipt")}
+        return {"passed": passed, "failing_lines": lines, "look_receipt": details.get("look_receipt"),
+                "kept": self.store.get(command["client_id"], "page_checks", f"{record_id}:r{revision}")}
 
     def _emit_card(self, command, body, record_id, revision, state, lines, *, title=None, event_id=None):
         origin = {"origin": copy.deepcopy(command["origin"])} if "origin" in command else {}
@@ -275,6 +276,8 @@ class Blocks:
                       ["Page check failed: Skill 71's page check did not pass."]
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", failed_record)
+                if failed.answer.get("kept"):  # rolled back with the failed candidate
+                    self.store.put("page_checks", failed.answer["kept"])
                 self._write_note(command, record_id, failed_body, new_revision, change["line"])
                 self._emit_card(command, failed_body, record_id, new_revision, "blocked", lines + failing)
                 self._write_release(command, prior_body, failed_body, change["component"], wanted, new_revision, "applied")

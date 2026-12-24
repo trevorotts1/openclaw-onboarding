@@ -324,10 +324,17 @@ class TestRestoreF69A3(unittest.TestCase):
 
     def test_restore_writes_a_new_revision_equal_to_the_chosen_one_and_deletes_nothing(self):
         world, files, stored = self.three()
+        checks = {"page_key": "solo", "version": "A", "revision": 1, "measured_checks": [],
+                  "pictures": [{"view": "phone", "file": "solo/A/r1-390.png"}]}
+        world.store.put("page_checks", records.new(
+            "stored_record", client_id="client-a", workspace_id="workspace-a", location_id="location-a", run_id="run-a",
+            kind="page_checks", record_id="run-a:solo:A:r1", revision=1, body=checks))
         world.clock.forward(120)
         restored = world.handle(fx.move_command("page.restore_revision", revision=3, target_revision=1,
                                                 command_id="rst1", request_key="rrst1"))
         self.assertEqual("done", restored["state"], restored["message"])
+        self.assertEqual({**checks, "revision": 4}, world.store.get("client-a", "page_checks", "run-a:solo:A:r4")["body"],
+                         "the same page keeps its own checks and pictures")
         self.assertEqual(restored, records.check("result", restored))
         self.assertEqual((4, 1), (restored["details"]["revision"], restored["details"]["restored_from"]))
         self.assertNotEqual(files[1], restored["details"]["html_file"])

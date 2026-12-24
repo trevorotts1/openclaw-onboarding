@@ -227,13 +227,53 @@ class Skill71Adapter:
     def _measured(name, failures):
         return {"check_name": name, "passed": not failures, "detail": skill71.line_text(failures[0]) if failures else None}
 
-    def _keep_checks(self, command, record_id, inputs, measured):
+    def _draw(self, folder, client_id, run_id, run_dir, own):
+        """pictures.py on the page at Skill 71's page path, in the folder `own`: its answer, and each picture made."""
+        answer = skill71.call(self.host, [sys.executable, Path(__file__).with_name("pictures.py"),
+                                          skill71.script(folder, "scripts"), run_dir / own,
+                                          run_dir / "responsive-html" / "index.html"],
+                              folder=str(run_dir / own), timeout=self.timeout)
+        made = {role: self._fetch(client_id, run_id, f"{own}/{skill71.look_picture(role)}")
+                for role in ("full-390", "full-1440", "form-390", "form-1440")}
+        return answer, {role: raw for role, raw in made.items() if raw is not None}
+
+    def _own_pictures(self, command, folder, run_dir, record, html_raw):
+        """This revision's own phone and desktop pictures, when its record still names those of an earlier page: an
+        edit copies them. None when its record's pictures are its own; [] when they could not be made here."""
+        client_id, run_id, body = command["client_id"], command["run_id"], record["body"]
+        earlier = (self.store.get(client_id, "page_revision", record["record_id"], revision=number)
+                   for number in range(1, record["revision"]))
+        first = next((one for one in earlier if one and one["body"].get("pictures") == body.get("pictures")), None)
+        if (not body.get("pictures") or first is None
+                or self._fetch(client_id, run_id, first["body"]["html_file"]) == html_raw):
+            return None
+        base = f"{body['page_key']}/{body['version']}/r{record['revision']}"
+        made = {}
+        try:
+            (run_dir / f"{base}-pictures").mkdir(parents=True, exist_ok=True)
+            answer, drawn = self._draw(folder, client_id, run_id, run_dir, f"{base}-pictures")
+            made = {} if answer.get("exit_code") else drawn
+        except (skill71.NoAnswer, skill71.SkillRefused, Refusal, OSError):
+            pass  # a page is never held back by its card's picture
+        finally:
+            shutil.rmtree(run_dir / f"{base}-pictures", ignore_errors=True)
+        if not {"full-390", "full-1440"} <= set(made):
+            return []
+        return [{"view": view, "file": self.host.keep_file(client_id, run_id, f"{base}-{width}.png", made[f"full-{width}"])}
+                for view, width in (("phone", 390), ("desktop", 1440))]
+
+    def _keep_checks(self, command, folder, run_dir, record, html_raw, measured):
         """The checks of one stored revision, kept where the owner's yes and the editor's checks panel read them
-        (Design 8, F80-A7). Checking the revision again replaces what is shown, never the revision."""
-        key = f"{record_id}:r{inputs['revision']}"
-        body = {"page_key": inputs["page_key"], "version": inputs["version"], "revision": inputs["revision"],
-                "measured_checks": measured}
+        (Design 8, F80-A7), with its own pictures when an edit left it with an earlier page's. Checking the revision
+        again replaces what is shown, never the revision."""
+        key = f"{record['record_id']}:r{record['revision']}"
+        body = {"page_key": record["body"]["page_key"], "version": record["body"]["version"],
+                "revision": record["revision"], "measured_checks": measured}
         kept = self.store.get(command["client_id"], CHECKS_KIND, key)
+        pictures = (kept["body"].get("pictures") if kept else None) or self._own_pictures(
+            command, folder, run_dir, record, html_raw)
+        if pictures is not None:
+            body["pictures"] = pictures
         if kept is None or kept["body"] != body:
             self.store.put(CHECKS_KIND, records.new(
                 "stored_record", **{name: command[name] for name in records.SCOPE}, kind=CHECKS_KIND, record_id=key,
@@ -270,12 +310,8 @@ class Skill71Adapter:
         # visual_repair.py looks only where the intake says design system 2; this look takes a page of any.
         intake = {"design_system": 2, **({"ad_match": brief} if brief else {})}
         self.host.keep_file(client_id, run_id, f"{own}/intake.json", records.canonical(intake).encode("utf-8"))
-        answer = skill71.call(self.host, [sys.executable, Path(__file__).with_name("pictures.py"),
-                                          skill71.script(folder, "scripts"), look_dir, run_dir / page],
-                              folder=str(look_dir), timeout=self.timeout)
-        made = {role: self._fetch(client_id, run_id, f"{own}/{skill71.look_picture(role)}")
-                for role in ("full-390", "full-1440", "form-390", "form-1440")}
-        made = {role: skill71.sha256_hex(raw) for role, raw in made.items() if raw is not None}
+        answer, made = self._draw(folder, client_id, run_id, run_dir, own)
+        made = {role: skill71.sha256_hex(raw) for role, raw in made.items()}
         if answer.get("exit_code") or not {"full-390", "full-1440"} <= set(made):
             raise skill71.SkillRefused(
                 "the look", ["the phone and desktop pictures of this page revision could not be made on this machine, "
@@ -786,7 +822,8 @@ class Skill71Adapter:
         run_dir = self._run_dir(client_id, run_id)
         self._brand_path(client_id, run_id, run_dir)  # refuses here, before the page in the run folder is replaced
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", candidate_bytes)
-        failures = self._check_children(folder, client_id, run_id, run_dir)
+        measured = []
+        failures = self._check_children(folder, client_id, run_id, run_dir, measured=measured)
         if failures or new_paste is None:
             self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)  # put the page back as it was
             why = failures[0] if failures else "the stored paste-ready page was not found"
@@ -802,6 +839,7 @@ class Skill71Adapter:
                                  record_id=record_id, revision=next_rev, body=new_body)
         with self.store.transaction(client_id):
             self.store.put("page_revision", new_record)
+            self._keep_checks(command, folder, run_dir, new_record, candidate_bytes, measured)
         return records.result_for(
             command, "done", skill71.line_text(f"Added the question block under the first section as revision {next_rev} of page {page_key}; Skill 71's page check passed."),
             self._at(), details={"page_key": page_key, "version": version, "revision": next_rev, "added": True,
@@ -847,7 +885,8 @@ class Skill71Adapter:
                                None if not_landing else self._run_plan(client_id, run_id),
                                proof_confirmed=bool(not_landing and promise.confirmed_proof(offer)))
         failing += broken
-        self._keep_checks(command, record_id, inputs, [*measured, self._measured("Promise check", broken)])
+        self._keep_checks(command, folder, run_dir, record, html_raw,
+                          [*measured, self._measured("Promise check", broken)])
         receipt = None
         if with_look:
             if look_only:

@@ -491,8 +491,13 @@ class PageHistory(History):
             component = markup.Page(target_html).section_at(_first_difference(current_raw.decode("utf-8"), target_html))
         except UnicodeDecodeError:
             component = None
+        checks = self.store.get(client_id, "page_checks", f"{record_id}:r{target['revision']}")
         with self.store.transaction(client_id):
             self.store.put("page_revision", record)
+            if checks is not None:  # the same page, so the same checks and pictures
+                self.store.put("page_checks", records.new(
+                    "stored_record", **{k: command[k] for k in records.SCOPE}, kind="page_checks",
+                    record_id=f"{record_id}:r{new_revision}", revision=1, body={**checks["body"], "revision": new_revision}))
             self._write_note(command, record_id, candidate, new_revision, description, change_kind)
             self._emit_card(command, candidate, record_id, new_revision,
                             "blocked" if candidate["needs_look"] else "draft", [description])

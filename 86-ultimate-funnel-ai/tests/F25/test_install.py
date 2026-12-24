@@ -256,7 +256,14 @@ class TestMediaAndLook(unittest.TestCase):
             w.seed_page_revision(SMALL, design_system=1, look=None)
             res = w.module.handle(w.install_ask())
             self.assertEqual("done", res["state"], res["message"])
-            self.assertEqual([], w.skill71.handled)
+            self.assertEqual([("page.check", False)],
+                             [(one["action"], one["inputs"]["with_look"]) for one in w.skill71.handled],
+                             "its measured checks are taken for the owner's yes, with no look")
+
+    def test_a_design_system_1_install_is_not_held_back_by_its_checks(self):
+        with World(skill71=stand_ins.ModuleStandIn("skill71", world="refuses")) as w:
+            w.seed_page_revision(SMALL, design_system=1, look=None)
+            self.assertEqual("done", w.module.handle(w.install_ask())["state"])
 
     def test_the_two_live_pictures_are_scored_by_the_look_and_a_fail_is_never_hidden(self):
         failing = stand_ins.ModuleStandIn("skill71", outputs={"page.check": {

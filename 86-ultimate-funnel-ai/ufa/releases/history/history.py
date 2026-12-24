@@ -152,7 +152,13 @@ class History:
         details = answer.get("details") or {}
         passed = answer.get("state") == "done" and bool(details.get("passed"))
         lines = list(details.get("failing_lines") or []) if answer.get("state") == "done" else [answer.get("message") or "The page check gave no answer."]
-        return {"passed": passed, "failing_lines": lines, "look_receipt": details.get("look_receipt")}
+        return {"passed": passed, "failing_lines": lines, "look_receipt": details.get("look_receipt"),
+                "kept": self.store.get(command["client_id"], "page_checks", f"{record_id}:r{revision}")}
+
+    def _put_checks(self, check):
+        """The failed candidate was rolled back, and the checks and pictures page.check kept went with it."""
+        if check.get("kept"):
+            self.store.put("page_checks", check["kept"])
 
     def _store_file(self, client_id, run_id, inner, content):
         kept = self.host.keep_file(client_id, run_id, inner, content)
@@ -246,6 +252,7 @@ class History:
                                  record_id=record_id, revision=new_revision, body=body)
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", record)
+                self._put_checks(need.answer)
                 self._write_note(command, record_id, body, new_revision, description, "change")
                 failing = ["Needs the look: " + _one_line(line) for line in need.answer["failing_lines"][:10]] or \
                           ["Needs the look: Skill 71's check did not pass."]
@@ -318,6 +325,7 @@ class History:
                                  record_id=record_id, revision=new_revision, body=body)
             with self.store.transaction(command["client_id"]):
                 self.store.put("page_revision", record)
+                self._put_checks(need.answer)
                 self._write_note(command, record_id, body, new_revision, description, "restore")
                 failing = ["Needs the look: " + _one_line(line) for line in need.answer["failing_lines"][:10]] or \
                           ["Needs the look: Skill 71's check did not pass."]
