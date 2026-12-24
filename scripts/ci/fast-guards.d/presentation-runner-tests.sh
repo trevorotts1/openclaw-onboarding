@@ -11,12 +11,12 @@ set -e
 cd "${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
 export PYTHONDONTWRITEBYTECODE=1
 RUN_TESTS="23-ai-workforce-blueprint/templates/role-library/presentations/scripts/runner/tests"
-( # step: Install the test packages (pytest, PyYAML, Pillow and pypdf: what the runner tests import beyond the standard library)
-echo "--- step: "'Install the test packages (pytest, PyYAML, Pillow and pypdf: what the runner tests import beyond the standard library)'
+( # step: Install the test packages (pytest, PyYAML, Pillow, pypdf and jsonschema: what the runner tests import beyond the standard library)
+echo "--- step: "'Install the test packages (pytest, PyYAML, Pillow, pypdf and jsonschema: what the runner tests import beyond the standard library)'
 set -e
-fg_step='Install the test packages (pytest, PyYAML, Pillow and pypdf: what the runner tests import beyond the standard library)'
+fg_step='Install the test packages (pytest, PyYAML, Pillow, pypdf and jsonschema: what the runner tests import beyond the standard library)'
 trap 'fg_rc=$?; [ "$fg_rc" -eq 0 ] || echo "::error::fast-guards presentation-runner-tests: step \"$fg_step\" failed (exit $fg_rc)"' EXIT
-python3 -c 'import pytest, yaml, PIL, pypdf' 2>/dev/null || python3 -m pip install --quiet pytest pyyaml pillow pypdf
+python3 -c 'import pytest, yaml, PIL, pypdf, jsonschema' 2>/dev/null || python3 -m pip install --quiet pytest pyyaml pillow pypdf jsonschema
 )
 ( # step: Run every runner test file on its own
 echo "--- step: "'Run every runner test file on its own'
