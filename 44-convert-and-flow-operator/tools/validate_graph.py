@@ -34,6 +34,98 @@ def _trigger_wired(contract):
     )
 
 
+ATS_SAVED_TRIGGER_GUARD = "ats_saved_trigger_guard"
+ATS_TRIGGER_KIND = "ats.customer-replied.v1"
+ATS_TRIGGER_FIELDS = (
+    "kind", "channel", "direction", "operator",
+    "prefix", "reentry", "scope", "revision",
+)
+ATS_SCOPE_FIELDS = ("companyId", "workspaceId", "locationId", "campaignId")
+ATS_REENTRY_VALUES = ("once-per-campaign", "repeat", "pilot-every-message")
+_ATS_PREFIX_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+
+
+def _ats_trigger_errors(trigger):
+    """Exact-schema errors for the ATS trigger (empty list when valid).
+
+    Schema intent only: this never proves the saved graph matches.
+    """
+    if not isinstance(trigger, dict):
+        return ["invalid_type:trigger"]
+    errors = []
+    expected = set(ATS_TRIGGER_FIELDS)
+    present = set(trigger)
+    if present != expected:
+        missing = sorted(expected - present)
+        extra = sorted(str(key) for key in present - expected)
+        if missing:
+            errors.append("missing_key:trigger." + ",".join(missing))
+        if extra:
+            errors.append("unexpected_key:trigger." + ",".join(extra))
+    if trigger.get("kind") != ATS_TRIGGER_KIND:
+        errors.append("invalid_value:trigger.kind")
+    if trigger.get("channel") != "SMS":
+        errors.append("invalid_value:trigger.channel")
+    if trigger.get("direction") != "inbound":
+        errors.append("invalid_value:trigger.direction")
+    if trigger.get("operator") != "contains":
+        errors.append("invalid_value:trigger.operator")
+    prefix = trigger.get("prefix")
+    if not (
+        isinstance(prefix, str)
+        and len(prefix) == 5
+        and prefix[4] == "-"
+        and all(char in _ATS_PREFIX_CHARS for char in prefix[:4])
+    ):
+        errors.append("invalid_value:trigger.prefix")
+    reentry = trigger.get("reentry")
+    if not isinstance(reentry, str) or reentry not in ATS_REENTRY_VALUES:
+        errors.append("invalid_value:trigger.reentry")
+    scope = trigger.get("scope")
+    if not isinstance(scope, dict):
+        errors.append("invalid_type:trigger.scope")
+    else:
+        expected_scope = set(ATS_SCOPE_FIELDS)
+        present_scope = set(scope)
+        if present_scope != expected_scope:
+            missing = sorted(expected_scope - present_scope)
+            extra = sorted(str(key) for key in present_scope - expected_scope)
+            if missing:
+                errors.append(
+                    "missing_key:trigger.scope." + ",".join(missing)
+                )
+            if extra:
+                errors.append(
+                    "unexpected_key:trigger.scope." + ",".join(extra)
+                )
+        for key in ATS_SCOPE_FIELDS:
+            value = scope.get(key)
+            if not isinstance(value, str) or not value.strip():
+                errors.append("invalid_value:trigger.scope." + key)
+    revision = trigger.get("revision")
+    if type(revision) is not int or revision <= 0:
+        errors.append("invalid_value:trigger.revision")
+    return errors
+
+
+def _looks_like_ats_trigger(trigger):
+    """Recognise a valid, malformed or kind-tampered ATS trigger.
+
+    Distinctive ATS fields keep the strict path so renaming or dropping kind
+    cannot downgrade the contract to the legacy trigger_wired check.
+    """
+    if not isinstance(trigger, dict):
+        return False
+    kind = trigger.get("kind")
+    if isinstance(kind, str) and (
+        kind == ATS_TRIGGER_KIND or kind.startswith("ats.")
+    ):
+        return True
+    return "prefix" in trigger or "reentry" in trigger or (
+        "revision" in trigger and "scope" in trigger
+    )
+
+
 def _tags_exist(contract):
     tags = contract.get("tags")
     return isinstance(tags, dict) and any(
@@ -569,8 +661,19 @@ def graph(data, nodes, trigger):
     }
 
 
-def validate_build_contract(contract, manifest, manifest_missing, contract_path):
-    """Validate build-contract schema and verify declared dependencies."""
+def validate_build_contract(
+    contract, manifest, manifest_missing, contract_path, *,
+    ats_saved_graph_check=None,
+):
+    """Validate build-contract schema and verify declared dependencies.
+
+    ``ats_saved_graph_check`` is the trusted callback (supplied by the trusted installer)
+    that verifies the real independent saved graph via Skill 87
+    verify_saved_graph. It is called once, positionally, with the exact ATS
+    trigger, and must return exactly True. A missing callback can only yield
+    UNVERIFIED; an exception or any other return value fails. The contract
+    itself only states intent and never proves the saved graph.
+    """
     required = (
         "playbook_structure_hash", "tags", "fields", "calendars", "pipeline"
     )
@@ -595,10 +698,25 @@ def validate_build_contract(contract, manifest, manifest_missing, contract_path)
                 schema_errors.append(
                     "invalid_entry:acceptance.must_pass[%d]" % index
                 )
+            elif entry == ATS_SAVED_TRIGGER_GUARD:
+                # Resolved only below, with the exact ATS trigger and the
+                # trusted ats_saved_graph_check callback; never by manifest.
+                continue
             elif entry not in MUST_PASS_CHECKS:
                 schema_errors.append("unknown_must_pass_check:" + entry)
             elif not MUST_PASS_CHECKS[entry](contract):
                 schema_errors.append("must_pass_check_unresolved:" + entry)
+
+    must_pass = (
+        acceptance.get("must_pass")
+        if isinstance(acceptance, dict)
+        and isinstance(acceptance.get("must_pass"), list)
+        else []
+    )
+    ats_check_listed = any(
+        isinstance(entry, str) and entry == ATS_SAVED_TRIGGER_GUARD
+        for entry in must_pass
+    )
 
     structure_hash = contract.get("playbook_structure_hash")
     if not isinstance(structure_hash, str) or not structure_hash.strip():
@@ -673,6 +791,40 @@ def validate_build_contract(contract, manifest, manifest_missing, contract_path)
                 else:
                     add("pipelines", item["name"].strip())
 
+    ats_trigger = contract.get("trigger")
+    ats_contract = ats_check_listed or _looks_like_ats_trigger(ats_trigger)
+    ats_status = "not_applicable"
+    ats_unverified = False
+    if ats_contract:
+        ats_errors = _ats_trigger_errors(ats_trigger)
+        if "trigger_wired" in must_pass:
+            ats_errors.append("unexpected_check:trigger_wired")
+        if not ats_check_listed:
+            ats_errors.append("must_pass_missing:" + ATS_SAVED_TRIGGER_GUARD)
+        if ats_errors:
+            schema_errors.extend(ats_errors)
+            ats_status = "invalid"
+        elif ats_saved_graph_check is None:
+            ats_status = "unverified"
+            ats_unverified = True
+        elif not callable(ats_saved_graph_check):
+            schema_errors.append("invalid_type:ats_saved_graph_check")
+            ats_status = "failed"
+        else:
+            try:
+                ats_result = ats_saved_graph_check(ats_trigger)
+            except Exception as exc:
+                schema_errors.append(
+                    "ats_saved_graph_check_raised:" + type(exc).__name__
+                )
+                ats_status = "failed"
+            else:
+                if ats_result is True:
+                    ats_status = "passed"
+                else:
+                    schema_errors.append("ats_saved_graph_check_not_true")
+                    ats_status = "failed"
+
     report = {
         "wf": "WF-18",
         "verdict": "FAIL",
@@ -684,6 +836,9 @@ def validate_build_contract(contract, manifest, manifest_missing, contract_path)
     if "contract_must_pass_empty" in schema_errors:
         report["reason"] = "contract_must_pass_empty"
 
+    if ats_contract:
+        report["ats_saved_trigger_guard"] = ats_status
+
     if manifest_missing:
         if schema_errors:
             report["verdict"] = "FAIL"
@@ -694,6 +849,10 @@ def validate_build_contract(contract, manifest, manifest_missing, contract_path)
         else:
             report["verdict"] = "UNVERIFIED"
             report["reason"] = "no dependency manifest supplied; reachability unproven"
+        if ats_unverified:
+            report["reason"] = report.get("reason", "") + (
+                "; ats_saved_graph_check missing"
+            )
         if declared:
             report["declared"] = declared
         return report
@@ -705,9 +864,25 @@ def validate_build_contract(contract, manifest, manifest_missing, contract_path)
         else:
             report["missing"].append(entry)
 
-    report["verdict"] = (
-        "FAIL" if schema_errors or report["missing"] else "PASS"
-    )
+    if schema_errors or report["missing"]:
+        report["verdict"] = "FAIL"
+        if ats_status == "invalid":
+            report.setdefault(
+                "reason",
+                "invalid ATS trigger or ats_saved_trigger_guard contract",
+            )
+        elif ats_status == "failed":
+            report.setdefault(
+                "reason",
+                "ats_saved_graph_check did not verify the saved graph",
+            )
+    elif ats_unverified:
+        report["verdict"] = "UNVERIFIED"
+        report["reason"] = (
+            "ats_saved_graph_check missing; ats saved graph unproven"
+        )
+    else:
+        report["verdict"] = "PASS"
     if declared:
         report["declared"] = declared
     return report

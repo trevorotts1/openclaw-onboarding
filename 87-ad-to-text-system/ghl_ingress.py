@@ -10,6 +10,7 @@ import time
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from crm.inbound import E164, STOP, inbound_sms_event, sms_kind, _fresh, _timestamp
+from crm.journal import InstallationBlocked
 from provider_feed import allowed_contact, installation, parse, private_file, receive, reference, require, scope_of, scopes, signed
 from source_reader import snapshot
 
@@ -72,6 +73,10 @@ def lookup_event(event, routes):
     return {**event, "to": next(iter(numbers))}
 
 
+class MissingDeliveryReadback(InstallationBlocked):
+    """The independent per-message destination proof was not supplied."""
+
+
 def confirm_delivery(original, candidate, observed, route):
     """Preserve both signed originals. Resolve a label only from a message-specific receipt."""
     record = observed["message"]["record"]
@@ -85,6 +90,8 @@ def confirm_delivery(original, candidate, observed, route):
     labels = {v for v in parties if v != target}
     require(len(labels) == 1 and labeled_recipient(next(iter(labels))))
     at = _timestamp(original["dateAdded"])
+    if observed.get("delivery") is None:
+        raise MissingDeliveryReadback("Independent inbound delivery readback is missing")
     delivery = _fresh(observed.get("delivery"), "SMS delivery", int(time.time()*1000), at)
     require(delivery["kind"] == "inbound-sms-destination" and delivery["to"] == target
             and delivery["recipientLabel"] in labels and delivery["direction"] == "inbound"

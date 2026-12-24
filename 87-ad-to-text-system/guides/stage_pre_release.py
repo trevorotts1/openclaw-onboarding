@@ -7,13 +7,14 @@ from contextlib import closing
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
 import stat
 import tempfile
 
-from guide_pipeline import EXPECTED, LIMITS, SCRIPT_VERSION, file_digest, file_in, read_json, scripts, write_json
+from guide_pipeline import EXPECTED, LIMITS, SCRIPT_VERSION, captions, file_digest, file_in, read_json, scripts, write_json
 from happywan import MODEL, sha256, token
 
 
@@ -24,6 +25,70 @@ def require(condition, message):
     if not condition:
         raise ValueError(message)
 
+
+
+# Caption drafts in this pipeline use plain, unstyled WebVTT with one or two
+# text lines per cue. Match the complete independently reviewable cue list;
+# syntactically valid prefixes must not be accepted as complete drafts.
+_TIME = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\.(\d{3}) --> (\d{2}):(\d{2}):(\d{2})\.(\d{3})$")
+
+
+def validate_caption_draft(raw, clip, pending):
+    ident = clip["id"]
+    duration = pending.get("durationMs")
+    expected = pending.get("cues")
+    require(type(duration) is int and 0 < duration <= 45_000,
+            f"{ident}: invalid caption duration")
+    try:
+        captions(clip, expected, duration)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError(f"{ident}: invalid pending caption cue list: {exc}") from exc
+    try:
+        text = raw.decode("utf-8", errors="strict").replace("\r\n", "\n")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{ident}: caption file is not valid UTF-8") from exc
+    require("\r" not in text, f"{ident}: invalid caption line ending")
+    blocks = re.split(r"\n[ \t]*\n", text.strip())
+    require(blocks and blocks[0] == "WEBVTT", f"{ident}: missing or invalid WEBVTT header")
+    actual = []
+    previous_end = 0
+    for number, block in enumerate(blocks[1:], 1):
+        lines = block.split("\n")
+        match = _TIME.fullmatch(lines[0])
+        require(match is not None, f"{ident}: cue {number} has an invalid or truncated timestamp")
+        values = [int(value) for value in match.groups()]
+        require(values[1] < 60 and values[2] < 60 and values[5] < 60 and values[6] < 60,
+                f"{ident}: cue {number} has an invalid timestamp")
+        start = ((values[0] * 60 + values[1]) * 60 + values[2]) * 1000 + values[3]
+        end = ((values[4] * 60 + values[5]) * 60 + values[6]) * 1000 + values[7]
+        require(start < end, f"{ident}: cue {number} must end after it starts")
+        require(start >= previous_end, f"{ident}: cue {number} overlaps the previous cue")
+        require(end <= duration, f"{ident}: cue {number} extends beyond the video")
+        payload = lines[1:]
+        require(1 <= len(payload) <= 2 and all(line.strip() for line in payload) and
+                not any(mark in line for line in payload for mark in ("<", ">", "&")),
+                f"{ident}: cue {number} has missing or unsupported text")
+        actual.append({"startMs": start, "endMs": end, "text": " ".join(" ".join(payload).split())})
+        previous_end = end
+    require(len(actual) == len(expected),
+            f"{ident}: incomplete or extra captions (expected {len(expected)} cues, found {len(actual)})")
+    for number, (found, wanted) in enumerate(zip(actual, expected), 1):
+        require((found["startMs"], found["endMs"]) == (wanted["startMs"], wanted["endMs"]),
+                f"{ident}: cue {number} timing differs from the pending cue list")
+        require(found["text"] == " ".join(wanted["text"].split()),
+                f"{ident}: cue {number} text differs from the pending cue list")
+
+
+def preflight_caption_drafts(drafts, clips, review):
+    for ident, clip in clips.items():
+        path = file_in(drafts, f"{ident}.vtt", LIMITS["vtt"])
+        validate_caption_draft(path.read_bytes(), clip, review["clips"][ident])
+
+
+def copy_validated_caption(source, target, clip, pending):
+    shutil.copyfile(source, target)
+    # Validate the bytes actually staged, not just the earlier input snapshot.
+    validate_caption_draft(target.read_bytes(), clip, pending)
 
 def production_reference(production, binding, row, clip, script_hash, grant, edit):
     key, library, authorization, credits, task, status = row
@@ -91,6 +156,7 @@ def stage(media, account_path, output, temporary_root):
     review = read_json(drafts / "review.json")
     require(review["state"] == "pending" and not review["authorizationRef"] and
             set(review["clips"]) == set(clips), "Use the complete pending caption draft")
+    preflight_caption_drafts(drafts, clips, review)
     grant = read_json(production / "directions.json")["grant"]
     review["presenterRevision"] = grant["presenterRevision"]
     timeline = read_json(media / "timed" / "timeline.json")
@@ -132,9 +198,10 @@ def stage(media, account_path, output, temporary_root):
                 target = staging / name
                 if extension == "txt":
                     target.write_text(script["script"] + "\n", encoding="utf-8")
+                elif extension == "vtt":
+                    copy_validated_caption(file_in(drafts, name, LIMITS[extension]), target, script, pending)
                 else:
-                    source = drafts if extension == "vtt" else masters
-                    shutil.copyfile(file_in(source, name, LIMITS[extension]), target)
+                    shutil.copyfile(file_in(masters, name, LIMITS[extension]), target)
                 digest = file_digest(target)
                 size = target.stat().st_size
                 if extension in ("mp4", "jpg"):
