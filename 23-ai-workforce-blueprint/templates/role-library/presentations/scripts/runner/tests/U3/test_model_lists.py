@@ -130,16 +130,19 @@ def test_happywan_clip_length(model, seconds, size, good):
     assert accepted is good and (good or "duration" in json.dumps(verdict["errors"])), verdict
 
 
-def test_happywan_prime_has_no_price_number_and_is_read_live(tmp_path):
+def test_happywan_prime_snapshot_read_live_and_67_list_priced_from_page(tmp_path):
     price = SNAP[PRIME]["pricing"]
     assert price["note"] == "read live"
     assert [price[k] for k in ("raw", "credits_min", "credits_max", "credits_estimate")] == [None] * 4
     row = VIDEO[PRIME]
     assert row["price_note"] == "read live"
-    # DS U04's row carries the pricing dict with every figure null (read live, nothing invented);
-    # the old substring ban would also ban those null-valued key names, so check the values instead
-    assert all(v is None for v in row["pricing"]["credits_per_second"].values()) and \
-        all(v is None for v in row["pricing"]["usd_per_second"].values()) and "$" not in json.dumps(row)
+    # Merge update (main DS U56): the Skill 67 list now carries the real Prime
+    # prices read 2026-12-24 from https://kie.ai/happywan, so the old all-null
+    # assertion on the 67 row is objectively wrong. Assert the exact prices
+    # instead (same figures DS U56 checks); the 74 snapshot stays read-live.
+    assert row["pricing"]["source_url"] == "https://kie.ai/happywan"
+    assert row["pricing"]["credits_per_second"] == {"480P": 13.6, "720P": 28, "1080P": 56, "4K": 102, "4K HDR": 118}
+    assert row["pricing"]["usd_per_second"] == {"480P": 0.068, "720P": 0.14, "1080P": 0.28, "4K": 0.51, "4K HDR": 0.59}
     adapter, _, _ = make(str(tmp_path / "down"), [])          # KIE cannot be reached: no guess
     assert adapter.cmd_price(PRIME)["data"]["credits_estimate"] is None
     adapter, _, _ = make(str(tmp_path / "up"), [["GET", "/api/v1/models", [(200, {"code": 200, "data": {
