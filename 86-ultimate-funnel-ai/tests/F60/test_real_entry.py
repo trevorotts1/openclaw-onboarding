@@ -65,13 +65,24 @@ real.measure_phone = lambda page: None
 real.PageCheck.check_phone = lambda self, phone: None
 sys.exit(real.main())
 '''
-LOOK = '''import json, sys
+LOOK = '''import hashlib, json, sys
 from pathlib import Path
-look = Path(sys.argv[1]) / "private/visual-check/responsive-html"
-for role, width in (("full-390", 390), ("full-1440", 1440)):
+only = "--look-only" in sys.argv
+run, seen = Path(sys.argv[1]), [sys.argv[n + 1].split("=") for n, word in enumerate(sys.argv) if word == "--picture"]
+look = run / "private/visual-check" / ("look-only" if only else "responsive-html")
+look.mkdir(parents=True, exist_ok=True)
+for role, width in (("full-390", 390), ("full-1440", 1440)) if not only else ():
     (look / "render" / role).mkdir(parents=True, exist_ok=True)
     (look / "render" / role / f"{width}.png").write_bytes(b"\\x89PNG " + role.encode())
-(look / "round-1.json").write_text(json.dumps({"status": "passed", "average": 8.8, "failing_lines": [], "automatic_fails": []}))
+(look / "round-1.json").write_text(json.dumps({"status": "passed", "average": 8.8, "failing_lines": [], "automatic_fails": [],
+    "pictures": [{"role": role, "sha256": hashlib.sha256((run / path).read_bytes()).hexdigest()} for role, path in seen]}))
+'''
+PICTURED = '''from pathlib import Path
+VIEWPORT_HEIGHT = 0
+def main(argv):
+    out = Path(argv[argv.index("--out") + 1]); out.mkdir(parents=True, exist_ok=True)
+    (out / (argv[argv.index("--widths") + 1] + ".png")).write_bytes(b"\\x89PNG " + out.name.encode())
+    return 0
 '''
 # The client's account. It writes down each thing it is asked, and answers as F25's stand-in does.
 ACCOUNT = f'''import json, sys
@@ -139,7 +150,9 @@ class Walk(unittest.TestCase):
         (self.folder / "home").mkdir()
         self.env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.folder / "home"),
                     "OPENCLAW_ROOT": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
-        self.lay(f"{SKILL71}/scripts", {"validate_page.py": PAGE_CHECK, "validate_design.py": DESIGN_CHECK, "visual_repair.py": LOOK})
+        self.lay(f"{SKILL71}/scripts", {"validate_page.py": PAGE_CHECK, "validate_design.py": DESIGN_CHECK, "visual_repair.py": LOOK,
+                                        "render_page.py": PICTURED,
+                                        "visual_check.py": (REPO / SKILL71 / "scripts/visual_check.py").read_text(encoding="utf-8")})  # the real one, beside the played pictures
         self.lay(CONVERSION, {"conversion_check.py": PLAN_CHECK})
         self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": SESSION, "ghl_builder.py": BROWSER})
         self.lay(f"{SKILL6}/tools/playwright_recipes", {"host.py": RECIPES})
