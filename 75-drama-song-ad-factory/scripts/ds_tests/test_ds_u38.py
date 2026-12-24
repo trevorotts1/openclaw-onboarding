@@ -376,7 +376,7 @@ def test_a_killed_engine_and_its_program_can_not_spoil_the_next_polish(tools, tm
         (tmp_path / "fake.log.go").touch()
     wait((tmp_path / "fake.log.over").exists)                          # and now it is over
     assert [Path(told[name]).read_text() for name in ("file", "captioned")] == ["64 48 240 1"] * 2
-    assert not half.exists()
+    assert not half.exists() and not list(folder.glob("dsaf*"))        # and no folder of a browser
     assert tools.used().count(HYPERFRAMES) == (2 if program == HYPERFRAMES else 1)
 
 
@@ -464,8 +464,10 @@ class Studio:
                              **({"job": {"task_id": "job-" + item["id"]}} if paid else {}))
             return False
 
-        monkeypatch.setattr(ledger, "_workers", lambda: [
-            polish.work, everyone_else, join.work, meter.work])
+        # in the engine's own order: meter.py has had its turn when polish.py gets one
+        real = [work for work in ledger._workers() if work in (join.work, meter.work, polish.work)]
+        assert len(real) == 3
+        monkeypatch.setattr(ledger, "_workers", lambda: [everyone_else, *real])
 
     def clock(self):
         return self.now
@@ -529,7 +531,7 @@ def test_a_polish_is_on_the_list_before_its_join_is_over(tools, tmp_path, monkey
     run = studio.engine()
     lines = [json.loads(x) for x in (studio.folder / ledger.LEDGER).read_text().splitlines()]
     added = next(n for n, x in enumerate(lines) if x["event"] == "add" and x["items"][0]["id"] == "polish")
-    over = next(n for n, x in enumerate(lines) if x.get("item") == "join" and "landed" in json.dumps(x))
+    over = next(n for n, x in enumerate(lines) if (x.get("item"), x.get("to")) == ("join", "done"))
     assert added < over and run.finished()
     item = run.items["polish"]
     assert (item["kind"], item["waits_for"], item["counted"]) == ("cut", ["join"], False)

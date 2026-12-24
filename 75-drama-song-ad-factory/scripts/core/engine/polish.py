@@ -203,6 +203,8 @@ def _rendered(engine, texts, frames, width, height, folder, run_id, started):
         return layer
     new = layer.with_name("." + layer.name)
     new.unlink(missing_ok=True)
+    for left in folder.glob(wrapper.WRAPPER_TAG + "-*"):       # a killed engine's browser folder
+        shutil.rmtree(left, ignore_errors=True)
     pages.mkdir(parents=True, exist_ok=True)
     (pages / name).write_text(text, encoding="utf-8")
     exe = shutil.which(engine)                     # the two places engine_probe() asks
@@ -459,7 +461,9 @@ def _polish(run, name):
 def work(run):
     """The engine's turn (ledger.py). A polish is on the list before its join is over, so the run
     is not finished without it. It counts as a join for meter.py: one of them at a time.
-    Whoever puts a join back to `todo` puts its polish back in the same ledger line."""
+    Whoever puts a join back to `todo` puts its polish back in the same ledger line.
+    True when one starts: meter.py had its turn before this one, so nobody else can say it yet."""
+    started = False
     for joined in list(run.items.values()):
         if joined["kind"] != meter.JOIN or joined["status"] == "todo":
             continue
@@ -471,4 +475,5 @@ def work(run):
         elif (item["status"] == "ready" and run.clock() >= (item.get("again_at") or 0)
               and meter.METER.room(run, meter.JOIN, 1)):
             meter.METER.start(run, meter.JOIN, _polish, run, name, program=True)
-    return False
+            started = True
+    return started
