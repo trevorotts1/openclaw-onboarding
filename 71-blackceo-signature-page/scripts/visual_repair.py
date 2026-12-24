@@ -902,6 +902,9 @@ def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_ses
         "Never edit the page, its copy, its pictures or any other run file; write only the review receipts your steps name.",
         "The sight test comes first: read the word on sight_test.picture and run the sight-test command before scoring anything.",
         "",
+        f"<run_dir> is {Path(run_dir).resolve()}. The packet is {(folder / 'packet.json').resolve()}, and every path in it "
+        f"is inside <run_dir>. Start each script by its full path, in {Path(__file__).resolve().parent}.",
+        "",
         "Follow the packet steps:",
     ]
     lines += [f"{n}. {step}" for n, step in enumerate(steps, 1)]

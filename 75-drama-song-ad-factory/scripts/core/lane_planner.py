@@ -16,9 +16,10 @@ captions = lyrics, face through the call to action), one repair.
 
 Rate safety across lanes (references/kie-rate-limit.md): ONE shared governor,
 class SharedGovernor --
-  * at most KIE_PER_WINDOW (20) NEW generation requests per rolling 10 s in
-    total across all lanes,
-  * per-lane share floor(18 / N) per 10 s (KIE_LANE_SHARE_NUM = 18), leaving
+  * every NEW generation request takes a slot from the account's one shared
+    counter (load_governor.kie_acquire), so lanes and other skills never add up
+    to more than the pace in references/speed-limits.json,
+  * per-lane share: nine tenths of that pace split over the N lanes, leaving
     headroom under the account limit,
   * a 429 is resubmitted, never dropped: submit() runs every request through
     load_governor.kie_request, whose contract the governor reuses instead of
@@ -53,9 +54,6 @@ import spend_ledger as _L  # noqa: E402  (ledger schema check for classify_tag)
 
 LANE_MIN_SONG_S = 120.0      # below this: one lane, today's flow, unchanged
 LANE_TARGET_S = 60.0         # about one minute per lane
-KIE_PER_WINDOW = 20          # NEW generation requests per 10 s, all lanes together
-KIE_WINDOW_S = 10.0
-KIE_LANE_SHARE_NUM = 18      # per-lane share = floor(18 / N)
 EPS = 1e-6
 
 # The steps that happen EXACTLY ONCE per ad (never per lane).
@@ -89,11 +87,9 @@ def lane_count(song_length_s):
 
 
 def lane_share(lanes):
-    """Per-lane budget per 10 s: floor(18 / N); one lane keeps today's 20."""
-    n = max(1, int(lanes))
-    if n <= 1:
-        return KIE_PER_WINDOW
-    return max(1, KIE_LANE_SHARE_NUM // n)
+    """Per-lane budget per KIE window: nine tenths of the pace over N lanes; one lane keeps it all."""
+    n, jobs = max(1, int(lanes)), _LG.load_governor.kie_pace()[0]
+    return jobs if n <= 1 else max(1, jobs * 9 // 10 // n)
 
 
 def _shot_window(shot):
@@ -177,22 +173,19 @@ def plan_lanes(shots, song_length_s):
 
 
 class SharedGovernor:
-    """ONE KIE governor across all lanes: 20 new generation requests per
-    rolling 10 s in total, floor(18 / N) per lane per 10 s. Clock and sleep are
-    injectable (the tests drive a fake clock); production uses time.time /
-    time.sleep only through load_governor.kie_request.
+    """Fair shares between the lanes of one ad, on top of the shared KIE counter:
+    lane_share(N) per lane per window here, the account total in the counter.
+    Clock and sleep are injectable (the tests drive a fake clock); production
+    uses time.time / time.sleep.
     """
 
-    def __init__(self, lanes, *, per_window=KIE_PER_WINDOW, window_s=KIE_WINDOW_S,
-                 share_num=KIE_LANE_SHARE_NUM, clock=time.time, sleep=time.sleep):
+    def __init__(self, lanes, *, clock=time.time, sleep=time.sleep):
         self.lanes = max(1, int(lanes))
-        self.per_window = int(per_window)
-        self.window_s = float(window_s)
-        self.lane_share = (self.per_window if self.lanes <= 1
-                           else max(1, int(share_num) // self.lanes))
+        self.lane_share = lane_share(self.lanes)
+        self.window_s = _LG.load_governor.kie_pace()[1]
         self._clock = clock
         self._sleep = sleep
-        self._stamps = []      # [accepted_time, lane]
+        self._stamps = []      # [slot_time, lane], for the per-lane share only
 
     def _slide(self, now):
         self._stamps = [s for s in self._stamps if now - s[0] < self.window_s]
@@ -202,12 +195,12 @@ class SharedGovernor:
         while True:
             now = self._clock()
             self._slide(now)
-            mine = sum(1 for s in self._stamps if s[1] == lane)
-            if len(self._stamps) < self.per_window and mine < self.lane_share:
-                self._stamps.append([now, lane])
-                return
-            wait = self._stamps[0][0] + self.window_s - now
-            self._sleep(max(0.05, wait))
+            mine = [s[0] for s in self._stamps if s[1] == lane]
+            if len(mine) < self.lane_share:
+                slot = _LG.kie_acquire(sleep=self._sleep, clock=self._clock)
+                self._stamps.append([slot, lane])
+                return slot
+            self._sleep(max(0.05, mine[0] + self.window_s - now))
 
     def submit(self, lane, fn, *, label="kie", retries=6, backoff_s=2.0):
         """One lane's NEW generation request: governor slot, then
