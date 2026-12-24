@@ -130,7 +130,9 @@
         "44-convert-and-flow-operator/tests/**",
         "44-convert-and-flow-operator/**/tests/**",
         "44-convert-and-flow-operator/**/test_*.py",
-        "44-convert-and-flow-operator/**/acceptance/**"
+        "44-convert-and-flow-operator/**/acceptance/**",
+        "44-convert-and-flow-operator/wire.sh",
+        "44-convert-and-flow-operator/tools/engine/install.sh"
       ]
     },
     {
@@ -165,8 +167,7 @@
         "shared-utils/secret_helper.py",
         "shared-utils/secret_names.json",
         "shared-utils/signature_launch",
-        "shared-utils/signature_launch_contract",
-        "platform/common.sh"
+        "shared-utils/signature_launch_contract"
       ],
       "exclude": [
         "shared-utils/**/tests/**",
@@ -184,10 +185,19 @@
     },
     {
       "kind": "shared_helper",
-      "note": "Files of other skills that a script of Skill 6, 44 or 71 imports inside a function.",
+      "note": "Files of other skills that a script of Skill 6, 44 or 71 imports inside a function or loads by path. Skill 71 finds a neighbour skill by its SKILL.md.",
       "paths": [
         "23-ai-workforce-blueprint/scripts/persona_blend.py",
+        "49-signature-funnel/SKILL.md",
+        "49-signature-funnel/schema/delivery-rail-receipt.schema.json",
+        "49-signature-funnel/scripts/delegation_receipt.py",
+        "49-signature-funnel/scripts/kie74_receipt.py",
+        "49-signature-funnel/scripts/prove_sf_cert.py",
+        "66-kie-image/models.json",
+        "66-kie-image/scripts/adapter_bridge.py",
+        "66-kie-image/scripts/select_image_model.py",
         "75-drama-song-ad-factory/scripts/two_strike",
+        "82-signature-thank-you/SKILL.md",
         "82-signature-thank-you/scripts/purchase_event_adapter.py",
         "82-signature-thank-you/scripts/render_thank_you.py",
         "82-signature-thank-you/scripts/run_manifest.py",

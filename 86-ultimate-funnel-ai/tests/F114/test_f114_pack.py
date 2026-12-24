@@ -56,14 +56,11 @@ SECRET_PATTERNS = (
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
 )
-# The repository's path guard (tools/gate-added-paths.sh, owner decision D-27) bans the Mac user-home root and
-# the external-volume root, and allows container system paths on purpose: the fleet's shell and skill files look
-# in them. The archive may carry only these three, none of which is a person's folder: the Docker user's home,
-# Homebrew's own account, and OpenClaw's folder of a container that runs as root.
-OPERATOR_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|Volumes)/[A-Za-z0-9._<>-]+")
-LINUX_HOME = re.compile(r"(?<![A-Za-z0-9_.-])/home/([A-Za-z0-9._-]+)")
-ALLOWED_LINUX_HOMES = {"node", "linuxbrew"}
-ROOT_HOME = re.compile(r"(?<![A-Za-z0-9_.-])/root/(?!\.openclaw(?![A-Za-z0-9_-]))[A-Za-z0-9._-]+")
+# The row: no absolute path that starts with a home folder, the Mac's, Linux's or root's.
+HOME_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|Volumes|home|root)/[A-Za-z0-9._<>-]+")
+# F114-A3 IS NOT MET: these three files still hold the container's home, which they look in on a client's box. This is
+# no permission: test_a3_row_still_open says so, and turns red (unexpected success) on the day the row is met.
+A3_STILL_OPEN = {"06-ghl-install-pages/tools/cc_board.py", "shared-utils/ghl_creds.py", "shared-utils/secret_helper.py"}
 # Packages that are installed, never packed. Any other import with no file in the archive is a gap.
 INSTALLED = {"PIL", "click", "cv2", "docx", "jsonschema", "numpy", "playwright", "prompt_toolkit", "pypdf",
              "requests", "setuptools"}
@@ -237,12 +234,8 @@ def load_roster_hashes() -> dict:
 
 
 def operator_path_hits(text: str) -> list[str]:
-    """Home-folder and external-volume paths in text, except the three container system paths named above."""
-    problems = [m.group(0) for rx in (OPERATOR_PATH, ROOT_HOME) for m in rx.finditer(text)]
-    for match in LINUX_HOME.finditer(text):
-        if match.group(1) not in ALLOWED_LINUX_HOMES:
-            problems.append(match.group(0))
-    return problems
+    """Home-folder and external-volume paths in text."""
+    return HOME_PATH.findall(text)
 
 
 # ---------------------------------------------------------------------------
@@ -489,6 +482,23 @@ class PackBuilderTests(unittest.TestCase):
                               cwd=str(unpacked / "44-convert-and-flow-operator/tools/siglaunch"), capture_output=True, timeout=120)
         self.assertIn("HostRefused: map: expected the fulfillment-map envelope", proc.stderr)
 
+    def test_a2_files_loaded_by_path_from_neighbour_skills_load_from_the_unpacked_archive(self):
+        """No import statement names them and --help stops before them, so Skill 71's own loaders are called."""
+        unpacked, home = self.tmp / "whole", self.tmp / "whole-home"
+        home.mkdir()
+        with tarfile.open(self.archive_a, "r:gz") as tar:
+            tar.extractall(unpacked)
+        for ask in ("import stage_executor as s; s._kie74_receipt().delegation_receipt._cert_module().load_operator_key",
+                    "import stage_gate as s; s._kie74_receipt_module().binding_problems",
+                    "import no_pitch_scan as s; assert s.default_scanner().is_file()",
+                    "import run_page_role_stages as s; assert s.resolve_model('kie')",
+                    "import stage_executor as s; assert 'models.json' in s.prompt_budget('gpt-image-2-6')['source']"):
+            with self.subTest(ask):
+                proc = subprocess.run([sys.executable, "-c", ask], cwd=str(unpacked / "71-blackceo-signature-page/scripts"),
+                                      env={"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"},
+                                      capture_output=True, text=True, timeout=120)
+                self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+
     def test_a2_an_import_inside_a_function_with_no_file_in_the_archive_is_named(self):
         sources = {"a/run.py": "import json, PIL\ndef go():\n    import helper\n", "b/helper.py": "def go():\n    import gone\n"}
         names, dirs = set(sources), {"", "a", "b"}
@@ -510,9 +520,15 @@ class PackBuilderTests(unittest.TestCase):
                 problems.append(f"{member.name}:{lineno}: secret shape ({category})")
             for lineno, category in scanner.hits(text):
                 problems.append(f"{member.name}:{lineno}: client name shape ({category})")
-            for _value in operator_path_hits(text):
-                problems.append(f"{member.name}: absolute home/volume path")
+            for value in operator_path_hits(text):
+                if not (member.name in A3_STILL_OPEN and value == "/" + "home/node"):
+                    problems.append(f"{member.name}: absolute home/volume path {value}")
         self.assertEqual(problems, [], "archive cleanliness failures:\n" + "\n".join(problems[:40]))
+
+    @unittest.expectedFailure
+    def test_a3_row_still_open_no_packed_file_names_a_home_folder(self):
+        found = {member.name for member, text in archive_text_members(self.archive_a) if operator_path_hits(text)}
+        self.assertEqual(found, set())
 
     def test_a3_positive_controls_catch_planted_values(self):
         self.assertTrue(secret_hits("x = '" + "ghp_" + "A" * 36 + "'"))
@@ -534,10 +550,10 @@ class PackBuilderTests(unittest.TestCase):
         self.assertTrue(operator_path_hits("/" + "Users/someone/work/file.txt"))
         self.assertTrue(operator_path_hits("/" + "Volumes/disk/file.txt"))
         self.assertTrue(operator_path_hits("/" + "home/alice/file.txt"))
-        self.assertEqual(operator_path_hits("/" + "home/node/.openclaw"), [])
+        self.assertEqual(operator_path_hits("/" + "home/node/.openclaw"), ["/" + "home/node"])
         self.assertTrue(operator_path_hits("/" + "root/work/file.txt"))
-        self.assertTrue(operator_path_hits("/" + "root/.openclaw-old/file.txt"))
-        self.assertEqual(operator_path_hits("/" + "root/.openclaw/config"), [])
+        self.assertTrue(operator_path_hits("/" + "root/.openclaw/config"))
+        self.assertEqual(operator_path_hits("/" + "data/.openclaw/config"), [])
 
     # -- F114-A4 -----------------------------------------------------------
     def test_a4_skill_files_in_archive_equal_repository_copy(self):

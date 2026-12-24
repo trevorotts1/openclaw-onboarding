@@ -2106,7 +2106,7 @@ def resolve_kie_key(log=None):
     """KEF001/INF002: the box's KIE key from the process env, then every store the
     shared resolver knows (secrets/.env, .env, workspace/secrets.env, workspace/.env,
     workspace/secrets/.env, clawd/secrets/.env, service-env/*.env; Mac, /data and
-    /home/node roots) under any alias (KIE_API_KEY / KIE_AI_KEY / KIEAI_API_KEY ...).
+    container roots) under any alias (KIE_API_KEY / KIE_AI_KEY / KIEAI_API_KEY ...).
     A placeholder is skipped in favour of a real key in any other store; none -> None.
     Logs only the source (file/name) through ``log``, never the value."""
     sh = _secret_helper()

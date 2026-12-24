@@ -627,11 +627,11 @@ def _selftest() -> int:
         return [("/dev/vda1", "/", "ext4", "rw,relatime")]
 
     base_paths = {
-        "agent_browser_state": "/home/node/.agent-browser",
+        "agent_browser_state": "/srv/box/.agent-browser",
         "evidence_base": "",
         "run_state_root": "/data/.openclaw/skill6-runs",
         "playwright_data_dir": "/data/.openclaw/playwright-data/ghl-install-pages",
-        "secrets_dir": "/home/node/.openclaw/secrets",
+        "secrets_dir": "/srv/box/.openclaw/secrets",
     }
     box = {"durable_root": "/data/.openclaw", "is_vps": True,
            "supervisor": "pm2-or-systemd", "platform": "linux"}
@@ -640,14 +640,14 @@ def _selftest() -> int:
     table = {
         "/run/secrets/refresh": fake_stat(0o100600, 1000, 1000, 42),
         "/run/secrets": fake_stat(0o40700, 1000, 1000, 0),
-        "/home/node/.openclaw/secrets/.env": fake_stat(0o100600, 1000, 1000, 10),
-        "/home/node/.openclaw/secrets": fake_stat(0o40700, 1000, 1000, 0),
+        "/srv/box/.openclaw/secrets/.env": fake_stat(0o100600, 1000, 1000, 10),
+        "/srv/box/.openclaw/secrets": fake_stat(0o40700, 1000, 1000, 0),
     }
     receipt = verify_provisioning(
         client="fixtureloc",
         env={"GHL_REFRESH_TOKEN_FILE": "/run/secrets/refresh"},
         paths=base_paths,
-        stores=["/home/node/.openclaw/secrets/.env"],
+        stores=["/srv/box/.openclaw/secrets/.env"],
         service_uid=1000, service_gid=1000,
         stat_reader=reader_for(table), mounts_reader=mounts_ext4,
         platform="linux", box=box,
