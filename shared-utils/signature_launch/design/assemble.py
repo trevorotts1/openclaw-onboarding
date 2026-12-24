@@ -351,6 +351,19 @@ def _field_css(colors):
     return _FIELD_CSS % round(100 * (line[widest] - surface[widest]) / ((ink[widest] - surface[widest]) or 1), 1)
 
 
+def _dark_ground_css(resolution):
+    """A brand whose main color is also its dark one, or close to it: on the dark ground its buttons, rules and tiles take the light
+    ground's color, or nobody would see them there. A light card on a dark ground keeps the main color."""
+    colors, on_accent = resolution["colors"], resolution["foundation"]["readable_text"]["accent"]
+    if not on_accent or not any(row["text"] == "accent" and row["ground"] == "ground_dark" and row["use"] == "never"
+                                for row in resolution["foundation"]["safe_pairs"]):
+        return ""
+    return ('[data-ground="ground_dark"],\n.sl-story-scrim {\n'
+            "  --sl-color-accent: var(--sl-color-ground-light);\n  --sl-color-on-accent: var(--sl-color-ground-dark);\n}\n"
+            '[data-ground="ground_light"],\n.sl-story-card,\n.sl-level {\n'
+            "  --sl-color-accent: %s;\n  --sl-color-on-accent: %s;\n}\n" % (colors["accent"], on_accent))
+
+
 def _measure_css(font_map, limits):
     """The line lengths for the page's own body typeface, when the font map says how wide its letters are.
 
@@ -379,7 +392,8 @@ def _style_text(resolution, font_map):
     except ValueError as exc:
         raise BuildError("font map: %s" % exc)
     pieces = [_font_imports(font_map), tokens.page_css(resolution, stacks), _ROOT_OVERRIDES,
-              _measure_css(font_map, resolution["foundation"]["line_length"]), design_css, _field_css(resolution["colors"])]
+              _measure_css(font_map, resolution["foundation"]["line_length"]), design_css, _field_css(resolution["colors"]),
+              _dark_ground_css(resolution)]
     for group in ("opening", "story", "offer", "close"):
         pieces.append((HERE / "blocks" / group / (group + ".css")).read_text(encoding="utf-8"))
     pieces.append((HERE / "motion" / "motion.css").read_text(encoding="utf-8"))

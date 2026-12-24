@@ -25,11 +25,13 @@ from pathlib import Path
 HOSTED = re.compile(r"(?:storage\.googleapis\.com/msgsndr|assets\.cdn\.filesafe\.space)/([A-Za-z0-9_-]+)/media/([A-Za-z0-9_.-]+)")
 MOST_BYTES = 25_000_000
 WRITING = "writing"
-NO_WORDS = ("page_pictures", "checkout_price", "logo_colors", "logo_picture", "fonts")  # answers that no sentence of the page is made from
+NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts")  # answers that no sentence of the page is made from
 PHONE_BODY_PX = 18
 # how wide a paragraph can be on a phone of 390 pixels: beside an icon or inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
 PHONE_WIDTH, PHONE_WIDTHS = 308, {"what-icon-rows": 278, "pain-photo-caption": 278}
 FEWEST_LETTERS, LONG_TEXT = 30, 135  # the page check's own on a phone: letters on a line, and how long a text is before that counts
+APART = 64  # of 255 in red, green or blue: how far a button's color must be from the page behind it
+INK = 7  # to 1: the button's own color is the color of the words too only when it is as dark as ink, or a red logo gives red paragraphs
 # a typeface set that only stands in while the words are tried, before the font stage has chosen the page's own
 TRIAL_FONTS = {"display": "Playfair Display", "body": "Source Sans 3", "accent": "Jost"}
 
@@ -71,7 +73,7 @@ class Desk:
         bank = {q["id"] for q in intake.load_bank()["questions"]}
         stopped = []
         for name, value in said.items():
-            if name not in bank or (name == "price" and not sales) or (name == "fonts" and re.match(r"(no|none|not)\b", value, re.I)):
+            if name not in bank or name == "brand_colors" or (name == "price" and not sales) or (name == "fonts" and re.match(r"(no|none|not)\b", value, re.I)):
                 continue
             kept = intake.record(doc, name, value, source_message_ref=f"fact:{name}")
             if kept.get("action") == "confirm_price":
@@ -92,6 +94,9 @@ class Desk:
             write(self.run / WRITING / "attestation.json", {"url": said["checkout_url"], "attested_by": "the owner", "product": said["offer_name"],
                                                             "price": {"amount": amount, "currency": price["currency"]}})
         self.logo_colours()
+        kept = self.brand_colours(intake, doc)
+        if kept:
+            stopped.append(kept)
         fonts = (intake.get(doc, "fonts") or {}).get("value") or {}
         for family in sorted({fonts["display"], fonts["body"]}) if fonts.get("mode") == "given" else ():
             try:
@@ -110,12 +115,68 @@ class Desk:
         """The darkest and the lightest colour of the client's logo, the two the brand file holds: only what the client gave."""
         from client_intake import palette_help
 
-        said = self.facts["answers"]["logo_colors"]
+        said = self.facts["answers"].get("logo_colors") or ""
         given = sorted(palette_help.parse_colors(said)["colors"], key=palette_help.luminance)
         if not given:
-            raise Stop(f"I need the colors of your logo before this page can be made, and I could not read any from this: {said[:80]}. "
-                       "Send them as color codes, like #1A2B3C and #FFFFFF.")
+            raise Stop("I need the colors of your logo before this page can be made"
+                       + (f", and I could not read any from this: {said[:80]}. " if said else ". ") + "Send them as color codes, like #1A2B3C and #FFFFFF.")
         return {"black": given[0], "white": given[-1]}
+
+    def brand_colours(self, intake, doc):
+        """The client's colors in the places the page has for them, kept in the intake; what is wrong with the answer, when it cannot be used.
+
+        The brand file calls the place of the buttons, tiles and rules `primary`; `secondary` and `accent` only hold what is left of the
+        client's colors, and the page's builder paints with neither, so a client without one gets none."""
+        from client_intake import palette_help
+
+        said = self.facts["answers"]
+        logo, told = said["logo_colors"], said.get("brand_colors") or ""
+        if not told or re.match(r"(no|none|not|same)\b", told, re.I):
+            told = logo
+        kept = intake.record(doc, "brand_colors", told, source_message_ref="fact:brand_colors")
+        if not kept.get("ok"):
+            return f"The answer to brand colors cannot be used yet: {kept.get('message') or intake.question('brand_colors')['text']}"
+        brand, chosen = palette_help.parse_colors(told), None
+        given = brand["colors"]
+        for given in (given, [*given, *(one for one in palette_help.parse_colors(logo)["colors"] if one not in given)]):
+            chosen = len(given) > 1 and self.places(given, brand["roles"])
+            if chosen:
+                break
+        else:
+            again = f"What is one more color of your logo? Send it together with the ones I have, like {given[0]} and #1A2B3C."
+            if len(given) == 1:
+                raise Stop(f"I have only one color of yours, {given[0]}, and this page needs two at least. White or black counts when it is "
+                           f"in your logo. {again}")
+            raise Stop(f"None of your colors ({', '.join(given)}) can be seen as a button on the page. {again}")
+        intake._set(doc, "brand_colors", given, "provided", "client")
+        for role, colour in chosen.items():
+            own = colour in given
+            intake._set(doc, f"brand_{role}", [colour] if role == "background" else colour, "provided" if own else "suggested",
+                        "client" if own else "contrast rule", None if own else "None of the client's own colors can be read there.")
+
+    @staticmethod
+    def places(given, roles):
+        """{primary, text, background}: the client's own colors wherever they can be read; for the words and the page behind them black or
+        white where none can. None when no color of theirs can be a button."""
+        import assemble
+
+        tokens, black, white = assemble.tokens, "#000000", "#FFFFFF"
+        contrast, need = tokens.contrast, tokens._load_spec()["contrast"]["body"]
+        rgb = lambda one: [int(one[n:n + 2], 16) for n in (1, 3, 5)]  # noqa: E731
+        apart = lambda one, other: max(abs(a - b) for a, b in zip(rgb(one), rgb(other))) >= APART  # noqa: E731
+        pale = sorted((one for one in given if not apart(one, white)), key=tokens._luminance, reverse=True)
+        for mains in [one for one in (roles.get("primary"),) if one], given:
+            for page in [*roles.get("background", [])[:1], *pale[:1], white]:
+                words = sorted(given, key=lambda one: contrast(one, page), reverse=True)
+                for text in [*filter(None, [roles.get("text")]), *words, black, white]:
+                    if contrast(text, page) < need:
+                        continue
+                    for main in sorted(mains, key=lambda one: one in (text, page)):  # a color with no other place yet goes first
+                        if main == text != roles.get("text") and contrast(text, page) < INK:
+                            continue
+                        if apart(main, page) and max(contrast(main, text), contrast(main, page)) >= need:
+                            return {"primary": main, "text": text, "background": page}
+        return None
 
     def brand(self):
         """The run's own brand file says what Skill 71 asks it to say of a page made only from the owner's photos."""

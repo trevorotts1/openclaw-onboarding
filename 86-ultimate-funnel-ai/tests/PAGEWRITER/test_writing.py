@@ -52,7 +52,8 @@ class Writing(unittest.TestCase):
         self.assertEqual(writing.answers(offer(audience_profile="Parents")), {"audience": "Parents"})
         colours = {"facts": [{"name": "brand_colour", "value": one, "state": "confirmed"} for one in ("#112233", "#FFFFFF")]}
         self.assertEqual(writing.answers(colours), {"brand_colors": "#112233, #FFFFFF", "logo_colors": "#112233, #FFFFFF"})
-        self.assertEqual(writing.answers(offer(brand_colors="navy", logo_colors="orange"))["logo_colors"], "orange")
+        self.assertEqual(writing.answers(offer(brand_colors="navy", logo_colors="orange")), {"brand_colors": "navy", "logo_colors": "orange"})
+        self.assertEqual(writing.answers(offer(logo_colors="orange, navy")), {"brand_colors": "orange, navy", "logo_colors": "orange, navy"})
         said = {name: "said" for name in [*needed, "page_pictures"]}
         self.assertEqual(writing.missing(said, "opt_in", "long-form"), [])
         self.assertEqual(writing.missing(said, None, "standard"), [], "a page that sells asks its own three once its kind is known")
@@ -79,6 +80,95 @@ class Writing(unittest.TestCase):
             desk.write(told, {"answers": {"logo_colors": "the usual"}})
             with self.assertRaisesRegex(desk.Stop, "I need the colors of your logo"):
                 desk.Desk(SKILL_71, folder).logo_colours()
+
+    def colours(self, **said):
+        """The brand file Skill 71 writes and the page's own color rules, for an owner who said this."""
+        import subprocess
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            facts = {**offer(business_name="Walk Bakery", **said)}
+            desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": "opt_in", "answers": writing.answers(facts)})
+            at_work = desk.Desk(SKILL_71, folder)
+            at_work.answers()
+            desk.write(run / "intake.json", {"brand_owner": "Walk Bakery"})
+            told = subprocess.run([sys.executable, str(SKILL_71 / "scripts/brand_colors.py"), "record-answers", folder, "--answers-file",
+                                   str(run / "intake/answers.json")], capture_output=True, text=True, timeout=60)
+            self.assertEqual(told.returncode, 0, told.stdout + told.stderr)
+            at_work.brand()
+            brand = desk.read(run / "brand/client-brand.json")
+            import assemble
+            found = assemble.tokens.resolve_tokens({**brand, "fonts": desk.TRIAL_FONTS}, foundation=True)
+            assemble._label_color(found)
+            with mock.patch.object(assemble, "_font_imports", lambda _map: ""):
+                css = assemble._style_text(found, {})
+            self.assertEqual([one for one in found["missing"] if one["field"].startswith(("palette", "logo_only", "readable"))], [])
+            checked = assemble.validate_page
+            allowed = checked.brand_colors(brand)
+            self.assertEqual(checked.check_authored_tokens(checked.authored_css_tokens(f"<style>{css}</style>", run / "page.html"), *allowed), [])
+            # Skill 71's own limit for words, on both grounds and on the button; the button's words are never a color of the logo only
+            colors, on = found["colors"], found["foundation"]["readable_text"]
+            for ground in ("accent", "ground_dark", "ground_light"):
+                self.assertGreaterEqual(assemble.composition.contrast_ratio(*(assemble.composition._hex_rgb(one) for one in (on[ground], colors[ground]))),
+                                        assemble.composition.library()["thresholds"]["contrast_body_min"], (ground, colors))
+                self.assertIn(on[ground], brand["palette"].values())
+            for invented in ("#3D5A6C", "#8FA3AF", "#E07A5F", "#1F2933", "#1A1A1A"):  # the intake's own palette and its own ink
+                self.assertNotIn(invented, (json.dumps(brand) + css).upper())
+            return brand, [colors[one] for one in ("accent", "ground_dark", "ground_light")], css
+
+    def test_the_page_is_painted_in_the_logos_colours_when_no_others_were_given(self):
+        brand, page, css = self.colours(logo_colors="#3B2A1E and #FFFFFF")
+        self.assertEqual(page, ["#3B2A1E", "#3B2A1E", "#FFFFFF"])
+        self.assertEqual(brand["palette_status"], "provided", "every color is the client's own")
+        self.assertNotIn("accent", brand["palette_roles"], "a client with no color left for it gets no accent")
+        self.assertIn('[data-ground="ground_dark"],\n.sl-story-scrim {\n  --sl-color-accent: var(--sl-color-ground-light);', css, "a brown button on a brown band")
+        brand, page, css = self.colours(logo_colors="navy and orange")
+        self.assertEqual(page, ["#F77F00", "#1B2A4A", "#FFFFFF"], "white stands behind the words, for neither color is pale")
+        self.assertEqual(brand["palette_status"], "suggested", "the white is not the client's word")
+        self.assertNotIn(".sl-story-scrim {\n  --sl-color-accent", css)
+        # Words in this red cannot be read on this cream: black and white, no made-up color.
+        self.assertEqual(self.colours(logo_colors="#D62828, #F5F0E8")[1], ["#D62828", "#000000", "#FFFFFF"])
+        self.assertEqual(self.colours(logo_colors="black and #FFEB3B")[1], ["#FFEB3B", "#000000", "#FFFFFF"])
+
+    def test_the_brands_own_colours_come_before_the_logos(self):
+        brand, page, _ = self.colours(logo_colors="black and white", brand_colors="background #F5F0E8, primary #7A1F3D, #1B2A4A, #C9A227")
+        self.assertEqual(page, ["#7A1F3D", "#1B2A4A", "#F5F0E8"])
+        self.assertEqual((brand["palette_status"], brand["palette_roles"]["secondary"]), ("provided", "#C9A227"))
+        self.assertEqual(brand["logo_only_colors"], {"black": "#000000", "white": "#FFFFFF"})
+        self.assertEqual(self.colours(logo_colors="#3B2A1E, #FFFFFF", brand_colors="none yet")[1], ["#3B2A1E", "#3B2A1E", "#FFFFFF"])
+        self.assertEqual(self.colours(logo_colors="#1B2A4A, #FFFFFF", brand_colors="#D62828")[1], ["#D62828", "#1B2A4A", "#FFFFFF"],
+                         "one brand color, and the logo gives the other")
+        self.assertEqual(self.colours(logo_colors="black", brand_colors="background #111111, #FFFFFF, #C9A227")[1], ["#C9A227", "#FFFFFF", "#111111"])
+
+    def test_any_two_colours_make_a_page_that_can_be_read(self):
+        import itertools
+
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {})
+            desk.Desk(SKILL_71, folder)  # puts Skill 71's modules where they can be loaded
+            import assemble
+            from client_intake import palette_help
+        contrast, refused = assemble.tokens.contrast, set()
+        for given in itertools.permutations(sorted(set(palette_help.NAMES.values())), 2):
+            places = desk.Desk.places(given, {})
+            if not places:
+                refused.update(given)
+                continue
+            main, text, page = (places[one] for one in ("primary", "text", "background"))
+            self.assertIn(main, given)
+            self.assertTrue({text, page} <= {*given, "#000000", "#FFFFFF"}, places)
+            self.assertGreaterEqual(min(contrast(text, page), max(contrast(main, text), contrast(main, page))), 4.5, places)
+        self.assertEqual(refused, {"#C0C0C0", "#E8DCC8", "#F5F0E8", "#FFFFFF"}, "only two pale colors leave no button")
+
+    def test_a_colour_the_client_did_not_give_is_asked_for(self):
+        for said, asked in (({"logo_colors": "#3B2A1E"}, "I have only one color of yours, #3B2A1E.*What is one more color of your logo"),
+                            ({"logo_colors": "dark brown (#3B2A1E)"}, "I have only one color of yours, #3B2A1E"),
+                            ({"logo_colors": "#FFFFFF and #F5F0E8"}, "None of your colors .*What is one more color of your logo"),
+                            ({}, "I need the colors of your logo before this page can be made"),
+                            ({"logo_colors": "the usual"}, "could not read any from this: the usual")):
+            with self.assertRaisesRegex(desk.Stop, asked):
+                self.colours(**said)
 
     def test_the_clients_own_logo_goes_on_the_page(self):
         from unittest import mock

@@ -157,6 +157,11 @@ class ColourRoles(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertIn("color codes", r["message"])
 
+    def test_a_name_beside_a_code_is_that_color_and_not_a_second_one(self):
+        self.assertEqual(ph.parse_colors("dark brown (#3B2A1E) and white")["colors"], ["#3B2A1E", "#FFFFFF"])
+        told = ph.parse_colors("Primary: navy #1B2A4A, background: white, gold")
+        self.assertEqual((told["colors"], told["roles"]), (["#1B2A4A", "#FFFFFF", "#C9A227"], {"primary": "#1B2A4A", "background": ["#FFFFFF"]}))
+
     def test_unreadable_text_warning_is_plain(self):
         d = e.new_doc()
         e.record(d, "brand_colors", "primary #F4D35E, background #FFFFFF, text #F4D35E")

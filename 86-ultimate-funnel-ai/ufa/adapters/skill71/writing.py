@@ -20,7 +20,7 @@ QUESTIONS = (
     ("pains", "What are the three biggest problems it solves for them? Short phrases are fine, with a ; between them."),
     ("deliverables", "What does the buyer actually get? List each thing, with a ; between them."),
     ("funnel_shape", "Will buyers choose one offer, a few packages, or levels that build on each other?"),
-    ("logo_colors", "What are the colors of your logo? Send color codes, like #1A2B3C and #FFFFFF."),
+    ("logo_colors", "What are the colors of your logo? Send two at least, as color codes, like #1A2B3C and #FFFFFF."),
     ("design_style", "Which look do you want for your pages: A Block, B Circle, or C Hybrid?"),
 )
 SALES_QUESTIONS = (
@@ -37,8 +37,8 @@ OPTIONAL_QUESTIONS = (
     ("proof", "Do you have real results, stories or kind words from buyers that we may use? Paste them, or say none yet."),
 )
 # the same fact under the name the workforce interview gives it (campaign/intake/intake.py INTERVIEW_FACTS); a client who gave the
-# colors of the brand is not asked for the logo's
-OTHER_NAMES = {"audience": ("audience_profile",), "brand_colors": ("brand_colour",), "logo_colors": ("brand_colors", "brand_colour"),
+# colors of the brand is not asked for the logo's, and the logo's colors are the page's when no other brand colors were given
+OTHER_NAMES = {"audience": ("audience_profile",), "brand_colors": ("brand_colour", "logo_colors"), "logo_colors": ("brand_colors", "brand_colour"),
                "voice": ("tone_of_writing",)}
 
 
