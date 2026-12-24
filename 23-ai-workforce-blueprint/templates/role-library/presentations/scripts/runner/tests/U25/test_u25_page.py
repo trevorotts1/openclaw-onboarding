@@ -825,3 +825,31 @@ def test_u25_at53_fake_100_slide_run_numbers_agree_at_the_same_moment(tmp_path):
         for visible in (text, json.dumps(progress)):
             for needle in ("picture/slide-", "copy/slide-", "renders", "delivery/", "AF-", "P4-"):
                 assert needle not in visible, f"{needle!r} leaked"
+
+
+def test_u25_progress_second_company_box_refused_nothing_written_right_box_ok():
+    """Walk-W3 D5 / QC Q2: a valid box of another company that knows a session
+    token cannot write that session's progress; its own box still can."""
+    def sha(text):
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    tokens = json.dumps({
+        "install-test": {"sha256": sha("right-box-tok"), "company_id": "acme"},
+        "install-other": {"sha256": sha("other-box-tok"), "company_id": "someone-else"},
+    })
+    results = run_ops([
+        {"op": "mint_and_complete", "as": "s"},
+        {"op": "set_box_tokens", "value": tokens},
+        call("POST", "/api/progress", auth="other-box-tok",
+             body={"token": "{{s}}", "title": "Foreign title", "state": "working", "units": {}}),
+        call("GET", "/api/sessions/{{s}}/progress"),
+        {"op": "dump_store"},
+        call("POST", "/api/progress", auth="right-box-tok",
+             body={"token": "{{s}}", "title": "My title", "state": "working", "units": {}}),
+        call("GET", "/api/sessions/{{s}}/progress"),
+    ])
+    assert results[2]["status"] == 403, results[2]
+    assert results[3]["json"]["title"] == "Your presentation", "the refused post wrote nothing"
+    assert not [key for key in results[4]["keys"] if key.startswith("progress/")]
+    assert results[5]["status"] == 200, results[5]
+    assert results[6]["json"]["title"] == "My title"

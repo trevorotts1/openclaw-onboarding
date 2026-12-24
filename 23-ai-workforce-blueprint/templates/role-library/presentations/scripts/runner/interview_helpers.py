@@ -229,6 +229,16 @@ def _kie() -> Any:
                       plan_lane._s51_dir().parent / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.py")
 
 
+def _ready_flags() -> List[str]:
+    """The readiness flags the plan screen reads (page_brief.signature_ready_flags). A box that
+    cannot read them shows none; the interview goes on either way."""
+    try:
+        flags = _load_file("page_brief_ready", _SCRIPTS / "page_brief.py").signature_ready_flags()
+    except Exception:  # noqa: BLE001 -- a missing flag list never stops the interview
+        return []
+    return [str(flag) for flag in flags] if isinstance(flags, (list, tuple)) else []
+
+
 # --------------------------------------------------------------------------------------------------
 # the drafts
 # --------------------------------------------------------------------------------------------------
@@ -347,7 +357,7 @@ def _look(session, http, box_token, writers, notes_dir, profiles, material, cost
             change()
             save_file(notes_dir, NOTES_FILE, json.dumps(notes, indent=2, ensure_ascii=False) + "\n")
 
-    shown = {"on_file": on_file_answers(profiles, session.get("company_id") or "")}
+    shown = {"on_file": on_file_answers(profiles, session.get("company_id") or ""), "ready": _ready_flags()}
     if answers.get("deliverables"):  # the guess needs question 10; the plan screen is the last one
         try:
             shown["plan"] = {"cost_guess": cost_words(cost_guess(answers, **cost_options))}

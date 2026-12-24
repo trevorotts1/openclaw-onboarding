@@ -101,6 +101,7 @@ async function run(raw) {
     return out;
   }
   if (op.op === "fail_decision_put_once") { failPutPrefix = "decisions/"; return { armed: true }; }
+  if (op.op === "set_box_tokens") { env.INTAKE_BOX_TOKENS = op.value; return { set: true }; }
   if (op.op === "race_answers") return raceAnswers(op);
   if (op.op === "dump_store") return dumpStore(op);
   throw new Error("unknown op: " + op.op);

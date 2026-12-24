@@ -190,7 +190,7 @@ class Board:
         if method == "POST" and url.endswith("/helpers") and token == "box":
             self.posts += 1
             for part, fields in body.items():
-                self.showing[part] = dict(fields)
+                self.showing[part] = list(fields) if isinstance(fields, list) else dict(fields)
             return 200, {"status": "stored"}
         raise AssertionError(method + " " + url)
 
