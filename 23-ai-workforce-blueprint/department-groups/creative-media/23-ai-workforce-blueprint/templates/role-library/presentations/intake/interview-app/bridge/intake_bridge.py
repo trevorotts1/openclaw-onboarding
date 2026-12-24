@@ -2314,6 +2314,8 @@ LOOK_MAX_SAMPLES = LOOK_SET_SIZE * LOOK_SETS_MAX
 LOOK_KEYS = ("a", "b", "c")
 LOOK_POLL_S = 1.0                  # how often the helper reads the interview's answers
 LOOK_TASK_POLL_S = 5.0             # R19: first look 5 s after submit, then every 5 s
+LOOK_REFUSED_MAX_TRIES = 3         # a plain refusal is retried a few times, then the sample stops
+LOOK_REFUSED_BACKOFF_S = 5.0       # first wait after a plain refusal; the wait grows per try
 LOOK_WAIT_ESTIMATE_S = 30          # R27 "About [N] seconds" while samples are not ready
 LOOK_COST_WAIT_S = 6.0             # bounded wait for U45's save_cost at run-folder time
 LOOK_PREVIEW_WIDTH = 640           # uploaded preview width; the full PNG stays in renders/
@@ -2637,6 +2639,9 @@ class _LookThread(threading.Thread):
         self.price_line = ""
         self.landed = {}
         self.failed = set()
+        self.double_pay_sent = set()      # units that used their one R5 resend in this helper's life
+        self.refused_tries = {}
+        self.refused_wait_until = {}
         self.pending_upload = {}
         self.due_poll = {}
         self.dirty_post = True
@@ -2831,9 +2836,16 @@ class _LookThread(threading.Thread):
             if unit not in self.due_poll:
                 self.due_poll[unit] = _time_real.monotonic() + LOOK_TASK_POLL_S
             return                        # a saved task id is polled, never sent again (R6)
+        if unit in self.refused_wait_until and _time_real.monotonic() < self.refused_wait_until[unit]:
+            return                        # a plain refusal waits; it is not resent on every tick
         open_tag = rec.get("tag") if rec else None
         if open_tag:
+            if unit in self.double_pay_sent:
+                # the one R5 resend was used and its answer was lost too: stop, do not pay again (R6)
+                self._fail_unit(unit, "The picture service did not answer. This sample was not made.", "")
+                return
             # a start whose answer never came back (crash or silence): one more start only (R5)
+            self.double_pay_sent.add(unit)
             self.ledger.send("possible_double_pay", "plan", unit, rung=1, tag=open_tag).result()
         self._start_unit(defn)
 
@@ -2870,9 +2882,17 @@ class _LookThread(threading.Thread):
                 self.unavailable = True
                 self._save_local()
             else:
-                # a plain refusal (busy / a 4xx with no task): no money spent, try again later
-                if stop.kind == "refused":
-                    self.failed.discard(unit)
+                # a plain refusal (busy / a 4xx with no task): no money spent, but the same
+                # request is not resent on every tick — wait grows per try, then stop for good
+                tries = self.refused_tries.get(unit, 0) + 1
+                self.refused_tries[unit] = tries
+                if tries >= LOOK_REFUSED_MAX_TRIES:
+                    self.failed.add(unit)
+                    self.refused_wait_until.pop(unit, None)
+                    self._save_local()
+                else:
+                    self.refused_wait_until[unit] = (
+                        _time_real.monotonic() + LOOK_REFUSED_BACKOFF_S * tries)
             return
         except BaseException as exc:  # noqa: BLE001 -- KIE may hold a task: leave the tag open (R5)
             self._note(exc)
@@ -3067,6 +3087,7 @@ class _LookThread(threading.Thread):
             fields["tag"] = rec["tag"]
         self.ledger.send("failed", "plan", unit, **fields).result()
         self.failed.add(unit)
+        self.refused_wait_until.pop(unit, None)
         self.due_poll.pop(unit, None)
         self._save_local()
 

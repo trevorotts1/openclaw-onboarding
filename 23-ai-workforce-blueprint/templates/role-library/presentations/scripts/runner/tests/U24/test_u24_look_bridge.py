@@ -169,6 +169,10 @@ class FakeKie:
             if spec and spec.get("code"):
                 self._send(h, 200, {"code": spec["code"], "msg": "slow"})
                 return
+            if spec and spec.get("drop"):
+                h.close_connection = True     # the answer is lost: the caller sees no response at all
+                h.connection.close()
+                return
             self.seq += 1
             task_id = "t%d" % self.seq
             prompt = str(((body.get("input") or {}).get("prompt")) or "")
@@ -976,6 +980,71 @@ def _pic(url, token, set_no, key):
     req = urllib.request.Request(url + "/api/sessions/" + token + "/look/picture?set=%d&key=%s" % (set_no, key))
     with urllib.request.urlopen(req, timeout=10) as resp:
         return resp.status, resp.headers.get("content-type"), resp.read()
+
+
+# -------------------------------------------------------------------------- U24-D1: resends are capped
+
+def test_r5_r6_a_lost_create_answer_gets_one_resend_then_the_sample_fails(world):
+    w = world
+    fw = FakeWorker()
+    try:
+        folder, rec = make_folder(w.tmp, "tok-lost")
+        # create order is a, b, c, then a's one resend: a's two answers are lost, b and c are fine
+        w.kie.queue = [{"drop": True}, {}, {}, {"drop": True}]
+        w.kie.hold = False
+        with fw.lock:
+            fw.answers["brand_primary"] = "none"
+        th, _mgr = start_look(fw.url, folder, rec, "tok-lost")
+        try:
+            until(lambda: (folder / "ledger.jsonl").is_file()
+                  and any(ln["event"] == "failed" for ln in unit_events(folder, "look_sample/look-1-a")),
+                  8, "sample a failed after its one resend")
+            time.sleep(0.5)                # many ticks: no further paid start may appear
+            lines = unit_events(folder, "look_sample/look-1-a")
+            assert [ln["event"] for ln in lines] == [
+                "submitting", "possible_double_pay", "submitting", "failed"], lines
+            assert sum(1 for ln in lines if ln["event"] == "possible_double_pay") == 1
+            assert lines[-1]["reason"] == "The picture service did not answer. This sample was not made."
+            assert w.kie.create_posts == 4, "a was sent twice (first try + one resend), b and c once"
+            assert done_count(folder) == 2
+            saved = json.loads((folder / "look.json").read_text(encoding="utf-8"))
+            assert "look_sample/look-1-a" in saved["failed"]
+        finally:
+            stop_look(th)
+    finally:
+        fw.close()
+
+
+def test_a_plain_refusal_is_not_resent_every_tick_and_stops_after_a_few_tries(world):
+    w = world
+    fw = FakeWorker()
+    try:
+        folder, rec = make_folder(w.tmp, "tok-400")
+        w.monkeypatch.setattr(ib, "LOOK_REFUSED_BACKOFF_S", 0.15)
+        w.kie.queue = [{"code": 400}] * 60      # every create is refused with no task made
+        with fw.lock:
+            fw.answers["brand_primary"] = "none"
+        th, _mgr = start_look(fw.url, folder, rec, "tok-400")
+        try:
+            until(lambda: w.kie.create_posts >= 9, 8, "three tries per sample")
+            until(lambda: (folder / "ledger.jsonl").is_file()
+                  and all(any(ln["event"] == "failed" for ln in unit_events(folder, u))
+                          for u in ("look_sample/look-1-a", "look_sample/look-1-b",
+                                    "look_sample/look-1-c")), 8, "every sample stopped")
+            time.sleep(0.5)                # many ticks: a bad request must not keep being resent
+            assert w.kie.create_posts == 9, w.kie.create_posts
+            for key in "abc":
+                events = [ln["event"] for ln in unit_events(folder, "look_sample/look-1-" + key)]
+                assert events == ["submitting", "failed"] * 3, (key, events)
+            all_lines = read_lines(folder / "ledger.jsonl")
+            assert not [ln for ln in all_lines if ln.get("event") == "possible_double_pay"]
+            saved = json.loads((folder / "look.json").read_text(encoding="utf-8"))
+            assert saved["failed"] == ["look_sample/look-1-a", "look_sample/look-1-b",
+                                       "look_sample/look-1-c"], saved["failed"]
+        finally:
+            stop_look(th)
+    finally:
+        fw.close()
 
 
 # -------------------------------------------------------------------------- R61 static
