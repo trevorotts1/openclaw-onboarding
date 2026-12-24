@@ -954,9 +954,17 @@ def _new_cmd_answer(args) -> int:
     ledger = read_intake_ledger(run_dir)
     entries = ledger.setdefault("entries", {})
     next_q, _changed = _next_visible_row(entries, rows, ledger)
+    post_completion = False
     if next_q is None:
-        print(json.dumps({"error": "All questions are already answered."}))
-        return 1
+        row = rows_by_id.get(qid)
+        if row is None:
+            print(json.dumps({"error": "All questions are already answered."}))
+            return 1
+        # FAULT-21: a known row answered after completion appends to the raw
+        # log and re-signs below (mirrors _sig_answer); unknown ids stay
+        # refused above.
+        next_q = row
+        post_completion = True
     if next_q["id"] != qid:
         print(json.dumps({"error": f"Out-of-order answer: expected "
                                    f"{next_q['id']!r}, got {qid!r}. One "
@@ -1013,6 +1021,24 @@ def _new_cmd_answer(args) -> int:
     raw_turns.append({"role": "assistant", "text": prompt, "qid": qid})
     raw_turns.append({"role": "owner", "text": str(value), "qid": qid})
     write_intake_transcript_raw(run_dir, raw_turns)
+    if post_completion:
+        envelope, warning = _finalize_transcript_envelope(run_dir)
+        print("  NOTICE  [POST-COMPLETION-APPEND] this answer was recorded "
+              "after the intake already completed. The signed driver "
+              "envelope at working/interview/intake_transcript.json was "
+              "RE-SIGNED to include this new turn -- provenance was "
+              "preserved and extended, never overwritten.",
+              file=sys.stderr)
+        if warning:
+            print(f"  WARN  {warning}", file=sys.stderr)
+        ledger["entries"] = entries
+        ledger["updated_at"] = _now_iso()
+        write_intake_ledger(run_dir, ledger)
+        print(json.dumps({"status": "complete", "question_id": qid,
+                          "post_completion_append": True,
+                          "envelope_resigned": envelope is not None},
+                         indent=2))
+        return 0
     next2, changed = _next_visible_row(entries, rows, ledger)
     ledger["entries"] = entries
     if next2 is None:
@@ -1160,6 +1186,14 @@ def _new_cmd_complete(args) -> int:
     except (ValueError, OSError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
+    # Carry a requester already on disk onto the fresh record so
+    # _stamp_requester() no-clobbers and mirrors it instead of letting the
+    # box fallback win by omission (main's cmd_complete stamped the on-disk
+    # intake dict itself).
+    _existing_intake = read_intake_json(run_dir)
+    for _key in ("requester_chat_id", "requester_channel", "requester"):
+        if not record.get(_key) and _existing_intake.get(_key):
+            record[_key] = _existing_intake[_key]
     _stamp_requester(record)
     try:
         iw.migrate_intake(record)
@@ -1169,21 +1203,39 @@ def _new_cmd_complete(args) -> int:
                 "intake incomplete: required fields missing: "
                 + ", ".join(missing))
         iw.write_intake_file(run_dir, record)
+    except (iw.UngroundedDeckTypeError, iw.RunModeVocabularyError,
+            iw.IntakeIncompleteError, iw.SignatureIntakeError,
+            iw.ContractMigrationError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    # PD-011 (main's cmd_complete): sign BEFORE the ledger is marked
+    # complete; a --complete that cannot sign is BLOCKED (exit 5, no
+    # reconstruction transcript) instead of failing soft unsigned.
+    envelope, warning = _finalize_transcript_envelope(run_dir)
+    if envelope is None:
+        _signer, searched = _import_skill51_module("intake_trace_check")
+        if _signer is None:
+            error = ("The interview transcript could not be signed because "
+                     "Skill 51 (51-signature-presentation/scripts/"
+                     "intake_trace_check.py) was not found. The build door "
+                     "will refuse this run. Install or update Skill 51, then "
+                     "run --complete again.")
+        else:
+            error = ("The interview transcript could not be signed because no "
+                     "interview turns were recorded for this run. Answer the "
+                     "intake with --answer first, then run --complete again.")
+        print(json.dumps({"status": "blocked", "error": error,
+                          "searched": searched}, indent=2))
+        return 5
+    if warning:
+        print(f"  WARN  {warning}", file=sys.stderr)
+    try:
         iw.write_ledger(run_dir, record)
     except (iw.UngroundedDeckTypeError, iw.RunModeVocabularyError,
             iw.IntakeIncompleteError, iw.SignatureIntakeError,
             iw.ContractMigrationError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
-    envelope, warning = _finalize_transcript_envelope(run_dir)
-    if warning:
-        print(f"  WARN  {warning}", file=sys.stderr)
-    if envelope is None:
-        try:
-            iw.write_transcript(run_dir, record)
-        except Exception as exc:  # noqa: BLE001 -- reconstruction only
-            print(f"  WARN  transcript not written "
-                  f"({exc.__class__.__name__})", file=sys.stderr)
     try:
         iw.emit_configuration_pending_events(
             run_dir, record, str(record.get("intake_session_id") or ""))

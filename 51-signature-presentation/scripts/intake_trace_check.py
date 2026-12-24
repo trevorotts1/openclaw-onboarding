@@ -166,9 +166,11 @@ HERE = Path(__file__).resolve().parent
 SP_SPEC_PATH = HERE.parent / "intake" / "sp-8-questions.json"
 # 23-ai-workforce-blueprint is a SIBLING skill dir on an installed box and in
 # the repo (mirrors the resolution pattern in deck-intake-driver.py).
+# The one question file (pages/questions.json) replaced the deleted
+# deck-intake-questions.json bank (U46); the scan substrate is its rows.
 DECK_QUESTIONS_CANDIDATES = [
     HERE.parent.parent / "23-ai-workforce-blueprint" / "templates" / "role-library"
-    / "presentations" / "intake" / "deck-intake-questions.json",
+    / "presentations" / "intake" / "interview-app" / "pages" / "questions.json",
 ]
 
 _STOPWORDS = {
@@ -241,14 +243,23 @@ def load_bank_questions(sp_spec_path=None, deck_questions_path=None) -> dict:
             try:
                 dq = json.loads(c.read_text(encoding="utf-8"))
                 loaded = 0
+                # shortcut: identical placeholder prompts in the one question
+                # file ("Paste the link.", the hidden tap/tick rows) collapse
+                # to ONE bank id -- one text cannot be two distinct questions
+                # in a turn, and counting it twice false-fires BATCH-IN-TURN
+                # on a compliant one-question turn. Distinct prompts still
+                # resolve distinctly.
+                seen_prompts = set()
                 for q in dq.get("questions") or []:
                     qid, prompt = q.get("id"), q.get("prompt") or ""
                     if qid and prompt:
                         captures = [k for k, a in (q.get("subfields") or {}).items()
                                     if not a.get("derived")]
-                        bank.setdefault(f"legacy-deck:{qid}" if q.get("subfields") else f"deck:{qid}",
-                                        {"prompt": prompt, "keywords": _keywords(prompt),
-                                         "compound": len(captures) > 1 or qid == "duration_and_slide_count"})
+                        if prompt not in seen_prompts:
+                            seen_prompts.add(prompt)
+                            bank.setdefault(f"legacy-deck:{qid}" if q.get("subfields") else f"deck:{qid}",
+                                            {"prompt": prompt, "keywords": _keywords(prompt),
+                                             "compound": len(captures) > 1 or qid == "duration_and_slide_count"})
                         loaded += 1
                     for field, annotation in (q.get("subfields") or {}).items():
                         atomic = annotation.get("question") or {}
