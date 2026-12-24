@@ -137,6 +137,9 @@ class Suno(FakeKie):
     def __init__(self, songs):
         super().__init__(seconds=0.0)
         self.songs, self.tracks, self.lyrics_by_task = list(songs), {}, {}
+        # Planted clock for the kill tests: None, "both" (hold every remade song's job), or
+        # "first" (hold them, then let the first accepted one land when the second is accepted).
+        self.hold_remakes, self.held = None, []
         words = [{"word": word, "success": True, "startS": 1.0 + n / 2, "endS": 1.4 + n / 2}
                  for n, word in enumerate(" ".join(SHEET).split())]
         self.on(timings.TIMING, sync={"alignedWords": words})
@@ -158,7 +161,21 @@ class Suno(FakeKie):
                 sound, length = one if isinstance(one, tuple) else (one, 60)
                 key = hashlib.sha256(("%s/%d" % (task, n)).encode()).hexdigest()[:32]
                 self.tracks[key] = {"task": task, "data": tone(length, sound, len(self.tracks) + 1)}
+            if self.hold_remakes and len(self.sent()) > 2:
+                # Hold this remade job back (its send is not answered yet, so nobody can look
+                # for it): a song already sent stays sent until the test lets it land.
+                self.jobs[task]["ready_at"] = self.clock() + 3600
+                self.held.append(task)
+                if self.hold_remakes == "first" and len(self.sent()) == 4 and len(self.held) > 1:
+                    self.jobs[self.held[0]]["ready_at"] = self.clock()
         return told
+
+    def release_held(self):
+        """Let every held remade job land now, as KIE would when its time comes."""
+        self.hold_remakes = None
+        for task in self.held:
+            if task in self.jobs:
+                self.jobs[task]["ready_at"] = self.clock()
 
     def _info(self, task):
         told = super()._info(task)
@@ -652,22 +669,35 @@ def test_change_it_survives_kills_after_the_copy_and_after_the_sends(studio, mon
     monkeypatch.setattr(ledger, "LOST_SEND_WAIT_S", 0.05)
     monkeypatch.setattr(timings, "AGAIN_S", 0.05)
     monkeypatch.setattr(kie_counter, "TICKET_DEAD_S", 0.05)
-    for cut, sent_at_kill in (("change lyrics copy", 2), ("change sent", None)):
+    for cut, sent_at_kill, hold in (("change lyrics copy", 2, None),
+                                    ("change both sent", None, "both"),
+                                    ("change one landed", None, "first")):
         run = studio((GOOD, GOOD), (GOOD, GOOD))
         run.engine()                                                   # the card is open
         decisions.answer(run.folder, "song-choice",
                          "Change it: make the opening happier", "question box")
+        # The fake holds the remade jobs back, so the kill lands for certain: both sent and
+        # neither landed, or the first landed while the second is held sent. Never a race
+        # against the first landing taking the moment away.
+        run.kie.hold_remakes = hold
         dead = subprocess.run([sys.executable, __file__, "--child", str(run.home), run.kie.url, cut],
                               capture_output=True, text=True, timeout=120)
         assert dead.returncode == 9, dead.stderr
         half = ledger.Ledger(run.folder)
         assert "lyrics-01-v2" in half.items, cut
+        remade_songs = sorted(i["status"] for i in half.items.values()
+                              if i["id"].startswith("song-") and i.get("remakes"))
         if sent_at_kill is not None:
             assert len(run.kie.sent()) == sent_at_kill, cut
             assert not any(i["id"].startswith("song-") and i.get("remakes")
                            for i in half.items.values()), cut
+        elif cut == "change both sent":
+            assert len(run.kie.sent()) == 4, cut
+            assert remade_songs == ["sent", "sent"], cut
         else:
-            assert 3 <= len(run.kie.sent()) <= 4, cut                  # a copy was on its way
+            assert len(run.kie.sent()) == 4, cut
+            assert remade_songs == ["landed", "sent"], cut
+        run.kie.release_held()
         end = run.engine()                                             # resumes where it died
         assert len(run.kie.sent()) == 4, cut                           # and never pays twice
         second = end.decisions["song-choice-2"]
@@ -720,10 +750,16 @@ def child(home, kie, cut):
             if {"heard": any(h["off"] for h in (facts.get("heard") or {}).values()),
                     "sent back": "remade" in facts,
                     "on its way": steps[-1:] == ("sent",) and "remade" in run.items[name],
-                    "change sent": steps[-1:] == ("sent",)
+                    "change both sent": steps[-1:] == ("sent",)
                     and bool(run.items[name].get("remakes"))
                     and all(i["status"] == "sent" for i in run.items.values()
                             if i["kind"] == "sound" and i.get("remakes")),
+                    "change one landed": "landed" in (
+                        i["status"] for i in run.items.values()
+                        if i["kind"] == "sound" and i.get("remakes"))
+                    and "sent" in (
+                        i["status"] for i in run.items.values()
+                        if i["kind"] == "sound" and i.get("remakes")),
                     "change lyrics copy": False}[cut]:
                 os._exit(9)
         return noted
