@@ -688,6 +688,61 @@ def test_u36_a3_the_insert_covers_exactly_the_line_frames(tmp_path, monkeypatch,
         wrong, first, last - 1)
 
 
+@needs_ffmpeg
+def test_u36_a3_two_inserts_stay_on_their_own_line_frames_in_order(tmp_path, monkeypatch):
+    """Two repairs in one clip: each sits on its line's frames in order (the first short, padded
+    with its own last frame; the second shorter still), and the first video is everywhere else.
+    The repairs are blue and yellow so the two orders cannot be confused."""
+    monkeypatch.setattr(meter.METER, "program", lambda pid: None)
+    base = 120
+    clip = {"id": "clip-01", "kind": "clip", "waits_for": ["prompt-clip-01"],
+            "file": str(_exact_video(tmp_path / "base.mp4", base, "red"))}
+    items = {}
+    for rid, colour, made, first, count in (("repair-clip-01-01", "blue", 5, 10, 8),
+                                            ("repair-clip-01-02", "yellow", 3, 50, 7)):
+        items[rid] = {"id": rid, "kind": "repair", "clip": "clip-01",
+                      "file": str(_exact_video(tmp_path / ("%s.mp4" % colour), made, colour)),
+                      "mouth_line": {"line": int(rid[-2:]), "name": "TASHA",
+                                     "start_s": round(first / 24, 3), "end_s": round((first + count) / 24, 3)}}
+    folder = tmp_path / "run"
+
+    class Run:
+        def __init__(self):
+            self.folder = folder
+            self.items = {"clip-01": clip, **items,
+                          "prompt-clip-01": {"id": "prompt-clip-01", "kind": "prompt"}}
+
+        def _write(self, rows):
+            for row in rows:
+                if row.get("event") == "note" and row.get("item") == "clip-01":
+                    clip.update({k: v for k, v in row.items() if k not in ("event", "item")})
+
+        def note(self, name, **facts):
+            self.items[name].update(facts)
+
+        def clock(self):
+            return 0.0
+
+    lipsync._insert(Run(), "clip-01", {"pieces": [{"start": 0.0, "ask_s": 0.0, "end": base / 24}]})
+    assert clip["file"].endswith("with-lines.mp4"), "the inserts were not made: %s" % clip.get("error")
+    assert clip["inserts"] == [{"repair": "repair-clip-01-01", "start_s": round(10 / 24, 3),
+                                "length_s": round(8 / 24, 3)},
+                               {"repair": "repair-clip-01-02", "start_s": round(50 / 24, 3),
+                                "length_s": round(7 / 24, 3)}]
+    raw = subprocess.run(eyes.FFMPEG + ["-v", "error", "-i", clip["file"], "-vf",
+                                        "crop=2:2:%d:%d,scale=1:1,format=rgb24" % (W // 2, H // 2),
+                                        "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+
+    def kind(n):
+        r, g, b = raw[3 * n:3 * n + 3]
+        return "blue" if b > 128 else "yellow" if g > 128 else "red"
+
+    wrong = [n for n in range(base) if n >= len(raw) // 3 or kind(n) != (
+        "blue" if 10 <= n < 18 else "yellow" if 50 <= n < 57 else "red")]
+    assert len(raw) // 3 == base, "the copy has %d frames, not %d" % (len(raw) // 3, base)
+    assert not wrong, "frames %s are wrong, in order: blue on 10-17, yellow on 50-56, red elsewhere" % wrong
+
+
 def test_u36_a3_r_lip_3_the_insert_takes_the_video_size_and_no_720_is_typed():
     """R-LIP-3: OmniHuman makes 720P; the insert is scaled to the video's own size."""
     source = Path(lipsync.__file__).read_text(encoding="utf-8")
@@ -696,6 +751,10 @@ def test_u36_a3_r_lip_3_the_insert_takes_the_video_size_and_no_720_is_typed():
     assert "scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos," in stream
     assert "crop=w=1920:h=1080" in stream and "format=yuv420p" in stream
     assert "settb=1/24,setpts=N" in stream      # frames by number, not by a timebase's seconds
+    # the join is by frame count (trim start_frame/end_frame, then concat in order), never by
+    # matching two inputs up on their timestamps: that is what an older FFmpeg got wrong
+    insert = source[source.index("def _insert"):]
+    assert "trim=start_frame=" in insert and "concat=n=" in insert and "overlay" not in insert
     small = lipsync._stream(1, 10, (320, 240), "")
     assert "scale=320:240:force_original_aspect_ratio=increase" in small
     # the maker's own numbers come from the model list, never typed in
