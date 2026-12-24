@@ -35,6 +35,14 @@
 //                                                    signal for the outbox)
 //   GET  /api/intake/list?cursor=&limit=          -> paginated pending index (box auth)
 //   POST /api/dept-start                          -> trigger presentation dept (box auth)
+//   GET  /d/<token>                               -> the decision page  (U25; link = capability)
+//   POST /d/<token>                               -> one form-post answer (first answer wins)
+//   POST /api/decisions                           -> publish a decision shape + pictures (box auth)
+//   GET  /api/decisions/<token>                   -> the box reads the answer back (box auth)
+//   POST /api/decisions/<token>/answer            -> the same answer as JSON
+//   POST /api/progress                            -> push the run's bars for the progress page (box auth)
+//   GET  /s/<token>                               -> interview page; after Submit, the progress page
+//   GET  /api/sessions/<token>/progress           -> the progress page's live refresh (JSON)
 //
 // PRES-005: the hosted UI is the canonical capability-token session UI. It
 // never mints identity client-side, never POSTs /api/intake itself, and never
@@ -85,6 +93,10 @@ import {
   indexIntakeRow, listPendingIntakes, claimIndexRow, ackIndexRow,
   casUpdate,
 } from "./authority.js";
+// U25: the one error message file (U40). The path climbs out of this linked
+// tree (PRES/ paths are links into department-groups/creative-media/) back to
+// the real scripts/runner/messages.json, so the pages show the same words.
+import MESSAGE_FILE from "../../../../../../../../../../templates/role-library/presentations/scripts/runner/messages.json" with { type: "json" };
 
 const SESSION_PREFIX = "sessions/";
 const INTAKE_PREFIX = "intakes/";
@@ -105,12 +117,22 @@ async function route(request, env) {
   const parts = url.pathname.split("/").filter(Boolean);
   const method = request.method.toUpperCase();
   if (method === "GET" && url.pathname === "/healthz") return jsonResponse({ status: "ok", service: "presentation-intake", ttl_days: DEFAULT_TTL_DAYS });
+  // U25: the decision page (/d/<token>) and, after Submit, the progress page at
+  // the same session link (/s/<token>).
+  if (parts[0] === "d" && parts.length === 2 && method === "GET") return decisionPage(env, parts[1]);
+  if (parts[0] === "d" && parts.length === 2 && method === "POST") return decisionAnswerForm(request, env, parts[1]);
+  if (parts[0] === "s" && parts.length === 2 && method === "GET" && isValidTokenShape(parts[1])) {
+    const progress = await progressPage(env, parts[1]);
+    if (progress) return progress;
+  }
   // Non-API paths: delegate to the Static Assets layer (SPA fallback serves
   // index.html for / and /s/<token>).
   if (parts[0] !== "api") {
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return errorResponse("not found", 404);
   }
+  if (parts[1] === "decisions") return routeDecisions(request, env, parts, method);
+  if (parts[1] === "progress" && method === "POST") return postProgress(request, env);
   if (parts[1] === "intake" && method === "POST") return storeIntake(request, env);
   if (parts[1] === "intake" && method === "GET" && parts[2] === "list") return listIntakes(request, env);
   if (parts[1] === "intake" && method === "GET") return fetchIntake(request, env);
@@ -135,6 +157,7 @@ async function routeSessions(request, env, parts, method, url) {
   if (parts.length === 4 && parts[3] === "outbox" && method === "GET") return outboxStatus(env, token);
   if (parts.length === 4 && parts[3] === "review" && method === "GET") return reviewAnswers(request, env, token);
   if (parts.length === 4 && parts[3] === "corrections" && method === "POST") return postCorrection(request, env, token);
+  if (parts.length === 4 && parts[3] === "progress" && method === "GET") return sessionProgress(env, token);
   return errorResponse("not found", 404);
 }
 
@@ -1507,4 +1530,603 @@ function strOrNull(v) {
   if (v === undefined || v === null) return null;
   const s = String(v).trim();
   return s ? s : null;
+}
+
+// ---- U25: the decision page (/d/<token>) and the progress page (/s/<token> after Submit) -------
+//
+// One decision shape, everywhere (R29, 04 Part 4). A door POSTs the record
+// decisions.py opened to /api/decisions with its token and expires_at; this
+// worker keeps only the token's SHA-256 under decisions/<sha256>.json, renders
+// /d/<token>, takes the first answer with answered_from "page", and the box
+// reads it back with GET /api/decisions/<token>. A link stops working when the
+// decision is answered, when it is retired (the question was opened again), or
+// after its own expires_at.
+//
+// After Submit the session link /s/<token> is the progress page: the bars
+// every door draws from units.json (same as runner/unit_api.py bars), files
+// that have landed, and any open decision in the same one shape. The box
+// pushes it with POST /api/progress; the page polls
+// GET /api/sessions/<token>/progress. Every error a page shows is the
+// three-part message from the U40 message file, rendered here exactly as
+// errors.py renders it (same labels, same defaults, same variants).
+
+const DECISION_PREFIX = "decisions/";
+const PROGRESS_PREFIX = "progress/";
+const DECISION_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const UNIT_NAME_RE = /^[a-z0-9_]+\/[a-z0-9][a-z0-9_-]*$/;
+const UNIT_STATES = ["waiting", "ready", "started", "done", "asking"];
+const RUN_STATES = ["asking", "working", "working_and_waiting_on_you", "done", "stopped_by_you"];
+const RIGHT_NOW = {
+  asking: "I am still asking you questions.",
+  working: "I am building it.",
+  working_and_waiting_on_you: "I am building it, and I need one answer from you.",
+  done: "It is finished.",
+  stopped_by_you: "You asked me to stop.",
+};
+// First part of a unit name -> its bar, in the same order as runner/unit_api.py BARS.
+const BARS = { copy: "Copy", prompt: "Prompts", picture: "Pictures", script: "Speech", clip: "Video",
+  install: "Pages", workbook: "Workbook", infographic: "Infographic", email: "Emails", motion: "Moving graphics" };
+const MESSAGE_PARTS = [["what_happened", "What happened"], ["what_to_do", "What to do"],
+  ["back_on_track", "Back on track"], ["next_step", "Next step"]];
+const STOPPED_LINK = [
+  "What happened: This link has stopped working.",
+  "What to do: Open the newest link I sent you, or ask me for a new one.",
+  "Back on track: Your work is saved and I keep going.",
+  "Next step: Open the newest link.",
+];
+const PAGE_CSS = `
+:root { --ink:#231F20; --muted:#6E6558; --crimson:#C8104E; --stone:#E7DFD4; --hair:#EDE6DC; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:'Montserrat',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:linear-gradient(180deg,#FCF8F4,#F7F1EA); }
+main { max-width:640px; margin:0 auto; padding:16px 14px 32px; }
+h1 { font-size:21px; font-weight:900; line-height:1.22; margin:6px 0 10px; }
+h2 { font-size:16px; font-weight:900; line-height:1.25; margin:0 0 8px; }
+.card { background:#fff; border:1px solid var(--hair); border-radius:14px; padding:14px 14px 16px; box-shadow:0 12px 40px rgba(35,31,32,0.06); margin:0 0 12px; }
+.question { font-size:17px; font-weight:700; line-height:1.3; margin:0 0 12px; }
+.choices { display:flex; flex-direction:column; gap:8px; margin:0 0 12px; }
+.choice { display:flex; flex-direction:column; align-items:flex-start; gap:6px; width:100%; min-height:48px; padding:12px 14px; text-align:left; font:inherit; font-size:15px; color:var(--ink); background:#fff; border:1px solid var(--stone); border-radius:12px; cursor:pointer; }
+.choice:hover, .choice:focus { border-color:var(--crimson); }
+.thumb { max-width:100%; height:auto; border-radius:8px; display:block; }
+.tag { display:inline-block; font-size:11px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#fff; background:var(--crimson); border-radius:999px; padding:3px 9px; }
+.typed { display:flex; gap:8px; margin:0 0 8px; }
+.typed input { flex:1; min-width:0; min-height:44px; padding:10px 12px; font:inherit; font-size:15px; border:1px solid var(--stone); border-radius:11px; }
+.typed button, .refresh { min-height:44px; padding:10px 14px; font:inherit; font-weight:700; color:#fff; background:var(--crimson); border:0; border-radius:11px; cursor:pointer; text-decoration:none; display:inline-block; }
+.answered { font-size:19px; font-weight:900; color:var(--crimson); margin:0 0 10px; }
+.help { color:var(--muted); font-size:13px; line-height:1.4; margin:6px 0 0; }
+.state { font-size:15px; font-weight:700; margin:0 0 10px; }
+.line { font-size:14px; font-weight:700; line-height:1.6; margin:0 0 10px; }
+.files { list-style:none; padding:0; margin:0; }
+.files li { padding:6px 0; border-top:1px solid var(--hair); }
+.files a { color:var(--crimson); font-weight:700; }
+.message { background:#FFF6F0; border:1px solid var(--stone); border-left:4px solid var(--crimson); border-radius:10px; padding:10px 12px; margin:0 0 12px; }
+.message p { margin:0 0 6px; font-size:14px; line-height:1.4; }
+.message p:last-child { margin-bottom:0; font-weight:700; }
+.refresh { margin-top:4px; }
+`;
+
+function esc(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => (
+    ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&#39;"
+  ));
+}
+
+function htmlDocument({ title, bodyAttrs = "", content, script = "" }) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>${esc(title)}</title>
+<style>${PAGE_CSS}</style>
+</head>
+<body${bodyAttrs ? " " + bodyAttrs : ""}>
+<main>
+${content}
+</main>
+${script ? "<script>" + script + "</script>\n" : ""}</body>
+</html>
+`;
+}
+
+function htmlPage(documentText, status = 200) {
+  return new Response(documentText, {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+// ---- the U40 message file, rendered with the same labels and defaults as errors.py ----
+
+function messageEntry(codeOrKey) {
+  const rows = (MESSAGE_FILE && Array.isArray(MESSAGE_FILE.messages)) ? MESSAGE_FILE.messages : [];
+  const called = codeOrKey == null ? "" : String(codeOrKey).trim();
+  if (called) {
+    for (const row of rows) if (row.code === called || row.key === called) return row;
+    for (const row of rows) if (String(row.name || "").toLowerCase() === called.toLowerCase()) return row;
+  }
+  return rows.find((row) => row.fallback) || null;
+}
+
+function messageFor(codeOrKey, fields, variant) {
+  const entry = messageEntry(codeOrKey);
+  if (!entry) return null;
+  const values = {};
+  if (entry.defaults && typeof entry.defaults === "object") Object.assign(values, entry.defaults);
+  if (fields && typeof fields === "object") {
+    for (const [key, value] of Object.entries(fields)) if (value !== null && value !== undefined) values[key] = value;
+  }
+  const changes = (variant && entry.variants && entry.variants[variant]) || {};
+  const lines = MESSAGE_PARTS.map(([part, label]) => {
+    let text = String(changes[part] !== undefined && changes[part] !== null ? changes[part] : entry[part]);
+    for (const [key, value] of Object.entries(values)) text = text.split("{" + key + "}").join(String(value));
+    return label + ": " + text;
+  });
+  return { lines, text: lines.join("\n") };
+}
+
+function messageHtml(message) {
+  if (!message) return "";
+  return `<div class="message" role="alert">${message.lines.map((line) => `<p>${esc(line)}</p>`).join("")}</div>`;
+}
+
+function alreadyAnsweredText(decision) {
+  return `Already answered: ${decision.answer}.`;
+}
+
+function stoppedLinkResponse(status) {
+  return htmlPage(htmlDocument({
+    title: "Your presentation",
+    content: `<h1>Your presentation</h1>\n<section class="card">${messageHtml({ lines: STOPPED_LINK })}</section>`,
+  }), status);
+}
+
+// ---- decision tokens: 32 random bytes from decisions.new_token(), kept only as a hash ----
+
+function decisionTokenOk(token) {
+  if (typeof token !== "string" || !DECISION_TOKEN_RE.test(token)) return false;
+  try { return atob(token.replace(/-/g, "+").replace(/_/g, "/") + "=").length === 32; } catch { return false; }
+}
+
+async function decisionKey(token) {
+  return DECISION_PREFIX + (await sha256Hex(token)) + ".json";
+}
+
+function decisionShapeError(d) {
+  if (!d || typeof d !== "object") return "decision object required";
+  for (const key of ["id", "unit", "run", "opened_at", "question"]) {
+    if (typeof d[key] !== "string" || !d[key].trim()) return "decision missing " + key;
+  }
+  if (!Array.isArray(d.choices) || d.choices.length < 1 || d.choices.length > 4) return "a decision has one to four choices";
+  const keys = new Set();
+  for (const choice of d.choices) {
+    if (!choice || typeof choice.key !== "string" || !choice.key.trim()
+        || typeof choice.label !== "string" || !choice.label.trim()) return "each choice needs a key and a label";
+    if (keys.has(choice.key)) return "two choices share a key";
+    keys.add(choice.key);
+    if (choice.image !== undefined && choice.image !== null && typeof choice.image !== "string") return "a choice picture must be a path in the run folder";
+  }
+  if (d.recommended !== undefined && d.recommended !== null && !keys.has(d.recommended)) return "recommended is not one of the choices";
+  if (d.id !== "build_it" && (d.recommended === undefined || d.recommended === null)) return "the decision needs one recommended choice";
+  if (!["open", "answered", "picked_for_you"].includes(d.state)) return "decision state invalid";
+  if (d.state === "open" && d.answer !== null && d.answer !== undefined) return "an open decision has no answer";
+  if (d.state !== "open" && (typeof d.answer !== "string" || !d.answer.trim())) return "an answered decision needs its answer";
+  if (d.blocks !== undefined && !Array.isArray(d.blocks)) return "blocks must be a list";
+  return "";
+}
+
+async function loadDecisionRecord(env, token) {
+  if (!decisionTokenOk(token)) return { status: "stopped" };
+  const rec = await storeGetJson(env, await decisionKey(token));
+  if (!rec || !rec.decision) return { status: "stopped" };
+  if (rec.retired === true) return { status: "retired" };
+  if (!Number.isFinite(Number(rec.expires_ms))) return { status: "stopped" };
+  if (Date.now() > Number(rec.expires_ms)) return { status: "expired" };
+  return { status: "ok", rec };
+}
+
+// ---- POST /api/decisions (box auth): publish one decision and its pictures ----
+
+async function publishDecision(request, env) {
+  const auth = await authenticate(request, env);
+  if (!auth) return errorResponse("unauthorized", 401);
+  let body; try { body = await request.json(); } catch { return errorResponse("invalid JSON body", 400); }
+  if (!body || typeof body !== "object") return errorResponse("decision object required", 400);
+  const token = body.token;
+  if (!decisionTokenOk(token)) return errorResponse("bad decision token", 400);
+  const decision = body.decision;
+  const bad = decisionShapeError(decision);
+  if (bad) return errorResponse(bad, 400);
+  const expiresMs = Date.parse(String(body.expires_at || ""));
+  if (!Number.isFinite(expiresMs)) return errorResponse("expires_at required", 400);
+  const pictures = {};
+  if (body.pictures !== undefined && body.pictures !== null) {
+    if (typeof body.pictures !== "object" || Array.isArray(body.pictures)) return errorResponse("pictures must be an object", 400);
+    const wanted = new Set((decision.choices || []).map((c) => c.image).filter((v) => typeof v === "string"));
+    for (const [image, dataUrl] of Object.entries(body.pictures)) {
+      if (!wanted.has(image)) return errorResponse("a picture is not named by a choice", 400);
+      if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return errorResponse("a picture must be an image", 400);
+      pictures[image] = dataUrl;
+    }
+  }
+  const key = await decisionKey(token);
+  const stored = await casUpdate(env.STORE, key, (cur) => {
+    if (cur && cur.decision) {
+      if (cur.retired === true) return null;
+      if (cur.decision.state !== "open") {
+        // First answer wins: an answered record is never overwritten, only retired.
+        if (body.retired === true && cur.retired !== true) return { ...cur, retired: true };
+        return null;
+      }
+    }
+    return { decision: { ...decision }, expires_ms: expiresMs, pictures, retired: body.retired === true, updated_ms: Date.now() };
+  });
+  if (!stored) return errorResponse("decision store busy — retry", 503);
+  return jsonResponse({ status: "stored", id: decision.id, unit: decision.unit, state: stored.value.decision.state }, 200);
+}
+
+// ---- GET /api/decisions/<token> (box auth): the box reads the answer back ----
+
+async function boxDecision(request, env, token) {
+  const auth = await authenticate(request, env);
+  if (!auth) return errorResponse("unauthorized", 401);
+  if (!decisionTokenOk(token)) return errorResponse("bad decision token", 400);
+  const rec = await storeGetJson(env, await decisionKey(token));
+  if (!rec || !rec.decision) return errorResponse("not found", 404);
+  return jsonResponse({ status: "ok", decision: rec.decision,
+    expires_at: new Date(Number(rec.expires_ms)).toISOString(), retired: rec.retired === true });
+}
+
+// ---- the one decision shape, as HTML (decision page and progress page) ----
+
+function choiceRecommended(decision, choice) {
+  return choice.recommended === true || (decision.recommended !== undefined && decision.recommended !== null && choice.key === decision.recommended);
+}
+
+function renderDecisionContent(token, decision, pictures, message) {
+  const parts = [];
+  if (decision.state !== "open") {
+    parts.push(`<p class="answered">${esc(alreadyAnsweredText(decision))}</p>`);
+    parts.push(`<p class="question">${esc(decision.question)}</p>`);
+    const chosen = (decision.choices || []).find((choice) => choice.key === decision.answer);
+    if (chosen) parts.push(`<p class="help">${esc(chosen.label)}</p>`);
+    if (decision.state === "picked_for_you") parts.push(`<p class="help">picked for you.</p>`);
+    return parts.join("\n");
+  }
+  if (message) parts.push(messageHtml(message));
+  parts.push(`<p class="question">${esc(decision.question)}</p>`);
+  parts.push(`<form method="post" action="/d/${esc(token)}" class="choices">`);
+  for (const choice of decision.choices || []) {
+    const picture = choice.image && pictures ? pictures[choice.image] : null;
+    const tag = choiceRecommended(decision, choice) ? `<span class="tag">Recommended</span>` : "";
+    parts.push(`<button type="submit" class="choice" name="choice" value="${esc(choice.key)}">${picture ? `<img class="thumb" src="${esc(picture)}" alt="">` : ""}<span class="label">${esc(choice.label)}</span>${tag}</button>`);
+  }
+  parts.push(`</form>`);
+  if (decision.allow_typed_answer) {
+    parts.push(`<form method="post" action="/d/${esc(token)}" class="typed"><input type="text" name="typed" aria-label="Type your own answer" placeholder="Or type your own answer"><button type="submit" name="send" value="1">Send my answer</button></form>`);
+  }
+  if (decision.person_only) {
+    parts.push(`<p class="help">This one waits for you.</p>`);
+  } else {
+    const auto = decision.auto_pick_after_seconds;
+    if (auto !== undefined && auto !== null && Number.isFinite(Number(auto)) && Number(auto) > 0) {
+      parts.push(`<p class="help">If you do not answer, I will pick the recommended answer for you in ${Math.round(Number(auto) / 60)} minutes.</p>`);
+    }
+  }
+  return parts.join("\n");
+}
+
+function decisionPageHtml(token, rec, message) {
+  return htmlDocument({
+    title: "Your deck needs you",
+    content: `<h1>Your deck needs you</h1>\n<section class="card">${renderDecisionContent(token, rec.decision, rec.pictures || {}, message || null)}</section>`,
+  });
+}
+
+// ---- GET /d/<token>: the decision page (the link is the capability) ----
+
+function goneStatus(status) {
+  return status === "expired" || status === "retired" ? 410 : 404;
+}
+
+async function decisionPage(env, token) {
+  try {
+    const found = await loadDecisionRecord(env, token);
+    if (found.status !== "ok") return stoppedLinkResponse(goneStatus(found.status));
+    return htmlPage(decisionPageHtml(token, found.rec, null), 200);
+  } catch {
+    const message = messageFor("unexpected");
+    return htmlPage(htmlDocument({
+      title: "Your deck needs you",
+      content: `<h1>Your deck needs you</h1>\n<section class="card">${messageHtml(message)}</section>`,
+    }), 503);
+  }
+}
+
+// ---- the first answer wins (CAS on the record decisions/<hash>.json) ----
+
+async function applyDecisionAnswer(env, token, choice, typed) {
+  const found = await loadDecisionRecord(env, token);
+  if (found.status !== "ok") return { status: found.status };
+  const decision = found.rec.decision;
+  if (decision.state !== "open") return { status: "already_answered", decision };
+  const raw = (typeof choice === "string" ? choice : "").trim() || (typeof typed === "string" ? typed.trim() : "");
+  if (!raw) return { status: "invalid", code: "answer_not_saved" };
+  const isKey = (decision.choices || []).some((c) => c.key === raw);
+  if (!isKey && !decision.allow_typed_answer) return { status: "invalid", code: "answer_not_saved" };
+  const key = await decisionKey(token);
+  const when = new Date().toISOString();
+  let res;
+  try {
+    res = await casUpdate(env.STORE, key, (cur) => {
+      if (!cur || !cur.decision || cur.retired === true || cur.decision.state !== "open") return null;
+      return { ...cur, decision: { ...cur.decision, state: "answered", answer: raw, answered_at: when,
+        answered_by: "person", answered_from: "page" } };
+    });
+  } catch {
+    return { status: "error", code: "answer_not_saved" };
+  }
+  if (!res) return { status: "error", code: "answer_not_saved" };
+  if (res.unchanged) {
+    const cur = res.value ? res.value.decision : null;
+    if (cur && cur.state !== "open") return { status: "already_answered", decision: cur };
+    return { status: "error", code: "answer_not_saved" };
+  }
+  return { status: "answered", decision: res.value.decision };
+}
+
+// ---- POST /d/<token>: a plain form post, so one tap answers with no script ----
+
+async function decisionAnswerForm(request, env, token) {
+  let choice = "", typed = "";
+  try {
+    const type = (request.headers.get("content-type") || "").toLowerCase();
+    if (type.includes("application/json")) {
+      const body = await request.json();
+      choice = typeof body.choice === "string" ? body.choice : "";
+      typed = typeof body.typed === "string" ? body.typed : (typeof body.answer === "string" ? body.answer : "");
+    } else {
+      const form = new URLSearchParams(await request.text());
+      choice = form.get("choice") || "";
+      typed = form.get("typed") || "";
+    }
+  } catch { /* falls through to the one answer not saved message */ }
+  let found;
+  try {
+    found = await loadDecisionRecord(env, token);
+  } catch {
+    return htmlPage(htmlDocument({
+      title: "Your deck needs you",
+      content: `<h1>Your deck needs you</h1>\n<section class="card">${messageHtml(messageFor("unexpected"))}</section>`,
+    }), 503);
+  }
+  if (found.status !== "ok") return stoppedLinkResponse(goneStatus(found.status));
+  if (found.rec.decision.state !== "open") return htmlPage(decisionPageHtml(token, found.rec, null), 200);
+  const out = await applyDecisionAnswer(env, token, choice, typed);
+  if (out.status === "answered" || out.status === "already_answered") {
+    return htmlPage(decisionPageHtml(token, { ...found.rec, decision: out.decision }, null), 200);
+  }
+  if (out.status === "invalid" || out.status === "error") {
+    const message = messageFor(out.code || "answer_not_saved");
+    return htmlPage(decisionPageHtml(token, found.rec, message), out.status === "invalid" ? 400 : 503);
+  }
+  return stoppedLinkResponse(goneStatus(out.status));
+}
+
+// ---- POST /api/decisions/<token>/answer: the same answer as JSON ----
+
+async function answerDecisionApi(request, env, token) {
+  let body; try { body = await request.json(); } catch { return errorResponse("invalid JSON body", 400); }
+  if (!body || typeof body !== "object") return errorResponse("invalid JSON body", 400);
+  const found = await loadDecisionRecord(env, token);
+  if (found.status !== "ok") {
+    return jsonResponse({ status: found.status, error: STOPPED_LINK.join("\n") }, goneStatus(found.status));
+  }
+  if (found.rec.decision.state !== "open") {
+    return jsonResponse({ status: "already_answered", answer: found.rec.decision.answer,
+      text: alreadyAnsweredText(found.rec.decision) }, 409);
+  }
+  const out = await applyDecisionAnswer(env, token, body.choice, body.typed !== undefined ? body.typed : body.answer);
+  if (out.status === "answered") {
+    return jsonResponse({ status: "answered", answer: out.decision.answer,
+      text: alreadyAnsweredText(out.decision), decision: out.decision }, 200);
+  }
+  if (out.status === "already_answered") {
+    return jsonResponse({ status: "already_answered", answer: out.decision.answer,
+      text: alreadyAnsweredText(out.decision) }, 409);
+  }
+  if (out.status === "invalid" || out.status === "error") {
+    const message = messageFor(out.code || "answer_not_saved");
+    return jsonResponse({ status: "error", error: message ? message.text : "" }, out.status === "invalid" ? 422 : 503);
+  }
+  return jsonResponse({ status: out.status, error: STOPPED_LINK.join("\n") }, goneStatus(out.status));
+}
+
+async function routeDecisions(request, env, parts, method) {
+  if (parts.length === 2 && method === "POST") return publishDecision(request, env);
+  const token = parts[2];
+  if (parts.length === 3 && method === "GET") return boxDecision(request, env, token);
+  if (parts.length === 4 && parts[3] === "answer" && method === "POST") return answerDecisionApi(request, env, token);
+  return errorResponse("not found", 404);
+}
+
+// ---- progress: the same numbers every door draws (R51, 03 section 7) ----
+
+function barsFromUnits(units) {
+  const total = {}, done = {};
+  for (const [name, unit] of Object.entries(units || {})) {
+    const label = BARS[String(name).split("/")[0]];
+    if (!label) continue;
+    total[label] = (total[label] || 0) + 1;
+    const state = unit && typeof unit === "object" ? unit.state : unit;
+    if (state === "done") done[label] = (done[label] || 0) + 1;
+  }
+  return Object.values(BARS).filter((label) => total[label]).map((label) => ({
+    label, done: done[label] || 0, total: total[label],
+  }));
+}
+
+function normalizeProgress(body) {
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
+  const run = typeof body.run === "string" ? body.run.trim().slice(0, 120) : "";
+  const state = RUN_STATES.includes(body.state) ? body.state : "";
+  const units = {};
+  if (body.units !== undefined && body.units !== null) {
+    if (typeof body.units !== "object" || Array.isArray(body.units)) return { error: "units must be an object" };
+    for (const [name, unit] of Object.entries(body.units)) {
+      if (!UNIT_NAME_RE.test(name)) return { error: "bad unit name" };
+      const unitState = typeof unit === "string" ? unit : (unit && unit.state);
+      if (!UNIT_STATES.includes(unitState)) return { error: "bad unit state" };
+      units[name] = { state: unitState };
+    }
+  }
+  const files = [];
+  if (body.files !== undefined && body.files !== null) {
+    if (!Array.isArray(body.files)) return { error: "files must be a list" };
+    for (const file of body.files.slice(0, 100)) {
+      if (!file || typeof file.what !== "string" || !file.what.trim()) return { error: "each file needs a name" };
+      const item = { what: file.what.trim().slice(0, 80) };
+      if (typeof file.url === "string" && /^(https?:\/\/|\/)/.test(file.url)) item.url = file.url.slice(0, 500);
+      files.push(item);
+    }
+  }
+  const decisions = [];
+  if (body.decisions !== undefined && body.decisions !== null) {
+    if (!Array.isArray(body.decisions)) return { error: "decisions must be a list" };
+    for (const item of body.decisions.slice(0, 50)) {
+      if (!item || !decisionTokenOk(item.token)) return { error: "bad decision token" };
+      const bad = decisionShapeError(item.decision);
+      if (bad) return { error: bad };
+      decisions.push({ token: item.token, decision: item.decision });
+    }
+  }
+  let error = null;
+  if (body.error !== undefined && body.error !== null) {
+    if (typeof body.error !== "object" || Array.isArray(body.error)) return { error: "bad error" };
+    error = { code: typeof body.error.code === "string" ? body.error.code.slice(0, 64) : "" };
+    if (typeof body.error.variant === "string") error.variant = body.error.variant.slice(0, 64);
+    if (body.error.fields && typeof body.error.fields === "object" && !Array.isArray(body.error.fields)) error.fields = body.error.fields;
+  }
+  return { snapshot: { run, title, state, units, files, decisions, error, stored_ms: Date.now() } };
+}
+
+// ---- POST /api/progress (box auth): the box pushes the run's current numbers ----
+
+async function postProgress(request, env) {
+  const auth = await authenticate(request, env);
+  if (!auth) return errorResponse("unauthorized", 401);
+  let body; try { body = await request.json(); } catch { return errorResponse("invalid JSON body", 400); }
+  if (!body || typeof body !== "object") return errorResponse("progress object required", 400);
+  const token = body.token;
+  if (!isValidTokenShape(token)) return errorResponse("bad session token", 400);
+  const row = await loadSession(env.STORE, token);
+  if (!row || !row.value) return errorResponse("session not found", 404);
+  const made = normalizeProgress(body);
+  if (made.error) return errorResponse(made.error, 400);
+  await storePutJson(env, PROGRESS_PREFIX + (await sha256Hex(token)) + ".json", made.snapshot);
+  return jsonResponse({ status: "stored", run: made.snapshot.run }, 200);
+}
+
+async function loadProgressSnapshot(env, token) {
+  const snap = await storeGetJson(env, PROGRESS_PREFIX + (await sha256Hex(token)) + ".json");
+  return snap && typeof snap === "object" ? snap : {};
+}
+
+function progressStamp(title, state, stateLine, bars, files, decisions, error) {
+  return JSON.stringify([title, state, stateLine, bars, files,
+    decisions.map((item) => [item.token, item.decision.state, item.decision.answer]), error ? error.text : null]);
+}
+
+async function progressView(env, snap) {
+  const s = snap && typeof snap === "object" ? snap : {};
+  const title = s.title || "Your presentation";
+  const state = typeof s.state === "string" ? s.state : "";
+  const stateLine = RIGHT_NOW[state] || "Building now.";
+  const bars = barsFromUnits(s.units || {});
+  const files = Array.isArray(s.files) ? s.files : [];
+  const decisions = [];
+  for (const item of Array.isArray(s.decisions) ? s.decisions : []) {
+    if (!item || !decisionTokenOk(item.token) || !item.decision) continue;
+    // Only decisions this worker holds can be shown: the decision page and the
+    // first answer live there. The box's snapshot says which ones are still
+    // worth showing (an answered-elsewhere one still shows its one line).
+    const rec = await storeGetJson(env, await decisionKey(item.token));
+    if (!rec || !rec.decision) continue;
+    if (rec.retired === true) continue;
+    if (!Number.isFinite(Number(rec.expires_ms)) || Date.now() > Number(rec.expires_ms)) continue;
+    const decision = rec.decision.state !== "open" ? rec.decision : item.decision;
+    decisions.push({ token: item.token, decision, pictures: rec.pictures || {} });
+  }
+  const error = s.error ? messageFor(s.error.code, s.error.fields, s.error.variant) : null;
+  const stamp = progressStamp(title, state, stateLine, bars, files, decisions, error);
+  return { title, state, state_line: stateLine, bars, files, decisions, error, stamp };
+}
+
+function progressLine(view) {
+  return [view.title].concat(view.bars.map((bar) => `${bar.label} ${bar.done}/${bar.total}`)).join("   ");
+}
+
+function progressPollScript(token, stamp) {
+  return `(function(){var body=document.body;function stampOf(d){return JSON.stringify([d.title,d.state,d.state_line,d.bars,d.files,d.decisions.map(function(x){return [x.token,x.decision.state,x.decision.answer];}),d.error?d.error.text:null]);}setInterval(function(){fetch("/api/sessions/${token}/progress",{cache:"no-store"}).then(function(r){return r.json();}).then(function(d){if(d&&d.status==="ok"&&stampOf(d)!==body.getAttribute("data-stamp")){location.reload();}}).catch(function(){});},5000);})();`;
+}
+
+function progressDocument(token, view) {
+  const parts = [];
+  parts.push(`<h1 id="title">${esc(view.title)}</h1>`);
+  parts.push(`<section class="card">`);
+  parts.push(`<p class="state" id="state">${esc(view.state_line)}</p>`);
+  if (view.bars.length) parts.push(`<p class="line" id="line">${esc(progressLine(view))}</p>`);
+  if (view.error) parts.push(messageHtml(view.error));
+  parts.push(`<p class="help"><a class="refresh" href="/s/${esc(token)}" id="refresh">Refresh</a></p>`);
+  parts.push(`</section>`);
+  if (view.files.length) {
+    const rows = view.files.map((file) => `<li>${file.url ? `<a href="${esc(file.url)}">${esc(file.what)}</a>` : esc(file.what)}</li>`).join("");
+    parts.push(`<section class="card"><h2>Ready now</h2><ul class="files">${rows}</ul></section>`);
+  }
+  if (view.decisions.length) {
+    parts.push(`<h2>I need one answer from you</h2>`);
+    for (const item of view.decisions) {
+      parts.push(`<section class="card"><h2>Your deck needs you</h2>${renderDecisionContent(item.token, item.decision, item.pictures || {}, null)}</section>`);
+    }
+  }
+  return htmlDocument({
+    title: view.title,
+    bodyAttrs: `data-stamp="${esc(view.stamp)}"`,
+    content: parts.join("\n"),
+    script: progressPollScript(token, view.stamp),
+  });
+}
+
+// ---- GET /s/<token>: the interview link, which is the progress page after Submit ----
+
+async function progressPage(env, token) {
+  let row;
+  try { row = await loadSession(env.STORE, token); } catch { row = null; }
+  if (!row || !row.value || row.value.status !== "complete") return null;
+  try {
+    const view = await progressView(env, await loadProgressSnapshot(env, token));
+    return htmlPage(progressDocument(token, view), 200);
+  } catch {
+    const error = messageFor("unexpected");
+    const view = { title: "Your presentation", state: "", state_line: "Building now.", bars: [], files: [], decisions: [], error, stamp: "" };
+    return htmlPage(progressDocument(token, view), 200);
+  }
+}
+
+// ---- GET /api/sessions/<token>/progress: the page's live refresh ----
+
+async function sessionProgress(env, token) {
+  const row = await loadSession(env.STORE, token);
+  if (!row || !row.value) return errorResponse("session not found", 404);
+  const view = await progressView(env, await loadProgressSnapshot(env, token));
+  return jsonResponse({
+    status: "ok", stamp: view.stamp, title: view.title, state: view.state, state_line: view.state_line,
+    bars: view.bars, files: view.files,
+    decisions: view.decisions.map((item) => ({ token: item.token, decision: item.decision })),
+    error: view.error,
+  });
 }
