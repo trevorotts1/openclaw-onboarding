@@ -41,14 +41,15 @@ def _run(dispatcher, command):
 
 
 def main(argv=None, compose=None):
-    """`compose(client_id)` returns the wired Dispatcher; F60's composition is that function."""
+    """`compose(client_id)` returns the wired Dispatcher; F92's composition, over F60's, is that function."""
     parser = argparse.ArgumentParser(prog="pending-commands", description="Run a client's queued commands with no model.")
     parser.add_argument("--client", required=True)
     parser.add_argument("--run")
     asked = parser.parse_args(argv)
     if compose is None:
         try:
-            from ufa.campaign.composition import dispatcher_for as compose
+            import ufa.campaign.composition  # noqa: F401  without phase one's engine nothing is wired here
+            from ufa.studio.composition import dispatcher_for as compose
         except ModuleNotFoundError as why:
             if why.name != "ufa.campaign.composition":
                 raise
