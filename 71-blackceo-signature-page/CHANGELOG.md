@@ -1,3 +1,9 @@
+## [1.3.46] - 2026-12-24 - four repairs of the page check, so a right page can pass
+
+- `scripts/validate_page.py`: the check reads the client's design style, so a style A page is no longer asked for the shaped photos its style forbids.
+- `scripts/validate_page.py`: a section is measured on its own pixels only, and a button's words against the button, not against what shows around its round corners.
+- `shared-utils/signature_launch/design/image_slots.py`: a small web copy made from the approved picture is known, and its bytes must have the copy's own fingerprint. A changed or unlisted picture is still refused.
+
 ## [1.3.45] - 2026-12-23 - the changelog names 1.3.44
 
 - `VERSION`, `skill-version.txt` and the `SKILL.md` version line had moved to 1.3.44 without an entry here. No page rule or script changes.

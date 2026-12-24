@@ -2,6 +2,11 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.3] - December 24, 2026
+
+### Fixed
+- The visitor question stays on the page: Skill 71's conversion check no longer counts the question's own links as a second action.
+
 ## [v1.0.1] - December 23, 2026
 
 ### Fixed
