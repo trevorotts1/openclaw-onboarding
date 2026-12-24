@@ -564,18 +564,17 @@ class TestA9VersionBAndTheLook(unittest.TestCase):
         self.assertTrue(stored_b["body"]["needs_look"])
         self.assertEqual([], world.store.find(H.CLIENT, "page_plan", run_id=H.RUN))
 
-    def test_idea_b2_needs_its_own_picture_approval(self):
+    def test_idea_b2_needs_its_own_picture_approval_and_without_one_the_next_idea_is_tested(self):
         ledger = stand_ins.LearningLedgerStandIn()
         for idea in ("B0", "B1"):
             ledger.add(H.example("decision", idea=idea))
         self.assertEqual("B2", ledger.next_idea(H.CLIENT, "opt_in", "cold"))
+        without = H.World(ledger=ledger)
+        without.propose_and_confirm()
+        self.assertEqual({"B3"}, {audience["test"]["idea"] for audience in without.build()["body"]["audiences"]})
+        self.assertTrue(all(not c["inputs"]["picture_approval_id"] for c in without.skill71.calls if c["action"] == "page.build_version_b"))
         world = H.World(ledger=ledger)
         world.propose_and_confirm()
-        with self.assertRaises(Refusal) as caught:
-            world.build()
-        self.assertIn("B2", str(caught.exception))
-        self.assertEqual([], world.skill71.calls)
-        self.assertIsNone(world.personas.plan(H.CLIENT, H.RUN))
         approved = world.build(picture_approval_id="approval-9")
         b_calls = [c for c in world.skill71.calls if c["action"] == "page.build_version_b"]
         self.assertEqual(3, len(b_calls))
