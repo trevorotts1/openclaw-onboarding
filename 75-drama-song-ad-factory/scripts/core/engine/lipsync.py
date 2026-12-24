@@ -346,8 +346,7 @@ def _leave(run, item, why):
 
 def _stream(n, frames, size, more):
     """FFmpeg's filter that makes input n so many frames of this size, as join.py makes a clip.
-    settb+setpts=N puts every frame on its frame number: an older FFmpeg's fps leaves another
-    timebase, and the overlay's setpts=PTS+at would then land frames early or late in seconds."""
+    settb+setpts=N puts every frame on its frame number, from 0."""
     return "[%d:v:0]fps=%d:start_time=0,tpad=stop_mode=clone:stop=%d,trim=end_frame=%d,%s,format=%s,settb=1/%d,setpts=N%s" % (
         n, join.FPS, frames, frames, join.cover_crop_filter(*size), join.PIXELS, join.FPS, more)
 
@@ -367,17 +366,50 @@ def _insert(run, name, plan):
             size = seen["width"] - seen["width"] % 2, seen["height"] - seen["height"] % 2
             spots = [_frames(run, clip, plan, i) for i in there]
             frames = max(1, _frame(_shown(run, clip, plan)[1]) - starts[0])
-            graph = [_stream(0, frames, size, "[v0]")]
-            for n, (first, count) in enumerate(spots, 1):
-                at = first - starts[0]
-                graph += [_stream(n, count, size, ",setpts=PTS+%d[i%d]" % (at, n)),
-                          "[v%d][i%d]overlay=eof_action=pass:enable='between(n,%d,%d)'[v%d]" % (
-                              n - 1, n, at, at + count - 1, n)]
+            # Segments by frame number only: trim counts frames (start_frame to end_frame, the
+            # first frame not kept) and concat takes its segments in the order they are given, as
+            # join.py already joins clips that way. No filter here matches two inputs up by their
+            # timestamps, so an older FFmpeg's timebase cannot move a repair onto another frame.
+            # Each segment is (input, first frame of that input, first frame after it, frames the
+            # _stream for that input makes: the clip's whole length, or a repair padded or cut to
+            # the length of its line).
+            segments, cursor = [], 0
+            placed = sorted(enumerate([(first - starts[0], count) for first, count in spots], 1),
+                            key=lambda one: one[1][0])
+            for n, (first, count) in placed:
+                at = max(first, cursor)
+                if at >= frames or first + count <= cursor:
+                    continue
+                if at > cursor:
+                    segments.append((0, cursor, at, frames))
+                shown = min(first + count, frames) - at
+                segments.append((n, at - first, at - first + shown, count))
+                cursor = at + shown
+            if cursor < frames:
+                segments.append((0, cursor, frames, frames))
+            graph, bases = [], [k for k, seg in enumerate(segments) if seg[0] == 0]
+            if bases:
+                graph.append(_stream(0, frames, size, "[base]"))
+                if len(bases) > 1:
+                    graph.append("[base]split=%d%s" % (len(bases), "".join("[b%d]" % k for k in bases)))
+            made = set()
+            for k, (n, src_first, src_last, count) in enumerate(segments):
+                if n and n not in made:
+                    graph.append(_stream(n, count, size, "[r%d]" % n))
+                    made.add(n)
+                head = "[b%d]" % k if n == 0 and len(bases) > 1 else "[base]" if n == 0 else "[r%d]" % n
+                graph.append("%strim=start_frame=%d:end_frame=%d,setpts=N[s%d]" % (
+                    head, src_first, src_last, k))
+            joined = "[s0]"
+            if len(segments) > 1:
+                joined = "[v%d]" % len(there)
+                graph.append("%sconcat=n=%d:v=1:a=0%s" % (
+                    "".join("[s%d]" % k for k in range(len(segments))), len(segments), joined))
             files = [source] + [eyes._path(run, i) for i in there]
             target.parent.mkdir(parents=True, exist_ok=True)
             join._made(target, frames, files, [
                 *(word for file in files for word in ("-i", str(file))), "-filter_complex", ";".join(graph),
-                "-map", "[v%d]" % len(there), "-an", *KEEP, "-r", str(join.FPS), "-frames:v", str(frames)],
+                "-map", joined, "-an", *KEEP, "-r", str(join.FPS), "-frames:v", str(frames)],
                 meter.METER.program)
             line["inserts"] = [{"repair": i["id"], "start_s": round(first / join.FPS, 3),
                                 "length_s": round(count / join.FPS, 3)} for i, (first, count) in zip(there, spots)]
