@@ -1435,7 +1435,7 @@ def kie_answer(code: int, key: Optional[str] = None) -> None:
     try:
         counter = _kie_counter()
         tag, room = counter.key_tag(key), counter.kie_room(key)
-    except (OSError, ImportError):
+    except (OSError, ImportError, RuntimeError):   # counter missing or its pace file unreadable (KieCounterError)
         tag, room = "", 1
     with _lock:
         said = _kie_said.setdefault(tag, {"since": None, "open": set()})

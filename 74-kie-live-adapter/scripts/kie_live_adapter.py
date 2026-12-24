@@ -16,6 +16,7 @@ Do NOT copy this file into a Presentations deck run directory
 import argparse
 import base64
 import hashlib
+import importlib
 import json
 import math
 import mimetypes
@@ -381,6 +382,21 @@ def preflight_amount(credits):
     return None if credits is None else math.ceil(round(credits * PREFLIGHT_MULT * 100, 6)) / 100.0
 
 
+def _shared_module(name):
+    """Import shared-utils/<name>.py (repo checkout or installed skills tree); None when it is not installed."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    roots = [os.path.join(here, "..", "..", "shared-utils"),
+             os.path.join(os.environ.get("OPENCLAW_SKILLS_DIR", ""), "shared-utils"),
+             os.path.join(os.path.expanduser("~"), ".openclaw", "skills", "shared-utils"),
+             "/data/.openclaw/skills/shared-utils"]
+    for d in roots:
+        if os.path.isfile(os.path.join(d, name + ".py")):
+            if os.path.abspath(d) not in sys.path:
+                sys.path.insert(0, os.path.abspath(d))
+            return importlib.import_module(name)
+    return None
+
+
 def _policy():
     """The ONE canonical prompt policy (shared-utils/prompt_policy.py).
 
@@ -392,19 +408,7 @@ def _policy():
         return _POLICY
     except NameError:
         pass
-    here = os.path.dirname(os.path.abspath(__file__))
-    roots = [os.path.join(here, "..", "..", "shared-utils"),
-             os.path.join(os.environ.get("OPENCLAW_SKILLS_DIR", ""), "shared-utils"),
-             os.path.join(os.path.expanduser("~"), ".openclaw", "skills", "shared-utils"),
-             "/data/.openclaw/skills/shared-utils"]
-    _POLICY = None
-    for d in roots:
-        if d and os.path.isfile(os.path.join(d, "prompt_policy.py")):
-            if os.path.abspath(d) not in sys.path:
-                sys.path.insert(0, os.path.abspath(d))
-            import prompt_policy
-            _POLICY = prompt_policy
-            break
+    _POLICY = _shared_module("prompt_policy")
     return _POLICY
 
 
@@ -884,7 +888,7 @@ class Adapter:
         return None if old is None else old != digest
 
     # -- HTTP
-    def call(self, method, url, body=None, headers=None, discovery=False, retry=True, timeout=60):
+    def call(self, method, url, body=None, headers=None, discovery=False, retry=True, timeout=60, job=False):
         if not self.key:
             raise KieError("no_key", "KIE_API_KEY is not set")
         h = {"Authorization": "Bearer " + self.key}  # Bearer only; a header named apikey gets 401
@@ -899,6 +903,8 @@ class Adapter:
         for attempt in range(3):
             if discovery:
                 self._pace()
+            if job:
+                self._take_slot()  # before every send, a re-send after a 429 included
             status, raw = self.t.request(method, url, h, data, timeout)
             try:
                 j = json.loads(raw.decode("utf-8", "replace"))
@@ -912,6 +918,17 @@ class Adapter:
                 raise KieError(code, self.redact(str(j.get("msg") if isinstance(j, dict) else raw[:200])))
             return j
         raise KieError(429, "rate limited")
+
+    def _take_slot(self):
+        """One slot from the account's shared KIE counter for one new job. No counter, no job."""
+        counter = _shared_module("kie_counter")
+        if counter is None:
+            raise KieError("kie_counter_missing", "shared-utils/kie_counter.py was not found, so this job cannot be "
+                           "counted. No KIE job was sent. Install or update the onboarding skills, then send it again.")
+        try:
+            counter.kie_acquire(dict(self.env, KIE_API_KEY=self.key), sleep=self.sleep, clock=self.now)
+        except (counter.KieCounterError, OSError) as e:
+            raise KieError("kie_counter_unusable", "no slot from the shared KIE counter, so no KIE job was sent: %s" % e)
 
     def _pace(self):
         p = self._cpath("last_discovery")
@@ -1185,7 +1202,7 @@ class Adapter:
             if req.get("callBackUrl"):
                 body["callBackUrl"] = req["callBackUrl"]
             # createTask: retried only on body code 429 (never queued); a network error is NOT retried (double-charge risk)
-            j = self.call("POST", self.api + path, body)
+            j = self.call("POST", self.api + path, body, job=True)
             data = j.get("data") if isinstance(j.get("data"), dict) else {}
             tid = data.get("taskId")
             if not tid:
@@ -1214,7 +1231,7 @@ class Adapter:
                                data={"prompt_policy": policy}, **base)
         body = dict(inp)  # sync path: schema-declared path and body; model added only if absent
         body.setdefault("model", model)
-        j = self.call("POST", self.api + path, body, timeout=300)
+        j = self.call("POST", self.api + path, body, timeout=300, job=True)
         resp = j.get("data", j)
         urls, _ = extract_results(resp)  # dedicated endpoints (Runway, Veo) can return the result link directly
         if not urls and isinstance(resp, dict):
