@@ -1,4 +1,4 @@
-## [v27.1.126] - 2026-12-24 - media calls name a browser
+## [v27.1.127] - 2026-12-24 - media calls name a browser
 
 - The media folder and media upload calls send a `User-Agent` that Convert & Flow accepts; Python's own name was refused with 403 (error 1010).
 
