@@ -54,6 +54,16 @@ def _maker(command):
     return "owner_chat"
 
 
+def write_note(store, command, record_id, body, revision, at, description, change_kind="change"):
+    """Keep the time, maker and one-line description of a revision beside it (F69's history list reads it).
+    Whatever stores a page revision calls this in the same transaction."""
+    return store.put(NOTE_KIND, records.new(
+        "stored_record", **{k: command[k] for k in records.SCOPE}, kind=NOTE_KIND,
+        record_id=f"{record_id}:r{revision}", revision=1,
+        body={"page_key": body["page_key"], "version": body["version"], "revision": revision,
+              "at": at, "by": _maker(command), "change_kind": change_kind, "description": _one_line(description)}))
+
+
 class _NeedsLook(Exception):
     """Raised inside a transaction to roll the unchecked candidate back."""
 
@@ -172,13 +182,7 @@ class History:
         return self.store.emit(event)
 
     def _write_note(self, command, record_id, body, revision, description, change_kind):
-        """Keep the time, maker and one-line description of a revision beside it (F69's history list reads it)."""
-        note = records.new("stored_record", **{k: command[k] for k in records.SCOPE}, kind=NOTE_KIND,
-                           record_id=f"{record_id}:r{revision}", revision=1,
-                           body={"page_key": body["page_key"], "version": body["version"], "revision": revision,
-                                 "at": self._at(), "by": _maker(command), "change_kind": change_kind,
-                                 "description": _one_line(description)})
-        return self.store.put(NOTE_KIND, note)
+        return write_note(self.store, command, record_id, body, revision, self._at(), description, change_kind)
 
     def _write_release(self, command, before_body, after_body, component, prior_revision, new_revision, state):
         def refs(body, html_file):

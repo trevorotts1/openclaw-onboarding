@@ -1,18 +1,36 @@
 """Shared fixtures for the F69 tests: saved pages, a quiet host, a store stand-in for F64's two read cards,
 and builders for the five F64 history commands and the records they read."""
 import copy
+import importlib.util
+import json
 import re
 import shutil
 import sys
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from ufa.core.contracts import records, stand_ins, tables, validate  # noqa: E402
+from ufa.adapters.approvals import Approvals  # noqa: E402
+from ufa.core.contracts import contract_tests, records, stand_ins, tables, validate  # noqa: E402
 from ufa.core.contracts.interfaces import Conflict  # noqa: E402
 from ufa.core.contracts.stand_ins import Clock, OpenClawHostStandIn, StoreStandIn  # noqa: E402
 from ufa.releases.history.history import History  # noqa: E402
 from ufa.studio.history.history import PageHistory  # noqa: E402
+
+
+
+def neighbour(feature, name):
+    """Another feature's own test stand-in, under a name of its own (as tests/F60/world.py does)."""
+    key = f"f69_{feature}_{name}"
+    if key not in sys.modules:
+        spec = importlib.util.spec_from_file_location(key, Path(__file__).resolve().parents[1] / feature / f"{name}.py")
+        sys.modules[key] = module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return sys.modules[key]
+
+
+inbox = neighbour("F53", "_world")  # Command Center's inbox behind the real approvals module
 
 LOOK_PASSED = copy.deepcopy(tables.examples()["shapes"]["look_receipt"])
 
@@ -130,8 +148,14 @@ class QuietHost(OpenClawHostStandIn):
     def model_connection(self, role):
         raise AssertionError("a model connection was asked for")
 
+    inbox = None  # Command Center, once an approval is asked; until then no child may start
+
     def run_child(self, argv, **more):
-        raise AssertionError("a child process was started")
+        if self.inbox is None or Path(argv[1]).name != "cc_child.py":
+            raise AssertionError("a child process was started")
+        answer = inbox.cc_child.execute(more["input_text"], request=self.inbox.request, environ={
+            "MISSION_CONTROL_URL": inbox.BASE, "MC_API_TOKEN": inbox.TOKEN})
+        return {"exit_code": 0, "output": json.dumps(answer), "error_output": "", "timed_out": False}
 
     def start_skill71_worker(self, client_id, run_id, role, instructions):
         raise AssertionError("a Skill 71 worker was started")
@@ -167,7 +191,8 @@ class World:
         self.store = StudioStore(host=self.host, now=self.clock)
         self.skill = FakeSkill71(self.clock, passed=passed)
         self.base = History(self.store, self.host, self.clock, skill71=self.skill)
-        self.history = PageHistory(self.store, self.host, self.clock)
+        self.approvals = Approvals(self.host, self.store, now=self.clock)
+        self.history = PageHistory(self.store, self.host, self.clock, approvals=self.approvals)
 
     def handle(self, command):
         return self.history.handle(command)
@@ -265,20 +290,28 @@ def add_experiment(world, experiment_id="experiment-1", *, page_key="solo", base
     return world.store.put("experiment", records.new("experiment", **record))
 
 
-def add_approval(world, *, approval_id="approval-1", page_id="run-a:solo:A", revision=2, status="pending",
-                 kind="publish", action="page.publish", audience="Solo owners", client_id="client-a", run_id="run-a"):
+def add_approval(world, *, page_id="run-a:solo:A", revision=2, status="pending", kind="publish",
+                 action="page.publish", audience="Solo owners"):
+    """Ask through the real approvals module, then let Command Center hold `status`; the approval's id."""
+    world.host.inbox = world.host.inbox or inbox.FakeCommandCenter(clock=world.clock)
     request = copy.deepcopy(tables.examples()["shapes"]["approval_request"])
     request.update(kind=kind, action=action, object={"kind": "page", "id": page_id, "revision": revision},
                    audience=audience)
-    decided = status in ("approved", "changes_requested", "revoked", "superseded", "expired")
-    body = records.check_shape("approval", {
-        "approval_id": approval_id, "client_id": client_id, "location_id": "location-a", "run_id": run_id,
-        "request": request, "status": status,
-        "decided_by": {"kind": "owner", "id": "owner-1"} if decided else None,
-        "decided_at": "2026-12-22T14:25:00Z" if decided else None, "decided_in": "app" if decided else None})
-    record = records.new("stored_record", client_id=client_id, workspace_id="workspace-a", location_id="location-a",
-                         run_id=run_id, kind="approval", record_id=approval_id, revision=1, body=body)
-    return world.store.put("approval", record)
+    request["expires_at"] = records.time_text(world.clock() + timedelta(days=7))
+    ask = contract_tests.command("approval.ask")
+    ask["inputs"] = {"request": request}
+    answer = world.approvals.handle(ask)
+    if answer["state"] != "done":
+        raise AssertionError(answer["message"])
+    approval_id = answer["details"]["approval_id"]
+    if status == "approved":
+        world.host.inbox.owner_decides(approval_id)
+    elif status == "revoked":
+        _code, row = world.host.inbox.owner_decides(approval_id)
+        world.host.inbox.revoke(row["approval_id"])
+    elif status != "pending":
+        world.host.inbox.set_request_status(approval_id, status)
+    return approval_id
 
 
 def add_publish(world, *, page_key="solo", version="A", revision=1, page_id="page-1", published=True,

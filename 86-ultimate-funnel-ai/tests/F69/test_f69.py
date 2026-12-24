@@ -9,6 +9,7 @@ import history_fixtures as fx  # noqa: E402
 from ufa.core.contracts import records  # noqa: E402
 from ufa.core.contracts.interfaces import Conflict  # noqa: E402
 from ufa.studio.blocks.blocks import Blocks  # noqa: E402
+from ufa.campaign.composition.looks import Skill71WithStoredLook  # noqa: E402
 from ufa.studio.history import PageHistory  # noqa: E402
 from ufa.studio.style.style import PageStyler  # noqa: E402
 
@@ -103,6 +104,51 @@ class TestHistoryListF69A2(unittest.TestCase):
         self.assertEqual("owner_app", entries[3]["by"])
         self.assertIn("Set bold on block_heading_1 to True", entries[3]["description"])
         self.assertTrue(entries[1]["description"].startswith("time not recorded"))
+
+    def test_every_builder_keeps_its_own_time_maker_and_line_beside_the_revision(self):
+        rig = fx.neighbour("F22", "rig")
+        r = rig.Rig(self, seed=False)
+        agent = {"principal": {"kind": "agent", "id": "agent-1"}, "origin": {"door": "app", "ref": "studio:chat-1"}}
+        owner = {"principal": {"kind": "owner", "id": "owner-1"}}
+        skill71 = Skill71WithStoredLook(r.adapter, r.store, None, r.clock)
+        skill71._move_destination = lambda *_: None  # F21's own command, not this row
+        steps = [("page.build", {}, agent, "Built the page"),
+                 ("page.add_question", {"page_key": "solo", "version": "A", "revision": 1}, owner, "Added a question"),
+                 ("page.check", {"page_key": "solo", "version": "A", "revision": 2, "with_look": True,
+                                 "look_only": False}, agent, "The look passed")]
+        times = []
+        for number, (action, inputs, who, _line) in enumerate(steps, 1):
+            ask = rig.fresh_command(action, command_id=f"b{number}", request_key=f"rb{number}", **who)
+            ask["inputs"] = {**ask["inputs"], **inputs}
+            answer = skill71.handle(ask)
+            self.assertEqual("done", answer["state"], answer["message"])
+            times.append(records.time_text(r.clock()))
+            r.clock.forward(600)
+        store = fx.StudioStore(host=r.host, now=r.clock)
+        store._state = r.store._state  # the same records, with F64's two read cards allowed
+        entries = PageHistory(store, r.host, r.clock).handle(fx.read_command("page.history"))["details"]["entries"]
+        self.assertEqual([(3, "agent", times[2]), (2, "owner_chat", times[1]), (1, "agent", times[0])],
+                         [(e["revision"], e["by"], e["at"]) for e in entries])
+        for entry, step in zip(entries, reversed(steps)):
+            self.assertTrue(entry["description"].startswith(step[3]), entry["description"])
+
+    def test_a_step_page_and_a_promoted_page_keep_their_note(self):
+        steps = fx.neighbour("F23", "rig").Rig(self)
+        ask = steps.ask()
+        ask["principal"] = {"kind": "agent", "id": "agent-1"}
+        built = steps.adapter.handle(ask)
+        self.assertEqual("done", built["state"], built["message"])
+        for page in steps.page_revisions():
+            note = steps.store.get("client-a", "page_history", f"{page['record_id']}:r{page['revision']}")["body"]
+            self.assertEqual(("agent", page["body"]["page_key"]), (note["by"], note["page_key"]))
+            self.assertIn("step of the page set", note["description"])
+        finish = fx.neighbour("F45", "support").World(self)
+        finish.ready()
+        promoted = finish.promote()
+        self.assertEqual("done", promoted["state"], promoted["message"])
+        page = finish.latest("page_revision", "run-a:solo:A")
+        note = finish.latest("page_history", f"run-a:solo:A:r{page['revision']}")["body"]
+        self.assertEqual("Version B won its test and became version A", note["description"])
 
     def test_history_list_without_any_stored_time_is_refused_and_writes_nothing(self):
         world = fx.World(self)
@@ -403,8 +449,8 @@ class TestVersionsF69A4(unittest.TestCase):
         if publish_b:
             fx.add_publish(world, version="B", revision=1, page_id="page-2", published=True)
         fx.add_experiment(world, "experiment-1", page_key=experiment_page, baseline_revision=1, challenger_revision=1)
-        fx.add_approval(world, approval_id="approval-1", page_id=approval_page, revision=2, status=approval_status,
-                        audience="solo owners")
+        world.approval_id = fx.add_approval(world, page_id=approval_page, revision=2, status=approval_status,
+                                            audience="solo owners")
         return world
 
     def test_versions_list_gives_each_version_exactly_one_tag_that_agrees_with_experiment_and_approval(self):
@@ -418,7 +464,7 @@ class TestVersionsF69A4(unittest.TestCase):
         self.assertEqual([
             {"version_id": "version_a", "version_name": "Version A", "tag": "original", "revision": 1, "live": True},
             {"version_id": "version_b", "version_name": "Version B", "tag": "test", "revision": 1, "live": False},
-            {"version_id": "approval-1", "version_name": "Draft for solo owners", "tag": "waiting_for_yes",
+            {"version_id": world.approval_id, "version_name": "Draft for solo owners", "tag": "waiting_for_yes",
              "revision": 2, "live": False},
         ], payload["versions"])
         for version in payload["versions"]:
@@ -429,7 +475,7 @@ class TestVersionsF69A4(unittest.TestCase):
         self.assertEqual({"kind": "page", "id": "run-a:solo:A"}, card["record"])
 
     def test_a_decided_approval_is_not_waiting_for_yes(self):
-        for status in ("approved", "revoked", "changes_requested"):
+        for status in ("approved", "revoked", "changes_requested", "superseded"):
             world = self.world_with_versions(approval_status=status)
             payload = world.handle(fx.read_command("page.versions"))["details"]
             fx.check_versions_list(payload)
@@ -444,9 +490,29 @@ class TestVersionsF69A4(unittest.TestCase):
         other = fx.World(self)
         fx.add_revision(other, fx.SAVED_PAGE, revision=1, version="A")
         fx.add_experiment(other, "experiment-1", page_key="creators", baseline_revision=1, challenger_revision=1)
-        fx.add_approval(other, approval_id="approval-1", page_id="run-a:creators:A", revision=2)
+        fx.add_approval(other, page_id="run-a:creators:A", revision=2)
         other_payload = other.handle(fx.read_command("page.versions"))["details"]
         self.assertEqual([("original", False)], [(v["tag"], v["live"]) for v in other_payload["versions"]])
+
+    def test_a_version_whose_only_revision_waits_for_a_yes_is_listed_once(self):
+        version_b = copy.deepcopy(fx.tables.examples()["shapes"]["version_b_record"])
+        for letter in ("A", "B"):
+            world = fx.World(self)
+            fx.add_revision(world, fx.SAVED_PAGE, revision=1)
+            if letter == "B":
+                fx.add_revision(world, fx.VERSION_B_PAGE, revision=1, version="B", version_b=version_b)
+            fx.add_approval(world, page_id=f"run-a:solo:{letter}", revision=1)
+            payload = world.handle(fx.read_command("page.versions"))["details"]
+            waiting = [(f"version_{letter.lower()}", "waiting_for_yes", 1)]
+            self.assertEqual(waiting if letter == "A" else [("version_a", "original", 1), *waiting],
+                             [(v["version_id"], v["tag"], v["revision"]) for v in payload["versions"]])
+
+    def test_an_approval_command_center_cannot_be_asked_about_is_said_not_hidden(self):
+        world = self.world_with_versions()
+        world.host.inbox.requests.clear()
+        answer = world.handle(fx.read_command("page.versions"))
+        self.assertEqual(["original", "test"], [v["tag"] for v in answer["details"]["versions"]])
+        self.assertIn("1 publish request could not be read", answer["message"])
 
     def test_versions_list_refuses_an_unknown_page_or_another_client(self):
         world = self.world_with_versions()
