@@ -22,14 +22,20 @@ if _s75o.path.isfile(_s75f):
     _s75m.ensure_armed()
 del _s75u, _s75o
 # --- end s75 test isolation ---
+import errno
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -297,6 +303,45 @@ def test_r_kie_2_a_dead_programs_ticket_is_dropped_after_60_seconds(tmp_path):
             "f.write_text(json.dumps([{'program': 0, 'asked': 990.0, 'seen': 1000.0}]))\n"
             "print(C.kie_acquire(sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0]))")
     assert 1060.0 <= float(python(code, SHARED, box=tmp_path)) < 1061.0
+
+
+def test_r_kie_2_without_fcntl_two_takers_never_hold_the_lock_together(tmp_path, monkeypatch):
+    """Windows has no fcntl. This msvcrt gives up at once when the file is taken, so a taker has to keep trying."""
+    held, refused, guard = [], [], threading.Lock()
+
+    def locking(fd, mode, nbytes):
+        with guard:
+            if mode == msvcrt.LK_UNLCK:
+                held.remove(fd)
+            elif held:
+                refused.append(fd)
+                raise OSError(errno.EACCES if mode == msvcrt.LK_NBLCK else errno.EDEADLK, "the file is locked")
+            else:
+                held.append(fd)
+    msvcrt = SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=locking)      # the real module's numbers
+    monkeypatch.setitem(sys.modules, "fcntl", None)      # import fcntl now fails, as it does on Windows
+    monkeypatch.setitem(sys.modules, "msvcrt", msvcrt)
+    spec = importlib.util.spec_from_file_location("kie_counter_windows", SHARED / "kie_counter.py")
+    counter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(counter)
+
+    path, inside, most, deadline = tmp_path / "stamps.json", [], [], time.monotonic() + 5
+
+    def take(who):
+        for _ in range(20):
+            with counter._locked(path) as rows:
+                inside.append(who)
+                while not refused and time.monotonic() < deadline:      # hold it until the other one was turned away
+                    time.sleep(0.001)
+                time.sleep(0.001)
+                most.append(len(inside))
+                rows.append(who)
+                inside.remove(who)
+    with ThreadPoolExecutor(2) as pool:
+        for taker in [pool.submit(take, who) for who in ("first", "second")]:
+            taker.result(timeout=60)
+    assert refused and max(most) == 1 and not held
+    assert sorted(json.loads(path.read_text())) == ["first"] * 20 + ["second"] * 20      # no write was lost
 
 
 def uncounted_sends(folder):
