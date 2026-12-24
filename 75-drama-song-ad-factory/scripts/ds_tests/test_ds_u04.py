@@ -409,6 +409,10 @@ def test_an_old_order_locked_to_kling_stops_before_any_spend(model, tmp_path):
                       runner=lambda argv: calls.append(argv))
     assert (out["outcome"], out["reason_code"]) == \
         ("rejected", "KLING_NOT_USED" if is_kling(model) else "VIDEO_MODEL_MISMATCH"), out
+    if is_kling(model):
+        shown = out["client_explanation"]["what_happened"].lower()
+        assert "kling" in shown and "nothing was charged" in shown, out
+        assert "kling" in out["next_action"].lower(), out["next_action"]
     assert calls == []
     with sqlite3.connect(ledger) as con:
         assert con.execute("SELECT COUNT(*) FROM jobs").fetchone() == (0,)
