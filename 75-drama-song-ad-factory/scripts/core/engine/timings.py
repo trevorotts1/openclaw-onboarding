@@ -325,17 +325,17 @@ class Timings:
 
     def _ask(self, run, name, job):
         try:
-            item, api = run.items[name], sender.Sender(sleep=time.sleep)
-            if item["kind"] == "timing":
-                # The time is up. One last look, for an answer that came while no engine ran.
-                got = api._ask(run, "cmd_save", job, api._made(run, name))
-                if got["data"].get("state_raw") in ("success", "fail"):    # sender.py takes it from here
-                    self.later[job] = run.clock() + ASK_AGAIN_S
-                elif item["status"] == "sent":
-                    run.move(name, "retry", error="no_file: KIE took the job and never answered",
-                             send_again_at=None)
+            item = run.items[name]
+            told = sender.Sender(sleep=time.sleep)._ask(run, "_info", job)
+            if item["kind"] == "timing":           # its time is up, and this was the last look
+                if told.get("state") in ("success", "fail") and not told.get("error"):
+                    self.later[job] = run.clock() + ASK_AGAIN_S       # it is over: sender.py lands it
+                    return
+                with run._lock:                    # sender.py looks at it too
+                    if item["status"] == "sent":
+                        run.move(name, "retry", send_again_at=None,
+                                 error="no_file: KIE took the job and never answered")
                 return
-            told = api._ask(run, "_info", job)
             try:
                 result = told.get("response") or json.loads(told.get("resultJson") or "{}")
                 rows = [{"url": u} for u in result.get("resultUrls") or []] + [
