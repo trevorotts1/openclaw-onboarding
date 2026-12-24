@@ -14,9 +14,9 @@ The clock is a planted one that moves only when no call is open. Songs, pictures
 sound are other units' work: a small stand-in lands them.
 
 What this cannot prove: that a real maker takes these requests. The fake KIE hands out the forms Skill 74
-has of the card's makers, so its own checks run on them. Its form for Veo names no longest prompt, and
-Skill 74 refuses a prompt then: the 5,000 of prompt_limits.py stands in for it here. No real page of an
-own plan is complete yet, so that entry is made up.
+has of the card's makers, so its own checks run on them. Its form for Veo names no longest prompt: Skill 74
+takes the longest from the veo3_fast row's owner cap in the model list (ours, 5,000), with nothing planted
+here. No real page of an own plan is complete yet, so that entry is made up.
 
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u51.py
 """
@@ -175,7 +175,6 @@ class Clock:
 
 def forms_of(install):
     """(Skill 74's own checker, its form of every model of today's card)."""
-    from prompt_limits import video_caps
     spec = importlib.util.spec_from_file_location(
         "u51_skill_74", install.skills / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.py")
     skill = importlib.util.module_from_spec(spec)
@@ -184,7 +183,6 @@ def forms_of(install):
                       .read_text(encoding="utf-8"))["models"]
     forms = {row["id"]: skill.registry_input_schema(row) for row in rows if row["id"] in (
         "bytedance/seedance-2-5", "bytedance/seedance-2-mini", "veo-3-1")}
-    forms["veo-3-1"]["properties"]["prompt"] = {"type": "string", "maxLength": video_caps("veo-3-1")["prompt"]}
     return skill.check, forms
 
 
@@ -583,6 +581,14 @@ def test_u51_a1_a_maker_of_the_card_without_a_length_or_a_size_is_not_used(
     assert install.road.order_facts("seedance-2-5", env={}) is None
     row = install.ladder._row(install.ladder._catalogs(), "video", "bytedance/seedance-2-5")
     assert install.road.problem(row).endswith("does not hold: " + left)
+
+
+def test_u51_a1_a_damaged_entry_is_a_plain_refusal_not_a_raise(install):
+    for row in ({}, {"canonical_model_id": "fake/video"},
+                {"duration_window_seconds": "not seconds", "resolutions": []}):
+        assert install.road.problem(row).endswith("does not hold: longest_clip, sizes")
+    assert install.road._family({}) == {}
+    assert install.road._seconds({}, 7) == 7
 
 
 # an entry with a hole

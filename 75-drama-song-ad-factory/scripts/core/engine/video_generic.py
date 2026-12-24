@@ -55,7 +55,8 @@ def problem(row):
 def _family(row):
     """The card's line of a maker that KIE has under one id for its whole family, as Veo is; else {}."""
     from choice_card.video_models import video_models
-    return next((m for m in video_models.MODELS if m.get("kie_tier") == row["canonical_model_id"]), {})
+    cid = row.get("canonical_model_id")
+    return next((m for m in video_models.MODELS if cid and m.get("kie_tier") == cid), {})
 
 
 def _lengths(row):
@@ -69,6 +70,8 @@ def _lengths(row):
 def _seconds(row, needed):
     """The shortest clip this maker makes that is long enough; the join cuts it to length."""
     known, between = _lengths(row)
+    if not known:
+        return needed
     if between:
         return min(max(needed, known[0]), known[-1])
     return next((n for n in known if n >= needed), known[-1])
@@ -152,7 +155,10 @@ def _request(run, clip, model, row):
     files = [{"file": picture["file"]} for picture in given]
     heard = clips.facts(run, prompt)["sound"]              # what its prompt says Audio1 is
     if heard:
-        sound = next(run.items[w] for w in clip["waits_for"] if w.startswith(cut_plan.SOUND_PIECE))
+        sound = next((run.items.get(w) for w in clip.get("waits_for") or ()
+                      if w.startswith(cut_plan.SOUND_PIECE)), None)
+        if sound is None:
+            return None
         asks["reference_audio_urls"] = [{"file": sound["voice_file" if heard == clips.VOICE else "file"]}]
     family = _family(row).get("kie_model")
     if family:                                             # the maker goes inside, and small letters

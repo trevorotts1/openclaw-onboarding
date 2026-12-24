@@ -468,6 +468,24 @@ def test_u34_a1_what_h3_can_not_make_is_not_sent(studio):
     assert studio.at.h3._request(run, clip, {"video": {"models": []}}) is None
 
 
+def test_u34_a1_a_damaged_entry_is_a_plain_refusal_not_a_raise(studio):
+    run = studio.engine(studio.run())
+    lists, clip = studio.at.ladder._catalogs(), run.items["clip-01"]
+    row = studio.at.ladder._row(lists, "video", H3)
+    kept = {k: row.get(k) for k in ("duration_window_seconds", "resolutions", "max_reference_images")}
+    try:
+        for damaged in ({"duration_window_seconds": None}, {"resolutions": []},
+                        {"max_reference_images": None}, {"duration_window_seconds": "none"}):
+            row.update(damaged)
+            assert studio.at.h3._request(run, clip, lists) is None, damaged
+            row.update(kept)
+        assert studio.at.h3._request(run, dict(clip, reference_pictures=None), lists) is None
+        no_sound = [w for w in clip["waits_for"] if not w.startswith("sound-piece")]
+        assert studio.at.h3._request(run, dict(clip, waits_for=no_sound), lists) is None
+    finally:
+        row.update(kept)
+
+
 # ── the prompt: 1,500 to 5,000 characters ───────────────────────────────────
 
 def old_rule(text):
