@@ -45,6 +45,13 @@ class WaitRanOut(Stop):
         self.wait = wait
 
 
+class PreviewNotOpened(Stop):
+    """The host opens only named addresses and did not open the one Convert & Flow gave for the preview."""
+    def __init__(self, address):
+        super().__init__("The page is saved as a draft in Convert & Flow but was not checked, because its Preview link points to "
+                         + address + ", which could not be confirmed as Convert & Flow's own.")
+
+
 class EmbedSources(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -1138,6 +1145,36 @@ def placement_column_id(frame, placement):
     return column_id
 
 
+def open_preview(check, href):
+    """Open a page's Preview link. A host that lets the job reach only named addresses names a file in
+    UFA_PREVIEW_ASK: it reads there the link Convert & Flow gave, and answers beside it whether it opened that address."""
+    def load():
+        return check.goto(href, wait_until="domcontentloaded", timeout=45000)
+    ask = os.environ.get("UFA_PREVIEW_ASK")
+    try:
+        return load()
+    except Exception:
+        if not ask:
+            raise
+    ask, answer = Path(ask), Path(ask + ".answer")
+    said = lambda: answer.read_text() if answer.exists() else ""
+    answer.unlink(missing_ok=True)
+    ask.write_text(href)
+    try:
+        wait_until(said, "The host did not answer", timeout=120)
+        if said() != "open":
+            raise Stop("The host did not open the address")
+    except Stop:
+        raise PreviewNotOpened(str(urlparse(href).hostname)) from None
+    finally:
+        ask.unlink(missing_ok=True)
+    try:
+        return load()
+    except Exception:
+        time.sleep(5)  # a newly opened address may need a moment
+        return load()
+
+
 def install_html(page, step):
     frame = builder(page)
     # The editor is drawn asynchronously; wait for it before reading anything.
@@ -1199,7 +1236,7 @@ def install_html(page, step):
     href = frame.locator('a[href*="/preview/"]').get_attribute("href")
     check = page.context.new_page()
     try:
-        response = check.goto(href, wait_until="domcontentloaded", timeout=45000)
+        response = open_preview(check, href)
         if response is None or response.status != 200:
             raise Stop("Preview did not return HTTP 200")
         check.get_by_text(step["marker"], exact=False).first.wait_for(state="visible", timeout=45000)
@@ -1217,6 +1254,8 @@ def seo(page, step):
     def waited(name, action):
         try:
             return action()
+        except PreviewNotOpened:
+            raise
         except Exception:
             raise WaitRanOut(name) from None
 
@@ -1248,7 +1287,7 @@ def seo(page, step):
     href=waited("preview-link", lambda: frame.locator('a[href*="/preview/"]').get_attribute('href'))
     check=page.context.new_page()
     try:
-        response=waited("preview-load", lambda: check.goto(href,wait_until='domcontentloaded',timeout=45000))
+        response=waited("preview-load", lambda: open_preview(check, href))
         if not response or response.status!=200:
             raise Stop('SEO preview HTTP check failed')
         def metadata():
@@ -2260,7 +2299,7 @@ def _run_on_page(page, job, evidence_root, *, contact_field_capability=None, rad
                 state.update(failed_wait=wait, error_type=type(exc.__context__).__name__)
             secure_json(state_path, state)
             from ghl_auth import AuthBridgeError
-            if isinstance(exc, AuthBridgeError):
+            if isinstance(exc, (AuthBridgeError, PreviewNotOpened)):
                 raise
             raise Stop("Step " + step["id"] + " needs browser recovery; no mutation was retried"
                        + ("; wait " + wait + " did not finish" if wait else "")) from None
