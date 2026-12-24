@@ -1,0 +1,203 @@
+{
+  "schema": "blackceo.drama-studio.writer-roads/v1",
+  "about": "The writer road order for every place a run can happen (R-ROAD-1). The engine tries each road in a profile's order and uses the first road that answers its tiny test call. Flipping two entries in a profile's order changes the order with no code change. Start models are start values; the names a run really used go in run.lock.json. Model facts carry the page each number came from; a fact a page did not state stays null and the engine reads it from the road's /v1/models answer at run start.",
+  "default_profile": "plain-claude-code",
+  "tip": {
+    "road": "openrouter",
+    "code": "openrouter",
+    "profiles": [
+      "openclaw"
+    ],
+    "text": "Adding OpenRouter makes the writing much faster. Your video will still be made without it.",
+    "show_me_how": "Show me how"
+  },
+  "session_wait_line": "Your computer needs its chat window open to write this part. Open it and the work carries on by itself. Adding OpenRouter removes this wait.",
+  "session_wait_parts": {
+    "what_went_wrong": "Your computer needs its chat window open to write this part.",
+    "what_to_do": "Open it and the work carries on by itself.",
+    "getting_back_on_track": "Adding OpenRouter removes this wait."
+  },
+  "roads": {
+    "9router": {
+      "id": "9router",
+      "label": "The 9Router on this computer",
+      "kind": "openai",
+      "url": "http://127.0.0.1:20128/v1",
+      "url_env": "DS_ROAD_ROUTER_URL",
+      "key_env": null,
+      "writer": "ds/deepseek-flash",
+      "checker": "openrouter/z-ai/glm-5.3",
+      "writer_models": [
+        "ds/deepseek-flash"
+      ],
+      "checker_models": [
+        "openrouter/z-ai/glm-5.3"
+      ],
+      "facts": {
+        "where": "claude-nine",
+        "models": {
+          "ds/deepseek-flash": {
+            "role": "writer",
+            "context_size": null,
+            "output_room": null,
+            "price_per_million_tokens": null,
+            "source": "http://127.0.0.1:20128/v1/models",
+            "read": "The 9Router address and its model names were read on the operator Mac only, for the Skill 51 spec section 4. A client's router model list is UNDETERMINED until the tiny test call runs there."
+          },
+          "openrouter/z-ai/glm-5.3": {
+            "role": "checker",
+            "context_size": null,
+            "output_room": null,
+            "price_per_million_tokens": null,
+            "source": "http://127.0.0.1:20128/v1/models",
+            "read": "Today's check model in scripts/core/choice_card/intake_card/ai_models.json. Its own page was not read for this road; the router's /models answer at run start is the live list."
+          }
+        }
+      }
+    },
+    "openrouter": {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "kind": "openai",
+      "url": "https://openrouter.ai/api/v1",
+      "url_env": "DS_ROAD_OPENROUTER_URL",
+      "key_env": "OPENROUTER_API_KEY",
+      "key_required": true,
+      "writer": "deepseek/deepseek-v4.1-flash-1214",
+      "checker": "z-ai/glm-5.3",
+      "writer_models": [
+        "deepseek/deepseek-v4.1-flash-1214"
+      ],
+      "checker_models": [
+        "z-ai/glm-5.3"
+      ],
+      "facts": {
+        "where": "openclaw",
+        "recommended": true,
+        "rate_limits": {
+          "note": "No fixed cap for paid models; a thin balance can cause code 402; free models are 20 a minute and are never used for a swarm.",
+          "source": "https://openrouter.ai/docs/api-reference/limits"
+        },
+        "models": {
+          "deepseek/deepseek-v4.1-flash-1214": {
+            "role": "writer",
+            "context_size": null,
+            "output_room": null,
+            "price_per_million_tokens": {
+              "input_usd_min": 0.02,
+              "input_usd_max": 0.90,
+              "output_usd_min": 0.10,
+              "output_usd_max": 3.65,
+              "note": "varies by provider"
+            },
+            "source": "https://openrouter.ai/deepseek/deepseek-v4.1-flash-1214",
+            "read": "Price read on the model page; context size and output room are not stated on the page, so both stay null and are read from the road's /v1/models answer at run start."
+          },
+          "z-ai/glm-5.3": {
+            "role": "checker",
+            "context_size": null,
+            "output_room": null,
+            "price_per_million_tokens": {
+              "input_usd_min": 0.0698,
+              "input_usd_max": 2.73,
+              "output_usd_min": 0.80,
+              "output_usd_max": 8.58,
+              "note": "varies by provider"
+            },
+            "source": "https://openrouter.ai/z-ai/glm-5.3",
+            "read": "Price read on the model page; context size and output room are not stated on the page, so both stay null and are read from the road's /v1/models answer at run start."
+          }
+        }
+      }
+    },
+    "deepseek-direct": {
+      "id": "deepseek-direct",
+      "label": "DeepSeek Direct",
+      "kind": "openai",
+      "url": "https://api.deepseek.com/v1",
+      "url_env": "DS_ROAD_DEEPSEEK_URL",
+      "key_env": "DEEPSEEK_API_KEY",
+      "key_required": true,
+      "writer": "deepseek-flash",
+      "checker": null,
+      "writer_models": [
+        "deepseek-flash"
+      ],
+      "checker_models": [],
+      "facts": {
+        "where": "openclaw",
+        "rate_limits": {
+          "calls_at_once_per_account": {
+            "deepseek-flash": 2500
+          },
+          "source": "https://api-docs.deepseek.com/quick_start/rate_limit"
+        },
+        "models": {
+          "deepseek-flash": {
+            "role": "writer",
+            "context_size": null,
+            "output_room": null,
+            "price_per_million_tokens": null,
+            "source": "https://api-docs.deepseek.com/quick_start/rate_limit",
+            "read": "The page names deepseek-flash (updated to version V4.1-Flash-1214) and its calls-at-once limit. It states no context size, output room or price. The engine picks a different checker from the road's own /v1/models list; when the road has only one working model, it marks the run checker: same model (R-PW-4)."
+          }
+        }
+      }
+    },
+    "other-writing-model": {
+      "id": "other-writing-model",
+      "label": "Any other writing model this computer has",
+      "kind": "openai",
+      "from_env": true,
+      "url": null,
+      "url_env": "DS_WRITER_OTHER_URL",
+      "model_env": "DS_WRITER_OTHER_MODEL",
+      "checker_env": "DS_WRITER_OTHER_CHECKER",
+      "key_env": "DS_WRITER_OTHER_API_KEY",
+      "key_required": false,
+      "writer": null,
+      "checker": null,
+      "writer_models": [],
+      "checker_models": [],
+      "facts": {
+        "where": "openclaw",
+        "about": "Allowed, slower. Used only when this computer names such a road in its environment (url and model). A client's own plan is not a writing road until its pages are read (REA 7b).",
+        "source": "operator environment variables DS_WRITER_OTHER_URL and DS_WRITER_OTHER_MODEL"
+      }
+    },
+    "session": {
+      "id": "session",
+      "label": "This chat's own helpers (slowest)",
+      "kind": "session",
+      "writer": "the open chat session's helpers (no tools)",
+      "checker": "a different model than the writer",
+      "facts": {
+        "about": "The engine writes one small job file per item under the run's session/jobs folder. The open chat session's helpers write the answers in one go under session/answers. With no chat session open, the run waits and the progress line repeats session_wait_line. Every other road runs with no chat open."
+      }
+    }
+  },
+  "profiles": {
+    "claude-nine": {
+      "label": "claude-nine",
+      "order": [
+        "9router",
+        "session"
+      ]
+    },
+    "openclaw": {
+      "label": "OpenClaw",
+      "order": [
+        "openrouter",
+        "deepseek-direct",
+        "other-writing-model",
+        "session"
+      ]
+    },
+    "plain-claude-code": {
+      "label": "Plain Claude Code (no 9Router)",
+      "order": [
+        "session"
+      ]
+    }
+  }
+}
