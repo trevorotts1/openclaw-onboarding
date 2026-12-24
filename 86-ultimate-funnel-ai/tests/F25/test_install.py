@@ -276,6 +276,14 @@ class TestMediaAndLook(unittest.TestCase):
                 self.assertEqual(("refused", "invalid_input"), (res["state"], res["failure_code"]))
                 self.assertIn("three different search keywords", res["message"])
                 self.assertEqual([], recipe_ops(w), "no empty page is left in the account")
+        for long in ({"title": "t" * 71}, {"description": "d" * 156}):
+            with self.subTest(long=list(long)), World() as w:
+                w.seed_page_revision(SMALL)
+                ask = w.install_ask()
+                ask["inputs"]["seo"] = {**ask["inputs"]["seo"], **long}
+                res = w.module.handle(ask)
+                self.assertEqual(("refused", "invalid_input"), (res["state"], res["failure_code"]))
+                self.assertEqual([], recipe_ops(w), "no empty page is left in the account")
 
     def test_a_design_system_2_page_without_its_image_map_is_not_installed_copies_missing(self):
         with World() as w:

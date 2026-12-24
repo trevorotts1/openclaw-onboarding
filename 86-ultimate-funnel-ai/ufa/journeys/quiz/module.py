@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import textwrap
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -323,10 +324,11 @@ class Quiz:
         parts = urlsplit(body["default"]["link"])
         binding = self.store.get(client_id, "binding", binding_id) or {}
         canonical = f"{parts.scheme}://{parts.netloc}{path}"
-        return {"title": rules.line(body["title"]),
-                "description": rules.line(body.get("intro") or body["questions"][0]["question"]),
-                # Skill 6 takes no page with fewer than three keywords, each to be read on the page.
-                "keywords": list(dict.fromkeys(rules.line(text) for text in (body["title"], *(q["question"] for q in body["questions"]))))[:3],
+        # Skill 6 takes a title of 70 and a description of 155 characters, and three keywords, each to be read on the page.
+        words = [body["title"], *(q["question"] for q in body["questions"]), *(o["label"] for q in body["questions"] for o in q["options"])]
+        return {"title": textwrap.shorten(body["title"], 70, placeholder=""),
+                "description": textwrap.shorten(body.get("intro") or body["questions"][0]["question"], 155, placeholder=""),
+                "keywords": list({text.casefold(): text for text in map(rules.line, words)}.values())[:3],
                 "author": rules.line(binding.get("location_name") or "Example Company"),
                 "canonical": canonical}
 

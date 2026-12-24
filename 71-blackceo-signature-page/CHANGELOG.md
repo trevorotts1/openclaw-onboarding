@@ -1,3 +1,8 @@
+## [1.3.46] - 2026-12-24 - a page with web copies of its pictures passes its picture check
+
+- The picture check takes a web copy that was made from the approved picture, with the copy's own bytes checked; any other picture is still refused.
+- `scripts/validate_page.py`: a label on a round button is measured against what is behind the words, not behind the button's corners, and the page's design style is read from its brief.
+
 ## [1.3.45] - 2026-12-23 - the changelog names 1.3.44
 
 - `VERSION`, `skill-version.txt` and the `SKILL.md` version line had moved to 1.3.44 without an entry here. No page rule or script changes.
