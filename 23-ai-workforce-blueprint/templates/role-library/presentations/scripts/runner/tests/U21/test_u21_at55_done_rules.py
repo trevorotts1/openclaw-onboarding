@@ -151,9 +151,8 @@ def test_u21_the_video_page_is_made_again_once_the_video_is_ready(tmp_path, monk
     link = "https://files.test/vid-1"
     page = run.dir / "pages" / "vsl.html"
     assert link in page.read_text() and bundle.verify(run.dir, "vsl_page") == []
-    done = {name: len(run.lines("done")) - run.lines("done").index(run.lines("done", name)[-1])
-            for name in ("upload/video", "page/vsl", "install/vsl", "receipt/vsl_page")}
-    assert sorted(done, key=done.get, reverse=True) == ["upload/video", "page/vsl", "install/vsl", "receipt/vsl_page"]
+    last = {line["unit"]: at for at, line in enumerate(run.lines("done"))}   # where each piece was last done
+    assert last["upload/video"] < last["page/vsl"] < last["install/vsl"] < last["receipt/vsl_page"]
     page.write_text(page.read_text().replace(link, "deck-WEBINAR.mp4"))
     assert [p["unit"] for p in bundle.verify(run.dir, "vsl_page")][-1] == "page/vsl"
 
