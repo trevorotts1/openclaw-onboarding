@@ -118,7 +118,7 @@
         "06-ghl-install-pages/**/test_*.py",
         "06-ghl-install-pages/**/acceptance/**",
         "06-ghl-install-pages/**/*.skill",
-        "06-ghl-install-pages/tools/ghl_vps_mount_proof.py",
+        "06-ghl-install-pages/scripts/prove_skill6_block_u22.py",
         "06-ghl-install-pages/tools/ghl_env_matrix_ground_truth.py"
       ]
     },
@@ -181,6 +181,22 @@
         "48-facebook-ad-generator/scripts/test_*.py",
         "48-facebook-ad-generator/scripts/__pycache__/**"
       ]
+    },
+    {
+      "kind": "shared_helper",
+      "note": "Files of other skills that a script of Skill 6, 44 or 71 imports inside a function.",
+      "paths": [
+        "23-ai-workforce-blueprint/scripts/persona_blend.py",
+        "75-drama-song-ad-factory/scripts/two_strike",
+        "82-signature-thank-you/scripts/purchase_event_adapter.py",
+        "82-signature-thank-you/scripts/render_thank_you.py",
+        "82-signature-thank-you/scripts/run_manifest.py",
+        "82-signature-thank-you/scripts/semantic_scan.py",
+        "82-signature-thank-you/scripts/thank_you_resolver.py",
+        "82-signature-thank-you/scripts/validate_access.py",
+        "82-signature-thank-you/scripts/validate_entitlements.py",
+        "82-signature-thank-you/scripts/validate_thank_you.py"
+      ]
     }
   ],
   "entry_points": [
@@ -206,6 +222,11 @@
       "argv": ["python3", "tools/ghl_recipe_runner.py", "--help"]
     },
     {
+      "skill": "06-ghl-install-pages",
+      "cwd": "06-ghl-install-pages",
+      "argv": ["python3", "tools/ghl_vps_provision_check.py", "--selftest"]
+    },
+    {
       "skill": "44-convert-and-flow-operator",
       "cwd": "44-convert-and-flow-operator",
       "argv": ["python3", "tools/bonus_access_decision.py", "--help"]
@@ -221,6 +242,11 @@
       "argv": ["python3", "tools/validate_graph.py", "--help"]
     },
     {
+      "skill": "44-convert-and-flow-operator",
+      "cwd": "44-convert-and-flow-operator",
+      "argv": ["python3", "tools/siglaunch/thank_you_host.py", "--help"]
+    },
+    {
       "skill": "71-blackceo-signature-page",
       "cwd": "71-blackceo-signature-page",
       "argv": ["python3", "scripts/write_intake.py", "--help"],
@@ -230,6 +256,11 @@
       "skill": "71-blackceo-signature-page",
       "cwd": "71-blackceo-signature-page",
       "argv": ["python3", "scripts/validate_copy_structure.py", "--help"]
+    },
+    {
+      "skill": "71-blackceo-signature-page",
+      "cwd": "71-blackceo-signature-page",
+      "argv": ["python3", "scripts/two_strike_adapter.py", "--message", "Build my page.", "--json"]
     },
     {
       "skill": "71-blackceo-signature-page",

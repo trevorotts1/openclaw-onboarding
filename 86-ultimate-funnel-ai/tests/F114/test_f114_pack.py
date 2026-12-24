@@ -56,12 +56,17 @@ SECRET_PATTERNS = (
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
 )
-# The repository's path guard (tools/gate-added-paths.sh) bans the Mac user-home root and the
-# external-volume root, and allows /home/... container/VPS constants on purpose. The archive may
-# carry only those two documented system accounts under /home (the Docker user and Homebrew).
+# The repository's path guard (tools/gate-added-paths.sh, owner decision D-27) bans the Mac user-home root and
+# the external-volume root, and allows container system paths on purpose: the fleet's shell and skill files look
+# in them. The archive may carry only these three, none of which is a person's folder: the Docker user's home,
+# Homebrew's own account, and OpenClaw's folder of a container that runs as root.
 OPERATOR_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|Volumes)/[A-Za-z0-9._<>-]+")
 LINUX_HOME = re.compile(r"(?<![A-Za-z0-9_.-])/home/([A-Za-z0-9._-]+)")
 ALLOWED_LINUX_HOMES = {"node", "linuxbrew"}
+ROOT_HOME = re.compile(r"(?<![A-Za-z0-9_.-])/root/(?!\.openclaw(?![A-Za-z0-9_-]))[A-Za-z0-9._-]+")
+# Packages that are installed, never packed. Any other import with no file in the archive is a gap.
+INSTALLED = {"PIL", "click", "cv2", "docx", "jsonschema", "numpy", "playwright", "prompt_toolkit", "pypdf",
+             "requests", "setuptools"}
 WORD = re.compile(r"[A-Za-z0-9]+")
 
 
@@ -232,8 +237,8 @@ def load_roster_hashes() -> dict:
 
 
 def operator_path_hits(text: str) -> list[str]:
-    """Home-folder and external-volume paths in text; /home/... must be the documented system accounts."""
-    problems = [m.group(0) for m in OPERATOR_PATH.finditer(text)]
+    """Home-folder and external-volume paths in text, except the three container system paths named above."""
+    problems = [m.group(0) for rx in (OPERATOR_PATH, ROOT_HOME) for m in rx.finditer(text)]
     for match in LINUX_HOME.finditer(text):
         if match.group(1) not in ALLOWED_LINUX_HOMES:
             problems.append(match.group(0))
@@ -245,30 +250,18 @@ def operator_path_hits(text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def module_imports(source: str) -> list[tuple[str, int, list[str]]]:
-    """(module, relative level, imported names) for imports executed at module load time."""
-    tree = ast.parse(source)
+    """(module, relative level, imported names) for every import in the file, those inside functions too."""
     found: list[tuple[str, int, list[str]]] = []
-
-    def walk(stmts):
-        for node in stmts:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    found.append((alias.name, 0, []))
-            elif isinstance(node, ast.ImportFrom):
-                found.append((node.module or "", node.level, [a.name for a in node.names]))
-            elif isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):
-                for attr in ("body", "orelse", "finalbody"):
-                    walk(getattr(node, attr, None) or [])
-                for handler in getattr(node, "handlers", None) or []:
-                    walk(handler.body)
-    walk(tree.body)
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.extend((alias.name, 0, []) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.append((node.module or "", node.level, [a.name for a in node.names]))
     return found
 
 
 def entry_import_closure(entry_path: str, sources: dict[str, str], member_names: set[str], dirs: set[str]) -> tuple[set[str], list[str]]:
-    """Files reachable from one entry script's load-time imports, plus any unresolved module names."""
+    """Files reachable from one entry script's imports, plus the modules the archive has no file for."""
     resolved: set[str] = set()
     missing: list[str] = []
 
@@ -298,6 +291,9 @@ def entry_import_closure(entry_path: str, sources: dict[str, str], member_names:
                     return candidate
             if prefix.rstrip("/") + "/" in dirs:
                 return prefix  # namespace package: imported names resolve as submodules
+        if not level and parts:  # a script that puts another folder of the archive on its path first
+            tails = ("/" + "/".join(parts) + ".py", "/" + "/".join(parts) + "/__init__.py")
+            return min((name for name in member_names if name.endswith(tails)), default=None)
         return None
 
     stack = [entry_path]
@@ -309,7 +305,7 @@ def entry_import_closure(entry_path: str, sources: dict[str, str], member_names:
         seen.add(current)
         for module, level, names in module_imports(sources[current]):
             top = module.split(".")[0] if module else ""
-            if level == 0 and (not top or top in STDLIB):
+            if level == 0 and (not top or top in STDLIB or top in INSTALLED):
                 continue
             target = resolve(module, level, current)
             if target in member_names:
@@ -434,6 +430,10 @@ class PackBuilderTests(unittest.TestCase):
                 needed |= closure
             needed_by_entry.append((ep, entry_rel, needed))
             needed_all |= needed
+        for name in sorted(sources):
+            if name.startswith(SKILL_PREFIXES) and name.endswith(".py") and "__main__" in sources[name]:
+                _, missing = entry_import_closure(name, sources, member_names, dirs)
+                self.assertEqual(missing, [], f"{name} imports modules missing from the archive: {missing}")
         needed_bytes: dict[str, bytes] = {}
         with tarfile.open(self.archive_a, "r:gz") as tar:
             for member in tar:
@@ -478,10 +478,21 @@ class PackBuilderTests(unittest.TestCase):
                                   text=True, timeout=120)
             output = (proc.stdout or "") + (proc.stderr or "")
             self.assertEqual(proc.returncode, 0, f"{entry_rel} exited {proc.returncode} from the unpacked archive: {output[-1500:]}")
+            self.assertNotIn("not found", output, f"{entry_rel} ran without a file it needs: {output[-1500:]}")
             if script.endswith(".py") and "--help" in argv:
                 self.assertIn("usage:", output.lower(), f"{entry_rel} --help printed no usage")
             if script.endswith(".sh"):
                 self.assertIn("CAP ", output, f"{entry_rel} self-check printed no capabilities")
+
+        # Its --help stops before Skill 82 is loaded, so it is also asked to refuse a map it can only judge after that.
+        proc = subprocess.run([sys.executable, "-c", "import thank_you_host as t; t.host({}, {}, 'out')"], env=env, text=True,
+                              cwd=str(unpacked / "44-convert-and-flow-operator/tools/siglaunch"), capture_output=True, timeout=120)
+        self.assertIn("HostRefused: map: expected the fulfillment-map envelope", proc.stderr)
+
+    def test_a2_an_import_inside_a_function_with_no_file_in_the_archive_is_named(self):
+        sources = {"a/run.py": "import json, PIL\ndef go():\n    import helper\n", "b/helper.py": "def go():\n    import gone\n"}
+        names, dirs = set(sources), {"", "a", "b"}
+        self.assertEqual(entry_import_closure("a/run.py", sources, names, dirs), ({"b/helper.py"}, ["gone"]))
 
     # -- F114-A3 -----------------------------------------------------------
     def test_a3_archive_holds_no_secret_client_name_or_home_path(self):
@@ -524,6 +535,9 @@ class PackBuilderTests(unittest.TestCase):
         self.assertTrue(operator_path_hits("/" + "Volumes/disk/file.txt"))
         self.assertTrue(operator_path_hits("/" + "home/alice/file.txt"))
         self.assertEqual(operator_path_hits("/" + "home/node/.openclaw"), [])
+        self.assertTrue(operator_path_hits("/" + "root/work/file.txt"))
+        self.assertTrue(operator_path_hits("/" + "root/.openclaw-old/file.txt"))
+        self.assertEqual(operator_path_hits("/" + "root/.openclaw/config"), [])
 
     # -- F114-A4 -----------------------------------------------------------
     def test_a4_skill_files_in_archive_equal_repository_copy(self):
