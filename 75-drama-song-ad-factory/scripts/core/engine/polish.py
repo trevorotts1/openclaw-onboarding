@@ -52,7 +52,7 @@ TRIES = 2                      # a renderer that breaks this often is left for t
 
 #: The line for the client. shortcut: references/client-messages.json has neither code yet; when it
 #: does, its first part is used and these words go.
-SAYS = {"polish-plain": "Your video has simple captions and a simple end card this time.",
+SAYS = {"polish-plain": "The words on your video have a simple look this time.",
         "polish-bare": "Your video has no titles or captions. This computer could not draw them."}
 
 
@@ -107,7 +107,8 @@ def screen(order, doc, length_s, width, height):
     if len(name) > 40 or re.match(r"(?i)https?:|www\.", name):
         name = ""
     texts = [{"role": WORDS, "start": c["start"], "end": c["end"],
-              "lines": [dict(lines(1, c["text"])[0], size=size)]} for c in found]
+              "lines": [dict(row, size=min(size, row["size"])) for row in lines(1, c["text"])]}
+             for c in found]
     if title:
         texts.append({"role": TITLE, "start": 0, "end": min(TITLE_S, length_s / 4),
                       "lines": lines(0.13, title)})
@@ -446,7 +447,8 @@ def _polish(run, name):
     failed = item.get("failed", 0)
     try:
         ways = list(dict.fromkeys([_engine(run), composers.FFMPEG_FALLBACK, None]))
-        run.land(name, error=None, **make(
+        # failed=0: a video that is changed later gets the renderer again, not the plain way
+        run.land(name, error=None, failed=0, **make(
             eyes._path(run, run.items[item["waits_for"][0]]), run.order,
             timings._json(run.folder / song.SOUND / "words.json"), run.folder / "made" / name,
             ways[min(failed // TRIES, len(ways) - 1)], run.folder.name, meter.METER.program))
@@ -456,7 +458,8 @@ def _polish(run, name):
 
 def work(run):
     """The engine's turn (ledger.py). A polish is on the list before its join is over, so the run
-    is not finished without it. It counts as a join for meter.py: one of them at a time."""
+    is not finished without it. It counts as a join for meter.py: one of them at a time.
+    Whoever puts a join back to `todo` puts its polish back in the same ledger line."""
     for joined in list(run.items.values()):
         if joined["kind"] != meter.JOIN or joined["status"] == "todo":
             continue

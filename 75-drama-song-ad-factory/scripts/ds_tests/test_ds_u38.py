@@ -209,6 +209,13 @@ def test_awkward_words_come_through_as_they_were_typed(width, height):
     assert next(t for t in texts if t["role"] == "card")["lines"][2]["size"] * 0.6 * longest < width
 
 
+def test_a_word_too_long_for_the_picture_is_drawn_smaller_and_the_others_are_not():
+    long = "Un" + "believ" * 6 + "able"
+    doc = {"words": [{"word": "hello", "start": 1, "end": 2}, {"word": long, "start": 4, "end": 6}]}
+    usual, small = [t["lines"][0]["size"] for t in polish.screen({}, doc, 20, 720, 1280)]
+    assert usual == 58 and small * 0.6 * len(long) < 720 <= usual * 0.6 * len(long)
+
+
 # ── stand-ins for the programs ──────────────────────────────────────────────
 
 #: A stand-in for every program. What it "makes" says its width, its height, its frames and whether
@@ -531,10 +538,34 @@ def test_a_polish_is_on_the_list_before_its_join_is_over(tools, tmp_path, monkey
     assert studio.engine().finished() and len(tools.used()) == before
 
 
-def test_a_run_with_no_word_file_is_polished_too(tools, tmp_path, monkeypatch):
-    tools.install(HYPERFRAMES)
+@pytest.mark.parametrize("have", [[HYPERFRAMES], ["osascript"]], ids=["hyperframes", "neither"])
+def test_a_run_with_no_word_file_is_polished_too(tools, tmp_path, monkeypatch, have):
+    tools.install(*have)
     run = Studio(tmp_path, monkeypatch, doc=None).engine()
-    assert run.finished() and run.items["polish"]["captioned"] is None
+    item = run.items["polish"]
+    assert run.finished() and (item["captions"], item["captioned"]) == (0, None)
+    assert "caption" not in (item["says"] or "").lower()               # it has none, so it names none
+
+
+def test_a_join_that_is_made_again_is_polished_again_by_the_same_renderer(tools, tmp_path, monkeypatch):
+    """What a change after the delivery does (deliver.py): both items go back in one line. A
+    renderer that broke for the first video is asked again for the next one."""
+    tools.install(HYPERFRAMES, "osascript")
+    monkeypatch.setenv("FAKE", "breaks:hyperframes")
+    studio = Studio(tmp_path, monkeypatch)
+    run = studio.engine()
+    while not run.finished():
+        studio.now += ledger.REST_S
+        run = studio.engine()
+    assert run.items["polish"]["engine"] == PLAIN
+    monkeypatch.setenv("FAKE", "")
+    ledger.open_run(studio.folder)
+    run._write([{"event": "add", "items": [
+        dict(run.items[name], status="todo") for name in ("join", "polish")]}])
+    paper(studio.video, 2400)                      # the new video is longer
+    item = studio.engine().items["polish"]
+    assert (item["status"], item["engine"], item["says"]) == ("done", HYPERFRAMES, None)
+    assert Path(item["file"]).read_text().split()[2] == "2400"
 
 
 @pytest.mark.parametrize("wrong,ends", [
