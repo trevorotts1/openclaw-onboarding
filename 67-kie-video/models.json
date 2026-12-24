@@ -1705,6 +1705,7 @@
       "source_url": "https://docs.kie.ai/market/happywan/video.md",
       "last_verified_at": "2026-12-23",
       "active": true,
+      "pin_only": true,
       "sync": false
     },
     {
@@ -1784,6 +1785,7 @@
       "source_url": "https://docs.kie.ai/market/happywan/video-prime.md",
       "last_verified_at": "2026-12-23",
       "active": true,
+      "pin_only": true,
       "sync": false
     }
   ]

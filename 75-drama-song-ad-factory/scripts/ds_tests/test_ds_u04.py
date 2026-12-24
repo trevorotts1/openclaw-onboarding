@@ -66,6 +66,10 @@ def problems(catalog, registry, tmp):
         want("rows in the " + name, [m for m in (STD, PRIME) if m in have], [STD, PRIME])
     if bad:
         return bad
+    # The router serves these rows to an explicit pin only, until a later unit
+    # puts them on the price menu; unpinned routing must ignore them.
+    for model in (STD, PRIME):
+        want("pin_only mark of " + model, rows[model].get("pin_only"), True)
     # No key: Skill 74 cannot ask KIE and answers from the list itself.
     ad = K.Adapter(env={"HOME": str(tmp), "PATH": os.environ.get("PATH", ""), "KIE_LIVE_REGISTRY": str(registry),
                         "KIE_LIVE_CACHE_DIR": str(tmp / "cache"), "KIE_LIVE_RECEIPT_DIR": str(tmp / "receipts")})
@@ -132,6 +136,63 @@ def test_both_lists_hold_happywan(tmp_path):
     assert problems(CATALOG, REGISTRY, tmp_path) == []
 
 
+def _answer(out):
+    # The catalog block names the file that was loaded; the routing answer is
+    # everything else (outcome, model, candidates, warnings, park reason).
+    return {k: v for k, v in out.items() if k != "catalog"}
+
+
+def test_unpinned_routing_ignores_the_pin_only_rows(tmp_path):
+    doc = json.loads(Path(CATALOG).read_text(encoding="utf-8"))
+    stripped = tmp_path / "models.json"
+    stripped.write_text(json.dumps({**doc, "models": [
+        m for m in doc["models"] if m["canonical_model_id"] not in (STD, PRIME)]}),
+        encoding="utf-8")
+    asks = [{"capabilities": caps} for caps in
+            ([], ["multi_reference"], ["image_to_video"], ["text_to_video"],
+             ["first_last_frame"], ["multi_shot"])]
+    asks += [{"capabilities": ["multi_reference"], "reference_images": n}
+             for n in (1, 2, 9, 10, 20, 50, 51)]
+    for seconds in (-1, 2, 5, 15, 30, 40, 45, 46):
+        asks.append({"capabilities": ["image_to_video"], "duration_seconds": seconds})
+        asks.append({"capabilities": ["multi_reference"], "reference_images": 20,
+                     "duration_seconds": seconds})
+    for size in ("480P", "720P", "1080P", "4K", "2K"):
+        asks.append({"capabilities": ["multi_reference"], "reference_images": 20,
+                     "resolution": size})
+        asks.append({"capabilities": ["image_to_video"], "duration_seconds": 40,
+                     "resolution": size})
+    for audio in ("disabled", "enabled", "any"):
+        asks.append({"capabilities": ["multi_reference"], "reference_images": 50,
+                     "audio": audio})
+        asks.append({"capabilities": ["image_to_video"], "duration_seconds": 40,
+                     "audio": audio})
+    asks += [{"capabilities": ["image_to_video"], "prompt_chars": n}
+             for n in (0, 5000, 20000, 30000)]
+    asks += [
+        {"capabilities": ["multi_reference"], "reference_images": 50,
+         "duration_seconds": 40, "resolution": "4K", "audio": "any",
+         "aspect_ratio": "16:9"},
+        {"capabilities": ["multi_reference"], "reference_images": 50,
+         "duration_seconds": 45, "resolution": "1080P"},
+        {"capabilities": ["first_last_frame"], "duration_seconds": 40,
+         "resolution": "4K", "audio": "enabled"},
+        {"capabilities": ["image_to_video"], "prefer": "fast"},
+        {"capabilities": ["multi_reference"], "reference_images": 20,
+         "candidates": 2, "budget_plan": {"approved": True, "ceiling": 1000,
+                                           "max_candidates": 3}},
+    ]
+    for ask in asks:
+        assert _answer(VR.route(dict(ask), catalog_path=str(CATALOG))) == \
+            _answer(VR.route(dict(ask), catalog_path=str(stripped))), ask
+    for pin, size in ((STD, "720P"), (PRIME, "4K")):
+        out = VR.route({"pin": pin, "capabilities": ["multi_reference"],
+                        "reference_images": 50, "duration_seconds": 40,
+                        "resolution": size, "audio": "any"},
+                       catalog_path=str(CATALOG))
+        assert (out["outcome"], out["model_id"]) == ("ok", pin), out
+
+
 def _set(*path_and_value):
     """A fault: put the last argument at the path inside one model row."""
     *path, value = path_and_value
@@ -145,6 +206,10 @@ def _set(*path_and_value):
 
 def _guess(row):
     row["pricing"]["credits_per_second"]["480P"], row["pricing"]["usd_per_second"]["480P"] = 8.16, 0.0408
+
+
+def _unmark(row):
+    row.pop("pin_only", None)
 
 
 SMALL = ["480p", "720p", "1080p"]
@@ -169,6 +234,8 @@ FAULTS = [
     (67, PRIME, _set("pricing", "credits_per_second", "4K", 80), "Prime price at 4K"),
     (74, PRIME, _set("pricing", "source_url", None), "links of %s, Skill 74" % PRIME),
     (67, STD, _set("source_url", ""), "links of %s, Skill 67" % STD),
+    (67, STD, _unmark, "pin_only mark of " + STD),
+    (67, PRIME, _unmark, "pin_only mark of " + PRIME),
 ]
 
 
