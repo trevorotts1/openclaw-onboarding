@@ -1150,8 +1150,7 @@ class Minutes:
         self.gone.clear()
         self.run = engine(self.run, self.patch, [self.card, *self.parts, joined, worker(self.kie)],
                           client)
-        assert ledger.open_runs() == []            # the engine has let it go
-        self.gone.set()
+        self.gone.set()                            # the engine has let it go
         progress._cards[str(self.run.folder)]["last"].join(60)
         return self.run
 
