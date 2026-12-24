@@ -160,6 +160,7 @@ const state = {
   replies: [],          // what the box replays: option number, or the typed text
   agnesRemembered: "unknown",   // session.agnes_remembered — "yes", "no", "unknown"
   agnesProgress: null,          // session.agnes_progress — the Agnes job's record
+  ownPlanLine: "",              // T04-23 — session.own_plan_line; "" = the own plan is no choice here
   locked: false,
   editingFromPlan: false, // U20 — a question opened from a plan line returns to the plan
   sending: false,       // Lock it in is in flight — a second tap sends nothing
@@ -484,6 +485,9 @@ function answerFrom(q, reply) {
   let more;
   try { more = rest.length ? JSON.parse(rest.join("\n")) : undefined; } catch { return null; }
   if (q.kind === "two-part") return more ? { more } : null;
+  // A video maker that is no choice any more goes back to the quality above it.
+  const { video_maker: maker, ...tools } = (more && more.tools) || {};
+  if (q.which_tools && maker && !videoMakers(q).some((c) => c.id === maker)) more = { ...more, tools };
   const at = OPTION_REPLY.exec(head);
   const o = at && shaped(q).options.find((x) => x.n === Number(at[1]) && x.text === at[2].trim());
   return o ? { n: o.n, text: o.text, ...(more ? { more } : {}) } : null;
@@ -1323,10 +1327,14 @@ function quickTest(q, edit) {
   ];
 }
 
+/** The video makers this client may pick: Ultra with its price, their own plan
+ *  only where it is set up and its model-list entry is complete (T04-23). */
+const videoMakers = (q) => q.which_tools.video_maker.choices.filter((c) =>
+  (!c.shown_when_own_plan || state.ownPlanLine) && (!c.shown_when_priced || priced(c.shown_when_priced)));
+
 /** "Which tools?" — nothing in it has to be touched.
- *  shortcut: the service is not told whether this client's own plan is set up
- *  or which other writing helpers answered, so those choices are not offered
- *  here; draw them when the session carries that. */
+ *  shortcut: the service is not told which other writing helpers answered, so
+ *  those choices are not offered here; draw them when the session carries that. */
 function whichTools(q, edit) {
   const tools = (edit.more || {}).tools || {};
   const { label, video_maker: video, writing_helper: writing, picture_maker: pictures, note } = q.which_tools;
@@ -1344,8 +1352,7 @@ function whichTools(q, edit) {
   const box = el("details", { open: state.toolsOpen }, [
     el("summary", { text: label }),
     el("p", { class: "hint muted", text: note }),
-    ...group("video-maker", video,
-      video.choices.filter((c) => !c.shown_when_own_plan && (!c.shown_when_priced || priced(c.shown_when_priced))),
+    ...group("video-maker", video, videoMakers(q),
       tools.video_maker || LEVELS[edit.n - 1], (id) => {
         const level = LEVELS.indexOf(id);
         if (level >= 0) touch(q, { n: level + 1, text: shaped(q).options.find((o) => o.n === level + 1).text });
@@ -1756,6 +1763,8 @@ function pagePlan(list) {
     else checkpointWords = `You will choose each one: ${show.join(", ")}`;
   }
   add(btn("quality", qualityWords), txt(". "), btn("checkpoints", checkpointWords), txt("."));
+  // R-VID-9 — the own plan is slower, and why: one line, only when they picked it.
+  if (planNow().quality === "own-plan") add(btn("quality", state.ownPlanLine));
 
   // What the client gets, what it should cost, and the most it may spend.
   const more = (answered("deliverables") && state.given.deliverables.more) || {};
@@ -2419,6 +2428,7 @@ async function boot() {
       // stopped. An address that names a page still opens that page.
       if (!fromHash.page && state.replies.some(Boolean)) state.page = "questions";
       state.agnesProgress = session.agnes_progress || null;
+      state.ownPlanLine = (session.own_plan_ready === true && session.own_plan_line) || "";
       state.sessionFailure = null;
     } catch (err) {
       // A refused key is a page-level card, never the "saving" line: nothing

@@ -62,6 +62,8 @@ const DRAFT_FILE = 'draft.json';
  *  answer alone instead of replacing it with garbage. */
 const AGNES_REMEMBERED = ['unknown', 'yes', 'no'];
 const AGNES_REMEMBERED_DEFAULT = 'unknown';
+/** U51 — the one line about the client's own plan is a sentence, never a page. */
+const MAX_OWN_PLAN_LINE_CHARS = 200;
 
 /**
  * The one validator for the client's answers, used by PUT /api/studio/draft
@@ -145,6 +147,12 @@ export async function pageRoute(request, ctx) {
  *   `agnes_progress`    the run's `control/agnes-progress.json` for one project,
  *                       either `{order_id: ...}` wrapped by the bridge or the
  *                       whole map `{<order_id>: record}`.
+ *   `own_plan_ready`, `own_plan_line`   (U51, T04-23) sent only where the client's
+ *                       own plan may be picked as the video maker. They ride the
+ *                       remembered answer: a report without them is a no, so an
+ *                       older computer, or a plan that is gone, hides the choice.
+ *                       shortcut: with two computers the last report counts; keep
+ *                       one per key if a client ever has the plan on only one.
  *
  * STORAGE (BUILD-PLAN W2-wiring-U3): the remembered answer rides the client's
  * own record and the progress rides the per-run status record — the order — so
@@ -169,8 +177,9 @@ async function absorbAgnesCheckIn(ctx) {
 
   if (AGNES_REMEMBERED.includes(body.agnes_remembered)) {
     const record = await clientRecord(store, clientId);
-    if (record.agnes_remembered !== body.agnes_remembered) {
-      await store.kvPut(`client:${clientId}`, JSON.stringify(withRetentionKind({ ...record, agnes_remembered: body.agnes_remembered }, 'enrollment_record')));
+    const own_plan_line = body.own_plan_ready === true ? ownPlanLine(body) : undefined;
+    if (record.agnes_remembered !== body.agnes_remembered || record.own_plan_line !== own_plan_line) {
+      await store.kvPut(`client:${clientId}`, JSON.stringify(withRetentionKind({ ...record, agnes_remembered: body.agnes_remembered, own_plan_line }, 'enrollment_record')));
       stored += 1;
     }
   }
@@ -232,6 +241,9 @@ async function sessionRoute(ctx) {
     agnes_remembered: AGNES_REMEMBERED.includes(record.agnes_remembered)
       ? record.agnes_remembered
       : AGNES_REMEMBERED_DEFAULT,
+    // U51, T04-23 — may this client pick their own plan as the video maker?
+    own_plan_ready: Boolean(ownPlanLine(record)),
+    own_plan_line: ownPlanLine(record) || '',
     agnes_progress: progressByOrder(shown),
     // U19, R-PRICE-1 — the prices in the model lists, each with its link.
     prices: await shippedPrices(),
@@ -282,6 +294,12 @@ async function draftRoute(ctx) {
 async function clientRecord(store, clientId) {
   const raw = await store.kvGet(`client:${clientId}`);
   return raw ? JSON.parse(raw) : { client_id: clientId, option: DEFAULT_OPTION, last_check_in: null };
+}
+
+/** The line about the own plan that a report or a client record holds, or
+ *  undefined, which JSON leaves out of the record. */
+function ownPlanLine({ own_plan_line: line }) {
+  return typeof line === 'string' && line && line.length <= MAX_OWN_PLAN_LINE_CHARS ? line : undefined;
 }
 
 /** `{<order_id>: record}` for the projects this session shows. A project with

@@ -18,6 +18,10 @@ has of the card's makers, so its own checks run on them. Its form for Veo names 
 takes the longest from the veo3_fast row's owner cap in the model list (ours, 5,000), with nothing planted
 here. No real page of an own plan is complete yet, so that entry is made up.
 
+Also: the shipped mini app and service, driven by a fake studio on loopback, for the owner's plan reaching
+the card: the check-in carries the own plan only when it may be picked, the session keeps it, the card
+shows and hides the choice, and the plan screen draws the one slower line only for a client who picked it.
+
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u51.py
 """
 # --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
@@ -37,8 +41,10 @@ import ast
 import copy
 import importlib.util
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -764,6 +770,692 @@ def test_u51_a1_r_vid_9_the_plan_screen_says_in_one_line_that_it_is_slower_and_w
     with_entry(install, tmp_path, monkeypatch, duration_window_seconds=[4, 12])
     assert "12-second pieces" in install.road.plan_line("own-plan", env=KEY)       # the entry's number
     assert install.road.plan_line("best", env=KEY) is None and install.road.plan_line("own-plan", env={}) is None
+
+
+# ── U51-A3  T04-23 in the shipped mini app: the own plan reaches the card and the plan screen ──
+# The real box (shared-bridge/studio_bridge.py), the real service (mini-app/service) and the real page
+# (mini-app/ui/studio.js), on a fresh copy with the real model lists and Skill 74 beside them. The box
+# talks to a fake studio on this computer; the page loads the shipped studio.js with a small stand-in
+# for the screen and sends its calls to the real service. A fresh copy, an empty home and no keys:
+# what a clean install shows.
+
+BOX = r"""
+import io, json, os, pathlib, sys
+from contextlib import redirect_stdout, redirect_stderr
+
+job = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+sys.path.insert(0, str(pathlib.Path(job["skill"]) / "shared-bridge"))
+import studio_bridge as SB
+
+seen = []
+
+
+def http(method, url, *, key=None, body=None, timeout=20):
+    seen.append({"method": method, "url": url, "key": key, "body": body or {}})
+    if url.endswith("/checkin"):
+        return 200, {"ok": True, "line": None}
+    return 404, {"ok": False}
+
+
+SB._http = http
+pathlib.Path(job["runs"]).mkdir(parents=True, exist_ok=True)
+out, err = io.StringIO(), io.StringIO()
+rc = 0
+with redirect_stdout(out), redirect_stderr(err):
+    try:
+        rc = SB.main(["poll", "--base-url", job["base_url"], "--skill-root", job["skill"],
+                      "--runs", job["runs"], "--client-dir", job["client_dir"], "--db", job["db"]])
+    except SystemExit as exc:
+        rc = exc.code or 0
+pathlib.Path(job["out"]).write_text(json.dumps(
+    {"rc": rc, "seen": seen, "stdout": out.getvalue(), "stderr": err.getvalue()}), encoding="utf-8")
+"""
+
+PAGE = r"""
+import { readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const job = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const load = (rel) => import(pathToFileURL(`${job.skill}/mini-app/${rel}`).href);
+const world = JSON.parse(readFileSync(job.world, 'utf8'));
+const ORIGIN = 'https://studio.example.com';
+const env = {
+  ...job.env,
+  DS_STUDIO: {
+    get: async (k) => world.kv[k] ?? null,
+    put: async (k, v) => { world.kv[k] = v; },
+    delete: async (k) => { delete world.kv[k]; },
+    list: async ({ prefix }) => ({ keys: Object.keys(world.kv).filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }),
+  },
+  DRAMA_STUDIO: {
+    get: async (p) => (p in world.r2 ? { text: async () => world.r2[p] } : null),
+    put: async (p, v) => { world.r2[p] = v; },
+    delete: async (p) => { delete world.r2[p]; },
+    list: async ({ prefix }) => ({ objects: Object.keys(world.r2).filter((key) => key.startsWith(prefix)).map((key) => ({ key })), truncated: false }),
+  },
+  DS_UPLOAD_ASSETS: {
+    fetch: async (request) => {
+      try {
+        return new Response(readFileSync(`${job.skill}/mini-app/ui${new URL(request.url).pathname}`), { status: 200 });
+      } catch { return new Response('', { status: 404 }); }
+    },
+  },
+};
+const worker = (await load('service/src/index.js')).default;
+const service = (path, init) => worker.fetch(new Request(ORIGIN + path, init), env);
+const sent = [];
+const refused = [];
+let busy = 0;
+globalThis.fetch = async (input, init = {}) => {
+  const url = String(input);
+  if (url.startsWith('/')) {
+    sent.push(`${init.method || 'GET'} ${url}`);
+    busy += 1;
+    try { return await service(url, init); } finally { busy -= 1; }
+  }
+  refused.push(url);
+  throw new TypeError('no such host');
+};
+
+const walk = (n, out = []) => { out.push(n); for (const c of n.children) walk(c, out); return out; };
+class Node_ {
+  constructor(tag) {
+    Object.assign(this, { tagName: tag.toUpperCase(), attrs: {}, children: [], listeners: {}, style: {}, textContent: '', value: '', checked: false, disabled: false, hidden: false });
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  fire(type) { return Promise.all((this.listeners[type] || []).map((fn) => fn({ target: this }))); }
+  querySelector(tag) { return walk(this).find((n) => n !== this && n.tagName === tag.toUpperCase()) || null; }
+  get childNodes() { return this.children; }
+  focus() { document.activeElement = this; }
+}
+const frame = Object.fromEntries(['main', 'steps-nav', 'rail', 'rail-fill', 'step-label', 'status'].map((id) => [id, new Node_('div')]));
+const byIdNow = (id) => frame[id] || walk(frame.main).find((n) => n.attrs.id === id) || null;
+globalThis.document = { activeElement: null, visibilityState: 'visible', createElement: (t) => new Node_(t), getElementById: byIdNow, addEventListener() {} };
+globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
+globalThis.location = { hash: job.link ? new URL(job.link).hash : '', origin: ORIGIN, pathname: '/' };
+globalThis.history = { replaceState(_, __, next) { location.hash = next; } };
+
+const questions = JSON.parse(readFileSync(`${job.skill}/mini-app/ui/questions.json`, 'utf8')).questions;
+const settle = async () => { for (let quiet = 0; quiet < 4;) { await new Promise((r) => setTimeout(r, 1)); quiet = busy ? 0 : quiet + 1; } };
+const nodes = (tag) => walk(frame.main).filter((n) => n.tagName === tag);
+const labelOf = (input) => walk(nodes('LABEL').find((n) => n.attrs.for === input.attrs.id));
+const words = (n) => walk(n).map((x) => x.textContent).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+const raw = (n) => (n.textContent || '') + (n.children || []).map(raw).join('');
+
+/** What the client sees now. */
+function look() {
+  const h1 = (nodes('H1')[0] || {}).textContent;
+  const question = questions.find((q) => q.title === h1);
+  return {
+    h1, id: question ? question.id : h1, text: words(frame.main),
+    running: (nodes('P').find((n) => n.attrs.class === 'running') || {}).textContent || '',
+    choices: nodes('INPUT').filter((n) => n.attrs.type === 'radio' || n.attrs.type === 'checkbox').map((n) => {
+      const label = labelOf(n);
+      const of = (name) => (label.find((x) => (x.attrs.class || '').split(' ').includes(name)) || {}).textContent;
+      return { id: n.attrs.id, text: (of('label') || '').trim(), picked: n.checked };
+    }),
+    buttons: nodes('BUTTON').filter((n) => !n.disabled).map((n) => n.textContent),
+    actionButtons: nodes('DIV').filter((n) => (n.attrs.class || '').split(' ').includes('actions'))
+      .flatMap((n) => walk(n).filter((x) => x.tagName === 'BUTTON' && !x.disabled).map((x) => x.textContent)),
+    planLines: nodes('P').filter((n) => (n.attrs.class || '').split(' ').includes('plan-line')).map((n) => ({
+      text: words(n),
+      qids: walk(n).filter((x) => x.tagName === 'BUTTON').map((x) => x.attrs['data-change'] || ''),
+    })),
+  };
+}
+const makers = () => look().choices.filter((c) => c.id.startsWith('q-video-maker-')).map((c) => c.text);
+function tapNow(text) {
+  const all = [...walk(frame.main), ...walk(frame['steps-nav'])].filter((n) => n.tagName === 'BUTTON' && n.textContent === text);
+  if (!all.length) throw new Error(`no "${text}" button on: ${look().text}`);
+  if (all[0].disabled) throw new Error(`"${text}" is not lit on: ${look().text}`);
+  return all[0].fire('click');
+}
+async function tap(text) { const done = tapNow(text); await done; await settle(); return look(); }
+async function choose(text) {
+  const c = look().choices.find((x) => x.text === text || x.id === text);
+  if (!c) throw new Error(`no choice "${text}" on: ${look().text}`);
+  const input = byIdNow(c.id);
+  input.checked = input.attrs.type === 'checkbox' ? !input.checked : true;
+  await input.fire('change');
+  await settle();
+  return look();
+}
+async function type(id, value) { const box = byIdNow(id); box.value = value; await box.fire('input'); return look(); }
+async function tapPlan(qid) {
+  const b = walk(frame.main).find((n) => n.tagName === 'BUTTON' && n.attrs['data-change'] === qid);
+  if (!b) throw new Error(`no plan line for ${qid} on: ${look().text}`);
+  await b.fire('click');
+  await settle();
+  return look();
+}
+const GREEN = 'Use the recommended answer';
+const next = () => tap(look().buttons.includes('Next') || !look().buttons.includes('Read the recap') ? 'Next' : 'Read the recap');
+/** Go through the card, one tap or one sentence at a time, to `stop`. */
+async function goTo(stop, how = {}) {
+  for (let k = 0; k < 40; k += 1) {
+    const now = look();
+    if (now.id === stop) return;
+    const answer = how[now.id];
+    if (typeof answer === 'function') await answer(now);
+    else if (answer && questions.find((q) => q.id === now.id).kind === 'text') { await type('q-answer', answer); await next(); }
+    else if (answer) { await choose(answer); await next(); }
+    else if (now.buttons.includes(GREEN)) await tap(GREEN);
+    else if (now.id === 'offer') { await type('q-answer', job.offer); await next(); }
+    else if (now.id === 'audience') { await type('q-answer', job.moms); await next(); }
+    else if (now.id === 'permission') { await choose('Yes'); await next(); }
+    else throw new Error(`stuck on: ${now.text}`);
+  }
+  throw new Error(`never came to ${stop}`);
+}
+const PLAN = 'Read this back, then lock it in';
+const linkKey = () => new URLSearchParams(location.hash.slice(1)).get('k');
+
+const page = await load('ui/studio.js');   // the page starts itself
+await settle();
+const start = () => tap('Order a new video');
+
+const answer = await (async () => { /*STEPS*/ })();
+writeFileSync(job.world, JSON.stringify(world));
+writeFileSync(job.out, JSON.stringify({ answer: answer ?? null, sent, refused }));
+process.exit(0);
+"""
+
+MINE = "agnes-video-3.0-preview"                          # the real own-plan row of today's list
+PLAN_KEY_ENV = "AGNES_AI_API_KEY"
+PLAN_KEY = "sk-stand-in-plan-key-for-one-test-0001"
+MACHINE_KEY = "ds-stand-in-machine-key-0001"
+PLAN_LINE_10 = "Use my own plan. Slower. Scenes are cut into 10-second pieces."
+CLIENT_ID = "c-" + "a1" * 16
+
+
+def build_master(folder):
+    """One clean copy of the skill beside the model lists, taken from the branch under test."""
+    junk = shutil.ignore_patterns("__pycache__", "*.pyc")
+    skills = folder / "skills"
+    skill = skills / SKILL.name
+    for part in ("shared-bridge", "mini-app/ui", "mini-app/service/src", "scripts/core"):
+        shutil.copytree(SKILL / part, skill / part, ignore=junk)
+    (skill / "references").mkdir(parents=True)
+    shutil.copy(SKILL / "references" / "quality-modes.json", skill / "references" / "quality-modes.json")
+    for name in LISTS:
+        (skills / name).mkdir(parents=True)
+        shutil.copy(SKILLS / name / "models.json", skills / name / "models.json")
+    shutil.copytree(SKILLS / "74-kie-live-adapter", skills / "74-kie-live-adapter", ignore=junk)
+    return folder
+
+
+@pytest.fixture(scope="module")
+def master(tmp_path_factory):
+    return build_master(tmp_path_factory.mktemp("u51-app-master"))
+
+
+class App:
+    """One clean install for one scenario, with its own fresh client."""
+
+    def __init__(self, folder, master):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.skills = self.folder / "skills"
+        shutil.copytree(master / "skills", self.skills)
+        self.skill = self.skills / SKILL.name
+        for name in ("client", "runs", "openclaw", "data", "browsers"):
+            (self.folder / name).mkdir()
+        self.client = self.folder / "client"
+        self.world = self.folder / "browsers" / "world.json"
+        self.world.write_text('{"kv": {}, "r2": {}}', encoding="utf-8")
+        self.count = 0
+        self.env = {"DS_ADMIN_KEY": "admin-value-for-tests"}
+        self.link = ""
+        self.machine = ""
+        self.link = self.browse("""
+          const res = await service('/api/studio/admin/link', { method: 'POST', body: JSON.stringify(
+            { admin_key: env.DS_ADMIN_KEY, client_id: %s }) });
+          return (await res.json()).link;""" % json.dumps(CLIENT_ID))
+        self.machine = self.browse("""
+          const c = await (await service('/api/studio/admin/pairing-code', { method: 'POST', body: JSON.stringify(
+            { admin_key: env.DS_ADMIN_KEY, client_id: %s }) })).json();
+          const p = await service('/api/studio/pair', { method: 'POST', body: JSON.stringify(
+            { code: c.code, computer_name: 'test-box' }) });
+          return (await p.json()).key;""" % json.dumps(CLIENT_ID))
+
+    def name(self, prefix):
+        self.count += 1
+        return "%s-%d" % (prefix, self.count)
+
+    def change_list(self, edit):
+        path = self.skills / "67-kie-video" / "models.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        edit(next(r for r in doc["models"] if r["canonical_model_id"] == MINE))
+        path.write_text(json.dumps(doc), encoding="utf-8")
+
+    def make_complete(self, longest=(4, 10)):
+        """A planted complete own-plan entry; its numbers are none the code could know by itself."""
+        self.change_list(lambda row: row.update(duration_window_seconds=list(longest),
+                                                vendor_hard_cap_chars=2500, max_reference_images=3))
+
+    def box(self, env=None, docs=None):
+        """One real poll on the real bridge against the fake studio on this computer."""
+        name = self.name("box")
+        here = self.folder / "browsers" / name
+        home = here / "home"
+        home.mkdir(parents=True)
+        machine = home / ".drama-studio" / "machine.key"
+        machine.parent.mkdir()
+        machine.write_text(MACHINE_KEY + "\n", encoding="utf-8")
+        for rel, text in (docs or {}).items():
+            path = home / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        job = {"skill": str(self.skill), "runs": str(self.folder / "runs"), "client_dir": str(self.client),
+               "base_url": "http://127.0.0.1:9", "db": str(here / "studio.db"), "out": str(here / "out.json")}
+        job_path, script = here / "job.json", here / "box.py"
+        job_path.write_text(json.dumps(job), encoding="utf-8")
+        script.write_text(BOX, encoding="utf-8")
+        child = {"HOME": str(home), "PATH": os.environ["PATH"], "TMPDIR": str(here), "LANG": "en_US.UTF-8",
+                 "PYTHONDONTWRITEBYTECODE": "1", "OPENCLAW_HOME": str(self.folder / "openclaw"),
+                 "OPENCLAW_DATA_ROOT": str(self.folder / "data"), "DS_ENDPOINTS": "127.0.0.1"}
+        child.update(env or {})
+        proc = subprocess.run([sys.executable, str(script), str(job_path)], capture_output=True, text=True,
+                              timeout=120, env=child)
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        got = json.loads((here / "out.json").read_text(encoding="utf-8"))
+        assert got["rc"] == 0 and got["stderr"].strip() == "", (got["rc"], got["stderr"][-2000:])
+        assert all(s["url"].startswith("http://127.0.0.1:9/api/studio/checkin") for s in got["seen"]), got["seen"]
+        assert got["seen"], "the box sent no check-in"
+        return got
+
+    def browse(self, steps):
+        name = self.name("browser")
+        script, job, out = (self.folder / "browsers" / (name + end) for end in (".mjs", ".job.json", ".out.json"))
+        script.write_text(PAGE.replace("/*STEPS*/", steps), encoding="utf-8")
+        job.write_text(json.dumps({"skill": str(self.skill), "world": str(self.world), "out": str(out),
+                                   "link": self.link, "env": self.env, "offer": "The cookie class, learn to decorate",
+                                   "moms": "Moms who want a fun day out."}), encoding="utf-8")
+        proc = subprocess.run(["node", str(script), str(job)], capture_output=True, text=True, timeout=90)
+        assert proc.returncode == 0 and out.exists(), proc.stderr[-3000:]
+        got = json.loads(out.read_text(encoding="utf-8"))
+        assert got["refused"] == [], "an outside address was asked for"
+        return got["answer"]
+
+    def say(self, bodies):
+        """The bodies a real box sent, posted to the real service with the paired computer's key."""
+        got = self.browse("""
+          const m = %s;
+          const out = [];
+          for (const body of %s) {
+            const res = await service('/api/studio/checkin', { method: 'POST',
+              headers: { 'x-ds-key': m, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+            out.push([res.status, (await res.json()).ok]);
+          }
+          return out;""" % (json.dumps(self.machine), json.dumps(bodies)))
+        assert all(status == 200 and ok for status, ok in got), got
+        return got
+
+    def session(self):
+        """GET /api/studio/session through the real service, with the client's own link key."""
+        return self.browse("""
+          const res = await service('/api/studio/session', { headers: { 'x-ds-key': linkKey() } });
+          return { status: res.status, body: await res.json() };""")
+
+    def forget_draft(self):
+        world = json.loads(self.world.read_text(encoding="utf-8"))
+        world["r2"] = {k: v for k, v in world["r2"].items() if not k.endswith("/draft.json")}
+        self.world.write_text(json.dumps(world), encoding="utf-8")
+
+    def break_code(self, rel, old, new):
+        path = self.skill / rel
+        code = path.read_text(encoding="utf-8")
+        assert code.count(old) == 1, "the planted fault no longer fits %s: %r" % (rel, old)
+        path.write_text(code.replace(old, new), encoding="utf-8")
+
+
+def own_choice(app):
+    doc = json.loads((app.skill / "mini-app/ui/questions.json").read_text(encoding="utf-8"))
+    return next(c for q in doc["questions"] if q["id"] == "quality"
+                for c in q["which_tools"]["video_maker"]["choices"] if c["id"] == "own-plan")
+
+
+def card_line(app, seconds):
+    """The card's own line for the own plan with the entry's longest clip put in."""
+    return re.sub(r"\d+(?=-second)", str(seconds), own_choice(app)["text"])
+
+
+def post_bodies(got):
+    bodies = [s["body"] for s in got["seen"] if s["method"] == "POST"]
+    assert len(bodies) == 1
+    return bodies[0]
+
+
+def no_plan(body):
+    return "own_plan_ready" not in body and "own_plan_line" not in body
+
+
+def no_secret_found(texts):
+    """Every way a client's plan key, its name or its address could have been written down ([] = none)."""
+    bad = []
+    for n, text in enumerate(texts):
+        if PLAN_KEY in text:
+            bad.append("%d: the plan key was written down" % n)
+        if "apihub.agnes-ai.com" in text:
+            bad.append("%d: the plan's address was written down" % n)
+        if PLAN_KEY_ENV in text or "AGNES_API_KEY" in text:
+            bad.append("%d: the plan key's name was written down" % n)
+    return bad
+
+
+def assert_no_secret(app, got, session, page=None):
+    texts = [json.dumps([s["body"] for s in got["seen"]]), got["stdout"], got["stderr"],
+             app.world.read_text(encoding="utf-8"), json.dumps(session), json.dumps(page or {})]
+    assert no_secret_found(texts) == []
+    planted = ["planted " + PLAN_KEY, "planted https://apihub.agnes-ai.com/v1/videos", "planted " + PLAN_KEY_ENV]
+    assert [bool(no_secret_found([text])) for text in planted] == [True, True, True]  # the scan can go red
+    assert MACHINE_KEY not in texts[0] and MACHINE_KEY not in texts[4]
+
+
+def plan_lines_named(seen, line):
+    return [l for l in seen["lines"] if l["text"] == line]
+
+
+def slower_lines(seen):
+    return [l for l in seen["lines"] if "Slower." in l["text"]]
+
+
+def check_today_hidden(app):
+    """The shipped list (the own-plan entry still has a hole): a box with the plan's key hides the choice,
+    in its check-in, in the session and on the card."""
+    got = app.box(env={PLAN_KEY_ENV: PLAN_KEY})
+    body = post_bodies(got)
+    assert no_plan(body), body
+    assert body == {"agnes_remembered": "unknown"}
+    app.say([body])
+    session = app.session()
+    assert session["status"] == 200
+    assert (session["body"]["own_plan_ready"], session["body"]["own_plan_line"]) == (False, "")
+    seen = app.browse("""
+      await start(); await goTo('quality');
+      return { makers: makers(), text: look().text };""")
+    assert own_choice(app)["text"] not in seen["makers"]
+    assert "Use my own plan" not in seen["text"]
+    assert_no_secret(app, got, session, seen)
+    return seen
+
+
+def check_shown_when_complete(app, longest=10):
+    """A planted complete entry and the plan's key: the box says yes with the one line, the session keeps
+    it, the card offers the choice, and the plan screen draws the line for the client who picked it."""
+    app.make_complete((4, longest))
+    app.forget_draft()
+    got = app.box(env={PLAN_KEY_ENV: PLAN_KEY})
+    body = post_bodies(got)
+    want = card_line(app, longest)
+    assert body.get("own_plan_ready") is True and body.get("own_plan_line") == want, body
+    assert set(body) == {"agnes_remembered", "own_plan_ready", "own_plan_line"}
+    app.say([body])
+    session = app.session()
+    assert (session["body"]["own_plan_ready"], session["body"]["own_plan_line"]) == (True, want)
+    seen = app.browse("""
+      await start(); await goTo('quality');
+      const offered = makers();
+      await choose(%s);
+      const picked = look().choices.filter((c) => c.picked).map((c) => c.text);
+      const quality = await tap('Next');
+      await goTo(PLAN);
+      const plan = look();
+      return { offered, picked, quality: quality.text, plan: plan.text, lines: plan.planLines };""" % json.dumps(own_choice(app)["text"]))
+    assert own_choice(app)["text"] in seen["offered"]
+    assert own_choice(app)["text"] in seen["picked"]
+    assert slower_lines(seen) == plan_lines_named(seen, want) and len(plan_lines_named(seen, want)) == 1
+    assert "quality" in plan_lines_named(seen, want)[0]["qids"]
+    if longest != 10:
+        assert PLAN_LINE_10 not in seen["plan"]
+    assert_no_secret(app, got, session, seen)
+    return seen
+
+
+def check_best_no_line(app):
+    """A client whose own plan may be picked, who picks another video maker: the card offers the choice,
+    and the plan screen has no slower line."""
+    app.make_complete((4, 10))
+    app.say([post_bodies(app.box(env={PLAN_KEY_ENV: PLAN_KEY}))])
+    assert app.session()["body"]["own_plan_ready"] is True
+    app.forget_draft()
+    seen = app.browse("""
+      await start(); await goTo('quality');
+      const offered = makers();
+      const picked = look().choices.filter((c) => c.id.startsWith('q-quality-') && c.picked).map((c) => c.text);
+      await tap('Next');
+      await goTo(PLAN);
+      const first = { plan: look().text, lines: look().planLines, running: '' };
+      await tapPlan('quality');
+      await choose('Lower cost');
+      await next();
+      const lower = { plan: look().text, lines: look().planLines };
+      await tapPlan('quality');
+      await choose('Seedance 2.5');
+      await next();
+      const other = { plan: look().text, lines: look().planLines };
+      return { offered, picked, first, lower, other };""")
+    assert own_choice(app)["text"] in seen["offered"]
+    assert seen["picked"] == ["Best"]
+    for name in ("first", "lower", "other"):
+        assert "Slower." not in seen[name]["plan"], name
+        assert slower_lines(seen[name]) == [], name
+    return seen
+
+
+def check_older_computer_hides(app):
+    """A box that does not send the new fact (an older computer): the choice hides and nothing breaks."""
+    app.make_complete((4, 10))
+    body = post_bodies(app.box(env={PLAN_KEY_ENV: PLAN_KEY}))
+    app.say([body])
+    assert app.session()["body"]["own_plan_ready"] is True
+    app.say([{"agnes_remembered": "unknown"}])                 # an older box's check-in body
+    session = app.session()
+    assert (session["body"]["own_plan_ready"], session["body"]["own_plan_line"]) == (False, "")
+    app.forget_draft()
+    seen = app.browse("""
+      await start(); await goTo('quality');
+      const offered = makers();
+      await tap('Next');
+      await goTo(PLAN);
+      const plan = look();
+      return { offered, plan: plan.text, lines: plan.planLines };""")
+    assert own_choice(app)["text"] not in seen["offered"]
+    assert "Slower." not in seen["plan"] and slower_lines(seen) == []
+    app.say([body])                                            # the box with the plan comes back
+    assert app.session()["body"]["own_plan_ready"] is True
+    return seen
+
+
+# ── U51-A1  R-VID-9: the client's own plan as a video maker ─────────────────
+# ── U51-A3 tests: T04-23 in the shipped mini app ─────────────────────────────
+
+REAL_HOLES = dict(HOLES, price_or_plan_rule={"pricing": {}, "plan_rule": {}})
+
+
+def test_u51_a3_t04_23_hidden_on_todays_list_and_shown_only_when_set_up_and_complete(tmp_path, master):
+    app = App(tmp_path / "app", master)
+    today = check_today_hidden(app)
+    assert "Best (recommended)" in today["makers"]         # the card itself drew
+    check_shown_when_complete(app, 10)
+    twelve = check_shown_when_complete(app, 12)            # the entry's own number, not a typed one
+    assert card_line(app, 12).endswith("12-second pieces.")
+    assert twelve["plan"].count("Slower.") == 1
+    check_best_no_line(app)
+
+
+@pytest.mark.parametrize("fact", FACTS)
+def test_u51_a3_t04_23_any_hole_in_the_entry_keeps_the_choice_hidden(tmp_path, master, fact):
+    app = App(tmp_path / fact, master)
+    app.make_complete((4, 10))
+    app.change_list(lambda row: row.update(REAL_HOLES[fact]))
+    body = post_bodies(app.box(env={PLAN_KEY_ENV: PLAN_KEY}))
+    assert no_plan(body) and body == {"agnes_remembered": "unknown"}
+
+
+@pytest.mark.parametrize("fact", ["longest_clip", "prompt_limit"])
+def test_u51_a3_t04_23_a_fact_without_its_source_link_keeps_the_choice_hidden(tmp_path, master, fact):
+    app = App(tmp_path / fact, master)
+    app.make_complete((4, 10))
+    app.change_list(lambda row: row["sources"].update({fact: None}))
+    body = post_bodies(app.box(env={PLAN_KEY_ENV: PLAN_KEY}))
+    assert no_plan(body) and body == {"agnes_remembered": "unknown"}
+
+
+def test_u51_a3_only_the_plans_own_key_counts(tmp_path, master):
+    app = App(tmp_path / "app", master)
+    app.make_complete((4, 10))
+    app.change_list(lambda row: row.update(auth_env="FAKE_PLAN_KEY"))
+    other = post_bodies(app.box(env={PLAN_KEY_ENV: PLAN_KEY}))
+    assert no_plan(other) and other == {"agnes_remembered": "unknown"}     # another plan's key
+    mine = post_bodies(app.box(env={"FAKE_PLAN_KEY": "stand-in-other-plan-key-0001"}))
+    assert mine.get("own_plan_ready") is True and mine.get("own_plan_line") == PLAN_LINE_10
+
+
+def test_u51_a3_the_key_in_the_api_docs_file_counts_the_same(tmp_path, master):
+    app = App(tmp_path / "app", master)
+    app.make_complete((4, 10))
+    ready = post_bodies(app.box(env={}, docs={"Documents/API docs.md": "# the box's own notes\nAGNES_API_KEY=%s\n" % PLAN_KEY}))
+    assert ready.get("own_plan_ready") is True and ready.get("own_plan_line") == PLAN_LINE_10
+    without = post_bodies(app.box(env={}, docs={"Documents/API docs.md": "# nothing here\n"}))
+    assert no_plan(without) and without == {"agnes_remembered": "unknown"}
+
+
+def test_u51_a3_an_older_skill_copy_without_the_video_road_still_checks_in(tmp_path, master):
+    app = App(tmp_path / "app", master)
+    app.make_complete((4, 10))
+    got = app.box(env={PLAN_KEY_ENV: PLAN_KEY})
+    assert post_bodies(got).get("own_plan_ready") is True
+    (app.skill / "scripts" / "core" / "engine" / "video_generic.py").unlink()
+    old = app.box(env={PLAN_KEY_ENV: PLAN_KEY})
+    assert post_bodies(old) == {"agnes_remembered": "unknown"}
+    assert PLAN_KEY not in json.dumps(old) and PLAN_KEY not in old["stdout"] + old["stderr"]
+
+
+def test_u51_a3_an_older_computer_and_a_bad_report_keep_the_choice_hidden(tmp_path, master):
+    app = App(tmp_path / "app", master)
+    app.make_complete((4, 10))
+    body = post_bodies(app.box(env={PLAN_KEY_ENV: PLAN_KEY}))
+    app.say([body])
+    bads = [{"agnes_remembered": "unknown", "own_plan_ready": True},
+            {"agnes_remembered": "unknown", "own_plan_ready": "yes", "own_plan_line": PLAN_LINE_10},
+            {"agnes_remembered": "unknown", "own_plan_ready": True, "own_plan_line": 7},
+            {"agnes_remembered": "unknown", "own_plan_ready": True, "own_plan_line": ""},
+            {"agnes_remembered": "unknown", "own_plan_ready": True, "own_plan_line": "x" * 201},
+            {"agnes_remembered": "unknown", "own_plan_ready": False, "own_plan_line": PLAN_LINE_10},
+            {"agnes_remembered": "unknown"}]
+    got = app.browse("""
+      const m = %s;
+      const out = [];
+      for (const bad of %s) {
+        const r = await service('/api/studio/checkin', { method: 'POST',
+          headers: { 'x-ds-key': m, 'content-type': 'application/json' }, body: JSON.stringify(bad) });
+        const s = await (await service('/api/studio/session', { headers: { 'x-ds-key': linkKey() } })).json();
+        out.push([r.status, (await r.json()).ok, s.own_plan_ready, s.own_plan_line]);
+      }
+      return out;""" % (json.dumps(app.machine), json.dumps(bads)))
+    assert got == [[200, True, False, ""] for _ in bads], got
+    assert app.session()["body"]["own_plan_ready"] is False
+    check_older_computer_hides(app)
+
+
+def test_u51_a3_an_older_page_that_gets_the_new_fact_ignores_it(tmp_path, master):
+    app = App(tmp_path / "app", master)
+    app.make_complete((4, 10))
+    app.say([post_bodies(app.box(env={PLAN_KEY_ENV: PLAN_KEY}))])
+    assert app.session()["body"]["own_plan_ready"] is True
+    # an older page: the old unconditional hide, and it never reads the new session field
+    app.break_code("mini-app/ui/studio.js", "(!c.shown_when_own_plan || state.ownPlanLine) &&",
+                   "!c.shown_when_own_plan &&")
+    app.break_code("mini-app/ui/studio.js",
+                   "state.ownPlanLine = (session.own_plan_ready === true && session.own_plan_line) || \"\";",
+                   "state.ownPlanLine = \"\";")
+    seen = app.browse("""
+      await start(); await goTo('quality');
+      const offered = makers();
+      await choose('Lower cost');
+      await tap('Next');
+      await goTo(PLAN);
+      const plan = look();
+      await tap('Lock it in');
+      return { offered, plan: plan.text, lines: plan.planLines, after: look().h1 };""")
+    assert own_choice(app)["text"] not in seen["offered"]
+    assert "Slower." not in seen["plan"] and slower_lines(seen) == []
+    assert seen["after"] == "Order received"
+
+
+def test_u51_a3_a_saved_own_plan_pick_is_not_shown_once_the_plan_is_gone(tmp_path, master):
+    app = App(tmp_path / "app", master)
+    app.make_complete((4, 10))
+    app.say([post_bodies(app.box(env={PLAN_KEY_ENV: PLAN_KEY}))])
+    first = app.browse("""
+      await start(); await goTo('quality');
+      await choose(%s);
+      await tap('Next');
+      return page.state.given.quality.more.tools.video_maker;""" % json.dumps(PLAN_LINE_10))
+    assert first == "own-plan"
+    app.say([{"agnes_remembered": "unknown"}])                  # an older box's report: the plan is gone
+    assert app.session()["body"]["own_plan_ready"] is False
+    seen = app.browse("""
+      while (look().id !== 'quality') await tap('Back');
+      const tools = (page.state.given.quality || {}).more || {};
+      return { tools: (tools.tools || {}).video_maker || null, offered: makers(), id: look().id };""")
+    assert seen["id"] == "quality"
+    assert seen["tools"] is None and own_choice(app)["text"] not in seen["offered"]
+
+
+def code(rel, old, new):
+    return lambda app: app.break_code(rel, old, new)
+
+
+FAULTS = {
+    "the box check-in never names the own plan": (
+        code("shared-bridge/studio_bridge.py",
+             "    if line:\n        body.update(own_plan_ready=True, own_plan_line=line)\n", ""),
+        check_shown_when_complete),
+    "the box says the plan is ready from the real list alone": (
+        code("shared-bridge/studio_bridge.py", "return video_generic.plan_line(video_generic.OWN)",
+             "return %s" % json.dumps(PLAN_LINE_10)),
+        check_today_hidden),
+    "the service always says the own plan is ready": (
+        code("mini-app/service/src/page-api.js",
+             "    own_plan_ready: Boolean(ownPlanLine(record)),\n    own_plan_line: ownPlanLine(record) || '',\n",
+             "    own_plan_ready: true,\n    own_plan_line: ownPlanLine(record) || %s,\n" % json.dumps(PLAN_LINE_10)),
+        check_today_hidden),
+    "the service forgets the own plan it stored": (
+        code("mini-app/service/src/page-api.js",
+             "    own_plan_ready: Boolean(ownPlanLine(record)),\n    own_plan_line: ownPlanLine(record) || '',",
+             "    own_plan_ready: false,\n    own_plan_line: '',"),
+        check_shown_when_complete),
+    "the page hides the choice always": (
+        code("mini-app/ui/studio.js", "(!c.shown_when_own_plan || state.ownPlanLine) &&",
+             "!c.shown_when_own_plan &&"),
+        check_shown_when_complete),
+    "the page draws the slower line for every pick": (
+        code("mini-app/ui/studio.js",
+             'if (planNow().quality === "own-plan") add(btn("quality", state.ownPlanLine));',
+             'if (state.ownPlanLine) add(btn("quality", state.ownPlanLine));'),
+        check_best_no_line),
+    "the page drops the slower line": (
+        code("mini-app/ui/studio.js",
+             'if (planNow().quality === "own-plan") add(btn("quality", state.ownPlanLine));',
+             'if (false) add(btn("quality", state.ownPlanLine));'),
+        check_shown_when_complete),
+}
+
+
+@pytest.mark.parametrize("name", FAULTS)
+def test_u51_a3_a_planted_fault_turns_the_t04_23_check_red(tmp_path, master, name):
+    app = App(tmp_path / "app", master)
+    plant, check = FAULTS[name]
+    plant(app)
+    with pytest.raises(AssertionError):
+        check(app)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,8 @@ It speaks the U2 service contract verbatim (branch unit/U2, head 8f344a1d):
     GET  /api/studio/health
     POST /api/studio/enroll                      {enrollment_secret, label?}   no key
     POST /api/studio/link                        header x-ds-key  {rotate}
-    POST /api/studio/checkin                     header x-ds-key  {agnes_remembered, agnes_progress?}
+    POST /api/studio/checkin                     header x-ds-key  {agnes_remembered, agnes_progress?,
+                                                                   own_plan_ready?, own_plan_line?}
     GET  /api/studio/orders/<id>                 header x-ds-key
     POST /api/studio/orders/<id>/state           header x-ds-key  {event, reason?}
     POST /api/studio/uploads                     header x-ds-key  {channel, ...}
@@ -24,7 +25,8 @@ It speaks the U2 service contract verbatim (branch unit/U2, head 8f344a1d):
 `event` is one of claim | needs_you | answer | ready | deliver | done | cancel.
 The check-in carries the client's remembered Agnes answer and, while a run's
 Agnes job is active, that run's small progress record (SPEC A11) - neither is a
-secret, and the key never rides on either.
+secret, and the key never rides on either. Where the client's own plan may be
+picked as the video maker it says so, with the one line about it (T04-23).
 
 SECRETS: the presented key comes from env `DS_KEY` first, else the state
 folder's `machine.key` (SPEC §2/§6) — never argv, never a file the caller names
@@ -1159,10 +1161,31 @@ def active_agnes_progress(runs_root):
     return dict(record, order_id=order_id)
 
 
+def own_plan_line(skill_root):
+    """The one line about the client's own plan as a video maker, or None when it
+    may not be picked on this computer (T04-23, R-VID-9).
+
+    The engine's `video_generic` is the one judge: the plan's key is here AND its
+    entry in the model list is complete. Only that line leaves here: never the
+    key, its name or an address. A skill copy without that module, or any fault
+    in it, is a no, and the check-in goes on.
+    """
+    _skill_core(skill_root)
+    try:
+        from engine import video_generic  # noqa: PLC0415
+        return video_generic.plan_line(video_generic.OWN)
+    except Exception:  # noqa: BLE001 - never stop a check-in on this import
+        return None
+
+
 def checkin_body(skill_root, runs_root, client_dir=None):
-    """The check-in body (SPEC A11): the remembered Agnes answer, and the active
-    run's progress record while its Agnes job is still running."""
+    """The check-in body (SPEC A11): the remembered Agnes answer, the active run's
+    progress record while its Agnes job is still running, and the own plan where
+    it may be picked. A check-in that does not name the own plan is a no."""
     body = {"agnes_remembered": remembered_agnes(skill_root, client_dir)}
+    line = own_plan_line(skill_root)
+    if line:
+        body.update(own_plan_ready=True, own_plan_line=line)
     progress = active_agnes_progress(runs_root)
     if progress is not None:
         body["agnes_progress"] = progress
