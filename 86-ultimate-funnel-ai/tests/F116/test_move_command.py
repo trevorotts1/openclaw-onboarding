@@ -74,6 +74,13 @@ class TestMoveCommand(unittest.TestCase):
     def writes(self, run_id="run-a"):
         return self.engine.move.is_writable(CLIENT, run_id)
 
+    def test_a_box_whose_one_company_is_called_default_moves_in(self):
+        """Command Center calls its one company `default` unless MC_COMPANY_ID is set."""
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            code = move_command.main(["move", "--client", "default"], compose=lambda: self.engine)
+        self.assertEqual(0, code, printed.getvalue())
+        self.assertEqual(("moved", "app"), tuple(self.engine.move.stamp("default", COMPANY_MARK)[key] for key in ("state", "to")))
+
     def test_the_run_script_knows_the_word(self):
         self.assertEqual("move", run.WORDS["move"])
         self.assertTrue(any(" move --client <id>" in form for form in run.FORMS))
