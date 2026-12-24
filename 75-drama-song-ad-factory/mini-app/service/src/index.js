@@ -560,6 +560,18 @@ export async function handle(request, env, store, objects, deps = {}) {
           return fail(400, 'AF-DS-DELIVERY-INVALID', 'The delivery link must be an https link of kind ghl or r2.');
         }
       }
+      // A retry of the SAME delivery changes nothing and is no error: same link
+      // on an order already delivered (or done with that video) answers 200
+      // with the stored order and writes nothing — no new delivered_at, so no
+      // timer restarts, and no second cleanup. A DIFFERENT link is a changed
+      // video and moves on below (lifecycle.js: delivered/done -> delivered).
+      if (body.event === 'deliver' && body.delivery && typeof body.delivery.url === 'string') {
+        const current = JSON.parse(raw);
+        if ((current.state === 'delivered' || current.state === 'done')
+            && current.delivery && current.delivery.url === body.delivery.url) {
+          return ok({ order: project(current, nowMs) });
+        }
+      }
       const moved = transition(JSON.parse(raw), body.event, { nowMs, actor: body.actor || auth.record.kind });
       if (!moved.ok) return fail(409, moved.code, moved.message);
       if (body.event === 'claim' || body.event === 'needs_you') moved.order.paid_started = Boolean(body.paid_started);
