@@ -18,12 +18,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 HOSTED = re.compile(r"(?:storage\.googleapis\.com/msgsndr|assets\.cdn\.filesafe\.space)/([A-Za-z0-9_-]+)/media/([A-Za-z0-9_.-]+)")
 MOST_BYTES = 25_000_000
 WRITING = "writing"
+NO_WORDS = ("page_pictures", "checkout_price", "logo_colors", "logo_picture", "fonts")  # answers that no sentence of the page is made from
 PHONE_BODY_PX = 18
 # how wide a paragraph can be on a phone of 390 pixels: beside an icon or inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
 PHONE_WIDTH, PHONE_WIDTHS = 308, {"what-icon-rows": 278, "pain-photo-caption": 278}
@@ -69,7 +71,7 @@ class Desk:
         bank = {q["id"] for q in intake.load_bank()["questions"]}
         stopped = []
         for name, value in said.items():
-            if name not in bank or (name == "price" and not sales):
+            if name not in bank or (name == "price" and not sales) or (name == "fonts" and re.match(r"(no|none|not)\b", value, re.I)):
                 continue
             kept = intake.record(doc, name, value, source_message_ref=f"fact:{name}")
             if kept.get("action") == "confirm_price":
@@ -90,6 +92,13 @@ class Desk:
             write(self.run / WRITING / "attestation.json", {"url": said["checkout_url"], "attested_by": "the owner", "product": said["offer_name"],
                                                             "price": {"amount": amount, "currency": price["currency"]}})
         self.logo_colours()
+        fonts = (intake.get(doc, "fonts") or {}).get("value") or {}
+        for family in sorted({fonts["display"], fonts["body"]}) if fonts.get("mode") == "given" else ():
+            try:
+                urllib.request.urlopen("https://fonts.googleapis.com/css2?family=" + urllib.parse.quote_plus(family), timeout=60).close()
+            except OSError as why:
+                stopped.append(f"I could not get your font {family} from Google Fonts ({type(why).__name__}), and a page can only use one from there. "
+                               "Name another, or say none yet and I choose the fonts for you.")
         if stopped:
             raise Stop(*stopped)
         intake.finalize(doc)
@@ -152,6 +161,13 @@ class Desk:
             raise Stop(*stopped)
         if len(found) < self.facts["fewest_pictures"]:
             raise Stop(f"This page needs at least {self.facts['fewest_pictures']} of your own pictures, and {len(found)} were given.")
+        logo = self.facts["answers"].get("logo_picture")
+        if logo:
+            hosted = HOSTED.search(logo)
+            if not hosted or hosted.group(1) != self.facts["location_id"]:
+                raise Stop(f"Your logo is not in your own Convert & Flow media library: {logo[:120]}")
+            found.append((f"https://storage.googleapis.com/msgsndr/{hosted.group(1)}/media/{hosted.group(2)}",
+                          f"{self.facts['answers']['business_name']} logo"))
         entries = []
         for number, (address, words) in enumerate(found, 1):
             try:
@@ -164,7 +180,8 @@ class Desk:
                 raise Stop(f"Picture {number} ({words[:60]}) is too big for a page. Use one under 25 megabytes.")
             entries.append({"id": f"IMG-{number:03d}", "alt_text": words, "ghl_media_url": address,
                             "sha256": hashlib.sha256(data).hexdigest(), "width": width, "height": height})
-        write(self.run / "image-map-upload" / "image-map.json", {"images": entries, "brand_assets": []})
+        logos = [{**entries.pop(), "id": "LOGO-1"}] if logo else []
+        write(self.run / "image-map-upload" / "image-map.json", {"images": entries, "brand_assets": logos})
         return entries
 
     # ---- the brief the writer and the reviewer both read ----------------------------------------------------------------
@@ -184,7 +201,7 @@ class Desk:
         link = action["target"] if sales else "#" + assemble.POPUP_PREFIX
         temperature, offer = intake.get("traffic_temperature"), self.facts["answers"]["offer_name"]
         buttons = spec["cta_map"]["required_in_sections"]
-        said = {name: value for name, value in self.facts["answers"].items() if name not in ("page_pictures", "checkout_price", "logo_colors")}
+        said = {name: value for name, value in self.facts["answers"].items() if name not in NO_WORDS}
         limits = [{"section": s["id"], "name": s["framework_name"], "job": s.get("job"),
                    "limits": [{k: v for k, v in one.items() if k in ("kind", "min", "max", "unit", "scope")} for one in s.get("limits", [])]}
                   for s in spec["sections"]]
@@ -336,7 +353,7 @@ class Desk:
             now = {"claim": manifest["copy"][hero]["headline"]}
         else:
             now = {"button_label": next(one["label"] for one in manifest["ctas"] if one.get("primary"))}
-        said = {name: value for name, value in self.facts["answers"].items() if name not in ("page_pictures", "checkout_price", "logo_colors")}
+        said = {name: value for name, value in self.facts["answers"].items() if name not in NO_WORDS}
         write(self.run / WRITING / "version-b.md", "\n\n".join([
             f"# Version B of this page: {builder.IDEAS[idea]['name']}", f"Version B changes {builder.IDEAS[idea]['changes']}, and nothing else. Why: {reason}",
             "## What the owner said (the only facts there are)", json.dumps(said, indent=1, ensure_ascii=False),

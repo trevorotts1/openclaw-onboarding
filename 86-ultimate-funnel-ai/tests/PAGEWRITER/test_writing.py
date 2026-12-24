@@ -1,4 +1,5 @@
 """PAGEWRITER: what a page asks its owner is what Skill 71 asks, and its desk hands Skill 71 what its own checks can read."""
+import io
 import json
 import sys
 import tempfile
@@ -22,7 +23,7 @@ class Writing(unittest.TestCase):
     def test_the_questions_are_skill_71s_own(self):
         bank = {one["id"] for one in json.loads((SHARED / "client_intake/question-bank.json").read_text())["questions"]}
         self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
-                         {"checkout_url", "checkout_price", "logo_colors"})
+                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture"})
 
     def test_the_most_pictures_are_the_layouts_own(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -78,6 +79,25 @@ class Writing(unittest.TestCase):
             desk.write(told, {"answers": {"logo_colors": "the usual"}})
             with self.assertRaisesRegex(desk.Stop, "I need the colors of your logo"):
                 desk.Desk(SKILL_71, folder).logo_colours()
+
+    def test_the_clients_own_logo_goes_on_the_page(self):
+        from unittest import mock
+
+        from PIL import Image
+        drawn = io.BytesIO()
+        Image.new("RGB", (600, 200)).save(drawn, "PNG")
+        media = "https://storage.googleapis.com/msgsndr/%s/media/%s.png"
+        pictures = "\n".join(f"{media % ('here', n)} Bread {n}" for n in "abcd")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(desk.urllib.request, "urlopen", lambda *_, **__: io.BytesIO(drawn.getvalue())):
+            told = {"location_id": "here", "fewest_pictures": 4, "answers": {"page_pictures": pictures, "business_name": "Walk Bakery"}}
+            for logo, shown in ((None, []), (media % ("here", "logo"), [("LOGO-1", "Walk Bakery logo", 600)])):
+                desk.write(Path(folder) / "writing/facts.json", {**told, "answers": {**told["answers"], "logo_picture": logo}})
+                self.assertEqual(len(desk.Desk(SKILL_71, folder).pictures()), 4)
+                kept = desk.read(Path(folder) / "image-map-upload/image-map.json")["brand_assets"]
+                self.assertEqual([(one["id"], one["alt_text"], one["width"]) for one in kept], shown)
+            desk.write(Path(folder) / "writing/facts.json", {**told, "answers": {**told["answers"], "logo_picture": media % ("elsewhere", "logo")}})
+            with self.assertRaisesRegex(desk.Stop, "Your logo is not in your own"):
+                desk.Desk(SKILL_71, folder).pictures()
 
     def test_the_first_button_is_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:
