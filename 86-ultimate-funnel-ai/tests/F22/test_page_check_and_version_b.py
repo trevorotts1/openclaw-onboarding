@@ -24,7 +24,7 @@ def out_of_date(run_dir):
     with mock.patch.object(sys, "path", [str(CONVERSION), *sys.path]):
         import conversion_check
     plan, intake = (json.loads((Path(run_dir) / name).read_text(encoding="utf-8")) for name in ("conversion-plan.json", "intake.json"))
-    return conversion_check.stale(plan, Path(run_dir), intake)
+    return conversion_check.stale(plan, intake)
 
 
 def words_in(folder):

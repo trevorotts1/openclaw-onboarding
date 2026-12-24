@@ -66,7 +66,7 @@ class ReportComposer:
     def __init__(self, store, metrics, reconciliation, recommendations, host, *, now=None,
                  binding=None, access=None, binding_id=None, timezone=None, currency=None,
                  recipient_ref="owner-1", channel="email", event_delay_allowance_hours=6,
-                 attribution_rule_version="1.0", location_id=None):
+                 attribution_rule_version="1.0", location_id=None, move=None):
         if access is not None and binding_id is None:
             raise Refusal("an access module is read by binding_id, never by name")
         if channel not in CHANNELS:
@@ -76,7 +76,7 @@ class ReportComposer:
             raise Refusal("the event delay allowance is whole hours, nought or more")
         self.store, self.metrics, self.reconciliation, self.recommendations, self.host = \
             store, metrics, reconciliation, recommendations, host
-        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._now, self._move = now or (lambda: datetime.now(timezone.utc)), move
         self._binding, self._access, self._binding_id = binding, access, binding_id
         self._timezone, self._currency, self._location_id = timezone, currency, location_id
         self._recipient_ref = _checked_id(recipient_ref, "recipient_ref")
@@ -91,8 +91,13 @@ class ReportComposer:
             return None
         return binding
 
+    def _writable(self, client_id, run_id):
+        """A report leaves out a campaign that has left this side: its file and records are writes (F116-A2)."""
+        return self._move is None or self._move.is_writable(client_id, run_id)
+
     def _campaigns(self, client_id, binding):
-        found = [record for record in self.store.find(client_id, "campaign") if record.get("client_id") == client_id]
+        found = [record for record in self.store.find(client_id, "campaign")
+                 if record.get("client_id") == client_id and self._writable(client_id, record["run_id"])]
         wanted = binding["location_id"] if binding is not None else self._location_id
         if wanted is not None:
             found = [record for record in found if record["location_id"] == wanted]
@@ -126,6 +131,8 @@ class ReportComposer:
 
     def _recommendation(self, client_id, runs):
         for run_id in runs:
+            if not self._writable(client_id, run_id):
+                continue  # asking for the next change stores it
             record = self.recommendations.next_change(client_id, run_id)
             if record is None:
                 continue

@@ -247,11 +247,12 @@ class OwnActions:
             self.store.put("owner_word", records.new(
                 "stored_record", **{name: command[name] for name in records.SCOPE}, kind="owner_word", record_id=grant["approval_id"], revision=1,
                 body={"action": command["action"], "object": thing, "words": words, "given_by": owner, "command_id": command["command_id"], "used_at": self.at()}))
+            answer = act(owner)
             for asked in self.store.open_commands(client_id, command["run_id"]):  # the question is answered: a stop must not list it as still open
                 said = self.store.result_of(client_id, asked["request_key"])
                 if said and said["state"] == "waiting_on_owner" and said["details"].get("approval_id") == grant["approval_id"]:
-                    self.store.finish_command(records.result_for(asked, "done", "The owner said yes.", self.at(), details={**said["details"], "status": "approved"}))
-            return act(owner)
+                    self.store.finish_command(records.result_for(asked, "done", "The owner said yes.", self.at(), details=answer["details"]))
+            return answer
 
     def _ask_for_the_word(self, command, request):
         campaign = self.store.get(command["client_id"], "campaign", command["run_id"])
