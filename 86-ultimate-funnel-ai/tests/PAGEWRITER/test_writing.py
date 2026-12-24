@@ -22,7 +22,7 @@ class Writing(unittest.TestCase):
     def test_the_questions_are_skill_71s_own(self):
         bank = {one["id"] for one in json.loads((SHARED / "client_intake/question-bank.json").read_text())["questions"]}
         self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
-                         {"checkout_url", "checkout_price"})
+                         {"checkout_url", "checkout_price", "logo_colors"})
 
     def test_the_most_pictures_are_the_layouts_own(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -38,7 +38,7 @@ class Writing(unittest.TestCase):
                 for row in layout["forms"][form]:
                     slots = assemble.GROUPS[assemble.GROUP_OF[row["block"]]].BLOCKS[row["block"]]["pictures"]
                     count += sum(3 if rule.get("per_entry") else 1 for rule in slots.values()
-                                 if rule["required"] or rule["treatment"] == row.get("treatment"))
+                                 if rule["treatment"] != "band-light-field" and (rule["required"] or rule["treatment"] == row.get("treatment")))
                 counts.append(count)
             shown[form] = max(counts)
         self.assertEqual(shown, writing.PICTURES)
@@ -49,6 +49,9 @@ class Writing(unittest.TestCase):
         self.assertEqual(names(writing.answers(None), "sales"), [*needed, "price", "checkout_url", "checkout_price", "page_pictures"])
         self.assertEqual(writing.answers(offer("found", offer_name="Class")), {})
         self.assertEqual(writing.answers(offer(audience_profile="Parents")), {"audience": "Parents"})
+        colours = {"facts": [{"name": "brand_colour", "value": one, "state": "confirmed"} for one in ("#112233", "#FFFFFF")]}
+        self.assertEqual(writing.answers(colours), {"brand_colors": "#112233, #FFFFFF", "logo_colors": "#112233, #FFFFFF"})
+        self.assertEqual(writing.answers(offer(brand_colors="navy", logo_colors="orange"))["logo_colors"], "orange")
         said = {name: "said" for name in [*needed, "page_pictures"]}
         self.assertEqual(writing.missing(said, "opt_in", "long-form"), [])
         self.assertEqual(writing.missing(said, None, "standard"), [], "a page that sells asks its own three once its kind is known")
@@ -65,6 +68,16 @@ class Writing(unittest.TestCase):
             self.assertIn(writing.QUESTIONS[0][1], told["message"])
             host.keep_file(rig.CLIENT, "run-new", "font-action-plan/font-map.json", rig.FONT_MAP)
             self.assertIsNone(adapter.page_questions(rig.CLIENT, "run-new"), "words somebody else wrote are left alone")
+
+    def test_the_logo_colours_are_the_clients_or_asked_for(self):
+        with tempfile.TemporaryDirectory() as folder:
+            told = Path(folder) / "writing/facts.json"
+            desk.write(told, {"answers": {"logo_colors": "navy blue, #E4572E and #FAFAFA"}})
+            given = desk.Desk(SKILL_71, folder).logo_colours()
+            self.assertEqual(given, {"black": "#1B2A4A", "white": "#FAFAFA"})
+            desk.write(told, {"answers": {"logo_colors": "the usual"}})
+            with self.assertRaisesRegex(desk.Stop, "I need the colors of your logo"):
+                desk.Desk(SKILL_71, folder).logo_colours()
 
     def test_the_first_button_is_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -112,6 +112,22 @@ _ROOT_OVERRIDES = (
     "}\n"
 )
 
+# The picture id that stands for the light field this builder draws itself, in the brand's own colors, where nobody made a picture
+# of one. It is what composition-treatments.json asks of the picture: hairlines on the brand's light ground, no focal point.
+DRAWN_FIELD = "drawn-light-field"
+_FIELD_CSS = (
+    ".sl-field-drawn {\n"
+    "  --sl-field-line: color-mix(in srgb, var(--sl-color-ground-dark) %g%%, var(--sl-color-ground-light));\n"
+    "  background-image:\n"
+    "    radial-gradient(circle, var(--sl-field-line) 2px, transparent 3px 17px, var(--sl-field-line) 18px 19px,"
+    " transparent 20px 29px, var(--sl-field-line) 30px 31px, transparent 32px),\n"
+    "    linear-gradient(var(--sl-field-line) 1px, transparent 1px),\n"
+    "    linear-gradient(90deg, var(--sl-field-line) 1px, transparent 1px);\n"
+    "  background-size: 96px 96px, 48px 48px, 48px 48px;\n"
+    "}\n"
+)
+LEAD_MOST_EM = 0.41  # an average letter wider than this leaves a phone's lead text under the fewest characters of a line
+
 VOID = set("area base br col embed hr img input link meta source track wbr".split())
 VALUE_KEYS = {"href", "popup", "src", "srcset", "id", "class"}
 _MIME = {"webp": "image/webp", "jpeg": "image/jpeg", "jpg": "image/jpeg", "png": "image/png"}
@@ -307,6 +323,40 @@ def _brand_with_fonts(brand, font_map):
     return dict(brand, fonts=fonts)
 
 
+def _label_color(resolution):
+    """The words on the accent, never in a color that is only the logo's: the page check refuses that color outside the logo."""
+    own, foundation = {str(value).upper() for value in resolution["colors"]["palette"].values()}, resolution["foundation"]
+    if str(foundation["readable_text"]["accent"]).upper() not in own:
+        safe = [row["text_color"] for row in foundation["safe_pairs"] if row["ground"] == "accent" and row["use"] == "body"
+                and row["text"] in ("ground_dark", "ground_light")]
+        foundation["readable_text"]["accent"] = safe[0] if safe else foundation["readable_text"]["accent"]
+
+
+def _field_css(colors):
+    """The drawn light field, its lines as dark as composition.line_color lets the page check accept."""
+    surface, ink = (composition._hex_rgb(colors.get(role)) for role in ("ground_light", "ground_dark"))
+    if not surface or not ink:
+        return ""
+    line = composition.line_color(surface, ink)
+    widest = max(range(3), key=lambda n: abs(ink[n] - surface[n]))
+    return _FIELD_CSS % round(100 * (line[widest] - surface[widest]) / ((ink[widest] - surface[widest]) or 1), 1)
+
+
+def _measure_css(font_map, limits):
+    """The line lengths for the page's own body typeface, when the font map says how wide its letters are.
+
+    A line is set in `ch`, the width of the typeface's 0, and holds more characters the narrower its letters are beside it."""
+    body = (font_map.get("families") or {}).get("body") or {}
+    zero, letter = body.get("zero_em"), body.get("average_em")
+    if not zero or not letter:
+        return ""
+    lines = "".join("  --sl-measure-%s: %gch;\n" % (device, round(min(float(limits[device]["css"][:-2]),
+                                                                   (limits[device]["max_characters"] - spare) * letter / zero), 1))
+                    for device, spare in (("phone", 3), ("desktop", 5)))
+    lead = "@media (max-width: 47.99rem) {\n  :root {\n    --sl-text-lead: var(--sl-text-body);\n  }\n}\n" if letter > LEAD_MOST_EM else ""
+    return ":root {\n%s}\n%s" % (lines, lead)
+
+
 def _style_text(resolution, font_map):
     design_css = (HERE / "design.css").read_text(encoding="utf-8")
     for old, new in _DESIGN_CSS_FALLBACKS:
@@ -319,7 +369,8 @@ def _style_text(resolution, font_map):
                  for role in ("display", "body", "accent")}
     except ValueError as exc:
         raise BuildError("font map: %s" % exc)
-    pieces = [_font_imports(font_map), tokens.page_css(resolution, stacks), _ROOT_OVERRIDES, design_css]
+    pieces = [_font_imports(font_map), tokens.page_css(resolution, stacks), _ROOT_OVERRIDES,
+              _measure_css(font_map, resolution["foundation"]["line_length"]), design_css, _field_css(resolution["colors"])]
     for group in ("opening", "story", "offer", "close"):
         pieces.append((HERE / "blocks" / group / (group + ".css")).read_text(encoding="utf-8"))
     pieces.append((HERE / "motion" / "motion.css").read_text(encoding="utf-8"))
@@ -408,6 +459,9 @@ def enrich_pictures(text, slots, raw_entries, where):
         slot_id = got.get("data-image-slot")
         if not slot_id:
             raise BuildError("%s: a picture has no data-image-slot" % where)
+        if slot_id == DRAWN_FIELD:
+            return ('<div class="%s sl-field-drawn" data-treatment="band-light-field" aria-hidden="true"></div>'
+                    % html.escape(got["class"], quote=True))
         if slot_id not in slots or slot_id not in raw_entries:
             raise BuildError("%s: picture slot %s is not in the image map" % (where, slot_id))
         return _picture_html(slot_id, raw_entries[slot_id], slots[slot_id], tag)
@@ -553,6 +607,9 @@ def _pictures_for(section, spec, mapping, slots):
             raise BuildError("section %s (%s): picture slot %r needs an image-map id or a list of ids"
                              % (section, spec["id"], name))
         for slot_id in ids:
+            if slot_id == DRAWN_FIELD and rule["treatment"] != "band-light-field":
+                raise BuildError("section %s (%s): picture slot %r needs a picture; the builder draws only a light field"
+                                 % (section, spec["id"], name))
             if slot_id not in slots:
                 raise BuildError("section %s (%s): picture slot %r names %r, which is not in the image map"
                                  % (section, spec["id"], name, slot_id))
@@ -743,7 +800,7 @@ def page_rows(paste_ready):
         declared = []
         has_image = False
         for kid in section.descendants():
-            if kid.tag != "img":
+            if kid.tag != "img" and "sl-field-drawn" not in kid.attrs.get("class", "").split():
                 continue
             has_image = True
             treatment = kid.treatment()
@@ -760,6 +817,7 @@ def page_rows(paste_ready):
 def _section_parts(inputs, layout, plan, target, approved, style):
     """The style part and every part after it, in page order, as [{kind,label,html}]."""
     brand, slots, raw, manifest = inputs["brand"], inputs["slots"], inputs["raw_entries"], inputs["manifest"]
+    slots = dict(slots, **{DRAWN_FIELD: {"id": DRAWN_FIELD, "url": "https://drawn.invalid/", "alt_text": "light field"}})
     form = plan["copy_version"]
     rows = layout["forms"][form]
     try:
@@ -767,6 +825,7 @@ def _section_parts(inputs, layout, plan, target, approved, style):
                                            foundation=True, design_style=style)
     except (TypeError, ValueError) as exc:
         raise BuildError("design tokens: %s" % exc)
+    _label_color(resolution)
     for role in ("display", "body", "accent"):
         if resolution["typography"][role] is None:
             raise BuildError("fonts: the page has no %s font (the brand file supplies none and "

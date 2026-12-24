@@ -53,7 +53,7 @@
     },
     {
       "id": "solution-light-field",
-      "drawing": "One very light line-art field runs edge to edge behind the whole band; the large headline sits on the field at the left, and the copy and one solid button sit on a solid light card at the right (on a phone the card sits under the headline).",
+      "drawing": "One very light line-art field runs edge to edge behind the whole band; the large headline sits on the field at the left, and the copy and one solid button sit on a solid light card at the right (on a phone the copy and the button stand on the field under the headline).",
       "grounds": ["ground_light"],
       "copy": {
         "headline": {"kind": "text", "required": true},

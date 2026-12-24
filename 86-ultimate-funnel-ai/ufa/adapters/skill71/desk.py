@@ -3,7 +3,8 @@
     desk.py answers <Skill 71 folder> <run folder>          writing/facts.json -> intake/answers.json, writing/attestation.json
     desk.py brief   <Skill 71 folder> <run folder>          the owner's pictures -> image map; writing/copy.md, writing/font-action-plan.md
     desk.py version_b <Skill 71 folder> <run folder> <idea> <reason>   what Version B may change -> writing/version-b.md
-    desk.py primary <Skill 71 folder> <run folder>          the page's first button is named its main one in the copy manifest
+    desk.py primary <Skill 71 folder> <run folder>          the page's first button is named its main one in the copy manifest, the pale
+                                                            pattern its place, and the body typeface's width goes into the font map
     desk.py check   <Skill 71 folder> <run folder> <stage>  Skill 71's own checks of the stage, and one trial build of the page
 
 The adapter and the page worker run this as a child process, because it loads Skill 71's own modules; it writes no word of a
@@ -23,8 +24,10 @@ from pathlib import Path
 HOSTED = re.compile(r"(?:storage\.googleapis\.com/msgsndr|assets\.cdn\.filesafe\.space)/([A-Za-z0-9_-]+)/media/([A-Za-z0-9_.-]+)")
 MOST_BYTES = 25_000_000
 WRITING = "writing"
-# shortcut: the public typefaces whose running lines were measured to stay within the page check's 75 characters; most others go over it. Measure the chosen one when a client needs more.
-BODY_FACES = ("Source Sans 3", "Source Serif 4", "Spectral", "PT Serif", "Assistant")
+PHONE_BODY_PX = 18
+# how wide a paragraph can be on a phone of 390 pixels: beside an icon or inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
+PHONE_WIDTH, PHONE_WIDTHS = 308, {"what-icon-rows": 278, "pain-photo-caption": 278}
+FEWEST_LETTERS, LONG_TEXT = 30, 135  # the page check's own on a phone: letters on a line, and how long a text is before that counts
 # a typeface set that only stands in while the words are tried, before the font stage has chosen the page's own
 TRIAL_FONTS = {"display": "Playfair Display", "body": "Source Sans 3", "accent": "Jost"}
 
@@ -86,6 +89,7 @@ class Desk:
             amount = int(amount) if amount == int(amount) else amount
             write(self.run / WRITING / "attestation.json", {"url": said["checkout_url"], "attested_by": "the owner", "product": said["offer_name"],
                                                             "price": {"amount": amount, "currency": price["currency"]}})
+        self.logo_colours()
         if stopped:
             raise Stop(*stopped)
         intake.finalize(doc)
@@ -93,25 +97,23 @@ class Desk:
         intake.save(doc, self.run / "intake" / "answers.json")
 
     # ---- the layout this page gets, and the owner's pictures ------------------------------------------------------------
+    def logo_colours(self):
+        """The darkest and the lightest colour of the client's logo, the two the brand file holds: only what the client gave."""
+        from client_intake import palette_help
+
+        said = self.facts["answers"]["logo_colors"]
+        given = sorted(palette_help.parse_colors(said)["colors"], key=palette_help.luminance)
+        if not given:
+            raise Stop(f"I need the colors of your logo before this page can be made, and I could not read any from this: {said[:80]}. "
+                       "Send them as color codes, like #1A2B3C and #FFFFFF.")
+        return {"black": given[0], "white": given[-1]}
+
     def brand(self):
         """The run's own brand file says what Skill 71 asks it to say of a page made only from the owner's photos."""
-        import assemble
-
         intake = read(self.run / "intake.json")
         brand = read(self.run / intake["brand_file"])
-        # A logo colour the client never gave is no colour: left out, so the page check allows none where it would stop at the blank.
-        brand["logo_only_colors"] = {name: value for name, value in (brand.get("logo_only_colors") or {}).items() if value != "CLIENT_MUST_SUPPLY"}
-        limits = brand.setdefault("layout_thresholds", {})
-        limits["card_grid_allowlist"] = sorted({*(limits.get("card_grid_allowlist") or ()), *assemble.CARD_GRID_ALLOWLIST})
-        # The pale line pattern of such a band is drawn for the page, never photographed, and nothing here draws pictures.
-        cues = brand.setdefault("composition_cues", {})
-        cues["forbidden"] = sorted({*(cues.get("forbidden") or ()), "band-light-field"})
+        brand["logo_only_colors"] = self.logo_colours()
         write(self.run / intake["brand_file"], brand)
-        try:
-            self.layout()
-        except ValueError:
-            raise Stop("Every layout for this kind of page in your style needs a pale background pattern, and the app cannot draw one yet. "
-                       "Choose another style for this page.") from None
 
     def layout(self):
         import assemble
@@ -124,7 +126,10 @@ class Desk:
         for row in chosen["forms"][intake["copy_version"]]:
             spec = assemble.GROUPS[assemble.GROUP_OF[row["block"]]].BLOCKS[row["block"]]
             shown = {name: rule for name, rule in spec["pictures"].items() if rule["required"] or rule["treatment"] == row.get("treatment")}
-            rows.append({"section": row["section"], "block": row["block"], "drawing": spec["drawing"], "copy": spec["copy"], "pictures": shown})
+            # The pale pattern of a light field is drawn by the page's builder: nobody is asked for a picture of it.
+            drawn = [name for name, rule in shown.items() if rule["treatment"] == "band-light-field"]
+            rows.append({"section": row["section"], "block": row["block"], "drawing": spec["drawing"], "copy": spec["copy"],
+                         "pictures": {name: rule for name, rule in shown.items() if name not in drawn}, "drawn": drawn})
         return assemble, intake, chosen, rows
 
     def pictures(self):
@@ -179,7 +184,7 @@ class Desk:
         link = action["target"] if sales else "#" + assemble.POPUP_PREFIX
         temperature, offer = intake.get("traffic_temperature"), self.facts["answers"]["offer_name"]
         buttons = spec["cta_map"]["required_in_sections"]
-        said = {name: value for name, value in self.facts["answers"].items() if name not in ("page_pictures", "checkout_price")}
+        said = {name: value for name, value in self.facts["answers"].items() if name not in ("page_pictures", "checkout_price", "logo_colors")}
         limits = [{"section": s["id"], "name": s["framework_name"], "job": s.get("job"),
                    "limits": [{k: v for k, v in one.items() if k in ("kind", "min", "max", "unit", "scope")} for one in s.get("limits", [])]}
                   for s in spec["sections"]]
@@ -219,8 +224,10 @@ class Desk:
             json.dumps(manifest, indent=1, ensure_ascii=False),
             f"## The layout ({chosen['id']})",
             "What each section can show. kind text is one string; paragraphs is a list of strings; items is a list of objects with these fields, "
-            "at least `min` and at most `max` of them. A picture slot marked per_entry takes one picture for each item: give exactly three such items.",
-            json.dumps([{**row, "copy": {k: v for k, v in row["copy"].items() if v["kind"] != "button"}} for row in rows], indent=1, ensure_ascii=False),
+            "at least `min` and at most `max` of them. A section given no headline shows its first paragraph as one, so that paragraph stays "
+            f"under {LONG_TEXT} characters. A picture slot marked per_entry takes one picture for each item: give exactly three such items.",
+            json.dumps([{**{k: v for k, v in row.items() if k != "drawn"}, "copy": {k: v for k, v in row["copy"].items() if v["kind"] != "button"}}
+                        for row in rows], indent=1, ensure_ascii=False),
             "## The owner's pictures",
             "Choose for each slot the picture whose words fit it. Use a picture twice only when there are too few; never use one of a person who is "
             "not the founder as the founder's portrait when another is given.",
@@ -233,7 +240,7 @@ class Desk:
             "# The page's three typefaces, and what each button does",
             "The client's brand names " + (json.dumps(brand["fonts"]) if "CLIENT_MUST_SUPPLY" not in brand["fonts"].values() else
                                            "no fonts, so choose three from Google Fonts that fit this client and these words. "
-                                           "The body family is one of these, whose lines are short enough for this design: " + ", ".join(BODY_FACES)) + ".",
+                                           "The lines are set to fit the body family you choose; one with very wide letters is refused") + ".",
             "Never use: " + ", ".join(brand.get("banned_fonts") or []) + ".",
             "## font-action-plan/font-map.json", json.dumps({
                 "artifact": "font-map", "stage": "font-action-plan",
@@ -247,6 +254,46 @@ class Desk:
             f"One row for each button of the page (sections {', '.join(buttons)}): its words and where it leads, which is {link} for all of them.",
             "## Read", "- copy/public-copy.md\n- references/BlackCEO-Page-Brand-Law.md"]) + "\n")
 
+    def face(self):
+        """The width of the page's own body typeface, measured on the page's own words and written into the font map, where the
+        builder sets the length of the lines by it; and every text a phone would break into lines too short for it."""
+        from PIL import ImageFont
+
+        place = self.run / "font-action-plan" / "font-map.json"
+        font_map = read(place)
+        try:
+            body = font_map["families"]["body"]
+            if not body["css2_request"].startswith("https://fonts.googleapis.com/css2?"):
+                raise ValueError
+            with urllib.request.urlopen(body["css2_request"], timeout=60) as answer:
+                file = re.search(r"url\((https://fonts\.gstatic\.com/[^)\s]+)\)", answer.read(MOST_BYTES).decode("utf-8"))[1]
+            with urllib.request.urlopen(file, timeout=60) as answer:
+                face = ImageFont.truetype(io.BytesIO(answer.read(MOST_BYTES)), 1000)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as why:
+            raise Stop("font-action-plan/font-map.json: the body family's css2_request brings no typeface from Google Fonts "
+                       f"({type(why).__name__}), so its lines cannot be measured") from None
+        _assemble, _intake, _chosen, rows = self.layout()
+        copy, texts = read(self.run / "copy" / "copy-manifest.json")["copy"], []
+        for row in rows:
+            for name, rule in row["copy"].items():
+                words = copy.get(row["section"], {}).get(name) or []
+                texts += [(row, text) for text in ([one["text"] for one in words if one.get("text")] if rule["kind"] == "items" else
+                                                   words if rule["kind"] == "paragraphs" else ())]
+        every = " ".join(text for _row, text in texts)
+        body["zero_em"], body["average_em"] = round(face.getlength("0") / 1000, 4), round(face.getlength(every) / len(every) / 1000, 4)
+        write(place, font_map)
+        stopped = []
+        for row, text in texts:
+            lines, most = [""], PHONE_WIDTHS.get(row["block"], PHONE_WIDTH) / PHONE_BODY_PX * 1000
+            for word in text.split():
+                longer = f"{lines[-1]} {word}".strip()
+                lines[-1:] = [longer] if face.getlength(longer) <= most else [lines[-1], word]
+            usual = sum(map(len, lines[:-1])) / max(1, len(lines) - 1)
+            if len(text) >= LONG_TEXT and usual < FEWEST_LETTERS:
+                stopped.append(f"font-action-plan/font-map.json: the letters of the body family {body.get('family')} are too wide for section "
+                               f"{row['section']} on a phone: {usual:.0f} on a line, and {FEWEST_LETTERS} is the fewest. Choose a narrower one")
+        return stopped[:1]
+
     @staticmethod
     def primary(run):
         """Skill 71 disagrees with itself about a page that sells: its copy check takes only a button to a form as the main one, and
@@ -256,6 +303,21 @@ class Desk:
             one.pop("primary", None)
             if not number:
                 one["primary"] = True
+        write(run / "copy" / "copy-manifest.json", held)
+
+    def finish(self):
+        """What the page's builder is told that no writer has to know."""
+        self.primary(self.run)
+        self.draw(self.run)
+        self.face()
+
+    def draw(self, run):
+        """The pale patterns this page's layout shows, named in the copy manifest for the builder to draw."""
+        assemble, _intake, _chosen, rows = self.layout()
+        held = read(run / "copy" / "copy-manifest.json")
+        for row in rows:
+            for slot in row["drawn"]:
+                held.setdefault("pictures", {}).setdefault(row["section"], {})[slot] = assemble.DRAWN_FIELD
         write(run / "copy" / "copy-manifest.json", held)
 
     def version_b(self, idea, reason):
@@ -274,7 +336,7 @@ class Desk:
             now = {"claim": manifest["copy"][hero]["headline"]}
         else:
             now = {"button_label": next(one["label"] for one in manifest["ctas"] if one.get("primary"))}
-        said = {name: value for name, value in self.facts["answers"].items() if name not in ("page_pictures", "checkout_price")}
+        said = {name: value for name, value in self.facts["answers"].items() if name not in ("page_pictures", "checkout_price", "logo_colors")}
         write(self.run / WRITING / "version-b.md", "\n\n".join([
             f"# Version B of this page: {builder.IDEAS[idea]['name']}", f"Version B changes {builder.IDEAS[idea]['changes']}, and nothing else. Why: {reason}",
             "## What the owner said (the only facts there are)", json.dumps(said, indent=1, ensure_ascii=False),
@@ -300,9 +362,7 @@ class Desk:
         else:
             stopped.append(stage_gate.run_builtin("gate:brand_fonts", [
                 "--font-map", str(self.run / "font-action-plan" / "font-map.json"), "--brand", str(self.run / intake["brand_file"])], self.run))
-            body = (read(self.run / "font-action-plan" / "font-map.json").get("fonts") or {}).get("body")
-            if "CLIENT_MUST_SUPPLY" in read(self.run / intake["brand_file"])["fonts"].values() and body not in BODY_FACES:
-                stopped.append(f"font-action-plan/font-map.json: the body family {body} makes lines too long for this design; use one of " + ", ".join(BODY_FACES))
+            stopped += self.face()
         stopped = [line for line in stopped if line]
         stopped += self.trial(stage)
         if stopped:
@@ -321,7 +381,16 @@ class Desk:
                     for role, name in TRIAL_FONTS.items()}})
             try:
                 self.primary(copy)
-                pictures = read(copy / "copy" / "copy-manifest.json").get("pictures") or {}
+                self.draw(copy)
+                held = read(copy / "copy" / "copy-manifest.json")
+                pictures, long = held["pictures"], []
+                for row in rows:
+                    words, first = held["copy"].get(row["section"], {}), next((n for n, rule in row["copy"].items() if rule["kind"] == "paragraphs"), None)
+                    if assemble.GROUP_OF[row["block"]] == "story" and not words.get("headline") and len((words.get(first) or [""])[0]) >= LONG_TEXT:
+                        long.append(f"copy/copy-manifest.json: section {row['section']} has no headline, so its first paragraph is shown as one, and "
+                                    f"it is too long for that: give the section a headline, or a first paragraph under {LONG_TEXT} characters")
+                if long:
+                    return long
                 empty = [f"section {row['section']} slot {slot}" for row in rows for slot in row["pictures"]
                          if not (pictures.get(row["section"]) or {}).get(slot)]
                 if empty:
@@ -339,7 +408,7 @@ class Desk:
 def main(what, skill, run_dir, *rest):
     try:
         desk = Desk(skill, run_dir)
-        {"answers": desk.answers, "brief": desk.brief, "primary": lambda: desk.primary(desk.run), "version_b": desk.version_b, "check": desk.check}[what](*rest)
+        {"answers": desk.answers, "brief": desk.brief, "primary": desk.finish, "version_b": desk.version_b, "check": desk.check}[what](*rest)
     except Stop as stop:
         for line in stop.lines:
             print(" ".join(str(line).split()))
