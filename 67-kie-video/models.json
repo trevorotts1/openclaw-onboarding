@@ -1738,7 +1738,7 @@
         "Faces can drift in the last 10 seconds of a 45-second clip that uses all 70 references (https://kie.ai/blog/what-is-happywan). KIE reports a 64 percent win rate on audio and lip sync and promises no perfect lip sync (https://kie.ai/blog/happywan-vs-seedance-2-5).",
         "Seconds of reference video are billed too. Failed jobs are free (https://kie.ai/happywan).",
         "4K is 10-bit H.265 and mp4 only. dynamic_range hdr and the UHD and DCI shapes work only at 4K; UHD and DCI do not work with a first or last frame (https://docs.kie.ai/market/happywan/video-prime.md).",
-        "No price is recorded yet: every size stays null until it is read from the HappyWan Prime tab of https://kie.ai/happywan. The single 'from' line on https://kie.ai/pricing does not say what it is for and is not used."
+        "Prices read 2026-12-24 from the HappyWan Prime tab of https://kie.ai/happywan ('Show full pricing'): generated video 13.6 credits ($0.068)/s at 480P, 28 credits ($0.14)/s at 720P, 56 credits ($0.28)/s at 1080P, 102 credits ($0.51)/s at 4K, 118 credits ($0.59)/s at 4K HDR. Input reference video is billed separately: 8.16 credits ($0.0408)/s at 480P, 16.8 ($0.084)/s at 720P, 33.6 ($0.168)/s at 1080P, 62 ($0.31)/s at 4K and 4K HDR; the single 'from $0.0408 per second' line on https://kie.ai/pricing is that 480P input rate, not an output price."
       ],
       "house_prompt_min_chars": 16000,
       "house_prompt_target_chars": 19000,
@@ -1767,23 +1767,23 @@
       "pricing": {
         "unit": "per-second",
         "credits_per_second": {
-          "480P": null,
-          "720P": null,
-          "1080P": null,
-          "4K": null,
-          "4K HDR": null
+          "480P": 13.6,
+          "720P": 28,
+          "1080P": 56,
+          "4K": 102,
+          "4K HDR": 118
         },
         "usd_per_second": {
-          "480P": null,
-          "720P": null,
-          "1080P": null,
-          "4K": null,
-          "4K HDR": null
+          "480P": 0.068,
+          "720P": 0.14,
+          "1080P": 0.28,
+          "4K": 0.51,
+          "4K HDR": 0.59
         },
         "source_url": "https://kie.ai/happywan"
       },
       "source_url": "https://docs.kie.ai/market/happywan/video-prime.md",
-      "last_verified_at": "2026-12-23",
+      "last_verified_at": "2026-12-24",
       "active": true,
       "pin_only": true,
       "sync": false

@@ -28,10 +28,15 @@
 //     store.put(key, value)   -> void
 //     store.list(prefix)      -> string[]   (sorted)
 //
+// The engine's own questions (scripts/core/engine/decisions.py) sit under this
+// same layer: `decisionStore(runDir)` reads the one record of a run and hands
+// an answer to it, so an answer given here, in the chat, in the question box or
+// on the board is the same answer, and the first one wins.
+//
 // No credentials, no network, no client-box write. Stdlib only.
 // =============================================================================
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { linkSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 //: The three approvals the studio asks for, in order (U3 page 4).
 export const ITEM_IDS = Object.freeze(["script", "song", "storyboard"]);
@@ -124,7 +129,10 @@ export function recordAnswer(store, { clientId, itemId, version, answer, actor =
   }
   if (item.answer) return refusal(CODE.ANSWER_TAKEN, `the first answer ("${item.answer.answer}") is already recorded for ${itemId} v${v}`, "Show the recorded answer; a later competing answer cannot overwrite it."); // U8-GUARD:first-answer-wins
   item.answer = { answer, actor, at: now };
-  store.put(key, item);
+  if (store.put(key, item) === false) { // another place answered between our look and our write
+    return refusal(CODE.ANSWER_TAKEN, `an answer is already recorded for ${itemId} v${v}`,
+      "Show the recorded answer; a later competing answer cannot overwrite it.");
+  }
   return { ok: true, recorded: true, item };
 }
 
@@ -211,5 +219,67 @@ export function fileStore(path) {
     get: (k) => { const db = load(); return Object.prototype.hasOwnProperty.call(db, k) ? db[k] : null; },
     put: (k, v) => { const db = load(); db[k] = v; save(db); },
     list: (prefix = "") => Object.keys(load()).filter((k) => k.startsWith(prefix)).sort(),
+  };
+}
+
+/**
+ * The engine's decision records of one run: <runDir>/decisions/<id>.json. The
+ * item id is the decision id ("song-choice"), the version is always 1 (a
+ * changed card comes back under its own id). Only an ANSWER can be put: one of
+ * the options, or "<Change option>: <the client's words>". It is linked into
+ * place as <id>.answer.json, the same file decisions.py makes, so of all the
+ * programs that try at once exactly one gets it; put() is false for the rest.
+ * There is no list(): a run's open questions are in its STATE.json.
+ */
+export function decisionStore(runDir) {
+  const at = (name) => join(runDir, "decisions", name);
+  const load = (name) => { try { return JSON.parse(readFileSync(at(name), "utf8")); } catch { return null; } };
+  const idOf = (key) => (/^approval:[^:]+:([a-z0-9][a-z0-9-]{0,39}):1$/.exec(key) || [])[1];
+  const recordOf = (key) => {
+    const id = idOf(key);
+    const rec = id ? load(`${id}.json`) : null;
+    return rec && { ...rec, ...(rec.status === "open" ? load(`${id}.answer.json`) : null) };
+  };
+  return {
+    get(key) {
+      const rec = recordOf(key);
+      if (!rec) return null;
+      const over = rec.answered_at != null || rec.status !== "open";
+      return {
+        client_id: key.split(":")[1],
+        item_id: rec.id,
+        version: 1,
+        registered_at: Math.round(rec.opened_at * 1000),
+        ask: rec.ask,
+        options: rec.options.map((o) => o.label),
+        recommended: rec.recommended,
+        answer: over ? { answer: rec.answer, actor: rec.answered_by, at: Math.round(rec.answered_at * 1000) } : null,
+        escalation: { count: rec.reminders, last_at: null },
+      };
+    },
+    put(key, item) {
+      const rec = recordOf(key);
+      if (!rec || !item.answer) throw new ApprovalError(`${CODE.BAD_INPUT}: only the engine opens a question`);
+      const { answer, actor, at: when } = item.answer;
+      const option = rec.options.map((o) => o.label).find((label) => answer === label || answer.startsWith(`${label}: `));
+      const words = option ? answer.slice(option.length + 2).trim() : "";
+      const change = /\bchange\b/i.test(option || "");
+      if (!option || change !== Boolean(words)) {
+        throw new ApprovalError(`${CODE.BAD_INPUT}: ${change ? "say what to change" : "that is not one of the options"}`);
+      }
+      const fresh = at(`.${rec.id}.${process.pid}.${Math.random().toString(16).slice(2)}`);
+      writeFileSync(fresh, JSON.stringify({
+        answer: option, change_words: words || null, answered_by: actor, answered_at: when / 1000,
+      }), { flag: "wx", flush: true });
+      try {
+        linkSync(fresh, at(`${rec.id}.answer.json`));
+      } catch (e) {
+        if (e.code === "EEXIST") return false;
+        throw e;
+      } finally {
+        unlinkSync(fresh);
+      }
+      return true;
+    },
   };
 }

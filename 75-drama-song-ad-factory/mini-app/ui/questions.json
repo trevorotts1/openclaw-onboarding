@@ -1,725 +1,1109 @@
 {
-  "format": "studio-json",
-  "version": 0,
+  "format": "studio-questions",
+  "version": 2,
   "question_count": 18,
+  "main_question_count": 16,
+  "extra_question_count": 2,
+  "parts": [
+    {
+      "n": 1,
+      "name": "What we are making"
+    },
+    {
+      "n": 2,
+      "name": "The story and the people"
+    },
+    {
+      "n": 3,
+      "name": "Length, shape, sound"
+    },
+    {
+      "n": 4,
+      "name": "Quality, checks, money, what you get"
+    }
+  ],
   "questions": [
     {
+      "id": "video_kind",
+      "part": 1,
+      "title": "What kind of video?",
+      "question": "What kind of video do you want us to make?",
+      "why": "It changes the sound, the script and how the video is made.",
+      "kind": "choice",
+      "options": [
+        {
+          "text": "Music-video drama. A song tells the story.",
+          "detail": "A song carries the story.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "TV-style drama. People talk. Music plays under it. No singing.",
+          "detail": "People talk, with music underneath.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        }
+      ],
+      "recommended_from": null,
+      "shows_when": {}
+    },
+    {
       "id": "offer",
-      "label": "OFFER",
-      "title": "What you are promoting",
-      "question": "What are we promoting, and where should the video send people? Give the exact name, then paste the web address.",
-      "price": null,
-      "why": "The story, the song and the call to action are all built around this.",
-      "example": "\"My 6-week Confident Speaker program, https://example.com/speaker. Use my logo and the testimonial PDF.\" It has the name, the link and the assets.",
-      "typed": true,
-      "optional": false,
+      "part": 1,
+      "title": "What are you promoting?",
+      "question": "What are you promoting? Tell us the name and one thing about it.",
+      "why": "The story is built around what you sell.",
+      "kind": "text",
       "options": [],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
+      "recommended_from": null,
+      "no_recommended_answer": true,
+      "hint": "Type the name and one sentence. Or paste your page link and we will read it.",
+      "placeholder": "Pasting your page link is the fastest way.",
+      "shows_when": {}
     },
     {
       "id": "link",
-      "label": "OFFER LINK",
-      "title": "Where to send people",
-      "question": "Thanks. What web address should the video send people to?",
-      "price": null,
-      "why": null,
-      "example": "\"https://example.com/speaker\"",
-      "typed": true,
-      "optional": false,
+      "part": 1,
+      "title": "Where should people go?",
+      "question": "Where should people go after they watch your video? A link works best.",
+      "why": "The end of the video sends people there.",
+      "kind": "text",
       "options": [],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
+      "recommended_from": "link",
+      "fallback_recommendation": "nothing yet",
+      "placeholder": "A link, a phone number, or nothing yet.",
+      "shows_when": {}
     },
     {
       "id": "audience",
-      "label": "AUDIENCE",
-      "title": "Who it is for",
-      "question": "Who is this video for, and what should they do after watching it?",
-      "price": null,
-      "why": "One audience and one action beat ten of each.",
-      "example": "\"Women 35-55 who want a second income. Register for my free masterclass.\" One audience, one action.",
-      "typed": true,
-      "optional": false,
+      "part": 1,
+      "title": "Who is this for?",
+      "question": "Who is this video for? One sentence is enough.",
+      "why": "We write the story for the people you want to reach.",
+      "kind": "text",
       "options": [],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
+      "recommended_from": "page",
+      "example": "Moms who want to start a business from home.",
+      "shows_when": {}
     },
     {
-      "id": "character",
-      "label": "CHARACTER",
-      "title": "Who stars in it",
-      "question": "Who stars in your video? Give a name, an age, and how they look and dress. You can send photos in your next message, or skip that.",
-      "price": null,
-      "why": "Your characters are the actors, and viewers spend the whole video with them.",
-      "example": "\"Tasha, a warm 40-year-old braider with locs, in a denim apron.\"",
-      "typed": true,
-      "optional": false,
-      "options": [],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
-    },
-    {
-      "id": "models",
-      "label": "AI MODELS",
-      "title": "Who builds and who checks",
-      "question": "Which AI setup should work on your video?",
-      "price": null,
-      "why": "One AI does the writing and planning, and a different one checks the work.",
-      "example": null,
-      "typed": false,
-      "optional": false,
+      "id": "action",
+      "part": 1,
+      "title": "What should they do at the end?",
+      "question": "What should people do at the end of the video?",
+      "why": "The last scene asks them to do this one thing.",
+      "kind": "choice",
       "options": [
         {
-          "n": 1,
-          "text": "Use the setup on this computer",
-          "detail": "MiMo 2.6 Pro builds, GLM 5.3 checks.",
-          "price": null,
-          "recommended": true
-        },
-        {
-          "n": 2,
-          "text": "Choose different ones",
-          "detail": "Tell me which one builds and which one checks.",
-          "price": null,
-          "recommended": false
-        }
-      ],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
-    },
-    {
-      "id": "length",
-      "label": "LENGTH",
-      "title": "How long",
-      "question": "How long do you want your ad to be? The longer ads also come with short clips you can post on social media.",
-      "price": null,
-      "why": "Length decides the story size and the price.",
-      "example": null,
-      "typed": false,
-      "optional": false,
-      "options": [
-        {
-          "n": 1,
-          "text": "60 seconds",
-          "detail": "The standard ad length.",
-          "price": null,
-          "recommended": true
-        },
-        {
-          "n": 2,
-          "text": "90 seconds",
-          "detail": "Room for a fuller story.",
-          "price": null,
-          "recommended": false
-        },
-        {
-          "n": 3,
-          "text": "2 minutes",
+          "text": "Buy now",
           "detail": "",
-          "price": null,
-          "recommended": false
-        },
-        {
-          "n": 4,
-          "text": "3 minutes + 60s and 90s clips",
-          "detail": "Plus a 60-second clip and a 90-second clip.",
-          "price": null,
-          "recommended": false
-        },
-        {
-          "n": 5,
-          "text": "5 minutes + 60s and 90s clips",
-          "detail": "Plus a 60-second clip and a 90-second clip.",
-          "price": null,
-          "recommended": false
-        }
-      ],
-      "shows_when": {
-        "purpose": [
-          2,
-          3,
-          4
-        ]
-      }
-    },
-    {
-      "id": "music",
-      "label": "MUSIC STYLE",
-      "title": "The sound",
-      "question": "Which sound fits your story?",
-      "price": null,
-      "why": "The song carries the feeling of the whole ad.",
-      "example": null,
-      "typed": false,
-      "optional": false,
-      "options": [
-        {
-          "n": 1,
-          "text": "Soul Ballad",
-          "detail": "slow, heartfelt singing; builds to a big emotional chorus.",
-          "price": null,
+          "price_hint": null,
+          "sample": null,
           "recommended": true
         },
         {
-          "n": 2,
-          "text": "R&B Flow",
-          "detail": "rhythmic rap verses, then a smooth sung hook you remember.",
-          "price": null,
+          "text": "Book a call",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         },
         {
-          "n": 3,
-          "text": "Soul Rise",
-          "detail": "starts slow and sad, then lifts into an upbeat, hopeful groove.",
-          "price": null,
+          "text": "Join my list",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "Watch the next episode",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         }
       ],
-      "shows_when": {
-        "purpose": [
-          1,
+      "recommended_from": "page",
+      "shows_when": {}
+    },
+    {
+      "id": "story_source",
+      "part": 2,
+      "title": "Where does the story come from?",
+      "question": "Where should the story come from for your video?",
+      "why": "A true story is told in your words, not ours.",
+      "kind": "choice",
+      "options": [
+        {
+          "text": "Write one for me from my offer.",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "It is my true story. I will tell it.",
+          "detail": "A text box and a microphone button.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "It is a client's success story. I will tell it.",
+          "detail": "This opens the Permission question.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "It is a lesson I want to teach.",
+          "detail": "A text box and a microphone button.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "I have a script.",
+          "detail": "Paste or upload your script.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        }
+      ],
+      "recommended_from": null,
+      "opens_permission": [
+        3
+      ],
+      "shows_when": {}
+    },
+    {
+      "id": "who_stars",
+      "part": 2,
+      "title": "Who stars in it?",
+      "question": "Who should be the star of your video?",
+      "why": "Your photos let us put the real person in the video.",
+      "kind": "upload",
+      "options": [
+        {
+          "text": "Make up the characters for me.",
+          "detail": "We create the people for you.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "Me. I will upload 1 to 3 photos.",
+          "detail": "A photo box opens for you.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "Someone else. I will upload their photos.",
+          "detail": "This opens the Permission question.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        }
+      ],
+      "recommended_from": null,
+      "opens_permission": [
+        3
+      ],
+      "upload": {
+        "id": "product_photos",
+        "label": "Add a logo or product photo",
+        "shows_for_all_options": true,
+        "max": 5
+      },
+      "star_upload": {
+        "id": "star_photos",
+        "label": "Add the star's photos",
+        "shows_for_options": [
           2,
-          3,
-          4
-        ]
-      }
+          3
+        ],
+        "max": 3
+      },
+      "shows_when": {}
+    },
+    {
+      "id": "characters",
+      "part": 2,
+      "title": "How many main characters?",
+      "question": "How many main characters do you want in the story?",
+      "why": "More people means more pictures to make.",
+      "kind": "choice",
+      "options": [
+        {
+          "text": "1",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "2",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "3",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "4",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        }
+      ],
+      "recommended_from": null,
+      "rows": {
+        "per_character": true,
+        "optional": true,
+        "fields": [
+          "name",
+          "about"
+        ],
+        "photo": true,
+        "star_fills_row_one_when": {
+          "who_stars": [
+            2,
+            3
+          ]
+        }
+      },
+      "shows_when": {}
     },
     {
       "id": "look",
-      "label": "VIDEO STYLE",
-      "title": "The look",
-      "question": "How should your video look? Tap a link to watch a sample.",
-      "price": null,
-      "why": "The look is what viewers see in every shot.",
-      "example": null,
-      "typed": false,
-      "optional": false,
+      "part": 2,
+      "title": "What should it look like?",
+      "question": "What should your video look like on screen?",
+      "why": "Every picture and scene follows this look.",
+      "kind": "choice",
       "options": [
         {
-          "n": 1,
           "text": "Lifelike 3D",
-          "detail": "polished animated movie look with lifelike faces.",
-          "price": null,
-          "recommended": true,
-          "sample_url": "https://assets.cdn.filesafe.space/Mct54Bwi1KlNouGXQcDX/media/ceccdb53-1db7-4513-b7d5-f8da7a9cdd65.mp4"
-        },
-        {
-          "n": 2,
-          "text": "2D Hand-Painted",
-          "detail": "a warm, hand-painted cartoon from start to finish.",
-          "price": null,
-          "recommended": false,
-          "sample_url": "https://assets.cdn.filesafe.space/Mct54Bwi1KlNouGXQcDX/media/79707c0f-e255-4f3f-955a-9fed2e8e9915.mp4"
-        },
-        {
-          "n": 3,
-          "text": "Sketch to Life (Hybrid)",
-          "detail": "black-and-white pencil sketch that turns into real footage.",
-          "price": null,
-          "recommended": false,
-          "sample_url": "https://assets.cdn.filesafe.space/Mct54Bwi1KlNouGXQcDX/media/923bbada-b8c2-4901-a736-8835a85605b3.mp4"
-        },
-        {
-          "n": 4,
-          "text": "Canvas to Life",
-          "detail": "painted cartoon that turns into real footage.",
-          "price": null,
-          "recommended": false
-        },
-        {
-          "n": 5,
-          "text": "Canvas to 3D",
-          "detail": "painted cartoon that turns into lifelike 3D.",
-          "price": null,
-          "recommended": false,
-          "sample_url": "https://assets.cdn.filesafe.space/Mct54Bwi1KlNouGXQcDX/media/9eb9ea93-2cf8-4246-935f-739d2eb576cf.mp4"
-        }
-      ],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
-    },
-    {
-      "id": "checkpoints",
-      "label": "CHECKPOINTS",
-      "title": "What you want to see first",
-      "question": "How much do you want to see before video money is spent?",
-      "price": null,
-      "why": "Fixing a script or a song is cheap; fixing a finished video is not.",
-      "example": null,
-      "typed": false,
-      "optional": false,
-      "options": [
-        {
-          "n": 1,
-          "text": "Everything",
-          "detail": "the script, 3 song versions to pick from, and the storyboard.",
-          "price": null,
+          "detail": "Polished film look with lifelike faces.",
+          "price_hint": null,
+          "sample": "https://assets.cdn.filesafe.space/Mct54Bwi1KlNouGXQcDX/media/ceccdb53-1db7-4513-b7d5-f8da7a9cdd65.mp4",
           "recommended": true
         },
         {
-          "n": 2,
-          "text": "Just the storyboard",
-          "detail": "the storyboard, and nothing else.",
-          "price": null,
+          "text": "2D Hand-Painted",
+          "detail": "A warm painted cartoon all through.",
+          "price_hint": null,
+          "sample": "https://assets.cdn.filesafe.space/Mct54Bwi1KlNouGXQcDX/media/79707c0f-e255-4f3f-955a-9fed2e8e9915.mp4",
           "recommended": false
         },
         {
-          "n": 3,
-          "text": "Nothing - just make it",
-          "detail": "Work starts as soon as you lock in your order.",
-          "price": null,
+          "text": "Sketch to Life",
+          "detail": "A pencil sketch that turns to real film.",
+          "price_hint": null,
+          "sample": "https://assets.cdn.filesafe.space/Mct54Bwi1KlNouGXQcDX/media/923bbada-b8c2-4901-a736-8835a85605b3.mp4",
           "recommended": false
         },
         {
-          "n": 4,
-          "text": "Choose each one",
-          "detail": "answer the script, song and storyboard questions one by one.",
-          "price": null,
+          "text": "Canvas to Life",
+          "detail": "A painted cartoon that turns to real film.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "Canvas to 3D",
+          "detail": "A painted cartoon that turns lifelike.",
+          "price_hint": null,
+          "sample": "https://assets.cdn.filesafe.space/Mct54Bwi1KlNouGXQcDX/media/9eb9ea93-2cf8-4246-935f-739d2eb576cf.mp4",
           "recommended": false
         }
       ],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
+      "recommended_from": null,
+      "shows_when": {}
     },
     {
-      "id": "spend",
-      "label": "BUDGET",
-      "title": "Your spending limit",
-      "question": "What is the most this video may spend? Work stops and asks you before going over.",
-      "why": "This keeps you in control of the cost.",
-      "price": null,
-      "example": null,
-      "typed": false,
-      "optional": false,
+      "id": "length",
+      "part": 3,
+      "title": "How long?",
+      "question": "How long do you want your video to be?",
+      "why": "A longer video costs more and takes longer.",
+      "kind": "choice",
       "options": [
         {
-          "n": 1,
-          "text": "Use the recommended limit - about $4.02",
-          "detail": "the estimated price for your video, including a 50% allowance for redoing shots",
-          "price": null,
+          "text": "1 minute",
+          "detail": "",
+          "price_hint": "length_60",
+          "sample": null,
           "recommended": true,
-          "rate_usd": 0.04,
-          "unit": "second",
-          "shot_s": 15,
-          "keyframe_usd": 0.02,
-          "song_usd": 0.06,
-          "redo_rate": 0.5,
-          "keyframe_count_extra": 7
+          "seconds": 60
         },
         {
-          "n": 2,
-          "text": "Set my own limit",
-          "detail": "type a dollar amount, like $25",
-          "price": null,
-          "recommended": false
+          "text": "90 seconds",
+          "detail": "",
+          "price_hint": "length_90",
+          "sample": null,
+          "recommended": false,
+          "seconds": 90
+        },
+        {
+          "text": "2 minutes",
+          "detail": "",
+          "price_hint": "length_120",
+          "sample": null,
+          "recommended": false,
+          "seconds": 120
+        },
+        {
+          "text": "3 minutes",
+          "detail": "",
+          "price_hint": "length_180",
+          "sample": null,
+          "recommended": false,
+          "seconds": 180
+        },
+        {
+          "text": "5 minutes",
+          "detail": "",
+          "price_hint": "length_300",
+          "sample": null,
+          "recommended": false,
+          "seconds": 300
         }
       ],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
-    },
-    {
-      "id": "model",
-      "label": "VIDEO MODEL",
-      "title": "Picture quality",
-      "question": "Which video model should make your shots?",
-      "price": null,
-      "why": "The video model sets how good the shots look and what they cost.",
-      "example": null,
-      "typed": false,
-      "optional": true,
-      "options": [
-        {
-          "n": 1,
-          "text": "MiniMax H3",
-          "detail": "great quality, best value",
-          "price": null,
-          "recommended": true,
-          "rate_usd": 0.04,
-          "unit": "second",
-          "shot_s": 15,
-          "keyframe_usd": 0.02,
-          "song_usd": 0.06,
-          "redo_rate": 0.5,
-          "keyframe_count_extra": 7
-        },
-        {
-          "n": 2,
-          "text": "Seedance 2.5",
-          "detail": "premium detail and motion",
-          "price": null,
-          "recommended": false,
-          "rate_usd": 0.315,
-          "unit": "second",
-          "shot_s": 15,
-          "keyframe_usd": 0.02,
-          "song_usd": 0.06,
-          "redo_rate": 0.5,
-          "keyframe_count_extra": 7
-        },
-        {
-          "n": 3,
-          "text": "Seedance 2.0 Mini",
-          "detail": "quicker and cheaper",
-          "price": null,
-          "recommended": false,
-          "rate_usd": 0.041,
-          "unit": "second",
-          "shot_s": 15,
-          "keyframe_usd": 0.02,
-          "song_usd": 0.06,
-          "redo_rate": 0.5,
-          "keyframe_count_extra": 7
-        },
-        {
-          "n": 4,
-          "text": "Google Veo 3.1",
-          "detail": "top-tier realism",
-          "price": null,
-          "recommended": false,
-          "rate_usd": 0.3,
-          "unit": "clip",
-          "shot_s": 8,
-          "keyframe_usd": 0.02,
-          "song_usd": 0.06,
-          "redo_rate": 0.5,
-          "keyframe_count_extra": 7
-        }
-      ],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
+      "recommended_from": null,
+      "shows_when": {}
     },
     {
       "id": "shape",
-      "label": "SHAPE",
-      "title": "Tall or wide",
-      "question": "How should your video be framed?",
-      "price": null,
-      "why": "The shape decides how every shot is framed.",
-      "example": null,
-      "typed": false,
-      "optional": true,
+      "part": 3,
+      "title": "Tall or wide?",
+      "question": "Should your video be tall or wide on the screen?",
+      "why": "Phones and TVs need different shapes.",
+      "kind": "choice",
       "options": [
         {
-          "n": 1,
-          "text": "Vertical",
-          "detail": "phones, Reels, Shorts, TikTok.",
-          "price": null,
+          "text": "Tall, for phones",
+          "detail": "Best for phones and short posts.",
+          "price_hint": "shape_tall",
+          "sample": null,
           "recommended": true
         },
         {
-          "n": 2,
-          "text": "Wide",
-          "detail": "YouTube on a TV or a computer.",
-          "price": null,
+          "text": "Wide, for YouTube and TV",
+          "detail": "Best for screens and YouTube.",
+          "price_hint": "shape_wide",
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "Both",
+          "detail": "You pay a little more.",
+          "price_hint": "shape_both",
+          "sample": null,
           "recommended": false
         }
       ],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3
-        ]
-      }
+      "recommended_from": "length",
+      "recommended_by_length_s": {
+        "60": 1,
+        "90": 1,
+        "120": 1,
+        "180": 2,
+        "300": 2
+      },
+      "shows_when": {}
     },
     {
-      "id": "photos",
-      "label": "PHOTOS",
-      "title": "Photos and logos",
-      "question": "Which photos or proof should we use - your logo, a product shot, a testimonial?",
-      "price": null,
-      "why": "A real photo makes the story feel true instead of invented.",
-      "example": "\"My logo and one product photo. I will send them after this.\"",
-      "typed": true,
-      "optional": true,
-      "options": [],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ]
-      }
-    },
-    {
-      "id": "purpose",
-      "label": "PURPOSE",
-      "title": "What is this video for?",
-      "question": "What is this video for?",
-      "price": null,
-      "why": "What the video is for decides its shape, its length and where it goes.",
-      "example": null,
-      "typed": false,
-      "optional": false,
+      "id": "sound",
+      "part": 3,
+      "title": "The sound",
+      "question": "What kind of music should play behind your video?",
+      "why": "The music sets the feeling of the whole video.",
+      "kind": "choice",
       "options": [
         {
-          "n": 1,
-          "text": "Grow my business",
-          "detail": "the full package: a full episode for your YouTube channel, plus 60-second and 90-second trailers that send people to the full episode, and 60-second and 90-second ad clips that sell your product or service on Facebook, YouTube and TikTok.",
-          "price": null,
+          "text": "Soul Ballad",
+          "detail": "slow, heartfelt singing; builds to a big emotional chorus.",
+          "price_hint": null,
+          "sample": null,
           "recommended": true
         },
         {
-          "n": 2,
-          "text": "Tell a client's success story",
-          "detail": "turn a real client's own words into a short drama.",
-          "price": null,
+          "text": "R&B Flow",
+          "detail": "rhythmic rap verses, then a smooth sung hook you remember.",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         },
         {
-          "n": 3,
-          "text": "Teach a lesson",
-          "detail": "turn one point from your course or webinar into a song people remember.",
-          "price": null,
-          "recommended": false
-        },
-        {
-          "n": 4,
-          "text": "A video for social media",
-          "detail": "a paid ad or a free post, made to fit the app you pick.",
-          "price": null,
+          "text": "Soul Rise",
+          "detail": "starts slow and sad, then lifts into an upbeat, hopeful groove.",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         }
       ],
-      "shows_when": {
-        "purpose": [
-          1,
-          2,
-          3,
-          4
+      "show_all": {
+        "text": "Show all 18",
+        "count": 18,
+        "options": [
+          {
+            "text": "Soul Ballad",
+            "detail": "slow, heartfelt singing; builds to a big emotional chorus.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "R&B Flow",
+            "detail": "rhythmic rap verses, then a smooth sung hook you remember.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Soul Rise",
+            "detail": "starts slow and sad, then lifts into an upbeat, hopeful groove.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Acoustic Pop",
+            "detail": "warm acoustic guitar and a catchy sung chorus.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Folk Storytelling",
+            "detail": "intimate stories over simple acoustic instruments.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Country Pop",
+            "detail": "country stories with a polished pop chorus.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Melodic Rap",
+            "detail": "emotional rap with a tuneful, sung hook.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Trap Rap",
+            "detail": "punchy rap over deep bass and rolling hi-hats.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Pop Rap",
+            "detail": "upbeat rap with a bright, catchy pop hook.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Pop Rock",
+            "detail": "driving guitars and drums with a big chorus.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Reggaeton",
+            "detail": "a rolling dance groove and a danceable chorus.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Cinematic Orchestral Song",
+            "detail": "sweeping strings and a powerful film-style chorus.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Musical Theater",
+            "detail": "stage-style singing that builds to a big payoff.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Contemporary Gospel",
+            "detail": "piano, organ, and a choir that lifts high.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Urban Gospel",
+            "detail": "R&B and hip-hop grooves with a gospel hook.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Alternative R&B",
+            "detail": "spacious R&B with inventive textures and a fresh vocal.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Afro-Soul",
+            "detail": "soulful vocals over warm, organic, interlocking rhythms.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          },
+          {
+            "text": "Country Rap",
+            "detail": "country stories over rock power and rap rhythm.",
+            "price_hint": null,
+            "sample": null,
+            "recommended": false
+          }
         ]
-      }
+      },
+      "variants": {
+        "tv": {
+          "question": "What should the music in your video feel like?",
+          "options": [
+            {
+              "text": "Tense",
+              "detail": "A tight, nervous feeling.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": false
+            },
+            {
+              "text": "Warm",
+              "detail": "A soft, friendly feeling.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": false
+            },
+            {
+              "text": "Hopeful",
+              "detail": "A bright, uplifting feeling.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": true
+            },
+            {
+              "text": "Sad",
+              "detail": "A quiet, tender feeling.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": false
+            },
+            {
+              "text": "Exciting",
+              "detail": "A fast, happy feeling.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": false
+            },
+            {
+              "text": "No music. Just the voices.",
+              "detail": "Only the spoken words.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": false
+            }
+          ]
+        }
+      },
+      "recommended_from": "mood_guess",
+      "recommended_fallback": {
+        "music": 1,
+        "tv": 3
+      },
+      "shows_when": {}
     },
     {
-      "id": "episode_length",
-      "label": "EPISODE LENGTH",
-      "title": "How long",
-      "question": "How long should the full episode be? Your 60-second and 90-second trailers and ad clips are included.",
-      "price": null,
-      "why": "The full episode lives on your YouTube channel; the trailers bring people to it.",
-      "example": null,
-      "typed": false,
-      "optional": false,
+      "id": "voice",
+      "part": 3,
+      "title": "The voice",
+      "question": "Who should sing the song in your video?",
+      "why": "The voice should sound like your character.",
+      "kind": "choice",
       "options": [
         {
-          "n": 1,
-          "text": "60 seconds",
-          "detail": "The standard ad length.",
-          "price": null,
+          "text": "A woman",
+          "detail": "A clear female voice.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "A man",
+          "detail": "A clear male voice.",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         },
         {
-          "n": 2,
-          "text": "90 seconds",
-          "detail": "Room for a fuller story.",
-          "price": null,
+          "text": "Both",
+          "detail": "A woman and a man sing.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        }
+      ],
+      "variants": {
+        "tv": {
+          "question": "Which voice should read each character's lines out loud?",
+          "options": [
+            {
+              "text": "Voice 1",
+              "detail": "A warm, clear voice.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": true
+            },
+            {
+              "text": "Voice 2",
+              "detail": "A low, steady voice.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": false
+            },
+            {
+              "text": "Voice 3",
+              "detail": "A bright, lively voice.",
+              "price_hint": null,
+              "sample": null,
+              "recommended": false
+            }
+          ],
+          "per_character": 3
+        }
+      },
+      "recommended_from": "character",
+      "recommended_fallback": {
+        "music": 1,
+        "tv": 1
+      },
+      "character_hints": {
+        "woman": [
+          "maya",
+          "woman",
+          "she",
+          "her",
+          "mom",
+          "mother",
+          "wife",
+          "sister",
+          "daughter",
+          "girl",
+          "lady"
+        ],
+        "man": [
+          "man",
+          "he",
+          "him",
+          "his",
+          "dad",
+          "father",
+          "husband",
+          "brother",
+          "son",
+          "boy"
+        ]
+      },
+      "shows_when": {}
+    },
+    {
+      "id": "quality",
+      "part": 4,
+      "title": "Video quality",
+      "question": "How good should the picture in your video look?",
+      "why": "Better video costs more. You choose.",
+      "kind": "choice",
+      "options": [
+        {
+          "text": "Best",
+          "detail": "Long, smooth scenes.",
+          "price_hint": "quality_best",
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "Lower cost",
+          "detail": "Still looks good.",
+          "price_hint": "quality_lower",
+          "sample": null,
           "recommended": false
         },
         {
-          "n": 3,
-          "text": "2 minutes",
+          "text": "Ultra",
+          "detail": "Sharpest picture, two tries at every scene.",
+          "price_hint": "quality_ultra",
+          "sample": null,
+          "recommended": false,
+          "requires_price": "ultra"
+        }
+      ],
+      "recommended_from": null,
+      "quick_test": {
+        "label": "Make a quick test first",
+        "default": false,
+        "sizes": [
+          {
+            "seconds": 15,
+            "text": "15 seconds",
+            "price_hint": "quick_15"
+          },
+          {
+            "seconds": 30,
+            "text": "30 seconds",
+            "price_hint": "quick_30"
+          }
+        ]
+      },
+      "which_tools": {
+        "label": "Which tools?",
+        "video_maker": {
+          "heading": "Video maker",
+          "choices": [
+            {
+              "id": "best",
+              "text": "Best",
+              "detail": "HappyWan at 720P.",
+              "recommended": true
+            },
+            {
+              "id": "lower-cost",
+              "text": "Lower cost",
+              "detail": "MiniMax H3 at 768P.",
+              "recommended": false
+            },
+            {
+              "id": "ultra",
+              "text": "Ultra",
+              "detail": "HappyWan Prime at 4K. Two takes of every scene.",
+              "recommended": false,
+              "shown_when_priced": "ultra"
+            },
+            {
+              "id": "own-plan",
+              "text": "Use my own plan. Slower. Scenes are cut into 10-second pieces.",
+              "detail": "Only when your own plan is set up here.",
+              "recommended": false,
+              "shown_when_own_plan": true
+            },
+            {
+              "id": "seedance-2-5",
+              "text": "Seedance 2.5",
+              "detail": "Another video maker today's card offers.",
+              "recommended": false
+            },
+            {
+              "id": "seedance-2-0-mini",
+              "text": "Seedance 2.0 Mini",
+              "detail": "Another video maker today's card offers.",
+              "recommended": false
+            },
+            {
+              "id": "veo-3-1",
+              "text": "Google Veo 3.1",
+              "detail": "Another video maker today's card offers.",
+              "recommended": false
+            }
+          ]
+        },
+        "writing_helper": {
+          "heading": "Writing helper",
+          "fastest": {
+            "id": "fastest",
+            "text": "Fastest this computer has",
+            "detail": "Picked for you.",
+            "recommended": true
+          },
+          "roads": [
+            {
+              "id": "openrouter",
+              "text": "OpenRouter"
+            },
+            {
+              "id": "deepseek",
+              "text": "DeepSeek"
+            },
+            {
+              "id": "own_plan",
+              "text": "My own plan"
+            },
+            {
+              "id": "chat",
+              "text": "This chat's own helpers (slowest)"
+            }
+          ],
+          "openrouter_tip": {
+            "text": "Tip: adding OpenRouter makes the writing much faster. Your video will still be made without it.",
+            "link_text": "Show me how",
+            "link": "https://openrouter.ai/keys",
+            "show_once": true,
+            "only_on": "openclaw",
+            "when_openrouter_missing": true
+          }
+        },
+        "picture_maker": {
+          "heading": "Picture maker",
+          "choices": [
+            {
+              "id": "gpt-image-2-6",
+              "text": "GPT Image 2.6",
+              "detail": "Best for faces, products and covers.",
+              "recommended": true
+            },
+            {
+              "id": "nano-banana-3",
+              "text": "Nano Banana 3",
+              "detail": "Best for group pictures.",
+              "recommended": false
+            }
+          ]
+        },
+        "note": "Nothing here is needed to finish. Every item has a recommended pick."
+      },
+      "shows_when": {}
+    },
+    {
+      "id": "checkpoints",
+      "part": 4,
+      "title": "What do you want to see first?",
+      "question": "What do you want to see before we make the video?",
+      "why": "You can check our work before we spend on video.",
+      "kind": "choice",
+      "options": [
+        {
+          "text": "The script, the song choices and the pictures.",
+          "detail": "We show you all three first.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "Only the script.",
+          "detail": "We show you the script first.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "Nothing. Just send me the finished video.",
+          "detail": "We make it all and send it.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "Let me choose each one.",
+          "detail": "Tick boxes: script, sound, pictures.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        }
+      ],
+      "recommended_from": null,
+      "notes": [
+        "If we need your OK, we will remind you. We never answer for you.",
+        "If you skip a step, we use the best one at that step."
+      ],
+      "shows_when": {}
+    },
+    {
+      "id": "deliverables",
+      "part": 4,
+      "title": "What you get and your spending limit",
+      "question": "What do you want at the end, and what is the most we may spend?",
+      "why": "We only make what you want, and never spend more than you say.",
+      "kind": "two-part",
+      "options": [
+        {
+          "text": "The video",
+          "detail": "Always included.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true,
+          "locked": true
+        },
+        {
+          "text": "A copy with captions",
           "detail": "",
-          "price": null,
-          "recommended": false
-        },
-        {
-          "n": 4,
-          "text": "3 minutes",
-          "detail": "one full story with room for the turn and the offer.",
-          "price": null,
+          "price_hint": null,
+          "sample": null,
           "recommended": true
         },
         {
-          "n": 5,
-          "text": "5 minutes",
-          "detail": "a deeper story with more of the solution at work.",
-          "price": null,
+          "text": "3 short clips for social",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "A trailer",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
+        },
+        {
+          "text": "A cover picture",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
+        },
+        {
+          "text": "Post text",
+          "detail": "",
+          "price_hint": null,
+          "sample": null,
+          "recommended": true
         }
       ],
-      "shows_when": {
-        "purpose": [
-          1
-        ]
-      }
+      "parts": [
+        {
+          "id": "deliverables",
+          "type": "checkboxes",
+          "label": "What you want",
+          "items_from": "options"
+        },
+        {
+          "id": "spend",
+          "type": "money",
+          "label": "The most we may spend",
+          "recommended_multiplier": 1.25,
+          "note": "Set to the estimate plus 25 percent. Leave as shown."
+        }
+      ],
+      "recommended_from": null,
+      "shows_when": {}
     },
     {
       "id": "permission",
-      "label": "PERMISSION",
-      "title": "Your client's permission",
-      "question": "Do you have your client's permission to use their testimonial?",
-      "price": null,
-      "why": null,
-      "example": null,
-      "typed": false,
-      "optional": false,
+      "part": 2,
+      "title": "Permission",
+      "question": "Do you have this person's OK to use their story and their face?",
+      "why": "We must have a person's OK before we show their face.",
+      "kind": "choice",
       "options": [
         {
-          "n": 1,
           "text": "Yes",
           "detail": "",
-          "price": null,
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         },
         {
-          "n": 2,
-          "text": "No - pause this order until I have it.",
-          "detail": "",
-          "price": null,
+          "text": "Not yet",
+          "detail": "The order is saved and nothing starts.",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         }
       ],
+      "recommended_from": null,
+      "no_recommended_answer": true,
+      "not_yet_stops": true,
       "shows_when": {
-        "purpose": [
-          2
+        "any": [
+          {
+            "question": "story_source",
+            "in": [
+              3
+            ]
+          },
+          {
+            "question": "who_stars",
+            "in": [
+              3
+            ]
+          }
         ]
-      }
+      },
+      "extra": true
     },
     {
       "id": "where",
-      "label": "WHERE",
-      "title": "Where it will run",
-      "question": "Where will this video run?",
-      "price": null,
-      "why": "Each app has its own length and shape rules, so the video is made to fit the one you pick.",
-      "example": null,
-      "typed": false,
-      "optional": false,
+      "part": 3,
+      "title": "Where will it run?",
+      "question": "Where will people watch your video after it is made?",
+      "why": "Each app hides a different part of the screen.",
+      "kind": "choice",
       "options": [
         {
-          "n": 1,
-          "text": "Facebook or Instagram - paid ad.",
-          "detail": "",
-          "price": null,
+          "text": "Facebook or Instagram ad",
+          "detail": "Paid ad on Facebook or Instagram.",
+          "price_hint": null,
+          "sample": null,
           "recommended": true
         },
         {
-          "n": 2,
-          "text": "TikTok - paid ad.",
-          "detail": "",
-          "price": null,
+          "text": "TikTok ad",
+          "detail": "Paid ad on TikTok.",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         },
         {
-          "n": 3,
-          "text": "LinkedIn - paid ad.",
-          "detail": "",
-          "price": null,
+          "text": "LinkedIn ad",
+          "detail": "Paid ad on LinkedIn.",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         },
         {
-          "n": 4,
-          "text": "A free post - Reels, Stories or YouTube Shorts.",
-          "detail": "",
-          "price": null,
+          "text": "A free post",
+          "detail": "Reels, Stories, or YouTube.",
+          "price_hint": null,
+          "sample": null,
+          "recommended": false
+        },
+        {
+          "text": "My own page",
+          "detail": "On your own website.",
+          "price_hint": null,
+          "sample": null,
           "recommended": false
         }
       ],
+      "recommended_from": null,
       "shows_when": {
-        "purpose": [
-          4
+        "all": [
+          {
+            "question": "shape",
+            "in": [
+              1,
+              3
+            ]
+          }
         ]
-      }
-    },
-    {
-      "id": "agnes",
-      "label": "AGNES",
-      "title": "Your Agnes plan",
-      "question": "Do you have a paid Agnes subscription (Starter, Plus or Pro), and should it make this video's pictures and clips?",
-      "price": null,
-      "why": "If you pay for an Agnes AI plan, your pictures and video clips can be made with it at no extra cost.",
-      "example": null,
-      "typed": false,
-      "optional": false,
-      "options": [
-        {
-          "n": 1,
-          "text": "Yes - use my Agnes plan.",
-          "detail": "Agnes video is 720p, a little softer than the studio's standard models, and the song and the talking close-ups still use the studio's providers.",
-          "price": null,
-          "recommended": false
-        },
-        {
-          "n": 2,
-          "text": "No - use the studio's standard models.",
-          "detail": "",
-          "price": null,
-          "recommended": false
-        }
-      ],
-      "supplementary_explanation": [
-        "Option 1 uses the plan you already pay Agnes for to make the pictures and clips. The song and the talking close-ups are still charged to your studio balance, and that cost is in your estimate.",
-        "Option 2 uses the studio's own models for everything. You pick the quality next and see the cost before anything is made."
-      ],
-      "shows_when": {
-        "agnes_remembered": [
-          "unknown",
-          "yes"
-        ],
-        "purpose": [
-          1,
-          2,
-          3,
-          4
-        ],
-        "length_s_max": 300
-      }
+      },
+      "extra": true
     }
   ]
 }
