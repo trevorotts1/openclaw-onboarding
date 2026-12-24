@@ -11,10 +11,13 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+TOOLS = HERE.parents[2] / "06-ghl-install-pages" / "tools"
+for folder in (TOOLS / "playwright_recipes", TOOLS, HERE):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
 
 import _world as W  # noqa: E402
+import skill6_playwright as skill6  # noqa: E402
 from _node import run_paths_with_node  # noqa: E402
 from ufa.core.contracts import records  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
@@ -62,6 +65,19 @@ class TestInstallAndPublishA4(unittest.TestCase):
             self.assertNotIn("vercel", json.dumps(world.fake.requests).lower())
             paste = world.host.fetch_file(W.CLIENT, W.RUN, record["body"]["page_revision"]["paste_ready_file"]).decode("utf-8")
             self.assertEqual(paste, block_code(world, calls[0]))
+
+    def test_the_quizs_own_search_details_pass_skill_6s_real_job_check(self):
+        one = [{"question": "Which are you?", "options": [{"label": "I work alone", "tag": "solo"}, {"label": "I make videos", "tag": "creators"}]}]
+        for name, more in (("three questions", {}), ("one question, asked like the title", {"title": "Which Are You?", "questions": one}),
+                           ("a long title and intro", {"title": ("Which evening class fits you " * 5).strip(), "intro": ("A few short questions for owners " * 8).strip()})):
+            with self.subTest(name), W.World() as world:
+                world.build(**more)
+                result = world.quiz.install(W.CLIENT, W.RUN, funnel_name="Evening class", page_name="Quiz page")
+                self.assertEqual("done", result["state"], result["message"])
+                seo = next(call for call in world.install_click() if call["operation"] == "pages.install_code")["inputs"]["seo"]
+                skill6.validate_job({"location_id": "LOC", "location_name": "Example Company",
+                                     "start_url": "https://app.convertandflow.com/v2/location/LOC/funnels-websites/funnels",
+                                     "steps": [{"id": "seo", "action": "seo", **seo}]}, HERE)
 
     def test_publishing_needs_the_owners_approval_and_then_publishes_the_installed_page(self):
         with W.World() as world:

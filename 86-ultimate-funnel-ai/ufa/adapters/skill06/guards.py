@@ -164,6 +164,9 @@ def seo_payload(seo, visible):
         raise Skill6CallError("refused", "The page needs three different search keywords, each written out in its own visible words.",
                               failure_code="invalid_input", retry="never",
                               recovery="Send at least three keywords that can be read on the page.")
+    if len(seo["title"]) > 70 or len(seo["description"]) > 155:
+        raise Skill6CallError("refused", "The page's search title is at most 70 characters and its search description at most 155.",
+                              failure_code="invalid_input", retry="never", recovery="Send a shorter search title or description.")
     hostname = urlsplit(seo["canonical"]).hostname or ""
     return {"title": seo["title"], "description": seo["description"], "keywords": list(seo["keywords"]),
             "author": seo["author"], "canonical": seo["canonical"], "canonical_host": hostname,
