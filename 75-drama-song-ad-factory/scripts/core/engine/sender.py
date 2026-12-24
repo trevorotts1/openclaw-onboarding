@@ -75,6 +75,11 @@ def _skill_74():
             super()._take_slot()
             return self.result()
 
+        def _limits(self, model):
+            """The engine's prompts are short on purpose (R-REF-7, R-CLIP-1): the longest length
+            counts as ever, the shortest does not."""
+            return dict(super()._limits(model), ceiling_only=True)
+
         def check(self, request):
             """All that can be checked for free, before a slot is used and a send is written down."""
             if self.mode != "active":

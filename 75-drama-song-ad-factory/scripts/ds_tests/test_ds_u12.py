@@ -7,6 +7,8 @@ R-KIE-5  jobs are looked at in turns, 5 looks a second at most; a 429 on a look 
 R-KIE-8  every landed item has its file here, whole
 R-KIE-9  an upload link older than 20 hours is made again before the job leaves
 R-RUN-3  Skill 74 stays the door to KIE; the engine folder is in what qc-no-direct-kie.sh scans
+U12-F1 to F3  with Skill 74's prompt gate on, the engine's short prompts are sent and a prompt over the
+         longest length is not; for every other user of Skill 74 the gate stays as it is
 
 Free: the real engine and the real Skill 74 adapter talk to the fake KIE on this computer. The clock is
 a fake one that stands still while a call is open, so 30 minutes take seconds and a slow computer
@@ -36,6 +38,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -501,6 +504,110 @@ def test_r_run_3_no_second_kie_client(tmp_path):
     door = sender._skill_74()
     assert Path(door.__mro__[1].cmd_submit.__code__.co_filename) == SKILL_74.resolve()
     assert not {"cmd_submit", "cmd_save", "cmd_upload"} & set(vars(door))          # used as they are
+
+
+# ── U12-F1 to F3: short prompts, with Skill 74's prompt gate on ─────────────
+PICTURE, CLIP = (600, 1500), (2400, 4500)          # R-REF-7; R-CLIP-1 and R-PW-6
+MADE_BY = {"gpt-image-2-6/sunburst-text-to-image": ("picture", PICTURE),
+           "nano-banana-3": ("picture", PICTURE),
+           "happywan/video": ("clip", CLIP),
+           "minimax-h3/reference-to-video": ("clip", CLIP)}
+
+
+def longest(model):
+    """(the longest prompt we allow, the longest KIE takes), from the lists of Skills 66 and 67."""
+    for skill in ("66-kie-image", "67-kie-video"):
+        for row in json.loads((SKILL.parent / skill / "models.json").read_text("utf-8"))["models"]:
+            if row["canonical_model_id"] == model:
+                cap = row["vendor_hard_cap_chars"]
+                return row.get("owner_prompt_cap_chars") or cap, cap
+    raise LookupError(model)
+
+
+class LongestKie(FakeKie):
+    """Says how long a prompt may be, as KIE does: in the schema, or only in words. The stock fake
+    says nothing, and then the gate finds nothing to measure and lets every prompt through."""
+    in_words = False
+
+    def answer(self, method, path, body):
+        status, data, *more = super().answer(method, path, body)
+        if path.endswith("/schema"):
+            cap = longest(urllib.parse.unquote(path[len("/api/v1/models/"):-len("/schema")]))[1]
+            asks = data["data"]["openapi"]["paths"]["/api/v1/jobs/createTask"]["post"]["requestBody"][
+                "content"]["application/json"]["schema"]["properties"]["input"]
+            asks["properties"] = {"prompt": dict({"type": "string"}, **(
+                {"description": "Maximum %d characters" % cap} if self.in_words else {"maxLength": cap}))}
+        return (status, data, *more)
+
+
+@pytest.fixture
+def gated(studio, monkeypatch):
+    def build(lengths, in_words=False, test_off=None):
+        """A run with a prompt of every one of lengths(model) for every model, and the gate on."""
+        run = studio(kie_class=LongestKie)
+        run.kie.in_words = in_words
+        monkeypatch.delenv("KIE_PROMPT_POLICY_TEST_OFF")
+        if test_off is not None:
+            monkeypatch.setenv("KIE_PROMPT_POLICY_TEST_OFF", test_off)
+        run.asks = {}
+        for n, (model, (kind, _)) in enumerate(MADE_BY.items()):
+            for length in lengths(model):
+                name = "%s-%d-%d" % (kind, n, length)
+                run.asks[name] = {"model": model, "input": {
+                    "prompt": ("[%s] " % name).ljust(length, "x")}}
+        run.plan(*[(name, name.split("-")[0], {"request": ask}) for name, ask in run.asks.items()])
+        return run
+    return build
+
+
+def not_sent_once(run, end):
+    """Every item that did not leave exactly once, word for word, and land."""
+    sent = [(s["model"], s["input"]["prompt"]) for s in run.kie.sends]
+    return [name for name, ask in run.asks.items() if end.items[name]["status"] != "done"
+            or sent.count((ask["model"], ask["input"]["prompt"])) != 1]
+
+
+def why_not(run, end):
+    """{item: the code it was refused with}."""
+    return {name: (end.items[name].get("error") or "").split(":")[0] for name in run.asks}
+
+
+def other_skills_get(run):
+    """{item: the code} from an Adapter made directly from Skill 74, as every other skill makes it."""
+    adapter = sender._skill_74().__mro__[1](sleep=lambda s: None, now=run.clock.time)
+    return {name: (adapter.cmd_submit(json.loads(json.dumps(ask)))["error"] or {}).get("code")
+            for name, ask in run.asks.items()}
+
+
+@pytest.mark.parametrize("test_off", [None, "0"])
+def test_u12_f1_short_prompts_leave_with_the_gate_on(gated, monkeypatch, test_off):
+    run = gated(lambda model: MADE_BY[model][1], test_off=test_off)
+    assert not_sent_once(run, run.engine()) == [] and len(run.kie.sends) == len(run.asks) == 8
+
+    monkeypatch.delattr(sender._skill_74(), "_limits")                # the bug, planted again
+    broken = gated(lambda model: MADE_BY[model][1], test_off=test_off)
+    end = broken.engine()
+    assert not_sent_once(broken, end) == list(broken.asks) and broken.kie.sends == []
+    assert set(why_not(broken, end).values()) == {"prompt_below_floor"}
+
+
+@pytest.mark.parametrize("in_words", [False, True])
+def test_u12_f2_a_prompt_over_the_longest_length_is_still_refused(gated, in_words):
+    assert longest("gpt-image-2-6/sunburst-text-to-image")[0] == 20000            # the owner's cap
+    assert longest("minimax-h3/reference-to-video")[0] == 7000
+    over = gated(lambda model: [longest(model)[0] + 1], in_words)
+    told = why_not(over, over.engine())
+    assert over.kie.sends == [] and told == other_skills_get(over)    # the same code as for the others
+    assert set(told.values()) <= {"prompt_above_max"} | (set() if in_words else {"validation_failed"})
+
+    full = gated(lambda model: [longest(model)[0]], in_words)         # the cap itself did not move down
+    assert not_sent_once(full, full.engine()) == []
+
+
+def test_u12_f3_every_other_user_of_skill_74_keeps_the_shortest_length(gated):
+    run = gated(lambda model: MADE_BY[model][1])
+    assert other_skills_get(run) == dict.fromkeys(run.asks, "prompt_below_floor")
+    assert run.kie.sends == []
 
 
 # ── what else can happen to a paid job ──────────────────────────────────────
