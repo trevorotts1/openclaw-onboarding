@@ -1552,7 +1552,7 @@ def acquire(
                 rate_ok = rate_ok and (window_n + n) <= window_cap
             inflight_ok = (cfg["max_inflight"] is None
                            or st.inflight + n <= int(cfg["max_inflight"]))
-            if rate_ok and inflight_ok and has_turn:
+            if rate_ok and inflight_ok and (has_turn or shared):
                 if not (poll_ok or shared):
                     st.tokens -= n
                 st.inflight += n
@@ -1563,9 +1563,12 @@ def acquire(
                 # poll admissions bypassing the rate bucket are logged as
                 # their own event kind so they never consume the 10 s window
                 # budget that poll_counts_toward_rps=False promises to spare.
-                st.events.append((now, "acquire_poll" if poll_ok else "acquire", n))
-                if len(st.events) > 4000:  # bounded memory
-                    st.events = st.events[-2000:]
+                # A shared KIE admission stamps its window event below, when its
+                # counter turn lands, not here at asking time.
+                if has_turn:
+                    st.events.append((now, "acquire_poll" if poll_ok else "acquire", n))
+                    if len(st.events) > 4000:  # bounded memory
+                        st.events = st.events[-2000:]
                 _seq += 1
                 global _BINDING_SEQ
                 _BINDING_SEQ = max(_BINDING_SEQ, _seq)
@@ -1602,19 +1605,33 @@ def acquire(
             _store_write_state_snapshot(provider, _admit_snapshot)
             _store_record_lease(provider, lease, paid_task_id=None)
             _store_record_event(provider, _admit_event_kind, n)
-            _append_log(provider, _admit_event_kind, n, _admit_inflight)
             _persist_circuit({provider: {"day": _admit_snapshot["day"], "day_count": _admit_snapshot["day_count"], "updated_at": now, "base_revision": _circuit_revision_hint(provider)}})
+            if shared and not has_turn:
+                # The shared counter stamps its slot when the turn is taken, so every
+                # store write above happens before that stamp; after it, only the
+                # in-memory event row and the log line remain before the caller sends.
+                # Outside _lock: the wait for a turn can take seconds. A counter that
+                # cannot be used raises ImportError out of _kie_turn (fail closed).
+                try:
+                    all(_kie_turn(kind, front, key, sleep,
+                                  None if deadline is None else max(0.0, deadline - time.monotonic()))
+                        for _ in range(n))
+                except BaseException:
+                    with _lock:
+                        st = lease._state or _state_for(provider)
+                        if st.day == _admit_snapshot["day"] and not poll:
+                            st.day_count = max(0, st.day_count - n)
+                    release(lease)
+                    raise
+                with _lock:
+                    st = lease._state or _state_for(provider)
+                    stamp = time.time()
+                    lease.acquired_at = stamp
+                    st.events.append((stamp, _admit_event_kind, n))
+                    if len(st.events) > 4000:  # bounded memory
+                        st.events = st.events[-2000:]
+            _append_log(provider, _admit_event_kind, n, _admit_inflight)
             return lease
-        if shared and not has_turn and inflight_ok:
-            # Outside _lock: the wait for a turn can take seconds. A counter that
-            # cannot be used raises ImportError out of _kie_turn (fail closed).
-            got = all(
-                _kie_turn(kind, front, key, sleep,
-                          None if deadline is None else max(0.0, deadline - time.monotonic()))
-                for _ in range(n))
-            shared = shared and got
-            has_turn = True
-            continue
         # not admitted -- sleep a tick proportional to the deficit
         if deadline is not None and time.monotonic() >= deadline:
             raise GovernorTimeout(

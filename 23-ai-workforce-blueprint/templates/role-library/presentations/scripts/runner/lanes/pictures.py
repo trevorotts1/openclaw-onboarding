@@ -351,14 +351,16 @@ def _start(given, event, body, key, turn, open_tag) -> str:
         time.sleep(seconds)
 
     while True:
+        # Tag and submitting line before the turn: the counter stamps its slot when the
+        # turn is taken, so no disk write sits between that stamp and the POST.
+        tag = given.new_tag()
+        given.send("submitting", tag=tag, model=body["model"])
         try:
             lease = governor.acquire("kie", kind=turn, front=front, key=key, sleep=waiting)
         except Exception as exc:  # noqa: BLE001 -- no count, no start
             _fail("The picture line on this computer is not ready, so I sent nothing. I will try again.",
-                  detail=str(exc)[:300], wait_seconds=HOLD_WAIT_SECONDS)
+                  detail=str(exc)[:300], wait_seconds=HOLD_WAIT_SECONDS, tag=tag)
         try:
-            tag = given.new_tag()
-            given.send("submitting", tag=tag, model=body["model"])
             try:
                 task_id = bd.create_task(body, key)
             except bd.RateLimited:      # not started: back to the front of the line, however often it happens
