@@ -143,7 +143,8 @@ def dollars(price: dict, tokens_in: float, tokens_out: float, cached: float = 0)
 def cost_of(provider: str, settings: dict, usage: dict, when: datetime) -> float | None:
     """What one call cost: the provider's own figure when it gives one, else tokens times price."""
     if "provider_rule" in settings["providers"][provider]:
-        return usage.get("cost")
+        cost = usage.get("cost")
+        return round(cost, 6) if cost is not None else None
     if usage.get("prompt_tokens") is None or usage.get("completion_tokens") is None:
         return None
     cached = (usage.get("prompt_cache_hit_tokens")

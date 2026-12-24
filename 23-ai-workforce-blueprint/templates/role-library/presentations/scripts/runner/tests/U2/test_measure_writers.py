@@ -261,6 +261,15 @@ def test_own_cost_is_the_providers_figure_or_tokens_times_the_price_of_that_hour
     assert tool.cost_of("deepseek", settings, {}, wednesday(12)) is None
 
 
+def test_own_saved_cost_never_holds_more_than_six_decimals(tool, settings):
+    when = datetime(2026, 12, 23, 2, 30, tzinfo=timezone.utc)
+    assert tool.cost_of("openrouter", settings, {"cost": 10898415 / 10**9}, when) == 0.010898
+    assert tool.cost_of("openrouter", settings, {}, when) is None
+    saved = (HERE.parents[1] / "results" / "u2-writer-measure.json").read_text()
+    for figure in re.findall(r'"cost_usd": ([0-9.]+)', saved):
+        assert len(figure.split(".", 1)[1]) <= 6, figure
+
+
 def test_own_thinking_that_uses_all_the_room_is_not_a_whole_answer(tool, fake):
     fake.answers["deepseek", "max"] = [
         delta(reasoning_content="hm"), delta(finish="length", usage={

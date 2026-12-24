@@ -136,7 +136,7 @@
    "tokens_in": 2351,
    "tokens_out": 8586,
    "note": null,
-   "cost_usd": 0.010898415
+   "cost_usd": 0.010898
   },
   {
    "provider": "openrouter",
@@ -175,7 +175,7 @@
    "tokens_in": 2351,
    "tokens_out": 11721,
    "note": null,
-   "cost_usd": 0.014622795
+   "cost_usd": 0.014623
   },
   {
    "provider": "openrouter",
@@ -214,7 +214,7 @@
    "tokens_in": 2351,
    "tokens_out": 15557,
    "note": null,
-   "cost_usd": 0.019179963
+   "cost_usd": 0.01918
   }
  ],
  "cost_guesses": [
