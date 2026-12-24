@@ -1,6 +1,59 @@
 {
   "model_block": "suno-v6",
   "route": "KIE generate-music (Skill 68 / 74 market createTask), custom mode",
+  "song_sheet": {
+    "name": "the new song sheet (R-SONG-1 to R-SONG-7, engine/song.py)",
+    "route_model": "ai-music-api/generate",
+    "model": "V6_1",
+    "variety": 1,
+    "style_weight": 0.75,
+    "max_mode": false,
+    "custom_mode": true,
+    "instrumental": false,
+    "request": {"model": "V6_1", "variety": 1, "style_weight": 0.75, "max_mode": false, "custom_mode": true, "instrumental": false, "never_set": ["weirdness_constraint", "audio_weight", "persona_id", "persona_model"]},
+    "takes_wanted": 3,
+    "takes_per_request_from": "68-kie-audio/models.json suno-generate takes_per_request (start value 2); one request costs $0.06",
+    "style_rules": {
+      "max_chars": 200,
+      "must_be_a_comma_list": true,
+      "no_full_stop": true,
+      "forbidden_words": ["never", "must", "should", "the lead"],
+      "shape": "kind of music, feel, speed, 2 to 3 instruments, kind of voice",
+      "spoken_phrases": {"intro": "spoken word intro", "outro": "spoken word outro", "any": "spoken word"},
+      "rules": ["sound words only: no sentences, no orders", "what to keep out goes in negative_tags, never in the style box", "when the song has spoken parts, one short sound phrase is added"]
+    },
+    "negative_tags": {"rule": "phrases like 'no rap' are moved out of the style box into negative_tags by the builder; a comma list"},
+    "tags": {
+      "sung": ["Intro", "Verse 1", "Pre-Chorus", "Chorus", "Bridge", "Outro", "End"],
+      "spoken": ["Spoken Intro", "Spoken Verse", "Spoken Bridge", "Spoken Outro"],
+      "numbered": ["Verse N", "Spoken Verse N"],
+      "max_chars": 16,
+      "forbidden_chars": [":", "(", ")"],
+      "rules": ["short and plain; every tag says how its part is delivered", "sung parts use a plain name, spoken parts put the word Spoken first", "nothing else inside brackets", "the chorus is always sung"]
+    },
+    "lines": {
+      "sung_syllables": {"min": 6, "max": 12},
+      "rhyme": "welcome but not forced",
+      "min_inner_hyphens_refused": 2,
+      "chorus": "written out in full each time",
+      "spoken_words_max": 20,
+      "spoken_rule": "plain sentences the way a person talks, no rhyme needed",
+      "rules": ["sung lines: 6 to 12 syllables, no stretched spellings (ri-i-ise), the chorus written out in full each time", "spoken lines: 20 words or fewer each"]
+    },
+    "budget": {
+      "words_per_second": {"sung": 2, "spoken": 2.5},
+      "chorus_count": [{"max_seconds": 90, "count": 2}, {"max_seconds": 180, "count": 3}, {"max_seconds": null, "count": 4}],
+      "rule": "about 2 words per second of sung time and about 2.5 words per second of spoken time; chorus count: 2 for 60 to 90 seconds, 3 for 2 to 3 minutes, 4 above"
+    },
+    "delivery_map": {
+      "path": "sound/delivery.json",
+      "takes_path": "sound/takes.json",
+      "deliveries": ["spoken", "sung"],
+      "fields": ["name", "delivery", "lines", "planned_seconds"],
+      "rules": ["each part of the song, in order, with its name, spoken or sung, its lines, and its planned seconds", "a part is all spoken or all sung, never mixed inside one part", "the chorus is always sung", "every part in the request has exactly one delivery in the map", "every spoken part has a Spoken tag and every sung part a plain tag", "the tag on each part, the way the lines are written and one sound phrase in the style box must agree"]
+    }
+  },
+  "song_sheet_note": "engine/song.py reads song_sheet only. kie_params, tag_grammar, cue_vocabulary, lyric_line_rules and hook_formula below stay for the old flow (suno_recipe.py) while the U40 switch is off; U40 retires the old flow.",
   "kie_params": {"model": "V6", "custom_mode": true, "instrumental": false, "style_weight": 0.75, "weirdness_constraint": 0.3, "variety": 0, "vocal_gender": "per brief (m|f)", "duration": "delivered seconds (L-2); G9 headroom question is open decision 3 in file 18"},
   "never_set": ["audio_weight", "persona_id", "persona_model"],
   "fields": {
