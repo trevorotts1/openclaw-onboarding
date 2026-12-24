@@ -734,6 +734,24 @@ def test_u24a_a4_r_err_4_no_client_sentence_is_typed_in_the_engine(install):
     assert typed_sentences("writers.py", 'CHECK_SYSTEM = "You check one item."') == []
 
 
+@pytest.mark.parametrize("price, words", [
+    (0.75, LINES["songs-again-cost"][0]), (None, LINES["songs-again-no-price"][0])])
+def test_u24a_a4_r_err_4_the_money_question_about_songs_reads_as_it_did(
+        install, tmp_path, monkeypatch, price, words):
+    """One song request with two tries left, a limit of $20 and $19.99 of it spent."""
+    from engine import delivery_check, ladder, timings
+    source = {"id": "song-01", "status": "landed", "remade": 0}
+    run = install["ledger"].start(tmp_path / "run", {"spend_limit_usd": 20}, [
+        {"id": "bible", "kind": "text", "note": ""}])
+    monkeypatch.setattr(timings, "_songs", lambda run: [source])
+    monkeypatch.setattr(ladder, "spent_usd", lambda run: 19.99)
+    monkeypatch.setattr(delivery_check, "_price", lambda run, source: price)
+    assert delivery_check.DeliveryCheck()._may_pay(run, source) is None        # it waits for the client
+    card = run.decisions[delivery_check.MONEY]
+    assert card["ask"] == words and card["recommended"] is None
+    assert [o.get("note") for o in card["options"]] == [None, LINES["songs-as-is"][0]]
+
+
 def test_u24a_a4_r_err_4_same_message_in_every_place_and_every_error_exit(
         install, tmp_path, monkeypatch):
     skill, factory = install["skill"], install["factory"]
