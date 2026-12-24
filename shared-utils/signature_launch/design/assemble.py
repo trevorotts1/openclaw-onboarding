@@ -380,6 +380,7 @@ def _style_text(resolution, font_map):
 
 # ---- pictures ------------------------------------------------------------------------------------
 _IMG_TAG = re.compile(r"<img\b[^>]*>", re.I)
+_SECTION_TAG = re.compile(r"<section\b[^>]*>", re.I)
 _ATTR = re.compile(r"""([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 
@@ -460,12 +461,15 @@ def enrich_pictures(text, slots, raw_entries, where):
         if not slot_id:
             raise BuildError("%s: a picture has no data-image-slot" % where)
         if slot_id == DRAWN_FIELD:
-            return ('<div class="%s sl-field-drawn" data-treatment="band-light-field" aria-hidden="true"></div>'
-                    % html.escape(got["class"], quote=True))
+            return '<div class="%s sl-field-drawn" aria-hidden="true"></div>' % html.escape(got["class"], quote=True)
         if slot_id not in slots or slot_id not in raw_entries:
             raise BuildError("%s: picture slot %s is not in the image map" % (where, slot_id))
         return _picture_html(slot_id, raw_entries[slot_id], slots[slot_id], tag)
-    return _IMG_TAG.sub(replace, text)
+    text = _IMG_TAG.sub(replace, text)
+    # The page check reads a band's treatment on a picture or on the section itself, and a drawn field is no picture.
+    if "sl-field-drawn" in text and 'data-treatment="band-light-field"' not in _SECTION_TAG.search(text)[0]:
+        text = text.replace("<section ", '<section data-treatment="band-light-field" ', 1)
+    return text
 
 
 # ---- reading what the section designs declare ------------------------------------------------------
@@ -800,7 +804,7 @@ def page_rows(paste_ready):
         declared = []
         has_image = False
         for kid in section.descendants():
-            if kid.tag != "img" and "sl-field-drawn" not in kid.attrs.get("class", "").split():
+            if kid.tag != "img":
                 continue
             has_image = True
             treatment = kid.treatment()

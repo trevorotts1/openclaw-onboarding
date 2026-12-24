@@ -144,7 +144,7 @@ def rules(css):
     return found
 
 
-KEYWORDS = set("""grid block none auto calc minmax repeat relative absolute start end center solid thin round cover pointer
+KEYWORDS = set("""grid contents block none auto calc minmax repeat relative absolute start end center solid thin round cover pointer
 border-box break-word polygon currentColor inherit""".split())
 LENGTHS = re.compile(r"(font-size|line-height|letter-spacing|gap|(padding|margin|inset|border)\b.*|(max-|min-)?(width|height)"
                      r"|box-shadow)$")

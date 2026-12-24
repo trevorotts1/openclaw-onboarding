@@ -1,6 +1,6 @@
-"""Every layout, in both copy forms, in a real browser: the light field the builder draws passes Skill 71's own light field check at
-every width of the page check, and with UFA_FACES (a folder of typeface files named as Google Fonts names the family, such as
-Lora.ttf) the lines of each typeface stay within the line length check. Needs Playwright and UFA_HEADLESS_SHELL (a headless
+"""Every layout, in both copy forms, in a real browser: each passes Skill 71's own layout and composition checks with the light fields
+the builder draws, and with UFA_FACES (a folder of typeface files named as Google Fonts names the family, such as Lora.ttf) the
+lines of each typeface stay within the line length check. Needs Playwright and UFA_HEADLESS_SHELL (a headless
 Chromium). Played: the pictures, and Google Fonts."""
 import importlib.util
 import io
@@ -78,19 +78,23 @@ class LayoutsInABrowser(unittest.TestCase):
                 context.close()
             browser.close()
 
-    def test_every_layouts_light_field_passes_the_page_check(self):
-        refused, seen = [], []
+    def test_every_layout_passes_the_page_checks_of_its_layout(self):
+        refused, drawn = [], []
 
-        def look(page, address, name):
-            for width in validate_page.DEFAULT_WIDTHS:
-                page.set_viewport_size({"width": width, "height": 800})
-                page.goto(address)
-                page.evaluate("document.querySelectorAll('[data-treatment]:not([data-treatment=band-light-field])').forEach(one => one.removeAttribute('data-treatment'))")
-                seen.append(page.locator(".sl-field-drawn").count())
-                refused.extend(f"{name} {width}: {line}" for line in validate_page.composition_pixel_failures(page) if "band-light-field" in line)
+        def look(page, address, name):  # validate_page.py's own checks 10 and composition, at the width it asks them
+            brand = json.loads((Path(address.removeprefix("file://")).parents[1] / "private/brand.json").read_text())
+            style = json.loads((Path(address.removeprefix("file://")).parents[1] / "intake.json").read_text())["design_style"]
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.goto(address)
+            page.evaluate("document.fonts.ready.then(() => true)")
+            drawn.append(page.locator(".sl-field-drawn").count())
+            seen = page.evaluate(validate_page.LAYOUT_JS)
+            found = validate_page.compute_layout_metrics(seen, validate_page.load_layout_thresholds(brand), reference_width=1440)["failures"]
+            found += made.composition.page_failures(seen, made.composition.composition_cues(brand, style))
+            refused.extend(f"{name}: {line}" for line in found + validate_page.composition_pixel_failures(page))
 
-        self.each_page(look)
-        self.assertGreater(sum(seen), 40)
+        self.each_page(look, FACES[:1] or (None,))
+        self.assertEqual(sum(drawn), 34)
         self.assertEqual(refused, [])
 
     @unittest.skipUnless(FACES, "needs UFA_FACES")
