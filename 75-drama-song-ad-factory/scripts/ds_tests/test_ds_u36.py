@@ -44,6 +44,7 @@ import tempfile
 import time
 import wave
 from array import array
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -596,7 +597,9 @@ def test_u36_a3_r_lip_3_one_bad_line_is_one_omnihuman_job_and_the_join_shows_it(
     colours = frame_colours(video_file)
     first, last = lipsync._frame(3.0), lipsync._frame(4.2)
     assert colours[first - 1] == "red" and colours[last] == "red"
-    assert set(colours[first:last]) == {"blue"}
+    wrong = [n for n in range(first, last) if n >= len(colours) or colours[n] != "blue"]
+    assert not wrong, "frames %s inside the line (frames %d-%d) are not the repaired mouth" % (
+        wrong, first, last - 1)
     assert set(colours[:first]) == {"red"} and set(colours[last:]) == {"red"}
     # the master sound is never touched, and the video maker's own file is kept beside the copy
     assert (run.folder / "sound" / "master.wav").read_bytes() == master_before
@@ -615,6 +618,76 @@ def test_u36_a3_r_lip_3_one_bad_line_is_one_omnihuman_job_and_the_join_shows_it(
     assert joined == "320,320"
 
 
+def _exact_video(path, frames, colour):
+    """A clip of exactly `frames` frames of one colour, as bytes on disk."""
+    subprocess.run(eyes.FFMPEG + ["-v", "error", "-y", "-f", "lavfi", "-i",
+                                  "color=c=%s:s=%dx%d:r=24" % (colour, W, H), "-frames:v", str(frames),
+                                  "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast",
+                                  "-crf", "30", str(path)], check=True)
+    return path
+
+
+def _on_frame(second):
+    """The frame a second is on, worked out with whole fractions (as test_ds_u37 counts)."""
+    return math.floor(Fraction(str(second)) * 24 + Fraction(1, 2))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("base,first,count,repair", [
+    (120, 72, 29, 144),     # the line of the test above: 3.0-4.2 s, a long repair trimmed to it
+    (120, 0, 29, 29),       # a line at the very start of the piece
+    (120, 91, 29, 29),      # a line at the very end of the piece
+    (120, 8, 4, 4),         # thirds of a second: 1/3 s for 1/6 s
+    (120, 16, 8, 7),        # two thirds, and the repair one frame shorter than the line
+    (120, 72, 29, 28),      # the repaired clip one frame shorter than the line
+    (120, 10, 1, 1),        # a one-frame line
+    (120, 119, 1, 1),       # a one-frame line on the last frame
+])
+def test_u36_a3_the_insert_covers_exactly_the_line_frames(tmp_path, monkeypatch, base, first, count, repair):
+    """R-LIP-3 on frame borders: _insert puts the repair on every frame of the line and the first
+    video on every other frame, whatever the repair's own length. Line times are the 3-decimal
+    seconds _lines writes; the frame they mean is counted here with fractions, not lipsync._frame."""
+    monkeypatch.setattr(meter.METER, "program", lambda pid: None)
+    start_s, end_s = round(first / 24, 3), round((first + count) / 24, 3)
+    assert (_on_frame(start_s), _on_frame(end_s)) == (first, first + count)
+    clip = {"id": "clip-01", "kind": "clip", "waits_for": ["prompt-clip-01"],
+            "file": str(_exact_video(tmp_path / "base.mp4", base, "red"))}
+    item = {"id": "repair-clip-01-02", "kind": "repair", "clip": "clip-01",
+            "file": str(_exact_video(tmp_path / "blue.mp4", repair, "blue")),
+            "mouth_line": {"line": 2, "name": "TASHA", "start_s": start_s, "end_s": end_s}}
+    folder = tmp_path / "run"
+
+    class Run:
+        def __init__(self):
+            self.folder = folder
+            self.items = {"clip-01": clip, item["id"]: item,
+                          "prompt-clip-01": {"id": "prompt-clip-01", "kind": "prompt"}}
+
+        def _write(self, rows):
+            for row in rows:
+                if row.get("event") == "note" and row.get("item") == "clip-01":
+                    clip.update({k: v for k, v in row.items() if k not in ("event", "item")})
+
+        def note(self, name, **facts):
+            self.items[name].update(facts)
+
+        def clock(self):
+            return 0.0
+
+    run = Run()
+    lipsync._insert(run, "clip-01", {"pieces": [{"start": 0.0, "ask_s": 0.0, "end": base / 24}]})
+    assert clip["file"].endswith("with-lines.mp4"), "the insert was not made: %s" % clip.get("error")
+    assert clip["inserts"] == [{"repair": item["id"], "start_s": round(first / 24, 3),
+                                "length_s": round(count / 24, 3)}]
+    colours = frame_colours(clip["file"])
+    last = first + count
+    wrong = [n for n in range(base) if n >= len(colours)
+             or colours[n] != ("blue" if first <= n < last else "red")]
+    assert len(colours) == base, "the copy has %d frames, not %d" % (len(colours), base)
+    assert not wrong, "frames %s are wrong: blue wanted on frames %d-%d, red elsewhere" % (
+        wrong, first, last - 1)
+
+
 def test_u36_a3_r_lip_3_the_insert_takes_the_video_size_and_no_720_is_typed():
     """R-LIP-3: OmniHuman makes 720P; the insert is scaled to the video's own size."""
     source = Path(lipsync.__file__).read_text(encoding="utf-8")
@@ -622,6 +695,7 @@ def test_u36_a3_r_lip_3_the_insert_takes_the_video_size_and_no_720_is_typed():
     stream = lipsync._stream(1, 10, (1920, 1080), "")
     assert "scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos," in stream
     assert "crop=w=1920:h=1080" in stream and "format=yuv420p" in stream
+    assert "settb=1/24,setpts=N" in stream      # frames by number, not by a timebase's seconds
     small = lipsync._stream(1, 10, (320, 240), "")
     assert "scale=320:240:force_original_aspect_ratio=increase" in small
     # the maker's own numbers come from the model list, never typed in
