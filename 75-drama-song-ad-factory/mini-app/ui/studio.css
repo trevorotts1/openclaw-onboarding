@@ -146,6 +146,7 @@ p  { margin: 0 0 14px; }
 .steps-nav button {
   font: inherit;
   font-size: 14px;
+  min-height: 44px;
   padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -203,6 +204,7 @@ p  { margin: 0 0 14px; }
   background: var(--primary);
   color: var(--primary-ink);
   cursor: pointer;
+  min-height: 44px;
 }
 .btn:hover { background: var(--primary-deep); }
 .btn.secondary {
@@ -272,3 +274,22 @@ p  { margin: 0 0 14px; }
 textarea, input[type="text"] { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line);
   border-radius: 10px; background: var(--surface); color: var(--ink); }
 .inline-note { color: var(--warn-ink); font-size: 15px; margin: 6px 0 0; }
+
+/* ── U19: the 16-question card ───────────────────────────────────────────── */
+/* The one-tap green button: the ink of "ok" on its own background, 4.5:1. */
+.btn.go { background: var(--ok-bg); color: var(--ok-ink); border: 2px solid var(--ok-ink); }
+.btn.go:hover { background: var(--surface); }
+.part { margin: 0; color: var(--ink-soft); font-weight: 600; }
+.running { font-weight: 600; }
+.options, .options > *, .option > * { min-width: 0; }   /* one column at 360 px: long words wrap */
+.option { min-height: 44px; overflow-wrap: anywhere; }
+.option .tag { color: var(--ok-ink); font-weight: 600; }
+.options .label { font-weight: 600; margin: 8px 0 0; }
+.sample { display: block; width: 100%; border-radius: 12px; }
+.sample[hidden] { display: none; }
+.person { display: grid; gap: 8px; }
+.person .panel { padding: 0; }
+textarea, input[type="text"], input[type="file"] { min-height: 44px; max-width: 100%; }
+details > summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-weight: 600; }
+details[open] { display: grid; gap: 10px; }
+@media (max-width: 480px) { .actions { display: grid; } }
