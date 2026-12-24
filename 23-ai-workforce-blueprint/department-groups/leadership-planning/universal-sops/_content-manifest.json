@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-23T20:15:19Z",
+  "generated_at": "2026-12-24T01:53:03Z",
   "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -145,8 +145,8 @@
       "bytes": 2387
     },
     "fb-ad-craft/SOP-FBAD-06-IMAGE-PROMPTS.md": {
-      "sha256": "5eb422bdff9b86e67b7d9678b6e0cc56e369edb52e22f3aea7f4cc09dde74631",
-      "bytes": 6919
+      "sha256": "f413a835ced6daae88cf95dac3151154e5fdd44b83ffa9bbf8810d84a8b6b7eb",
+      "bytes": 7164
     },
     "fb-ad-craft/SOP-FBAD-07-TARGETING.md": {
       "sha256": "8a53df23a821d3558bb88d647a73e025f45d69dbf2981abd166375b91e4d132c",

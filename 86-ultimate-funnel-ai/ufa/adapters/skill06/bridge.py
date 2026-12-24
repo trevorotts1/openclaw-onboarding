@@ -23,6 +23,9 @@ import json, os, sys
 def _upload(a):
     import urllib.request, ghl_media
     path, location_id, name = a["path"], a["location_id"], a["name"]
+    own = (os.environ.get("GOHIGHLEVEL_LOCATION_ID") or os.environ.get("GHL_LOCATION_ID") or "").strip()
+    if own and own != location_id:
+        raise ValueError("the media setting belongs to another location")
     pit = ghl_media.resolve_location_pit()
     if ghl_media.verify_png(path):
         res = ghl_media.upload_media(path, location_id, name, pit)

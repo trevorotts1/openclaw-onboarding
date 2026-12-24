@@ -217,13 +217,12 @@ class TestPromptBandAndModelMaximum(unittest.TestCase):
         self.assertEqual([], support.calls(built.fake, 74, "submit"))
         self.assertEqual([], jobs(built))
 
-    def test_a_thin_scaffold_is_refused_never_padded(self):
+    def test_without_skill48s_prompt_nothing_is_ordered(self):
         built = support.World("works", seed=False, brief=False)
         self.addCleanup(built.close)
         result = built.module.handle(make())
-        self.assertEqual("failed", result["state"])
-        self.assertIn("below the 16000-char floor", result["message"])
-        self.assertIn("never padding", result["message"])
+        self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
+        self.assertIn("prompts[].text", result["recovery_action"])
         self.assertEqual([], support.calls(built.fake, 74, "submit"))
         self.assertEqual([], jobs(built))
 
