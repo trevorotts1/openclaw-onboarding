@@ -7,7 +7,8 @@
     python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 
 The first command builds `ufa.campaign.composition.compose()`, makes the Command with `commands/doors.py` command_for
-(door 'chat'), gives it to `engine.dispatcher.submit` and prints the Result as one JSON line. An action that needs no
+(door 'chat'), gives it to `engine.door.submit` (the dispatcher here, or the app when this company's app is on) and
+prints the Result as one JSON line. An action that needs no
 campaign yet (campaign.start) works without --run. The other four words are each carried out by their own file,
 imported only when the word is given; run.py holds no logic for them. Exit 0: done or waiting. 3: refused, or the
 request was not one this script can send. 4: failed, or any outcome that is not known to be done.
@@ -107,7 +108,7 @@ def default_target(action, run_id, inputs):
 
 
 def make(engine, options):
-    """(the Dispatcher, the one Command, a Result already known when nothing may be sent)."""
+    """(the door, the one Command, a Result already known when nothing may be sent)."""
     store, client = engine.store, options.client
     inputs = read("--inputs-file", options.inputs_file)
     named = read("--target-file", options.target_file) if options.target_file else None
@@ -122,28 +123,30 @@ def make(engine, options):
         if len(campaigns) > 1:
             raise Said(f"this client has {len(campaigns)} campaigns; give one with --run")
         campaign, run_id = (campaigns[0], campaigns[0]["run_id"]) if campaigns else (None, "run-new")
-    if campaign is None and options.action != "campaign.start":
-        raise Said("There is no such campaign.")
     bindings = store.find(client, "binding")
     binding = bindings[0] if len(bindings) == 1 else None
+    # With the app on, the app holds the campaign and the account, so what this box lacks refuses nothing.
+    app_on = (campaign is None or binding is None) and engine.door.app_on(client, run_id=run_id)
+    if campaign is None and options.action != "campaign.start" and not (app_on and options.run):
+        raise Said("There is no such campaign.")
     request_key = f"request:{uuid.uuid4().hex}"
     if campaign is not None:
         command = doors.command_for(
             store, client, run_id, binding_id=binding["binding_id"] if binding else "not-found", principal={**AGENT, "id": options.agent},
             source_channel="chat", request_key=request_key, action=options.action, inputs=inputs,
             target=named or default_target(options.action, run_id, inputs), approval_refs=options.approval, origin={"door": "chat"})
-        if binding is None:
-            return engine.dispatcher, command, engine.dispatcher.refuse(
+        if binding is None and not app_on:
+            return engine.door, command, engine.dispatcher.refuse(
                 command, "missing_prerequisite", "This client's one account is not connected clearly, so nothing was done.",
                 "Connect this client's account first.")
-        return engine.dispatcher, command, None
+        return engine.door, command, None
     command = records.new(
         "command", client_id=client, workspace_id=binding["workspace_id"] if binding else client,
         location_id=binding["location_id"] if binding else "not-connected", run_id=run_id, command_id=f"command:{uuid.uuid4().hex}",
         request_key=request_key, source_channel="chat", principal={**AGENT, "id": options.agent}, binding_id=binding["binding_id"] if binding else "not-found",
-        action=options.action, target=named or {"kind": "campaign", "id": run_id}, expected_revision=0, inputs=inputs,
+        action=options.action, target=named or default_target(options.action, run_id, inputs), expected_revision=0, inputs=inputs,
         approval_refs=options.approval, origin={"door": "chat"})
-    return engine.dispatcher, command, None
+    return engine.door, command, None
 
 
 def main(argv=None, compose=None):
@@ -155,8 +158,8 @@ def main(argv=None, compose=None):
         options = parse(argv)
         if compose is None:
             from ufa.campaign.composition import compose
-        dispatcher, command, known = make(compose(), options)
-        result = known if known is not None else dispatcher.submit(command)
+        door, command, known = make(compose(), options)
+        result = known if known is not None else door.as_result(command, door.submit(command))
     except Said as why:
         print(f"Refused: {why}", file=sys.stderr)
         return 3

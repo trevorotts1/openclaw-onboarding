@@ -33,6 +33,7 @@ from ufa.campaign.stages.reporter import StageReporter
 from ufa.campaign.workorders.work_orders import WorkOrders
 from ufa.core.authority import Authority
 from ufa.core.store import Store
+from ufa.doors.cloud import CloudDoor
 from ufa.experiments.assignment import numbers
 from ufa.experiments.assignment.assignment import FollowUpAssignment
 from ufa.experiments.assignment.chooser import Chooser
@@ -194,6 +195,8 @@ class Engine:
         self.scheduler = DailyImport(host=host, store=store, recovery=self.recovery, reconciliation=self.reconciliation,
                                      reports=self.reports, approvals=self.approvals, report_delivery=self.report_delivery, now=now,
                                      counting=self.counting, move=self.move)
+        self.door = self.dispatcher.door = CloudDoor(dispatcher=self.dispatcher, access=self.access, host=host,
+                                                     scheduler=self.scheduler, now=now, move=self.move)
 
     def started_at_of(self, experiment):
         """When this test's split started (F42 writes it as the split starts), or None."""
@@ -227,5 +230,5 @@ def dispatcher_for(client_id):
 
 
 def scheduler():
-    """What the tick script runs (F50)."""
-    return compose().scheduler
+    """What the tick script runs (F50): the scheduler behind the cloud door, which ticks nothing with the app on."""
+    return compose().door
