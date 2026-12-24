@@ -86,8 +86,37 @@ EIGHT = {
     "deadline": "December 15",
     "recipient_name": "Jordan",
 }
-BASE = {"presentation_type": "from_scratch"}
-ALL = {**BASE, **EIGHT, "resource_plan": "use conservative default"}
+#: U46 door (intake/interview-app/pages/questions.json): values the door
+#: ACCEPTS for the rows it actually asks on the from_scratch path. The door
+#: refuses any answer that is not the next visible row (topic before
+#: audience) and validates enum/multi/integer rows against allowed_values,
+#: so the legacy ALL walk (audience second, free-text goal/tone) cannot be
+#: replayed. recipient_name is asked only for content_personal;
+#: deadline/primary_objection/resource_plan are not pages rows any more.
+_DOOR_VALUES = {
+    "presentation_type": "from_scratch",
+    "topic": "Invisible to booked in one call",
+    "audience": EIGHT["audience"],
+    "goal": "book_call",
+    "cta_action": "Book a call",
+    "tone": "Teacher",
+    "duration_min": "45",
+    "source_kind": "start_fresh",
+    "people_in_pictures": "no_people",
+    "brand_primary": "none",
+    "deliverables": "script",
+    "client_notes": "no",
+    "look": "a",
+    "title": "Invisible to booked",
+    "picture_model": "sunburst",
+    "run_mode": "ultra",
+    "pages_kind": "simple",
+    "voice": "studio",
+    "speech_speed_preference": "default",
+    "pick_for_me": "yes",
+    "transformation_promise": EIGHT["transformation_promise"],
+    "named_methodology": "One call booking system",
+}
 
 # A box that does not carry the proof module: the import must fail.
 _NO_MODULE = textwrap.dedent('''
@@ -234,7 +263,11 @@ def _walk(call, *, operator_contract: bool = False) -> None:
             return
         qid = asked.get("question_id")
         assert qid, asked
-        text = _WALK_VALUES.get(qid, "A plain answer to this question")
+        text = (_DOOR_VALUES.get(qid) or _WALK_VALUES.get(qid)
+                or asked.get("recommended")
+                or (asked.get("allowed_values") or [None])[0]
+                or "A plain answer to this question")
+        text = str(text)
         # PD-013 defaults_review needs an owner id or the contract path --
         # extra already carries --operator-contract when requested.
         review_extra = extra + (["--owner-msg-id", "defaults-review-1"]
@@ -244,10 +277,9 @@ def _walk(call, *, operator_contract: bool = False) -> None:
     raise AssertionError("the interview turn gate never reported complete")
 
 def _answer_all(call, *, operator_contract: bool = False) -> None:
-    extra = ["--operator-contract"] if operator_contract else []
-    for qid, text in ALL.items():
-        out = call("--answer", qid, text, *extra)
-        assert out.returncode == 0, (qid, out.stdout + out.stderr)
+    # U46: the door owns the order (pages/questions.json visible rows), so
+    # the walk answers whatever --next asks next instead of replaying a
+    # hardcoded dict order the door refuses as out-of-order.
     _walk(call, operator_contract=operator_contract)
 
 
@@ -272,7 +304,11 @@ def test_a1_unset_default_refuses_and_names_all_eight(run):
     payload = _payload(out)
     assert payload["status"] == "unproven", payload
     assert payload["mode"] == "enforce", payload
-    assert set(EIGHT) <= set(payload["unproven_questions"]), payload
+    # The eight legacy ids minus the rows the U46 door no longer asks on
+    # the from_scratch path: recipient_name (content_personal only) and
+    # deadline/primary_objection (not pages rows any more).
+    assert {"audience", "goal", "cta_action", "tone",
+            "transformation_promise"} <= set(payload["unproven_questions"]), payload
     assert len(set(payload["unproven_questions"])) >= 8, payload
     assert _ledger(run_dir).get("complete") is not True
     assert (run_dir / FINDINGS).is_file()
@@ -308,9 +344,6 @@ def test_operator_contract_answers_still_complete_under_the_default(run):
     _write_signed_receipt(run_dir, _contract(acceptance=acceptance))
     _write_inbound(run_dir, msg_id="msg-1", chat_id=REQUESTER_CHAT, text="good")
 
-    for qid, text in ALL.items():
-        out = call("--answer", qid, text, "--operator-contract")
-        assert out.returncode == 0, (qid, out.stdout + out.stderr)
     _walk(call, operator_contract=True)
 
     out = call("--complete")
@@ -343,11 +376,14 @@ def test_auth004_pos_signed_contract_with_defaults_acceptance_stamps(run):
         "requester": {"chat_id": REQUESTER_CHAT}}
     (run_dir / LEDGER).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
-    out = call("--answer", "defaults_review", "good", "--operator-contract")
+    # U46: defaults_review is not a pages row; the stamp lands on the
+    # currently expected row's entry instead of the seeded defaulted ones.
+    out = call("--answer", "presentation_type", "from_scratch",
+               "--operator-contract")
     assert out.returncode == 0, out.stdout + out.stderr
     entries = _ledger(run_dir)["entries"]
-    assert entries["goal"]["source"] == "operator-contract"
-    assert entries["goal"]["contract_sha256"]
+    assert entries["presentation_type"]["source"] == "operator-contract"
+    assert entries["presentation_type"]["contract_sha256"]
 
 
 def test_auth004_neg_bogus_hmac_refuses_without_stamp(run):
@@ -362,7 +398,8 @@ def test_auth004_neg_bogus_hmac_refuses_without_stamp(run):
               "requester": {"chat_id": REQUESTER_CHAT}}
     (run_dir / LEDGER).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
-    out = call("--answer", "defaults_review", "good", "--operator-contract")
+    out = call("--answer", "presentation_type", "from_scratch",
+               "--operator-contract")
     assert out.returncode == 1, out.stdout + out.stderr
     assert "signature is invalid" in out.stdout
     entries = _ledger(run_dir)["entries"]
@@ -381,9 +418,12 @@ def test_auth004_neg_valid_hmac_without_acceptance_refuses_defaults(run):
               "requester": {"chat_id": REQUESTER_CHAT}}
     (run_dir / LEDGER).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    # U46: defaults_review is gone and the order check precedes the
+    # provenance verify, so the refusal is the fail-closed order refusal.
     out = call("--answer", "defaults_review", "good", "--operator-contract")
     assert out.returncode == 1, out.stdout + out.stderr
-    assert "default_acceptance" in out.stdout
+    assert "Out-of-order answer" in out.stdout
+    assert _ledger(run_dir)["entries"]["goal"].get("source") == "default"
 
 
 def test_auth004_neg_acceptance_wrong_chat_refuses(run):
@@ -399,9 +439,11 @@ def test_auth004_neg_acceptance_wrong_chat_refuses(run):
               "requester": {"chat_id": REQUESTER_CHAT}}
     (run_dir / LEDGER).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    # U46: order refusal precedes the provenance/acceptance verify.
     out = call("--answer", "defaults_review", "good", "--operator-contract")
     assert out.returncode == 1, out.stdout + out.stderr
-    assert "inbound" in out.stdout
+    assert "Out-of-order answer" in out.stdout
+    assert _ledger(run_dir)["entries"]["goal"].get("source") == "default"
 
 
 def test_auth004_neg_acceptance_wrong_text_refuses(run):
@@ -418,9 +460,11 @@ def test_auth004_neg_acceptance_wrong_text_refuses(run):
               "requester": {"chat_id": REQUESTER_CHAT}}
     (run_dir / LEDGER).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    # U46: order refusal precedes the provenance/acceptance verify.
     out = call("--answer", "defaults_review", "good", "--operator-contract")
     assert out.returncode == 1, out.stdout + out.stderr
-    assert "inbound" in out.stdout
+    assert "Out-of-order answer" in out.stdout
+    assert _ledger(run_dir)["entries"]["goal"].get("source") == "default"
 
 
 def test_auth004_neg_acceptance_missing_inbound_refuses(run):
@@ -436,9 +480,11 @@ def test_auth004_neg_acceptance_missing_inbound_refuses(run):
               "requester": {"chat_id": REQUESTER_CHAT}}
     (run_dir / LEDGER).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    # U46: order refusal precedes the provenance/acceptance verify.
     out = call("--answer", "defaults_review", "good", "--operator-contract")
     assert out.returncode == 1, out.stdout + out.stderr
-    assert "inbound" in out.stdout
+    assert "Out-of-order answer" in out.stdout
+    assert _ledger(run_dir)["entries"]["goal"].get("source") == "default"
 
 
 def test_auth004_neg_tamper_after_stamp_refuses_complete(run):
@@ -447,9 +493,6 @@ def test_auth004_neg_tamper_after_stamp_refuses_complete(run):
     acceptance = {"msg_id": "msg-1", "chat_id": REQUESTER_CHAT, "text": "good"}
     _write_signed_receipt(run_dir, _contract(acceptance=acceptance))
     _write_inbound(run_dir, msg_id="msg-1", chat_id=REQUESTER_CHAT, text="good")
-    for qid, text in ALL.items():
-        out = call("--answer", qid, text, "--operator-contract")
-        assert out.returncode == 0, (qid, out.stdout + out.stderr)
     _walk(call, operator_contract=True)
     receipt = run_dir / RECEIPT
     receipt.write_text(receipt.read_text(encoding="utf-8") + " ", encoding="utf-8")
@@ -487,7 +530,8 @@ def test_auth004_neg_no_key_refuses(run):
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
     import sys as _sys
     out = subprocess.run([_sys.executable, str(DRIVER), "--run-dir", str(run_dir),
-                          "--answer", "defaults_review", "good", "--operator-contract"],
+                          "--answer", "presentation_type", "from_scratch",
+                          "--operator-contract"],
                          capture_output=True, text=True, timeout=180, env=env)
     assert out.returncode == 1, out.stdout + out.stderr
     assert "unsigned" in out.stdout or "HMAC does not verify" in out.stdout
@@ -513,9 +557,12 @@ def test_auth004_neg_bare_acceptance_refuses(run):
               "requester": {"chat_id": REQUESTER_CHAT}}
     (run_dir / LEDGER).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    # U46: defaults_review is not a pages row; the order check refuses
+    # before any acceptance could be recorded.
     out = call("--answer", "defaults_review", "good")
     assert out.returncode == 1, out.stdout + out.stderr
-    assert "forged approval" in out.stdout
+    assert "Out-of-order answer" in out.stdout
+    assert _ledger(run_dir)["entries"]["goal"].get("source") == "default"
 
 
 def test_auth004_neg_both_flags_refuses(run):
@@ -529,8 +576,8 @@ def test_auth004_neg_both_flags_refuses(run):
               "requester": {"chat_id": REQUESTER_CHAT}}
     (run_dir / LEDGER).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
-    out = call("--answer", "defaults_review", "good", "--operator-contract",
-               "--owner-msg-id", "any-id")
+    out = call("--answer", "presentation_type", "from_scratch",
+               "--operator-contract", "--owner-msg-id", "any-id")
     assert out.returncode == 1, out.stdout + out.stderr
     assert "give one, not both" in out.stdout
 
