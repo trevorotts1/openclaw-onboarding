@@ -278,9 +278,9 @@ def _links(run, files, failed):
 # ── the two places that decisions.py does not see to ────────────────────────
 
 def _premiere(run, rows):
-    """The mini app shows the video of the order's own delivery.
-    shortcut: its service takes one delivery for an order (lifecycle.js has no way from "delivered" to
-    "delivered"), so after a change the new links are on the page's card and Premiere keeps the first."""
+    """The mini app shows the video of the order's own delivery. After a change the order is already
+    delivered (or done: downloaded, accepted, or the timer ran out), and the service takes the new
+    link as a fresh delivery, so Premiere shows the same new video as the chat and the board."""
     from choice_card.intake_card import channel_send
     order, link = channel_send.studio_order(str(run.folder)), rows[0].get("link")
     if not order or not link:                      # it shows https links and nothing else
@@ -295,12 +295,18 @@ def _premiere(run, rows):
             raise OSError("the studio page said %s" % status)
         return status, told
 
-    if ((tell("GET")[1].get("order") or {}).get("delivery") or {}).get("url") == link:
-        return
-    tell("POST", "/state", event="ready")          # the page wants this step first; else it says no
+    shown = tell("GET")[1].get("order") or {}
+    if (shown.get("delivery") or {}).get("url") == link:
+        return                                     # this delivery landed already: a retry says nothing
+    if shown.get("state") not in ("delivered", "done"):
+        tell("POST", "/state", event="ready")      # first delivery only: the page wants this step first
     status, told = tell("POST", "/state", event="deliver", delivery={"url": link, "kind": "ghl"})
     if status != 200:
-        run.log("deliver", place="mini app", error=told.get("code") or status)
+        # An older service still refuses a second delivery. It is written down once for this link,
+        # and nothing stops: the card the client gets next shows this same link in the chat.
+        if (run.items.get(ID) or {}).get("premiere_refused") != link:
+            run.log("deliver", place="mini app", error=told.get("code") or status)
+            run.note(ID, premiere_refused=link)
 
 
 def _board(run, rows):
