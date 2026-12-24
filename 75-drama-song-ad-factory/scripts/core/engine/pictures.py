@@ -82,19 +82,19 @@ def _facts(bible, names, outfits):
     return "\n".join("%s. %s" % (name, said[name]) for name in names if name in said)
 
 
-def brief(run, item, bible_text):
+def brief(run, item, bible_text, longest=MAX_CHARS):
     """The writer's brief for one picture: its template, filled from the bible."""
     chain, bible = _chain(run, item), story.parse(bible_text)
     row, places = chain[-1], [place["name"] for place in bible["places"]]
     names = list(row["who"] or places[:1])                 # the style picture is of the first place
     names += [p for p in places if p not in names and reference_planner._in(p, row["label"])]
-    fill = {"label": row["label"], "look": bible["look"], "rules": RULES % (MIN_CHARS, MAX_CHARS),
+    fill = {"label": row["label"], "look": bible["look"], "rules": RULES % (MIN_CHARS, longest),
             "facts": _facts(bible, names, row["shot"] in ("group", "view")),
             "given": "", "scene": "", "change": ""}
     given = [_chain(run, one)[-1] for one in _parts(run, item)[1]]
     if given:
-        fill["given"] = ("The picture maker is shown: %s What is in them stays exactly the same."
-                         % reference_planner.legend(given))
+        fill["given"] = ("The picture maker is shown: %s Whoever and whatever is in there stays the "
+                         "same." % reference_planner.legend(given))
     if row.get("scene"):
         fill["scene"] = "It is for this scene: %s Why: %s" % (
             bible["story"][row["scene"] - 1], row.get("why"))
@@ -176,9 +176,11 @@ class SamePerson(eyes.Eyes):
     usual look. It waits for a face that has passed its own look."""
 
     def work(self, run):
-        here = str(run.folder)                             # "ready": eyes.py may be half way
+        here = str(run.folder)
+        with self.lock:                                    # first: a look that ends during this turn
+            going = any(key[0] == here for key in self.busy)          # has news for the next one
         looks = {i["checks"]: i for i in list(run.items.values()) if i["kind"] == "check"
-                 and i["status"] in ("todo", "ready", "retry") and "checks" in i}
+                 and i["status"] in ("todo", "ready", "retry") and "checks" in i}      # still to come
         for item in list(run.items.values()):
             look, key = looks.get(item["id"]), (here, item["id"])
             with self.lock:
@@ -198,8 +200,8 @@ class SamePerson(eyes.Eyes):
                 with self.lock:
                     self.busy.add(key)
                 self._start(run, key, look["id"], item["id"])
-        with self.lock:
-            return any(key[0] == here for key in self.busy)
+                going = True
+        return going
 
     @staticmethod
     def _face(run, item):
@@ -256,9 +258,10 @@ def work(run):
             if prompt and prompt["status"] == "todo" and not prompt.get("brief"):
                 row = ladder._row(lists, "image", model_for(
                     run.order.get("picture_maker"), _chain(run, item)[-1]["shot"], given)) or {}
-                longest = row.get("owner_prompt_cap_chars") or row.get("vendor_hard_cap_chars")
-                run.note(prompt["id"], brief=brief(run, item, bible_text), min_chars=MIN_CHARS,
-                         max_chars=min(MAX_CHARS, longest or MAX_CHARS))
+                longest = min(MAX_CHARS, row.get("owner_prompt_cap_chars")
+                              or row.get("vendor_hard_cap_chars") or MAX_CHARS)
+                run.note(prompt["id"], brief=brief(run, item, bible_text, longest),
+                         min_chars=MIN_CHARS, max_chars=longest)
             if item["status"] == "ready":
                 _prepare(run, item, lists)
     for item in list(run.items.values()):                  # the ladder's rewrite of a picture prompt

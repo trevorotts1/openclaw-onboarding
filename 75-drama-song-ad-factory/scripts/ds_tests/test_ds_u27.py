@@ -10,6 +10,10 @@ A fake picture is a file that holds the prompt it was made from, so the fake eye
 two of them: whoever "This is NAME." says is in the picture. Songs, clips and the join are not part of
 this unit: the song question stays open and a small stand-in lands the songs.
 
+What this cannot prove: that a real vision model knows a face again (that is the paid run), and that
+Skill 74's prompt gate lets a prompt this short through. The gate is off here, as in every test that
+sends to the fake KIE; on, it asks for 80 percent of the longest prompt a model takes.
+
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u27.py
 """
 # --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
@@ -388,6 +392,19 @@ def test_u27_a1_r_ref_5_an_answer_nobody_can_read_costs_no_new_picture(studio):
     assert len(looks_at(studio.writer, "LOOK", "body-02")) == 1            # eyes.py still looks
 
 
+def test_u27_a1_r_ref_5_a_look_that_ends_in_the_middle_of_a_turn_is_not_forgotten(install):
+    """The engine rests when nobody has anything going. What such a look found is for the next turn."""
+    part = install.pictures.SamePerson()
+    part.busy.add(("run", "body-01"))
+
+    class Items(dict):
+        def values(self):
+            part.busy.clear()                              # the look ends while the turn is reading
+            return super().values()
+    assert part.work(SimpleNamespace(folder="run", items=Items())) is True
+    assert part.work(SimpleNamespace(folder="run", items=Items())) is False
+
+
 def test_u27_a1_r_ref_5_a_face_the_client_changed_goes_into_everything_made_from_it(studio):
     a = studio.at
     folder = studio.plan(see=["pictures"])
@@ -549,6 +566,17 @@ def test_u27_a2_a_limit_and_an_unknown_price_is_one_question_and_nothing_is_sent
         assert kie.sends == [] and len(money_of(run)) == 1
 
 
+def test_u27_a2_a_yes_to_the_known_part_of_the_price_is_no_yes_to_the_unknown_part(studio):
+    folder = studio.plan(spend_limit_usd=0.01)             # the clips alone cost more than this
+    run = studio.engine(folder)
+    assert [d["id"] for d in money_of(run)] == ["money-pictures"] and studio.kie.sends == []
+    studio.at.decisions.answer(folder, "money-pictures", "Yes", "question box")
+    run = studio.engine(folder)
+    assert [d["status"] for d in money_of(run)] == ["answered", "open"] and studio.kie.sends == []
+    studio.at.decisions.answer(folder, money_of(run)[1]["id"], "Yes", "question box")
+    all_made(studio.engine(folder))
+
+
 def test_u27_a2_a_known_price_asks_nothing(studio):
     run = studio.engine(studio.plan(spend_limit_usd=500.0, picture_maker=NANO))
     all_made(run)
@@ -581,6 +609,7 @@ def test_u27_a2_the_limits_are_the_model_lists_own(studio, tmp_path, monkeypatch
     picture_list(studio.at, tmp_path, monkeypatch, edit)
     run = studio.engine(studio.plan())
     assert run.items["prompt-face-01"]["max_chars"] == 1000
+    assert "600 to 1000 characters" in run.items["prompt-face-01"]["brief"]
     assert run.items["prompt-body-01"]["max_chars"] == 1500
     left = {n: i for n, i in run.items.items() if i["kind"] == "picture" and i["status"] != "done"}
     assert set(left) == {"group-01", "product-01", "view-02"}
