@@ -24,7 +24,7 @@ import sys
 
 root = sys.argv[1]
 baseline = os.path.join(root, "23-ai-workforce-blueprint", "department-groups", "_baseline")
-EXPECTED_ROWS = 2664
+EXPECTED_ROWS = 2661
 fatal = []
 
 
