@@ -31,6 +31,11 @@
   },
   "channel": {"anyOf": [{"$ref": "common.json#/$defs/channel"}, {"type": "null"}]},
   "domain": {"anyOf": [{"type": "string", "pattern": "^[a-z0-9.-]+$"}, {"type": "null"}]},
+  "preview_host": {
+   "description": "The host name of this account's Preview links, as Convert & Flow gave it. Left out until it is known.",
+   "type": "string",
+   "pattern": "^[a-z0-9.-]+$"
+  },
   "page_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
   "dataset_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
   "permitted_operations": {
