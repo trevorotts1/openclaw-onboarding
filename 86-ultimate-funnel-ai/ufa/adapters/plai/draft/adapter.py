@@ -611,6 +611,8 @@ class Plai:
             return self._refused(command, at, "not_authorized",
                                  "This spend needs the owner's own paid_launch yes for exactly this ad set and budget; nothing was launched.",
                                  "Ask the owner for a paid_launch yes for this ad set and this exact budget.", retry="after_owner")
+        except NotAvailable as exc:  # the yes could not be read: that is not a missing yes
+            return self._refused(command, at, "unavailable", str(exc), "Send the request again in a few minutes.", retry="same_request")
         except Refusal as exc:
             return self._refused(command, at, getattr(exc, "code", "not_authorized"),
                                  "The authority check refused this launch; nothing was launched.",
