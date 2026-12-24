@@ -171,3 +171,47 @@ def test_bundle_step_catches_a_bad_infographic_picture_that_exists(tmp_path, mon
     png.write_bytes(H.png_bytes(1440, 2560, floor=120_000))
     problems = extras.verify(run_dir, ["infographic"])
     assert [p["unit"] for p in problems] == ["infographic_check/main"]
+
+
+def test_refused_start_carries_its_tag_on_every_clear_refusal(tmp_path, monkeypatch):
+    # U20-D1: a start the service clearly refused must close its tag, so the
+    # next try never mistakes it for a lost paid job (possible_double_pay).
+    for index, (message, ask, hold) in enumerate([
+            ("HTTP 401 refused", "key_refused", None),
+            ("HTTP 402 balance gone", "credits_out", None),
+            ("HTTP 429 too many", None, "kie")]):
+        run_dir = H.make_run(tmp_path / str(index))
+
+        def submit(prompt, api_key, logo_url=None, _m=message):
+            raise RuntimeError(_m)
+
+        monkeypatch.setattr(extras, "_take_turn", lambda key, kind="workbook": None)
+        monkeypatch.setattr(extras, "_release_turn", lambda lease: None)
+        monkeypatch.setattr(bi, "load_api_key", lambda: "fake-kie-key")
+        monkeypatch.setattr(bi, "submit_task", submit)
+        lines = []
+        result = run_unit(unit_named("infographic/main", run_dir), run_dir,
+                          write_line=lines.append)
+        assert isinstance(result, unit_api.Failed), message
+        submitting = [l for l in lines if l["event"] == "submitting"]
+        assert len(submitting) == 1 and result.tag == submitting[0]["tag"], message
+        assert result.ask == ask and result.hold == hold, message
+        assert H.plain(result.reason), result.reason
+
+
+def test_governor_failure_before_submitting_leaves_no_open_tag(tmp_path, monkeypatch):
+    # U20-D1: the shared KIE turn is taken before `submitting` is sent, so a
+    # governor failure never leaves a tag open for the next try to double-pay.
+    run_dir = H.make_run(tmp_path)
+
+    def no_turn(key, kind="workbook"):
+        raise RuntimeError("counter busy")
+
+    monkeypatch.setattr(extras, "_take_turn", no_turn)
+    monkeypatch.setattr(bi, "load_api_key", lambda: "fake-kie-key")
+    lines = []
+    result = run_unit(unit_named("infographic/main", run_dir), run_dir,
+                      write_line=lines.append)
+    assert isinstance(result, unit_api.Failed)
+    assert result.tag is None
+    assert [l for l in lines if l["event"] == "submitting"] == []

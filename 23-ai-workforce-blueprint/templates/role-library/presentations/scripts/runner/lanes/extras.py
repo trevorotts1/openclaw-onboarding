@@ -448,20 +448,20 @@ def _wb_key() -> str:
               detail=type(exc).__name__)
 
 
-def _kie_failure(exc: BaseException, what: str):
+def _kie_failure(exc: BaseException, what: str, tag: Optional[str] = None):
     """Turn one KIE reply into a Failed with a plain reason (no codes, no paths)."""
     text = str(exc)
     detail = text[-500:]
     low = text.lower()
     if type(exc).__name__ == "AuthError" or "401" in text or "403" in text:
         return Failed("The picture service refused the key for the %s. I will try again." % what,
-                      detail=detail, ask="key_refused")
+                      detail=detail, tag=tag, ask="key_refused")
     if "402" in text:
         return Failed("The picture service says there is no money left for pictures. I will try again.",
-                      detail=detail, ask="credits_out")
+                      detail=detail, tag=tag, ask="credits_out")
     if "429" in text or "rate" in low:
         return Failed("The picture service is busy right now. I will try again in a moment.",
-                      detail=detail, hold="kie")
+                      detail=detail, tag=tag, hold="kie")
     return Failed("The picture service did not take the %s. I will try again." % what, detail=detail)
 
 
@@ -511,12 +511,13 @@ def _wb_start(given, manifest, index, key, tag, event):
         urls.append(logo)
     if urls:
         payload["input_urls"] = urls
-    given.send("submitting", tag=tag)
     lease = _acquire_or_fail(key)
     try:
-        task_id = wb.submit_page(payload, key)
-    except Exception as exc:
-        raise UnitFailed(_kie_failure(exc, "workbook picture"))
+        given.send("submitting", tag=tag)
+        try:
+            task_id = wb.submit_page(payload, key)
+        except Exception as exc:
+            raise UnitFailed(_kie_failure(exc, "workbook picture", tag))
     finally:
         _release_turn(lease)
     given.send(event, tag=tag, task_id=str(task_id))
@@ -936,12 +937,13 @@ def _infographic_work(given):
 def _inf_start(given, prompt, key, tag, event):
     import build_infographic as bi
     logo = _logo_url(given.run_dir)
-    given.send("submitting", tag=tag)
     lease = _acquire_or_fail(key)
     try:
-        task_id = bi.submit_task(prompt, key, logo_url=logo)
-    except Exception as exc:
-        raise UnitFailed(_kie_failure(exc, "infographic"))
+        given.send("submitting", tag=tag)
+        try:
+            task_id = bi.submit_task(prompt, key, logo_url=logo)
+        except Exception as exc:
+            raise UnitFailed(_kie_failure(exc, "infographic", tag))
     finally:
         _release_turn(lease)
     given.send(event, tag=tag, task_id=str(task_id))

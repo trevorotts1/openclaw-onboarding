@@ -218,3 +218,48 @@ def test_runner_builds_the_whole_workbook_lane_and_rebuilds_a_short_workbook(tmp
 
 def pack_ok(pdf):
     return len(extras.workbook_pdf_problems(pdf, 12)) == 0
+
+
+def test_refused_workbook_start_carries_tag_and_next_try_never_double_pays(tmp_path, monkeypatch):
+    # U20-D1: a refused workbook start closes its tag; the next try (which the
+    # runner hands no open_tag, because the failed line carried the tag) must
+    # not send possible_double_pay.
+    run_dir = H.make_run(tmp_path)
+    monkeypatch.setattr(extras, "_take_turn", lambda key, kind="workbook": None)
+    monkeypatch.setattr(extras, "_release_turn", lambda lease: None)
+    monkeypatch.setattr(wb, "_load_api_key", lambda: "fake-kie-key")
+    state = {"refuse": True}
+
+    def submit(payload, key):
+        if state["refuse"]:
+            raise RuntimeError("HTTP 402 balance gone")
+        return "task-1"
+
+    def http(method, url, key, body=None):
+        return {"data": {"state": "success",
+                         "resultJson": json.dumps({"resultUrls": ["https://cdn.example/page.png"]})}}
+
+    def download(url, dest):
+        dest = Path(dest)
+        dest.write_bytes(H.png_bytes())
+        return dest.stat().st_size
+
+    monkeypatch.setattr(wb, "submit_page", submit)
+    monkeypatch.setattr(wb, "_http_json", http)
+    monkeypatch.setattr(wb, "download", download)
+
+    unit = unit_named("workbook/page-001", run_dir)
+    lines = []
+    first = run_unit(unit, run_dir, write_line=lines.append)
+    assert isinstance(first, unit_api.Failed)
+    submitting = [l for l in lines if l["event"] == "submitting"]
+    assert len(submitting) == 1 and first.tag == submitting[0]["tag"]
+    assert first.ask == "credits_out"
+    assert not (run_dir / "extras" / "workbook-page-001.png").exists()
+
+    state["refuse"] = False
+    lines2 = []
+    second = run_unit(unit, run_dir, last_reason=first.reason, open_tag=None,
+                      write_line=lines2.append)
+    assert isinstance(second, unit_api.Done), getattr(second, "reason", second)
+    assert [l for l in lines2 if l["event"] == "possible_double_pay"] == []
