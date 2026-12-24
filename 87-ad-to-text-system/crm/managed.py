@@ -418,12 +418,13 @@ class ManagedClient:
             folder_verified = observed.get("workflowFolderId") == bindings["workflowFolderId"]
         if not folder_verified:
             raise InstallationBlocked("Skill 44 workflow folder readback failed")
-        report, dependencies = self.check_workflow_graph(plan, bindings, observed["definition"])
+        report, dependencies = self.check_workflow_graph(plan, bindings, observed["definition"],
+                                                         saved_observed=observed)
         return self._receipt(plan, key, workflow_id, status=observed.get("status"), eligibilityBeforeAssignment=True,
                              singleResponder=True, parallelRouteCount=0, openingMode="assignment-owned",
                              skill44Receipt=digest([self.scope, workflow_id, bindings["workflowDigest"], report, dependencies]))
 
-    def check_workflow_graph(self, plan, bindings, definition):
+    def check_workflow_graph(self, plan, bindings, definition, *, draft=False, saved_observed=None):
         from importlib.util import module_from_spec, spec_from_file_location
         proof = self._section("skill44")
         if (proof.get("scope") != self.scope or proof.get("prefix") != plan["prefix"]
@@ -475,9 +476,28 @@ class ManagedClient:
                 raise InstallationBlocked("Skill 44 could not project an explicit observed workflow branch or terminal")
             nodes.append(node)
         report = mod.graph(nodes, nodes, root_id)
+        manifest = proof.get("dependencyManifest")
+        contract = proof.get("buildContract")
+        managed_ats = self.routes.get("workflowDriver") == "skill44-draft"
+        kwargs = {}
+        if managed_ats:
+            # ATS intent and scope are bound to the frozen plan even before a
+            # saved workflow exists; this is not evidence of saved behavior.
+            from .ats_bridge import expected_ats_trigger, saved_graph_check
+            if not isinstance(contract, dict) or contract.get("trigger") != expected_ats_trigger(plan):
+                raise InstallationBlocked("The Skill 38 contract does not bind this ATS trigger")
+            if draft:
+                if saved_observed is not None:
+                    raise InstallationBlocked("Draft intent cannot claim a saved workflow")
+            else:
+                if not isinstance(saved_observed, dict) or saved_observed.get("definition") != definition:
+                    raise InstallationBlocked("Independent saved workflow readback is required")
+                kwargs["ats_saved_graph_check"] = saved_graph_check(self, plan, bindings, saved_observed)
+        elif draft:
+            raise InstallationBlocked("Invalid saved workflow verification mode")
         dependencies = mod.validate_build_contract(
-            proof.get("buildContract"), proof.get("dependencyManifest", {}),
-            not isinstance(proof.get("dependencyManifest"), dict), "ats-skill44-build-contract",
+            contract, manifest if isinstance(manifest, dict) else {},
+            not isinstance(manifest, dict), "ats-skill44-build-contract", **kwargs,
         )
         references = mod.dependencies(definition)
         manifest = proof.get("dependencyManifest", {})
@@ -485,7 +505,16 @@ class ManagedClient:
                 value not in mod.strings(manifest.get(kind))
                 for kind, values in references.items() for value in values)):
             raise InstallationBlocked("Saved graph refers to an unconfirmed Skill 44 dependency")
-        if report["verdict"] != "PASS" or dependencies["verdict"] != "PASS":
+        # The sole permitted pre-create exception remains visibly UNVERIFIED:
+        # every other schema, manifest, dependency, and graph check must pass.
+        draft_unverified = (managed_ats and draft and isinstance(manifest, dict)
+                            and dependencies.get("verdict") == "UNVERIFIED"
+                            and dependencies.get("ats_saved_trigger_guard") == "unverified"
+                            and dependencies.get("reason") == "ats_saved_graph_check missing; ats saved graph unproven"
+                            and not dependencies.get("schema_errors") and not dependencies.get("missing"))
+        saved_pass = (not draft and dependencies.get("verdict") == "PASS"
+                      and (not managed_ats or dependencies.get("ats_saved_trigger_guard") == "passed"))
+        if report["verdict"] != "PASS" or not (saved_pass or draft_unverified):
             raise InstallationBlocked("Skill 44 workflow graph or dependency verification failed")
         return report, dependencies
 

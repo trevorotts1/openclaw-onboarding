@@ -182,7 +182,7 @@ def compile_draft(client, plan, bindings):
     graph = definition(templates, trigger, plan["reentry"] in ("repeat", "pilot-every-message"))
     root = verify_saved_graph(plan, bindings, capture, capture["guardBinding"], graph, managed=True)
     require(root == ids["guard"], "the trigger must target the guard")
-    client.check_workflow_graph(plan, bindings, graph)
+    client.check_workflow_graph(plan, bindings, graph, draft=True)
     return {"name": plan["name"], "folderId": client._section("skill44")["workflowFolderId"],
             "templates": templates, "trigger": trigger, "allowMultiple": plan["reentry"] in ("repeat", "pilot-every-message")}
 
