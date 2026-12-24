@@ -307,7 +307,7 @@ class TestTheRealLookOfOnePageRevision(unittest.TestCase):
 
 
 class TestTheOtherLooksStayAsTheyWere(unittest.TestCase):
-    def test_a4_the_look_at_a_page_skill_71_built_is_asked_for_as_before(self):
+    def test_a4_every_look_at_a_page_skill_71_built_names_its_builder_session(self):
         r = rig.Rig(self)
         run_dir = r.host.run_folder(rig.CLIENT, rig.RUN)
         r.host.keep_file(rig.CLIENT, rig.RUN, "page/solo/version-b-changes.json",
@@ -315,9 +315,8 @@ class TestTheOtherLooksStayAsTheyWere(unittest.TestCase):
         for action in ("page.build", "page.build_version_b", "page.check"):
             self.assertEqual("done", r.adapter.handle(rig.fresh_command(action))["state"])
         script = str(r.skill_dir / "scripts" / "visual_repair.py")
-        # F22FU3-A4: page.build names its builder session as the look-only look does; the other two looks are unchanged.
-        self.assertEqual([[sys.executable, script, run_dir, "--builder-session", "ufa-skill71-command-1"],
-                          [sys.executable, script, run_dir], [sys.executable, script, run_dir]],
+        # Skill 71's real look refuses a page whose builder session it is not told, so Version B and page.check name it too.
+        self.assertEqual([[sys.executable, script, run_dir, "--builder-session", "ufa-skill71-command-1"]] * 3,
                          r.called("visual_repair.py"))
         self.assertEqual([], r.called("pictures.py"))
 

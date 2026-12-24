@@ -489,7 +489,8 @@ class Skill71Adapter:
             failures = self._check_children(folder, client_id, run_id, run_dir)
             if failures:
                 raise skill71.SkillRefused("Skill 71's page checks", failures, 1, code="check_failed")
-            self._look(folder, client_id, run_id, run_dir, look_only=False)
+            self._look(folder, client_id, run_id, run_dir, look_only=False,
+                       builder=f"ufa-skill71-{command['command_id']}")
             return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
                                      page_key=page_key, version=version, inputs=inputs, brief=None, expect_version_b=True,
                                      base_body=base["body"])
@@ -924,7 +925,7 @@ class Skill71Adapter:
                 if look_only:
                     reports = self._look_only(command, folder, run_dir, body["html_file"], html_raw, brief)
                 else:
-                    self._look(folder, client_id, run_id, run_dir)
+                    self._look(folder, client_id, run_id, run_dir, builder=f"ufa-skill71-{command['command_id']}")
                     reports = skill71.read_look_reports(self.host, client_id, run_id, "responsive-html")
                 if reports:
                     item = reports[-1]
