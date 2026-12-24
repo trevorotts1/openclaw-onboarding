@@ -17,8 +17,10 @@ It never stops a run: a check that can not be done (no numpy, no word times, a f
 the take go on, and `why` says so.
 
 shortcut: the detector was made for a voice alone and hears the whole song here, because only the
-picked song is split (R-SONG-8). Loud music makes singing look like talking to it. So a part is off
-only when both of its rules say so.
+picked song is split (R-SONG-8). Loud music can hide singing or fake talking, so a part counts as
+sung only when both of its rules say so, and as spoken only when both say no by a clear margin
+(listen()). Near the margin the honest answer is "could not tell": no remake, no line, and `why`
+in the ledger says so. A wrong line costs a remake and trust; a miss costs nothing.
 """
 from __future__ import annotations
 
@@ -29,6 +31,10 @@ from . import decisions, ladder, meter, song, timings
 
 CARD, MONEY = "song-choice", "money-songs"
 CALLED = {"Intro": "the opening", "Outro": "the ending"}
+#: The detector's sung bar is a pitch-class concentration of 0.70. Over music, "spoken" is only
+#: trusted well under it, with at least this many steady notes measured; anything nearer (or its
+#: two rules disagreeing) is "could not tell", never a miss.
+SPOKEN_PCR_MAX, SPOKEN_MIN_NOTES = 0.5, 3
 
 # What the client reads. shortcut: references/client-messages.json has no such lines yet.
 LINE = "In song %d %s."
@@ -64,9 +70,15 @@ def listen(file, delivery_map, words):
         mine = [line for line in lines if line["part"] == n]
         got = "left out"
         if mine:
+            got = None
             told = singing_detector.score_stem_window(file, mine[0]["start"], mine[-1]["end"])
-            got = {(True, True): "sung", (False, False): "spoken"}.get(
-                (told["sung"], told["appendix_a_sung"]))
+            pair = (told["sung"], told["appendix_a_sung"])
+            if pair == (True, True):
+                got = "sung"
+            elif pair == (False, False) and (
+                    told.get("pcr") is None or told.get("notes") is None or (
+                        told["pcr"] <= SPOKEN_PCR_MAX and told["notes"] >= SPOKEN_MIN_NOTES)):
+                got = "spoken"                     # a stand-in detector has no pcr/notes: both noes stand
         heard.append({"name": name, "want": parts[n]["delivery"], "got": got})
     return heard
 
@@ -84,7 +96,9 @@ def verdict(heard):
     line = ", and ".join("%s %s" % (of[0] + " is" if len(of) == 1 else "%s and %s are" % (
         ", ".join(of[:-1]), of[-1]), how) for how, of in off.items())
     count, right = sum(map(len, off.values())), sum(p["got"] == p["want"] for p in heard)
+    unsure = [p["name"] for p in heard if p["got"] is None]
     return {"parts": len(heard), "right": right, "off": count, "line": line or None,
+            "why": "could not tell: %s" % ", ".join(unsure) if unsure else None,
             "score": round((len(heard) + right - count) / (2 * len(heard)), 3)}
 
 

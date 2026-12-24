@@ -643,6 +643,95 @@ def test_the_real_detector_on_real_voices(tmp_path, monkeypatch, opener, verse, 
         assert got["line"] == line, (first.name, second.name)
 
 
+def music_under(n, sr=16000):
+    """Made-up music at unit RMS: a chord pad changing every 2 s with arpeggio notes over it."""
+    import numpy as np
+    t = np.arange(n) / sr
+    x = np.zeros(n)
+    roots = (110.0, 87.31, 98.0, 130.81)
+    for start in range(0, n, sr // 2):
+        end = min(n, start + sr // 2)
+        seg = t[start:end] - t[start]
+        root = roots[(start // (sr // 2)) % len(roots)]
+        for f in root * np.array([1.0, 1.5, 2.0, 2.5]):
+            if start % (2 * sr) < sr // 2:      # the pad holds for 2 s, then moves on
+                x[start:end] += 0.5 * np.sin(2 * np.pi * f * seg)
+        x[start:end] += 0.4 * np.sin(2 * np.pi * root * 3 * seg) * np.exp(-seg * 3)
+    return x / (float(np.sqrt((x ** 2).mean())) or 1.0)
+
+
+def mixed_take(tmp_path, monkeypatch, first, second, level):
+    """The skill's own recordings, one after the other, with music under the whole take at
+    `level` times the voice loudness (0.25, 0.5 and 1.0 in the tests below)."""
+    import numpy as np
+    import singing_detector
+    from load_governor import load_governor
+    monkeypatch.setenv("DSAF_GOVERNOR_DIR", str(tmp_path))
+    monkeypatch.setattr(load_governor, "free_pct", lambda: 90.0)      # not this computer's memory
+    folder = CORE / "singing_detector" / "fixtures"
+    sounds = [singing_detector.decode_stem(folder / name) for name in (first, second)]
+    voice = np.concatenate(sounds)
+    rms = float(np.sqrt((voice ** 2).mean())) or 1.0
+    mixed = np.clip(voice + level * rms * music_under(len(voice)), -1, 1)
+    path = tmp_path / "take.wav"
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(singing_detector.SR)
+        f.writeframes((mixed * 32767).astype("<i2").tobytes())
+    middle, end = (len(x) / singing_detector.SR for x in sounds)
+    delivery_map = {"parts": [
+        {"name": "Intro", "delivery": "spoken", "lines": ["the phone rang"]},
+        {"name": "Verse 1", "delivery": "sung", "lines": ["I packed my bag"]}]}
+    words = [{"word": "the", "start": 0.0, "end": 0.3}, {"word": "phone", "start": 1, "end": 2},
+             {"word": "rang", "start": 2, "end": middle},
+             {"word": "I", "start": middle, "end": middle + 0.2},
+             {"word": "bag", "start": middle + 2, "end": middle + end}]
+    return delivery_check.verdict(delivery_check.listen(path, delivery_map, words))
+
+
+def fixture_pairs(monkeypatch, tmp_path):
+    monkeypatch.delitem(sys.modules, "singing_detector", raising=False)
+    import singing_detector
+    voices = CORE / "singing_detector" / "fixtures"
+    clips = {kind: sorted(p.name for p in voices.glob(kind + "-*.mp3"))
+             for kind in ("spoken", "sung")}
+    return clips
+
+
+@pytest.mark.skipif(not HAS_BOTH, reason="the singing detector needs numpy and FFmpeg")
+@pytest.mark.parametrize("level", [0.25, 0.5, 1.0])
+def test_the_real_detector_over_music_flags_no_correct_part(tmp_path, monkeypatch, level):
+    """R-SONG-10 over a full mix: a correct spoken opener and a correct sung verse are never
+    flagged, at a quarter, half or the full loudness of the music. At full loudness a part the
+    detector can not tell rides on with no line; that is checked elsewhere through `why`."""
+    clips = fixture_pairs(monkeypatch, tmp_path)
+    for spoken, sung in zip(clips["spoken"][:4], clips["sung"][-4:]):
+        got = mixed_take(tmp_path, monkeypatch, spoken, sung, level)
+        assert got["line"] is None, (spoken, sung, level, got)
+
+
+@pytest.mark.skipif(not HAS_BOTH, reason="the singing detector needs numpy and FFmpeg")
+@pytest.mark.parametrize("opener,verse,line,at_quarter,at_half", [
+    ("sung", "sung", "the opening is sung, not spoken", 4, 2),
+    ("spoken", "spoken", "verse 1 is spoken, not sung", 3, 1)])
+@pytest.mark.parametrize("level", [0.25, 0.5])
+def test_the_real_detector_over_music_flags_planted_misses_it_can_tell(
+        tmp_path, monkeypatch, level, opener, verse, line, at_quarter, at_half):
+    """Planted misses over music: flagged as often as the detector can tell, never wrongly.
+
+    Counts over the same four recording pairs as the dry test. A pair the music hides comes back
+    with no line at all (could not tell), never with the wrong line. At full loudness the check
+    may not tell a planted miss either; the paid song test (U46) notes what it hears there."""
+    clips = fixture_pairs(monkeypatch, tmp_path)
+    flagged = 0
+    for first, second in zip(clips[opener][:4], clips[verse][-4:]):
+        got = mixed_take(tmp_path, monkeypatch, first, second, level)
+        assert got["line"] in (None, line), (first, second, level, got)   # no wrong line, ever
+        flagged += got["line"] == line
+    assert flagged >= (at_quarter if level == 0.25 else at_half), (opener, level, flagged)
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--child"]:
         child(*sys.argv[2:])
