@@ -253,13 +253,13 @@ const ON_FILE = { from: "on_file" };
 const DRAFT = { from: "draft" };
 const SIGNATURE_OFFER_NOTE = "A Signature talk always ends with your offer, so I need three quick answers about it.";
 
-/** The proof that a person typed or tapped an answer Skill 51 will prove:
- *  {origin, value, shown, ideas, asked_at, at}. Asked of a Signature talk only. */
+/** How one answer was given: {origin, value, shown, asked_at, at} (plus
+ *  ideas for title and the method name). It is proof, not an answer; Skill
+ *  51's prover reads it for a Signature talk. */
 function tapRow(id, order, extra = {}) {
   return {
     id: `${id}_tap`, order, kind: "text", with: id, hidden: true, required: true,
-    prompt: "When and how this answer was given", storeOn: `intake.${id}_tap`,
-    conditional_on: SIGNATURE, ...extra,
+    prompt: "When and how this answer was given", storeOn: `intake.${id}_tap`, ...extra,
   };
 }
 
@@ -326,9 +326,8 @@ export const QUESTION_SET = [
     // The saved call to action is the button picked, plus the link or the words.
     id: "cta_action", order: 4.1, kind: "text", short: true, required: true, with: "goal",
     label: "What people do next", prompt: "Paste the link.",
-    storeOn: "deck_brief.CTA_ACTION",
+    storeOn: "deck_brief.CTA_ACTION", required_box: true,
     box_prompts: { book_call: "Paste the link.", sign_up: "Paste the link.", something_else: "Tell me what." },
-    box_must: ["something_else"],
   },
   {
     id: "needs_offer", order: 4.2, kind: "enum", required: true, with: "goal", hidden: true,
@@ -531,8 +530,9 @@ export const QUESTION_SET = [
   {
     id: "look", order: 21, kind: "look", required: true,
     label: "Look", prompt: "Pick your look.",
-    storeOn: "intake.look", allowed_values: ["A", "B", "C"],
-    recommended: "A", why: "Sample A is the closest to your brand.",
+    storeOn: "intake.look", allowed_values: ["a", "b", "c"],
+    value_labels: { a: "Sample A", b: "Sample B", c: "Sample C" },
+    recommended: "a", why: "Sample A is the closest to your brand.",
   },
 
   // --- the plan screen ------------------------------------------------------

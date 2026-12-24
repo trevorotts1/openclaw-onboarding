@@ -119,14 +119,12 @@
       "label": "What people do next",
       "prompt": "Paste the link.",
       "storeOn": "deck_brief.CTA_ACTION",
+      "required_box": true,
       "box_prompts": {
         "book_call": "Paste the link.",
         "sign_up": "Paste the link.",
         "something_else": "Tell me what."
-      },
-      "box_must": [
-        "something_else"
-      ]
+      }
     },
     {
       "id": "needs_offer",
@@ -478,11 +476,7 @@
       "hidden": true,
       "required": true,
       "prompt": "When and how this answer was given",
-      "storeOn": "intake.client_notes_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      }
+      "storeOn": "intake.client_notes_tap"
     },
     {
       "id": "offer_name",
@@ -511,11 +505,7 @@
       "hidden": true,
       "required": true,
       "prompt": "When and how this answer was given",
-      "storeOn": "intake.offer_name_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      }
+      "storeOn": "intake.offer_name_tap"
     },
     {
       "id": "final_price",
@@ -577,11 +567,7 @@
       "hidden": true,
       "required": true,
       "prompt": "When and how this answer was given",
-      "storeOn": "intake.final_price_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      }
+      "storeOn": "intake.final_price_tap"
     },
     {
       "id": "offer_stack",
@@ -609,11 +595,7 @@
       "hidden": true,
       "required": true,
       "prompt": "When and how this answer was given",
-      "storeOn": "intake.offer_stack_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      }
+      "storeOn": "intake.offer_stack_tap"
     },
     {
       "id": "proof",
@@ -660,11 +642,7 @@
       "hidden": true,
       "required": true,
       "prompt": "When and how this answer was given",
-      "storeOn": "intake.pain_points_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      }
+      "storeOn": "intake.pain_points_tap"
     },
     {
       "id": "story",
@@ -692,11 +670,7 @@
       "hidden": true,
       "required": true,
       "prompt": "When and how this answer was given",
-      "storeOn": "intake.story_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      }
+      "storeOn": "intake.story_tap"
     },
     {
       "id": "teaching_steps",
@@ -724,11 +698,7 @@
       "hidden": true,
       "required": true,
       "prompt": "When and how this answer was given",
-      "storeOn": "intake.teaching_steps_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      }
+      "storeOn": "intake.teaching_steps_tap"
     },
     {
       "id": "signature_frame",
@@ -772,11 +742,16 @@
       "prompt": "Pick your look.",
       "storeOn": "intake.look",
       "allowed_values": [
-        "A",
-        "B",
-        "C"
+        "a",
+        "b",
+        "c"
       ],
-      "recommended": "A",
+      "value_labels": {
+        "a": "Sample A",
+        "b": "Sample B",
+        "c": "Sample C"
+      },
+      "recommended": "a",
       "why": "Sample A is the closest to your brand."
     },
     {
@@ -805,10 +780,6 @@
       "required": true,
       "prompt": "When and how this answer was given",
       "storeOn": "intake.title_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      },
       "screen": "plan"
     },
     {
@@ -1043,10 +1014,6 @@
       "required": true,
       "prompt": "When and how this answer was given",
       "storeOn": "intake.named_methodology_tap",
-      "conditional_on": {
-        "id": "presentation_type",
-        "equals": "signature"
-      },
       "screen": "plan"
     },
     {

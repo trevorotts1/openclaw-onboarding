@@ -816,9 +816,9 @@
       "required": true,
       "block_gate": true,
       "allowed_values": [
-        "A",
-        "B",
-        "C"
+        "a",
+        "b",
+        "c"
       ],
       "legacy_aliases": []
     },
