@@ -287,10 +287,11 @@ class Desk:
             if not body["css2_request"].startswith("https://fonts.googleapis.com/css2?"):
                 raise ValueError
             with urllib.request.urlopen(body["css2_request"], timeout=60) as answer:
-                file = re.search(r"url\((https://fonts\.gstatic\.com/[^)\s]+)\)", answer.read(MOST_BYTES).decode("utf-8"))[1]
+                files = re.findall(r"font-weight:\s*(\d+).*?url\((https://fonts\.gstatic\.com/[^)\s]+)\)", answer.read(MOST_BYTES).decode("utf-8"), re.S)
+            file = dict(files).get("400") or files[0][1]  # the paragraphs' own weight, where each has its own file
             with urllib.request.urlopen(file, timeout=60) as answer:
                 face = ImageFont.truetype(io.BytesIO(answer.read(MOST_BYTES)), 1000)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as why:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as why:
             raise Stop("font-action-plan/font-map.json: the body family's css2_request brings no typeface from Google Fonts "
                        f"({type(why).__name__}), so its lines cannot be measured") from None
         _assemble, _intake, _chosen, rows = self.layout()
@@ -301,6 +302,8 @@ class Desk:
                 texts += [(row, text) for text in ([one["text"] for one in words if one.get("text")] if rule["kind"] == "items" else
                                                    words if rule["kind"] == "paragraphs" else ())]
         every = " ".join(text for _row, text in texts)
+        if not every:
+            return []
         body["zero_em"], body["average_em"] = round(face.getlength("0") / 1000, 4), round(face.getlength(every) / len(every) / 1000, 4)
         write(place, font_map)
         stopped = []

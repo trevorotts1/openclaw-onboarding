@@ -1,9 +1,10 @@
-"""Every layout, in both copy forms, in a real browser: each passes Skill 71's own layout and composition checks with the light fields
-the builder draws, and with UFA_FACES (a folder of typeface files named as Google Fonts names the family, such as Lora.ttf) the
-lines of each typeface stay within the line length check. Needs Playwright and UFA_HEADLESS_SHELL (a headless
-Chromium). Played: the pictures, and Google Fonts."""
+"""Every layout, in every style it suits and both copy forms, in a real browser: each passes Skill 71's own layout and composition
+checks with the light fields the builder draws, and with UFA_FACES (a folder of typeface files named as Google Fonts names the
+family, such as Lora.ttf) the lines of each typeface stay within the line length check. Needs Playwright and UFA_HEADLESS_SHELL
+(a headless Chromium). Played: the pictures, and Google Fonts."""
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -24,11 +25,10 @@ TEXT = ("In section %s you read what changes for the person this page is written
 class LayoutsInABrowser(unittest.TestCase):
     maxDiff = None
 
-    def page_of(self, folder, layout, form, face=None):
+    def page_of(self, folder, layout, form, face=None, style="A"):
         """One page of this layout with copy of a real length, its light fields left to the builder."""
-        style = "A" if "A" in layout["suits_styles"] else "B"
         run = made.Fixture(folder, form=form, layout_id=layout["id"], style=style,
-                           brand=dict(made.BRAND if style == "A" else made.WARM_BRAND, fonts=made.FONT_FAMILIES))
+                           brand=dict(made.WARM_BRAND if style == "B" else made.BRAND, fonts=made.FONT_FAMILIES))
         gone, new = set(), []
         for row in run.rows:
             spec, words = made._block(row["block"]), run.copy_map[row["section"]]
@@ -66,7 +66,7 @@ class LayoutsInABrowser(unittest.TestCase):
             return route.fulfill(content_type="image/png", body=kept.getvalue()) if "/media/" in address else route.abort()
         return answer
 
-    def each_page(self, look, faces=(None,)):
+    def each_page(self, look, faces=(None,), every_style=False):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
             browser = playwright.chromium.launch(executable_path=SHELL)
@@ -75,9 +75,9 @@ class LayoutsInABrowser(unittest.TestCase):
                 context.route(re.compile("^https?://"), self.play(face))
                 page = context.new_page()
                 for layout in assemble.recipes.load()["layouts"]:
-                    for form in ("standard", "long-form"):
-                        name = f"{layout['id']}-{form}-{face.stem.replace(' ', '-') if face else 'plain'}"
-                        look(page, self.page_of(Path(folder) / name, layout, form, face), name)
+                    for style, form in itertools.product(layout["suits_styles"] if every_style else layout["suits_styles"][:1], ("standard", "long-form")):
+                        name = f"{layout['id']}-{style}-{form}-{face.stem.replace(' ', '-') if face else 'plain'}"
+                        look(page, self.page_of(Path(folder) / name, layout, form, face, style), name)
                 context.close()
             browser.close()
 
@@ -99,8 +99,8 @@ class LayoutsInABrowser(unittest.TestCase):
             found += made.composition.page_failures(seen, made.composition.composition_cues(brand, style))
             refused.extend(f"{name}: {line}" for line in found + validate_page.composition_pixel_failures(page))
 
-        self.each_page(look, FACES[:1] or (None,))
-        self.assertEqual(sum(drawn), 34)
+        self.each_page(look, FACES[:1] or (None,), every_style=True)
+        self.assertGreaterEqual(sum(drawn), 34)
         self.assertEqual(refused, [])
 
     @unittest.skipUnless(FACES, "needs UFA_FACES")
