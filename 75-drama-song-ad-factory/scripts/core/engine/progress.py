@@ -1,350 +1,317 @@
 """progress.py - the one progress block a client sees, the same in every place.
 
-    read(run_dir)                 the block, built from STATE.json
-    for_place(place, block)       mini app and Command Center: the block as data;
-                                  Telegram, Claude Code and claude-nine: its text
-    text(block)                   the block in plain lines
-    telegram_update(run_dir)      one message, edited in place, at most once a minute
-    terminal_update(run_dir)      printed when it changed, or always for "status"
+    read(run_dir)              the block: counts, bar, a line per step, what is next
+    for_place(place, block)    what one place shows: "mini_app" and "command_center" draw the
+                               block's own fields, "telegram" and "terminal" show text(block)
+    work(run)                  the engine's turn: keeps the run's one Telegram message true
+    python3 progress.py --run-dir R [--if-changed]     Claude Code and claude-nine print this
 
-The block is a bar and "9 of 23 parts done" (parts are the counted items in the ledger),
-one line per step, and what happens next (STATE.json's own `next` line). If nothing has
-moved for 5 minutes (R-PROG-2) it ends with the three plain parts of R-ERR-1: what went
-wrong, what to do, and how we get back on track.
-
-CLI (Claude Code and claude-nine): python3 -m engine.progress --run-dir R [--if-changed]
+The counts come from STATE.json and nowhere else. A part is an item that counts (planner.py).
+When nothing has moved for 5 minutes the last lines say why, in the three plain parts of R-ERR-1.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import re
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
-try:
+if __package__:
     from . import ledger
-except ImportError:                                # run as a plain script from engine/
-    import sys
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+else:                                              # run by its path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from engine import ledger
 
-STALL_S = 300                                      # 5 minutes with nothing moved
-EDIT_EVERY_S = 60                                  # Telegram: at most one edit a minute
-BAR_WIDTH = 20
 PLACES = ("mini_app", "telegram", "terminal", "command_center")
-STEPS = ("Story and words", "Song", "Pictures", "Video", "Lip sync check",
-         "Putting it together")
-MOVING = ("plan", "add", "move", "decision")       # ledger lines that mean work moved
-TG_STATE = os.path.join("control", "progress-telegram.json")
-TERMINAL_STATE = os.path.join("control", "progress-terminal.json")
-DO_NOTHING = "You do not need to do anything."
-CARRY_ON = "We keep checking, and your video carries on by itself."
-_KIND_WORDS = {"clip": ("clip", "clips"), "picture": ("picture", "pictures"),
-               "sound": ("song", "songs"), "timing": ("word timing", "word timings"),
-               "split": ("voice split", "voice splits"),
-               "repair": ("lip-sync repair", "lip-sync repairs")}
-_ALIASES = {"mini_app": "mini_app", "mini-app": "mini_app", "mini app": "mini_app",
-            "app": "mini_app",
-            "telegram": "telegram", "terminal": "terminal", "claude_code": "terminal",
-            "claude-code": "terminal", "claude code": "terminal",
-            "claude-nine": "terminal", "claude_code_and_claude_nine": "terminal",
-            "command_center": "command_center", "command-center": "command_center",
-            "command center": "command_center", "board": "command_center"}
+BAR = 20
+STALL_S = 300              # this long with nothing moved, and the block says why
+EDIT_EVERY_S = 60          # the Telegram message changes at most this often
+LOOK_EVERY_S = 5           # how often the engine's turn reads the run again
+COMMAND_S = 60             # one openclaw command may take this long
+SEND_TRIES = 3             # tries at the first message; a client never gets a row of them
+
+#: What the client would call a move. A send KIE turned away goes round ready, sending and retry
+#: for as long as KIE is busy, and that is standing still.
+MOVED_TO = ("sent", "landed", "checked", "done")
+
+PRINTED = os.path.join("control", "progress-printed.json")
+TELEGRAM = os.path.join("control", "progress-telegram.json")
 
 
-# ── the block, from STATE.json ──────────────────────────────────────────────
-
-def _step_of(item, by_id):
-    kind = item["kind"]
-    if kind == "text":
-        return "Story and words"
-    if kind in ("sound", "timing", "split"):
-        return "Song"
-    if kind == "picture":
-        return "Pictures"
-    if kind == "clip":
-        return "Video"
-    if kind == "repair":
-        return "Lip sync check"
-    if kind == "check":
-        target = by_id.get(item.get("checks") or "", {})
-        return {"picture": "Pictures", "clip": "Video", "text": "Story and words",
-                "sound": "Song", "repair": "Lip sync check"}.get(
-                    target.get("kind"), "Putting it together")
-    if kind == "cut":
-        return "Song" if item["id"] in ("voice-track", "mix") else "Putting it together"
-    return "Putting it together"
-
-
-def _song_pick(decisions):
-    for d in decisions:
-        if d.get("id") == "song-choice" and d.get("status") == "answered":
-            answer = str(d.get("answer") or "").strip()
-            if answer:
-                return " - you picked %s" % (("song " + answer) if answer.isdigit() else answer)
-    return ""
-
-
-def _step_line(step, rows, made, song):
-    done, total = sum(r["status"] == "done" for r in rows), len(rows)
-    making = sum(r["status"] in ("writing", "sending", "sent") for r in rows)
-    if step == "Lip sync check" and not rows:
-        return "waiting on video" if made < 1 else "done"
-    if not rows:
-        return "waiting"
-    if step in ("Pictures", "Video"):
-        if done == 0 and not making:
-            return "waiting"
-        return "%d of %d%s" % (done, total, " being made" if making else "")
-    if done == total:
-        return "done" + (song if step == "Song" else "")
-    if making:
-        return "%d of %d being made" % (done, total)
-    return "%d of %d" % (done, total) if done else "waiting"
-
-
-def _moved_at(state, ledger_path=None):
-    """When work last moved: the newest move in the ledger (or item `since` without one)."""
-    times = []
-    for item in state.get("items") or []:
-        if isinstance(item.get("since"), (int, float)):
-            times.append(float(item["since"]))
-    for d in state.get("decisions") or []:
-        for key in ("opened_at", "answered_at"):
-            if isinstance(d.get(key), (int, float)):
-                times.append(float(d[key]))
-    if ledger_path:
-        try:
-            for raw in Path(ledger_path).read_text(encoding="utf-8").splitlines():
-                try:
-                    line = json.loads(raw)
-                except ValueError:                 # torn last line: it never happened
-                    continue
-                if isinstance(line, dict) and line.get("event") in MOVING \
-                        and isinstance(line.get("at"), (int, float)):
-                    times.append(float(line["at"]))
-        except OSError:
-            pass
-    return max(times) if times else None
-
-
-def _busy_wrong(state):
-    items = state.get("items") or []
-    open_asks = [d for d in state.get("decisions") or [] if d.get("status") == "open"]
-    if open_asks:
-        ask = str(open_asks[0].get("ask") or "").strip()
-        wrong = ask if ask.lower().startswith("we ") else (
-            "We are waiting for your answer: %s" % ask if ask
-            else "We are waiting for your answer.")
-        return (wrong, "Answer the question in your chat.",
-                "As soon as you answer, your video picks up right where it stopped.")
-    flying = [i for i in items if i.get("kind") in ledger.KIE_KINDS
-              and i.get("status") in ("sending", "sent")]
-    if flying:
-        kinds = {}
-        for item in flying:
-            kinds[item["kind"]] = kinds.get(item["kind"], 0) + 1
-        if len(kinds) == 1:
-            kind, n = next(iter(kinds.items()))
-            word = _KIND_WORDS.get(kind, (kind.replace("_", " "), kind.replace("_", " ") + "s"))[n != 1]
-            what = "%d %s %s taking longer" % (n, word, "is" if n == 1 else "are")
-        else:
-            what = "%d parts are taking longer" % len(flying)
-        return ("The video maker is busy, so %s." % what, DO_NOTHING, CARRY_ON)
-    if any(i.get("status") in ("check_failed", "retry") for i in items):
-        return ("One part of your video did not come out right.", DO_NOTHING,
-                "We are making that part again a different way. The rest of your video is safe.")
-    if any(i.get("status") == "writing" for i in items):
-        return ("The writing is taking longer.", DO_NOTHING, CARRY_ON)
-    return ("Some parts are taking longer.", DO_NOTHING, CARRY_ON)
-
-
-def from_state(state, now=None, ledger_path=None):
-    """Build the one progress block from STATE.json's contents (pure; no files read)."""
-    now = time.time() if now is None else float(now)
-    items = state.get("items") or []
-    done, total = int(state.get("done") or 0), int(state.get("total") or 0)
-    filled = int(done * BAR_WIDTH / total + 0.5) if total else 0
-    bar = "#" * filled + "-" * (BAR_WIDTH - filled)
-    by_id = {i["id"]: i for i in items}
-    decisions = state.get("decisions") or []
-    groups = {name: [] for name in STEPS}
-    for item in items:
-        groups[_step_of(item, by_id)].append(item)
-    video_rows = groups["Video"]
-    video_done = sum(r["status"] == "done" for r in video_rows)
-    song = _song_pick(decisions)
-    steps = [{"name": name, "done": sum(r["status"] == "done" for r in groups[name]),
-              "total": len(groups[name]),
-              "text": _step_line(name, groups[name], video_done, song)} for name in STEPS]
-    nxt = str(state.get("next") or "").strip()
-    m = re.match(r"^\d+ of \d+ parts done\.\s*", nxt)
-    if m:
-        nxt = nxt[m.end():]
-    moved = _moved_at(state, ledger_path)
-    idle = max(0.0, now - moved) if moved is not None else 0.0
-    finished = bool(items) and all(i.get("status") == "done" for i in items)
-    stalled = moved is not None and not finished and idle >= STALL_S
-    stall = None
-    if stalled:
-        wrong, todo, track = _busy_wrong(state)
-        stall = {"what_went_wrong": wrong, "what_to_do": todo,
-                 "getting_back_on_track": track}
-    return {"run": state.get("run", ""), "done": done, "total": total,
-            "bar": "[%s]" % bar,
-            "title": "Your video: %d of %d parts done   [%s]" % (done, total, bar),
-            "steps": steps, "next": nxt, "moved_at": moved,
-            "idle_s": round(idle, 3), "stalled": stalled, "stall": stall}
-
+# ── the block ───────────────────────────────────────────────────────────────
 
 def read(run_dir, now=None):
-    """The block for one run, read from its STATE.json (and ledger.jsonl for the last move)."""
-    folder = Path(run_dir).resolve()
+    """The block for one run, as plain data."""
+    folder = Path(run_dir)
     state = json.loads((folder / ledger.STATE).read_text(encoding="utf-8"))
-    return from_state(state, now=now, ledger_path=folder / ledger.LEDGER)
+    done, total, items = state["done"], state["total"], state["items"]
+    full = round(BAR * done / total) if total else 0
+    if done < total:
+        full = min(full, BAR - 1)                  # a full bar means finished
+    finished = bool(items) and all(i["status"] == "done" for i in items)
+    quiet = (time.time() if now is None else now) - _moved_at(folder)
+    stalled = not finished and quiet >= STALL_S
+    return {"run": state["run"], "done": done, "total": total,
+            "bar": "[%s]" % ("#" * full + "-" * (BAR - full)),
+            "steps": _steps(items, state["decisions"]),
+            # the ledger's own words; the counts in front of them are the block's first line
+            "next": state["next"].replace("%d of %d parts done. " % (done, total), "", 1),
+            "why": _why(items, state["decisions"]) if stalled else None}
+
+
+def _moved_at(folder):
+    """When the run last moved. A reminder or a memory reading is not a move."""
+    at = 0
+    for raw in (folder / ledger.LEDGER).read_bytes().split(b"\n"):
+        try:
+            line = json.loads(raw)
+        except ValueError:                         # half a line from a power cut
+            continue
+        if (line["event"] in ("plan", "add") or line.get("to") in MOVED_TO
+                or line["event"] == "decision" and "status" in line):
+            at = line["at"]
+    return at
+
+
+def _steps(items, decisions):
+    """The lines under the bar, in the order the work is done. The words for a picture or a clip
+    and the looks at them are parts, and count in the first line, but have no line of their own."""
+    asked = {d["id"]: d for d in decisions}
+    tv = any(i["id"] == "voice-track" for i in items)
+    groups = (
+        ("Story and words", [i for i in items if i["kind"] == "text"
+                             and not i["id"].startswith("prompt-")]),
+        ("Voices and music" if tv else "Song",
+         [i for i in items if i["kind"] in ("sound", "timing", "split")
+          or i["id"] in ("voice-track", "mix")]),
+        ("Pictures", [i for i in items if i["kind"] == "picture"]),
+        ("Video", [i for i in items if i["kind"] == "clip"]),
+        ("Lip sync check", [i for i in items if i["kind"] == "repair"]),
+        ("Putting it together", [i for i in items if i["kind"] == "join"]))
+    clips_left = any(i["status"] != "done" for i in groups[3][1])
+    lines = []
+    for name, rows in groups:
+        done = sum(i["status"] == "done" for i in rows)
+        making = sum(i["status"] not in ("todo", "done") for i in rows)
+        if name == "Lip sync check":               # the mouths are looked at clip by clip
+            if not groups[3][1]:
+                continue
+            says = "being fixed" if done < len(rows) else (
+                "waiting on video" if clips_left else "done")
+        elif not rows:
+            continue
+        elif name in ("Pictures", "Video"):
+            says = "%d of %d" % (done, len(rows))
+            if making:
+                says = ("%s done, %d being made" % (says, making) if done
+                        else "%d of %d being made" % (making, len(rows)))
+            elif not done:
+                says = "waiting"
+        elif done == len(rows):
+            pick = str(asked.get("song-choice", {}).get("answer") or "")
+            says = "done" + (" - you picked %s" % ("song " + pick if pick.isdigit() else pick)
+                             if name == "Song" and pick else "")
+        else:
+            says = "being made" if done or making else "waiting"
+        lines.append({"name": name, "says": says})
+    return lines
+
+
+def _why(items, decisions):
+    """Why nothing has moved: what went wrong, what to do, how we get back on track."""
+    nothing = "You do not need to do anything."
+    carry_on = "We keep checking, and your video carries on by itself."
+    asks = sorted((d for d in decisions if d.get("status") == "open"), key=lambda d: (
+        ("problem", "money").index(d["kind"]) if d.get("kind") in ("problem", "money") else 2))
+    at_kie = [i["kind"] for i in items if i["kind"] in ledger.KIE_KINDS
+              and i["status"] in ("ready", "sending", "sent", "retry")]
+    if asks and asks[0].get("kind") == "problem":
+        parts = (asks[0]["ask"], "Follow the steps on the card we sent you.",
+                 "When that is fixed, your video picks up right where it stopped.")
+    elif asks:
+        parts = ("We are waiting for your answer: %s" % asks[0]["ask"],
+                 "Pick an answer on the card we sent you.",
+                 "Your video carries on as soon as you answer. The work so far is safe.")
+    elif at_kie:
+        one = at_kie[0] if len(set(at_kie)) == 1 and at_kie[0] in ("clip", "picture") else "part"
+        parts = ("The video maker is busy, so %d %s taking longer." % (
+            len(at_kie), one + (" is" if len(at_kie) == 1 else "s are")), nothing, carry_on)
+    elif any(i["status"] == "check_failed" for i in items):
+        parts = ("One part of your video did not come out right.", nothing,
+                 "We are making that part again a different way. The rest of your video is safe.")
+    elif any(i["kind"] == "text" and i["status"] in ("writing", "retry") for i in items):
+        parts = ("The writing is taking longer.", nothing, carry_on)
+    else:
+        parts = ("Part of your video is taking longer.", nothing, carry_on)
+    return dict(zip(("what_went_wrong", "what_to_do", "back_on_track"), parts))
 
 
 def text(block):
-    """The block in plain lines: the same words in every place."""
-    steps = block.get("steps") or []
-    width = max((len(s["name"]) for s in steps), default=0) + 1
-    lines = [block["title"]] + [s["name"].ljust(width) + s["text"] for s in steps]
-    if block.get("next"):
-        lines.append(block["next"])
-    stall = block.get("stall")
-    if block.get("stalled") and stall:
-        lines += ["What went wrong: " + stall["what_went_wrong"],
-                  "What to do: " + stall["what_to_do"],
-                  "Getting back on track: " + stall["getting_back_on_track"]]
+    """The block in words. Every place that shows words shows exactly these."""
+    lines = ["Your video: %d of %d parts done   %s" % (block["done"], block["total"], block["bar"])]
+    lines += ["%-19s %s" % (step["name"], step["says"]) for step in block["steps"]]
+    why = block["why"]
+    lines += [block["next"]] if why is None else [
+        "What went wrong: " + why["what_went_wrong"], "What to do: " + why["what_to_do"],
+        "Getting back on track: " + why["back_on_track"]]
     return "\n".join(lines)
 
 
 def for_place(place, block):
-    """The same block for one place: mini app and Command Center get the data;
-    Telegram, Claude Code and claude-nine get its text."""
-    name = _ALIASES.get(str(place or "").strip().lower())
-    if name is None:
-        raise ValueError("unknown place %r (use one of %s)" % (place, ", ".join(PLACES)))
-    return dict(block) if name in ("mini_app", "command_center") else text(block)
+    """What this place is given to show."""
+    if place not in PLACES:
+        raise ValueError("no such place: %s" % place)
+    return text(block) if place in ("telegram", "terminal") else block
 
 
-# ── files for the places that remember what they showed ─────────────────────
+# ── Claude Code and claude-nine ─────────────────────────────────────────────
 
-def _load(path):
+def printed(run_dir, if_changed=False, now=None):
+    """The words to print; empty when `if_changed` and they are the ones printed last time."""
+    words, kept = for_place("terminal", read(run_dir, now)), Path(run_dir) / PRINTED
+    if if_changed and _kept(kept).get("text") == words:
+        return ""
+    _keep(kept, {"text": words})
+    return words
+
+
+# ── Telegram: one message, edited in place ──────────────────────────────────
+
+_turns = {}                # run folder: (when to look again, the thread of the last look)
+
+
+def work(run):
+    """Every few seconds, see if the run's Telegram message is still true, and change it on a
+    thread of its own. True while a command is open. Trouble with it never stops the run."""
+    look_at, last = _turns.get(str(run.folder), (0, None))
+    now, over = run.clock(), run.finished()        # a finished run gets no turn after this one
+    if last and last.is_alive() and not over:
+        return True
+    if now < look_at and not over:
+        return False
+    _turns[str(run.folder)] = (now + LOOK_EVERY_S, last)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        left_alone = _look(run.folder, now)[0]
+    except Exception as why:                       # noqa: BLE001 - looked at again on a later turn
+        return _trouble(run, why)
+    if left_alone and not (over and left_alone != "no chat"):
+        return False
+
+    def change():
+        try:
+            if last:
+                last.join()
+            telegram(run.folder, now, wait=over)
+        except Exception as why:                   # noqa: BLE001 - tried again in a minute
+            _trouble(run, why)
+
+    thread = threading.Thread(target=change)       # not a daemon: it may outlast the engine
+    _turns[str(run.folder)] = (now + LOOK_EVERY_S, thread)
+    thread.start()
+    return True
+
+
+def _trouble(run, why):
+    print("progress: %s: %r" % (run.folder.name, why), file=sys.stderr)
+    return False
+
+
+def _chat(folder):
+    """The run's Telegram chat, or None. Another channel is never guessed at."""
+    from choice_card.intake_card import delivery_outbox   # noqa: PLC0415
+    chat = delivery_outbox.load_origin(str(folder)) or {}
+    return chat if chat.get("channel") == "telegram" and chat.get("conversation_id") else None
+
+
+def _look(folder, now):
+    """(why the message is left alone, or None; the words it should say; what is kept of it)."""
+    if not _chat(folder):
+        return "no chat", None, None
+    words, kept = for_place("telegram", read(folder, now)), _kept(folder / TELEGRAM)
+    if kept.get("text") == words:
+        return "same words", words, kept
+    if not kept.get("message_id") and kept.get("sends", 0) >= SEND_TRIES:
+        return "gave up", words, kept
+    return "too soon" if "at" in kept and now < kept["at"] + EDIT_EVERY_S else None, words, kept
+
+
+def telegram(run_dir, now, wait=False):
+    """Send the run's one message, or edit it, and say what was done. Never twice in a minute:
+    too soon is left for the next look, or waited out when there will be none."""
+    from choice_card.intake_card import intake_card   # noqa: PLC0415
+    folder = Path(run_dir)
+    left_alone, words, kept = _look(folder, now)
+    early = 0
+    if left_alone == "too soon" and wait:
+        early = kept["at"] + EDIT_EVERY_S - now
+        time.sleep(early)
+    elif left_alone:
+        return left_alone
+    chat, path, message_id = _chat(folder), folder / TELEGRAM, kept.get("message_id")
+    argv = intake_card.channel_send_argv("telegram", chat["conversation_id"], words,
+                                         account=chat.get("account_id"),
+                                         thread_id=chat.get("thread_id"))
+    if message_id:
+        argv[argv.index("send")] = "edit"
+        argv += ["--message-id", message_id]
+    else:
+        kept["sends"] = kept.get("sends", 0) + 1
+    kept["at"] = now + early
+    _keep(path, kept)                              # noted first: a try that fails counts too
+    answer = _openclaw(argv)
+    kept["text"] = words
+    if not message_id:
+        kept["message_id"] = _message_id(answer)
+        if not kept["message_id"]:                 # it went out and cannot be edited: no second one
+            kept["sends"] = SEND_TRIES
+    _keep(path, kept)
+    return "edited" if message_id else "sent"
+
+
+def _openclaw(argv):
+    ran = subprocess.run(argv + ["--json"], check=True, capture_output=True, text=True,
+                         timeout=COMMAND_S)
+    try:
+        return json.loads(ran.stdout)
+    except ValueError:                             # it was sent all the same
+        return {}
+
+
+def _message_id(answer):
+    """The message id, wherever OpenClaw put it in its answer."""
+    if isinstance(answer, dict):
+        found = answer.get("messageId") or answer.get("message_id")
+        if found:
+            return str(found)
+        answer = list(answer.values())
+    return next(filter(None, map(_message_id, answer)), None) if isinstance(answer, list) else None
+
+
+def _kept(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
-def _save(path, data):
-    path = Path(path)
+def _keep(path, what):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp-%d" % os.getpid())
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def terminal_update(run_dir, block=None, *, now=None, if_changed=True):
-    """Text for Claude Code or claude-nine. Changed-only prints nothing when the block
-    is the same as last time; a client asking "status" passes if_changed=False."""
-    folder = Path(run_dir).resolve()
-    body = text(block if block is not None else read(folder, now=now))
-    path = folder / TERMINAL_STATE
-    if if_changed and _load(path).get("text") == body:
-        return ""
-    _save(path, {"text": body})
-    return body
-
-
-def _message_id(receipt):
-    if isinstance(receipt, dict):
-        for key in ("message_id", "messageId", "id"):
-            if receipt.get(key) is not None:
-                return receipt[key]
-        if "result" in receipt:
-            return _message_id(receipt["result"])
-    return None
-
-
-def _send_argv(dest, body, account, thread):
-    from choice_card.intake_card import intake_card as IC   # noqa: PLC0415
-    return IC.channel_send_argv("telegram", dest, body, account=account, thread_id=thread)
-
-
-def _edit_argv(dest, message_id, body, account, thread):
-    return (["openclaw", "message", "edit", "--channel", "telegram",
-             "--target", str(dest), "--message-id", str(message_id), "--message", body]
-            + (["--account", str(account)] if account else [])
-            + (["--thread-id", str(thread)] if thread else []))
-
-
-def _default_runner():
-    from choice_card.intake_card import channel_send as CS   # noqa: PLC0415
-    return CS._run_send
-
-
-def telegram_update(run_dir, block=None, *, now=None, runner=None, channel=None,
-                    target=None, account=None, thread_id=None, interval=EDIT_EVERY_S):
-    """One Telegram message, edited in place, at most once a minute.
-
-    Sends it the first time; after that edits the same message id only when the block
-    changed and `interval` seconds passed since the last send or edit. Returns
-    {"action": sent | edited | throttled | unchanged | skipped | sent-no-id, ...}.
-    """
-    folder = Path(run_dir).resolve()
-    now = time.time() if now is None else float(now)
-    block = block if block is not None else read(folder, now=now)
-    body = text(block)
-    from choice_card.intake_card import delivery_outbox as DO   # noqa: PLC0415
-    origin = DO.resolve_origin(str(folder)) or {}
-    chan = str(channel or origin.get("channel") or "").strip().lower()
-    dest = str(target or origin.get("conversation_id") or "").strip()
-    if chan != "telegram" or not dest:
-        return {"action": "skipped", "reason": "no-telegram-chat"}
-    acct = account or origin.get("account_id") or None
-    thr = thread_id or origin.get("thread_id") or None
-    path = folder / TG_STATE
-    seen = _load(path)
-    mid = seen.get("message_id")
-    run = runner or _default_runner()
-    if not mid:
-        mid = _message_id(run(_send_argv(dest, body, acct, thr)))
-        if mid is None:
-            return {"action": "sent-no-id", "chars": len(body)}
-        _save(path, {"message_id": str(mid), "text": body, "at": now})
-        return {"action": "sent", "message_id": str(mid), "chars": len(body)}
-    if seen.get("text") == body:
-        return {"action": "unchanged", "message_id": str(mid)}
-    last = float(seen.get("at") or 0)
-    if now - last < interval:
-        return {"action": "throttled", "message_id": str(mid), "due_at": last + interval}
-    run(_edit_argv(dest, mid, body, acct, thr))
-    _save(path, {"message_id": str(mid), "text": body, "at": now})
-    return {"action": "edited", "message_id": str(mid), "chars": len(body)}
+    ledger._replace(path, json.dumps(what, ensure_ascii=False) + "\n")
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="The one progress block, for any place.")
-    ap.add_argument("--run-dir", required=True)
-    ap.add_argument("--place", default="terminal",
-                    choices=("terminal", "mini-app", "telegram", "command-center"))
-    ap.add_argument("--if-changed", action="store_true",
-                    help="terminal only: print only when the block changed")
-    a = ap.parse_args(argv)
-    if a.place == "terminal":
-        out = terminal_update(a.run_dir, if_changed=a.if_changed)
-        if out:
-            print(out)
-    elif a.place == "telegram":
-        print(json.dumps(telegram_update(a.run_dir), ensure_ascii=False))
-    else:
-        print(json.dumps(for_place(a.place, read(a.run_dir)), ensure_ascii=False, indent=1))
-    return 0
+    ask = argparse.ArgumentParser(description="Print a run's progress block.")
+    ask.add_argument("--run-dir", required=True)
+    ask.add_argument("--if-changed", action="store_true", help="print nothing when it is the same")
+    asked = ask.parse_args(argv)
+    words = printed(asked.run_dir, asked.if_changed)
+    if words:
+        print(words)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
