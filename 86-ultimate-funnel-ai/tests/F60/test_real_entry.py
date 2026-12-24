@@ -120,12 +120,12 @@ spec = importlib.util.spec_from_file_location("real_ghl_builder", {str(REPO / SK
 real = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(real)
 strip_non_visible_html = real.strip_non_visible_html
-def render_check(url, marker, run_dir, step):
+def render_check(url, marker, run_dir, step, timeout=45):
     served = Path(run_dir) / "render/served.html"
     served.write_text("".join(one["code"] or "" for one in asked()), encoding="utf-8")
     return {{"ok": marker in strip_non_visible_html(served.read_text(encoding="utf-8")), "http": 200, "render_errors": [], "dom_path": str(served)}}
 def browser_cmd(*argv):
-    return shlex.join([sys.executable, "-c", "import sys; open(sys.argv[1], 'wb').write(b'PNG')", argv[-1]])
+    return shlex.join([sys.executable, "-c", "import sys; sys.argv[1] == 'screenshot' and open(sys.argv[-1], 'wb').write(b'PNG')", *argv])
 '''
 
 
