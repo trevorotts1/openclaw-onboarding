@@ -75,6 +75,45 @@ def _skill_74():
             super()._take_slot()
             return self.result()
 
+        def _limits(self, model):
+            """The engine's prompts are short on purpose (R-REF-7, R-CLIP-1): the longest length
+            counts as ever, the shortest does not."""
+            return dict(super()._limits(model), ceiling_only=True)
+
+        def _prompt_gate(self, model, inp):
+            """TV voice lines carry a dialogue list, not a prompt string: gate the length of all
+            its lines together against the model's longest length, never skip it. Skill 74's own
+            gate (and every other model) is untouched."""
+            if model != "elevenlabs/text-to-dialogue-v3" or not isinstance((inp or {}).get("dialogue"), list):
+                return super()._prompt_gate(model, inp)
+            if self.env.get("KIE_PROMPT_POLICY_TEST_OFF") == "1":
+                return None
+            texts = [line.get("text") if isinstance(line, dict) else None for line in inp["dialogue"]]
+            if not texts or any(not isinstance(t, str) or not t.strip() for t in texts):
+                return self.result(state="fail", model_id=model, error={
+                    "code": "prompt_missing", "msg": "input.dialogue must have text on every line"},
+                    data={"prompt_policy": {"ok": False, "status": "PROMPT_MISSING", "field": "dialogue"}})
+            total, mx = sum(len(t) for t in texts), self._limits(model).get("max")
+            if not isinstance(mx, int) or isinstance(mx, bool) or mx <= 0:
+                mx = skill.policy_limit(model)[0]
+            if not isinstance(mx, int) or isinstance(mx, bool) or mx <= 0:
+                return self.result(state="fail", model_id=model, error={
+                    "code": "prompt_max_unknown",
+                    "msg": "prompt maximum UNKNOWN for %s; refusing to pass a prompt with no "
+                           "verified maximum" % model},
+                    data={"prompt_policy": {"ok": False, "status": "UNKNOWN_MAX", "field": "dialogue",
+                                             "chars": total, "max": None}})
+            if total > mx:
+                self.receipt("prompt_policy", model=model, status="ABOVE_MAX", chars=total, max=mx)
+                return self.result(state="fail", model_id=model, error={
+                    "code": "prompt_above_max",
+                    "msg": "prompt is %d chars; max is %d; CUT exactly %d chars" % (total, mx, total - mx)},
+                    data={"prompt_policy": {"ok": False, "status": "ABOVE_MAX", "field": "dialogue",
+                                             "chars": total, "max": mx}})
+            self.receipt("prompt_policy", model=model, status="VERBATIM_EXEMPT", chars=total, max=mx)
+            return self.result(state="validated", model_id=model, data={"prompt_policy": {
+                "ok": True, "status": "VERBATIM_EXEMPT", "field": "dialogue", "chars": total, "max": mx}})
+
         def check(self, request):
             """All that can be checked for free, before a slot is used and a send is written down."""
             if self.mode != "active":
