@@ -378,6 +378,31 @@ def detect_box(*, host: Optional[str] = None, env: Optional[Mapping[str, str]] =
     return box
 
 
+WRITER_MODES = ("ultra", "standard", "saver")
+
+
+def writer_mode(recorded: Any) -> str:
+    """Map the person's recorded mode to a writer mode, in this one place.
+
+    The run records the choice as Ultra, Standard or Saver (spec 04 lines
+    126/139; Presentation-Dept.spec.md lines 199, 768-778). No recorded choice
+    gets the spec's recommended default: ultra. Anything else is refused in
+    plain words, never turned into ultra. The old engine's Economy is not
+    mapped here: the spec never says Economy is the writer's saver mode (old
+    Economy is a DeepSeek cost policy, Saver is Ollama-only), so Economy is
+    refused until that mapping is decided.
+    """
+    if recorded is None:
+        return "ultra"
+    want = str(recorded).strip().lower()
+    if not want:
+        return "ultra"
+    if want in WRITER_MODES:
+        return want
+    raise ValueError(f"I do not know a mode called {str(recorded).strip()!r}. "
+                     "The choices are Ultra, Standard and Saver.")
+
+
 def box_row(box: Box, mode: str = "ultra") -> str:
     """Which row of the 02 R49 table this box is."""
     if mode == "saver":
@@ -1229,7 +1254,7 @@ class WriterClient:
                  u2_results_path: Optional[Path] = None,
                  provider_limits: Optional[Mapping[str, Optional[int]]] = None) -> None:
         self.box = box if box is not None else detect_box()
-        self.mode = mode if mode in ("ultra", "standard", "saver") else "ultra"
+        self.mode = writer_mode(mode)
         self.transport = transport if transport is not None else HttpTransport()
         self.providers_path = Path(providers_path) if providers_path is not None else DEFAULT_PROVIDERS
         self.providers = dict(providers) if isinstance(providers, Mapping) else load_providers(self.providers_path)
@@ -1250,6 +1275,7 @@ class WriterClient:
         self._picker_error: Optional[str] = None
         self._managers: Dict[str, ProviderWidth] = {}
         self._levels: Dict[Tuple[str, str, str], str] = {}
+        self._sent_tags = set()  # tags this process already wrote intent for (R5 crash gap)
         self._active = 0
 
     @classmethod
@@ -1605,6 +1631,35 @@ class WriterClient:
             if hasattr(written, "result"):
                 written.result()
 
+    def _count_crash_gap(self, unit: Any, rung: int) -> None:
+        """R5/R6 crash gap, counted once per crash.
+
+        A writer call in flight at a hard kill leaves `submitting` with an open
+        tag and no answer. The writer sends no task id and offers no lookup by
+        tag, so the restarted run sends that one call again: the R5 exception
+        (at most one extra per crash), counted here as `possible_double_pay`
+        before the repeat. Tags this process already sent are normal retries
+        (the thinking guard) and are not counted again. With no ledger sink
+        there is nothing to count into and behaviour is unchanged.
+        """
+        ledger = getattr(self.sink, "__self__", None)
+        units = getattr(ledger, "units", None)
+        name = getattr(unit, "name", None)
+        if not isinstance(units, dict) or not name:
+            return
+        rec = units.get(name)
+        tag = rec.get("tag") if isinstance(rec, dict) else None
+        if not tag:
+            return
+        with self._lock:
+            if tag in self._sent_tags:
+                return
+            self._sent_tags.add(tag)
+        try:
+            self._emit("possible_double_pay", unit, rung, tag=tag)
+        except Exception:  # noqa: BLE001 -- counting must never block the counted call itself
+            pass
+
     # --- request building and the one call ------------------------------------------------
 
     def start_level(self, unit: Any, pick: Pick) -> str:
@@ -1770,7 +1825,10 @@ class WriterClient:
         tag = uuid.uuid4().hex
         try:
             with shared_counter.slot(published, sleep=self.sleep, clock=time.time):
+                self._count_crash_gap(unit, rung)
                 self._emit("submitting", unit, rung, tag=tag, model=pick.model)
+                with self._lock:
+                    self._sent_tags.add(tag)
                 request = self.build_request(pick, shared, own, pictures, level)
                 first_limit, between_limit = self._limits_for_stall(unit, pick)
                 try:

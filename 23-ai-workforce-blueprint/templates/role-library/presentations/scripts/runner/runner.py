@@ -1106,6 +1106,20 @@ def _show_plain(exc: BaseException, run_dir: Optional[Path]) -> None:
         print("The builder could not start. Fix that and start again.", file=sys.stderr, flush=True)
 
 
+def _recorded_mode(run_dir: Path) -> Optional[str]:
+    """Where the run records the person's mode choice: RUN.json `mode` first
+    (it survives every restart), else the PRESENTATION_MODE setting the
+    launcher or door handed to this start. None when neither records one."""
+    try:
+        data = json.loads((Path(run_dir) / "RUN.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    recorded = data.get("mode") if isinstance(data, dict) else None
+    if recorded is not None and str(recorded).strip():
+        return str(recorded)
+    return os.environ.get("PRESENTATION_MODE") or None
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Run one presentation job folder.")
     parser.add_argument("--run-dir", required=True)
@@ -1118,11 +1132,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # settings, no model id, limit or price typed here -- and hand it and its limit to Runner.
     # A box with no writer key still builds a client; its writes then fail in plain words
     # (NO_WRITER_REASON, ask="slow_provider") instead of crashing here.
+    # The person's recorded mode, mapped in one place (writer_client.writer_mode).
+    # An unknown or unmapped value is refused in plain words before any writer
+    # exists, so a cheaper run can never be charged as ultra by accident.
+    from .writer_client import WriterClient, writer_mode
+
+    try:
+        mode = writer_mode(_recorded_mode(run_dir))
+    except ValueError as exc:
+        print(f"{exc} Nothing was started and nothing was spent. "
+              "Choose Ultra, Standard or Saver, then start again.", file=sys.stderr, flush=True)
+        return 2
     client = None
     try:
-        from .writer_client import WriterClient
-
-        client = WriterClient.detect()
+        client = WriterClient.detect(mode=mode)
     except Exception as exc:  # noqa: BLE001 -- missing settings are a plain error, not a traceback
         # Say so plainly, then run on without a writer: local work still finishes, and writing
         # units fail in plain words instead of the whole run refusing to start. (A minimal
