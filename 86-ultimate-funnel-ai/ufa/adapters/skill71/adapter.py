@@ -36,6 +36,7 @@ from ufa.core.contracts.interfaces import NotAvailable, Refusal
 from . import asking, promise, question_block, skill71
 
 VERSION_A, VERSION_B = "A", "B"
+LOOK_SECONDS = 6000  # three rounds of two reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
 
 # the run's words, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
 # (its image map is one of the two; the layout is in the design record), and the intake its plan is compared with
@@ -259,7 +260,8 @@ class Skill71Adapter:
         for name, argv in steps:
             answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
             if answer.get("exit_code"):
-                lines = [skill71.line_text(f"{name}: {line}") for line in skill71.output_lines(answer)]
+                said = skill71.output_lines(answer)  # what failed is told, not the notes printed before it
+                lines = [skill71.line_text(f"{name}: {line}") for line in [one for one in said if one.startswith("FAIL")] or said]
                 failures += lines or [skill71.line_text(f"{name} refused the page (exit {answer.get('exit_code')}).")]
         return failures
 
@@ -272,7 +274,7 @@ class Skill71Adapter:
                 argv += ["--picture", f"{role}={skill71.look_picture(role)}"]
         elif builder:  # a page Skill 71 built: the look still needs the session that built it named (F22FU3-A4)
             argv += ["--builder-session", builder]
-        answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=self.timeout)
+        answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=max(self.timeout, LOOK_SECONDS))
         if answer.get("exit_code") not in (0, 1):
             raise skill71.SkillRefused("visual_repair.py", skill71.output_lines(answer) or [], answer.get("exit_code"))
         return answer
