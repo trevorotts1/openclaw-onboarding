@@ -9,14 +9,17 @@ or published until it passes.
 
 Every applied change is one new immutable revision (the store keeps the earlier ones), one undo point,
 one card event naming the stored HTML file, and one Release record holding the prior and proposed page,
-component, form, script and destination references. Version A and version B are separate records, so
+component, form, script and destination references. The paste-ready code, which is what Skill 6 installs, gets
+the same change, and the revision keeps its own copy of the approved words, which Skill 71's page check reads. Version A and version B are separate records, so
 editing B never touches A. An expected-version mismatch is refused stale and writes nothing.
 """
 from __future__ import annotations
 
 import copy
 import hashlib
+import html as html_lib
 
+from ufa.adapters.skill71.adapter import WORDS_FILES
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 
@@ -171,6 +174,32 @@ class History:
                               observed_version=new_revision, restore_ref=before_body["html_file"], state=state)
         return self.store.put("release", release)
 
+    def _words_too(self, command, body, revision, before, after):
+        """The approved words of the changed revision, kept beside its design record, where F22 finds a revision's
+        own words for every later check and build of it. Empty for a page that has none (Skill 49's steps, a quiz)."""
+        def fetch(path):
+            try:
+                return self.host.fetch_file(command["client_id"], command["run_id"], path)
+            except (Refusal, KeyError):
+                return None
+        design = body.get("design_record")
+        kept = fetch(design["file"]) if design else None
+        if kept is None:
+            return {}
+        own = design["file"].removesuffix("design-record.json") + "words/"
+        words = {name: raw for name in WORDS_FILES if (raw := fetch(own + name) or fetch(name)) is not None}
+        if "copy/public-copy.md" not in words:
+            return {}
+        old, new = (["".join(run["text"] for run in group) for group in markup.Page(html).groups()] for html in (before, after))
+        old, new = ([" ".join(html_lib.unescape(text).split()) for text in texts] for texts in (old, new))
+        for was, now in ((was, now) for was, now in zip(old, new) if was != now):
+            words = {name: markup.reworded(name, raw, was, now, still_shown=was in new) for name, raw in words.items()}
+        place = f"{body['page_key']}/{body['version']}/r{revision}-"
+        for name, raw in words.items():
+            self._store_file(command["client_id"], command["run_id"], f"{place}words/{name}", raw)
+        return {"design_record": {**design, "file": self._store_file(
+            command["client_id"], command["run_id"], f"{place}design-record.json", kept)}}
+
     # ---- page.change_text -------------------------------------------------------------------------------
     def _change_text(self, command):
         args = command["inputs"]
@@ -189,6 +218,7 @@ class History:
         try:
             raw = self.host.fetch_file(command["client_id"], command["run_id"], prior_body["html_file"])
             html = raw.decode("utf-8")
+            paste = self.host.fetch_file(command["client_id"], command["run_id"], prior_body["paste_ready_file"]).decode("utf-8")
         except (NotAvailable, KeyError, UnicodeDecodeError):
             return self._refused(command, "missing_prerequisite", "The stored HTML of this revision cannot be read.",
                                  retry="never", recovery="Store the page revision's HTML file again.")
@@ -197,11 +227,18 @@ class History:
             return self._refused(command, "check_failed", plan["message"], details=plan["details"],
                                  recovery="Look at the present words and ask again.")
         changes = plan["changes"]
+        paste_changes = markup.same_changes(html, changes, paste)
+        if paste_changes is None:
+            return self._refused(command, "check_failed", "The code that goes into Convert & Flow does not hold the same words as the page.",
+                                 retry="never", recovery="Build the page again, then change its words.")
         new_html = markup.apply_changes(html, changes)
         new_file = self._store_file(command["client_id"], command["run_id"], f"{page_key}/{version}/r{new_revision}.html",
                                     new_html.encode("utf-8"))
+        new_paste = self._store_file(command["client_id"], command["run_id"], f"{page_key}/{version}/r{new_revision}-paste.html",
+                                     markup.apply_changes(paste, paste_changes).encode("utf-8"))
         candidate = copy.deepcopy(prior_body)
-        candidate.update(html_file=new_file, undo_point=wanted, needs_look=prior_body["needs_look"],
+        candidate.update(self._words_too(command, prior_body, new_revision, html, new_html))
+        candidate.update(html_file=new_file, paste_ready_file=new_paste, undo_point=wanted, needs_look=prior_body["needs_look"],
                          look_receipt=copy.deepcopy(prior_body["look_receipt"]))
         record = records.new("stored_record", **{k: command[k] for k in records.SCOPE}, kind="page_revision",
                              record_id=record_id, revision=new_revision, body=candidate)
