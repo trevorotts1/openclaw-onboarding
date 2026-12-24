@@ -10,7 +10,7 @@ from world import CLIENT, LOCATION, RUN, SENTENCE, World  # noqa: E402
 
 from ufa.core.contracts import records  # noqa: E402
 
-SEO = {"title": "Evening class", "description": "Outline your book in one evening.", "keywords": ["book class"],
+SEO = {"title": "Evening class", "description": "Outline your book in one evening.", "keywords": ["evening class", "outline your", "register"],
        "author": "Example Company", "canonical": "https://www.example.com/solo"}
 NO_APP = "The app is not turned on for you yet. I can do it here."
 

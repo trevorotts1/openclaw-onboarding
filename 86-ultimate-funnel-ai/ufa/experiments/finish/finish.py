@@ -37,6 +37,7 @@ from ufa.core.contracts.interfaces import (Conflict, NoClient, NotAuthorized, No
                                            StaleRevision)
 from ufa.adapters.skill06 import blocks
 from ufa.experiments.native_split import capture_file, step_facts
+from ufa.releases.history.history import write_note
 
 MODULE = "finish"
 ACTION_END = "finish.end"
@@ -1083,6 +1084,8 @@ class Finish:
             with self.store.transaction(client_id):
                 if new_a_record is not None:
                     self.store.put("page_revision", new_a_record)
+                    write_note(self.store, command, new_a_record["record_id"], new_body, new_rev, self._at(),
+                               "Version B won its test and became version A")
                 self.store.put("destination", destination)
                 self.store.put("experiment", updated_exp)
                 self.store.put("release", release)

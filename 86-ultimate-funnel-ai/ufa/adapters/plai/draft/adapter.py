@@ -768,6 +768,14 @@ class Plai:
             at, details={"platform_status": status, "provider_ref": provider_ref}, object_refs=[object_ref])
 
     # -- ads.read_delivery ---------------------------------------------------------------------------------
+    def _launch_read(self, command, channel):
+        """The one launch this read is about: the ad set the target names, else the campaign's only launch there."""
+        launches = [record for record in self.store.find(command["client_id"], LAUNCH_KIND, run_id=command["run_id"])
+                    if record["body"].get("channel") == channel and record["body"].get("platform_status") != "rejected"]
+        named = [record for record in launches if record["body"].get("ad_set_id") == command["target"].get("id")]
+        found = named or launches
+        return found[0] if len(found) == 1 else None
+
     def _read_delivery(self, command, at):
         inputs = command["inputs"]
         channel, period = inputs["channel"], inputs["period"]
@@ -791,6 +799,9 @@ class Plai:
             return problem
         payload = {"channel": channel, "period": period, "ad_workspace_id": binding["ad_workspace_id"],
                    "ad_account_id": binding["ad_account_id"]}
+        launch = self._launch_read(command, channel)
+        if launch:
+            payload["ad_set_id"] = launch["body"]["ad_set_id"]
         kind, answer = _call(transport.read_delivery, payload)
         if kind == "unavailable":
             return self._failed(command, at, "unavailable", "PLAi's connection is not available to read delivery; nothing was read.",
@@ -819,6 +830,15 @@ class Plai:
                                 "Read the ad platform by hand and try again.")
         checked = dict(checked)
         checked["given_by_owner"] = False  # this reading came from PLAi, never from the owner
+        kept = ""
+        if launch and status != "unknown":
+            # Beside platform_status, never over it: a launch reads that one to know whether it was already sent.
+            body = {**launch["body"], "delivery_status": status, "delivery_read_at": checked["read_at"]}
+            try:
+                self.store.put(LAUNCH_KIND, self._stored_record(command, LAUNCH_KIND, launch["record_id"], body, at,
+                                                                launch["revision"] + 1))
+            except (Refusal, records.ContractError):
+                kept = " The status could not be stored, so the Ads screen still shows the earlier one."
         return records.result_for(
-            command, "done", f"Read what PLAi reports for {channel}: {status}. Counts are what the platform said.",
+            command, "done", f"Read what PLAi reports for {channel}: {status}. Counts are what the platform said.{kept}",
             at, details={"platform_status": status, "reading": checked}, object_refs=object_refs)

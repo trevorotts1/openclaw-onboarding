@@ -11,7 +11,7 @@ Order (Trevor's rule):
      spellings) -- in the live env, then every store: ~/.openclaw/secrets/.env,
      ~/.openclaw/.env, ~/clawd/secrets/.env, workspace/.env, workspace/secrets/.env,
      workspace/secrets.env, service-env/ai.openclaw.gateway.env (Mac ~/.openclaw, VPS
-     /data/.openclaw and container /home/node/.openclaw roots).
+     /data/.openclaw and the container account's own .openclaw roots).
   2. Not found -> the Convert and Flow private integration token (a pit- token under
      GHL_API_KEY, GOHIGHLEVEL_API_KEY, GHL_PRIVATE_TOKEN, GOHIGHLEVEL_CF_PIT,
      CONVERT_AND_FLOW_API_KEY ...). Ask the GHL API which location that location-scoped
@@ -242,11 +242,31 @@ NOTE_UNRESOLVED = ("Installed. A Convert and Flow private integration token was 
 _MEMO = {}
 
 
+def _node_home() -> str:
+    """Home folder of the account named 'node', the user an OpenClaw container runs as, asked of this
+    server; "" when it has none: a folder named 'node' with no such account is not looked in.
+    Linux only: a Mac has no such container and never looked there. The same function
+    stands in ghl_creds.py, secret_helper.py, llm_score.py and Skill 6's cc_board.py, and
+    86-ultimate-funnel-ai/tests/F114 holds the four to one answer."""
+    import sys
+    if not sys.platform.startswith("linux"):
+        return ""
+    try:
+        import pwd
+    except ImportError:
+        return ""
+    try:
+        return pwd.getpwnam("node").pw_dir or ""
+    except Exception:
+        return ""
+
+
 def store_paths():
     """Every env store, highest priority first. Roots: Mac ~/.openclaw, VPS /data/.openclaw,
-    container /home/node/.openclaw."""
+    and the container account's home (see _node_home) when this server has one."""
     home = os.path.expanduser("~")
-    roots = [home + "/.openclaw", "/data/.openclaw", "/home/node/.openclaw"]
+    node = _node_home()
+    roots = [home + "/.openclaw", "/data/.openclaw"] + ([node + "/.openclaw"] if node else [])
     out = []
     for r in roots:
         out += [r + "/secrets/.env", r + "/.env", r + "/workspace/secrets.env",

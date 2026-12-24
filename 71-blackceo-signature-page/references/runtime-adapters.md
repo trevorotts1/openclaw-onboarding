@@ -95,9 +95,9 @@ Items then run one at a time through the same briefs, validators, and gate comma
 
 ### OpenClaw native sessions: spawn contract summary
 
-- Spawn mechanism: one OpenClaw session per item on the client's own gateway, started by the runner with the brief as the session's task input (runner template `openclaw` in `scripts/swarm_runner.py`, overridable per host).
-- Session-id capture: the gateway's session id for the spawned session, printed by the spawn command as `SESSION: <id>` and recorded by the runner per item.
-- Exit status: the session's completion status is observed by the runner from the gateway's run result (completed, failed, timed out), mapped onto the exit-code lanes in part 4 above.
+- Spawn mechanism: one OpenClaw session per start, on the client's own box, with the brief as its task input: `openclaw agent exec`, which runs beside the box's Gateway. An OpenClaw older than 2026.8.1 has no `agent exec` and gets `openclaw agent --local` (`scripts/openclaw_worker.py` asks the box; overridable per host).
+- Session-id capture: a new random UUID the runner makes for every start, given to the session as `OPENCLAW_SESSION_ID` (`--session-id` on an older OpenClaw) and recorded per item.
+- Exit status: the session's completion status is the exit code of the command (0 completed, anything else failed), or the runner's own time limit, mapped onto the exit-code lanes in part 4 above.
 - Credential boundary: the session runs inside the client's own OpenClaw, with that client's own keys. Nothing about another client, and nothing of the operator's personal environment, crosses into it.
 
 ### Per-shape notes (Amendment 1)

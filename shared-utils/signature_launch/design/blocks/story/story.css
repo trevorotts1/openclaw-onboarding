@@ -79,7 +79,7 @@
 .sl-story-text,
 .sl-story-closing,
 .sl-story-microcopy {
-  max-width: var(--sl-measure-desktop);
+  max-width: var(--sl-measure-phone);
 }
 
 .sl-story-text + .sl-story-text {
@@ -134,7 +134,7 @@
 
 .sl-story-card {
   position: relative;
-  padding: var(--sl-space-5);
+  padding: var(--sl-space-5) var(--sl-space-4);
   border-radius: var(--sl-radius-lg);
   background: var(--sl-color-ground-light);
   color: var(--sl-color-on-ground-light);
@@ -176,7 +176,7 @@
 }
 
 .sl-pain-overlap-card .sl-story-card {
-  margin: calc(-1 * var(--sl-space-10)) var(--sl-space-3) 0;
+  margin: calc(-1 * var(--sl-space-10)) 0 0;
 }
 
 /* ---------- Pain: photo with a caption */
@@ -185,8 +185,8 @@
   align-self: end;
   justify-self: start;
   max-width: var(--sl-measure-desktop);
-  margin: var(--sl-space-5);
-  padding: var(--sl-space-4) var(--sl-space-5);
+  margin: var(--sl-space-5) var(--sl-space-3);
+  padding: var(--sl-space-4);
   border-radius: var(--sl-radius-md);
 }
 
@@ -264,7 +264,26 @@
 }
 
 /* ---------- Solution: words on a light field. No accent rule stands on the field: the page check
-   refuses a field that holds anything darker than its own lines. */
+   refuses a field that holds anything darker than its own lines. It takes whatever fills most of the
+   band for the field itself, so the section lays the words out and no box around them does; on a
+   phone, where a card would fill the band, the words stand on the field. */
+
+.sl-solution-light-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sl-space-6);
+}
+
+.sl-solution-light-field .sl-story-inner,
+.sl-solution-light-field .sl-story-card {
+  display: contents;
+}
+
+.sl-solution-light-field .sl-story-headline,
+.sl-solution-light-field .sl-story-body,
+.sl-solution-light-field .sl-story-action {
+  position: relative;
+}
 
 .sl-solution-light-field .sl-story-headline::before {
   content: none;
@@ -296,6 +315,12 @@
   .sl-why-texture-band,
   .sl-why-three-beats {
     padding: 0;
+  }
+
+  .sl-story-text,
+  .sl-story-closing,
+  .sl-story-microcopy {
+    max-width: var(--sl-measure-desktop);
   }
 
   .sl-story .sl-cta {
@@ -351,16 +376,23 @@
     box-shadow: var(--sl-space-5) var(--sl-space-5) 0 var(--sl-color-accent);
   }
 
+  /* A layout can show this design three times, and three sections of one size are a card grid to the page check. */
+  .sl-solution-split[data-section="3A"] .sl-story-photo {
+    aspect-ratio: 4 / 5;
+  }
+
   .sl-solution-split .sl-story-words {
     grid-area: 1 / 1 / 2 / 2;
   }
 
-  .sl-solution-light-field .sl-story-inner {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  .sl-solution-light-field {
+    grid-template-columns: minmax(0, calc((2 * var(--sl-measure-desktop) + var(--sl-space-10)) * 5 / 12)) minmax(0, calc((2 * var(--sl-measure-desktop) + var(--sl-space-10)) * 7 / 12));
+    justify-content: center;
     gap: var(--sl-space-9);
   }
 
   .sl-solution-light-field .sl-story-card {
+    display: grid;
     padding: var(--sl-space-8);
   }
 

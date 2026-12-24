@@ -23,7 +23,14 @@
   },
   "occurred_at": {"$ref": "common.json#/$defs/time"},
   "event_type": {"enum": ["card"]},
-  "card_kind": {"enum": ["ad", "audience_plan", "page", "quiz", "report", "question"]},
+  "card_kind": {
+   "description": "Phase one's six kinds and the app's eleven new kinds (docs/CONTRACT.md section 4).",
+   "enum": [
+    "ad", "audience_plan", "page", "quiz", "report", "question",
+    "picture", "stopped", "block_map", "history_list", "versions_list", "map", "links",
+    "tile_data", "tile_request", "quiz_steps", "design"
+   ]
+  },
   "record": {"description": "The record the engine already holds for it.", "$ref": "common.json#/$defs/object_ref"},
   "title": {"$ref": "common.json#/$defs/line"},
   "state": {"enum": ["draft", "waiting_on_owner", "blocked", "ready", "live", "done"]},
@@ -44,13 +51,11 @@
    }
   },
   "content": {
-   "description": "The stored words a screen needs to draw the card without reading the engine's store.",
+   "description": "The stored words a screen needs to draw the card without reading the engine's store. Its rule depends on card_kind.",
    "type": "object",
-   "additionalProperties": false,
-   "required": [],
    "properties": {
     "text": {"type": "string", "minLength": 1},
-    "lines": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "lines": {"type": "array", "items": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"$ref": "#/$defs/links_payload/properties/lines/items"}]}},
     "audiences": {
      "type": "array",
      "items": {
@@ -81,10 +86,392 @@
   },
   "origin": {"$ref": "common.json#/$defs/origin"}
  },
+ "$defs": {
+  "phase_one_content": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [],
+   "properties": {
+    "text": {"type": "string", "minLength": 1},
+    "lines": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "audiences": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "reason"],
+      "properties": {
+       "name": {"$ref": "common.json#/$defs/line"},
+       "tag": {"$ref": "common.json#/$defs/tag"},
+       "reason": {"$ref": "common.json#/$defs/line"}
+      }
+     }
+    },
+    "choices": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}}
+   }
+  },
+  "picture_card_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["media_ref", "caption", "width", "height", "bytes"],
+   "properties": {
+    "media_ref": {"$ref": "common.json#/$defs/id"},
+    "caption": {"type": "string"},
+    "width": {"type": "integer", "minimum": 1},
+    "height": {"type": "integer", "minimum": 1},
+    "bytes": {"type": "integer", "minimum": 1}
+   }
+  },
+  "stopped_card_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["stopped", "finished", "could_not_stop"],
+   "properties": {
+    "stopped": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "finished": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "could_not_stop": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}}
+   }
+  },
+  "block_map_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["page", "revision", "blocks"],
+   "properties": {
+    "page": {"$ref": "common.json#/$defs/id"},
+    "revision": {"type": "integer", "minimum": 1},
+    "blocks": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["block_id", "kind", "parent_id", "start", "end"],
+      "properties": {
+       "block_id": {"$ref": "common.json#/$defs/id"},
+       "kind": {"enum": ["section", "heading", "text", "list_item", "picture", "button", "form"]},
+       "parent_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+       "start": {"type": "integer", "minimum": 0},
+       "end": {"type": "integer", "minimum": 0}
+      }
+     }
+    }
+   }
+  },
+  "history_list_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["page", "entries"],
+   "properties": {
+    "page": {"$ref": "common.json#/$defs/id"},
+    "entries": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "at", "by", "description"],
+      "properties": {
+       "revision": {"type": "integer", "minimum": 1},
+       "at": {"$ref": "common.json#/$defs/time"},
+       "by": {"enum": ["owner_app", "owner_chat", "agent"]},
+       "description": {"$ref": "common.json#/$defs/line"}
+      }
+     }
+    }
+   }
+  },
+  "versions_list_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["page", "versions"],
+   "properties": {
+    "page": {"$ref": "common.json#/$defs/id"},
+    "versions": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version_id", "version_name", "tag", "revision", "live"],
+      "properties": {
+       "version_id": {"$ref": "common.json#/$defs/id"},
+       "version_name": {"$ref": "common.json#/$defs/line"},
+       "tag": {"enum": ["original", "test", "waiting_for_yes"]},
+       "revision": {"type": "integer", "minimum": 1},
+       "live": {"type": "boolean"}
+      }
+     }
+    }
+   }
+  },
+  "map_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["target", "boxes", "connections"],
+   "properties": {
+    "target": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["target_kind", "target_id"],
+     "properties": {
+      "target_kind": {"enum": ["quiz", "page_set", "campaign"]},
+      "target_id": {"$ref": "common.json#/$defs/id"}
+     }
+    },
+    "boxes": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["box_id", "box_number", "box_name", "picture_ref", "state"],
+      "properties": {
+       "box_id": {"$ref": "common.json#/$defs/id"},
+       "box_number": {"type": "integer", "minimum": 1},
+       "box_name": {"$ref": "common.json#/$defs/line"},
+       "picture_ref": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+       "state": {"$ref": "common.json#/$defs/line"}
+      }
+     }
+    },
+    "connections": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from_box_id", "to_box_id", "label"],
+      "properties": {
+       "from_box_id": {"$ref": "common.json#/$defs/id"},
+       "to_box_id": {"$ref": "common.json#/$defs/id"},
+       "label": {"$ref": "common.json#/$defs/line"}
+      }
+     }
+    }
+   }
+  },
+  "links_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["lines"],
+   "properties": {
+    "lines": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ad_set_id", "audience_tag", "link"],
+      "properties": {
+       "ad_set_id": {"$ref": "common.json#/$defs/id"},
+       "audience_tag": {"$ref": "common.json#/$defs/line"},
+       "link": {"$ref": "common.json#/$defs/https_url"}
+      }
+     }
+    }
+   }
+  },
+  "tile_period": {
+   "anyOf": [
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["kind", "days"],
+     "properties": {"kind": {"enum": ["days"]}, "days": {"enum": [1, 7, 30]}}
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["kind", "start", "end"],
+     "properties": {"kind": {"enum": ["range"]}, "start": {"$ref": "common.json#/$defs/date"}, "end": {"$ref": "common.json#/$defs/date"}}
+    }
+   ]
+  },
+  "tile_query": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["measure", "grouping", "period", "filters"],
+   "properties": {
+    "measure": {"enum": ["visitors", "sign_ups", "sign_up_rate", "bookings", "attendance", "sales", "cost_per_result"]},
+    "grouping": {"enum": ["funnel", "audience", "page_version", "source", "ad_network", "ad", "day"]},
+    "period": {"$ref": "#/$defs/tile_period"},
+    "filters": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["campaign_id", "source", "ad_network"],
+     "properties": {
+      "campaign_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+      "source": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]},
+      "ad_network": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
+     }
+    }
+   }
+  },
+  "tile_request_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["title", "measure", "grouping", "period", "filters"],
+   "properties": {
+    "title": {"$ref": "common.json#/$defs/line"},
+    "measure": {"enum": ["visitors", "sign_ups", "sign_up_rate", "bookings", "attendance", "sales", "cost_per_result"]},
+    "grouping": {"enum": ["funnel", "audience", "page_version", "source", "ad_network", "ad", "day"]},
+    "period": {"$ref": "#/$defs/tile_period"},
+    "filters": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["campaign_id", "source", "ad_network"],
+     "properties": {
+      "campaign_id": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+      "source": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]},
+      "ad_network": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
+     }
+    }
+   }
+  },
+  "tile_value": {"anyOf": [{"type": "number"}, {"enum": ["not counted"]}]},
+  "tile_data_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["request", "comparison_period", "rows", "source", "last_reconciled_at", "partial", "no_data_reason"],
+   "properties": {
+    "request": {"$ref": "#/$defs/tile_query"},
+    "comparison_period": {"anyOf": [{"$ref": "#/$defs/tile_period"}, {"type": "null"}]},
+    "rows": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["row_key", "row_label", "value", "comparison"],
+      "properties": {
+       "row_key": {"$ref": "common.json#/$defs/id"},
+       "row_label": {"$ref": "common.json#/$defs/line"},
+       "value": {"$ref": "#/$defs/tile_value"},
+       "comparison": {"anyOf": [{"$ref": "#/$defs/tile_value"}, {"type": "null"}]}
+      }
+     }
+    },
+    "source": {"$ref": "common.json#/$defs/line"},
+    "last_reconciled_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]},
+    "partial": {"type": "boolean"},
+    "no_data_reason": {"anyOf": [{"$ref": "common.json#/$defs/line"}, {"type": "null"}]}
+   }
+  },
+  "quiz_steps_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["quiz_id", "revision", "frame", "steps"],
+   "properties": {
+    "quiz_id": {"$ref": "common.json#/$defs/id"},
+    "revision": {"type": "integer", "minimum": 1},
+    "frame": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": ["frame_page", "frame_name", "preview_picture_ref", "block_map"],
+     "properties": {
+      "frame_page": {"$ref": "common.json#/$defs/id"},
+      "frame_name": {"$ref": "common.json#/$defs/line"},
+      "preview_picture_ref": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+      "block_map": {"$ref": "#/$defs/block_map_payload"}
+     }
+    },
+    "steps": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step_id", "step_number", "step_name", "preview_page", "preview_picture_ref", "block_map"],
+      "properties": {
+       "step_id": {"$ref": "common.json#/$defs/id"},
+       "step_number": {"type": "integer", "minimum": 1},
+       "step_name": {"$ref": "common.json#/$defs/line"},
+       "preview_page": {"$ref": "common.json#/$defs/id"},
+       "preview_picture_ref": {"anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]},
+       "block_map": {"$ref": "#/$defs/block_map_payload"}
+      }
+     }
+    }
+   }
+  },
+  "design_payload": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["campaign_run_id", "picture_ref", "width", "height", "text_layers", "colours", "font_families", "picture_refs",
+                "file_key", "frame_id", "file_version", "not_brought"],
+   "properties": {
+    "campaign_run_id": {"$ref": "common.json#/$defs/id"},
+    "picture_ref": {"$ref": "common.json#/$defs/id"},
+    "width": {"type": "number"},
+    "height": {"type": "number"},
+    "text_layers": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "font_size", "font_weight"],
+      "properties": {
+       "text": {"type": "string", "minLength": 1},
+       "font_size": {"type": "number"},
+       "font_weight": {"type": "integer", "minimum": 100, "maximum": 900}
+      }
+     }
+    },
+    "colours": {"type": "array", "items": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}},
+    "font_families": {"type": "array", "items": {"$ref": "common.json#/$defs/line"}},
+    "picture_refs": {"type": "array", "items": {"$ref": "common.json#/$defs/id"}},
+    "file_key": {"$ref": "common.json#/$defs/id"},
+    "frame_id": {"$ref": "common.json#/$defs/id"},
+    "file_version": {"$ref": "common.json#/$defs/id"},
+    "not_brought": {"type": "array", "items": {"enum": ["working_layout", "font_files", "components", "prototype_links", "effects", "hidden_layers"]}}
+   }
+  }
+ },
  "allOf": [
   {
    "if": {"properties": {"card_kind": {"enum": ["page"]}}, "required": ["card_kind"]},
    "then": {"required": ["html_file"], "properties": {"record": {"required": ["revision"]}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["ad", "audience_plan", "page", "quiz", "report", "question"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/phase_one_content"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["picture"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/picture_card_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["stopped"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/stopped_card_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["block_map"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/block_map_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["history_list"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/history_list_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["versions_list"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/versions_list_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["map"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/map_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["links"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/links_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["tile_data"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/tile_data_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["tile_request"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/tile_request_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["quiz_steps"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/quiz_steps_payload"}}}
+  },
+  {
+   "if": {"properties": {"card_kind": {"enum": ["design"]}}, "required": ["card_kind"]},
+   "then": {"properties": {"content": {"$ref": "#/$defs/design_payload"}}}
   }
  ],
  "description": "Something made for the owner to look at. It carries only what the engine already holds."

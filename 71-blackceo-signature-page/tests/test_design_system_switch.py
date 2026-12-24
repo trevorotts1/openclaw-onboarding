@@ -173,7 +173,13 @@ import uuid
 from pathlib import Path
 
 name, args = sys.argv[1], sys.argv[2:]
-session = args[args.index("--session-id") + 1]
+older = os.environ.get("OPENCLAW_OLDER_HELP")
+if args == ["agent", "exec", "--help"]:
+    print(older or "Usage: openclaw agent exec [options] [message]")
+    sys.exit(0)
+if name == "openclaw" and ("--local" in args) != bool(older):
+    sys.exit("refused: agent --local beside a running Gateway, or agent exec on an older OpenClaw")
+session = args[args.index("--session-id") + 1] if "--session-id" in args else os.environ["OPENCLAW_SESSION_ID"]
 known = Path(os.environ["SKILL71_TEST_MACHINE"]) / f"{name}.sessions"
 used = known.read_text(encoding="utf-8").split() if known.is_file() else []
 if name == "claude":
@@ -817,14 +823,23 @@ class ReviewerSessionTest(FixtureCase):
             self.assertEqual(visual_repair.reviewer_session_id("responsive-html", 1, builder.upper(), template), other)
 
     def test_d16fu2_a4_openclaw_keeps_the_readable_name_for_the_whole_round(self):
-        fx, name = self.make(), "skill71-look-responsive-html-r1"
-        code, out = self.look(fx, "--runtime", "openclaw", plan=[{"averages": {"1": 9.8, "2": 8, "3": 8.6}}])
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.started("openclaw"), [name, name])
-        self.assertEqual(fx.round_doc(1)["reviewer_sessions"], [name, name])
-        self.assertEqual(self.reviewers(fx), {1: name, 2: name, 3: name})
-        self.assertNotIn("another session's",
-                         (fx.folder() / "reviewer-brief-round-1-third.md").read_text(encoding="utf-8"))
+        name = "skill71-look-responsive-html-r1"
+        older = "Usage: openclaw agent [options]\n  --message-file <path>\n  --local"
+        for nth, env in enumerate(({}, {"OPENCLAW_OLDER_HELP": older}), 1):  # beside the Gateway, then before 2026.8.1
+            with self.subTest(env=env):
+                fx = self.make()
+                code, out = self.look(fx, "--runtime", "openclaw", plan=[{"averages": {"1": 9.8, "2": 8, "3": 8.6}}], **env)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.started("openclaw"), [name, name] * nth)
+                self.assertEqual(fx.round_doc(1)["reviewer_sessions"], [name, name])
+                self.assertEqual(self.reviewers(fx), {1: name, 2: name, 3: name})
+                self.assertNotIn("another session's",
+                                 (fx.folder() / "reviewer-brief-round-1-third.md").read_text(encoding="utf-8"))
+
+    def test_an_openclaw_that_can_start_no_reviewer_says_so(self):
+        code, out = self.look(self.make(), "--runtime", "openclaw", OPENCLAW_OLDER_HELP="Usage: openclaw agent [options]")
+        self.assertEqual((code, self.started("openclaw")), (1, []), out)
+        self.assertIn("update OpenClaw to 2026.8.1 or newer", out)
 
     def test_d16fu2_a4_a_custom_command_keeps_the_readable_name(self):
         name = "skill71-look-responsive-html-r1"

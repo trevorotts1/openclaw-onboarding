@@ -137,6 +137,9 @@ class Suno(FakeKie):
     def __init__(self, songs):
         super().__init__(seconds=0.0)
         self.songs, self.tracks, self.lyrics_by_task = list(songs), {}, {}
+        # Planted clock for the kill tests: None, "both" (hold every remade song's job), or
+        # "first" (hold them, then let the first accepted one land when the second is accepted).
+        self.hold_remakes, self.held = None, []
         words = [{"word": word, "success": True, "startS": 1.0 + n / 2, "endS": 1.4 + n / 2}
                  for n, word in enumerate(" ".join(SHEET).split())]
         self.on(timings.TIMING, sync={"alignedWords": words})
@@ -158,7 +161,21 @@ class Suno(FakeKie):
                 sound, length = one if isinstance(one, tuple) else (one, 60)
                 key = hashlib.sha256(("%s/%d" % (task, n)).encode()).hexdigest()[:32]
                 self.tracks[key] = {"task": task, "data": tone(length, sound, len(self.tracks) + 1)}
+            if self.hold_remakes and len(self.sent()) > 2:
+                # Hold this remade job back (its send is not answered yet, so nobody can look
+                # for it): a song already sent stays sent until the test lets it land.
+                self.jobs[task]["ready_at"] = self.clock() + 3600
+                self.held.append(task)
+                if self.hold_remakes == "first" and len(self.sent()) == 4 and len(self.held) > 1:
+                    self.jobs[self.held[0]]["ready_at"] = self.clock()
         return told
+
+    def release_held(self):
+        """Let every held remade job land now, as KIE would when its time comes."""
+        self.hold_remakes = None
+        for task in self.held:
+            if task in self.jobs:
+                self.jobs[task]["ready_at"] = self.clock()
 
     def _info(self, task):
         told = super()._info(task)
@@ -377,6 +394,87 @@ def test_r_song_10_every_take_is_listened_to_part_by_part_once(studio):
         (take["file"], a, b) for take in run.takes() for a, b in PARTS)
     looks = [end.items["check-take-%02d" % n] for n in (1, 2, 3)]
     assert [(i["right"], i["parts"], i["map_score"]) for i in looks] == [(3, 3, 1.0)] * 3
+
+
+# ── every take against the map of its own sheet ─────────────────────────────
+#: Three sheets, the same lines, three different maps: sheet 1 (the sheet in use) wants TSS,
+#: sheet 2 wants STS, sheet 3 wants SSS. A take's letters say what the detector hears back.
+OWN_SHEETS = {
+    "lyrics-01": LYRICS,
+    "lyrics-02": LYRICS.replace("[Spoken Intro]", "[Intro]").replace(
+        "[Verse 1]", "[Spoken Verse 1]"),
+    "lyrics-03": LYRICS.replace("[Spoken Intro]", "[Intro]"),
+}
+
+
+def own_sheet_run(studio, monkeypatch, sound, sheet):
+    """A run through the engine on the fakes: the fake writer lands the three sheets above, so
+    song.py saves three different maps beside delivery.json, and the song items are recorded
+    as sung from `sheet` (None: no sheet recorded) before their takes are heard."""
+    plain = written_lyrics
+    monkeypatch.setattr(sys.modules[__name__], "written_lyrics",
+                        lambda item: OWN_SHEETS.get(item["id"], plain(item)))
+    run = studio((sound, sound), (sound, sound))
+
+    def mark_sheet(end):
+        for one in end.items.values():
+            if (one["id"].startswith("song-") and one.get("request")
+                    and one.get("sheet") != sheet):
+                end.note(one["id"], sheet=sheet)
+        return False
+
+    run.first = [mark_sheet]
+    return run
+
+
+def own_maps(run):
+    """The deliveries of delivery.json and delivery-01/02/03.json as T/S letters."""
+    word = {"spoken": "T", "sung": "S"}
+
+    def letters(name):
+        doc = json.loads((run.folder / "sound" / name).read_text(encoding="utf-8"))
+        return "".join(word[p["delivery"]] for p in doc["parts"])
+
+    return {n: letters("delivery-%02d.json" % n) for n in (1, 2, 3)}, letters("delivery.json")
+
+
+def test_a_take_from_sheet_3_that_matches_only_delivery_json_is_caught(studio, monkeypatch):
+    run = own_sheet_run(studio, monkeypatch, "TSS", "lyrics-03")
+    end = run.engine()
+    assert own_maps(run) == ({1: "TSS", 2: "STS", 3: "SSS"}, "TSS")
+    # TSS matches delivery.json exactly, but sheet 3 wants SSS: caught, remade twice (the cap)
+    assert len(run.kie.sent()) == 6 and remade(end) == [2, 2]
+    for take in run.takes():
+        assert end.items[take["item"]]["sheet"] == "lyrics-03"
+        heard = end.items[take["item"]]["heard"][take["file"]]
+        assert heard["off"] == 1 and heard["score"] == 0.667
+        assert heard["line"] == "the opening is spoken, not sung"
+    assert all("Song %d: the opening is spoken, not sung." % n in card(end)
+               for n in (1, 2, 3))
+
+
+def test_a_take_from_sheet_3_that_matches_its_own_map_passes(studio, monkeypatch):
+    run = own_sheet_run(studio, monkeypatch, "SSS", "lyrics-03")
+    end = run.engine()
+    assert own_maps(run) == ({1: "TSS", 2: "STS", 3: "SSS"}, "TSS")
+    # SSS misses delivery.json (its opener is spoken there) but matches sheet 3: no remake
+    assert len(run.kie.sent()) == 2 and remade(end) == [0, 0]
+    for take in run.takes():
+        heard = end.items[take["item"]]["heard"][take["file"]]
+        assert (heard["off"], heard["line"], heard["score"]) == (0, None, 1.0)
+    assert card(end) == ["Three songs for your video. Which one?"]
+
+
+def test_a_take_with_no_sheet_still_reads_delivery_json(studio, monkeypatch):
+    run = own_sheet_run(studio, monkeypatch, "TSS", None)
+    end = run.engine()
+    assert own_maps(run) == ({1: "TSS", 2: "STS", 3: "SSS"}, "TSS")
+    # no sheet recorded: delivery.json (TSS) is read, not sheet 3's SSS, so TSS passes
+    assert len(run.kie.sent()) == 2 and remade(end) == [0, 0]
+    for take in run.takes():
+        assert end.items[take["item"]].get("sheet") is None
+        assert end.items[take["item"]]["heard"][take["file"]]["score"] == 1.0
+    assert card(end) == ["Three songs for your video. Which one?"]
 
 
 @pytest.mark.parametrize("made,best", [
@@ -652,22 +750,35 @@ def test_change_it_survives_kills_after_the_copy_and_after_the_sends(studio, mon
     monkeypatch.setattr(ledger, "LOST_SEND_WAIT_S", 0.05)
     monkeypatch.setattr(timings, "AGAIN_S", 0.05)
     monkeypatch.setattr(kie_counter, "TICKET_DEAD_S", 0.05)
-    for cut, sent_at_kill in (("change lyrics copy", 2), ("change sent", None)):
+    for cut, sent_at_kill, hold in (("change lyrics copy", 2, None),
+                                    ("change both sent", None, "both"),
+                                    ("change one landed", None, "first")):
         run = studio((GOOD, GOOD), (GOOD, GOOD))
         run.engine()                                                   # the card is open
         decisions.answer(run.folder, "song-choice",
                          "Change it: make the opening happier", "question box")
+        # The fake holds the remade jobs back, so the kill lands for certain: both sent and
+        # neither landed, or the first landed while the second is held sent. Never a race
+        # against the first landing taking the moment away.
+        run.kie.hold_remakes = hold
         dead = subprocess.run([sys.executable, __file__, "--child", str(run.home), run.kie.url, cut],
                               capture_output=True, text=True, timeout=120)
         assert dead.returncode == 9, dead.stderr
         half = ledger.Ledger(run.folder)
         assert "lyrics-01-v2" in half.items, cut
+        remade_songs = sorted(i["status"] for i in half.items.values()
+                              if i["id"].startswith("song-") and i.get("remakes"))
         if sent_at_kill is not None:
             assert len(run.kie.sent()) == sent_at_kill, cut
             assert not any(i["id"].startswith("song-") and i.get("remakes")
                            for i in half.items.values()), cut
+        elif cut == "change both sent":
+            assert len(run.kie.sent()) == 4, cut
+            assert remade_songs == ["sent", "sent"], cut
         else:
-            assert 3 <= len(run.kie.sent()) <= 4, cut                  # a copy was on its way
+            assert len(run.kie.sent()) == 4, cut
+            assert remade_songs == ["landed", "sent"], cut
+        run.kie.release_held()
         end = run.engine()                                             # resumes where it died
         assert len(run.kie.sent()) == 4, cut                           # and never pays twice
         second = end.decisions["song-choice-2"]
@@ -720,10 +831,16 @@ def child(home, kie, cut):
             if {"heard": any(h["off"] for h in (facts.get("heard") or {}).values()),
                     "sent back": "remade" in facts,
                     "on its way": steps[-1:] == ("sent",) and "remade" in run.items[name],
-                    "change sent": steps[-1:] == ("sent",)
+                    "change both sent": steps[-1:] == ("sent",)
                     and bool(run.items[name].get("remakes"))
                     and all(i["status"] == "sent" for i in run.items.values()
                             if i["kind"] == "sound" and i.get("remakes")),
+                    "change one landed": "landed" in (
+                        i["status"] for i in run.items.values()
+                        if i["kind"] == "sound" and i.get("remakes"))
+                    and "sent" in (
+                        i["status"] for i in run.items.values()
+                        if i["kind"] == "sound" and i.get("remakes")),
                     "change lyrics copy": False}[cut]:
                 os._exit(9)
         return noted

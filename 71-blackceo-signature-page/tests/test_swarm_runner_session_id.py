@@ -23,6 +23,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import swarm_runner  # noqa: E402
 
 CLAUDE_RUNTIMES = ("claude-nine", "claude-code")
+# What an OpenClaw before 2026.8.1, which has no `agent exec`, says to `openclaw agent exec --help`.
+OLDER_HELP = "Usage: openclaw agent [options]\n  --message-file <path>\n  --session-id <id>\n  --local"
 
 # As claude it keeps the real program's two rules for --session-id: a valid UUID, and never one
 # that was used before on this machine. A claude worker prints its reply and no SESSION line,
@@ -35,6 +37,13 @@ import uuid
 from pathlib import Path
 
 name, args = sys.argv[1], sys.argv[2:]
+if name == "openclaw":  # 2026.8.1 or newer beside a running Gateway, unless the test names older help
+    older = os.environ.get("OPENCLAW_OLDER_HELP")
+    if args == ["agent", "exec", "--help"]:
+        print(older or "Usage: openclaw agent exec [options] [message]")
+        sys.exit(0)
+    if ("--local" in args) != bool(older):
+        sys.exit("refused: agent --local beside a running Gateway, or agent exec on an older OpenClaw")
 machine, run = Path(os.environ["SWARM_TEST_MACHINE"]), Path.cwd()
 nodes = json.loads((run / "private" / "runner-state.json").read_text(encoding="utf-8"))["nodes"]
 kind = next(key.split(":")[1] for key, node in nodes.items() if node["status"] == "running")
@@ -63,6 +72,8 @@ if name == "claude":
         print("SESSION: swarm-copy-stage")
 else:
     session = f"{name}-{kind}-session"
+    if name == "openclaw":
+        session = args[args.index("--session-id") + 1] if older else os.environ["OPENCLAW_SESSION_ID"]
     print(f"SESSION: {session}")
 note(f"{name}.sessions", session)
 note(f"{name}.args", args)
@@ -185,14 +196,25 @@ class SwarmSessionIdTest(unittest.TestCase):
                 self.assertTrue(result["timed_out"])
                 self.assertEqual(result["session"], argv[argv.index("--session-id") + 1])
 
-    def test_d16fu4_a3_the_openclaw_route_is_unchanged(self):
-        run = self.new_run("run")
-        code, out = self.swarm(run, "openclaw")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.noted("openclaw.args"), [
-            ["agent", "--local", "--session-id", "swarm-copy-stage", "--message-file",
-             f"{run}/private/briefs/copy-stage-{kind}-attempt1.md"] for kind in ("work", "review")])
-        self.assert_recorded(run, ["openclaw-work-session"], "openclaw-review-session")
+    def test_openclaw_works_and_reviews_in_two_sessions_beside_the_gateway_and_on_an_older_box(self):
+        for name, env in (("exec", {}), ("older", {"OPENCLAW_OLDER_HELP": OLDER_HELP})):
+            with self.subTest(name):
+                before = len(self.noted("openclaw.args"))
+                run = self.new_run(name)
+                code, out = self.swarm(run, "openclaw", **env)
+                self.assertEqual(code, 0, out)
+                work, review = self.noted("openclaw.sessions")[before:]
+                self.assertNotEqual(work, review)
+                self.assertEqual(self.noted("openclaw.args")[before:], [
+                    ["agent", *(["--local", "--session-id", session] if env else ["exec"]), "--message-file",
+                     f"{run}/private/briefs/copy-stage-{kind}-attempt1.md"]
+                    for kind, session in (("work", work), ("review", review))])
+                self.assert_recorded(run, [work], review)
+
+    def test_an_openclaw_that_can_do_neither_says_so(self):
+        code, out = self.swarm(self.new_run("run"), "openclaw", OPENCLAW_OLDER_HELP="Usage: openclaw agent [options]\n  --local")
+        self.assertEqual((code, self.noted("openclaw.args")), (2, []), out)
+        self.assertIn("update OpenClaw to 2026.8.1 or newer", out)
 
     def test_d16fu4_a3_a_custom_command_is_unchanged(self):
         command = "custom-worker {stage} {item} {kind} {run_dir} {brief} {note}"
@@ -236,8 +258,7 @@ class SwarmSessionIdTest(unittest.TestCase):
                 for kind, session in zip(("work", "review"), self.noted(f"{program}.sessions")[before:]):
                     brief = run / "private" / "briefs" / f"copy-stage-{kind}-attempt1.md"
                     expected.append({
-                        "openclaw": ["agent", "--local", "--session-id", "swarm-copy-stage", "--message-file",
-                                     str(brief)],
+                        "openclaw": ["agent", "exec", "--message-file", str(brief)],
                         "claude": ["--print", "--session-id", session, brief.read_text(encoding="utf-8")],
                         "custom-worker": [f"--run={run}", f"{run}/private/notes/copy-stage-{kind}.md",
                                           "copy of stage", str(brief)]}[program])
@@ -257,7 +278,7 @@ class SwarmSessionIdTest(unittest.TestCase):
         custom = "worker -x '{stage} {item}' {kind}/{note} --at={run_dir} \"{brief}\" {other} \"\""
         for command, expected in (
                 (swarm_runner.RUNTIME_TEMPLATES["openclaw"],
-                 ["openclaw", "agent", "--local", "--session-id", "swarm-copy-stage", "--message-file", "runs/a/b.md"]),
+                 ["/usr/bin/env", mock.ANY, "openclaw", "agent", "exec", "--message-file", "runs/a/b.md"]),
                 (custom, ["worker", "-x", "copy stage", "work/runs/a/n.md", "--at=runs/a", "runs/a/b.md",
                           "{other}", ""])):
             with self.subTest(command=command):

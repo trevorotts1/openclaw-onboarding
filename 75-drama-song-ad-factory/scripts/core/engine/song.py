@@ -12,15 +12,19 @@ in code.
     chorus_count(s) / word_budget(s, spoken_s)
                                           R-SONG-5  words per second sung and spoken
     parse_sheet / make_map / check_map / check_map_matches / check_agreement / save_map
-                                          R-SONG-6  the delivery map, sound/delivery.json
+                                          R-SONG-6  the delivery map, sound/delivery.json, and one
+                                                    sound/delivery-NN.json per landed lyric sheet
+    lyrics_brief(seconds)                 the lyric writer's brief: sheet rules and counts
     takes_per_request / requests_needed / build_request / check_request / select_takes
                                           R-SONG-7  V6_1, variety 1, enough requests for 3 takes
     build_song(lyrics, style, title, seconds, negative_tags, vocal_gender)
                                           the whole sheet in one call (raises SongError)
 
-The engine calls work(run): each ready song-NN item gets its `request` note built from the run's
-order or the landed lyrics-NN words, the map is saved as <run>/sound/delivery.json, and the
-first three takes that land are kept in <run>/sound/takes.json.
+The engine calls work(run): it sets the brief on every waiting lyrics-NN item, each ready song-NN
+item gets its `request` note built from the run's order or the landed lyrics-NN words, the map of
+the sheet in use is saved as <run>/sound/delivery.json (the file its readers expect) with one
+sound/delivery-NN.json beside it for every landed sheet, and the first three takes that land are
+kept in <run>/sound/takes.json.
 """
 from __future__ import annotations
 
@@ -349,6 +353,30 @@ def word_budget(seconds, spoken_seconds=0.0):
     return round(float(rates["sung"]) * (total - spoken) + float(rates["spoken"]) * spoken, 3)
 
 
+def lyrics_brief(seconds=None, change=""):
+    """The lyric writer's brief (D2): the sheet rules from suno-v6.json plus the chorus count and
+    word budget this length calls for. `change` is a copied sheet's note, with the client's words."""
+    block = sheet()
+    tags, lines = block["tags"], block["lines"]
+    rows = ["Write one song lyric sheet, with nothing before or after it.",
+            "Tags: sung parts use %s; spoken parts use %s. Nothing else inside brackets."
+            % (", ".join(tags["sung"]), ", ".join(tags["spoken"])),
+            "Sung lines are %d to %d syllables, rhyme welcome but not forced, with no stretched "
+            "spellings." % (lines["sung_syllables"]["min"], lines["sung_syllables"]["max"]),
+            "Spoken lines are plain sentences the way a person talks, %d words or fewer each, "
+            "no rhyme needed." % lines["spoken_words_max"],
+            "The chorus is written out in full each time, and the chorus is always sung.",
+            "A part is all spoken or all sung, never mixed inside one part."]
+    if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
+        rows.append("This song is %g seconds long: write %d choruses in full, about %g sung "
+                    "words or %g spoken words in all."
+                    % (seconds, chorus_count(seconds), word_budget(seconds),
+                       word_budget(seconds, seconds)))
+    if change:
+        rows.append(str(change))
+    return "\n".join(rows)
+
+
 def check_chorus_count(parts, seconds):
     """R-SONG-5: the sheet carries the chorus count this length calls for."""
     want = chorus_count(seconds)
@@ -485,15 +513,24 @@ def _write_json(path, doc):
     ledger._replace(path, json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
 
 
-def save_map(folder, doc):
-    """R-SONG-6: the delivery map goes in sound/delivery.json under the run folder."""
-    path = Path(folder) / MAP_FILE
+def sheet_map_path(sheet_id):
+    """R-SONG-6 (D1): the map file named after its sheet: lyrics-02 -> sound/delivery-02.json."""
+    found = re.match(r"^lyrics-(\d+)", str(sheet_id))
+    return "sound/delivery-%s.json" % found.group(1) if found else MAP_FILE
+
+
+def save_map(folder, doc, name=None):
+    """R-SONG-6: a delivery map goes under the run folder (sound/delivery.json by default, or the
+    per-sheet file `name`)."""
+    path = Path(folder) / (name or MAP_FILE)
     _write_json(path, doc)
     return path
 
 
-def load_map(folder):
-    return json.loads((Path(folder) / MAP_FILE).read_text(encoding="utf-8"))
+def load_map(folder, name=None):
+    """The delivery map at `name` under the run folder; sound/delivery.json when `name` is None,
+    exactly as its readers have always read it."""
+    return json.loads((Path(folder) / (name or MAP_FILE)).read_text(encoding="utf-8"))
 
 
 # ── R-SONG-7: three takes at once, not three copies ─────────────────────────
@@ -652,13 +689,49 @@ class Song:
         self.refused = {}                  # run folder -> the refusal already written down
 
     def work(self, run):
-        """One turn: build requests, save the map, keep the first three takes that land.
-        True while a song request is on its way."""
+        """One turn: brief the waiting lyric sheets, build requests, save the maps, keep the
+        first three takes that land. True while a song request is on its way."""
+        self._briefs(run)
         acted = self._requests(run)
         acted = self._takes(run) or acted
         return acted or any(
             item["kind"] == "sound" and str(item["id"]).startswith("song-")
             and item["status"] in ("sending", "sent") for item in run.items.values())
+
+    def _briefs(self, run):
+        """D2: put the writer's brief on every waiting lyrics-NN item that has none, the way
+        pictures.work briefs its prompts, so the sheet rules reach the lyric writer."""
+        order = getattr(run, "order", None) or {}
+        seconds = (order.get("song") or {}).get("length_s", order.get("length_s"))
+        for item in list(run.items.values()):
+            if (item["kind"] == "text"
+                    and re.match(r"^lyrics-\d+(?:-v\d+)?$", str(item["id"]))
+                    and item["status"] == "todo" and not item.get("brief")):
+                note = str(item.get("note") or "")
+                run.note(item["id"], brief=lyrics_brief(
+                    seconds, note if "Your change: " in note else ""))
+
+    def _save_sheet_maps(self, run):
+        """D1: one delivery map per landed base sheet, named after its sheet, beside the
+        delivery.json of the sheet in use. A sheet that breaks a rule gets no map; the run
+        goes on with the sheets that hold."""
+        saved = {}
+        for item in self._lyrics_items(run):
+            if re.search(r"-v\d+$", str(item["id"])):
+                continue
+            text = self._lyrics_from_item(run, item)
+            if not text:
+                continue
+            try:
+                built = self._build(run, text)
+                doc = built["delivery_map"] if built else make_map(text)
+            except SongError as why:
+                run.log("song", stage="sheet-map", sheet=str(item["id"]), why=str(why))
+                continue
+            name = sheet_map_path(item["id"])
+            save_map(run.folder, doc, name)
+            saved[str(item["id"])] = name
+        return saved
 
     def _refuse(self, run, why, items=()):
         key, note = str(run.folder), str(why)
@@ -701,18 +774,20 @@ class Song:
         if built is None:
             return acted
         save_map(run.folder, built["delivery_map"])
+        self._save_sheet_maps(run)
+        sheet_item = self._lyrics_item(run)
         for item in ready:
             run.note(item["id"], request=built["request"], delivery_map=MAP_FILE,
-                     error=None)
+                     sheet=sheet_item["id"] if sheet_item else None, error=None)
         self.refused.pop(str(run.folder), None)
         return True
 
-    def _build(self, run):
+    def _build(self, run, lyrics_text=None):
         order = getattr(run, "order", None) or {}
         spec = dict(order.get("song") or {})
         seconds = spec.get("length_s", order.get("length_s"))
-        lyrics = spec.get("lyrics") or order.get("lyrics")
-        text_item = self._lyrics_item(run)
+        lyrics = lyrics_text or spec.get("lyrics") or order.get("lyrics")
+        text_item = None if lyrics_text else self._lyrics_item(run)
         if text_item is not None and (text_item.get("remakes")
                                       or re.search(r"-v\d+$", str(text_item["id"]))):
             # A lyric sheet made again (a "Change it" the client answered): the songs are made
@@ -736,11 +811,16 @@ class Song:
         return build_song(lyrics, style, title, seconds, negatives, vocal)
 
     @staticmethod
+    def _lyrics_items(run):
+        """Every lyrics-NN item (copies included), in id order."""
+        return sorted((i for i in run.items.values()
+                       if i["kind"] == "text"
+                       and re.match(r"^lyrics-\d+(?:-v\d+)?$", str(i["id"]))),
+                      key=lambda i: str(i["id"]))
+
+    @staticmethod
     def _lyrics_item(run):
-        texts = sorted((i for i in run.items.values()
-                        if i["kind"] == "text"
-                        and re.match(r"^lyrics-\d+(?:-v\d+)?$", str(i["id"]))),
-                       key=lambda i: str(i["id"]))
+        texts = Song._lyrics_items(run)
         landed = [i for i in texts if i["status"] in ("landed", "checked", "done")]
         if not landed:
             return None

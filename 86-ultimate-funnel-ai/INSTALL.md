@@ -69,7 +69,7 @@ EXECUTION DISCIPLINE - MANDATORY BEFORE YOU START
 
 Skill folder name: `86-ultimate-funnel-ai`.
 Display name: Ultimate Funnel AI.
-Version: `1.0.1` (the same value as `skill-version.txt` and the `version:` line of
+Version: `1.0.4` (the same value as `skill-version.txt` and the `version:` line of
 `SKILL.md`).
 
 ## Where the skill lives
@@ -133,7 +133,7 @@ folder. Settings, secrets and other skills' folders are never written by this sk
    head -6 86-ultimate-funnel-ai/SKILL.md
    ```
 
-   The `version:` line in `SKILL.md` must equal `skill-version.txt` (both `1.0.1`).
+   The `version:` line in `SKILL.md` must equal `skill-version.txt` (both `1.0.4`).
 5. **Apply the core updates.** Follow `CORE_UPDATES.md`: one pointer in `TOOLS.md`,
    an optional pointer in `AGENTS.md`, and nothing in `MEMORY.md` or the other core
    files.
@@ -208,11 +208,13 @@ For a new client, `connect` and then `prove` are the first two commands, before 
 python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
 python3 -m ufa.campaign.commands.run prove --client <id>
 python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 ```
 
 `connect` stores the client's one Convert & Flow account as its binding; `prove` stores what each
 operation allows; `count` hands one real sign-up, payment, booking or attendance to the engine's
-counts, and the same record handed in twice is counted once.
+counts, and the same record handed in twice is counted once; `move` moves the company's campaigns into
+the app, once, before the company is switched on there.
 
 ## The schedule
 

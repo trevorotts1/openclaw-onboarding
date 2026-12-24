@@ -1,3 +1,7 @@
+## [v2.1.57] - 2026-12-24 - Priority Code workflow verification
+
+- Require independent saved workflow evidence for managed SMS triggers.
+
 ## [v2.1.56] - 2026-12-23 - version level with the 999 edition
 
 - Version stamp only: the 999 edition of this skill already carries v2.1.56, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number. No behavior changed.

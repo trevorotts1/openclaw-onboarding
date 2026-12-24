@@ -4,19 +4,25 @@ plan order with the adding-up script after the screens and the path test run aga
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+TOOLS = HERE.parents[2] / "06-ghl-install-pages" / "tools"
+for folder in (TOOLS / "playwright_recipes", TOOLS, HERE):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
 
 import _world as W  # noqa: E402
+import skill6_playwright as skill6  # noqa: E402
 from _node import run_paths_with_node  # noqa: E402
 from ufa.core.contracts import records  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
 from ufa.journeys.quiz import rules  # noqa: E402
+from ufa.studio.quizview import QuizView  # noqa: E402
 
 
 def block_code(world, call):
@@ -55,9 +61,23 @@ class TestInstallAndPublishA4(unittest.TestCase):
                              (inputs["code_id"], inputs["append"], inputs["plain_names"]))
             operations = {call["operation"] for call in world.install_click()}
             self.assertNotIn("pages.install_embed", operations)
+            self.assertEqual(3, len(set(inputs["seo"]["keywords"])), "Skill 6 takes no page with fewer")
             self.assertNotIn("vercel", json.dumps(world.fake.requests).lower())
             paste = world.host.fetch_file(W.CLIENT, W.RUN, record["body"]["page_revision"]["paste_ready_file"]).decode("utf-8")
             self.assertEqual(paste, block_code(world, calls[0]))
+
+    def test_the_quizs_own_search_details_pass_skill_6s_real_job_check(self):
+        one = [{"question": "Which are you?", "options": [{"label": "I work alone", "tag": "solo"}, {"label": "I make videos", "tag": "creators"}]}]
+        for name, more in (("three questions", {}), ("one question, asked like the title", {"title": "Which Are You?", "questions": one}),
+                           ("a long title and intro", {"title": ("Which evening class fits you " * 5).strip(), "intro": ("A few short questions for owners " * 8).strip()})):
+            with self.subTest(name), W.World() as world:
+                world.build(**more)
+                result = world.quiz.install(W.CLIENT, W.RUN, funnel_name="Evening class", page_name="Quiz page")
+                self.assertEqual("done", result["state"], result["message"])
+                seo = next(call for call in world.install_click() if call["operation"] == "pages.install_code")["inputs"]["seo"]
+                skill6.validate_job({"location_id": "LOC", "location_name": "Example Company",
+                                     "start_url": "https://app.convertandflow.com/v2/location/LOC/funnels-websites/funnels",
+                                     "steps": [{"id": "seo", "action": "seo", **seo}]}, HERE)
 
     def test_publishing_needs_the_owners_approval_and_then_publishes_the_installed_page(self):
         with W.World() as world:
@@ -81,6 +101,36 @@ class TestInstallAndPublishA4(unittest.TestCase):
             saved = world.store.get(W.CLIENT, "skill06_publish", f"{W.RUN}:{rules.QUIZ_PAGE_KEY}:{rules.VERSION}:r{revision}")
             self.assertTrue(saved["body"]["published"])
             self.assertEqual("approval-1", saved["body"]["approval_id"])
+
+    def test_a_quiz_with_placeholder_words_is_neither_installed_nor_published(self):
+        """F72-A4: a step added in the step view carries 'to be written' words; Skill 6 is never asked."""
+        with W.World() as world:
+            quiz = world.build()
+            scope = {key: quiz[key] for key in records.SCOPE}
+            added = QuizView(world.store, world.host, world.now).handle(records.new(
+                "command", **scope, command_id="add-1", request_key="add-1", source_channel="chat",
+                principal={"kind": "owner", "id": "owner-1"}, binding_id=W.BINDING, action="quiz.add_step",
+                target={"kind": "quiz", "id": quiz["record_id"]}, expected_revision=quiz["revision"],
+                inputs={"page": quiz["record_id"], "revision": quiz["revision"], "block_id": "q2"}, approval_refs=[]))
+            self.assertEqual("done", added["state"], added["message"])
+            self.assertTrue(added["details"]["publish_blocked"])
+            refused = world.quiz.install(W.CLIENT, W.RUN, funnel_name="Evening class", page_name="Quiz page")
+            records.check("result", refused)
+            self.assertEqual("refused", refused["state"], refused["message"])
+            self.assertIn("to be written", refused["message"])
+            self.assertEqual([], world.fake.requests)
+
+            # One that was installed before this rule existed is still not published, even with the owner's yes.
+            with mock.patch("ufa.adapters.skill06.module.PLACEHOLDER_WORDS", re.compile(r"(?!)")):
+                installed = world.quiz.install(W.CLIENT, W.RUN, funnel_name="Evening class", page_name="Quiz page")
+            self.assertEqual("done", installed["state"], installed["message"])
+            world.approve_publish(revision=added["details"]["page_revision"])
+            refused = world.quiz.publish(W.CLIENT, W.RUN, page_id=installed["details"]["page_id"],
+                                         approval_refs=["approval-1"])
+            records.check("result", refused)
+            self.assertEqual("refused", refused["state"], refused["message"])
+            self.assertIn("to be written", refused["message"])
+            self.assertNotIn("publish_page", [request["op"] for request in world.fake.requests])
 
     def test_install_and_publish_need_the_offered_quiz_and_refuse_when_there_is_none(self):
         with W.World() as world:

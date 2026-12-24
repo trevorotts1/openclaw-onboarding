@@ -153,7 +153,7 @@ def test_purpose_is_first_and_carries_its_own_wording():
     assert msg.splitlines()[0] == "Question 1 of %d - PURPOSE" % len(IC.askable(qs))
     assert "What is this video for?" in msg
     assert "(RECOMMENDED)" in msg
-    assert ("I recommend option 1 (Grow my business) because one production gives "
+    assert ("I recommend Grow my business because one production gives "
             "you the full package: your YouTube episode, two trailers for it, and "
             "two ready-to-run ad clips for Facebook, YouTube and TikTok.") in msg
     assert msg.endswith('Reply with a number, or say "recommended".')

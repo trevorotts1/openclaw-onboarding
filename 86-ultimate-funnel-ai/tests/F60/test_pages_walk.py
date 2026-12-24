@@ -13,7 +13,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from test_real_entry import B_WORDS, CLIENT, LOCATION, REPO, RUN, SKILL6, SKILL71, TESTS, Walk
+from test_real_entry import B_WORDS, CLIENT, LOCATION, REPO, RUN, SKILL6, SKILL71, TESTS, OpenClawHost, Store, Walk
 from test_whole_path import DAYS, VERIFIER
 
 CHECKS = "shared-utils/signature_launch/design/conversion"
@@ -26,7 +26,7 @@ SITE = '''<html><head><title>Example Company</title><meta name="theme-color" con
 <header class="hero"><img class="logo" src="/logo.png" alt="Example Company"><h1>Own your week</h1></header>
 <section class="offer"><h2>The steady week</h2><p>You bring one calendar. You leave with a plan. It's a class for you.</p></section>
 <footer>Example Company</footer></body></html>'''
-SEO = {"title": "The steady week", "description": "Own your week.", "keywords": ["steady week"], "author": "Example Company",
+SEO = {"title": "The steady week", "description": "Own your week.", "keywords": ["eyebrow words", "headline words", "section 1"], "author": "Example Company",
        "canonical": "https://www.example.com/solo"}
 
 
@@ -180,6 +180,9 @@ class TestTheOfferTheAudiencesAndThePages(Walk):
         told = self.refused("page.publish", {"page_key": "solo", "version": "A", "revision": 1, "page_id": page_id}, "--approval", asked["approval_id"])
         self.assertIn(f"/page-builder/{page_id} and click Publish at the top right", told["recovery_action"], told["message"])
         self.assertEqual(4, len(told["details"]["by_hand"]))
+        last = [one for one in Store(host=OpenClawHost(home=self.box, settings={}), now=None).events(CLIENT, RUN) if one["event_type"] == "step"][-1]
+        self.assertEqual(("page.publish", "waiting"), (last["step"], last["state"]), last)
+        self.assertIn("waits as a draft in Convert & Flow until you press Publish there", last["line"])
 
 
 if __name__ == "__main__":

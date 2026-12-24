@@ -1,3 +1,18 @@
+## [1.3.48] - 2026-12-24 - the offer photo keeps its place around a web-copy picture
+
+- `shared-utils/signature_launch/design/blocks/offer/offer.css`: the offer photo keeps its place when it sits inside a picture with web copies. No page check changes.
+
+## [1.3.47] - 2026-12-24 - a worker starts while OpenClaw's Gateway is running
+
+- `scripts/openclaw_worker.py` (new), `scripts/visual_repair.py`, `scripts/swarm_runner.py`: a worker and a reviewer start with `openclaw agent exec`, which runs beside the box's Gateway. `openclaw agent --local` refuses there since OpenClaw 2026.8.1. An older OpenClaw, which has no `agent exec`, still gets `--local`, and one that can do neither is told to update.
+- `scripts/swarm_runner.py`: under OpenClaw the worker and its reviewer no longer share one session name.
+
+## [1.3.46] - 2026-12-24 - four repairs of the page check, so a right page can pass
+
+- `scripts/validate_page.py`: the check reads the client's design style, so a style A page is no longer asked for the shaped photos its style forbids.
+- `scripts/validate_page.py`: a section is measured on its own pixels only, and a button's words against the button, not against what shows around its round corners.
+- `shared-utils/signature_launch/design/image_slots.py`: a small web copy made from the approved picture is known, and its bytes must have the copy's own fingerprint. A changed or unlisted picture is still refused.
+
 ## [1.3.45] - 2026-12-23 - the changelog names 1.3.44
 
 - `VERSION`, `skill-version.txt` and the `SKILL.md` version line had moved to 1.3.44 without an entry here. No page rule or script changes.

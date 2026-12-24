@@ -101,8 +101,8 @@ The one thing that differs is who does the looking: an OpenClaw reviewer session
 claude-nine reviewer subagent whose model comes through 9Router. Both get the same packet,
 take the same sight test first, write the same Review Receipt v2 files and run the same
 repair loop. A reviewer command comes from `--reviewer-cmd`, `SKILL71_REVIEWER_CMD`, or the
-runtime template (`--runtime` / `SKILL71_RUNTIME`): `openclaw agent --local --session-id
-... --message-file <brief>` for OpenClaw, `claude --print --session-id ... <brief text>`
+runtime template (`--runtime` / `SKILL71_RUNTIME`): `openclaw agent exec --message-file
+<brief>` for OpenClaw (`agent --local` on one older than 2026.8.1), `claude --print --session-id ... <brief text>`
 for claude-nine. The reviewer is always started in its own session, never the builder's.
 
 ## Artifacts and events
