@@ -733,7 +733,7 @@ TODAY = [("PURPOSE", "3"), ("OFFER", SAY["offer"]), ("AUDIENCE", SAY["audience"]
          ("CHECKPOINTS", "recommended"), ("BUDGET", "$25")]
 #: The ten screens of today's card for TODAY, as commit 2f1dc6b0 printed them before the
 #: chat could be asked from the file. Prices are left out: the price list owns them.
-TODAY_SHA256 = "PIN"
+TODAY_SHA256 = "14728df8306951368f96655d5243d7b48d7aed6b98484e796cd8ffff42c5e7c0"
 
 
 class Chat:
@@ -820,9 +820,11 @@ def _again(live, name, tmp_path):
 
 
 def _said(chat):
-    """What today's card holds for each question: the client's words and their message."""
+    """What today's card holds for each question, in the order the answers came: the
+    client's words, their message and the question they answered."""
+    records = sorted(chat.saved()["answer_records"].items(), key=lambda row: row[1]["sequence"])
     return {qid: (rec["raw_answer"], rec["source_ref"], rec["question_digest"])
-            for qid, rec in chat.saved()["answer_records"].items()}
+            for qid, rec in records}
 
 
 def _count(screen):
@@ -1041,8 +1043,7 @@ def _todays_chat(chat, after=None, then=None):
             assert chat.card() == screens[-1]         # the same question, word for word
     recap = screens.pop()
     said = _said(chat)
-    assert {qid: rec[0] for qid, rec in said.items()} == {
-        qid: words for qid, (_, words) in zip(said, TODAY)} and len(said) == len(TODAY)
+    assert [rec[0] for rec in said.values()] == [words for _, words in TODAY]
     if after:
         assert len(kept) == after and {qid: said[qid] for qid in kept} == kept
     assert recap.startswith("Here is what you picked:")
