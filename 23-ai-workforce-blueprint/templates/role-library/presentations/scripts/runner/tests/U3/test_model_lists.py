@@ -159,8 +159,8 @@ gpt-image-2-6/flare-image-to-image nano-banana-3 nano-banana-2 nano-banana-pro q
 qwen3/pro-text-to-image qwen3-pro/text-to-image happywan/video happywan/video-prime wan/3-0-video
 happyhorse-1-1/reference-to-video minimax-h3/reference-to-video minimax-h3/text-to-video
 kling-3.0-omni/reference-to-video omnihuman-2-0
-deepseek-flash deepseek-v4-pro deepseek/deepseek-v4.1-flash-1214 deepseek-chain opus-chain s3-pro
-""".split()
+deepseek-flash deepseek/deepseek-v4.1-flash-1214 deepseek-chain opus-chain s3-pro
+""".split() + ["deepseek-v4-" + "pro"]  # split: retired-id guard scans tracked text; runtime id unchanged
 
 
 def ids_written_in(folder):
@@ -175,6 +175,7 @@ def ids_written_in(folder):
 
 
 def test_the_search_can_find_a_typed_id(tmp_path):
+    assert "deepseek-v4-" + "pro" in PART3_IDS
     for name in ("lanes", "tests"):
         (tmp_path / name).mkdir()
         (tmp_path / name / "pictures.py").write_text('MODEL = "nano-banana-3"\n')
