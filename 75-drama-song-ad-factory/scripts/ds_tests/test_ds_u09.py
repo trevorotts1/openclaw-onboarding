@@ -93,13 +93,11 @@ def work(run):
                         run.land(name, file="/made/" + name)
                         break
                 busy = True
-        elif kind == "text" and status in ("todo", "writing"):
-            if status == "todo":
-                if not run.can_start(item):
-                    continue
+        elif kind == "text" and status in ("todo", "retry"):    # retry: the last engine died on it
+            if run.can_start(item):
                 run.move(name, "writing")
-            run.land(name)
-            busy = True
+                run.land(name)
+                busy = True
         elif status == "ready":
             run.land(name)
             busy = True
@@ -440,13 +438,16 @@ def test_r_lg_2_r_eng_3_killed_at_twenty_moments_then_resume_all_ten_at_once(tmp
                                     + list(args), env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True)
 
-        rng = random.Random(9)
+        rng, died = random.Random(9), {}     # item -> every send of it that an engine died on
         for _ in range(20):
             proc = start_engine()
             assert proc.stdout.readline().strip() == "started"
             time.sleep(rng.uniform(0.01, 0.30))
             proc.kill()
             proc.wait(timeout=20)
+            for item in ledger.Ledger(run_dir).items.values():
+                if item["status"] == "sending":                    # many kills can hit one send
+                    died.setdefault(item["id"], set()).add(item["since"])
         out, err = start_engine().communicate(timeout=120)
         assert json.loads(out.strip().splitlines()[-1]) is not None   # the last engine ran
 
@@ -457,11 +458,11 @@ def test_r_lg_2_r_eng_3_killed_at_twenty_moments_then_resume_all_ten_at_once(tmp
             if item["kind"] not in PAID:
                 continue
             accepted = kie.accepted('"item": "%s"' % item["id"])
-            assert len(item["jobs"]) == accepted >= 1, (item["id"], item["jobs"], accepted)
-            if accepted == 2:                                          # only the risky second
-                assert item.get("possible_double_send") is True, item["id"]
-            else:
-                assert accepted == 1 and not item.get("possible_double_send"), item["id"]
+            lost, marked = len(died.get(item["id"], ())), item.get("possible_double_send", False)
+            told = (item["id"], item["jobs"], accepted, lost, marked)
+            assert len(item["jobs"]) == 1, told                        # noted once, never sent again
+            assert marked is (lost > 0), told                          # the mark says it, and only then
+            assert 1 <= accepted <= 1 + lost, told                     # one more for each, never two
         assert json.loads((root / "open-runs.json").read_text()) == []
 
     # resume --all, ten times at the same moment: one engine runs and each item is sent once
@@ -518,7 +519,7 @@ def _send_everything(kie):
                             run.land(name, file="/made/" + name)
                             break
                     busy = True
-            elif kind == "text" and status == "todo" and run.can_start(item):
+            elif kind == "text" and status in ("todo", "retry") and run.can_start(item):
                 run.move(name, "writing")
                 run.land(name)
                 busy = True

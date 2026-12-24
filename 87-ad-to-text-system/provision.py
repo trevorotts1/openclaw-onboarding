@@ -1,0 +1,245 @@
+"""Offline Skill 87 preparation. No provider calls, launches or activation."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sys
+from urllib.parse import urlsplit
+from relay_edge import visit_settings
+from owner_binding import verify_host, plugin_entry, unique, verify_pilot_line
+from crm.registered_lines import RECORD, ROLES, provision_lines
+from isolation import ACTIONS, EDGE_FILE, FIELDS, LANES, access_record, check_lane, private, scope
+
+PROFILE = {"companyName","locationName","ownerSubject","ownerChatId","domain","lines",
+           "calendars","publicBase","pilotOnly","commandOrigin","tenantId","companyId",
+           "installationId","locationId","workspaceId","permissionRevision"}
+CASES = {f"{letter}{i+1}" for letter,n in zip("ABCD",(6,6,10,7)) for i in range(n)}
+
+
+def require(value):
+    if not value:
+        raise ValueError("Incomplete or conflicting installation input")
+
+
+def secure(url):
+    u = urlsplit(url)
+    return u.scheme=="https" and u.hostname and not (u.username or u.password or u.fragment)
+
+
+def identity(p):
+    require(PROFILE<=set(p)<=PROFILE|{"prefill","pilotContactIds","pilotEveryMessage"})
+    env = {v:p["commandOrigin" if k=="origin" else k] for k,v in FIELDS.items()}
+    target = scope(env)
+    require(type(p["pilotOnly"]) is bool and p["ownerSubject"]!="operator:api")
+    require(type(p.get("pilotEveryMessage", False)) is bool and (not p.get("pilotEveryMessage", False) or p["pilotOnly"] is True))
+    contacts = p.get("pilotContactIds",[])
+    require(isinstance(contacts,list) and bool(contacts)==p["pilotOnly"] and len(set(contacts))==len(contacts))
+    require(not p.get("pilotEveryMessage", False) or len(contacts)==1)
+    require(all(re.fullmatch("[a-zA-Z0-9_-]{1,100}",v) for v in contacts))
+    for field in ("ownerSubject","ownerChatId","companyName","locationName"):
+        v = p[field]
+        require(isinstance(v,str) and v.strip()==v and 0<len(v)<=256)
+    require(re.fullmatch(r"[a-z0-9.-]+",p["domain"]) and "." in p["domain"])
+    relay = urlsplit(p["publicBase"])
+    require(secure(p["publicBase"]) and p["publicBase"]=="https://"+relay.netloc+"/api/ad-to-text"
+            and relay.hostname!=urlsplit(target["origin"]).hostname)
+    require(isinstance(p["lines"],list) and p["lines"] and len(set(p["lines"]))==len(p["lines"]))
+    for line in p["lines"]:
+        require(re.fullmatch(r"\+[1-9]\d{7,14}",line))
+    require(isinstance(p["calendars"],list))
+    for row in p["calendars"]:
+        require(set(row)=={"id","name","url"} and row["id"] and row["name"] and secure(row["url"]))
+    require(len({x["id"] for x in p["calendars"]})==len(p["calendars"]))
+    require(all(k in {"founder","offer","audience","facts","timeZone","voice","objection"} and
+                isinstance(v,str) for k,v in p.get("prefill",{}).items()))
+    return env,target
+
+
+def roster(rows):
+    require(isinstance(rows,list) and rows)
+    used = set()
+    for row in rows:
+        _,account = identity(row)
+        # Separate Command Center databases can use the same local company
+        # and workspace slugs. Never share tenant, install, CRM or host authority.
+        attrs = [(k,account[k]) for k in ("tenantId","installationId","locationId")]
+        attrs += [("line",v) for v in row["lines"]]
+        attrs += [("host",urlsplit(v).hostname) for v in (row["publicBase"],row["commandOrigin"])]
+        attrs += [("host",row["domain"])]
+        for pair in attrs:
+            if pair[0]=="host":
+                hostname=pair[1].lower()
+                require(len(hostname)<=253 and "." in hostname and all(
+                    re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",label)
+                    for label in hostname.split(".")))
+                pair=("host",hostname)
+            require(pair not in used)
+            used.add(pair)
+    return rows
+
+
+def encode(data):
+    return json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+
+
+def save(path,data):
+    with path.open("x",encoding="utf-8") as stream:
+        stream.write(encode(data)+"\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def read(path):
+    return json.loads(private(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+
+def state_path(path, target, socket_path):
+    state = private(path, True)
+    require((state.stat().st_mode & 0o7777) == 0o700)
+    sock = Path(socket_path)
+    require(sock.parent == state and str(sock) == socket_path and sock.name not in ("",".",".."))
+    require("\x00" not in socket_path and len(os.fsencode(socket_path)) <= 103)
+    require(not os.path.lexists(socket_path))
+    bound = {k:v for k,v in target.items() if k!="permissionRevision"}
+    marker = state/"identity.json"
+    if marker.exists():
+        require(read(marker)==bound and marker.stat().st_nlink == 1)
+    else:
+        require(not any(state.iterdir()))
+    return state, marker, bound
+
+
+def stage(config,root):
+    central=config["centralOrigin"]
+    require(secure(central) and central=="https://"+urlsplit(central).hostname)
+    rows = roster(read(config["rosterFile"]))
+    require(all(central not in (a["commandOrigin"],"https://"+a["domain"],a["publicBase"].split("/api/")[0]) for a in rows))
+    selected = [p for p in rows if p["installationId"]==config["installationId"]]
+    require(len(selected)==1)
+    p = selected[0]
+    env,target = identity(p)
+    require(all(config["registration"].get(k)==target[k] for k in ("tenantId","companyId","installationId")))
+    require(config["registration"]["kind"]=="self" and config["registration"]["host"]==urlsplit(target["origin"]).hostname)
+    require(config["registration"]["ownerSubject"]==p["ownerSubject"])
+    if p["pilotOnly"]:
+        if p.get("pilotEveryMessage") is True or "pilotGrantDir" in config:
+            from pilot_grant import reviewed_directory, validate_candidate
+            evidence = private(config["ownerEvidenceDir"],True)
+            grant_dir = reviewed_directory(evidence)
+            require(str(grant_dir) == config["pilotGrantDir"])
+            services = read(grant_dir/"pilot-services.json")
+            grant = validate_candidate(evidence,grant_dir,services,private(config["pilotBoardDir"],True))
+            from owner_install import service_roster, fingerprint
+            require(config["pilotGrantSha256"] == fingerprint(grant))
+            require(service_roster(read(evidence/"install-plan.json"),read(evidence/"identity.json"),services) == p)
+        verify_pilot_line(config["pilotLineFile"],p)
+        # The owner installer freezes the roster beside the host registration.
+        profile = private(config["commandCenterEnvFile"]).with_name("profile-fields.json")
+        require(read(profile)==p)
+        require(read(profile.with_name("service-access.json")) == config.get("accessFiles", {}))
+    else:
+        require("pilotLineFile" not in config)
+    verify_host(config["commandCenterEnvFile"],p)
+    # No silent initialization of an unknown existing state volume.
+    inputs = {name:read(path) for name,path in config["settings"].items()}
+    require(set(inputs)<=set(LANES))
+    visits = visit_settings(p,central,inputs.get("visits",{}))
+    socket_path = inputs["receiver"]["AD_TO_TEXT_RECEIVER_SOCKET"]
+    state, marker, bound = state_path(config["stateDir"],target,socket_path)
+    if p["pilotOnly"]:
+        pinned = read(profile.with_name("state-paths.json"))
+        require(pinned == {"stateDir":str(state),"receiverSocket":socket_path})
+    for lane in ("writer","receiver","backfill"):
+        require(inputs[lane].get("AD_TO_TEXT_CRM_STATE_DIR",str(state)) == str(state))
+    if not marker.exists():
+        save(marker,bound)
+    keys = {role:secrets.token_hex(32) for role in ACTIONS}
+    settings = {}
+    reserved = {RECORD,"AD_TO_TEXT_LINE_VERIFY_KEY","AD_TO_TEXT_PILOT_ONLY","AD_TO_TEXT_PILOT_CONTACT_IDS"}
+    access = config.get("accessFiles", {})
+    require(isinstance(access,dict) and set(access)<=set(LANES))
+    seen_tokens, seen_clients, seen_secrets = set(), set(), set()
+    for name,role in LANES.items():
+        custom = inputs.get(name,{})
+        require(not set(custom).intersection(set(env)|reserved|{"AD_TO_TEXT_"+k+"_SECRET" for k in ACTIONS}))
+        require(EDGE_FILE not in custom)
+        lane = {**custom,**env,"AD_TO_TEXT_"+role+"_SECRET":keys[role]}
+        if name in access:
+            lane[EDGE_FILE] = access[name]
+            record = access_record(lane, role)
+            for field, previous in (("tokenId",seen_tokens),("clientId",seen_clients),("clientSecret",seen_secrets)):
+                require(record[field] not in previous)
+                previous.add(record[field])
+        if name in ("writer","receiver","backfill"):
+            require(lane.get("AD_TO_TEXT_CRM_STATE_DIR",str(state))==str(state))
+            lane["AD_TO_TEXT_CRM_STATE_DIR"]=str(state)
+        if role in ROLES:
+            contacts = p.get("pilotContactIds",[])
+            lane["AD_TO_TEXT_PILOT_ONLY"]="1" if p["pilotOnly"] else "0"
+            if role!="WRITER":
+                lane["AD_TO_TEXT_PILOT_CONTACT_IDS"]=encode(contacts)
+            pin,public,lane[RECORD] = provision_lines(lane,target,p["lines"],role,p["pilotOnly"],contacts)
+            save(pin,public)
+        if name=="visits":
+            lane.update(visits)
+        check_lane(name,lane)
+        settings[name]=lane
+    writer,receiver,reader = (settings[k] for k in ("writer","receiver","backfill"))
+    for lane in (writer,receiver):
+        require(lane.get("GOHIGHLEVEL_API_KEY") and lane["GOHIGHLEVEL_LOCATION_ID"]==p["locationId"])
+    for k in ("AD_TO_TEXT_CRM_CAPTURE_REGISTRY","AD_TO_TEXT_CHROME_PROFILE","GHL_MANAGED_CDP_URL",
+              "LAUNCH_APPROVAL_STORE","GHL_BROWSER_LOCK_DIR","AD_TO_TEXT_GUARD_URL"):
+        require(writer.get(k))
+    require(secure(writer["AD_TO_TEXT_GUARD_URL"]) and writer["AD_TO_TEXT_GUARD_URL"].endswith("/v1/guard"))
+    require(receiver["AD_TO_TEXT_PROVIDER"]=="ghl" and (not receiver.get("AD_TO_TEXT_READBACK_URL") or secure(receiver["AD_TO_TEXT_READBACK_URL"])))
+    for k in ("AD_TO_TEXT_GHL_KEYRING","AD_TO_TEXT_GHL_ROUTES","AD_TO_TEXT_SYNC_SCOPES"):
+        private(receiver[k])
+    routes = read(receiver["AD_TO_TEXT_GHL_ROUTES"])
+    require(routes["scope"]==target)
+    for route in routes["campaigns"]:
+        require(route["locationId"]==p["locationId"] and route["pilot"] is p["pilotOnly"] and route["number"] in p["lines"])
+    for item in read(receiver["AD_TO_TEXT_SYNC_SCOPES"]):
+        require(item["locationId"]==p["locationId"] and item["pilot"] is p["pilotOnly"] and item["provider"]=="ghl")
+    require(Path(receiver["AD_TO_TEXT_RECEIVER_SOCKET"]).parent==state)
+    for k in ("AD_TO_TEXT_SYNC_SCOPES","AD_TO_TEXT_SOURCE_RETENTION_DAYS"):
+        require(receiver[k]==reader[k])
+    if reader.get("AD_TO_TEXT_READBACK_URL"):
+        for k in ("AD_TO_TEXT_READBACK_URL","AD_TO_TEXT_SOURCE_SECRET"):
+            require(reader[k]==receiver[k])
+    guard,source = receiver["AD_TO_TEXT_GUARD_SECRET"],receiver["AD_TO_TEXT_SOURCE_SECRET"]
+    require(len(guard)>=32 and len(source)>=32 and guard!=source)
+    require(not set(writer.values()).intersection({guard,source}))
+    for k,settings_file in settings.items():
+        save(root/(k+".json"),settings_file)
+    if "openclaw" in config:
+        digest=hashlib.sha256((root/"dispatch.json").read_bytes()).hexdigest()
+        entry=plugin_entry(config["openclaw"],p,settings["dispatch"],digest)
+        save(root/"openclaw-entry.json",entry)
+    server = {"AD_TO_TEXT_CENTRAL_ORIGIN":central,"AD_TO_TEXT_ENABLED":"0","AD_TO_TEXT_STOP_BUILDS":"1",
+              "AD_TO_TEXT_LOCATIONS":encode([{**p,"enabled":False,"guideBase":""}]),
+              "AD_TO_TEXT_SERVICE_KEYS":encode([{"scope":target,"keys":keys}])}
+    save(root/"server.json",server)
+    save(root/"staged.json",{"schema":"ats.install.v2","scope":target,"pilot":p["pilotOnly"],
+                             "sha256":hashlib.sha256(encode(server).encode()).hexdigest()})
+
+
+def main():
+    os.umask(0o077)
+    ap=argparse.ArgumentParser()
+    ap.add_argument("input",type=Path)
+    ap.add_argument("destination",type=Path)
+    args=ap.parse_args()
+    private(args.destination.parent,True)
+    args.destination.mkdir(mode=0o700,exist_ok=False)
+    stage(read(args.input),args.destination)
+    print("Disabled configuration staged. Install each role separately only after release approval.")
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        sys.exit("Provisioning stopped. Discard incomplete staging after preserving state. "+type(exc).__name__)

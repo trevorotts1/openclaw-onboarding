@@ -54,7 +54,7 @@ Pick the one block below that matches your exact situation. Each block is self-c
 
 ## What actually gets installed
 
-A fresh install lays down **71 numbered skill folders** (66 active, 5 archived) plus the agent runtime, memory architecture, and persona system. The headline pieces:
+A fresh install lays down **81 numbered skill folders** plus the agent runtime, memory architecture, and persona system. The headline pieces:
 
 - **Skill 01 — Teach Yourself Protocol** — governs how the agent stores new knowledge
 - **Skill 02 — Back Yourself Up Protocol** — config + secret backups before any change
@@ -72,6 +72,13 @@ The rest are domain skills (CRM ops, calendars, content, payments, observability
 
 ---
 
+
+### Open your Ad to Text campaign
+
+After your Command Center has Ad to Text enabled, choose **Ad to Text System** on its home screen or say “Start an Ad to Text campaign for my offer” to your OpenClaw assistant. Use the same assistant to say “Resume my Ad to Text campaign” when you want to return. If the window cannot open on your device, choose **Open my campaign** in the assistant’s reply. A new link can reopen your saved answers.
+
+Choose **Download Other AI Playbook** inside the campaign when you need a copy of the instructions. **Save draft** keeps your answers. **Build & Publish** asks for your approvals before the team can build the campaign. You decide when to run the ads.
+
 ## 🔴 Before you trigger GHL work — read this
 
 GoHighLevel enforces strict per-location rate limits that apply to **every install block on this page** the moment a GHL-touching skill runs its QC:
@@ -87,7 +94,7 @@ If you trigger a fresh install or update while your daily quota is nearly burned
 ## BLOCK 1 — Mac, Full Onboarding, via Terminal
 
 ### What this does
-Installs the full OpenClaw onboarding package on your Mac: all 66 skills, your agent setup, memory architecture, persona system, GHL MCPs — everything. About 5–15 minutes depending on internet speed.
+Installs the full OpenClaw onboarding package on your Mac: the skills listed in the [inventory](README.md#skill-inventory-folder-names), your agent setup, memory architecture, persona system, GHL MCPs — everything. About 5–15 minutes depending on internet speed.
 
 ### Before you start
 - Make sure your Mac is connected to the internet
@@ -175,7 +182,7 @@ interrupted install finishes itself. To see the live truth, ask your agent:
 ## BLOCK 2 — Mac, Full Onboarding, via Telegram
 
 ### What this does
-Tells your existing OpenClaw Telegram agent to run the full onboarding package install on your Mac for you. You don't open Terminal yourself — the agent does it via its shell-exec capability. End result: all 66 skills, the full memory architecture, personas, and tooling are deployed on top of your baseline OpenClaw + Telegram setup. This is the **standard onboarding path** — clients arrive with a minimal OpenClaw + Telegram bot already configured, and this block lifts them to the full package.
+Tells your existing OpenClaw Telegram agent to run the full onboarding package install on your Mac for you. You don't open Terminal yourself — the agent does it via its shell-exec capability. End result: the skills listed in the [inventory](README.md#skill-inventory-folder-names), the full memory architecture, personas, and tooling are deployed on top of your baseline OpenClaw + Telegram setup. This is the **standard onboarding path** — clients arrive with a minimal OpenClaw + Telegram bot already configured, and this block lifts them to the full package.
 
 ### Before you start
 - You have an existing OpenClaw + Telegram agent you currently chat with (the standard pre-onboarding baseline)
@@ -343,7 +350,7 @@ In Telegram, ask:
 ## BLOCK 4 — VPS, Full Onboarding, via Telegram
 
 ### What this does
-Your VPS's own OpenClaw agent receives a Telegram message from you and runs the full onboarding package install locally on the VPS. You never SSH in. End result: all 66 skills, the full memory architecture, personas, and tooling are deployed on top of your VPS's baseline OpenClaw + Telegram setup. This is the **standard onboarding path for VPS clients**.
+Your VPS's own OpenClaw agent receives a Telegram message from you and runs the full onboarding package install locally on the VPS. You never SSH in. End result: the skills listed in the [inventory](README.md#skill-inventory-folder-names), the full memory architecture, personas, and tooling are deployed on top of your VPS's baseline OpenClaw + Telegram setup. This is the **standard onboarding path for VPS clients**.
 
 ### Before you start
 - Your VPS has the baseline OpenClaw + Telegram agent already running (standard pre-onboarding baseline)
