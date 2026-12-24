@@ -480,16 +480,6 @@ export function layoutPhone(doc, cssText, W = PHONE_W, H = PHONE_H) {
     return { height: yy - y, lines: lines.length };
   }
 
-  function textBlockHeight(text, st, availW) {
-    const size = num(st["font-size"], 13);
-    const bold = num(st["font-weight"], 400) >= 600;
-    const lhRaw = st["line-height"];
-    const lh = lhRaw && !String(lhRaw).includes("px") ? size * num(lhRaw, 1.3) : num(lhRaw, size * 1.3);
-    const toks = textTransform(text, st).split(/(\s+)/).filter((t) => t.length).map((t) => (/^\s+$/.test(t) ? { kind: "space", w: measure(" ", size, bold) } : { kind: "text", text: t, w: measure(t, size, bold), size, bold, h: size * 1.2 }));
-    const lines = wrapTokens(toks, availW, lh);
-    return { height: lines.length * lh, lines: lines.length, lh };
-  }
-
   function emitTextBlock(text, st, x, y, availW) {
     const size = num(st["font-size"], 13);
     const bold = num(st["font-weight"], 400) >= 600;
@@ -636,7 +626,6 @@ export function layoutPhone(doc, cssText, W = PHONE_W, H = PHONE_H) {
       const eachFlex = flexCount ? (innerW - gapTotal - fixedSum) / flexCount : 0;
       let xx = innerX;
       let maxH = 0;
-      let idx = 0;
       for (const it of items) {
         const flex = String(it.st.flex || "").trim();
         let cw;
@@ -648,7 +637,6 @@ export function layoutPhone(doc, cssText, W = PHONE_W, H = PHONE_H) {
         const r = layoutElement(it.c, xx, y + pad[0] + bw, cw);
         maxH = Math.max(maxH, r.h);
         xx += cw + gap;
-        idx++;
       }
       return { x, y, w, h: pad[0] + maxH + pad[2] + bw * 2 };
     }
@@ -725,16 +713,11 @@ export function layoutPhone(doc, cssText, W = PHONE_W, H = PHONE_H) {
     const isCard = hasClass(el, "card");
     let bgFill = bg;
     if (isCard) bgFill = "#FFFFFF";
-    let yy = y;
     let hh = 0;
-    const childrenOut = [];
     if (stackKids.length) {
       // background box measured first: layout children to know height, then draw bg behind (ops order handled by renderer: draw rects before text? we'll push rect before children text via placeholder)
       const mark = ops.length;
-      let innerY = y + pad[0] + bw;
-      let cursorY = innerY;
-      // For main/body: padding top only
-      let first = true;
+      let cursorY = y + pad[0] + bw;
       const styledKids = stackKids.map((c) => ({ c, st: eng.styleFor(c) }));
       for (let ki = 0; ki < styledKids.length; ki++) {
         const it = styledKids[ki];
@@ -742,8 +725,6 @@ export function layoutPhone(doc, cssText, W = PHONE_W, H = PHONE_H) {
         const cm = boxValues(it.st.margin || "");
         cursorY += cm[0];
         const r = layoutElement(child, innerX, cursorY, innerW);
-        childrenOut.push({ el: child, r });
-        if (process.env.U23_DEBUG) boxes.push({ tag: child.tagName, cls: String(child.className), parent: String(el.className || el.tagName), x: r.x, y: r.y, w: r.w, h: r.h, m: cm.join("/") });
         cursorY += r.h + cm[2];
         if (disp === "flex" && gap && ki < styledKids.length - 1) cursorY += gap;
       }
@@ -757,7 +738,6 @@ export function layoutPhone(doc, cssText, W = PHONE_W, H = PHONE_H) {
   }
 
   // Body: header, main, footer stacked
-  const bodyStyle = eng.styleFor(doc.body);
   let cursorY = 0;
   const topKids = doc.body.children.filter((c) => c instanceof El && eng.styleFor(c).display !== "none");
   for (const c of topKids) {

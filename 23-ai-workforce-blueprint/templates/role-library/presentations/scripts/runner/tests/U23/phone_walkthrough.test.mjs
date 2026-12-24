@@ -74,14 +74,11 @@ const hasWordsInput = (p) => !!findIn(p.stage, (e) => e.tagName === "TEXTAREA"
 
 function phoneFaults(p) {
   const layout = layoutPhone(p.document, p.styleText, PHONE_W, PHONE_H);
-  if (process.env.U23_DEBUG) {
-    for (const b of layout.boxes) console.error("DBG", b.parent, ">", b.tag + "." + b.cls, "y", b.y && b.y.toFixed(1), "h", b.h && b.h.toFixed(1), "w", b.w && b.w.toFixed(1), "m", b.m);
-    for (const b of layout.buttons) console.error("BTN", b.text, "x", b.x.toFixed(1), "y", b.y.toFixed(1), "w", b.w.toFixed(1), "h", b.h.toFixed(1));
-  }
   return { layout, faults: layoutFaults(layout, PHONE_W, PHONE_H) };
 }
 
 function snapshot(p, meta) {
+  if (meta.snap === false) return;
   const { layout } = phoneFaults(p);
   SNAPSHOTS.push({ ...meta, width: PHONE_W, height: PHONE_H, ops: layout.ops,
     buttons: layout.buttons.map((b) => ({ text: b.text, x: b.x, y: b.y, w: b.w, h: b.h })) });
@@ -186,6 +183,7 @@ function checkPlanScreen(p, cfg) {
 }
 
 async function walkPath(cfg) {
+  const snapBase = { snap: cfg.snap !== false };
   const { h, minted, p } = await bootSession(cfg.helpers || helperDefaults(), cfg.runId, cfg.html);
   await until(() => p.promptEl() || p.isPlan(), "first screen");
   const seen = [];
@@ -198,7 +196,7 @@ async function walkPath(cfg) {
     const total = cfg.totalFor(answered);
     const mins = Math.max(1, Math.ceil((total - (shown - 1)) * 20 / 60));
     checkQuestionScreen(p, q, { shown, total, mins, recVal: cfg.recVals && cfg.recVals[q.id] });
-    snapshot(p, { path: cfg.name, screen: "question", qid: q.id, step: shown, total, count: progressLabel(p), minutes: progressMinutes(p) });
+    snapshot(p, { ...snapBase, path: cfg.name, screen: "question", qid: q.id, step: shown, total, count: progressLabel(p), minutes: progressMinutes(p) });
     seen.push({ id: q.id, q });
 
     if (cfg.backAt === q.id) {
@@ -503,7 +501,7 @@ const SIMPLE_CFG = {
 async function expectFault(html, expected, code) {
   let err = null;
   try {
-    await walkPath({ ...SIMPLE_CFG, runId: "u23-mut-" + code, html });
+    await walkPath({ ...SIMPLE_CFG, runId: "u23-mut-" + code, html, snap: false });
   } catch (e) { err = e; }
   assert.ok(err, "expected a fault containing '" + expected + "' but the walk passed");
   assert.ok(err.message.includes(expected), "expected fault '" + expected + "' but got: " + err.message);
