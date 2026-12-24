@@ -153,6 +153,9 @@ class Box(only.TestWhatOnlyATestWroteBefore):
         self.env.update(SP_CONTENT_MODEL="client-strongest-model", SP_CONTENT_PROVIDER="client-provider")
         (self.box / "skills" / entry.SKILL6 / "SKILL.md").symlink_to(entry.REPO / entry.SKILL6 / "SKILL.md")
         self.program("box/tools/convert-and-flow-cli/.venv/bin/played.py", CAF)
+        import test_whole_path as whole
+        verifier = self.box / "skills" / entry.SKILL6 / "tools/ghl_verify.py"
+        verifier.unlink(); verifier.write_text(whole.VERIFIER)
         for name in ("TMPDIR", "PLAYWRIGHT_BROWSERS_PATH"):
             if os.environ.get(name): self.env[name] = os.environ[name]
         (self.folder / "home/walk-env.json").write_text(json.dumps({k: os.environ[k] for k in ("TMPDIR", "PLAYWRIGHT_BROWSERS_PATH") if k in os.environ}))
