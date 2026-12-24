@@ -177,6 +177,26 @@ def _import_kie_counter():
         "shared-utils/kie_counter.py not found: refusing to send KIE jobs uncounted. "
         "Install or update the onboarding skills.")
 
+
+def _import_governor():
+    """presentation_job.governor when it sits beside this copy's family, else None.
+
+    Its kie_answer is the one place that turns a KIE reply into a person-decision
+    (402 credits_out, 401/403 key_refused, ten minutes of 429 key_cap)."""
+    import importlib
+    here = Path(__file__).resolve().parent
+    for cand in (here,
+                 here.parent / "role-library" / "presentations" / "scripts",
+                 here.parent.parent / "role-library" / "presentations" / "scripts"):
+        if (cand / "presentation_job" / "governor.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            try:
+                return importlib.import_module("presentation_job.governor")
+            except Exception:  # noqa: BLE001 — decisions are told when the governor loads
+                return None
+    return None
+
 # ---------------------------------------------------------------------------
 # Secrets-file resolution (HIGH-3 fix)
 # ---------------------------------------------------------------------------
@@ -699,18 +719,125 @@ def main():
     _guardrail_scan_prompts(slides)
 
     counter = _import_kie_counter()
+    gov = _import_governor()
+
+    def _tell(code):
+        """Tell the governor what KIE said (402 credits_out, 401 key_refused,
+        ten minutes of 429 key_cap). Best-effort: never stops the pictures."""
+        tell = getattr(gov, "kie_answer", None) if gov is not None else None
+        if tell is not None:
+            try:
+                tell(code, key=api_key)
+            except Exception:  # noqa: BLE001 — telemetry must never raise
+                pass
+
+    # Task state shared by the submit wait and the look loop: a picture that
+    # finishes while later slides still wait for counter turns is looked at and
+    # saved in that wait, five seconds after its own submit (spec 02 R19).
+    failed: list[str] = []
+    succeeded: list[str] = []
+    pending: dict[str, dict] = {}        # taskId -> slide
+    next_look: dict[str, float] = {}
+
+    def _finish(slide: dict, result_url: str) -> None:
+        """Download one ready picture, verify it like Phase 2 always did."""
+        slide_name = slide.get("slide", "?")
+        out_path = renders_dir / f"{slide_name}.png"
+        print(f"  SUCCESS {slide_name} state=success, resultUrls[0]={result_url}")
+        _download(result_url, out_path, api_key)
+        with open(out_path, "rb") as f:
+            magic = f.read(8)
+        if magic[:4] != b"\x89PNG":
+            raise RuntimeError(
+                f"Downloaded file does not appear to be a PNG "
+                f"(magic bytes: {magic[:8].hex()}). "
+                f"Check KIE resultUrls[0] is a direct image URL.")
+        extra = ""
+        if prompt_gate is not None and prompt_gate.presentations_gate_enabled():
+            exp_ratio, min_w = _expected_ratio_and_minwidth(slide)
+            dims = prompt_gate.verify_aspect_ratio(
+                out_path, expected_ratio=exp_ratio, min_width=min_w, slide_id=slide_name)
+            readback = prompt_gate.ocr_readback(out_path, slide.get("copy"), slide_id=slide_name)
+            if readback.get("checked") and readback.get("matched") is False:
+                raise RuntimeError(
+                    f"OCR readback: rendered text does not match approved copy "
+                    f"(unreadable/garbled: {readback.get('misses')}). Re-render this slide.")
+            ocr_note = ("ocr=match" if readback.get("matched")
+                        else ("ocr=engine-absent" if not readback.get("available")
+                              else "ocr=recorded"))
+            extra = f", {dims['width']}x{dims['height']}, {ocr_note}"
+        print(f"  DOWNLOADED -> {out_path} ({out_path.stat().st_size:,} bytes, PNG verified{extra})")
+        succeeded.append(slide_name)
+
+    def _serve_due_looks() -> None:
+        """Look once at every task due, and save each finished picture at once.
+        A 402/401/403 look tells the governor and fails only that slide."""
+        now = time.time()
+        for task_id, slide in list(pending.items()):
+            if next_look.get(task_id, 0.0) > now:
+                continue
+            slide_name = slide.get("slide", task_id)
+            try:
+                status = poll_task_once(task_id, api_key)
+            except RateLimited:
+                _tell(429)
+                print(f"  {slide_name} look 429 — next look in {POLL_429_SLOW_S}s", flush=True)
+                next_look[task_id] = time.time() + POLL_429_SLOW_S
+                continue
+            except AuthError as exc:
+                _tell(401)
+                print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
+                failed.append(slide_name)
+                pending.pop(task_id, None)
+                continue
+            except CreditsOut as exc:
+                _tell(402)
+                print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
+                failed.append(slide_name)
+                pending.pop(task_id, None)
+                continue
+            except Exception as exc:  # noqa: BLE001 — one bad look fails one slide
+                print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
+                failed.append(slide_name)
+                pending.pop(task_id, None)
+                continue
+            next_look[task_id] = time.time() + POLL_INTERVAL_S
+            if status.get("state") != "success":
+                continue
+            pending.pop(task_id, None)
+            try:
+                _finish(slide, status.get("result_url"))
+            except Exception as exc:  # noqa: BLE001
+                print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
+                failed.append(slide_name)
+
+    def _look_and_rest(seconds: float) -> None:
+        """The counter's wait, put to work: look at due tasks, then rest."""
+        _serve_due_looks()
+        time.sleep(seconds)
 
     def _submit_with_counter(slide: dict) -> tuple:
         """Wait for a turn at the shared counter, then send. A 429 (outside or in
-        the body) is not this slide's fault: it waits for a new turn and is sent
-        again; no count of 429s ever fails it."""
+        the body) is not this slide's fault: it goes back to the FRONT of the line
+        for a new turn and is sent again; no count of 429s ever fails it."""
+        front = False
         while True:
-            counter.kie_acquire(key=api_key)
+            counter.kie_acquire(key=api_key, front=front, sleep=_look_and_rest)
             try:
-                return _submit_slide(slide, api_key)
+                task_id = _submit_slide(slide, api_key)
             except RateLimited:
+                _tell(429)
                 print(f"  {slide.get('slide', '?')} 429 — back in line for a new turn", flush=True)
+                front = True
                 continue
+            except AuthError:
+                _tell(401)
+                raise
+            except CreditsOut:
+                _tell(402)
+                raise
+            _tell(200)
+            return task_id
 
     # ------------------------------------------------------------------
     # Phase 1: Submit every slide, paced by the shared KIE counter
@@ -728,27 +855,27 @@ def main():
         slide_name = slide.get("slide", f"slide-{wave_start+1:02d}")
         try:
             task_id = _submit_with_counter(slide)
-            task_map[task_id] = slide
-            print(f"  SUBMITTED {slide_name} -> taskId={task_id}")
         except AuthError as exc:
-            # FIX-6 — fail-fast on auth errors: a 401/403 is PERMANENT, so EVERY
-            # remaining slide would fail identically. Abort the run now (one clear
-            # diagnosis) instead of burning the whole wave budget on guaranteed
-            # failures. No backoff, no re-submit.
-            print(f"FATAL: {exc}", file=sys.stderr)
-            print("A 401/403 is a permanent auth failure — no slide can submit. "
-                  "Fix the KIE_API_KEY / Authorization header, do NOT retry.",
-                  file=sys.stderr)
-            sys.exit(2)
+            # key_refused already told (_submit_with_counter). This slide is never
+            # retried; the rest of the run keeps working (spec 02 AT68c).
+            print(f"  SUBMIT AUTH ERROR {slide_name}: {exc}", file=sys.stderr)
+            slide["_submit_error"] = str(exc)
+            continue
         except CreditsOut as exc:
-            print(f"FATAL: {exc}", file=sys.stderr)
-            print("KIE said this account is out of credits. Top up, then run again.",
-                  file=sys.stderr)
-            sys.exit(2)
+            # credits_out already told. Not retried here; the rest keeps working.
+            print(f"  SUBMIT CREDITS OUT {slide_name}: {exc}", file=sys.stderr)
+            slide["_submit_error"] = str(exc)
+            continue
         except Exception as exc:
             print(f"  SUBMIT ERROR {slide_name}: {exc}", file=sys.stderr)
             # record as failed with sentinel
             slide["_submit_error"] = str(exc)
+            continue
+        task_map[task_id] = slide
+        pending[task_id] = slide
+        next_look[task_id] = time.time() + INITIAL_POLL_WAIT_S
+        print(f"  SUBMITTED {slide_name} -> taskId={task_id}")
+        _serve_due_looks()
 
     if not task_map:
         print("FATAL: no tasks submitted successfully.", file=sys.stderr)
@@ -758,15 +885,10 @@ def main():
     # Phase 2: Look at every open task in one pass; repeat every POLL_INTERVAL_S.
     # Each ready picture is downloaded the moment it is seen (spec 02 R19).
     # ------------------------------------------------------------------
-    print(f"\nAll submitted. First look in {INITIAL_POLL_WAIT_S}s, then every {POLL_INTERVAL_S}s...")
-    time.sleep(INITIAL_POLL_WAIT_S)
+    print(f"\nAll submitted (due tasks were already looked at during the waits). "
+          f"Remaining first looks {INITIAL_POLL_WAIT_S}s after a submit, then every {POLL_INTERVAL_S}s...")
 
-    failed: list[str] = []
-    succeeded: list[str] = []
-    pending = dict(task_map)         # taskId -> slide
-    not_before = {tid: 0.0 for tid in pending}   # a look answered 429 waits longer
-    started = time.time()
-    deadline = started + MAX_POLL_PASSES * POLL_INTERVAL_S
+    deadline = time.time() + MAX_POLL_PASSES * POLL_INTERVAL_S
     while pending:
         if time.time() >= deadline:
             for task_id, slide in list(pending.items()):
@@ -776,67 +898,7 @@ def main():
                 failed.append(nm)
                 pending.pop(task_id)
             break
-        for task_id, slide in list(pending.items()):
-            if time.time() < not_before[task_id]:
-                continue
-            slide_name = slide.get("slide", task_id)
-            try:
-                status = poll_task_once(task_id, api_key)
-            except RateLimited:
-                # A look answered 429: look again later, slower; no slide fails.
-                print(f"  {slide_name} look 429 — next look in {POLL_429_SLOW_S}s", flush=True)
-                not_before[task_id] = time.time() + POLL_429_SLOW_S
-                continue
-            except Exception as exc:
-                print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
-                failed.append(slide_name)
-                pending.pop(task_id)
-                continue
-            if status.get("state") != "success":
-                continue
-            pending.pop(task_id)
-            result_url = status.get("result_url")
-            out_path = renders_dir / f"{slide_name}.png"
-            try:
-                print(f"  SUCCESS {slide_name} state=success, resultUrls[0]={result_url}")
-                _download(result_url, out_path, api_key)
-
-                # Verify the file is a real PNG (check magic bytes)
-                with open(out_path, "rb") as f:
-                    magic = f.read(8)
-                if magic[:4] != b"\x89PNG":
-                    raise RuntimeError(
-                        f"Downloaded file does not appear to be a PNG "
-                        f"(magic bytes: {magic[:8].hex()}). "
-                        f"Check KIE resultUrls[0] is a direct image URL."
-                    )
-
-                # POST-DOWNLOAD ASPECT/2K + OCR verification (prompt_gate) — PRESENTATIONS-ONLY
-                # (opt-in via KIE_PROMPT_GATE=presentations). Skipped for shared callers (GHL,
-                # funnel, etc.) whose renders are not English-only 16:9 2K, so their behavior is
-                # unchanged.
-                extra = ""
-                if prompt_gate is not None and prompt_gate.presentations_gate_enabled():
-                    exp_ratio, min_w = _expected_ratio_and_minwidth(slide)
-                    dims = prompt_gate.verify_aspect_ratio(
-                        out_path, expected_ratio=exp_ratio, min_width=min_w, slide_id=slide_name)
-                    readback = prompt_gate.ocr_readback(out_path, slide.get("copy"), slide_id=slide_name)
-                    if readback.get("checked") and readback.get("matched") is False:
-                        raise RuntimeError(
-                            f"OCR readback: rendered text does not match approved copy "
-                            f"(unreadable/garbled: {readback.get('misses')}). Re-render this slide."
-                        )
-                    ocr_note = ("ocr=match" if readback.get("matched")
-                                else ("ocr=engine-absent" if not readback.get("available")
-                                      else "ocr=recorded"))
-                    extra = f", {dims['width']}x{dims['height']}, {ocr_note}"
-
-                file_size = out_path.stat().st_size
-                print(f"  DOWNLOADED -> {out_path} ({file_size:,} bytes, PNG verified{extra})")
-                succeeded.append(slide_name)
-            except Exception as exc:
-                print(f"  FAIL {slide_name}: {exc}", file=sys.stderr)
-                failed.append(slide_name)
+        _serve_due_looks()
         if pending:
             time.sleep(POLL_INTERVAL_S)
 

@@ -699,3 +699,329 @@ def test_twin_kie_generate_refuses_to_send_without_the_shared_counter(tmp_path, 
     monkeypatch.setattr(sys, "argv", ["kie_generate.py", str(prompts), str(tmp_path / "out")])
     with pytest.raises(RuntimeError, match="not found"):
         twin.main()
+
+
+# ---------------------------------------------------------------------------
+# Repair (check 1): AT19 with more than one counter window of slides,
+# AT68c/AT59 decisions on the twin and canonical paths, D5, D6.
+# ---------------------------------------------------------------------------
+def _twin_harness(monkeypatch, tmp_path, n, fake_submit, fake_poll, finish_after_s=0.0):
+    twin = _load_module(f"kg_twin_r{n}_{id(fake_submit) % 99999}", TWIN_KG)
+    monkeypatch.setenv("KIE_API_KEY", "fake-key-for-test")
+    monkeypatch.setenv("KIE_PROMPT_GATE", "")
+    monkeypatch.setattr(twin, "prompt_gate", None)
+    monkeypatch.setattr(twin, "_load_api_key", lambda: "fake-key-for-test")
+    prompts = tmp_path / "prompts.json"
+    prompts.write_text(json.dumps(
+        [{"slide": f"s{i}", "prompt": "a" * 50, "mode": "t2i"} for i in range(1, n + 1)]))
+    submitted, downloads = {}, {}
+
+    def submit(slide, api_key):
+        tid = fake_submit(slide)
+        submitted[tid] = {"at": time.time(), "slide": slide["slide"]}
+        return tid
+
+    def poll(tid, api_key):
+        return fake_poll(tid, submitted, downloads)
+
+    def download(url, dest, api_key):
+        downloads.setdefault(Path(dest).stem, time.time())
+        Path(dest).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+
+    monkeypatch.setattr(twin, "_submit_slide", submit)
+    monkeypatch.setattr(twin, "poll_task_once", poll)
+    monkeypatch.setattr(twin, "_download", download)
+    renders = tmp_path / "renders"
+    monkeypatch.setattr(sys, "argv", ["kie_generate.py", str(prompts), str(renders)])
+    return twin, submitted, downloads, renders
+
+
+def _instant_poll(tid, submitted, downloads):
+    return {"state": "success", "result_url": f"http://cdn.example/{tid}.png"}
+
+
+def _finish20_poll(tid, submitted, downloads):
+    if time.time() - submitted[tid]["at"] >= 20.0:
+        return {"state": "success", "result_url": f"http://cdn.example/{tid}.png"}
+    return {"state": "generating", "result_url": None}
+
+
+def test_at19_twin_45_slides_every_picture_within_30s_of_its_submit(tmp_path, clock, monkeypatch):
+    """Repair D1: submits span two counter windows; due tasks are looked at
+    during those waits, so slide 1 lands 20 s after its submit, not ~45 s."""
+    twin, submitted, downloads, renders = _twin_harness(
+        monkeypatch, tmp_path, 45,
+        lambda slide: "t-" + slide["slide"], _finish20_poll)
+    with pytest.raises(SystemExit) as ex:
+        twin.main()
+    assert ex.value.code == 0
+    assert len(downloads) == 45
+    for tid, info in submitted.items():
+        age = downloads[info["slide"]] - info["at"]
+        assert 20.0 <= age <= 30.0, (tid, age)
+
+
+def test_at19_canonical_45_slides_every_picture_within_30s_of_its_submit(tmp_path, clock, monkeypatch):
+    """Repair D2: the canonical copy looks at due tasks before each later
+    submit, so early pictures land inside 30 s even though the lifecycle
+    submits all slides before its own poll pass."""
+    kg = _load_module("kg_canonical_r_at19", CANON_KG)
+    monkeypatch.setenv("KIE_API_KEY", "fake-key-for-test")
+    monkeypatch.setenv("KIE_PROMPT_GATE", "")
+    prompts = tmp_path / "prompts.json"
+    prompts.write_text(json.dumps(
+        [{"slide": f"s{i}", "prompt": "a" * 50, "mode": "t2i"} for i in range(1, 46)]))
+    renders = tmp_path / "renders"
+    (renders / "working" / "checkpoints").mkdir(parents=True)
+    monkeypatch.setattr(kg, "_require_entry_nonce", lambda d: None)
+    monkeypatch.setattr(kg, "_load_api_key", lambda: "fake-key-for-test")
+    submitted, downloads = {}, {}
+
+    def fake_submit(slide, api_key):
+        tid = "t-" + slide["slide"]
+        submitted[tid] = {"at": time.time(), "slide": slide["slide"]}
+        return tid
+
+    def fake_poll(tid, api_key):
+        if time.time() - submitted[tid]["at"] >= 20.0:
+            return {"state": "success", "result_url": f"http://cdn.example/{tid}.png"}
+        return {"state": "generating", "result_url": None}
+
+    def fake_download(url, dest, api_key):
+        downloads.setdefault(Path(dest).name.split(".")[0], time.time())
+        Path(dest).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+
+    monkeypatch.setattr(kg, "_submit_slide", fake_submit)
+    monkeypatch.setattr(kg, "poll_task_once", fake_poll)
+    monkeypatch.setattr(kg, "_download", fake_download)
+    monkeypatch.setattr(sys, "argv", ["kie_generate.py", str(prompts), str(renders)])
+    with pytest.raises(SystemExit) as ex:
+        kg.main()
+    assert ex.value.code == 0
+    assert len(downloads) == 45
+    for tid, info in submitted.items():
+        age = downloads[info["slide"]] - info["at"]
+        assert 20.0 <= age <= 30.0, (tid, age)
+
+
+def _load_twin(monkeypatch, tmp_path, slides_n):
+    twin = _load_module(f"kg_twin_r_{slides_n}_{time.time_ns() % 999999}", TWIN_KG)
+    monkeypatch.setenv("KIE_API_KEY", "fake-key-for-test")
+    monkeypatch.setenv("KIE_PROMPT_GATE", "")
+    monkeypatch.setattr(twin, "prompt_gate", None)
+    monkeypatch.setattr(twin, "_load_api_key", lambda: "fake-key-for-test")
+    prompts = tmp_path / "prompts.json"
+    prompts.write_text(json.dumps(
+        [{"slide": f"s{i}", "prompt": "a" * 50, "mode": "t2i"} for i in range(1, slides_n + 1)]))
+    renders = tmp_path / "renders"
+    monkeypatch.setattr(sys, "argv", ["kie_generate.py", str(prompts), str(renders)])
+    return twin, renders
+
+
+def _wire_twin_fake(monkeypatch, twin, submit_fn, poll_fn):
+    submitted, downloads = {}, {}
+
+    def submit(slide, api_key):
+        tid = submit_fn(slide, twin)
+        submitted[tid] = {"at": time.time(), "slide": slide["slide"]}
+        return tid
+
+    def download(url, dest, api_key):
+        downloads.setdefault(Path(dest).stem, time.time())
+        Path(dest).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+
+    monkeypatch.setattr(twin, "_submit_slide", submit)
+    monkeypatch.setattr(twin, "poll_task_once",
+                        lambda tid, api_key: poll_fn(tid, submitted, twin))
+    monkeypatch.setattr(twin, "_download", download)
+    return submitted, downloads
+
+
+def test_at68c_twin_402_and_auth_open_decisions_once_and_rest_keeps_working(tmp_path, clock, monkeypatch):
+    for exc_name, decision in (("CreditsOut", "credits_out"), ("AuthError", "key_refused")):
+        sub = tmp_path / exc_name.lower()
+        sub.mkdir()
+        monkeypatch.setenv("DSAF_GOVERNOR_DIR", str(sub / "counter"))
+        with governor._lock:
+            governor._state.clear()
+            governor._kie_said.clear()
+        monkeypatch.setattr(governor, "_kie_hook", None)
+        twin, renders = _load_twin(monkeypatch, sub, 3)
+        exc_cls = getattr(twin, exc_name)
+
+        def submit_fn(slide, tw, _cls=exc_cls):
+            if slide["slide"] == "s2":
+                raise _cls("KIE refused this slide")
+            return "t-" + slide["slide"]
+
+        submitted, downloads = _wire_twin_fake(monkeypatch, twin, submit_fn, _instant_poll)
+        dec = decisions()
+        with pytest.raises(SystemExit) as ex:
+            twin.main()
+        assert ex.value.code == 1, exc_name
+        assert dec == [decision], (exc_name, dec)
+        assert sorted(downloads) == ["s1", "s3"], exc_name
+
+
+def test_at68c_twin_poll_403_opens_key_refused_once(tmp_path, clock, monkeypatch):
+    twin, renders = _load_twin(monkeypatch, tmp_path, 3)
+
+    def poll_fn(tid, submitted, tw):
+        if tid == "t-s2":
+            raise tw.AuthError("HTTP 403 from recordInfo")
+        return {"state": "success", "result_url": f"http://cdn.example/{tid}.png"}
+
+    submitted, downloads = _wire_twin_fake(
+        monkeypatch, twin, lambda slide, tw: "t-" + slide["slide"], poll_fn)
+    dec = decisions()
+    with pytest.raises(SystemExit) as ex:
+        twin.main()
+    assert ex.value.code == 1
+    assert dec == ["key_refused"], dec
+    assert sorted(downloads) == ["s1", "s3"]
+
+
+def test_at59_twin_ten_minutes_of_429_opens_one_key_cap(tmp_path, clock, monkeypatch):
+    twin, renders = _load_twin(monkeypatch, tmp_path, 2)
+    t0 = clock.now()
+    last_refusal = t0 + 620.0
+
+    def submit_fn(slide, tw):
+        if time.time() <= last_refusal:
+            raise tw.RateLimited("KIE code 429")
+        return "t-" + slide["slide"]
+
+    submitted, downloads = _wire_twin_fake(monkeypatch, twin, submit_fn, _instant_poll)
+    dec = decisions()
+    with pytest.raises(SystemExit) as ex:
+        twin.main()
+    assert ex.value.code == 0
+    assert dec == ["key_cap"], dec
+    assert sorted(downloads) == ["s1", "s2"]
+
+
+def test_at68c_canonical_poll_403_opens_key_refused_once(tmp_path, clock, monkeypatch):
+    kg = _load_module("kg_canonical_r_d4", CANON_KG)
+    monkeypatch.setenv("KIE_API_KEY", "fake-key-for-test")
+    monkeypatch.setenv("KIE_PROMPT_GATE", "")
+    prompts = tmp_path / "prompts.json"
+    prompts.write_text(json.dumps([
+        {"slide": "s1", "prompt": "a" * 50, "mode": "t2i"},
+        {"slide": "s2", "prompt": "b" * 50, "mode": "t2i"},
+    ]))
+    renders = tmp_path / "renders"
+    (renders / "working" / "checkpoints").mkdir(parents=True)
+    monkeypatch.setattr(kg, "_require_entry_nonce", lambda d: None)
+    monkeypatch.setattr(kg, "_load_api_key", lambda: "fake-key-for-test")
+    downloads = {}
+
+    def fake_poll(tid, api_key):
+        if tid == "t-s2":
+            raise kg.AuthError("HTTP 403 from recordInfo")
+        return {"state": "success", "result_url": f"http://cdn.example/{tid}.png"}
+
+    def fake_download(url, dest, api_key):
+        downloads.setdefault(Path(dest).name.split(".")[0], time.time())
+        Path(dest).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+
+    monkeypatch.setattr(kg, "_submit_slide", lambda slide, k: "t-" + slide["slide"])
+    monkeypatch.setattr(kg, "poll_task_once", fake_poll)
+    monkeypatch.setattr(kg, "_download", fake_download)
+    dec = decisions()
+    monkeypatch.setattr(sys, "argv", ["kie_generate.py", str(prompts), str(renders)])
+    with pytest.raises(SystemExit) as ex:
+        kg.main()
+    assert ex.value.code == 1
+    assert dec == ["key_refused"], dec
+    assert sorted(downloads) == ["s1"]
+
+
+def test_d6_twin_429_retry_goes_to_the_front_of_the_line(tmp_path, clock, monkeypatch):
+    twin, renders = _load_twin(monkeypatch, tmp_path, 1)
+    seen_front = []
+    real_acquire = kie_counter.kie_acquire
+
+    class _RecordingCounter:
+        KIE_MAX, KIE_WINDOW_S = kie_counter.KIE_MAX, kie_counter.KIE_WINDOW_S
+
+        @staticmethod
+        def kie_acquire(*a, **k):
+            seen_front.append(bool(k.get("front")))
+            return real_acquire(*a, **k)
+
+    monkeypatch.setattr(twin, "_import_kie_counter", lambda: _RecordingCounter)
+    calls = {"n": 0}
+
+    def submit_fn(slide, tw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise tw.RateLimited("KIE code 429")
+        return "t-" + slide["slide"]
+
+    _wire_twin_fake(monkeypatch, twin, submit_fn, _instant_poll)
+    with pytest.raises(SystemExit) as ex:
+        twin.main()
+    assert ex.value.code == 0
+    assert seen_front == [False, True], seen_front
+
+
+def test_d6_canonical_429_retry_goes_to_the_front_of_the_line(tmp_path, clock, monkeypatch):
+    kg = _load_module("kg_canonical_r_d6", CANON_KG)
+    monkeypatch.setenv("KIE_API_KEY", "fake-key-for-test")
+    monkeypatch.setenv("KIE_PROMPT_GATE", "")
+    prompts = tmp_path / "prompts.json"
+    prompts.write_text(json.dumps([{"slide": "s1", "prompt": "a" * 50, "mode": "t2i"}]))
+    renders = tmp_path / "renders"
+    (renders / "working" / "checkpoints").mkdir(parents=True)
+    monkeypatch.setattr(kg, "_require_entry_nonce", lambda d: None)
+    monkeypatch.setattr(kg, "_load_api_key", lambda: "fake-key-for-test")
+    seen = []
+    real_acquire = governor.acquire
+
+    def spy(*a, **k):
+        seen.append(bool(k.get("front")))
+        return real_acquire(*a, **k)
+
+    monkeypatch.setattr(governor, "acquire", spy)
+    calls = {"n": 0}
+
+    def fake_submit(slide, api_key):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise kg.RateLimited("KIE code 429")
+        return "t-" + slide["slide"]
+
+    monkeypatch.setattr(kg, "_submit_slide", fake_submit)
+    monkeypatch.setattr(kg, "poll_task_once",
+                        lambda tid, k: {"state": "success", "result_url": "http://cdn.example/x.png"})
+
+    def fake_download(url, dest, api_key):
+        Path(dest).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+
+    monkeypatch.setattr(kg, "_download", fake_download)
+    monkeypatch.setattr(sys, "argv", ["kie_generate.py", str(prompts), str(renders)])
+    with pytest.raises(SystemExit) as ex:
+        kg.main()
+    assert ex.value.code == 0
+    assert True in seen, seen
+
+
+def test_d5_missing_shared_counter_fails_closed(tmp_path, clock, monkeypatch):
+    def boom():
+        raise ImportError("shared-utils/kie_counter.py not found")
+
+    monkeypatch.setattr(governor, "_kie_counter", boom)
+    with pytest.raises(ImportError):
+        governor.acquire("kie", n=1, timeout_s=5, key="k")
+
+    class _FakeGov:
+        GovernorTimeout = governor.GovernorTimeout
+        GovernorDailyCapReached = governor.GovernorDailyCapReached
+
+        @staticmethod
+        def acquire(*a, **k):
+            raise ImportError("shared KIE counter cannot be used")
+
+    monkeypatch.setattr(bd, "_governor", _FakeGov)
+    with pytest.raises(ImportError):
+        bd._gov_acquire(poll=False, key="k")

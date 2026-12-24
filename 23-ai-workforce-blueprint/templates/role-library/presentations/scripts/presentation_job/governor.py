@@ -1402,10 +1402,10 @@ def _kie_counter() -> Any:
 
 def _kie_turn(kind: str, front: bool, key: Optional[str], sleep: Any,
               timeout_s: Optional[float]) -> bool:
-    """Wait for a turn at the shared counter. False when the counter cannot be
-    used at all (its folder is not writable, or it is not installed): the caller
-    then paces this process alone at the providers.yaml rate, and says so. A run
-    must still finish, and a 429 never fails a picture."""
+    """Wait for a turn at the shared counter. Fails closed when the counter
+    cannot be used at all (its folder is not writable, or it is not installed):
+    pacing this process alone could let two programs pass the limit together,
+    so ImportError goes up instead of a quiet local pace (as Skill 75 does)."""
     rank = KIE_KINDS.index(kind if kind in KIE_KINDS else "slide") + 1
     try:
         _kie_counter().kie_acquire(
@@ -1415,10 +1415,9 @@ def _kie_turn(kind: str, front: bool, key: Optional[str], sleep: Any,
     except TimeoutError as exc:
         raise GovernorTimeout(f"governor: acquire('kie') timed out: {exc}") from exc
     except (OSError, ImportError) as exc:
-        msg = f"the shared KIE counter cannot be used ({exc}); pacing this program alone"
+        msg = f"the shared KIE counter cannot be used ({exc}); refusing to send KIE jobs uncounted"
         _append_log("kie", "counter-unavailable", 0, 0, ok=False, note=msg)
-        print(f"WARNING: governor: {msg}", file=sys.stderr, flush=True)
-        return False
+        raise ImportError(msg) from exc
 
 
 def on_kie_decision(callback: Optional[Any]) -> None:
@@ -1607,8 +1606,8 @@ def acquire(
             _persist_circuit({provider: {"day": _admit_snapshot["day"], "day_count": _admit_snapshot["day_count"], "updated_at": now, "base_revision": _circuit_revision_hint(provider)}})
             return lease
         if shared and not has_turn and inflight_ok:
-            # Outside _lock: the wait for a turn can take seconds. False means the
-            # counter cannot be used: fall back to this process's own rate above.
+            # Outside _lock: the wait for a turn can take seconds. A counter that
+            # cannot be used raises ImportError out of _kie_turn (fail closed).
             got = all(
                 _kie_turn(kind, front, key, sleep,
                           None if deadline is None else max(0.0, deadline - time.monotonic()))

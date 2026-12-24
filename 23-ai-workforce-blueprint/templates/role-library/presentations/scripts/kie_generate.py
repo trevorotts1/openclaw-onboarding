@@ -760,21 +760,38 @@ def main():
         )
         out_path = renders_dir / f"{slide_name}.png"
 
-        def _make_submit(s=slide):
+        def _make_submit(s=slide, out=out_path, name=slide_name):
             def _go():
-                try:
-                    task_id = _submit_slide(s, api_key)
-                except RateLimited:
-                    _tell(429)
-                    raise
-                except AuthError:
-                    _tell(401)
-                    raise
-                except CreditsOut:
-                    _tell(402)
-                    raise
-                _tell(200)
-                return task_id
+                _serve_due_looks()
+                while True:
+                    try:
+                        task_id = _submit_slide(s, api_key)
+                    except RateLimited:
+                        _tell(429)
+                        # Back to the FRONT of the shared line for the retry
+                        # (spec 02 R18), looking at due tasks while it waits.
+                        # The lifecycle already took this attempt's turn, so
+                        # this front turn is the retry attempt's own turn.
+                        try:
+                            lease = _gov.acquire(
+                                "kie", n=1, timeout_s=600.0, poll=False,
+                                kind="slide", front=True, key=api_key,
+                                sleep=_look_and_rest)
+                            _gov.release(lease)
+                        except TypeError:
+                            time.sleep(POLL_INTERVAL_S)
+                        continue
+                    except AuthError:
+                        _tell(401)
+                        raise
+                    except CreditsOut:
+                        _tell(402)
+                        raise
+                    _tell(200)
+                    early_pending[task_id] = {
+                        "slide": name, "out_path": out,
+                        "next": time.time() + INITIAL_POLL_WAIT_S}
+                    return task_id
             return _go
 
         lifecycle_tasks.append({
@@ -790,8 +807,60 @@ def main():
         except RateLimited:
             _tell(429)
             raise
+        except AuthError:
+            _tell(401)
+            raise
+        except CreditsOut:
+            _tell(402)
+            raise
+
+    # Early looks (spec 02 R19, row U4-AT19): kie_tasks submits every slide
+    # before it polls, and its governor waits take no sleeper, so this copy
+    # looks at due tasks itself — before each later submit and while a 429
+    # retry waits at the front. A ready picture is saved at once; the lifecycle
+    # then finds it already on disk and copies it instead of downloading again.
+    early_pending: dict = {}   # taskId -> {"slide", "out_path", "next"}
+    early_done: set = set()
+
+    def _serve_due_looks() -> None:
+        now = time.time()
+        for tid, st in list(early_pending.items()):
+            if st["next"] > now:
+                continue
+            try:
+                status = _poll_once(tid)
+            except Exception:  # noqa: BLE001 — the lifecycle tells/fails it in its own poll pass
+                early_pending.pop(tid, None)
+                continue
+            st["next"] = time.time() + POLL_INTERVAL_S
+            if (status or {}).get("state") != "success":
+                continue
+            tmp_path = st["out_path"].parent / (st["out_path"].name + ".early-part")
+            try:
+                _download(status.get("result_url"), tmp_path, api_key)
+                _verify_downloaded(tmp_path, st["slide"])
+                os.replace(str(tmp_path), str(st["out_path"]))
+            except Exception:  # noqa: BLE001 — leave the file to the lifecycle pass
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                early_pending.pop(tid, None)
+                continue
+            early_done.add(st["slide"])
+            early_pending.pop(tid, None)
+
+    def _look_and_rest(seconds: float) -> None:
+        _serve_due_looks()
+        time.sleep(seconds)
 
     def _download_to(url: str, tmp_path: Path) -> None:
+        name = Path(tmp_path).name
+        slide_name = name[:-len(".png.part")] if name.endswith(".png.part") else None
+        done_path = renders_dir / f"{slide_name}.png" if slide_name else None
+        if slide_name in early_done and done_path is not None and done_path.is_file():
+            tmp_path.write_bytes(done_path.read_bytes())
+            return
         _download(url, tmp_path, api_key)
 
     try:

@@ -1777,6 +1777,10 @@ def _gov_acquire(poll: bool = False, kind: str = "slide", front: bool = False,
         timeout_cls = getattr(_governor, "GovernorTimeout", None)
         if not poll and timeout_cls is not None and isinstance(exc, timeout_cls):
             raise
+        if isinstance(exc, ImportError):
+            # The shared KIE counter is missing or unusable: fail closed beside
+            # GovernorTimeout so submits never run uncounted across skills.
+            raise
         kind_name = "poll" if poll else "submit"
         print(f"    [governor] {kind_name} acquire unavailable ({exc.__class__.__name__}: "
               f"{exc}) — proceeding unthrottled", file=sys.stderr, flush=True)
