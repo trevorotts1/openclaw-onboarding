@@ -1787,6 +1787,75 @@
       "active": true,
       "pin_only": true,
       "sync": false
+    },
+    {
+      "provider": "agnes",
+      "display_name": "Agnes Video 3.0 Preview",
+      "family": "agnes-video-3-0",
+      "canonical_model_id": "agnes-video-3.0-preview",
+      "aliases": [
+        "agnes 3.0",
+        "agnes video 3.0"
+      ],
+      "modality": "video",
+      "tasks": [
+        "text-to-video"
+      ],
+      "api_family": "agnes-dedicated",
+      "create_endpoint": "https://apihub.agnes-ai.com/v1/videos",
+      "query_endpoint": "https://apihub.agnes-ai.com/agnesapi?video_id=<VIDEO_ID>&model_name=agnes-video-3.0-preview",
+      "auth_env": "AGNES_AI_API_KEY",
+      "vendor_hard_cap_chars": null,
+      "vendor_hard_cap_tokens": null,
+      "cap_status": "NOT_PUBLISHED",
+      "known_inconsistencies": [
+        "Prompt cap NOT_PUBLISHED: the vendor page states no character or token limit for prompt; stored as null, never invented.",
+        "Longest clip NOT_PUBLISHED: the vendor page documents seconds only as an optional string with the example \"5\" and states no minimum or maximum; duration_window_seconds stays null because no page value exists (the build spec's owner ruling D10 names 10-second own-plan clips, not a vendor page, so it is not recorded as a page-sourced limit).",
+        "Text-to-video only: mode \"text\" is the only generation mode and input/output is Text / video; the request parameters list no image, keyframe, reference-picture, video or audio input field, so picture and sound inputs are recorded as zero.",
+        "Sizes: only 1080P is documented; the page gives aspect_ratio only as the example \"16:9\" and publishes no list of supported ratios.",
+        "Plan rule: Agent Plan gives priority access and converts the list price into Credits at the current plan discount factor (6,600 Credits = USD 1); Token Plan can only be used with Flash models and its video quota names only agnes-video-2.5-flash (500 seconds per day)."
+      ],
+      "house_prompt_min_chars": null,
+      "house_prompt_target_chars": null,
+      "house_prompt_max_chars": null,
+      "duration_window_seconds": null,
+      "resolutions": [
+        "1080P"
+      ],
+      "max_media_refs": "None (text-to-video only)",
+      "max_reference_images": 0,
+      "max_reference_videos": 0,
+      "max_reference_audios": 0,
+      "native_audio": false,
+      "control_fields": [],
+      "pricing": {
+        "unit": "per-second",
+        "usd_per_second": {
+          "1080P": 0.08
+        },
+        "source_url": "https://wiki.agnes-ai.com/en/docs/pricing.md"
+      },
+      "plan_rule": {
+        "agent_plan": "Priority access to Agnes Video 3.0 Preview text-to-video generation; plan Credits are calculated from the model's list price, then the current plan discount factor applies (6,600 Credits = USD 1).",
+        "token_plan": "Not listed: Token Plan can only be used with Flash models, and its video quota names only agnes-video-2.5-flash (500 seconds per day).",
+        "source_url": "https://wiki.agnes-ai.com/en/docs/tokenplan.md"
+      },
+      "sources": {
+        "model_id": "https://wiki.agnes-ai.com/en/docs/agnes-video-30-preview.md",
+        "longest_clip": "https://wiki.agnes-ai.com/en/docs/agnes-video-30-preview.md",
+        "sizes": "https://wiki.agnes-ai.com/en/docs/agnes-video-30-preview.md",
+        "prompt_limit": "https://wiki.agnes-ai.com/en/docs/agnes-video-30-preview.md",
+        "picture_inputs": "https://wiki.agnes-ai.com/en/docs/agnes-video-30-preview.md",
+        "sound_inputs": "https://wiki.agnes-ai.com/en/docs/agnes-video-30-preview.md",
+        "price_or_plan_rule": "https://wiki.agnes-ai.com/en/docs/pricing.md",
+        "plan_rule": "https://wiki.agnes-ai.com/en/docs/tokenplan.md"
+      },
+      "own_plan": true,
+      "source_url": "https://wiki.agnes-ai.com/en/docs/agnes-video-30-preview.md",
+      "last_verified_at": "2026-12-23",
+      "active": true,
+      "pin_only": true,
+      "sync": false
     }
   ]
 }
