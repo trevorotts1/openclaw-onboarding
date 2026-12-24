@@ -2,9 +2,11 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
@@ -358,6 +360,39 @@ class TestTheClientsDesignStyleAndBrandFile(unittest.TestCase):
         again = r.adapter.handle(command)
         self.assertEqual("done", again["state"], again["message"])
         self.assertIn(fixture.intake["checkout_url"], (Path(r.workspace) / again["details"]["html_file"]).read_text(encoding="utf-8"))
+
+    def test_a_page_planned_again_keeps_the_imported_launch_plan_and_the_publishing_target(self):
+        r, run_dir, fixture, result, _resolution = self.answered_run()
+        self.assertEqual("done", result["state"], result["message"])
+        spec = importlib.util.spec_from_file_location("f22_launch_docs", SKILL71 / "tests/test_launch_profile.py")
+        docs = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", list(sys.path)):
+            spec.loader.exec_module(docs)
+        graph = docs.dump(docs.graph_doc())
+        graph_hash = hashlib.sha256(graph).hexdigest()
+        folder = Path(r.workspace) / "import"
+        folder.mkdir()
+        for name, raw in (("graph", graph), ("request", docs.dump(docs.request_doc(graph_hash))), ("launch", docs.dump(docs.launch_doc(graph_hash)))):
+            (folder / f"{name}.json").write_bytes(raw)
+        before = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+        written = subprocess.run(
+            [sys.executable, str(SKILL71 / "scripts/write_intake.py"), str(run_dir), "--page-version", "standard", "--page-kind", "sales",
+             "--brand-owner", self.OWNER, "--brand-file", "private/brand.json", "--design-style", "A", "--image-cap", "0", "--design-system", "2",
+             "--launch-context", str(folder / "request.json"), "--launch-record", str(folder / "launch.json"), "--route-graph", str(folder / "graph.json"),
+             "--publish-target", "ghl", "--automation-scope", "workflows", "--ghl-pit-present", "--ghl-location-present",
+             "--ghl-firebase-absent", "--firebase-choice", "backstop"], capture_output=True, text=True)
+        self.assertEqual(0, written.returncode, written.stdout + written.stderr)
+        imported = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+        added = {key: value for key, value in imported.items() if key not in before}
+        self.assertLessEqual({"launch", "launch_profile", "publish_target", "automation_scope", "credentials", "firebase_backstop_declared"}, set(added))
+        fixture.write("intake.json", {**before, **added})  # the import, on the run whose plan already names its checkout
+        command = rig.fresh_command("page.build", command_id="command-warm", request_key="request-warm")
+        command["inputs"].update(page_kind="sales", ad_match_brief=None, visitor_temperature="warm")
+        again = r.adapter.handle(command)
+        self.assertEqual("done", again["state"], again["message"])
+        intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+        self.assertEqual(added, {key: intake.get(key) for key in added})
+        self.assertEqual("warm", intake["traffic_temperature"], "what Skill 71 wrote anew stands")
 
     def test_fu7_a_run_whose_intake_names_no_brand_file_fails_the_check_and_never_reads_the_house_brand(self):
         for name, kept in (("no intake.json", None), ("no brand_file", b'{"design_style": "A"}')):

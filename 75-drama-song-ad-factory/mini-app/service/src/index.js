@@ -98,6 +98,11 @@ export const OPTION_PICK_REPLY = /^\d+(\.\s|$)/;
  *  and stored but never required: plenty of ads use what the client already has. */
 export const BRIEF_REQUIRED_IDS = ['offer', 'link', 'audience', 'character'];
 
+/** U19 — the 16-question card asks who stars and how many people there are
+ *  instead of one typed `character` line, and "make them up for me" is a full
+ *  answer there. An order that answered it is not short of a character. */
+const CASTING_QUESTION_ID = 'who_stars';
+
 /**
  * @param {string[]} replies the client's answers, in card order
  * @param {string[]} [replyIds] U-Z11 — the question id each answer belongs to,
@@ -126,7 +131,8 @@ export function readBrief(replies, replyIds) {
   } else {
     BRIEF_QUESTION_IDS.forEach((id, i) => take(id, list[i]));
   }
-  const missing = BRIEF_REQUIRED_IDS.filter((id) => !brief[id]);
+  const castingAnswered = Array.isArray(replyIds) && replyIds.some((id, i) => id === CASTING_QUESTION_ID && list[i]);
+  const missing = BRIEF_REQUIRED_IDS.filter((id) => !brief[id] && !(id === 'character' && castingAnswered));
   return { brief, complete: missing.length === 0, missing };
 }
 
@@ -706,6 +712,9 @@ function staticAssetPath(path) {
   // The phone page keeps its two SPEC §4 aliases; both resolve to ui/upload/.
   if (clean === '/uploads') return '/upload/index.html';
   if (clean === '/upload.js') return '/upload/upload.js';
+  // U19, R-UI-4 — the sample folder: ui/samples/<question id>/<choice>.jpg|.mp3
+  // and nothing else in it.
+  if (/^\/samples\/[a-z_]+\/[a-z0-9-]+\.(jpg|mp3)$/.test(clean)) return clean;
   if (ASSET_ALLOW_LIST.has(clean)) return clean;
   return null; // /checks/**, /admin/test/**, /admin/prove/**, /package.json,
   // /README.md, /upload/fragment-check.mjs and every other path: 404.
