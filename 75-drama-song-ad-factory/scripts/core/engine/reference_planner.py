@@ -367,9 +367,10 @@ def _hold(run):
         if name.startswith(CLIP):
             if not any(w.startswith(PICK) for w in item["waits_for"]):
                 waits[name] = PICK + name[len(CLIP):]
-                new.append({"id": waits[name], "kind": "text", "counted": False,
-                            "waits_for": [LIBRARY] + [CUTS] * (CUTS in run.items),
-                            "note": "The pictures of video piece " + name[len(CLIP):]})
+                if waits[name] not in run.items:   # a kill after the add, before the note below
+                    new.append({"id": waits[name], "kind": "text", "counted": False,
+                                "waits_for": [LIBRARY] + [CUTS] * (CUTS in run.items),
+                                "note": "The pictures of video piece " + name[len(CLIP):]})
         elif not open_gate and (name.startswith("prompt-") or item["kind"] in ("picture", "sound")
                                 or name == "voice-track"):
             waits[name] = LIBRARY
@@ -563,14 +564,16 @@ def _give(run, clip, rows, takes):
     note, line = left_out(out, needed, takes, carries_on), legend(got)
     whole = {r["id"] for r in rows} | {_now(run, r["id"]) for r in rows} | {
         i["id"] for i in run.items.values() if i.get("unused")}
-    run.note(clip["id"], legend=line, pictures_note=note, reference_pictures=[
-        {"id": r["id"], "kind": r["shot"], "label": r["label"]} for r in got],
-        waits_for=[w for w in clip["waits_for"] if w not in whole] + [
-            _now(run, r["id"]) for r in got])
+    # The prompt's legend lands first, the clip's pictures last: a kill in between leaves the
+    # clip bare, and the next start gives it its pictures again (see _picks).
     if prompt.get("legend") != line:
         run.note(prompt["id"], legend=line)
         run.log("references", piece=number, pictures=len(got), left_out=[r["id"] for r in out],
                 note=note)
+    run.note(clip["id"], legend=line, pictures_note=note, reference_pictures=[
+        {"id": r["id"], "kind": r["shot"], "label": r["label"]} for r in got],
+        waits_for=[w for w in clip["waits_for"] if w not in whole] + [
+            _now(run, r["id"]) for r in got])
 
 
 def work(run):
