@@ -19,7 +19,8 @@ RETRIES_ON_RUNG_1 = 2               # R3: do it again, up to 2 times
 MAX_TRY_AGAIN = 2                   # R3: "Try again" at most 2 times per unit
 AUTO_PICK_SECONDS = 900             # 15 minutes, R30
 RUNG_ORDER = {"writing": (1, 2, 3, 4), "other": (1, 3)}
-# Starting values (R16). Kinds the spec does not name get the same ten minutes as a page install.
+# Starting values (R16). Kinds R16 does not name: check is a writing unit (3 min), voice is a
+# service job (10 min, no auto re-send), and local long work calls given.alive() (15 min here).
 SILENCE_SECONDS = {
     "bulk": 180.0,
     "strong": 480.0,
