@@ -19,7 +19,6 @@ import copy
 import hashlib
 import html as html_lib
 
-from ufa.adapters.skill71.adapter import WORDS_FILES
 from ufa.core.contracts import records
 from ufa.core.contracts.interfaces import NoClient, NotAvailable, Refusal
 
@@ -201,6 +200,8 @@ class History:
     def _words_too(self, command, body, revision, before, after):
         """The approved words of the changed revision, kept beside its design record, where F22 finds a revision's
         own words for every later check and build of it. Empty for a page that has none (Skill 49's steps, a quiz)."""
+        from ufa.adapters.skill71.adapter import WORDS_FILES  # not at the top: that adapter imports write_note from here
+
         def fetch(path):
             try:
                 return self.host.fetch_file(command["client_id"], command["run_id"], path)
