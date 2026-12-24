@@ -34,6 +34,7 @@ del _s75u, _s75o
 # --- end s75 test isolation ---
 import copy
 import json
+import re
 import sys
 import threading
 import time
@@ -766,6 +767,113 @@ def test_r_kie_6_step_5_follows_the_road_and_prime_is_used_only_when_priced(tmp_
     row["pricing"]["usd_per_second"] = {}
     no_h3.write_text(json.dumps(video), encoding="utf-8")
     assert ladder.step5_target(best, {"request": {"model": BEST, "input": {}}}) is None
+
+
+# ── U33-D2: when the ladder cuts the pictures, the prompt follows ─────────────
+
+def _outside_numbers(prompt):
+    """Image numbers named outside the client's own quoted words."""
+    parts = re.split(r'("[^"]*")', prompt)
+    return [int(n) for i, p in enumerate(parts) if i % 2 == 0
+            for n in re.findall(r"(?i)\bimage\s*(\d+)\b", p)]
+
+
+def _in_band(prompt, model):
+    row = ladder._row(ladder._catalogs(), "video", model) or {}
+    cap = row.get("owner_prompt_cap_chars") or row.get("vendor_hard_cap_chars")
+    return len(prompt) <= int(0.9 * cap) if cap else True
+
+
+def _legend_of(pics):
+    return " ".join("Image%d = %s." % (n, p["label"]) for n, p in enumerate(pics, 1))
+
+
+def test_u33_d2_a_continuous_piece_at_step_3_keeps_the_last_frame_and_renumbers():
+    pics = [
+        {"id": "face-01", "kind": "face", "label": "MAYA, face", "file": "face-01.png"},
+        {"id": "face-02", "kind": "face", "label": "TASHA, face", "file": "face-02.png"},
+        {"id": "body-01", "kind": "body", "label": "MAYA, full body", "file": "body-01.png"},
+        {"id": "place-01", "kind": "place", "label": "the KITCHEN", "file": "place-01.png"},
+        {"id": "prop-01", "kind": "prop", "label": "the RED APRON", "file": "prop-01.png"}]
+    prompt = (_legend_of(pics) + " Audio1 is the voice for this clip.\n"
+              "0-7 s: MAYA sings \"Image6 is only words, Image5\" as Image6. "
+              "Image3 wears Image5 in Image4 while Image1 and Image2 watch.\n"
+              "Camera and look: warm light."
+              + "\nImage6 is the last moment of the part before this one. Go on from there.")
+    item = {"id": "clip-02", "kind": "clip", "reference_pictures": pics}
+    request = {"model": BEST, "input": {
+        "prompt": prompt,
+        "reference_image_urls": [{"file": p["file"]} for p in pics] + [{"file": "last-frame.jpg"}]}}
+    req, kept = ladder._smaller_pictures(None, item, request)
+    sent = req["input"]["reference_image_urls"]
+    assert kept == ["face-01", "face-02", "place-01"]
+    assert sent == [{"file": "face-01.png"}, {"file": "face-02.png"},
+                    {"file": "place-01.png"}, {"file": "last-frame.jpg"}]
+    words = req["input"]["prompt"]
+    assert words.startswith("Image1 = MAYA, face. Image2 = TASHA, face. Image3 = the KITCHEN.")
+    assert words.endswith(
+        "\nImage4 is the last moment of the part before this one. Go on from there.")
+    assert '"Image6 is only words, Image5"' in words          # the client's words stay as they are
+    assert sorted(set(_outside_numbers(words))) == [1, 2, 3, 4]
+    assert _outside_numbers(words) and max(_outside_numbers(words)) == len(sent)
+    assert _in_band(words, BEST)
+
+
+def test_u33_d2_an_h3_piece_at_step_3_renumbers_to_the_pictures_sent():
+    pics = [
+        {"id": "face-01", "kind": "face", "label": "MAYA, face", "url": "face-url"},
+        {"id": "body-01", "kind": "body", "label": "MAYA, full body", "url": "body-url"},
+        {"id": "place-01", "kind": "place", "label": "the KITCHEN", "url": "place-url"},
+        {"id": "prop-01", "kind": "prop", "label": "the RED APRON", "url": "prop-url"}]
+    prompt = (_legend_of(pics) + " Audio1 is the voice for this clip.\n"
+              "0-7 s: Image3 behind Image2 holding Image4 while Image1 sings "
+              "\"Image9 in the song\".\nCamera and look: warm light.")
+    item = {"id": "clip-01", "kind": "clip", "reference_pictures": pics}
+    request = {"model": OTHER, "input": {
+        "prompt": prompt, "reference_image_urls": [p["url"] for p in pics]}}
+    req, kept = ladder._smaller_pictures(None, item, request)
+    sent = req["input"]["reference_image_urls"]
+    assert kept == ["face-01", "place-01"] and sent == ["face-url", "place-url"]
+    words = req["input"]["prompt"]
+    assert words.startswith("Image1 = MAYA, face. Image2 = the KITCHEN.")
+    assert '"Image9 in the song"' in words
+    assert sorted(set(_outside_numbers(words))) == [1, 2]
+    assert "last moment" not in words
+    assert _in_band(words, OTHER)
+
+
+def test_u33_d2_a_piece_with_more_pictures_than_h3_takes_at_step_5(studio):
+    lab = studio(seconds=2.0)
+    lab.kie.on('"model": "%s"' % OTHER, seconds=2)      # the other maker works
+    lab.kie.on("[clip-01]", fail=True)                  # the best maker fails every time
+    pics = [{"id": "face-%02d" % n, "kind": "face", "label": "PERSON %d, face" % n,
+             "url": "face-%02d-url" % n} for n in range(1, 11)] + [
+        {"id": "body-01", "kind": "body", "label": "PERSON 1, full body", "url": "body-url"},
+        {"id": "place-01", "kind": "place", "label": "the KITCHEN", "url": "place-url"},
+        {"id": "prop-01", "kind": "prop", "label": "the RED APRON", "url": "prop-url"}]
+    prompt = (_legend_of(pics) + " Audio1 is the voice for this clip.\n"
+              "0-15 s: [clip-01] Image1 by Image10 past Image11 in Image12 with Image13.\n"
+              "Camera and look: warm light.")
+    assert max(_outside_numbers(prompt)) == 13          # before the cuts, more than H3 takes
+    piece = clip("clip-01", reference_pictures=pics, request={
+        "model": BEST, "input": {"prompt": prompt, "duration": 30, "resolution": "720P",
+                                 "reference_image_urls": [p["url"] for p in pics]}})
+    lab.plan(order(writer=None), [piece, check("clip-01"), join("clip-01")])
+    end = lab.engine(script={"ladder5-clip-01": "Yes"})
+    assert end.finished()
+    assert ladder_lines(end, "clip-01", "smaller_pictures", 3)
+    assert ladder_lines(end, "clip-01", "other_model", 5)
+    limit = int((ladder._row(ladder._catalogs(), "video", OTHER) or {})["max_reference_images"])
+    others = [j for j in jobs_with(lab.kie, "[clip-01]") if j["model"] == OTHER]
+    assert others
+    for job in others:
+        asks = job["input"]
+        assert asks["reference_image_urls"] == ["face-%02d-url" % n for n in range(1, limit + 1)]
+        words = asks["prompt"]
+        assert words.startswith(_legend_of(pics[:limit]))
+        assert sorted(set(_outside_numbers(words))) == list(range(1, limit + 1))
+        assert "last moment" not in words
+        assert _in_band(words, OTHER)
 
 
 if __name__ == "__main__":
