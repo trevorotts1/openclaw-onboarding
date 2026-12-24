@@ -1,6 +1,9 @@
 """F115 - the cloud door for Skill 86.
 
-When Command Center reports that this company's app is on, every campaign command
+`commands/run.py`, `commands/pending.py` and the timed job's `scheduler/tick.py` all come
+through here. The app is on for this box when the box's campaigns moved to it (F116's own
+stamp, which stands on the box, so it holds with Command Center down; no company is switched
+on before that move) or when Command Center reports it. Then every campaign command
 from chat or Telegram is handed to Command Center's local forwarder (F120) and the
 app's answer is read back. The box's engine runs nothing, writes nothing in its
 store and never becomes a second writer. With the app off, the door hands the
@@ -37,7 +40,9 @@ import socket
 import urllib.error
 from datetime import datetime, timezone
 
+from ufa.campaign.commands import events
 from ufa.campaign.commands.doors import PHRASES
+from ufa.campaign.move.move import COMPANY_MARK
 from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import NoClient, Refusal
 
@@ -139,6 +144,8 @@ class F120Forwarder:
             raise ServiceUnavailable("the door forwarder could not be reached") from None
         if not isinstance(status, int) or isinstance(status, bool):
             raise ServiceUnavailable("the door forwarder gave no answer")
+        if status == 504:  # Command Center or the app's own host: it was sent, and no answer to it came back
+            raise ConnectionLost("the app's answer was lost on the way")
         if status >= 500:
             raise ServiceUnavailable(f"the door forwarder answered {status}")
         if not isinstance(body, dict):
@@ -153,8 +160,9 @@ class CloudDoor:
     """F115: Skill 86's one door for a company whose app is on."""
 
     def __init__(self, *, dispatcher, access=None, forwarder=None, host=None, scheduler=None, now=None,
-                 command_names=None):
+                 command_names=None, move=None):
         self.dispatcher, self.access, self.scheduler, self.host = dispatcher, access, scheduler, host
+        self.move = move
         if forwarder is None:
             forwarder = F120Forwarder(host)
         self._forward = forwarder.forward if callable(getattr(forwarder, "forward", None)) else forwarder
@@ -195,18 +203,28 @@ class CloudDoor:
         except Exception:  # noqa: BLE001
             return None
 
+    def _moved(self, client_id, run_id=None):
+        """True when this box's own stamp says the campaign, or the whole company, moved to the app."""
+        if self.move is None:
+            return False
+        stamp = (run_id and self.move.stamp(client_id, run_id)) or self.move.stamp(client_id, COMPANY_MARK) or {}
+        return stamp.get("state") == "moved" and stamp.get("to") == "app"
+
     def app_on(self, client_id, *, run_id=None, binding_id=None):
-        """True only when Command Center reports that this company's app is on."""
+        """True when the box's campaigns moved to the app, or Command Center reports that the app is on."""
         _named(client_id)
-        if run_id is not None:
-            view = getattr(self.access, "run_view", None)
-            if callable(view):
-                try:
-                    answer = view(client_id, run_id)
-                except Exception:  # noqa: BLE001
-                    answer = None
-                if isinstance(answer, dict) and answer.get("app") is True:
-                    return True
+        if self.move is not None and self.move.side != "box":
+            return False  # the app's own engine: it is the writer and hands nothing to itself
+        return self._moved(client_id, run_id) or self._reported_on(client_id, run_id, binding_id)
+
+    def _reported_on(self, client_id, run_id, binding_id):
+        view = getattr(self.access, "run_view", None)
+        if callable(view):  # the full report reads the same route and starts child programs besides
+            try:
+                answer = view(client_id, run_id) if run_id is not None else None
+            except Exception:  # noqa: BLE001
+                answer = None
+            return isinstance(answer, dict) and answer.get("app") is True
         report = self._report(client_id, binding_id, run_id)
         if isinstance(report, dict) and report.get("command_center") == "available":
             app = report.get("app")
@@ -247,11 +265,12 @@ class CloudDoor:
                 run_ids = [campaign["run_id"] for campaign in store.find(client_id, "campaign")]
             except Exception:  # noqa: BLE001
                 run_ids = []
+        if self.move is not None and self.move.side != "box":
+            return False
+        if all(self._moved(client_id, run_id) for run_id in run_ids or [None]):
+            return True  # one that stayed is still the box's to run; F50 passes over those that left
         binding_id = self._binding_id(client_id, store)
-        for run_id in run_ids:
-            if self.app_on(client_id, run_id=run_id, binding_id=binding_id):
-                return True
-        return bool(binding_id and self.app_on(client_id, binding_id=binding_id))
+        return any(self._reported_on(client_id, run_id, binding_id) for run_id in run_ids or [None])
 
     # ---- the one door for a campaign command -----------------------------------------------------------
     def submit(self, command, *, words=None, chat_id=None, page_ref=None):
@@ -280,6 +299,31 @@ class CloudDoor:
         if self._unreachable_answer(answer):
             return self._unreachable(command)
         return answer
+
+    def as_result(self, command, answer):
+        """What `submit` gave back as a Result: the app's own answer has none of a Result's fields."""
+        if "command_id" in answer:
+            return answer
+        if answer.get("ok") is True:
+            return records.result_for(command, "running", "The app has this request and does it there.", self._at(),
+                                      details={"app": answer})
+        return self._refused(command, "provider_refused", events.line(str(answer.get("message") or "The app did not take this request.")),
+                             "Put right what is named here, then ask again.")
+
+    def submit_queued(self, client_id, run_id):
+        """Hand each command Command Center holds for this run to the app. Command Center, never the box's store, is
+        told what came of it, so it lists the command no longer; one the app could not be reached for stays listed."""
+        results = []
+        for command in self.dispatcher._queued(client_id, run_id):
+            result = self.as_result(command, self.submit(command))
+            results.append(result)
+            if result["failure_code"] != "unavailable":
+                state = "done" if result["state"] in ("running", "done") else "failed"
+                self.host.send_event(events.build(
+                    "step_event", command, self._at(), command.get("origin"), command["command_id"], event_type="step",
+                    step=events.INSTRUCTION, state=state, line=events.line(result["message"]), command_id=command["command_id"],
+                    command_outcome="done" if state == "done" else "refused"))
+        return results
 
     def _send(self, call):
         check_call(call)
