@@ -233,8 +233,8 @@ def test_a_killed_engine_and_its_ffmpeg_can_not_spoil_the_next_join(tmp_path, fa
         eyes.FFMPEG[1], str(files[0]), str(master), str(out)], env=dict(os.environ, FAKE="is killed"))
     half, over = out / ".working.mov", tmp_path / "fake.log.over"
 
-    def wait(done):
-        until = time.monotonic() + 60
+    def wait(done, seconds=10):
+        until = time.monotonic() + seconds
         while not done():
             assert time.monotonic() < until
             time.sleep(0.02)
@@ -247,6 +247,7 @@ def test_a_killed_engine_and_its_ffmpeg_can_not_spoil_the_next_join(tmp_path, fa
     over.unlink()
     (tmp_path / "fake.log.go").touch()
     wait(over.exists)
+    time.sleep(0.2)                                                   # let it write what it has
     assert [Path(told[w]).read_text() for w in ("working", "file")] == ["109 frames"] * 2
     assert not half.exists()
 
@@ -279,7 +280,7 @@ class Studio:
 
     def __init__(self, folder, monkeypatch, clip, length=90, rate=441, **order):
         monkeypatch.setenv("OPENCLAW_HOME", str(folder))
-        self.folder, self.now = (folder / "drama-runs" / "run").resolve(), 1e9
+        self.folder, self.now, self.ticks = (folder / "drama-runs" / "run").resolve(), 1e9, 0
         run = planner.plan(self.folder, dict(ORDER, **order), self.clock)
         run.decision("song-choice", status="answered", answer="Song 1")
         sound = self.folder / "sound"
@@ -309,7 +310,13 @@ class Studio:
         return self.now
 
     def engine(self):
-        told = ledger.engine(self.clock, sleep=lambda s: time.sleep(0.01))
+        def beat(seconds):                         # the engine rests, never spins on a failure
+            self.ticks += 1
+            assert self.ticks <= 2, "the engine started the join again without resting"
+            self.now += seconds
+            time.sleep(0.01)
+
+        told = ledger.engine(self.clock, sleep=beat)
         assert not any("error" in t for t in told.values()), told
         return ledger.Ledger(self.folder)
 
@@ -324,6 +331,7 @@ def test_the_run_joins_its_clips_by_itself_and_tries_again_when_that_breaks(tmp_
     monkeypatch.setenv("FAKE", "breaks")
     item = studio.engine().items["join"]
     assert (item["status"], item["file"]) == ("ready", None) and "no space left" in item["error"]
+    assert item["again_at"] == studio.now + ledger.REST_S
     assert len(fake()) == 1 and after(fake()[0], "-i")[:-1] == [str(f) for f in files]
     studio.engine()
     assert len(fake()) == 1                                            # a minute's rest first
